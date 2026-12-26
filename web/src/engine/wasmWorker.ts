@@ -6,6 +6,7 @@
  * off the UI thread with deterministic session cleanup.
  */
 
+import type { BuildDocument } from "./buildExchange";
 import type {
   BuildPatch,
   BuildSpec,
@@ -44,6 +45,9 @@ interface WasmExports {
   decodeItemText(text: string, localeJson: string, slotJson: string): string;
   importBuildCode(code: string): string;
   importWeGameJson(rawJson: string): string;
+  importPlannerFile(rawJson: string): string;
+  exportPlannerFile(rawJson: string): string;
+  exportBuildCode(rawJson: string): string;
   closeSession(sessionId: number): boolean;
 }
 
@@ -67,7 +71,8 @@ type WorkerReq =
     }
   | { id: number; op: "plan"; req: PlanRequest }
   | { id: number; op: "importBuildCode"; code: string }
-  | { id: number; op: "importWeGameJson"; rawJson: string }
+  | { id: number; op: "importWeGameJson" | "importPlannerFile"; rawJson: string }
+  | { id: number; op: "exportBuildCode" | "exportPlannerFile"; doc: BuildDocument }
   | {
       id: number;
       op: "decodeItemText";
@@ -103,9 +108,9 @@ async function ensureReady(): Promise<{ wasm: WasmExports; patch: string }> {
     const metaJson = mod.loadPack(packBytes);
     const meta = JSON.parse(metaJson) as { game_patch?: string };
 
-    // Load zh-CN and zh-TW locale packs opportunistically in parallel so multi-lang paste works out of the box.
+    // Load locale packs opportunistically in parallel so multi-lang paste works out of the box.
     await Promise.all(
-      (["zh-CN", "zh-TW"] as const).map(async (lang) => {
+      (["en", "zh-CN", "zh-TW"] as const).map(async (lang) => {
         try {
           const bytes = await fetchBytes(
             new URL(`/data/locale-${lang}.json`, self.location.origin).href,
@@ -117,7 +122,6 @@ async function ensureReady(): Promise<{ wasm: WasmExports; patch: string }> {
         }
       }),
     );
-    loadedLocales.add("en");
     return { wasm: mod, patch: meta.game_patch ?? "unknown" };
   })();
   wasmReady.catch(() => {
@@ -222,8 +226,15 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
       case "importBuildCode":
         result = JSON.parse(wasm.importBuildCode(msg.code));
         break;
+      case "exportBuildCode":
+        result = wasm.exportBuildCode(JSON.stringify(msg.doc));
+        break;
+      case "exportPlannerFile":
+        result = JSON.parse(wasm.exportPlannerFile(JSON.stringify(msg.doc)));
+        break;
+      case "importPlannerFile":
       case "importWeGameJson":
-        result = JSON.parse(wasm.importWeGameJson(msg.rawJson));
+        result = JSON.parse(wasm[msg.op](msg.rawJson));
         break;
       case "decodeItemText":
         result = JSON.parse(

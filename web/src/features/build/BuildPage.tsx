@@ -13,7 +13,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input, Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import type { BuildSpec } from "../../engine/types";
+import { MAX_BUILD_BYTES, parseBuildFile } from "../../engine/buildExchange";
 import { useI18n } from "../../i18n";
 
 export function BuildPage() {
@@ -47,6 +47,9 @@ export function BuildPage() {
     renameStage,
     deleteStage,
     importBuildCode,
+    exportBuildCode,
+    exportPlannerFile,
+    evalSpec,
     replaceBuild,
     setActiveRoute,
     notify,
@@ -72,17 +75,23 @@ export function BuildPage() {
     () =>
       classes.find(
         (c) => c.name.toLowerCase() === (build.class_name ?? "").toLowerCase(),
-      ) ?? classes[0],
+      ),
     [classes, build.class_name],
   );
 
-  const handleImportCode = async () => {
-    const clean = codeDraft.trim();
-    if (!clean) return;
+  const handleImport = async (file?: File) => {
     setImporting(true);
     setImportErr(null);
     try {
-      await importBuildCode(clean, importMode);
+      if (file && file.size > MAX_BUILD_BYTES) throw new Error(t("library.fileTooLarge"));
+      const text = file ? await file.text() : codeDraft.trim();
+      const native = file && parseBuildFile(text, file.name);
+      if (native) {
+        await evalSpec(native);
+        replaceBuild(native, file.name.replace(/\.json$/i, ""));
+      } else {
+        await importBuildCode(text, importMode);
+      }
       setCodeDraft("");
       notify(t("topbar.pasteDetectedBuild"), "positive");
       setActiveRoute("overview");
@@ -93,48 +102,30 @@ export function BuildPage() {
     }
   };
 
-  const handleImportJsonFile = (file: File | undefined) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      void (async () => {
-        try {
-          const text = String(reader.result);
-          const parsed = JSON.parse(text) as Record<string, unknown>;
-          if (!parsed || typeof parsed !== "object") {
-            throw new Error("Invalid JSON build");
-          }
-          if (parsed.format === "wegame" && parsed.version === 1) {
-            setImporting(true);
-            setImportErr(null);
-            await importBuildCode(text, importMode);
-            notify(t("topbar.pasteDetectedBuild"), "positive");
-            setActiveRoute("overview");
-            return;
-          }
-          replaceBuild(parsed as unknown as BuildSpec, file.name.replace(/\.json$/i, ""));
-          notify(t("json.applied"), "positive");
-          setActiveRoute("overview");
-        } catch (err) {
-          setImportErr(err instanceof Error ? err.message : String(err));
-        } finally {
-          setImporting(false);
-        }
-      })();
-    };
-    reader.readAsText(file);
-  };
-
-  const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(build, null, 2)], {
-      type: "application/json",
-    });
+  const download = (text: string, extension: "json" | "build") => {
+    const blob = new Blob([text], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "pobr-build"}.json`;
+    a.download = `${activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "pobr-build"}.${extension}`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExport = async (format: "pob" | "planner") => {
+    try {
+      if (format === "pob") {
+        if (!build.class_name) throw new Error(t("library.selectClass"));
+        await navigator.clipboard.writeText(await exportBuildCode());
+        notify(t("library.copied"), "positive");
+      } else {
+        const { json, warnings } = await exportPlannerFile();
+        download(json, "build");
+        if (warnings.length) notify(t("library.omitted", { entries: warnings.join(", ") }), "info");
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), "negative");
+    }
   };
 
   return (
@@ -146,8 +137,16 @@ export function BuildPage() {
           </h1>
           <p className="text-xs text-muted mt-1">{t("library.desc")}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={handleExportJson}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => void handleExport("pob")}>
+            <CopyIcon className="size-3.5" aria-hidden="true" />
+            {t("library.copyPob")}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => void handleExport("planner")}>
+            <DownloadIcon className="size-3.5" aria-hidden="true" />
+            {t("library.exportPlanner")}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => download(JSON.stringify(build, null, 2), "json")}>
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportJson")}
           </Button>
@@ -227,7 +226,7 @@ export function BuildPage() {
               <Button
                 variant="primary"
                 disabled={importing || !codeDraft.trim()}
-                onClick={() => void handleImportCode()}
+                onClick={() => void handleImport()}
               >
                 <UploadIcon className="size-3.5" aria-hidden="true" />
                 {importing ? t("import.importing") : t("library.importAction")}
@@ -236,15 +235,17 @@ export function BuildPage() {
               <input
                 ref={fileRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".build,.json,application/json"
                 className="hidden"
                 onChange={(e) => {
-                  handleImportJsonFile(e.target.files?.[0]);
+                  const file = e.target.files?.[0];
+                  if (file) void handleImport(file);
                   e.target.value = "";
                 }}
               />
               <Button
                 variant="outline"
+                disabled={importing}
                 onClick={() => fileRef.current?.click()}
               >
                 <FileUpIcon className="size-3.5" aria-hidden="true" />
@@ -370,13 +371,14 @@ export function BuildPage() {
               <label className="flex flex-col gap-1.5 text-xs text-fg-subtle">
                 <span>{t("import.classLabel")}</span>
                 <select
-                  value={build.class_name ?? "Warrior"}
+                  value={build.class_name ?? ""}
                   onChange={(e) => {
                     setClassName(e.target.value);
                     setAscendancyName("");
                   }}
                   className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5 text-xs text-fg outline-none focus:border-primary"
                 >
+                  <option value="" disabled>{t("library.selectClass")}</option>
                   {classes.map((c) => (
                     <option key={c.name} value={c.name}>
                       {localizeAscendancy(c.name, c.name)}

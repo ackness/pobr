@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { buildDocument, MAX_BUILD_BYTES, type PlannerExport, type PlannerImport } from "./buildExchange";
 import { useI18n } from "../i18n";
 import type { Locale } from "../i18n/types";
 import {
@@ -283,6 +284,8 @@ interface BuildContextValue {
 
   /* Mutators */
   replaceBuild: (next: BuildSpec, name?: string) => void;
+  exportBuildCode: () => Promise<string>;
+  exportPlannerFile: () => Promise<PlannerExport>;
   importBuildCode: (
     code: string,
     mode?: "new" | "replace",
@@ -949,18 +952,8 @@ export function BuildProvider({
   );
 
   const commitBuild = useCallback(
-    (
-      updater: (prev: BuildSpec) => BuildSpec,
-      opts?: { summary?: ImportSummary | null; name?: string },
-    ) => {
-      updateStage(
-        (stage) => ({
-          ...stage,
-          build: updater(stage.build),
-          ...(opts?.summary !== undefined ? { importSummary: opts.summary } : {}),
-        }),
-        { pushUndo: true, buildName: opts?.name },
-      );
+    (updater: (prev: BuildSpec) => BuildSpec) => {
+      updateStage((stage) => ({ ...stage, build: updater(stage.build) }));
     },
     [updateStage],
   );
@@ -1442,10 +1435,25 @@ export function BuildProvider({
   /* ── Domain Build Mutators ── */
   const replaceBuild = useCallback(
     (next: BuildSpec, name?: string) => {
-      commitBuild(() => cloneBuildSpec(next), { summary: null, name });
+      updateStage(
+        (stage) => name === undefined
+          ? { ...stage, build: cloneBuildSpec(next), importSummary: null }
+          : { ...createBlankStage(next, stage.name), id: stage.id },
+        { buildName: name },
+      );
     },
-    [commitBuild],
+    [updateStage],
   );
+
+  const exportBuildCode = useCallback(async () => {
+    if (!adapter.exportBuildCode) throw new Error(t("library.wasmRequired"));
+    return adapter.exportBuildCode(buildDocument(activeStage, activeBuild.name));
+  }, [adapter, activeStage, activeBuild.name, t]);
+
+  const exportPlannerFile = useCallback(async () => {
+    if (!adapter.exportPlannerFile) throw new Error(t("library.wasmRequired"));
+    return adapter.exportPlannerFile(buildDocument(activeStage, activeBuild.name));
+  }, [adapter, activeStage, activeBuild.name, t]);
 
   const importBuildCode = useCallback(
     async (
@@ -1453,8 +1461,10 @@ export function BuildProvider({
       mode: "new" | "replace" = "replace",
     ): Promise<ImportedBuild> => {
       const trimmed = rawInput.trim();
+      if (trimmed.length > MAX_BUILD_BYTES) throw new Error(t("library.fileTooLarge"));
       let result: ImportedBuild;
-      let xmlMeta: ParsedBuildMeta | null;
+      let xmlMeta: ParsedBuildMeta | null = null;
+      let planner: PlannerImport["meta"] | undefined;
 
       let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
       if (!wegameBundle && isWeGameShareUrl(trimmed)) {
@@ -1485,26 +1495,31 @@ export function BuildProvider({
           result.summary,
           zhNameToSkillId,
         );
+      } else if (trimmed.startsWith("{")) {
+        if (!adapter.importPlannerFile) throw new Error(t("library.wasmRequired"));
+        const imported = await adapter.importPlannerFile(trimmed);
+        result = imported;
+        planner = imported.meta;
       } else {
         const code = isBuildShortLink(trimmed)
           ? await fetchShortLinkCode(trimmed)
           : trimmed;
-        [result, xmlMeta] = await Promise.all([
-          adapter.importBuildCode(code),
-          parsePob2CodeMetadata(code),
-        ]);
+        // Inflate metadata only after the engine has checked the compressed and XML size limits.
+        result = await adapter.importBuildCode(code);
+        xmlMeta = await parsePob2CodeMetadata(code);
       }
 
       const ascName = xmlMeta?.ascendancyName || result.summary.ascendancy_name || "";
       const clsName = xmlMeta?.className || result.summary.class_name || "";
-      const title =
+      const title = planner?.name ||
         localizeAscendancy(ascName || clsName, ascName || clsName) ||
         result.summary.main_skill ||
         `BD Lv.${result.summary.level}`;
 
-      const groups = xmlMeta?.skillGroups ?? [];
+      const meta = planner ?? xmlMeta;
+      const groups = meta?.skillGroups ?? [];
       const activeIdx = Math.min(
-        Math.max(0, (xmlMeta?.mainSocketGroup ?? 1) - 1),
+        Math.max(0, (meta?.mainSocketGroup ?? 1) - 1),
         Math.max(0, groups.length - 1),
       );
       const activeGroupId = groups[activeIdx]?.id ?? groups[0]?.id ?? null;
@@ -1523,7 +1538,7 @@ export function BuildProvider({
       if (sc.enemy_ailment_threshold === undefined || sc.enemy_ailment_threshold === null) {
         sc.enemy_ailment_threshold = bossDef.enemy_ailment_threshold;
       }
-      importedBuild.scenario = sc;
+      if (!xmlMeta?.hasNativeInputs) importedBuild.scenario = sc;
 
       const nextStage: BuildStageEntry = {
         id: createEntryId("stg"),
@@ -1531,7 +1546,8 @@ export function BuildProvider({
         updatedAt: Date.now(),
         build: importedBuild,
         ascendancyName: ascName,
-        notes: xmlMeta?.notes ?? "",
+        notes: meta?.notes ?? "",
+        plannerSource: planner?.plannerSource,
         importSummary: result.summary,
         skillGroups: groups,
         activeSkillGroupId: activeGroupId,
@@ -1540,8 +1556,8 @@ export function BuildProvider({
         slotItemTexts: {},
         weaponSetSlotIds: xmlMeta?.weaponSetSlotIds ?? [{}, {}, {}],
         jewelSocketItemIds: xmlMeta?.jewelSocketItemIds ?? {},
-        weaponSetNodes: xmlMeta?.weaponSetNodes ?? [[], [], []],
-        activeWeaponSet: xmlMeta?.activeWeaponSet ?? 1,
+        weaponSetNodes: meta?.weaponSetNodes ?? [[], [], []],
+        activeWeaponSet: meta?.activeWeaponSet ?? 1,
         customModsText: "",
       };
 
@@ -1734,23 +1750,20 @@ export function BuildProvider({
 
   const setPassiveNodes = useCallback(
     (nodes: number[], attrChoices?: Array<[number, string]>) => {
-      commitBuild((prev) => {
-        const next = cloneBuildSpec(prev);
-        const sorted = [...new Set(nodes)].sort((a, b) => a - b);
-        const set = new Set(sorted);
-        next.allocated_passives = sorted;
-        if (attrChoices !== undefined) {
-          next.passive_attribute_choices = attrChoices.filter(([id]) =>
-            set.has(id),
-          );
-        } else if (next.passive_attribute_choices) {
-          next.passive_attribute_choices =
-            next.passive_attribute_choices.filter(([id]) => set.has(id));
-        }
-        return next;
+      updateStage((stage) => {
+        const next = cloneBuildSpec(stage.build);
+        const allocated = new Set(nodes);
+        next.allocated_passives = [...allocated].sort((a, b) => a - b);
+        const sets: [number[], number[], number[]] = structuredClone(stage.weaponSetNodes) ?? [[], [], []];
+        const active = (stage.activeWeaponSet ?? 1) - 1;
+        sets[active] = sets[active].filter((id) => allocated.has(id));
+        const retained = new Set([...allocated, ...sets.flat()]);
+        next.passive_attribute_choices = (attrChoices ?? next.passive_attribute_choices ?? [])
+          .filter(([id]) => retained.has(id));
+        return { ...stage, build: next, weaponSetNodes: sets };
       });
     },
-    [commitBuild],
+    [updateStage],
   );
 
   const setAttributeChoice = useCallback(
@@ -2304,6 +2317,13 @@ function setHandWeaponQuality(
           }
         }
         nextBuild.weapon_quality = [h1.quality, h2.quality];
+        if (cur.weaponSetNodes?.some((nodes) => nodes.length)) {
+          const exclusive = new Set(cur.weaponSetNodes.flat());
+          nextBuild.allocated_passives = [
+            ...(nextBuild.allocated_passives ?? []).filter((id) => !exclusive.has(id)),
+            ...cur.weaponSetNodes[targetSet - 1],
+          ];
+        }
 
         const sc = { ...(nextBuild.scenario ?? {}) };
         const conds: NonNullable<typeof sc.conditions> = (
@@ -2557,6 +2577,8 @@ function setHandWeaponQuality(
       importSummary,
       slotItemTexts,
       replaceBuild,
+      exportBuildCode,
+      exportPlannerFile,
       importBuildCode,
       setClassName,
       setMainSkill,
@@ -2680,6 +2702,8 @@ function setHandWeaponQuality(
       importSummary,
       slotItemTexts,
       replaceBuild,
+      exportBuildCode,
+      exportPlannerFile,
       importBuildCode,
       setClassName,
       setMainSkill,
