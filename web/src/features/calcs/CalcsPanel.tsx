@@ -1,319 +1,266 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
-  CalculatorIcon,
   CheckCircle2Icon,
   SearchIcon,
-  ShieldAlertIcon,
 } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
+import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
-import type { MetricId } from "../../engine/types";
+import {
+  COMBAT_METRICS,
+  DEFENCE_METRICS,
+  MINION_METRICS,
+  PRIMARY_METRICS,
+  type MetricId,
+} from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
-import { Badge } from "../../components/ui/Badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../../components/ui/Card";
-import { Input } from "../../components/ui/Field";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 
-const OFFENCE_LIST: readonly MetricId[] = [
-  "combined_dps",
-  "combined_aps",
-  "main_hand_aps",
-  "off_hand_aps",
-  "main_hand_avg_hit",
-  "off_hand_avg_hit",
-  "crit_chance",
-  "crit_mult",
-  "projectile_count",
-  "total_trigger_rate",
-];
-
-const AILMENT_LIST: readonly MetricId[] = [
-  "ignite_dps",
-  "ignite_chance",
-  "ignite_mult",
-  "bleed_dps",
-  "bleed_chance",
-  "poison_dps",
-  "poison_chance",
-  "shock_effect",
-  "shock_chance",
-];
-
-const DEFENCE_LIST: readonly MetricId[] = [
-  "ehp",
-  "max_life",
-  "max_es",
-  "max_mana",
-  "life_regen",
-  "mana_regen",
-  "armour",
-  "evasion",
-  "evade_chance",
-  "block_chance",
-  "fire_res",
-  "cold_res",
-  "lightning_res",
-  "chaos_res",
-  "phys_max_hit",
-  "fire_max_hit",
-  "cold_max_hit",
-  "lightning_max_hit",
-  "chaos_max_hit",
-  "worst_max_hit",
-];
-
-const MINION_LIST: readonly MetricId[] = [
-  "minion_dps",
-  "minion_max_life",
-  "minion_aps",
-  "minion_elem_resist",
-];
-
-function MetricGrid({
-  ids,
-  metrics,
-}: {
-  ids: readonly MetricId[];
-  metrics: Partial<Record<MetricId, number>>;
-}) {
-  const { t } = useI18n();
-  return (
-    <dl className="m-0 grid grid-cols-1 sm:grid-cols-2 gap-x-6 divide-y divide-border/60 text-xs">
-      {ids.map((id) => (
-        <div key={id} className="py-1.5 flex items-center justify-between gap-2">
-          <dt className="text-muted truncate">
-            {t(`metric.${id}` as TranslationKey)}
-          </dt>
-          <dd className="m-0 font-mono tabular-nums text-fg font-medium shrink-0">
-            {formatMetricValue(id, metrics[id])}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
+type CalcsTab = "metrics" | "coverage" | "json";
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { build, evalReport } = useBuild();
-  const [filter, setFilter] = useState("");
+  const { evalReport } = useBuild();
+  const [tab, setTab] = useState<CalcsTab>("metrics");
+  const [search, setSearch] = useState("");
 
   const metrics = evalReport?.metrics ?? {};
   const gate = evalReport?.coverage_gate;
-  const activeStats = Object.entries(evalReport?.active_skill_stats ?? {});
-  const triggerRates = Object.entries(evalReport?.trigger_rates ?? {});
-  const hasMinion = Boolean(build.active_minion || (metrics.minion_dps ?? 0) > 0);
+  const activeStats = evalReport?.active_skill_stats ?? {};
+  const q = search.trim().toLowerCase();
 
-  const q = filter.trim().toLowerCase();
   const filteredUnsupported = useMemo(() => {
     const list = gate?.unsupported ?? [];
     if (!q) return list;
     return list.filter(
-      (e) =>
-        e.stat_id.toLowerCase().includes(q) ||
-        e.instance_id.toLowerCase().includes(q) ||
-        e.reason.toLowerCase().includes(q),
+      (u) =>
+        u.stat_id.toLowerCase().includes(q) ||
+        u.instance_id.toLowerCase().includes(q) ||
+        u.reason.toLowerCase().includes(q),
     );
   }, [gate, q]);
 
-  const filteredActiveStats = useMemo(() => {
-    if (!q) return activeStats;
-    return activeStats.filter(([stat]) => stat.toLowerCase().includes(q));
+  const filteredSkillStats = useMemo(() => {
+    const entries = Object.entries(activeStats);
+    if (!q) return entries;
+    return entries.filter(
+      ([k, [, src]]) =>
+        k.toLowerCase().includes(q) || src.toLowerCase().includes(q),
+    );
   }, [activeStats, q]);
 
+  const metricSections: Array<{
+    title: string;
+    keys: readonly MetricId[];
+  }> = [
+    { title: t("results.primaryMetrics"), keys: PRIMARY_METRICS },
+    { title: t("calcs.sectionOffence"), keys: COMBAT_METRICS },
+    { title: t("calcs.sectionDefence"), keys: DEFENCE_METRICS },
+    { title: t("calcs.sectionMinion"), keys: MINION_METRICS },
+  ];
+
   return (
-    <div className="space-y-[var(--space-gap)]">
-      <Card>
-        <CardHeader className="flex-wrap gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-1.5">
-              <CalculatorIcon className="size-4 text-primary" aria-hidden="true" />
-              {t("calcs.title")}
-            </CardTitle>
-            <CardDescription>{t("calcs.desc")}</CardDescription>
-          </div>
-          <div className="relative w-64 max-w-full">
-            <SearchIcon
-              className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
+    <div className="space-y-5">
+      <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+            {t("calcs.title")}
+          </h1>
+          <p className="text-xs text-muted m-0 mt-1">{t("calcs.desc")}</p>
+        </div>
+
+        {evalReport ? (
+          <Badge variant={evalReport.complete ? "positive" : "warning"}>
+            {evalReport.complete ? (
+              <CheckCircle2Icon className="size-3.5" />
+            ) : (
+              <AlertTriangleIcon className="size-3.5" />
+            )}
+            {evalReport.complete
+              ? t("topbar.coverageComplete")
+              : t("topbar.coverageIncomplete", {
+                  count: evalReport.coverage_gate.unsupported.length,
+                })}
+          </Badge>
+        ) : null}
+      </div>
+
+      {/* Sub-Tabs + Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2.5">
+        <div className="flex items-center gap-1">
+          {(
+            [
+              ["metrics", "calcs.tabMetrics"],
+              ["coverage", "calcs.tabCoverage"],
+              ["json", "calcs.tabJson"],
+            ] as const
+          ).map(([id, key]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={
+                tab === id
+                  ? "px-3 py-1.5 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
+                  : "px-3 py-1.5 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
+              }
+            >
+              {t(key)}
+            </button>
+          ))}
+        </div>
+
+        {tab !== "json" ? (
+          <div className="relative w-full sm:w-64">
+            <SearchIcon className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
-              value={filter}
-              onValueChange={setFilter}
+              value={search}
+              onValueChange={setSearch}
               placeholder={t("calcs.searchStats")}
               className="pl-8"
             />
           </div>
-        </CardHeader>
-      </Card>
+        ) : null}
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-[var(--space-gap)]">
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("calcs.sectionOffence")}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <MetricGrid ids={OFFENCE_LIST} metrics={metrics} />
-            {triggerRates.length > 0 ? (
-              <div className="pt-2 border-t border-border space-y-1">
-                <div className="text-[11px] font-semibold text-fg-subtle">
-                  {t("results.triggerRates")}
+      {/* TAB 1: Metric Totals + Active Skill Stats */}
+      {tab === "metrics" ? (
+        <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
+          {metricSections.map((sec) => {
+            const rows = sec.keys.filter((m) => {
+              if (!q) return true;
+              const label = t(`metric.${m}` as TranslationKey).toLowerCase();
+              return label.includes(q) || m.includes(q);
+            });
+            if (rows.length === 0) return null;
+            return (
+              <section
+                key={sec.title}
+                className="rounded-app border border-border bg-surface p-4 space-y-2"
+              >
+                <h2 className="text-sm font-semibold text-fg m-0">
+                  {sec.title}
+                </h2>
+                <div className="divide-y divide-border/60 text-xs">
+                  {rows.map((m) => (
+                    <div
+                      key={m}
+                      className="flex items-center justify-between gap-2 py-1.5"
+                    >
+                      <span className="text-fg-subtle">
+                        {t(`metric.${m}` as TranslationKey)}
+                      </span>
+                      <span className="font-mono font-semibold text-fg tabular-nums">
+                        {formatMetricValue(m, metrics[m])}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                {triggerRates.map(([name, rate]) => (
+              </section>
+            );
+          })}
+
+          {/* Active Skill Stats Table */}
+          {filteredSkillStats.length > 0 ? (
+            <section className="rounded-app border border-border bg-surface p-4 space-y-2 xl:col-span-2 2xl:col-span-2">
+              <h2 className="text-sm font-semibold text-fg m-0">
+                {t("results.activeStats")} ({filteredSkillStats.length})
+              </h2>
+              <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs font-mono">
+                {filteredSkillStats.map(([statId, [val, origin]]) => (
                   <div
-                    key={name}
-                    className="flex items-center justify-between text-xs font-mono"
+                    key={statId}
+                    className="flex items-center justify-between gap-3 py-1.5"
                   >
-                    <span className="text-muted truncate">{name}</span>
-                    <span className="text-fg">{rate.toFixed(2)}/s</span>
+                    <span className="text-fg truncate">{statId}</span>
+                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                      <span className="text-primary font-semibold">{val}</span>
+                      <span className="text-[11px] text-muted">{origin}</span>
+                    </div>
                   </div>
                 ))}
               </div>
-            ) : null}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("calcs.sectionAilments")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <MetricGrid ids={AILMENT_LIST} metrics={metrics} />
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("calcs.sectionDefence")}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <MetricGrid ids={DEFENCE_LIST} metrics={metrics} />
-        </CardContent>
-      </Card>
-
-      {hasMinion ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("calcs.sectionMinion")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <MetricGrid ids={MINION_LIST} metrics={metrics} />
-          </CardContent>
-        </Card>
+            </section>
+          ) : null}
+        </div>
       ) : null}
 
-      {/* Honest Coverage Gate Inspector */}
-      {gate ? (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              {evalReport?.complete ? (
-                <CheckCircle2Icon className="size-4 text-positive" aria-hidden="true" />
-              ) : (
-                <ShieldAlertIcon className="size-4 text-warning" aria-hidden="true" />
-              )}
-              <CardTitle>{t("calcs.sectionCoverage")}</CardTitle>
+      {/* TAB 2: Coverage Gate Ledger */}
+      {tab === "coverage" && gate ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3 max-w-lg">
+            <div className="rounded-app border border-border bg-surface p-3 text-center">
+              <div className="text-xs text-muted">
+                {t("results.modeledSlots")}
+              </div>
+              <div className="text-xl font-bold text-positive tabular-nums mt-1">
+                {gate.modeled_slots}
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="positive">
-                {t("results.modeledSlots")}: {gate.modeled_slots}
-              </Badge>
-              <Badge variant="neutral">
-                {t("results.noCombatSlots")}: {gate.no_combat_slots}
-              </Badge>
-              <Badge variant={gate.unsupported.length > 0 ? "warning" : "positive"}>
-                {t("results.unsupportedHeading", { count: gate.unsupported.length })}
-              </Badge>
-              {gate.ambiguous.length > 0 ? (
-                <Badge variant="negative">
-                  {t("results.ambiguousHeading", { count: gate.ambiguous.length })}
-                </Badge>
-              ) : null}
+            <div className="rounded-app border border-border bg-surface p-3 text-center">
+              <div className="text-xs text-muted">
+                {t("results.noCombatSlots")}
+              </div>
+              <div className="text-xl font-bold text-fg tabular-nums mt-1">
+                {gate.no_combat_slots}
+              </div>
             </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-xs text-muted m-0">
-              {evalReport?.complete
-                ? t("results.coverageCompleteDesc")
-                : t("results.coverageIncompleteDesc")}
-            </p>
+            <div className="rounded-app border border-border bg-surface p-3 text-center">
+              <div className="text-xs text-muted">
+                {t("results.unsupportedHeading", {
+                  count: gate.unsupported.length,
+                })}
+              </div>
+              <div
+                className={`text-xl font-bold tabular-nums mt-1 ${
+                  gate.unsupported.length > 0 ? "text-warning" : "text-positive"
+                }`}
+              >
+                {gate.unsupported.length}
+              </div>
+            </div>
+          </div>
 
-            {filteredUnsupported.length > 0 ? (
-              <div className="overflow-x-auto rounded-app-sm border border-warning/35">
+          <section className="rounded-app border border-border bg-surface overflow-hidden">
+            {filteredUnsupported.length === 0 ? (
+              <p className="text-xs text-muted p-4 m-0">
+                {t("results.noUnsupported")}
+              </p>
+            ) : (
+              <div className="overflow-x-auto max-h-[34rem] overflow-y-auto">
                 <table className="w-full border-collapse text-xs">
-                  <thead className="bg-warning-bg/70 text-warning">
-                    <tr className="border-b border-warning/30 text-left">
-                      <th className="py-1.5 px-2.5 font-medium">Stat ID</th>
-                      <th className="py-1.5 px-2.5 font-medium">Source</th>
-                      <th className="py-1.5 px-2.5 font-medium text-right">Value</th>
-                      <th className="py-1.5 px-2.5 font-medium">Reason</th>
+                  <thead className="bg-surface-raised text-muted sticky top-0">
+                    <tr className="border-b border-border text-left">
+                      <th className="py-2 px-3 font-medium">Stat ID</th>
+                      <th className="py-2 px-3 font-medium text-right">Value</th>
+                      <th className="py-2 px-3 font-medium">Reason</th>
+                      <th className="py-2 px-3 font-medium">Instance</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border bg-surface font-mono text-[11px]">
-                    {filteredUnsupported.map((e, idx) => (
-                      <tr key={`${e.instance_id}:${e.stat_id}:${idx}`}>
-                        <td className="py-1.5 px-2.5 text-fg break-all">{e.stat_id}</td>
-                        <td className="py-1.5 px-2.5 text-muted break-all">{e.instance_id}</td>
-                        <td className="py-1.5 px-2.5 text-right tabular-nums text-fg">
-                          {e.value}
+                  <tbody className="divide-y divide-border font-mono text-[11px]">
+                    {filteredUnsupported.map((u, i) => (
+                      <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
+                        <td className="px-3 text-fg">{u.stat_id}</td>
+                        <td className="px-3 text-right tabular-nums text-primary">
+                          {u.value}
                         </td>
-                        <td className="py-1.5 px-2.5 text-warning">
-                          <span className="inline-flex items-center gap-1">
-                            <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
-                            {e.reason}
-                          </span>
-                        </td>
+                        <td className="px-3 text-warning">{u.reason}</td>
+                        <td className="px-3 text-muted">{u.instance_id}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            ) : null}
-
-            {filteredActiveStats.length > 0 ? (
-              <details className="rounded-app-sm border border-border bg-bg p-2.5">
-                <summary className="text-xs font-medium text-fg-subtle cursor-pointer select-none">
-                  {t("results.activeStats")} ({filteredActiveStats.length})
-                </summary>
-                <dl className="m-0 mt-2 grid grid-cols-1 md:grid-cols-2 gap-x-6 divide-y divide-border/50 text-[11px] font-mono">
-                  {filteredActiveStats.map(([stat, [val, origin]]) => (
-                    <div
-                      key={stat}
-                      className="py-1 flex items-center justify-between gap-2"
-                    >
-                      <dt className="text-muted truncate" title={stat}>
-                        {stat}
-                      </dt>
-                      <dd className="m-0 text-fg tabular-nums shrink-0">
-                        {val.toFixed(1)} <span className="text-muted">({origin})</span>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            ) : null}
-          </CardContent>
-        </Card>
+            )}
+          </section>
+        </div>
       ) : null}
 
-      {/* Collapsible Raw BuildSpec JSON Drawer */}
-      <details className="rounded-app border border-border bg-surface p-3">
-        <summary className="text-xs font-semibold text-fg cursor-pointer select-none">
-          {t("calcs.sectionRawJson")}
-        </summary>
-        <div className="mt-3">
-          <RawBuildPanel />
-        </div>
-      </details>
+      {/* TAB 3: Raw JSON */}
+      {tab === "json" ? <RawBuildPanel /> : null}
     </div>
   );
 }

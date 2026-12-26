@@ -26,11 +26,18 @@ import {
   normalizeApiBase,
 } from "./httpAdapter";
 import {
-  BUILD_PRESETS,
+  parsePob2CodeMetadata,
+  parseRawItemText,
+  type ParsedItemMeta,
+  type ParsedSkillGroup,
+} from "./pobXmlMeta";
+import {
   applyPatchesToBuild,
   clearPaperSlotBase,
   cloneBuildSpec,
+  createBlankBuild,
   engineSlotForBase,
+  hasBuildContent,
   selectEvalMetrics,
   setPaperSlotBase,
   setPaperSlotPacket,
@@ -61,6 +68,7 @@ import {
 } from "./types";
 import { WasmEngineAdapter } from "./wasmAdapter";
 import {
+  createBlankStage,
   createEntryId,
   loadPinnedMetrics,
   loadWorkspace,
@@ -70,6 +78,7 @@ import {
   stepRedo,
   stepUndo,
   type BaselineSnapshot,
+  type BuildStageEntry,
   type HistoryStack,
   type SavedBuildEntry,
   type WorkspaceState,
@@ -83,9 +92,61 @@ export const WORKBENCH_ROUTES = [
   "config",
   "compare",
   "calcs",
+  "build",
 ] as const;
 
 export type WorkbenchRoute = (typeof WORKBENCH_ROUTES)[number];
+export type EnemyTierId = "mapping" | "boss" | "pinnacle" | "uber";
+
+export const ENEMY_TIER_SCENARIOS: Record<
+  EnemyTierId,
+  {
+    enemy_level: number;
+    enemy_armour: number;
+    enemy_evasion: number;
+    enemy_accuracy: number;
+    enemy_ailment_threshold: number;
+    enemy_resists: [number, number, number, number, number];
+    enemy_hit_damage: [number, number, number, number, number];
+  }
+> = {
+  mapping: {
+    enemy_level: 80,
+    enemy_armour: 5500,
+    enemy_evasion: 1100,
+    enemy_accuracy: 1050,
+    enemy_ailment_threshold: 45000,
+    enemy_resists: [0, 0, 0, 0, 0],
+    enemy_hit_damage: [1800, 0, 0, 0, 0],
+  },
+  boss: {
+    enemy_level: 82,
+    enemy_armour: 14000,
+    enemy_evasion: 2400,
+    enemy_accuracy: 1350,
+    enemy_ailment_threshold: 180000,
+    enemy_resists: [0, 40, 40, 40, 20],
+    enemy_hit_damage: [2800, 0, 0, 0, 0],
+  },
+  pinnacle: {
+    enemy_level: 84,
+    enemy_armour: 24000,
+    enemy_evasion: 3600,
+    enemy_accuracy: 1650,
+    enemy_ailment_threshold: 650000,
+    enemy_resists: [0, 75, 75, 75, 30],
+    enemy_hit_damage: [4200, 0, 0, 0, 0],
+  },
+  uber: {
+    enemy_level: 85,
+    enemy_armour: 34000,
+    enemy_evasion: 4800,
+    enemy_accuracy: 1950,
+    enemy_ailment_threshold: 1200000,
+    enemy_resists: [0, 75, 75, 75, 40],
+    enemy_hit_damage: [6200, 0, 0, 0, 0],
+  },
+};
 
 type HealthState =
   | { status: "checking" }
@@ -109,6 +170,7 @@ interface BuildContextValue {
   engineMode: "wasm" | "http";
   healthState: HealthState;
   refreshHealth: (overrideBase?: string) => Promise<void>;
+  lastEvalMs: number | null;
 
   /* Catalog & localization helpers */
   catalog: CatalogIndex | null;
@@ -118,19 +180,53 @@ interface BuildContextValue {
   localizePassive: (graphId: number) => string;
   localizeAscendancy: (ascId: string, fallback: string) => string;
 
-  /* Multi-build workspace library & history */
+  /* Multi-build + Multi-stage workspace library & history */
   builds: SavedBuildEntry[];
   activeBuildId: string;
   activeBuildName: string;
+  stages: BuildStageEntry[];
+  activeStageId: string;
+  activeStageName: string;
+  hasContent: boolean;
   selectBuild: (id: string) => void;
-  createBuild: (name?: string, initial?: BuildSpec) => void;
+  createBuild: (name?: string, className?: string) => void;
   duplicateBuild: (id: string) => void;
   renameBuild: (id: string, name: string) => void;
   deleteBuild: (id: string) => void;
+  selectStage: (stageId: string) => void;
+  duplicateStage: (name?: string) => void;
+  renameStage: (stageId: string, name: string) => void;
+  deleteStage: (stageId: string) => void;
   canUndo: boolean;
   canRedo: boolean;
   undo: () => void;
   redo: () => void;
+
+  /* Rich stage metadata */
+  ascendancyName: string;
+  setAscendancyName: (asc: string) => void;
+  notes: string;
+  setNotes: (notes: string) => void;
+  skillGroups: ParsedSkillGroup[];
+  activeSkillGroupId: string | null;
+  selectSkillGroup: (groupId: string) => void;
+  addSkillGroup: (skillId: string, nameSpec: string) => void;
+  removeSkillGroup: (groupId: string) => void;
+  toggleSkillGroupEnabled: (groupId: string) => void;
+  updateSkillGroup: (
+    groupId: string,
+    updater: (prev: ParsedSkillGroup) => ParsedSkillGroup,
+  ) => void;
+  vaultItems: ParsedItemMeta[];
+  slotItemIds: Partial<Record<PaperSlotId, string>>;
+  upsertVaultItem: (item: ParsedItemMeta, equipToSlot?: PaperSlotId) => void;
+  deleteVaultItem: (itemId: string) => void;
+  customModsText: string;
+  applyCustomMods: (text: string, locale: Locale) => Promise<number>;
+
+  /* Enemy tier */
+  enemyTier: EnemyTierId;
+  setEnemyTier: (tier: EnemyTierId) => void;
 
   /* Baseline snapshot & pinned metrics */
   baseline: BaselineSnapshot | null;
@@ -141,17 +237,18 @@ interface BuildContextValue {
   recentDeltas: Partial<Record<MetricId, number>>;
   deltaRevision: number;
 
-  /* Active build state & raw item texts */
+  /* Active build state */
   build: BuildSpec;
-  activePresetId: string | null;
   importSummary: ImportSummary | null;
   slotItemTexts: Record<string, string>;
   setSlotItemText: (slotId: string, rawText: string | null) => void;
 
   /* Mutators */
-  loadPreset: (presetId: string) => void;
   replaceBuild: (next: BuildSpec, name?: string) => void;
-  importBuildCode: (code: string) => Promise<ImportedBuild>;
+  importBuildCode: (
+    code: string,
+    mode?: "new" | "replace",
+  ) => Promise<ImportedBuild>;
   setClassName: (className: string) => void;
   setMainSkill: (effectId: string | null, level?: number) => void;
   setSkillQuality: (quality: number) => void;
@@ -261,6 +358,42 @@ function readInitialRoute(): WorkbenchRoute {
     : "overview";
 }
 
+function detectEnemyTier(sc: ScenarioSpec | undefined): EnemyTierId {
+  const lv = sc?.enemy_level ?? 82;
+  const fire = sc?.enemy_resists?.[1] ?? 0;
+  if (lv >= 85 && (sc?.enemy_armour ?? 0) >= 30000) return "uber";
+  if (lv >= 84 || fire >= 70) return "pinnacle";
+  if (lv >= 82 || fire >= 30) return "boss";
+  return "mapping";
+}
+
+/** Synchronizes a chosen ParsedSkillGroup into `BuildSpec`'s active skill & linked supports. */
+function applySkillGroupToBuild(
+  prev: BuildSpec,
+  group: ParsedSkillGroup,
+): BuildSpec {
+  const next = cloneBuildSpec(prev);
+  const activeGems = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
+  const chosenActive =
+    activeGems[Math.min(Math.max(0, group.mainActiveSkill - 1), activeGems.length - 1)] ??
+    activeGems[0] ??
+    group.gems.find((g) => !g.isSupport && g.skillId);
+
+  if (chosenActive) {
+    next.skill_level = [chosenActive.skillId, chosenActive.level];
+    next.skill_quality = chosenActive.quality;
+    next.skill_set_index = chosenActive.statSetIndex;
+  }
+  const enabledSupports = group.gems.filter(
+    (g) => g.isSupport && g.enabled && g.skillId,
+  );
+  next.linked_supports = enabledSupports.map((g) => g.skillId);
+  next.linked_support_levels = enabledSupports
+    .filter((g) => g.level > 1)
+    .map((g) => [g.skillId, g.level]);
+  return next;
+}
+
 export function BuildProvider({
   children,
   adapterOverride,
@@ -274,15 +407,12 @@ export function BuildProvider({
   const [apiBase, setApiBaseState] = useState<string>(readInitialApiBase);
 
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
-    loadWorkspace(BUILD_PRESETS[0]!.build, "Mace Warrior · Lv80"),
+    loadWorkspace(createBlankBuild("Warrior"), "BD 1", "Stage 1"),
   );
   const [history, setHistory] = useState<HistoryStack<BuildSpec>>({
     past: [],
     future: [],
   });
-  const [activePresetId, setActivePresetId] = useState<string | null>(
-    BUILD_PRESETS[0]!.id,
-  );
   const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
   const [pinnedMetrics, setPinnedMetrics] =
     useState<MetricId[]>(loadPinnedMetrics);
@@ -302,6 +432,7 @@ export function BuildProvider({
   const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
   const [evalLoading, setEvalLoading] = useState(false);
   const [evalError, setEvalError] = useState<string | null>(null);
+  const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
   const [recentDeltas, setRecentDeltas] = useState<
     Partial<Record<MetricId, number>>
   >({});
@@ -328,19 +459,37 @@ export function BuildProvider({
   const evalSeq = useRef(0);
   const evalAbort = useRef<AbortController | null>(null);
   const prevMetricsRef = useRef<{
-    buildId: string;
+    stageKey: string;
     metrics: Partial<Record<MetricId, number>>;
   } | null>(null);
 
-  const activeEntry = useMemo(
+  const activeBuild = useMemo(
     () =>
       workspace.builds.find((b) => b.id === workspace.activeId) ??
       workspace.builds[0]!,
     [workspace],
   );
-  const build = activeEntry.build;
-  const importSummary = activeEntry.importSummary ?? null;
-  const slotItemTexts = activeEntry.slotItemTexts ?? {};
+  const activeStage = useMemo(
+    () =>
+      activeBuild.stages.find((s) => s.id === activeBuild.activeStageId) ??
+      activeBuild.stages[0]!,
+    [activeBuild],
+  );
+
+  const build = activeStage.build;
+  const hasContent = useMemo(() => hasBuildContent(build), [build]);
+  const importSummary = activeStage.importSummary ?? null;
+  const slotItemTexts = activeStage.slotItemTexts ?? {};
+  const ascendancyName =
+    activeStage.ascendancyName ?? importSummary?.ascendancy_name ?? "";
+  const notes = activeStage.notes ?? "";
+  const skillGroups = activeStage.skillGroups ?? [];
+  const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
+  const vaultItems = activeStage.vaultItems ?? [];
+  const slotItemIds = activeStage.slotItemIds ?? {};
+  const customModsText = activeStage.customModsText ?? "";
+  const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);
+  const stageKey = `${activeBuild.id}:${activeStage.id}`;
 
   const setActiveRoute = useCallback((route: WorkbenchRoute) => {
     setActiveRouteState(route);
@@ -367,7 +516,6 @@ export function BuildProvider({
     savePinnedMetrics(pinnedMetrics);
   }, [pinnedMetrics]);
 
-  // Load decoupled UI catalog & localized name tables concurrently on mount.
   useEffect(() => {
     let alive = true;
     void Promise.all([loadUiCatalog(), loadLocaleNames()]).then(
@@ -382,9 +530,9 @@ export function BuildProvider({
     };
   }, []);
 
-  // Default to in-browser WASM worker unless user explicitly sets an HTTP endpoint.
   const engineMode: "wasm" | "http" =
-    apiBase.length > 0 || (adapterOverride && !(adapterOverride instanceof WasmEngineAdapter))
+    apiBase.length > 0 ||
+    (adapterOverride && !(adapterOverride instanceof WasmEngineAdapter))
       ? "http"
       : "wasm";
 
@@ -428,7 +576,7 @@ export function BuildProvider({
     try {
       window.localStorage.setItem(API_BASE_STORAGE_KEY, clean);
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
   }, []);
 
@@ -455,19 +603,26 @@ export function BuildProvider({
   );
 
   const runEval = useCallback(async () => {
+    if (!hasContent) {
+      setEvalReport(null);
+      setEvalLoading(false);
+      setEvalError(null);
+      return;
+    }
     evalAbort.current?.abort();
     const controller = new AbortController();
     evalAbort.current = controller;
     const seq = ++evalSeq.current;
     setEvalLoading(true);
     setEvalError(null);
+    const t0 = performance.now();
     try {
       const metrics = selectEvalMetrics(build);
       const report = await adapter.eval(build, metrics, controller.signal);
       if (seq === evalSeq.current) {
-        // Compute live edit delta flash chips against the previous eval of this build.
+        setLastEvalMs(Math.round(performance.now() - t0));
         const prev = prevMetricsRef.current;
-        if (prev && prev.buildId === activeEntry.id) {
+        if (prev && prev.stageKey === stageKey) {
           const deltas: Partial<Record<MetricId, number>> = {};
           let changed = false;
           for (const key of Object.keys(report.metrics) as MetricId[]) {
@@ -489,10 +644,7 @@ export function BuildProvider({
         } else {
           setRecentDeltas({});
         }
-        prevMetricsRef.current = {
-          buildId: activeEntry.id,
-          metrics: report.metrics,
-        };
+        prevMetricsRef.current = { stageKey, metrics: report.metrics };
         setEvalReport(report);
       }
     } catch (err) {
@@ -501,11 +653,9 @@ export function BuildProvider({
         setEvalError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      if (seq === evalSeq.current) {
-        setEvalLoading(false);
-      }
+      if (seq === evalSeq.current) setEvalLoading(false);
     }
-  }, [adapter, build, activeEntry.id]);
+  }, [adapter, build, hasContent, stageKey]);
 
   useEffect(() => {
     void refreshHealth();
@@ -514,7 +664,7 @@ export function BuildProvider({
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void runEval();
-    }, 90);
+    }, 80);
     return () => {
       window.clearTimeout(timer);
       evalAbort.current?.abort();
@@ -553,39 +703,35 @@ export function BuildProvider({
     [locale, localeNames],
   );
 
-  /* ── Core transactional build updater with Undo/Redo ── */
-  const commitBuild = useCallback(
+  /* ── Transactional Stage Updater with Undo/Redo ── */
+  const updateStage = useCallback(
     (
-      updater: (prev: BuildSpec) => BuildSpec,
-      opts?: {
-        clearPreset?: boolean;
-        summary?: ImportSummary | null;
-        name?: string;
-        slotTexts?: Record<string, string>;
-      },
+      updater: (stage: BuildStageEntry) => BuildStageEntry,
+      opts?: { pushUndo?: boolean; buildName?: string },
     ) => {
-      if (opts?.clearPreset !== false) {
-        setActivePresetId(null);
-      }
       setWorkspace((ws) => {
-        const cur = ws.builds.find((b) => b.id === ws.activeId) ?? ws.builds[0]!;
-        const nextBuild = updater(cur.build);
-        setHistory((h) => pushHistory(h, cloneBuildSpec(cur.build)));
+        const curBuild =
+          ws.builds.find((b) => b.id === ws.activeId) ?? ws.builds[0]!;
+        const curStage =
+          curBuild.stages.find((s) => s.id === curBuild.activeStageId) ??
+          curBuild.stages[0]!;
+        if (opts?.pushUndo !== false) {
+          setHistory((h) => pushHistory(h, cloneBuildSpec(curStage.build)));
+        }
+        const nextStage = updater(curStage);
         return {
           ...ws,
           builds: ws.builds.map((b) =>
-            b.id === cur.id
+            b.id === curBuild.id
               ? {
                   ...b,
-                  build: nextBuild,
                   updatedAt: Date.now(),
-                  ...(opts?.name !== undefined ? { name: opts.name } : {}),
-                  ...(opts?.summary !== undefined
-                    ? { importSummary: opts.summary }
-                    : {}),
-                  ...(opts?.slotTexts !== undefined
-                    ? { slotItemTexts: opts.slotTexts }
-                    : {}),
+                  ...(opts?.buildName !== undefined ? { name: opts.buildName } : {}),
+                  stages: b.stages.map((s) =>
+                    s.id === curStage.id
+                      ? { ...nextStage, updatedAt: Date.now() }
+                      : s,
+                  ),
                 }
               : b,
           ),
@@ -595,65 +741,60 @@ export function BuildProvider({
     [],
   );
 
+  const commitBuild = useCallback(
+    (
+      updater: (prev: BuildSpec) => BuildSpec,
+      opts?: { summary?: ImportSummary | null; name?: string },
+    ) => {
+      updateStage(
+        (stage) => ({
+          ...stage,
+          build: updater(stage.build),
+          ...(opts?.summary !== undefined ? { importSummary: opts.summary } : {}),
+        }),
+        { pushUndo: true, buildName: opts?.name },
+      );
+    },
+    [updateStage],
+  );
+
   const undo = useCallback(() => {
-    setWorkspace((ws) => {
-      const cur = ws.builds.find((b) => b.id === ws.activeId) ?? ws.builds[0]!;
-      const stepped = stepUndo(history, cloneBuildSpec(cur.build));
-      if (!stepped) return ws;
-      setHistory(stepped.stack);
-      return {
-        ...ws,
-        builds: ws.builds.map((b) =>
-          b.id === cur.id
-            ? { ...b, build: stepped.next, updatedAt: Date.now() }
-            : b,
-        ),
-      };
-    });
-  }, [history]);
+    const stepped = stepUndo(history, cloneBuildSpec(build));
+    if (!stepped) return;
+    setHistory(stepped.stack);
+    updateStage((s) => ({ ...s, build: stepped.next }), { pushUndo: false });
+  }, [history, build, updateStage]);
 
   const redo = useCallback(() => {
-    setWorkspace((ws) => {
-      const cur = ws.builds.find((b) => b.id === ws.activeId) ?? ws.builds[0]!;
-      const stepped = stepRedo(history, cloneBuildSpec(cur.build));
-      if (!stepped) return ws;
-      setHistory(stepped.stack);
-      return {
-        ...ws,
-        builds: ws.builds.map((b) =>
-          b.id === cur.id
-            ? { ...b, build: stepped.next, updatedAt: Date.now() }
-            : b,
-        ),
-      };
-    });
-  }, [history]);
+    const stepped = stepRedo(history, cloneBuildSpec(build));
+    if (!stepped) return;
+    setHistory(stepped.stack);
+    updateStage((s) => ({ ...s, build: stepped.next }), { pushUndo: false });
+  }, [history, build, updateStage]);
 
-  /* ── Multi-build library actions ── */
+  /* ── Multi-build & Stage Management ── */
   const selectBuild = useCallback((id: string) => {
     setWorkspace((ws) =>
       ws.builds.some((b) => b.id === id) ? { ...ws, activeId: id } : ws,
     );
     setHistory({ past: [], future: [] });
-    setActivePresetId(null);
     setWhatIfPatches([]);
     setWhatIfReport(null);
     setPlanReports({});
   }, []);
 
-  const createBuild = useCallback((name?: string, initial?: BuildSpec) => {
-    const id = createEntryId();
+  const createBuild = useCallback((name?: string, className = "Warrior") => {
+    const stage = createBlankStage(createBlankBuild(className), "Stage 1");
+    const id = createEntryId("bd");
     const entry: SavedBuildEntry = {
       id,
-      name: name?.trim() || "New Build",
+      name: name?.trim() || `BD ${Date.now().toString().slice(-3)}`,
       updatedAt: Date.now(),
-      build: cloneBuildSpec(initial ?? BUILD_PRESETS[2]!.build),
-      importSummary: null,
-      slotItemTexts: {},
+      activeStageId: stage.id,
+      stages: [stage],
     };
     setWorkspace((ws) => ({ activeId: id, builds: [entry, ...ws.builds] }));
     setHistory({ past: [], future: [] });
-    setActivePresetId(null);
     setWhatIfPatches([]);
     setWhatIfReport(null);
     setPlanReports({});
@@ -665,7 +806,7 @@ export function BuildProvider({
       if (!src) return ws;
       const copy: SavedBuildEntry = {
         ...structuredClone(src),
-        id: createEntryId(),
+        id: createEntryId("bd"),
         name: `${src.name} (Copy)`,
         updatedAt: Date.now(),
       };
@@ -687,7 +828,21 @@ export function BuildProvider({
 
   const deleteBuild = useCallback((id: string) => {
     setWorkspace((ws) => {
-      if (ws.builds.length <= 1) return ws;
+      if (ws.builds.length <= 1) {
+        const freshStage = createBlankStage(createBlankBuild("Warrior"), "Stage 1");
+        return {
+          activeId: "build-1",
+          builds: [
+            {
+              id: "build-1",
+              name: "BD 1",
+              updatedAt: Date.now(),
+              activeStageId: freshStage.id,
+              stages: [freshStage],
+            },
+          ],
+        };
+      }
       const remaining = ws.builds.filter((b) => b.id !== id);
       const activeId = ws.activeId === id ? remaining[0]!.id : ws.activeId;
       return { activeId, builds: remaining };
@@ -695,23 +850,299 @@ export function BuildProvider({
     setHistory({ past: [], future: [] });
   }, []);
 
+  const selectStage = useCallback((stageId: string) => {
+    setWorkspace((ws) => ({
+      ...ws,
+      builds: ws.builds.map((b) =>
+        b.id === ws.activeId && b.stages.some((s) => s.id === stageId)
+          ? { ...b, activeStageId: stageId }
+          : b,
+      ),
+    }));
+    setHistory({ past: [], future: [] });
+    setWhatIfPatches([]);
+    setWhatIfReport(null);
+    setPlanReports({});
+  }, []);
+
+  const duplicateStage = useCallback((name?: string) => {
+    setWorkspace((ws) => ({
+      ...ws,
+      builds: ws.builds.map((b) => {
+        if (b.id !== ws.activeId) return b;
+        const cur = b.stages.find((s) => s.id === b.activeStageId) ?? b.stages[0]!;
+        const copy: BuildStageEntry = {
+          ...structuredClone(cur),
+          id: createEntryId("stg"),
+          name: name?.trim() || `Stage ${b.stages.length + 1}`,
+          updatedAt: Date.now(),
+        };
+        return {
+          ...b,
+          activeStageId: copy.id,
+          stages: [...b.stages, copy],
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+    setHistory({ past: [], future: [] });
+  }, []);
+
+  const renameStage = useCallback((stageId: string, name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setWorkspace((ws) => ({
+      ...ws,
+      builds: ws.builds.map((b) =>
+        b.id === ws.activeId
+          ? {
+              ...b,
+              stages: b.stages.map((s) =>
+                s.id === stageId ? { ...s, name: clean } : s,
+              ),
+            }
+          : b,
+      ),
+    }));
+  }, []);
+
+  const deleteStage = useCallback((stageId: string) => {
+    setWorkspace((ws) => ({
+      ...ws,
+      builds: ws.builds.map((b) => {
+        if (b.id !== ws.activeId || b.stages.length <= 1) return b;
+        const rem = b.stages.filter((s) => s.id !== stageId);
+        const activeStageId =
+          b.activeStageId === stageId ? rem[0]!.id : b.activeStageId;
+        return { ...b, activeStageId, stages: rem };
+      }),
+    }));
+  }, []);
+
+  /* ── Stage Rich Metadata Mutators ── */
+  const setAscendancyName = useCallback(
+    (asc: string) => {
+      updateStage((s) => ({ ...s, ascendancyName: asc }), { pushUndo: false });
+    },
+    [updateStage],
+  );
+
+  const setNotes = useCallback(
+    (text: string) => {
+      updateStage((s) => ({ ...s, notes: text }), { pushUndo: false });
+    },
+    [updateStage],
+  );
+
+  const selectSkillGroup = useCallback(
+    (groupId: string) => {
+      updateStage((stage) => {
+        const grp = (stage.skillGroups ?? []).find((g) => g.id === groupId);
+        if (!grp) return stage;
+        return {
+          ...stage,
+          activeSkillGroupId: grp.id,
+          build: applySkillGroupToBuild(stage.build, grp),
+        };
+      });
+    },
+    [updateStage],
+  );
+
+  const addSkillGroup = useCallback(
+    (skillId: string, nameSpec: string) => {
+      const grp: ParsedSkillGroup = {
+        id: createEntryId("grp"),
+        label: "",
+        enabled: true,
+        mainActiveSkill: 1,
+        gems: [
+          {
+            skillId,
+            nameSpec,
+            level: 20,
+            quality: 0,
+            enabled: true,
+            statSetIndex: 0,
+            isSupport: false,
+          },
+        ],
+      };
+      updateStage((stage) => {
+        const nextGroups = [...(stage.skillGroups ?? []), grp];
+        const shouldActivate = !stage.activeSkillGroupId || !stage.build.skill_level;
+        return {
+          ...stage,
+          skillGroups: nextGroups,
+          activeSkillGroupId: shouldActivate ? grp.id : stage.activeSkillGroupId,
+          build: shouldActivate
+            ? applySkillGroupToBuild(stage.build, grp)
+            : stage.build,
+        };
+      });
+    },
+    [updateStage],
+  );
+
+  const removeSkillGroup = useCallback(
+    (groupId: string) => {
+      updateStage((stage) => {
+        const rem = (stage.skillGroups ?? []).filter((g) => g.id !== groupId);
+        const nextActive =
+          stage.activeSkillGroupId === groupId
+            ? (rem[0]?.id ?? null)
+            : stage.activeSkillGroupId;
+        const activeGrp = rem.find((g) => g.id === nextActive);
+        return {
+          ...stage,
+          skillGroups: rem,
+          activeSkillGroupId: nextActive,
+          build: activeGrp
+            ? applySkillGroupToBuild(stage.build, activeGrp)
+            : stage.build,
+        };
+      });
+    },
+    [updateStage],
+  );
+
+  const toggleSkillGroupEnabled = useCallback(
+    (groupId: string) => {
+      updateStage((stage) => ({
+        ...stage,
+        skillGroups: (stage.skillGroups ?? []).map((g) =>
+          g.id === groupId ? { ...g, enabled: !g.enabled } : g,
+        ),
+      }));
+    },
+    [updateStage],
+  );
+
+  const updateSkillGroup = useCallback(
+    (groupId: string, updater: (prev: ParsedSkillGroup) => ParsedSkillGroup) => {
+      updateStage((stage) => {
+        let updatedGrp: ParsedSkillGroup | null = null;
+        const nextGroups = (stage.skillGroups ?? []).map((g) => {
+          if (g.id !== groupId) return g;
+          updatedGrp = updater(g);
+          return updatedGrp;
+        });
+        const isCurrent = stage.activeSkillGroupId === groupId;
+        return {
+          ...stage,
+          skillGroups: nextGroups,
+          build:
+            isCurrent && updatedGrp
+              ? applySkillGroupToBuild(stage.build, updatedGrp)
+              : stage.build,
+        };
+      });
+    },
+    [updateStage],
+  );
+
+  const upsertVaultItem = useCallback(
+    (item: ParsedItemMeta, equipToSlot?: PaperSlotId) => {
+      updateStage(
+        (stage) => {
+          const existing = stage.vaultItems ?? [];
+          const nextVault = existing.some((v) => v.id === item.id)
+            ? existing.map((v) => (v.id === item.id ? item : v))
+            : [item, ...existing];
+          const nextSlots = { ...(stage.slotItemIds ?? {}) };
+          if (equipToSlot) nextSlots[equipToSlot] = item.id;
+          return {
+            ...stage,
+            vaultItems: nextVault,
+            slotItemIds: nextSlots,
+          };
+        },
+        { pushUndo: false },
+      );
+    },
+    [updateStage],
+  );
+
+  const deleteVaultItem = useCallback(
+    (itemId: string) => {
+      updateStage(
+        (stage) => {
+          const nextSlots = { ...(stage.slotItemIds ?? {}) };
+          for (const [k, v] of Object.entries(nextSlots)) {
+            if (v === itemId) delete nextSlots[k as PaperSlotId];
+          }
+          return {
+            ...stage,
+            vaultItems: (stage.vaultItems ?? []).filter((v) => v.id !== itemId),
+            slotItemIds: nextSlots,
+          };
+        },
+        { pushUndo: false },
+      );
+    },
+    [updateStage],
+  );
+
+  const applyCustomMods = useCallback(
+    async (text: string, modLocale: Locale): Promise<number> => {
+      const clean = text.trim();
+      let slots: SourceSlot[] = [];
+      if (clean && adapter.decodeItemText) {
+        const decoded = await adapter.decodeItemText(clean, modLocale, "jewellery");
+        slots = decoded.flatMap((d) => (d.status === "resolved" ? d.slots : []));
+      }
+      updateStage((stage) => {
+        const nextBuild = cloneBuildSpec(stage.build);
+        const filtered = (nextBuild.packets ?? []).filter(
+          (p) => p.instance_id !== "ui_custom_mods",
+        );
+        if (slots.length > 0) {
+          filtered.push({
+            instance_id: "ui_custom_mods",
+            domain: { kind: "clipboard", slot: "jewellery", locale: modLocale },
+            slots,
+            provenance: {
+              entity_id: "custom_mods",
+              origin: "authored",
+              raw_text: clean,
+            },
+          });
+        }
+        nextBuild.packets = filtered;
+        return { ...stage, customModsText: text, build: nextBuild };
+      });
+      return slots.length;
+    },
+    [adapter, updateStage],
+  );
+
+  const setEnemyTier = useCallback(
+    (tier: EnemyTierId) => {
+      const preset = ENEMY_TIER_SCENARIOS[tier];
+      commitBuild((prev) => {
+        const next = cloneBuildSpec(prev);
+        next.scenario = { ...(next.scenario ?? {}), ...preset };
+        return next;
+      });
+    },
+    [commitBuild],
+  );
+
   /* ── Baseline & pinned metrics ── */
   const pinBaseline = useCallback(
     (label?: string) => {
       if (!evalReport) return;
       setBaseline({
-        label: label || activeEntry.name,
+        label: label || `${activeBuild.name} / ${activeStage.name}`,
         build: cloneBuildSpec(build),
         metrics: { ...evalReport.metrics },
       });
       notify(t("results.baselinePinned"), "positive");
     },
-    [evalReport, activeEntry.name, build, notify, t],
+    [evalReport, activeBuild.name, activeStage.name, build, notify, t],
   );
 
-  const clearBaseline = useCallback(() => {
-    setBaseline(null);
-  }, []);
+  const clearBaseline = useCallback(() => setBaseline(null), []);
 
   const togglePinMetric = useCallback((metric: MetricId) => {
     setPinnedMetrics((prev) =>
@@ -723,40 +1154,20 @@ export function BuildProvider({
 
   const setSlotItemText = useCallback(
     (slotId: string, rawText: string | null) => {
-      setWorkspace((ws) => ({
-        ...ws,
-        builds: ws.builds.map((b) => {
-          if (b.id !== ws.activeId) return b;
-          const nextTexts = { ...(b.slotItemTexts ?? {}) };
+      updateStage(
+        (stage) => {
+          const nextTexts = { ...(stage.slotItemTexts ?? {}) };
           if (rawText === null) delete nextTexts[slotId];
           else nextTexts[slotId] = rawText;
-          return { ...b, slotItemTexts: nextTexts, updatedAt: Date.now() };
-        }),
-      }));
+          return { ...stage, slotItemTexts: nextTexts };
+        },
+        { pushUndo: false },
+      );
     },
-    [],
+    [updateStage],
   );
 
-  /* ── Domain build mutators ── */
-  const loadPreset = useCallback(
-    (presetId: string) => {
-      const found = BUILD_PRESETS.find((p) => p.id === presetId);
-      if (!found) return;
-      setActivePresetId(found.id);
-      commitBuild(() => cloneBuildSpec(found.build), {
-        clearPreset: false,
-        summary: null,
-        name: t(found.labelKey),
-        slotTexts: {},
-      });
-      setWhatIfPatches([]);
-      setWhatIfReport(null);
-      setWhatIfError(null);
-      setPlanReports({});
-    },
-    [commitBuild, t],
-  );
-
+  /* ── Domain Build Mutators ── */
   const replaceBuild = useCallback(
     (next: BuildSpec, name?: string) => {
       commitBuild(() => cloneBuildSpec(next), { summary: null, name });
@@ -765,38 +1176,85 @@ export function BuildProvider({
   );
 
   const importBuildCode = useCallback(
-    async (code: string): Promise<ImportedBuild> => {
-      const result = await adapter.importBuildCode(code);
-      const label = [
-        result.summary.ascendancy_name || result.summary.class_name,
-        result.summary.main_skill,
-        `Lv.${result.summary.level}`,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      commitBuild(() => cloneBuildSpec(result.build), {
-        summary: result.summary,
-        name: label || undefined,
-        slotTexts: {},
-      });
+    async (
+      code: string,
+      mode: "new" | "replace" = "replace",
+    ): Promise<ImportedBuild> => {
+      const [result, xmlMeta] = await Promise.all([
+        adapter.importBuildCode(code),
+        parsePob2CodeMetadata(code),
+      ]);
+      const ascName = xmlMeta?.ascendancyName || result.summary.ascendancy_name || "";
+      const clsName = xmlMeta?.className || result.summary.class_name || "";
+      const title =
+        localizeAscendancy(ascName || clsName, ascName || clsName) ||
+        result.summary.main_skill ||
+        `BD Lv.${result.summary.level}`;
+
+      const groups = xmlMeta?.skillGroups ?? [];
+      const activeIdx = Math.min(
+        Math.max(0, (xmlMeta?.mainSocketGroup ?? 1) - 1),
+        Math.max(0, groups.length - 1),
+      );
+      const activeGroupId = groups[activeIdx]?.id ?? groups[0]?.id ?? null;
+
+      // Ensure imported builds have sensible boss accuracy/hit defaults ONLY if completely absent,
+      // OR preserve exact imported scenario (keep exact imported scenario to stay 100% honest!).
+      const nextStage: BuildStageEntry = {
+        id: createEntryId("stg"),
+        name: t("library.defaultStageName"),
+        updatedAt: Date.now(),
+        build: cloneBuildSpec(result.build),
+        ascendancyName: ascName,
+        notes: xmlMeta?.notes ?? "",
+        importSummary: result.summary,
+        skillGroups: groups,
+        activeSkillGroupId: activeGroupId,
+        vaultItems: xmlMeta?.items ?? [],
+        slotItemIds: xmlMeta?.slotItemIds ?? {},
+        slotItemTexts: {},
+        customModsText: "",
+      };
+
+      if (mode === "new" && hasContent) {
+        const id = createEntryId("bd");
+        const entry: SavedBuildEntry = {
+          id,
+          name: title,
+          updatedAt: Date.now(),
+          activeStageId: nextStage.id,
+          stages: [nextStage],
+        };
+        setWorkspace((ws) => ({ activeId: id, builds: [entry, ...ws.builds] }));
+        setHistory({ past: [], future: [] });
+      } else {
+        updateStage(
+          (stage) => ({
+            ...nextStage,
+            id: stage.id,
+            name: stage.name,
+          }),
+          { pushUndo: true, buildName: title },
+        );
+      }
       setWhatIfPatches([]);
       setWhatIfReport(null);
       setWhatIfError(null);
       setPlanReports({});
       return result;
     },
-    [adapter, commitBuild],
+    [adapter, hasContent, localizeAscendancy, t, updateStage],
   );
 
   const setClassName = useCallback(
     (className: string) => {
-      commitBuild((prev) => {
-        const next = cloneBuildSpec(prev);
+      updateStage((stage) => {
+        const next = cloneBuildSpec(stage.build);
         next.class_name = className;
-        return next;
+        return { ...stage, ascendancyName: "", build: next };
       });
     },
-    [commitBuild],
+    [updateStage],
   );
 
   const setMainSkill = useCallback(
@@ -993,21 +1451,48 @@ export function BuildProvider({
     (paperSlot: PaperSlotId, baseId: string) => {
       const clean = baseId.trim();
       if (!clean) return;
-      commitBuild((prev) =>
-        setPaperSlotBase(prev, paperSlot, clean, catalog?.baseById),
-      );
+      updateStage((stage) => {
+        const prevItemId = stage.slotItemIds?.[paperSlot];
+        const nextSlots = { ...(stage.slotItemIds ?? {}) };
+        delete nextSlots[paperSlot];
+        const stripped = setPaperSlotPacket(
+          stage.build,
+          paperSlot,
+          null,
+          prevItemId,
+        );
+        return {
+          ...stage,
+          slotItemIds: nextSlots,
+          build: setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById),
+        };
+      });
     },
-    [catalog, commitBuild],
+    [catalog, updateStage],
   );
 
   const removePaperSlotBase = useCallback(
     (paperSlot: PaperSlotId) => {
-      commitBuild((prev) =>
-        clearPaperSlotBase(prev, paperSlot, catalog?.baseById),
-      );
-      setSlotItemText(paperSlot, null);
+      updateStage((stage) => {
+        const prevItemId = stage.slotItemIds?.[paperSlot];
+        const nextSlots = { ...(stage.slotItemIds ?? {}) };
+        delete nextSlots[paperSlot];
+        const nextTexts = { ...(stage.slotItemTexts ?? {}) };
+        delete nextTexts[paperSlot];
+        return {
+          ...stage,
+          slotItemIds: nextSlots,
+          slotItemTexts: nextTexts,
+          build: clearPaperSlotBase(
+            stage.build,
+            paperSlot,
+            catalog?.baseById,
+            prevItemId,
+          ),
+        };
+      });
     },
-    [catalog, commitBuild, setSlotItemText],
+    [catalog, updateStage],
   );
 
   const applyDecodedSlotItem = useCallback(
@@ -1018,8 +1503,11 @@ export function BuildProvider({
       slots: SourceSlot[],
       itemLocale: Locale,
     ) => {
-      commitBuild((prev) => {
-        let next = prev;
+      const parsedMeta = parseRawItemText(createEntryId("itm"), rawText);
+      parsedMeta.assignedSlot = paperSlot;
+      updateStage((stage) => {
+        const prevItemId = stage.slotItemIds?.[paperSlot];
+        let next = stage.build;
         if (baseId) {
           next = setPaperSlotBase(next, paperSlot, baseId, catalog?.baseById);
         }
@@ -1039,11 +1527,17 @@ export function BuildProvider({
                 },
               }
             : null;
-        return setPaperSlotPacket(next, paperSlot, packet);
+        next = setPaperSlotPacket(next, paperSlot, packet, prevItemId);
+        return {
+          ...stage,
+          build: next,
+          vaultItems: [parsedMeta, ...(stage.vaultItems ?? [])],
+          slotItemIds: { ...(stage.slotItemIds ?? {}), [paperSlot]: parsedMeta.id },
+          slotItemTexts: { ...(stage.slotItemTexts ?? {}), [paperSlot]: rawText },
+        };
       });
-      setSlotItemText(paperSlot, rawText);
     },
-    [catalog, commitBuild, setSlotItemText],
+    [catalog, updateStage],
   );
 
   const updateScenario = useCallback(
@@ -1327,6 +1821,7 @@ export function BuildProvider({
       engineMode,
       healthState,
       refreshHealth,
+      lastEvalMs,
       catalog,
       localeNames,
       localizeBase,
@@ -1334,17 +1829,44 @@ export function BuildProvider({
       localizePassive,
       localizeAscendancy,
       builds: workspace.builds,
-      activeBuildId: activeEntry.id,
-      activeBuildName: activeEntry.name,
+      activeBuildId: activeBuild.id,
+      activeBuildName: activeBuild.name,
+      stages: activeBuild.stages,
+      activeStageId: activeStage.id,
+      activeStageName: activeStage.name,
+      hasContent,
       selectBuild,
       createBuild,
       duplicateBuild,
       renameBuild,
       deleteBuild,
+      selectStage,
+      duplicateStage,
+      renameStage,
+      deleteStage,
       canUndo: history.past.length > 0,
       canRedo: history.future.length > 0,
       undo,
       redo,
+      ascendancyName,
+      setAscendancyName,
+      notes,
+      setNotes,
+      skillGroups,
+      activeSkillGroupId,
+      selectSkillGroup,
+      addSkillGroup,
+      removeSkillGroup,
+      toggleSkillGroupEnabled,
+      updateSkillGroup,
+      vaultItems,
+      slotItemIds,
+      upsertVaultItem,
+      deleteVaultItem,
+      customModsText,
+      applyCustomMods,
+      enemyTier,
+      setEnemyTier,
       baseline,
       pinBaseline,
       clearBaseline,
@@ -1353,11 +1875,9 @@ export function BuildProvider({
       recentDeltas,
       deltaRevision,
       build,
-      activePresetId,
       importSummary,
       slotItemTexts,
       setSlotItemText,
-      loadPreset,
       replaceBuild,
       importBuildCode,
       setClassName,
@@ -1420,6 +1940,7 @@ export function BuildProvider({
       engineMode,
       healthState,
       refreshHealth,
+      lastEvalMs,
       catalog,
       localeNames,
       localizeBase,
@@ -1427,17 +1948,44 @@ export function BuildProvider({
       localizePassive,
       localizeAscendancy,
       workspace.builds,
-      activeEntry.id,
-      activeEntry.name,
+      activeBuild.id,
+      activeBuild.name,
+      activeBuild.stages,
+      activeStage.id,
+      activeStage.name,
+      hasContent,
       selectBuild,
       createBuild,
       duplicateBuild,
       renameBuild,
       deleteBuild,
+      selectStage,
+      duplicateStage,
+      renameStage,
+      deleteStage,
       history.past.length,
       history.future.length,
       undo,
       redo,
+      ascendancyName,
+      setAscendancyName,
+      notes,
+      setNotes,
+      skillGroups,
+      activeSkillGroupId,
+      selectSkillGroup,
+      addSkillGroup,
+      removeSkillGroup,
+      toggleSkillGroupEnabled,
+      updateSkillGroup,
+      vaultItems,
+      slotItemIds,
+      upsertVaultItem,
+      deleteVaultItem,
+      customModsText,
+      applyCustomMods,
+      enemyTier,
+      setEnemyTier,
       baseline,
       pinBaseline,
       clearBaseline,
@@ -1446,11 +1994,9 @@ export function BuildProvider({
       recentDeltas,
       deltaRevision,
       build,
-      activePresetId,
       importSummary,
       slotItemTexts,
       setSlotItemText,
-      loadPreset,
       replaceBuild,
       importBuildCode,
       setClassName,

@@ -11,12 +11,6 @@ import {
   type UiSlotGroup,
 } from "./types";
 
-export interface BuildPreset {
-  id: string;
-  labelKey: TranslationKey;
-  build: BuildSpec;
-}
-
 export type PaperSlotId =
   | "weapon1"
   | "helmet"
@@ -59,10 +53,10 @@ export const PAPER_SLOTS: readonly PaperSlotMeta[] = [
   { id: "belt", engineSlot: "jewellery", allowedGroups: ["belt"], labelKey: "paper.belt", shortLabel: "Belt", section: "body" },
   { id: "boots", engineSlot: "armour", allowedGroups: ["boots"], labelKey: "paper.boots", shortLabel: "Boot", section: "body" },
   { id: "flask1", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask1", shortLabel: "F1", section: "utility" },
-  { id: "flask2", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask2", shortLabel: "F2", section: "utility" },
   { id: "charm1", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm1", shortLabel: "C1", section: "utility" },
   { id: "charm2", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm2", shortLabel: "C2", section: "utility" },
   { id: "charm3", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm3", shortLabel: "C3", section: "utility" },
+  { id: "flask2", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask2", shortLabel: "F2", section: "utility" },
   { id: "arm1", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm1", shortLabel: "Arm1", section: "limb" },
   { id: "arm2", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm2", shortLabel: "Arm2", section: "limb" },
   { id: "leg1", engineSlot: "armour", allowedGroups: ["leg"], labelKey: "paper.leg1", shortLabel: "Leg1", section: "limb" },
@@ -73,42 +67,42 @@ export const PAPER_SLOT_MAP = new Map<PaperSlotId, PaperSlotMeta>(
   PAPER_SLOTS.map((s) => [s.id, s]),
 );
 
-export const REAL_BASE_MACE =
-  "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace3Endgame";
+/** Clean blank Lv.1 starting character (no hardcoded demo presets). */
+export function createBlankBuild(className = "Warrior"): BuildSpec {
+  return {
+    level: 1,
+    class_name: className,
+    base_life: 50,
+    base_mana: 40,
+    base_es: 0,
+    equipped_bases: [],
+    allocated_passives: [],
+    scenario: {
+      enemy_level: 82,
+      enemy_armour: 14000,
+      enemy_evasion: 2400,
+      enemy_accuracy: 1350,
+      enemy_ailment_threshold: 180000,
+      enemy_resists: [0, 40, 40, 40, 20],
+      enemy_hit_damage: [2800, 0, 0, 0, 0],
+      apply_crit_average: true,
+      conditions: [],
+      vars: {},
+    },
+  };
+}
 
-export const SAMPLE_BASE_CANDIDATES: Record<SlotKind, readonly string[]> = {
-  weapon_main: [
-    "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace3Endgame",
-    "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace5Endgame",
-    "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace10Endgame",
-    "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace7Endgame",
-  ],
-  weapon_off: [
-    "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame",
-    "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace5Endgame",
-  ],
-  armour: [
-    "Metadata/Items/Armours/BodyArmours/FourBodyStr15",
-    "Metadata/Items/Armours/BodyArmours/FourBodyInt10Endgame",
-  ],
-  shield: [
-    "Metadata/Items/Armours/Shields/FourShieldStrInt7Endgame",
-    "Metadata/Items/Armours/Shields/FourShieldStrDex10Endgame",
-    "Metadata/Items/Armours/Shields/FourShieldStr1",
-  ],
-  jewellery: [
-    "Metadata/Items/Rings/FourRing9",
-    "Metadata/Items/Amulets/FourAmulet7",
-  ],
-  quiver: ["Metadata/Items/Quivers/Quiver1"],
-  flask: ["Metadata/Items/Flasks/FourFlaskLife9"],
-  charm: ["Metadata/Items/Flasks/FourCharm2"],
-  jewel: ["Metadata/Items/Jewels/JewelStr1"],
-};
-
-export const SAMPLE_PASSIVE_CANDIDATES: readonly number[] = [
-  16433, 22541, 33556, 46325, 3936,
-];
+/** Returns true once the build has a skill, equipped item, passive node, or custom packet. */
+export function hasBuildContent(build: BuildSpec): boolean {
+  return Boolean(
+    build.skill_level ||
+      (build.equipped_bases?.length ?? 0) > 0 ||
+      (build.allocated_passives?.length ?? 0) > 0 ||
+      (build.packets?.length ?? 0) > 0 ||
+      (build.linked_supports?.length ?? 0) > 0 ||
+      (build.active_buffs?.length ?? 0) > 0,
+  );
+}
 
 export function buildSupportSpec(
   id: string,
@@ -128,113 +122,6 @@ export function buildSupportSpec(
     },
   };
 }
-
-export const SAMPLE_SUPPORT_CANDIDATES: readonly SupportSpec[] = [
-  buildSupportSpec("SupportMeleePhysicalDamagePlayer", [
-    { stat_id: "support_melee_physical_damage_+%_final", value: 35 },
-  ]),
-  buildSupportSpec("SupportHeftPlayer", [
-    { stat_id: "support_heft_maximum_physical_damage_+%_final", value: 30 },
-  ]),
-  buildSupportSpec("SupportAddedChaosDamagePlayer", [
-    { stat_id: "damage_%_to_gain_as_chaos", value: 20 },
-  ]),
-  buildSupportSpec("SupportControlledDestructionPlayer", [
-    { stat_id: "support_controlled_destruction_spell_damage_+%_final", value: 30 },
-    { stat_id: "global_cannot_crit", value: 1 },
-  ]),
-];
-
-export const BUILD_PRESETS: readonly BuildPreset[] = [
-  {
-    id: "mace-warrior-lv80",
-    labelKey: "preset.maceWarrior",
-    build: {
-      level: 80,
-      class_name: "Warrior",
-      base_life: 1080,
-      base_mana: 420,
-      base_es: 0,
-      skill_level: ["Melee1HMacePlayer", 20],
-      linked_supports: ["SupportMeleePhysicalDamagePlayer", "SupportHeftPlayer"],
-      equipped_bases: [
-        ["weapon_main", REAL_BASE_MACE],
-        ["shield", "Metadata/Items/Armours/Shields/FourShieldStrInt7Endgame"],
-        ["armour", "Metadata/Items/Armours/BodyArmours/FourBodyStr15"],
-        ["armour", "Metadata/Items/Armours/Helmets/FourHelmetStr2"],
-        ["armour", "Metadata/Items/Armours/Gloves/FourGlovesStrDex5"],
-        ["armour", "Metadata/Items/Armours/Boots/FourBootsStr4Cruel"],
-        ["jewellery", "Metadata/Items/Amulets/FourAmulet7"],
-        ["jewellery", "Metadata/Items/Rings/FourRing9"],
-      ],
-      allocated_passives: [47175, 3936, 13397, 46325, 33556],
-      passive_attribute_choices: [[13397, "str"]],
-      scenario: {
-        enemy_level: 80,
-        enemy_armour: 12000,
-        enemy_accuracy: 1200,
-        enemy_hit_damage: [2200, 0, 0, 0, 0],
-        apply_crit_average: true,
-        conditions: [],
-        vars: {},
-      },
-    },
-  },
-  {
-    id: "lightning-witch-lv82",
-    labelKey: "preset.lightningWitch",
-    build: {
-      level: 82,
-      class_name: "Witch",
-      base_life: 1060,
-      base_mana: 680,
-      base_es: 320,
-      skill_level: ["LightningBoltPlayer", 20],
-      linked_supports: [
-        "SupportControlledDestructionPlayer",
-        "SupportAddedChaosDamagePlayer",
-      ],
-      active_buffs: [["ElementalWeaknessPlayer", 20]],
-      equipped_bases: [
-        ["armour", "Metadata/Items/Armours/BodyArmours/FourBodyInt10Endgame"],
-        ["armour", "Metadata/Items/Armours/Helmets/FourHelmetInt8Endgame"],
-        ["armour", "Metadata/Items/Armours/Focii/FourFocus10Endgame"],
-        ["jewellery", "Metadata/Items/Amulets/FourAmulet7"],
-        ["jewellery", "Metadata/Items/Rings/FourRing9"],
-      ],
-      allocated_passives: [54447, 4739, 18845, 22419, 1755],
-      passive_attribute_choices: [[22419, "int"]],
-      scenario: {
-        enemy_level: 82,
-        enemy_armour: 18000,
-        enemy_accuracy: 1350,
-        enemy_hit_damage: [2600, 0, 0, 0, 0],
-        apply_crit_average: true,
-        conditions: ["enemy_cursed"],
-        vars: {},
-      },
-    },
-  },
-  {
-    id: "bare-baseline-lv1",
-    labelKey: "preset.bareBaseline",
-    build: {
-      level: 1,
-      class_name: "Warrior",
-      base_life: 50,
-      base_mana: 40,
-      base_es: 0,
-      equipped_bases: [],
-      allocated_passives: [],
-      scenario: {
-        enemy_level: 1,
-        enemy_armour: 0,
-        conditions: [],
-        vars: {},
-      },
-    },
-  },
-];
 
 /**
  * Selects metrics safe to evaluate without causing spurious scenario missing-input errors.
@@ -391,10 +278,23 @@ export function setPaperSlotBase(
   return next;
 }
 
+function matchesSlotPacket(
+  instanceId: string,
+  paperSlot: PaperSlotId,
+  importedItemId?: string,
+): boolean {
+  if (instanceId === `ui_slot:${paperSlot}`) return true;
+  if (importedItemId && instanceId.startsWith(`import_item_${importedItemId}_`)) {
+    return true;
+  }
+  return false;
+}
+
 export function clearPaperSlotBase(
   build: BuildSpec,
   paperSlot: PaperSlotId,
   baseById?: ReadonlyMap<string, UiBaseItem>,
+  importedItemId?: string,
 ): BuildSpec {
   const next = cloneBuildSpec(build);
   const current = [...(next.equipped_bases ?? [])];
@@ -404,10 +304,10 @@ export function clearPaperSlotBase(
     current.splice(existing.index, 1);
     next.equipped_bases = current;
   }
-  // Also clear any custom decoded item packet attached to this paper slot.
-  const instId = `ui_slot:${paperSlot}`;
   if (next.packets) {
-    next.packets = next.packets.filter((p) => p.instance_id !== instId);
+    next.packets = next.packets.filter(
+      (p) => !matchesSlotPacket(p.instance_id, paperSlot, importedItemId),
+    );
   }
   return next;
 }
@@ -416,10 +316,13 @@ export function setPaperSlotPacket(
   build: BuildSpec,
   paperSlot: PaperSlotId,
   packet: SourcePacket | null,
+  importedItemId?: string,
 ): BuildSpec {
   const next = cloneBuildSpec(build);
   const instId = `ui_slot:${paperSlot}`;
-  const list = (next.packets ?? []).filter((p) => p.instance_id !== instId);
+  const list = (next.packets ?? []).filter(
+    (p) => !matchesSlotPacket(p.instance_id, paperSlot, importedItemId),
+  );
   if (packet && packet.slots.length > 0) {
     list.push({ ...packet, instance_id: instId });
   }
@@ -461,11 +364,8 @@ export function applyPatchesToBuild(
     } else if (patch.op === "set_condition") {
       const scenario = { ...(next.scenario ?? {}) };
       const set = new Set(scenario.conditions ?? []);
-      if (patch.active) {
-        set.add(patch.condition);
-      } else {
-        set.delete(patch.condition);
-      }
+      if (patch.active) set.add(patch.condition);
+      else set.delete(patch.condition);
       scenario.conditions = [...set];
       next.scenario = scenario;
     } else if (patch.op === "set_scenario_var") {

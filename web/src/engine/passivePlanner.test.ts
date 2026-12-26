@@ -1,0 +1,171 @@
+import { describe, expect, test } from "bun:test";
+import {
+  computeReachablePaths,
+  isAllocatablePlannerNode,
+  isSameTreePlane,
+  isVisibleTreeNode,
+  planMultiPointRoute,
+  scanNodePower,
+  type EvalBatchFn,
+} from "./passivePlanner";
+import type { UiPassiveNode } from "./types";
+
+function makeGraph(): Map<number, UiPassiveNode> {
+  const nodes: UiPassiveNode[] = [
+    // Class start linked to main tree + unreleased nameless asc + real asc
+    {
+      id: 1,
+      key: "warrior_start",
+      name: "WARRIOR",
+      kind: "class_start",
+      x: 0,
+      y: 0,
+      out: [10, 900, 901, 902],
+    },
+    // Unreleased nameless Marauder1 ascendancy start (like #16732)
+    { id: 900, key: "", name: "", kind: "ascendancy_start", asc: "Marauder1", x: -5000, y: 2000, out: [1] },
+    // Another class's ascendancy (Titan = Warrior1)
+    { id: 901, key: "asc_w1", name: "Titan", kind: "ascendancy_start", asc: "Warrior1", x: -6000, y: 1000, out: [1, 910] },
+    { id: 910, key: "asc_w1_n1", name: "Crushing Impacts", kind: "notable", asc: "Warrior1", x: -6200, y: 1000, stats: ["+20% damage"], out: [901] },
+    // Ranger3 cross-link (like Path of the Warrior #57253)
+    { id: 902, key: "asc_r3", name: "Path of the Warrior", kind: "normal", asc: "Ranger3", x: 5000, y: 1000, stats: ["..."], out: [1, 10] },
+
+    // Main tree branch A: short 1-hop small (+4), 2-hop weak notable (+10)
+    { id: 10, key: "n10", name: "Melee Damage", kind: "normal", x: 100, y: 0, stats: ["+8% melee"], out: [1, 11, 20] },
+    { id: 11, key: "n11", name: "Brutal", kind: "notable", x: 200, y: 0, stats: ["+20% melee"], out: [10] },
+
+    // Main tree branch B: 2 travel nodes (+1 each) leading to hub with TWO huge notables (+40 and +50)!
+    { id: 20, key: "n20", name: "Attribute", kind: "normal", is_attr: true, x: 100, y: 100, stats: ["+5 attr"], out: [10, 21] },
+    { id: 21, key: "n21", name: "Travel", kind: "normal", x: 100, y: 200, stats: ["+5% dmg"], out: [20, 22, 23] },
+    { id: 22, key: "n22", name: "Titanic Might", kind: "notable", x: 200, y: 200, stats: ["+40% dmg"], out: [21] },
+    { id: 23, key: "n23", name: "Colossus", kind: "notable", x: 0, y: 200, stats: ["+50% dmg"], out: [21] },
+  ];
+  return new Map(nodes.map((n) => [n.id, n]));
+}
+
+describe("passivePlanner filtering and multi-point optimization", () => {
+  test("hides unreleased nameless ascendancies and prevents cross-plane edges", () => {
+    const graph = makeGraph();
+    const start = graph.get(1)!;
+    const blankAsc = graph.get(900)!;
+    const titan = graph.get(901)!;
+    const rangerCross = graph.get(902)!;
+    const mainNode = graph.get(10)!;
+
+    // With no ascendancy selected, none of the ascendancy nodes are visible or allocatable
+    expect(isVisibleTreeNode(blankAsc, "")).toBe(false);
+    expect(isVisibleTreeNode(titan, "")).toBe(false);
+    expect(isVisibleTreeNode(rangerCross, "")).toBe(false);
+    expect(isAllocatablePlannerNode(blankAsc, "Marauder1")).toBe(false);
+    expect(isSameTreePlane(start, titan, "Warrior1")).toBe(false);
+    expect(isSameTreePlane(mainNode, rangerCross, "Warrior1")).toBe(false);
+    expect(isSameTreePlane(start, mainNode, "Warrior1")).toBe(true);
+
+    // Reachable paths with no ascendancy never leak into Marauder1 / Warrior1 / Ranger3
+    const paths = computeReachablePaths(graph, new Set([1]), "", 1, 6);
+    expect(paths.has(900)).toBe(false);
+    expect(paths.has(901)).toBe(false);
+    expect(paths.has(910)).toBe(false);
+    expect(paths.has(902)).toBe(false);
+    expect(paths.get(22)).toEqual([10, 20, 21, 22]);
+  });
+
+  test("scanNodePower isolates candidate addedUnsupported when baseline is already incomplete", async () => {
+    const graph = makeGraph();
+    const nodeBonus: Record<number, number> = {
+      10: 4,
+      11: 10,
+      20: 1,
+      21: 1,
+      22: 40,
+      23: 50,
+    };
+    const mockEvalBatch: EvalBatchFn = async (patchLists) => ({
+      metric_ids: ["combined_dps"],
+      values: patchLists.map((patches) => {
+        const gain = patches.reduce(
+          (sum, p) =>
+            sum +
+            (p.op === "allocate_passive" ? (nodeBonus[p.graph_id] ?? 0) : 0),
+          0,
+        );
+        return 100 + gain;
+      }),
+      complete: patchLists.map(() => false),
+      // Baseline already has 2 unmodeled stats; node 11 adds +1 extra unmodeled stat
+      unsupported_counts: patchLists.map((patches) =>
+        patches.some((p) => p.op === "allocate_passive" && p.graph_id === 11)
+          ? 3
+          : 2,
+      ),
+    });
+
+    const scan = await scanNodePower({
+      passiveById: graph,
+      allocated: new Set([1]),
+      activeAscId: "",
+      startNode: 1,
+      metric: "combined_dps",
+      baselineValue: 100,
+      baselineComplete: false,
+      baselineUnsupported: 2,
+      includeSmall: false,
+      evalBatch: mockEvalBatch,
+    });
+
+    expect(scan.rows.length).toBe(3); // notables 23, 22, 11
+    // Colossus (23) has path [10,20,21,23] cost 4, delta +56 -> 14/pt, addedUnsupported=0
+    expect(scan.rows[0]!.node.id).toBe(23);
+    expect(scan.rows[0]!.cost).toBe(4);
+    expect(scan.rows[0]!.addedUnsupported).toBe(0);
+    // Brutal (11) added +1 unsupported so it sorts after delta-clean notables
+    const brutal = scan.rows.find((r) => r.node.id === 11)!;
+    expect(brutal.addedUnsupported).toBe(1);
+  });
+
+  test("planMultiPointRoute optimizes a multi-point budget and reuses shared travel path", async () => {
+    const graph = makeGraph();
+    const nodeBonus: Record<number, number> = {
+      10: 4,
+      11: 10,
+      20: 1,
+      21: 1,
+      22: 40,
+      23: 50,
+    };
+    const mockEvalBatch: EvalBatchFn = async (patchLists) => ({
+      metric_ids: ["combined_dps"],
+      values: patchLists.map((patches) => {
+        const uniq = new Set<number>();
+        for (const p of patches) {
+          if (p.op === "allocate_passive") uniq.add(p.graph_id);
+        }
+        let sum = 100;
+        for (const id of uniq) sum += nodeBonus[id] ?? 0;
+        return sum;
+      }),
+      complete: patchLists.map(() => true),
+      unsupported_counts: patchLists.map(() => 0),
+    });
+
+    // Budget = 5 points:
+    // Optimal route: [10, 20, 21, 23] (4 pts -> +56) + [22] (now only 1 pt away! -> +40) = 5 pts, +96 total!
+    const plan = await planMultiPointRoute({
+      passiveById: graph,
+      allocated: new Set([1]),
+      activeAscId: "",
+      startNode: 1,
+      metric: "combined_dps",
+      budget: 5,
+      baselineValue: 100,
+      baselineUnsupported: 0,
+      evalBatch: mockEvalBatch,
+    });
+
+    expect(plan.pointsUsed).toBe(5);
+    expect(plan.totalDelta).toBe(96);
+    expect(new Set(plan.allNodes)).toEqual(new Set([10, 20, 21, 22, 23]));
+    expect(plan.steps.length).toBe(2);
+    expect(plan.steps[1]!.cost).toBe(1); // shared hub 21 made the 2nd notable cost only 1 pt!
+  });
+});

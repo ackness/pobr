@@ -1,66 +1,59 @@
 import {
-  ActivityIcon,
-  AlertTriangleIcon,
-  CalculatorIcon,
-  CommandIcon,
-  GitCompareIcon,
-  HammerIcon,
-  LayoutDashboardIcon,
-  NetworkIcon,
+  BookmarkIcon,
+  FolderOpenIcon,
   Redo2Icon,
-  RefreshCwIcon,
-  ShieldIcon,
-  SlidersHorizontalIcon,
-  SparklesIcon,
+  SearchIcon,
   Undo2Icon,
 } from "lucide-react";
+import { BrandMark } from "../../components/shared/BrandMark";
+import { Button } from "../../components/ui/Button";
 import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
-import { LOCALES, LOCALE_LABELS, type Locale } from "../../i18n/types";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../components/ui/Select";
-import { ImportBuildDialog } from "../import/ImportBuildDialog";
+import { LOCALES, type Locale } from "../../i18n/types";
 import { ThemeSettingsDialog } from "../settings/ThemeSettingsDialog";
-import { BuildLibraryDialog } from "./BuildLibraryDialog";
 
 const NAV_GROUPS: ReadonlyArray<
-  ReadonlyArray<{ id: WorkbenchRoute; icon: typeof LayoutDashboardIcon }>
+  ReadonlyArray<{ id: WorkbenchRoute; labelKey: TranslationKey }>
 > = [
-  [{ id: "overview", icon: LayoutDashboardIcon }],
+  [{ id: "overview", labelKey: "nav.overview" }],
   [
-    { id: "skills", icon: SparklesIcon },
-    { id: "items", icon: ShieldIcon },
-    { id: "tree", icon: NetworkIcon },
-    { id: "config", icon: SlidersHorizontalIcon },
+    { id: "skills", labelKey: "nav.skills" },
+    { id: "items", labelKey: "nav.items" },
+    { id: "tree", labelKey: "nav.tree" },
+    { id: "config", labelKey: "nav.config" },
   ],
   [
-    { id: "compare", icon: GitCompareIcon },
-    { id: "calcs", icon: CalculatorIcon },
+    { id: "compare", labelKey: "nav.compare" },
+    { id: "calcs", labelKey: "nav.calcs" },
   ],
 ];
 
-export function TopBar({
-  onOpenCommandPalette,
-}: {
+const LOCALE_SHORT: Record<Locale, string> = {
+  en: "EN",
+  "zh-CN": "简",
+  "zh-TW": "繁",
+};
+
+interface TopBarProps {
   onOpenCommandPalette: () => void;
-}) {
-  const { t, locale, setLocale } = useI18n();
+}
+
+export function TopBar({ onOpenCommandPalette }: TopBarProps) {
+  const { locale, setLocale, t } = useI18n();
   const {
     activeRoute,
     setActiveRoute,
-    engineMode,
-    healthState,
-    evalLoading,
-    runEval,
-    refreshHealth,
+    builds,
+    activeBuildId,
+    selectBuild,
+    stages,
+    activeStageId,
+    selectStage,
+    baseline,
+    pinBaseline,
+    clearBaseline,
+    hasContent,
     canUndo,
     canRedo,
     undo,
@@ -68,176 +61,178 @@ export function TopBar({
   } = useBuild();
 
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-sm">
-      <div className="max-w-[1560px] mx-auto px-3 sm:px-4 min-h-12 flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Brand + Build Library + Undo/Redo */}
-        <div className="flex items-center gap-2 min-w-0">
+    <header className="shrink-0 border-b border-border bg-surface px-3 sm:px-4 z-30 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-1 md:h-[3.25rem] py-1.5 md:py-0">
+      {/* Left: Brand + Inline Build / Stage Switchers + Undo/Redo */}
+      <div className="flex items-center gap-2 min-w-0 order-1">
+        <button
+          type="button"
+          onClick={() => setActiveRoute("overview")}
+          className="flex items-center gap-2 pr-1 text-fg hover:text-primary transition-colors cursor-pointer shrink-0"
+          aria-label="PoBR Home"
+        >
+          <BrandMark className="size-6 shrink-0" />
+          <span className="text-sm font-bold tracking-tight">PoBR</span>
+        </button>
+
+        <span className="h-4 w-px bg-border hidden sm:inline-block" aria-hidden="true" />
+
+        <div className="hidden sm:flex items-center gap-1 min-w-0">
+          <select
+            aria-label={t("library.savedHeading", { count: builds.length })}
+            value={activeBuildId}
+            onChange={(e) => selectBuild(e.target.value)}
+            className="h-7 max-w-[11rem] rounded-app-sm border border-border bg-bg/70 px-2 text-xs font-medium text-fg hover:border-border-strong focus:border-primary outline-none truncate cursor-pointer"
+          >
+            {builds.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+
+          {stages.length > 0 ? (
+            <select
+              aria-label={t("library.stagesHeading")}
+              value={activeStageId}
+              onChange={(e) => selectStage(e.target.value)}
+              className="h-7 max-w-[7.5rem] rounded-app-sm border border-border bg-bg/70 px-2 text-xs text-fg-subtle hover:border-border-strong focus:border-primary outline-none truncate cursor-pointer"
+            >
+              {stages.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+
+        <div className="hidden xl:flex items-center gap-0.5 ml-0.5">
           <button
             type="button"
-            onClick={() => setActiveRoute("overview")}
-            className="flex items-center gap-2 bg-transparent border-0 p-0 cursor-pointer shrink-0"
+            disabled={!canUndo}
+            onClick={undo}
+            title={`${t("topbar.undo")} (Ctrl+Z)`}
+            aria-label={t("topbar.undo")}
+            className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
           >
-            <span
-              aria-hidden="true"
-              className="size-7 rounded-app-sm bg-primary text-primary-fg inline-flex items-center justify-center shrink-0"
-            >
-              <HammerIcon className="size-3.5" />
-            </span>
-            <span className="text-sm font-semibold tracking-[-0.015em] text-fg">
-              {t("app.title")}
-            </span>
+            <Undo2Icon className="size-3.5" aria-hidden="true" />
           </button>
-
-          <BuildLibraryDialog />
-
-          <div className="hidden sm:flex items-center gap-0.5">
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={!canUndo}
-              onClick={undo}
-              aria-label={t("topbar.undo")}
-              title={`${t("topbar.undo")} (Ctrl+Z)`}
-            >
-              <Undo2Icon className="size-3.5" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={!canRedo}
-              onClick={redo}
-              aria-label={t("topbar.redo")}
-              title={`${t("topbar.redo")} (Ctrl+Y)`}
-            >
-              <Redo2Icon className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={redo}
+            title={`${t("topbar.redo")} (Ctrl+Y)`}
+            aria-label={t("topbar.redo")}
+            className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+          >
+            <Redo2Icon className="size-3.5" aria-hidden="true" />
+          </button>
         </div>
+      </div>
 
-        {/* Center: 3-group workflow navigation */}
-        <nav
-          aria-label={t("nav.workspaceLabel")}
-          className="overflow-x-auto order-3 xl:order-2 w-full xl:w-auto -mb-px flex items-center gap-1"
-        >
-          {NAV_GROUPS.map((group, gIdx) => (
-            <div key={gIdx} className="flex items-center">
-              {gIdx > 0 ? (
-                <span
-                  aria-hidden="true"
-                  className="mx-1 h-4 w-px bg-border shrink-0"
-                />
-              ) : null}
-              {group.map(({ id, icon: Icon }) => {
-                const selected = activeRoute === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-current={selected ? "page" : undefined}
-                    onClick={() => setActiveRoute(id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-2.5 text-xs font-medium whitespace-nowrap bg-transparent border-0 border-b-2 cursor-pointer transition-colors ${
-                      selected
-                        ? "border-primary text-fg"
-                        : "border-transparent text-muted hover:text-fg"
-                    }`}
-                  >
-                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>{t(`nav.${id}` as TranslationKey)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        {/* Right: Actions + Runtime + Locale + Settings */}
-        <div className="flex items-center gap-1.5 order-2 xl:order-3">
-          <div className="hidden 2xl:flex items-center" aria-live="polite">
-            {healthState.status === "online" ? (
-              <Badge
-                variant="positive"
-                title={`${healthState.info.runtime}${healthState.info.pack ? ` · ${healthState.info.pack}` : ""}`}
-              >
-                <ActivityIcon className="size-3" aria-hidden="true" />
-                <span>
-                  {engineMode === "wasm"
-                    ? t("topbar.engineOnline")
-                    : t("topbar.engineHttp")}
-                </span>
-                {healthState.info.pack ? (
-                  <span className="font-mono text-[10px] opacity-80">
-                    {healthState.info.pack}
-                  </span>
-                ) : null}
-              </Badge>
-            ) : healthState.status === "checking" ? (
-              <Badge variant="neutral">
-                <ActivityIcon className="size-3" aria-hidden="true" />
-                <span>{t("topbar.engineChecking")}</span>
-              </Badge>
-            ) : (
-              <Badge variant="negative" title={healthState.error}>
-                <AlertTriangleIcon className="size-3" aria-hidden="true" />
-                <span>{t("topbar.engineOffline")}</span>
-              </Badge>
-            )}
+      {/* Center: 3-Group Hairline Navigation (wraps to clean 2nd row on <md mobile) */}
+      <nav
+        aria-label={t("nav.workspaceLabel")}
+        className="order-3 md:order-2 w-full md:w-auto flex items-center h-9 md:h-full border-t border-border/60 md:border-t-0 pt-1 md:pt-0 overflow-x-auto"
+      >
+        {NAV_GROUPS.map((group, gi) => (
+          <div key={gi} className="flex items-center h-full">
+            {gi > 0 ? (
+              <span
+                className="h-4 w-px bg-border mx-1.5 shrink-0"
+                aria-hidden="true"
+              />
+            ) : null}
+            {group.map((item) => {
+              const active = activeRoute === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setActiveRoute(item.id)}
+                  className={
+                    active
+                      ? "h-full px-2.5 sm:px-3 inline-flex items-center text-xs sm:text-[0.8125rem] font-semibold text-primary border-b-2 border-primary whitespace-nowrap cursor-pointer transition-colors"
+                      : "h-full px-2.5 sm:px-3 inline-flex items-center text-xs sm:text-[0.8125rem] font-medium text-muted hover:text-fg border-b-2 border-transparent whitespace-nowrap cursor-pointer transition-colors"
+                  }
+                >
+                  {t(item.labelKey)}
+                </button>
+              );
+            })}
           </div>
+        ))}
+      </nav>
 
-          <ImportBuildDialog />
+      {/* Right: Command Palette, Build Library, Baseline Pin, Locale, Settings */}
+      <div className="flex items-center gap-1.5 shrink-0 order-2 md:order-3">
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          title={t("topbar.commandPalette")}
+          aria-label={t("topbar.commandPalette")}
+          className="hidden md:inline-flex items-center gap-1.5 h-7 px-2 rounded-app-sm border border-border bg-bg/70 text-[11px] text-muted hover:text-fg hover:border-border-strong cursor-pointer transition-colors"
+        >
+          <SearchIcon className="size-3" aria-hidden="true" />
+          <kbd className="font-mono text-[10px]">Ctrl K</kbd>
+        </button>
 
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onOpenCommandPalette}
-            aria-label={t("topbar.commandPalette")}
-            title={t("topbar.commandPalette")}
+        <Button
+          variant={activeRoute === "build" ? "primary" : "secondary"}
+          size="sm"
+          onClick={() => setActiveRoute("build")}
+        >
+          <FolderOpenIcon className="size-3.5" aria-hidden="true" />
+          <span>{t("topbar.builds")}</span>
+        </Button>
+
+        {hasContent ? (
+          <button
+            type="button"
+            onClick={() => (baseline ? clearBaseline() : pinBaseline())}
+            title={
+              baseline ? t("results.clearBaseline") : t("results.pinBaseline")
+            }
+            aria-label={
+              baseline ? t("results.clearBaseline") : t("results.pinBaseline")
+            }
+            className={
+              baseline
+                ? "hidden sm:inline-flex items-center justify-center size-8 rounded-app-sm border border-primary/50 bg-accent text-primary cursor-pointer transition-colors"
+                : "hidden sm:inline-flex items-center justify-center size-8 rounded-app-sm border border-border bg-transparent text-muted hover:text-fg hover:border-border-strong cursor-pointer transition-colors"
+            }
           >
-            <CommandIcon className="size-3.5" aria-hidden="true" />
-          </Button>
-
-          <Button
-            variant="secondary"
-            size="icon"
-            onClick={async () => {
-              await Promise.all([refreshHealth(), runEval()]);
-            }}
-            aria-label={t("topbar.refresh")}
-            title={t("topbar.refresh")}
-            pendingAnnouncement={t("topbar.refreshing")}
-          >
-            <RefreshCwIcon
-              className={evalLoading ? "size-3.5 animate-spin" : "size-3.5"}
+            <BookmarkIcon
+              className="size-3.5"
+              fill={baseline ? "currentColor" : "none"}
               aria-hidden="true"
             />
-          </Button>
+          </button>
+        ) : null}
 
-          <Select
-            items={LOCALES.map((code) => ({
-              value: code,
-              label: LOCALE_LABELS[code],
-            }))}
-            value={locale}
-            onValueChange={(value) => {
-              if (value) setLocale(value as Locale);
-            }}
-          >
-            <SelectTrigger
-              aria-label={t("topbar.localeLabel")}
-              className="min-w-[4.75rem]"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LOCALES.map((code) => (
-                <SelectItem key={code} value={code}>
-                  {LOCALE_LABELS[code]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <ThemeSettingsDialog />
+        <div className="inline-flex items-center rounded-app-sm border border-border bg-bg/70 p-0.5">
+          {LOCALES.map((loc) => {
+            const active = locale === loc;
+            return (
+              <button
+                key={loc}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setLocale(loc)}
+                className={
+                  active
+                    ? "px-1.5 py-0.5 rounded-[3px] bg-surface-raised text-fg text-[11px] font-semibold cursor-pointer"
+                    : "px-1.5 py-0.5 rounded-[3px] text-muted hover:text-fg text-[11px] cursor-pointer"
+                }
+              >
+                {LOCALE_SHORT[loc]}
+              </button>
+            );
+          })}
         </div>
+
+        <ThemeSettingsDialog />
       </div>
     </header>
   );

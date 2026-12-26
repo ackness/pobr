@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
-import { CommandPalette } from "./features/header/CommandPalette";
-import { TopBar } from "./features/header/TopBar";
+import { BuildPage } from "./features/build/BuildPage";
 import { CalcsPanel } from "./features/calcs/CalcsPanel";
 import { ComparePanel } from "./features/compare/ComparePanel";
+import { CommandPalette } from "./features/header/CommandPalette";
+import { TopBar } from "./features/header/TopBar";
 import { ItemsPanel } from "./features/items/ItemsPanel";
 import { OverviewPanel } from "./features/overview/OverviewPanel";
 import { ResultsRail } from "./features/results/ResultsRail";
@@ -50,7 +51,6 @@ function WorkbenchShell() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [pastedItemText, setPastedItemText] = useState<string | null>(null);
 
-  // Global keyboard shortcuts: Ctrl/Cmd+K, Ctrl/Cmd+Z, Ctrl/Cmd+Y
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -76,7 +76,6 @@ function WorkbenchShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [canUndo, canRedo, undo, redo]);
 
-  // Global Ctrl+V paste detector for PoB2 build codes & in-game item text
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       if (isEditableTarget(e.target)) return;
@@ -84,8 +83,11 @@ function WorkbenchShell() {
       if (!text) return;
       if (looksLikePob2Code(text)) {
         e.preventDefault();
-        void importBuildCode(text)
-          .then(() => notify(t("topbar.pasteDetectedBuild"), "positive"))
+        void importBuildCode(text, "new")
+          .then(() => {
+            setActiveRoute("overview");
+            notify(t("topbar.pasteDetectedBuild"), "positive");
+          })
           .catch((err) =>
             notify(
               `${t("import.error")}: ${err instanceof Error ? err.message : String(err)}`,
@@ -103,8 +105,10 @@ function WorkbenchShell() {
     return () => window.removeEventListener("paste", onPaste);
   }, [importBuildCode, notify, setActiveRoute, t]);
 
+  const isTreeRoute = activeRoute === "tree";
+
   return (
-    <div className="min-h-screen bg-bg text-fg flex flex-col">
+    <div className="min-h-dvh lg:h-dvh w-full bg-bg text-fg flex flex-col lg:overflow-hidden">
       <a
         href="#workspace-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:rounded-app-sm focus:bg-primary focus:text-primary-fg focus:text-xs focus:font-semibold"
@@ -114,13 +118,17 @@ function WorkbenchShell() {
 
       <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
 
-      <main
-        id="workspace-main"
-        className="flex-1 w-full max-w-[1560px] mx-auto px-3 sm:px-4 py-4 grid grid-cols-1 lg:grid-cols-[18.5rem_minmax(0,1fr)] gap-5 items-start"
-      >
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[18.25rem_minmax(0,1fr)]">
         <ResultsRail />
 
-        <div className="min-w-0">
+        <main
+          id="workspace-main"
+          className={
+            isTreeRoute
+              ? "min-w-0 min-h-0 h-[78dvh] lg:h-full overflow-hidden relative bg-bg"
+              : "min-w-0 min-h-0 lg:overflow-y-auto px-4 sm:px-6 xl:px-8 py-5 bg-bg"
+          }
+        >
           {activeRoute === "overview" ? <OverviewPanel /> : null}
           {activeRoute === "skills" ? <SkillsPanel /> : null}
           {activeRoute === "items" ? (
@@ -133,8 +141,9 @@ function WorkbenchShell() {
           {activeRoute === "config" ? <ScenarioPanel /> : null}
           {activeRoute === "compare" ? <ComparePanel /> : null}
           {activeRoute === "calcs" ? <CalcsPanel /> : null}
-        </div>
-      </main>
+          {activeRoute === "build" ? <BuildPage /> : null}
+        </main>
+      </div>
 
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
 
@@ -142,7 +151,7 @@ function WorkbenchShell() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-app border px-3.5 py-2 text-xs font-medium shadow-[var(--shadow-md)] ${
+          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-app border px-3.5 py-2.5 text-xs font-medium shadow-[var(--shadow-md)] ${
             toast.tone === "positive"
               ? "border-positive/40 bg-positive-bg text-positive"
               : toast.tone === "negative"

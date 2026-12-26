@@ -1,52 +1,59 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  ArrowRightIcon,
-  CommandIcon,
-  FolderIcon,
-  PinIcon,
+  BookmarkIcon,
+  FolderOpenIcon,
   Redo2Icon,
   SearchIcon,
-  SparklesIcon,
   Undo2Icon,
 } from "lucide-react";
-import {
-  useBuild,
-  WORKBENCH_ROUTES,
-  type WorkbenchRoute,
-} from "../../engine/BuildProvider";
-import { BUILD_PRESETS } from "../../engine/presets";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
 import {
   Dialog,
   DialogBackdrop,
   DialogContent,
   DialogTitle,
 } from "../../components/ui/Dialog";
+import { Input } from "../../components/ui/Field";
+import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { useI18n } from "../../i18n";
+import type { TranslationKey } from "../../i18n/locales/en";
+
+interface CommandPaletteProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
 
 interface CommandItem {
   id: string;
-  group: string;
+  group: "nav" | "actions" | "builds";
   label: string;
-  hint?: string;
-  kind: "nav" | "action" | "preset" | "build";
+  meta?: string;
   run: () => void;
 }
 
-export function CommandPalette({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (next: boolean) => void;
-}) {
+const ROUTE_ENTRIES: ReadonlyArray<{
+  id: WorkbenchRoute;
+  labelKey: TranslationKey;
+}> = [
+  { id: "overview", labelKey: "nav.overview" },
+  { id: "skills", labelKey: "nav.skills" },
+  { id: "items", labelKey: "nav.items" },
+  { id: "tree", labelKey: "nav.tree" },
+  { id: "config", labelKey: "nav.config" },
+  { id: "compare", labelKey: "nav.compare" },
+  { id: "calcs", labelKey: "nav.calcs" },
+  { id: "build", labelKey: "nav.build" },
+];
+
+export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const { t } = useI18n();
   const {
     setActiveRoute,
     builds,
     activeBuildId,
     selectBuild,
-    loadPreset,
+    stages,
+    activeStageId,
+    selectStage,
     baseline,
     pinBaseline,
     clearBaseline,
@@ -55,81 +62,61 @@ export function CommandPalette({
     undo,
     redo,
   } = useBuild();
-
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
-
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setCursor(0);
-    }
-  }, [open]);
 
   const items = useMemo<CommandItem[]>(() => {
     const out: CommandItem[] = [];
-
-    for (const route of WORKBENCH_ROUTES) {
+    for (const r of ROUTE_ENTRIES) {
       out.push({
-        id: `nav:${route}`,
-        group: t("cmd.groupNav"),
-        label: t(`nav.${route}` as TranslationKey),
-        kind: "nav",
-        run: () => setActiveRoute(route as WorkbenchRoute),
+        id: `nav:${r.id}`,
+        group: "nav",
+        label: t(r.labelKey),
+        meta: `#/${r.id}`,
+        run: () => setActiveRoute(r.id),
       });
     }
-
     out.push({
-      id: "act:pin",
-      group: t("cmd.groupActions"),
+      id: "act:baseline",
+      group: "actions",
       label: baseline ? t("cmd.actionClearBaseline") : t("cmd.actionPinBaseline"),
-      kind: "action",
       run: () => (baseline ? clearBaseline() : pinBaseline()),
     });
-
     if (canUndo) {
       out.push({
         id: "act:undo",
-        group: t("cmd.groupActions"),
+        group: "actions",
         label: t("cmd.actionUndo"),
-        hint: "Ctrl+Z",
-        kind: "action",
+        meta: "Ctrl+Z",
         run: undo,
       });
     }
     if (canRedo) {
       out.push({
         id: "act:redo",
-        group: t("cmd.groupActions"),
+        group: "actions",
         label: t("cmd.actionRedo"),
-        hint: "Ctrl+Y",
-        kind: "action",
+        meta: "Ctrl+Y",
         run: redo,
       });
     }
-
-    for (const preset of BUILD_PRESETS) {
-      out.push({
-        id: `preset:${preset.id}`,
-        group: t("cmd.groupPresets"),
-        label: t(preset.labelKey),
-        kind: "preset",
-        run: () => loadPreset(preset.id),
-      });
-    }
-
     for (const b of builds) {
-      if (b.id === activeBuildId) continue;
       out.push({
-        id: `build:${b.id}`,
-        group: t("cmd.groupBuilds"),
+        id: `bd:${b.id}`,
+        group: "builds",
         label: b.name,
-        hint: `Lv.${b.build.level}`,
-        kind: "build",
+        meta: b.id === activeBuildId ? t("library.activeBadge") : `${b.stages.length}`,
         run: () => selectBuild(b.id),
       });
     }
-
+    for (const s of stages) {
+      if (s.id === activeStageId) continue;
+      out.push({
+        id: `stg:${s.id}`,
+        group: "builds",
+        label: `${t("library.stagesHeading")}: ${s.name}`,
+        run: () => selectStage(s.id),
+      });
+    }
     return out;
   }, [
     t,
@@ -143,108 +130,115 @@ export function CommandPalette({
     redo,
     builds,
     activeBuildId,
-    loadPreset,
     selectBuild,
+    stages,
+    activeStageId,
+    selectStage,
   ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
     return items.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.group.toLowerCase().includes(q),
+      (i) =>
+        i.label.toLowerCase().includes(q) ||
+        (i.meta && i.meta.toLowerCase().includes(q)),
     );
   }, [items, query]);
 
-  const execute = (item: CommandItem | undefined) => {
-    if (!item) return;
+  const execute = (item: CommandItem) => {
     item.run();
+    setQuery("");
     onOpenChange(false);
   };
+
+  const groups = (
+    [
+      {
+        key: "nav" as const,
+        title: t("cmd.groupNav"),
+        rows: filtered.filter((i) => i.group === "nav"),
+      },
+      {
+        key: "actions" as const,
+        title: t("cmd.groupActions"),
+        rows: filtered.filter((i) => i.group === "actions"),
+      },
+      {
+        key: "builds" as const,
+        title: t("cmd.groupBuilds"),
+        rows: filtered.filter((i) => i.group === "builds"),
+      },
+    ] satisfies Array<{
+      key: CommandItem["group"];
+      title: string;
+      rows: CommandItem[];
+    }>
+  ).filter((g) => g.rows.length > 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop />
       <DialogContent className="p-0 overflow-hidden max-w-lg">
         <DialogTitle className="sr-only">{t("cmd.title")}</DialogTitle>
-        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border bg-surface">
+        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border">
           <SearchIcon className="size-4 text-muted shrink-0" aria-hidden="true" />
-          <input
-            type="text"
+          <Input
+            autoFocus
             value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setCursor(0);
-            }}
+            onValueChange={setQuery}
+            placeholder={t("cmd.placeholder")}
+            className="border-0 bg-transparent px-0 focus:outline-none"
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
+              if (e.key === "Enter" && filtered[0]) {
                 e.preventDefault();
-                setCursor((c) => Math.min(filtered.length - 1, c + 1));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setCursor((c) => Math.max(0, c - 1));
-              } else if (e.key === "Enter") {
-                e.preventDefault();
-                execute(filtered[cursor]);
+                execute(filtered[0]);
               }
             }}
-            placeholder={t("cmd.placeholder")}
-            autoFocus
-            className="w-full bg-transparent border-0 text-sm text-fg placeholder:text-muted focus:outline-none"
           />
-          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface-raised border border-border text-muted">
-            ESC
-          </kbd>
         </div>
 
-        <ul className="m-0 p-1.5 list-none max-h-72 overflow-y-auto space-y-0.5">
-          {filtered.length === 0 ? (
-            <li className="py-6 text-center text-xs text-muted">
+        <div className="max-h-80 overflow-y-auto p-2 space-y-3">
+          {groups.length === 0 ? (
+            <p className="text-xs text-muted text-center py-6 m-0">
               {t("cmd.empty")}
-            </li>
+            </p>
           ) : (
-            filtered.map((item, idx) => {
-              const selected = idx === cursor;
-              const Icon =
-                item.kind === "nav"
-                  ? ArrowRightIcon
-                  : item.kind === "preset"
-                    ? SparklesIcon
-                    : item.kind === "build"
-                      ? FolderIcon
-                      : item.id === "act:undo"
-                        ? Undo2Icon
-                        : item.id === "act:redo"
-                          ? Redo2Icon
-                          : item.id === "act:pin"
-                            ? PinIcon
-                            : CommandIcon;
-              return (
-                <li key={item.id}>
+            groups.map((g) => (
+              <div key={g.key} className="space-y-1">
+                <div className="px-2 text-[11px] font-medium text-muted">
+                  {g.title}
+                </div>
+                {g.rows.map((item) => (
                   <button
+                    key={item.id}
                     type="button"
-                    onMouseEnter={() => setCursor(idx)}
                     onClick={() => execute(item)}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-app-sm text-left text-xs border-0 cursor-pointer transition-colors ${
-                      selected
-                        ? "bg-accent text-accent-fg"
-                        : "bg-transparent text-fg hover:bg-surface-raised"
-                    }`}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-app-sm text-xs text-fg hover:bg-surface-raised cursor-pointer text-left transition-colors"
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                      <span className="truncate font-medium">{item.label}</span>
+                    <span className="inline-flex items-center gap-2 truncate">
+                      {item.id === "act:baseline" ? (
+                        <BookmarkIcon className="size-3.5 text-primary shrink-0" />
+                      ) : item.id === "act:undo" ? (
+                        <Undo2Icon className="size-3.5 text-muted shrink-0" />
+                      ) : item.id === "act:redo" ? (
+                        <Redo2Icon className="size-3.5 text-muted shrink-0" />
+                      ) : item.group === "builds" ? (
+                        <FolderOpenIcon className="size-3.5 text-muted shrink-0" />
+                      ) : null}
+                      <span className="truncate">{item.label}</span>
                     </span>
-                    <span className="text-[10px] text-muted font-mono shrink-0">
-                      {item.hint ?? item.group}
-                    </span>
+                    {item.meta ? (
+                      <span className="text-[11px] text-muted font-mono shrink-0">
+                        {item.meta}
+                      </span>
+                    ) : null}
                   </button>
-                </li>
-              );
-            })
+                ))}
+              </div>
+            ))
           )}
-        </ul>
+        </div>
       </DialogContent>
     </Dialog>
   );

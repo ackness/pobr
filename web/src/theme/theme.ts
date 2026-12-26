@@ -2,12 +2,14 @@ export type ThemeMode = "dark" | "light" | "system";
 export type ThemePreset = "slate-amber" | "zinc" | "emerald-studio";
 export type ThemeDensity = "comfortable" | "compact";
 export type ThemeRadius = "none" | "sm" | "md" | "lg";
+export type ThemeFontSize = "sm" | "md" | "lg" | "xl";
 
 export interface ThemeSettings {
   mode: ThemeMode;
   preset: ThemePreset;
   density: ThemeDensity;
   radius: ThemeRadius;
+  fontSize: ThemeFontSize;
   accentHue: number | null;
 }
 
@@ -24,12 +26,19 @@ export const THEME_DENSITIES: readonly ThemeDensity[] = [
   "compact",
 ];
 export const THEME_RADII: readonly ThemeRadius[] = ["none", "sm", "md", "lg"];
+export const THEME_FONT_SIZES: readonly ThemeFontSize[] = [
+  "sm",
+  "md",
+  "lg",
+  "xl",
+];
 
 export const DEFAULT_THEME_SETTINGS: ThemeSettings = {
   mode: "dark",
   preset: "slate-amber",
   density: "comfortable",
-  radius: "md",
+  radius: "sm",
+  fontSize: "md",
   accentHue: null,
 };
 
@@ -70,6 +79,9 @@ export function normalizeThemeSettings(raw: unknown): ThemeSettings {
     radius: isOneOf(THEME_RADII, record.radius)
       ? record.radius
       : DEFAULT_THEME_SETTINGS.radius,
+    fontSize: isOneOf(THEME_FONT_SIZES, record.fontSize)
+      ? record.fontSize
+      : DEFAULT_THEME_SETTINGS.fontSize,
     accentHue,
   };
 }

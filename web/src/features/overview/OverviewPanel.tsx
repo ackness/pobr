@@ -1,491 +1,882 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
-  DownloadIcon,
-  NetworkIcon,
-  PinIcon,
+  CircleIcon,
+  LayersIcon,
   ShieldIcon,
-  SlidersHorizontalIcon,
   SparklesIcon,
   SwordsIcon,
+  TreePineIcon,
+  XIcon,
 } from "lucide-react";
+import { ArtSprite } from "../../components/shared/ArtSprite";
+import { BrandMark } from "../../components/shared/BrandMark";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
 import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
-import { formatMetricValue } from "../../engine/format";
-import { BUILD_PRESETS } from "../../engine/presets";
-import type { MetricId, SampleBuild } from "../../engine/types";
+import { formatDelta, formatMetricValue } from "../../engine/format";
+import { PAPER_SLOT_MAP, cloneBuildSpec } from "../../engine/presets";
+import type { BuildPatch } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
-import { ArtSprite } from "../../components/shared/ArtSprite";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "../../components/ui/Card";
-import { ImportBuildDialog } from "../import/ImportBuildDialog";
 
-const OFFENCE_SUMMARY: readonly MetricId[] = [
-  "combined_dps",
-  "combined_aps",
-  "main_hand_avg_hit",
-  "crit_chance",
-  "crit_mult",
-  "ignite_dps",
-  "bleed_dps",
-  "poison_dps",
-];
-
-const DEFENCE_SUMMARY: readonly MetricId[] = [
-  "ehp",
-  "max_life",
-  "max_es",
-  "max_mana",
-  "armour",
-  "evasion",
-  "block_chance",
-  "worst_max_hit",
-];
-
-interface DiagnosticItem {
-  id: string;
-  severity: "warning" | "info";
-  message: string;
-  actionLabel: string;
-  target: WorkbenchRoute;
+interface AblationRow {
+  key: string;
+  label: string;
+  kind: "item" | "support";
+  dpsDelta: number;
+  dpsPct: number;
+  ehpDelta: number;
+  lifeDelta: number;
 }
 
 export function OverviewPanel() {
   const { t } = useI18n();
   const manifest = useArtManifest();
   const {
+    hasContent,
     build,
-    activeBuildName,
     catalog,
-    localizeSkill,
-    localizeAscendancy,
-    importSummary,
+    ascendancyName,
+    activeBuildName,
+    activeStageName,
+    enemyTier,
     evalReport,
-    sampleBuilds,
-    sampleBuildsLoading,
-    importBuildCode,
-    loadPreset,
-    pinBaseline,
+    baseline,
+    importSummary,
+    skillGroups,
+    activeSkillGroupId,
+    selectSkillGroup,
+    vaultItems,
+    notes,
+    localizeAscendancy,
+    localizeBase,
+    localizeSkill,
+    evalBatch,
+    evalSpec,
     setActiveRoute,
+    updatePoolStats,
+    setClassName,
   } = useBuild();
 
-  const [importingId, setImportingId] = useState<string | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
+  const [dismissBanner, setDismissBanner] = useState(false);
+  const [ablationRows, setAblationRows] = useState<AblationRow[]>([]);
+  const [ablationLoading, setAblationLoading] = useState(false);
+  const [groupDps, setGroupDps] = useState<Record<string, number>>({});
 
-  const handleLoadSample = async (sample: SampleBuild) => {
-    setImportingId(sample.id);
-    setImportError(null);
+  // Compute individual DPS for imported skill groups (up to 8 groups) cleanly
+  useEffect(() => {
+    if (!hasContent || skillGroups.length === 0) {
+      setGroupDps({});
+      return;
+    }
+    const ctrl = new AbortController();
+    let alive = true;
+    void (async () => {
+      const out: Record<string, number> = {};
+      for (const grp of skillGroups.slice(0, 8)) {
+        const mainGem = grp.gems.find((g) => !g.isSupport && g.enabled && g.skillId);
+        if (!mainGem) continue;
+        const spec = cloneBuildSpec(build);
+        spec.skill_level = [mainGem.skillId, mainGem.level];
+        spec.skill_quality = mainGem.quality;
+        spec.skill_set_index = mainGem.statSetIndex;
+        const sups = grp.gems.filter((g) => g.isSupport && g.enabled && g.skillId);
+        spec.linked_supports = sups.map((g) => g.skillId);
+        spec.linked_support_levels = sups
+          .filter((g) => g.level > 1)
+          .map((g) => [g.skillId, g.level]);
+        try {
+          const r = await evalSpec(spec, ctrl.signal);
+          if (!alive) return;
+          out[grp.id] = r.metrics.combined_dps ?? 0;
+        } catch {
+          if (!alive) return;
+        }
+      }
+      if (alive) setGroupDps(out);
+    })();
+    return () => {
+      alive = false;
+      ctrl.abort();
+    };
+  }, [hasContent, skillGroups, build, evalSpec]);
+
+  // Run fast CoW removal ablation automatically when build changes
+  const runAblation = async (signal?: AbortSignal) => {
+    if (!hasContent || !evalReport) {
+      setAblationRows([]);
+      return;
+    }
+    const baseDps = evalReport.metrics.combined_dps ?? 0;
+    const baseEhp = evalReport.metrics.ehp ?? 0;
+    const baseLife = evalReport.metrics.max_life ?? 0;
+
+    const probes: Array<{
+      key: string;
+      label: string;
+      kind: "item" | "support";
+      patches: BuildPatch[];
+    }> = [];
+
+    // Group imported item packets by PoB2 itemId (`import_item_<id>_*`) so each equipped item
+    // is ablated as ONE cohesive piece of gear with its real name & slot label!
+    const vaultById = new Map(vaultItems.map((i) => [i.id, i]));
+    const importedGroups = new Map<string, string[]>();
+    const standalonePackets: typeof build.packets = [];
+
+    for (const pkt of build.packets ?? []) {
+      const m = pkt.instance_id.match(/^import_item_(\d+)_/);
+      if (m) {
+        const id = m[1]!;
+        const list = importedGroups.get(id);
+        if (list) list.push(pkt.instance_id);
+        else importedGroups.set(id, [pkt.instance_id]);
+      } else if (
+        pkt.instance_id.startsWith("ui_slot:") ||
+        pkt.domain.kind === "item" ||
+        pkt.domain.kind === "clipboard"
+      ) {
+        standalonePackets.push(pkt);
+      }
+    }
+
+    const coveredSlots = new Set<string>();
+    for (const [itemId, instIds] of importedGroups.entries()) {
+      const meta = vaultById.get(itemId);
+      const slotLbl = meta?.assignedSlot
+        ? t(PAPER_SLOT_MAP.get(meta.assignedSlot)!.labelKey)
+        : "";
+      if (meta?.assignedSlot) {
+        const engSlot = PAPER_SLOT_MAP.get(meta.assignedSlot)?.engineSlot;
+        if (engSlot) coveredSlots.add(engSlot);
+      }
+      const label = meta
+        ? slotLbl
+          ? `${meta.title} · ${slotLbl}`
+          : meta.title
+        : `Item #${itemId}`;
+      probes.push({
+        key: `imp:${itemId}`,
+        label,
+        kind: "item",
+        patches: instIds.map((instance_id) => ({
+          op: "remove_packet",
+          instance_id,
+        })),
+      });
+    }
+
+    for (const pkt of standalonePackets.slice(0, 8)) {
+      const slotKey = pkt.instance_id.replace(/^ui_slot:/, "");
+      const metaSlot = PAPER_SLOT_MAP.get(slotKey as never);
+      const label = metaSlot
+        ? `${pkt.provenance.entity_id || slotKey} · ${t(metaSlot.labelKey)}`
+        : pkt.provenance.entity_id || pkt.instance_id;
+      probes.push({
+        key: `pkt:${pkt.instance_id}`,
+        label,
+        kind: "item",
+        patches: [{ op: "remove_packet", instance_id: pkt.instance_id }],
+      });
+    }
+
+    // Also probe equipped bases for slots without item mod packets (e.g. blank/starter gear)
+    const seenSlots = new Set<string>();
+    for (const [slot, baseId] of build.equipped_bases ?? []) {
+      if (coveredSlots.has(slot)) continue;
+      const dedupeKey = `${slot}:${baseId}`;
+      if (seenSlots.has(dedupeKey)) continue;
+      seenSlots.add(dedupeKey);
+      probes.push({
+        key: `base:${dedupeKey}`,
+        label: localizeBase(baseId),
+        kind: "item",
+        patches: [{ op: "unequip_base", slot }],
+      });
+    }
+
+    if (probes.length === 0) {
+      setAblationRows([]);
+      return;
+    }
+
+    setAblationLoading(true);
     try {
-      await importBuildCode(sample.code);
-    } catch (err) {
-      setImportError(err instanceof Error ? err.message : String(err));
+      const res = await evalBatch(
+        probes.map((p) => p.patches),
+        ["combined_dps", "ehp", "max_life"],
+        signal,
+      );
+      if (!res || signal?.aborted) return;
+      const stride = res.metric_ids.length;
+      const rows: AblationRow[] = probes
+        .map((p, idx) => {
+          const afterDps = res.values[idx * stride] ?? baseDps;
+          const afterEhp = res.values[idx * stride + 1] ?? baseEhp;
+          const afterLife = res.values[idx * stride + 2] ?? baseLife;
+          const dpsDelta = baseDps - afterDps;
+          const dpsPct = baseDps > 0 ? (dpsDelta / baseDps) * 100 : 0;
+          return {
+            key: p.key,
+            label: p.label,
+            kind: p.kind,
+            dpsDelta,
+            dpsPct,
+            ehpDelta: baseEhp - afterEhp,
+            lifeDelta: baseLife - afterLife,
+          };
+        })
+        .filter(
+          (r) =>
+            Math.abs(r.dpsDelta) > 0.5 ||
+            Math.abs(r.ehpDelta) > 1 ||
+            Math.abs(r.lifeDelta) > 1,
+        )
+        .sort(
+          (a, b) =>
+            Math.abs(b.dpsPct) - Math.abs(a.dpsPct) ||
+            Math.abs(b.ehpDelta) - Math.abs(a.ehpDelta),
+        )
+        .slice(0, 10);
+      setAblationRows(rows);
     } finally {
-      setImportingId(null);
+      if (!signal?.aborted) setAblationLoading(false);
     }
   };
 
+  useEffect(() => {
+    if (!hasContent || !evalReport) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      void runAblation(ctrl.signal);
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasContent, evalReport?.metrics.combined_dps, evalReport?.metrics.ehp]);
+
   const metrics = evalReport?.metrics ?? {};
-  const gate = evalReport?.coverage_gate;
-  const mainSkillId = build.skill_level?.[0];
-  const mainSkillMeta = mainSkillId ? catalog?.skillById.get(mainSkillId) : undefined;
-  const skillFrame = resolveSkillSprite(
-    manifest,
-    mainSkillId,
-    mainSkillMeta?.base_id,
-  );
 
-  const classDisplay = build.class_name
-    ? localizeAscendancy(build.class_name, build.class_name)
-    : "";
-
-  const diagnostics: DiagnosticItem[] = [];
-  if (!mainSkillId) {
-    diagnostics.push({
-      id: "no-skill",
-      severity: "warning",
-      message: t("overview.diagNoSkill"),
-      actionLabel: t("overview.quickJumpSkills"),
-      target: "skills",
-    });
-  }
-  if (evalReport) {
-    for (const [resId, nameKey] of [
-      ["fire_res", "metric.fire_res"],
-      ["cold_res", "metric.cold_res"],
-      ["lightning_res", "metric.lightning_res"],
-    ] as const) {
-      const val = metrics[resId] ?? 0;
-      if (val < 75) {
-        diagnostics.push({
-          id: `low-${resId}`,
-          severity: "warning",
-          message: t("overview.diagLowRes", {
-            element: t(nameKey),
-            value: `${val.toFixed(0)}%`,
+  const bottlenecks = useMemo(() => {
+    const list: Array<{
+      id: string;
+      text: string;
+      route: WorkbenchRoute;
+      action: string;
+      tone: "warning" | "negative";
+    }> = [];
+    if (!build.skill_level?.[0]) {
+      list.push({
+        id: "no_skill",
+        text: t("overview.diagNoSkill"),
+        route: "skills",
+        action: t("overview.quickJumpSkills"),
+        tone: "negative",
+      });
+    }
+    const resChecks: Array<[TranslationKey, number | undefined]> = [
+      ["metric.fire_res", metrics.fire_res],
+      ["metric.cold_res", metrics.cold_res],
+      ["metric.lightning_res", metrics.lightning_res],
+    ];
+    for (const [k, v] of resChecks) {
+      if (v !== undefined && v < 75) {
+        list.push({
+          id: k,
+          text: t("overview.diagLowRes", {
+            element: t(k),
+            value: `${v.toFixed(0)}%`,
           }),
-          actionLabel: t("overview.quickJumpItems"),
-          target: "items",
+          route: "items",
+          action: t("overview.quickJumpItems"),
+          tone: "warning",
         });
       }
     }
-    if ((metrics.chaos_res ?? 0) < 0) {
-      diagnostics.push({
-        id: "low-chaos",
-        severity: "info",
-        message: t("overview.diagLowChaosRes", {
-          value: `${(metrics.chaos_res ?? 0).toFixed(0)}%`,
+    if (metrics.chaos_res !== undefined && metrics.chaos_res < 0) {
+      list.push({
+        id: "chaos_res",
+        text: t("overview.diagLowChaosRes", {
+          value: `${metrics.chaos_res.toFixed(0)}%`,
         }),
-        actionLabel: t("overview.quickJumpItems"),
-        target: "items",
+        route: "items",
+        action: t("overview.quickJumpItems"),
+        tone: "warning",
       });
     }
-    if (gate && !evalReport.complete) {
-      diagnostics.push({
-        id: "incomplete-gate",
-        severity: "warning",
-        message: t("overview.diagIncomplete", {
-          count: gate.unsupported.length + gate.ambiguous.length,
+    if (evalReport && !evalReport.complete) {
+      list.push({
+        id: "incomplete",
+        text: t("overview.diagIncomplete", {
+          count: evalReport.coverage_gate.unsupported.length,
         }),
-        actionLabel: t("overview.quickJumpCalcs"),
-        target: "calcs",
+        route: "calcs",
+        action: t("overview.quickJumpCalcs"),
+        tone: "warning",
       });
     }
-    if (metrics.ehp === undefined) {
-      diagnostics.push({
-        id: "no-ehp",
-        severity: "info",
-        message: t("overview.diagNoEhp"),
-        actionLabel: t("overview.quickJumpConfig"),
-        target: "config",
-      });
-    }
-  }
+    return list;
+  }, [build.skill_level, metrics, evalReport, t]);
 
-  const quickCards: Array<{
-    route: WorkbenchRoute;
-    icon: typeof SparklesIcon;
-    label: string;
-    detail: string;
-  }> = [
-    {
-      route: "skills",
-      icon: SparklesIcon,
-      label: t("overview.quickJumpSkills"),
-      detail: t("overview.quickSkillsMeta", {
-        skill: mainSkillId ? localizeSkill(mainSkillId) : "—",
-        supports: (build.linked_supports ?? []).length + (build.supports ?? []).length,
-      }),
-    },
-    {
-      route: "items",
-      icon: ShieldIcon,
-      label: t("overview.quickJumpItems"),
-      detail: t("overview.quickItemsMeta", {
-        items: (build.equipped_bases ?? []).length,
-        packets: (build.packets ?? []).length,
-      }),
-    },
-    {
-      route: "tree",
-      icon: NetworkIcon,
-      label: t("overview.quickJumpTree"),
-      detail: t("overview.quickTreeMeta", {
-        count: (build.allocated_passives ?? []).length,
-      }),
-    },
-    {
-      route: "config",
-      icon: SlidersHorizontalIcon,
-      label: t("overview.quickJumpConfig"),
-      detail: t("overview.quickConfigMeta", {
-        level: build.scenario?.enemy_level ?? build.level,
-        conds: (build.scenario?.conditions ?? []).length,
-      }),
-    },
-  ];
+  /* ── Empty State (Clean welcome hero — zero hardcoded starter presets!) ── */
+  if (!hasContent) {
+    const startBlankWorkflow = () => {
+      setClassName(build.class_name || "Warrior");
+      updatePoolStats({ level: 80 });
+      setActiveRoute("skills");
+    };
 
-  return (
-    <div className="space-y-[var(--space-gap)]">
-      {/* Identity Header */}
-      <Card>
-        <CardHeader className="flex-wrap gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {skillFrame ? (
-              <ArtSprite
-                manifest={manifest}
-                frame={skillFrame}
-                size={44}
-                className="rounded-app border border-border bg-bg shrink-0"
-              />
-            ) : null}
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-base truncate">
-                  {activeBuildName || t("overview.defaultBuildTitle")}
-                </CardTitle>
-                <Badge variant="neutral" className="font-mono tabular-nums">
-                  Lv.{build.level}
-                </Badge>
-                {classDisplay ? (
-                  <Badge variant="primary">{classDisplay}</Badge>
-                ) : null}
-                {importSummary?.ascendancy_name ? (
-                  <Badge variant="outline">
-                    {localizeAscendancy(
-                      importSummary.ascendancy_name,
-                      importSummary.ascendancy_name,
-                    )}
-                  </Badge>
-                ) : null}
-              </div>
-              <CardDescription className="mt-1">
-                {importSummary
-                  ? t("overview.importedSubtitle", {
-                      level: importSummary.level,
-                      skill: mainSkillId
-                        ? localizeSkill(mainSkillId)
-                        : importSummary.main_skill || "—",
-                      passives: (build.allocated_passives ?? []).length,
-                    })
-                  : t("overview.defaultSubtitle", {
-                      level: build.level,
-                      items: (build.equipped_bases ?? []).length,
-                      passives: (build.allocated_passives ?? []).length,
-                    })}
-              </CardDescription>
-            </div>
+    const steps: Array<{
+      label: string;
+      route: WorkbenchRoute;
+      icon: typeof SwordsIcon;
+    }> = [
+      { label: t("overview.guideStepClass"), route: "build", icon: SparklesIcon },
+      { label: t("overview.guideStepSkill"), route: "skills", icon: SwordsIcon },
+      { label: t("overview.guideStepSupports"), route: "skills", icon: LayersIcon },
+      { label: t("overview.guideStepGear"), route: "items", icon: ShieldIcon },
+      { label: t("overview.guideStepTree"), route: "tree", icon: TreePineIcon },
+      { label: t("overview.guideStepConfig"), route: "config", icon: AlertTriangleIcon },
+    ];
+
+    return (
+      <div className="min-h-[72dvh] flex flex-col items-center justify-center py-10 px-4">
+        <div className="max-w-2xl w-full text-center space-y-6">
+          <BrandMark className="size-12 mx-auto opacity-95" />
+          <div className="space-y-2.5">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-fg m-0">
+              {t("overview.emptyTitle")}
+            </h1>
+            <p className="text-sm text-muted max-w-xl mx-auto leading-relaxed m-0">
+              {t("overview.emptyDesc")}
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <ImportBuildDialog />
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setActiveRoute("build")}
+              className="px-5"
+            >
+              {t("overview.emptyCta")}
+              <ArrowRightIcon className="size-4" aria-hidden="true" />
+            </Button>
             <Button
               variant="outline"
-              size="sm"
-              disabled={!evalReport}
-              onClick={() => pinBaseline()}
+              size="md"
+              onClick={startBlankWorkflow}
+              className="px-5"
             >
-              <PinIcon className="size-3.5" aria-hidden="true" />
-              {t("results.pinBaseline")}
+              {t("overview.startBlankCta")}
             </Button>
           </div>
-        </CardHeader>
-      </Card>
 
-      {/* Quick-Jump Workbench Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-        {quickCards.map(({ route, icon: Icon, label, detail }) => (
-          <button
-            key={route}
-            type="button"
-            onClick={() => setActiveRoute(route)}
-            className="group text-left rounded-app border border-border bg-surface hover:border-primary/60 hover:bg-surface-raised/60 px-3 py-2.5 cursor-pointer transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-fg">
-                <Icon className="size-3.5 text-primary shrink-0" aria-hidden="true" />
-                {label}
-              </span>
-              <ArrowRightIcon
-                className="size-3.5 text-muted group-hover:text-primary group-hover:translate-x-0.5 transition-all"
-                aria-hidden="true"
-              />
+          {/* Clear 6-step roadmap for building a brand-new BD from scratch */}
+          <div className="pt-6 border-t border-border text-left">
+            <div className="text-xs font-semibold text-fg-subtle mb-3">
+              {t("overview.guideTitle")}
             </div>
-            <div className="text-[11px] text-muted font-mono truncate mt-1">
-              {detail}
-            </div>
-          </button>
-        ))}
-      </div>
-
-      {/* Actionable Build Diagnostics */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-1.5">
-            {diagnostics.length === 0 ? (
-              <CheckCircle2Icon className="size-3.5 text-positive" aria-hidden="true" />
-            ) : (
-              <AlertTriangleIcon className="size-3.5 text-warning" aria-hidden="true" />
-            )}
-            {t("overview.diagnosticsTitle")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {diagnostics.length === 0 ? (
-            <p className="text-xs text-positive m-0">{t("overview.diagnosticsClear")}</p>
-          ) : (
-            <ul className="m-0 p-0 list-none divide-y divide-border text-xs">
-              {diagnostics.map((d) => (
-                <li
-                  key={d.id}
-                  className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className={`size-2 rounded-full shrink-0 ${
-                        d.severity === "warning" ? "bg-warning" : "bg-primary"
-                      }`}
-                    />
-                    <span className="text-fg">{d.message}</span>
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setActiveRoute(d.target)}
-                  >
-                    {d.actionLabel}
-                    <ArrowRightIcon className="size-3" aria-hidden="true" />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Offence & Defence Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--space-gap)]">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-1.5">
-              <SwordsIcon className="size-3.5 text-primary" aria-hidden="true" />
-              {t("overview.offenceTitle")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 m-0">
-              {OFFENCE_SUMMARY.map((id) => (
-                <div key={id} className="min-w-0">
-                  <dt className="text-[11px] text-muted truncate">
-                    {t(`metric.${id}` as TranslationKey)}
-                  </dt>
-                  <dd className="text-sm font-mono font-semibold tabular-nums text-fg m-0 mt-0.5">
-                    {formatMetricValue(id, metrics[id])}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-1.5">
-              <ShieldIcon className="size-3.5 text-primary" aria-hidden="true" />
-              {t("overview.defenceTitle")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 m-0">
-              {DEFENCE_SUMMARY.map((id) => (
-                <div key={id} className="min-w-0">
-                  <dt className="text-[11px] text-muted truncate">
-                    {t(`metric.${id}` as TranslationKey)}
-                  </dt>
-                  <dd className="text-sm font-mono font-semibold tabular-nums text-fg m-0 mt-0.5">
-                    {formatMetricValue(id, metrics[id])}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Starter Presets */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-1.5">
-            <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
-            {t("library.presetsHeading")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {BUILD_PRESETS.map((preset) => (
-              <div
-                key={preset.id}
-                className="flex items-center justify-between gap-2 rounded-app-sm border border-border bg-bg px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-fg truncate">
-                    {t(preset.labelKey)}
-                  </div>
-                  <div className="text-[11px] text-muted font-mono mt-0.5">
-                    {preset.build.class_name ?? "Sandbox"} · Lv.{preset.build.level}
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => loadPreset(preset.id)}
-                >
-                  {t("overview.loadSample")}
-                </Button>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Remote Reference PoB2 Builds (when available via HTTP API) */}
-      {(sampleBuilds.length > 0 || sampleBuildsLoading) ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle className="flex items-center gap-1.5">
-                <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
-                {t("overview.sampleBuildsTitle")}
-              </CardTitle>
-              <CardDescription>{t("overview.sampleBuildsDesc")}</CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {importError ? (
-              <p className="text-xs text-negative font-mono m-0">{importError}</p>
-            ) : null}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {sampleBuilds.map((sample) => {
-                const busy = importingId === sample.id;
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {steps.map((st, idx) => {
+                const Icon = st.icon;
                 return (
-                  <div
-                    key={sample.id}
-                    className="flex items-center justify-between gap-3 rounded-app-sm bg-bg px-3 py-2.5 border border-border"
+                  <button
+                    key={st.label}
+                    type="button"
+                    onClick={() => setActiveRoute(st.route)}
+                    className="flex items-center gap-2.5 rounded-app border border-border bg-surface px-3 py-2.5 text-left hover:border-primary/50 hover:bg-surface-raised cursor-pointer transition-colors"
                   >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-fg truncate m-0">
-                        {sample.title}
-                      </p>
-                      <p className="text-[11px] text-muted font-mono tabular-nums m-0 mt-0.5">
-                        Lv.{sample.level}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={busy || importingId !== null}
-                      onClick={() => void handleLoadSample(sample)}
-                    >
-                      <DownloadIcon className="size-3" aria-hidden="true" />
-                      {busy ? t("overview.loadingSample") : t("overview.loadSample")}
-                    </Button>
-                  </div>
+                    <span className="size-6 rounded-full bg-bg border border-border flex items-center justify-center text-[11px] font-mono text-primary shrink-0">
+                      {idx + 1}
+                    </span>
+                    <span className="text-xs text-fg font-medium truncate flex-1">
+                      {st.label}
+                    </span>
+                    <Icon className="size-3.5 text-muted shrink-0" aria-hidden="true" />
+                  </button>
                 );
               })}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ── Loaded Build Overview ── */
+  const displayClass = ascendancyName
+    ? localizeAscendancy(ascendancyName, ascendancyName)
+    : localizeAscendancy(build.class_name ?? "Warrior", build.class_name ?? "Warrior");
+  const mainSkillId = build.skill_level?.[0];
+  const passiveCount = build.allocated_passives?.length ?? 0;
+  const gearCount = build.equipped_bases?.length ?? 0;
+  const supportCount =
+    (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);
+
+  const checklistItems = [
+    { done: Boolean(build.class_name), label: t("overview.guideStepClass"), route: "build" as WorkbenchRoute },
+    { done: Boolean(mainSkillId), label: t("overview.guideStepSkill"), route: "skills" as WorkbenchRoute },
+    { done: supportCount >= 2, label: t("overview.guideStepSupports"), route: "skills" as WorkbenchRoute },
+    { done: gearCount >= 3, label: t("overview.guideStepGear"), route: "items" as WorkbenchRoute },
+    { done: passiveCount >= 5, label: t("overview.guideStepTree"), route: "tree" as WorkbenchRoute },
+  ];
+  const showBuildGuide = checklistItems.some((c) => !c.done);
+
+  const maxGroupDps = Math.max(1, ...Object.values(groupDps));
+
+  return (
+    <div className="space-y-6">
+      {/* Editorial Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight text-fg m-0">
+              {activeBuildName}
+            </h1>
+            <Badge variant="outline">{activeStageName}</Badge>
+            <Badge variant="primary">
+              {t(`enemyTier.${enemyTier}` as TranslationKey)}
+            </Badge>
+          </div>
+          <p className="text-xs text-muted m-0 mt-1">
+            {displayClass} · Lv.{build.level}
+            {mainSkillId ? ` · ${localizeSkill(mainSkillId)}` : ""}
+            {` · ${gearCount} ${t("paper.body")} · ${passiveCount} ${t("import.passivesLabel")}`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("skills")}>
+            {t("overview.quickJumpSkills")}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("items")}>
+            {t("overview.quickJumpItems")}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("tree")}>
+            {t("overview.quickJumpTree")}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("config")}>
+            {t("overview.quickJumpConfig")}
+          </Button>
+        </div>
+      </div>
+
+      {/* Dismissible Import Verification Notice */}
+      {importSummary && !dismissBanner ? (
+        <div className="rounded-app border border-primary/30 bg-accent/45 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-fg">
+            <span>{t("overview.importBanner")}</span>
+            <button
+              type="button"
+              onClick={() => setActiveRoute("config")}
+              className="text-primary font-semibold hover:underline cursor-pointer"
+            >
+              {t("overview.importBannerConfig")} ›
+            </button>
+            {evalReport && evalReport.coverage_gate.unsupported.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setActiveRoute("calcs")}
+                className="text-warning font-medium hover:underline cursor-pointer"
+              >
+                {t("overview.importBannerUnmodeled", {
+                  count: evalReport.coverage_gate.unsupported.length,
+                })}
+              </button>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissBanner(true)}
+            aria-label={t("settings.close")}
+            className="text-muted hover:text-fg cursor-pointer"
+          >
+            <XIcon className="size-4" />
+          </button>
+        </div>
       ) : null}
+
+      {/* Top 4 Hairline KPI Tiles */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {(
+          [
+            {
+              label: t("metric.combined_dps"),
+              val: formatMetricValue("combined_dps", metrics.combined_dps),
+              sub: mainSkillId ? localizeSkill(mainSkillId) : "—",
+              accent: "text-primary",
+              delta:
+                baseline?.metrics.combined_dps !== undefined &&
+                metrics.combined_dps !== undefined
+                  ? metrics.combined_dps - baseline.metrics.combined_dps
+                  : undefined,
+              metric: "combined_dps",
+            },
+            {
+              label: t("metric.ehp"),
+              val: formatMetricValue("ehp", metrics.ehp),
+              sub: `${t("metric.armour")} ${formatMetricValue("armour", metrics.armour)} · ${t("metric.evade_chance")} ${formatMetricValue("evade_chance", metrics.evade_chance)}`,
+              accent: "text-fg",
+              delta:
+                baseline?.metrics.ehp !== undefined && metrics.ehp !== undefined
+                  ? metrics.ehp - baseline.metrics.ehp
+                  : undefined,
+              metric: "ehp",
+            },
+            {
+              label: `${t("metric.max_life")} / ${t("metric.max_es")}`,
+              val: `${formatMetricValue("max_life", metrics.max_life)} / ${formatMetricValue("max_es", metrics.max_es)}`,
+              sub: `${t("metric.max_mana")} ${formatMetricValue("max_mana", metrics.max_mana)}`,
+              accent: "text-[var(--color-life)]",
+              delta:
+                baseline?.metrics.max_life !== undefined &&
+                metrics.max_life !== undefined
+                  ? metrics.max_life - baseline.metrics.max_life
+                  : undefined,
+              metric: "max_life",
+            },
+            {
+              label: t("metric.worst_max_hit"),
+              val: formatMetricValue("worst_max_hit", metrics.worst_max_hit),
+              sub: `${t("metric.phys_max_hit")} ${formatMetricValue("phys_max_hit", metrics.phys_max_hit)}`,
+              accent: "text-fg",
+              delta:
+                baseline?.metrics.worst_max_hit !== undefined &&
+                metrics.worst_max_hit !== undefined
+                  ? metrics.worst_max_hit - baseline.metrics.worst_max_hit
+                  : undefined,
+              metric: "worst_max_hit",
+            },
+          ] as const
+        ).map((tile) => (
+          <div
+            key={tile.label}
+            className="rounded-app border border-border bg-surface px-4 py-3.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs text-muted">
+              <span className="truncate">{tile.label}</span>
+              {tile.delta !== undefined && Math.abs(tile.delta) > 1e-3 ? (
+                <span
+                  className={
+                    tile.delta > 0
+                      ? "text-[11px] font-semibold text-positive tabular-nums"
+                      : "text-[11px] font-semibold text-negative tabular-nums"
+                  }
+                >
+                  {formatDelta(tile.delta, tile.metric)}
+                </span>
+              ) : null}
+            </div>
+            <div
+              className={`mt-1.5 text-2xl font-bold tracking-tight tabular-nums ${tile.accent}`}
+            >
+              {tile.val}
+            </div>
+            <div className="mt-1 text-[11px] text-muted truncate">{tile.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Build-from-scratch checklist banner (only shown while build is still early) */}
+      {showBuildGuide ? (
+        <section className="rounded-app border border-border bg-surface p-4 space-y-2.5">
+          <div className="text-xs font-semibold text-fg">
+            {t("overview.guideTitle")}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+            {checklistItems.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => setActiveRoute(item.route)}
+                className={`flex items-center gap-2 rounded-app-sm border px-2.5 py-2 text-xs text-left cursor-pointer transition-colors ${
+                  item.done
+                    ? "border-positive/30 bg-positive-bg/40 text-fg-subtle"
+                    : "border-border bg-bg/60 text-fg hover:border-primary/50"
+                }`}
+              >
+                {item.done ? (
+                  <CheckCircle2Icon className="size-3.5 text-positive shrink-0" />
+                ) : (
+                  <CircleIcon className="size-3.5 text-muted shrink-0" />
+                )}
+                <span className="truncate">{item.label}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Ultrawide 2-col / 3-col Adaptive Workbench Grid */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.15fr)] 2xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.15fr)_minmax(0,0.8fr)] gap-5 items-start">
+        {/* Column 1: Actionable Bottlenecks + Per-Skill-Group DPS */}
+        <div className="space-y-5 min-w-0">
+          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+            <h2 className="text-sm font-semibold text-fg m-0">
+              {t("overview.diagnosticsTitle")}
+            </h2>
+            {bottlenecks.length === 0 ? (
+              <div className="flex items-center gap-2 text-xs text-positive">
+                <CheckCircle2Icon className="size-4 shrink-0" />
+                <span>{t("overview.diagnosticsClear")}</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-border">
+                {bottlenecks.map((b) => (
+                  <div
+                    key={b.id}
+                    className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertTriangleIcon
+                        className={`size-3.5 shrink-0 ${
+                          b.tone === "negative" ? "text-negative" : "text-warning"
+                        }`}
+                      />
+                      <span className="text-fg truncate">{b.text}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveRoute(b.route)}
+                      className="text-primary hover:underline font-medium shrink-0 cursor-pointer"
+                    >
+                      {b.action} ›
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+            <div>
+              <h2 className="text-sm font-semibold text-fg m-0">
+                {t("overview.skillDamageTitle")}
+              </h2>
+              <p className="text-xs text-muted m-0 mt-0.5">
+                {t("overview.skillDamageDesc")}
+              </p>
+            </div>
+            {skillGroups.length === 0 ? (
+              <div className="text-xs text-muted py-2">
+                {mainSkillId
+                  ? `${localizeSkill(mainSkillId)} · ${formatMetricValue("combined_dps", metrics.combined_dps)} DPS`
+                  : t("overview.diagNoSkill")}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {skillGroups.slice(0, 8).map((grp) => {
+                  const mainGem =
+                    grp.gems.find((g) => !g.isSupport && g.skillId) ?? grp.gems[0];
+                  const active = grp.id === activeSkillGroupId;
+                  const dps = active
+                    ? (metrics.combined_dps ?? groupDps[grp.id] ?? 0)
+                    : (groupDps[grp.id] ?? 0);
+                  const pct = maxGroupDps > 0 ? Math.min(100, (dps / maxGroupDps) * 100) : 0;
+                  const entry = mainGem?.skillId
+                    ? catalog?.skillById.get(mainGem.skillId)
+                    : undefined;
+                  const sprite = resolveSkillSprite(
+                    manifest,
+                    mainGem?.skillId,
+                    entry?.base_id,
+                  );
+
+                  return (
+                    <button
+                      key={grp.id}
+                      type="button"
+                      onClick={() => selectSkillGroup(grp.id)}
+                      className={`w-full rounded-app-sm border px-3 py-2 text-left cursor-pointer transition-colors ${
+                        active
+                          ? "border-primary/50 bg-accent/55"
+                          : "border-border/70 bg-bg/40 hover:border-border-strong"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {sprite ? (
+                            <ArtSprite
+                              manifest={manifest}
+                              frame={sprite}
+                              size={20}
+                              className="shrink-0 rounded-[3px]"
+                            />
+                          ) : null}
+                          <span className="font-medium text-fg truncate">
+                            {mainGem?.skillId
+                              ? localizeSkill(mainGem.skillId)
+                              : mainGem?.nameSpec || grp.label || grp.id}
+                          </span>
+                          <span className="text-[11px] text-muted shrink-0">
+                            {grp.gems.filter((g) => g.isSupport && g.enabled).length} 辅
+                          </span>
+                        </div>
+                        <span className="font-semibold text-primary tabular-nums shrink-0">
+                          {formatMetricValue("combined_dps", dps)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1 rounded-full bg-border/60 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-primary/80"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Column 2: Real CoW Removal Ablation Impact */}
+        <section className="rounded-app border border-border bg-surface p-4 space-y-3 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-fg m-0">
+                {t("overview.ablationTitle")}
+              </h2>
+              <p className="text-xs text-muted m-0 mt-0.5">
+                {t("overview.ablationDesc")}
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={ablationLoading}
+              onClick={() => void runAblation()}
+            >
+              {ablationLoading
+                ? t("overview.ablationRunning")
+                : t("overview.ablationRun")}
+            </Button>
+          </div>
+
+          {ablationRows.length === 0 ? (
+            <p className="text-xs text-muted py-4 m-0">
+              {ablationLoading
+                ? t("overview.ablationRunning")
+                : t("overview.ablationEmpty")}
+            </p>
+          ) : (
+            <div className="divide-y divide-border">
+              {ablationRows.map((row) => (
+                <div key={row.key} className="py-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-fg truncate">
+                      {row.label}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      {Math.abs(row.dpsDelta) > 0.5 ? (
+                        <span
+                          className={
+                            row.dpsDelta > 0
+                              ? "font-semibold text-primary"
+                              : "font-semibold text-negative"
+                          }
+                        >
+                          {row.dpsDelta > 0 ? "-" : "+"}
+                          {Math.abs(row.dpsPct).toFixed(1)}% DPS
+                        </span>
+                      ) : null}
+                      {Math.abs(row.lifeDelta) > 1 ? (
+                        <span className="text-[11px] text-[var(--color-life)]">
+                          {row.lifeDelta > 0 ? "-" : "+"}
+                          {Math.abs(row.lifeDelta).toFixed(0)} {t("metric.max_life")}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-border/60 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-primary/75"
+                      style={{
+                        width: `${Math.min(100, Math.max(4, Math.abs(row.dpsPct)))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Column 3 (3rd col on ultrawide 2xl, below on smaller): Coverage & Notes */}
+        <div className="space-y-5 min-w-0 xl:col-span-2 2xl:col-span-1">
+          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-fg m-0">
+                {t("results.coverageTitle")}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveRoute("calcs")}
+                className="text-xs text-primary hover:underline cursor-pointer"
+              >
+                {t("results.inspectCoverage")} ›
+              </button>
+            </div>
+            {evalReport ? (
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-app-sm border border-border bg-bg/50 py-2 px-1">
+                  <div className="text-[11px] text-muted">
+                    {t("results.modeledSlots")}
+                  </div>
+                  <div className="text-sm font-bold text-positive tabular-nums mt-0.5">
+                    {evalReport.coverage_gate.modeled_slots}
+                  </div>
+                </div>
+                <div className="rounded-app-sm border border-border bg-bg/50 py-2 px-1">
+                  <div className="text-[11px] text-muted">
+                    {t("results.noCombatSlots")}
+                  </div>
+                  <div className="text-sm font-bold text-fg-subtle tabular-nums mt-0.5">
+                    {evalReport.coverage_gate.no_combat_slots}
+                  </div>
+                </div>
+                <div className="rounded-app-sm border border-border bg-bg/50 py-2 px-1">
+                  <div className="text-[11px] text-muted">
+                    {t("plan.incomplete")}
+                  </div>
+                  <div
+                    className={`text-sm font-bold tabular-nums mt-0.5 ${
+                      evalReport.coverage_gate.unsupported.length > 0
+                        ? "text-warning"
+                        : "text-positive"
+                    }`}
+                  >
+                    {evalReport.coverage_gate.unsupported.length}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+            <p className="text-xs text-muted m-0 leading-relaxed">
+              {evalReport?.complete
+                ? t("results.coverageCompleteDesc")
+                : t("results.coverageIncompleteDesc")}
+            </p>
+          </section>
+
+          {notes ? (
+            <section className="rounded-app border border-border bg-surface p-4 space-y-2">
+              <h2 className="text-sm font-semibold text-fg m-0">
+                {t("library.notesHeading")}
+              </h2>
+              <p className="text-xs text-fg-subtle whitespace-pre-wrap m-0 leading-relaxed max-h-48 overflow-y-auto">
+                {notes}
+              </p>
+            </section>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

@@ -43,12 +43,41 @@
   --space-panel-tight: 0.75rem;
   --space-gap: 0.875rem;
   --row-h: 2.25rem;
-  --control-h: 2.125rem;
-  --text-base-size: 0.875rem;
+  --control-h: 2.25rem;
+  --text-base-size: 0.9375rem;
+
+  /* PoE2 semantic accents (inherited by all themes unless overridden) */
+  --color-life: #ed8b7e;
+  --color-mana: #9aaff1;
+  --color-es: #72c4dd;
+  --color-fire: #ef8a65;
+  --color-cold: #75b9ef;
+  --color-lightning: #e8cf6b;
+  --color-chaos: #c88ce0;
+  --rarity-normal: #c8c8c8;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #e6c86e;
+  --rarity-unique: #d97a38;
+  --rarity-gem: #2cb3a5;
 
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.14);
   --shadow-md: 0 8px 24px oklch(0 0 0 / 0.24);
   --shadow-lg: 0 18px 48px oklch(0 0 0 / 0.38);
+}
+
+/* Configurable root UI font scale (scales all Tailwind rem typography cleanly) */
+:root[data-font-size="sm"] {
+  font-size: 14.5px;
+}
+:root,
+:root[data-font-size="md"] {
+  font-size: 16px;
+}
+:root[data-font-size="lg"] {
+  font-size: 17.5px;
+}
+:root[data-font-size="xl"] {
+  font-size: 19px;
 }
 
 /* Density scales */
@@ -58,16 +87,16 @@
   --space-gap: 1rem;
   --row-h: 2.5rem;
   --control-h: 2.25rem;
-  --text-base-size: 0.875rem;
+  --text-base-size: 0.9375rem;
 }
 
 :root[data-density="compact"] {
   --space-panel: 0.75rem;
   --space-panel-tight: 0.5rem;
   --space-gap: 0.625rem;
-  --row-h: 1.95rem;
-  --control-h: 1.875rem;
-  --text-base-size: 0.8125rem;
+  --row-h: 2rem;
+  --control-h: 1.95rem;
+  --text-base-size: 0.875rem;
 }
 
 /* Radius scales */
@@ -95,60 +124,84 @@
   --radius-lg: 1rem;
 }
 
-/* Preset 1: Slate Amber (PoE2 slate & warm amber) */
+/* Preset 1: PoBR Forge (Obsidian & Antique Gold — matching pobr.win two-surface discipline) */
 :root,
 :root[data-theme="slate-amber"][data-mode="dark"] {
   color-scheme: dark;
-  --bg: oklch(0.155 0.014 255);
-  --surface: oklch(0.195 0.015 255);
-  --surface-raised: oklch(0.24 0.017 255);
-  --surface-overlay: oklch(0.27 0.018 255);
-  --fg: oklch(0.945 0.008 85);
-  --fg-subtle: oklch(0.79 0.014 255);
-  --muted: oklch(0.665 0.016 255);
-  --border: oklch(0.305 0.018 255);
-  --border-strong: oklch(0.415 0.02 255);
-  --primary: oklch(0.76 0.145 72);
-  --primary-fg: oklch(0.17 0.02 65);
-  --accent: oklch(0.30 0.045 72);
-  --accent-fg: oklch(0.93 0.04 82);
-  --positive: oklch(0.74 0.15 154);
-  --positive-bg: oklch(0.26 0.055 154);
-  --negative: oklch(0.71 0.175 24);
-  --negative-bg: oklch(0.27 0.06 24);
-  --warning: oklch(0.80 0.155 78);
-  --warning-bg: oklch(0.28 0.06 75);
-  --focus-ring: oklch(0.79 0.145 72);
-  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.35);
-  --shadow-md: 0 10px 28px oklch(0 0 0 / 0.45);
-  --shadow-lg: 0 22px 54px oklch(0 0 0 / 0.6);
+  --bg: #0f1011;
+  --surface: #141516;
+  --surface-raised: #1b1c1e;
+  --surface-overlay: #1f2023;
+  --fg: #ebe9e2;
+  --fg-subtle: #c8c5bc;
+  --muted: #9899a2;
+  --border: #25262a;
+  --border-strong: #36383e;
+  --primary: #d8b66f;
+  --primary-fg: #181408;
+  --accent: #27231a;
+  --accent-fg: #f1dfb4;
+  --positive: #6bc482;
+  --positive-bg: rgba(43, 105, 60, 0.24);
+  --negative: #f07e75;
+  --negative-bg: rgba(187, 52, 54, 0.22);
+  --warning: #e5b864;
+  --warning-bg: rgba(168, 121, 36, 0.22);
+  --focus-ring: #d8b66f;
+  --color-life: #ed8b7e;
+  --color-mana: #9aaff1;
+  --color-es: #72c4dd;
+  --color-fire: #ef8a65;
+  --color-cold: #75b9ef;
+  --color-lightning: #e8cf6b;
+  --color-chaos: #c88ce0;
+  --rarity-normal: #c8c8c8;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #e6c86e;
+  --rarity-unique: #d97a38;
+  --rarity-gem: #2cb3a5;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.68);
 }
 
 :root[data-theme="slate-amber"][data-mode="light"] {
   color-scheme: light;
-  --bg: oklch(0.968 0.007 80);
-  --surface: oklch(0.996 0.002 80);
-  --surface-raised: oklch(0.945 0.009 78);
-  --surface-overlay: oklch(1 0 0);
-  --fg: oklch(0.19 0.018 255);
-  --fg-subtle: oklch(0.34 0.018 255);
-  --muted: oklch(0.46 0.018 255);
-  --border: oklch(0.855 0.012 78);
-  --border-strong: oklch(0.72 0.016 78);
-  --primary: oklch(0.50 0.145 62);
-  --primary-fg: oklch(0.99 0.005 80);
-  --accent: oklch(0.92 0.04 78);
-  --accent-fg: oklch(0.30 0.08 60);
-  --positive: oklch(0.43 0.125 154);
-  --positive-bg: oklch(0.93 0.04 154);
-  --negative: oklch(0.48 0.18 24);
-  --negative-bg: oklch(0.94 0.035 24);
-  --warning: oklch(0.46 0.135 72);
-  --warning-bg: oklch(0.94 0.05 82);
-  --focus-ring: oklch(0.50 0.145 62);
-  --shadow-sm: 0 1px 2px oklch(0.2 0.01 255 / 0.08);
-  --shadow-md: 0 10px 24px oklch(0.2 0.01 255 / 0.12);
-  --shadow-lg: 0 22px 50px oklch(0.2 0.01 255 / 0.2);
+  --bg: #f7f6f3;
+  --surface: #fbfaf7;
+  --surface-raised: #efede7;
+  --surface-overlay: #fffefa;
+  --fg: #25241f;
+  --fg-subtle: #45433b;
+  --muted: #66645c;
+  --border: #e2dfd6;
+  --border-strong: #cdc8bb;
+  --primary: #7d5f1e;
+  --primary-fg: #ffffff;
+  --accent: #f1ebd9;
+  --accent-fg: #4b3911;
+  --positive: #2b693c;
+  --positive-bg: rgba(43, 105, 60, 0.12);
+  --negative: #bb3436;
+  --negative-bg: rgba(187, 52, 54, 0.1);
+  --warning: #8f6415;
+  --warning-bg: rgba(143, 100, 21, 0.12);
+  --focus-ring: #7d5f1e;
+  --color-life: #b7352a;
+  --color-mana: #375bb8;
+  --color-es: #1f6c88;
+  --color-fire: #b44323;
+  --color-cold: #2269a7;
+  --color-lightning: #756108;
+  --color-chaos: #8a3d9b;
+  --rarity-normal: #56534e;
+  --rarity-magic: #5550c6;
+  --rarity-rare: #775f0a;
+  --rarity-unique: #97521f;
+  --rarity-gem: #126b63;
+  --shadow-sm: 0 1px 2px rgba(24, 20, 12, 0.08);
+  --shadow-md: 0 10px 24px rgba(24, 20, 12, 0.12);
+  --shadow-lg: 0 22px 50px rgba(24, 20, 12, 0.2);
 }
 
 /* Preset 2: Zinc (classic shadcn neutral) */
@@ -283,7 +336,6 @@
     background-color: var(--bg);
     color: var(--fg);
     font-family: var(--font-ui);
-    font-size: 16px;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -306,6 +358,29 @@
   :focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+  }
+
+  /* Sleek thin themed scrollbars across WebKit & Firefox */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted);
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 32%, transparent);
   }
 }
 
@@ -640,16 +715,58 @@
 .poe-paper-doll {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  grid-template-rows: repeat(7, minmax(2.65rem, 1fr));
-  gap: 0.375rem;
+  grid-template-rows: repeat(7, minmax(2.85rem, 1fr));
+  gap: 0.4rem;
 }
 .poe-paper-doll > [data-slot="weapon1"]    { grid-column: 1 / 3; grid-row: 1 / 5; }
 .poe-paper-doll > [data-slot="helmet"]     { grid-column: 4 / 6; grid-row: 1 / 3; }
 .poe-paper-doll > [data-slot="weapon2"]    { grid-column: 7 / 9; grid-row: 1 / 5; }
-.poe-paper-doll > [data-slot="amulet"]     { grid-column: 6 / 7; grid-row: 2 / 3; }
+.poe-paper-doll > [data-slot="amulet"]     { grid-column: 6 / 7; grid-row: 3 / 4; }
 .poe-paper-doll > [data-slot="ring1"]      { grid-column: 3 / 4; grid-row: 4 / 5; }
 .poe-paper-doll > [data-slot="bodyarmour"] { grid-column: 4 / 6; grid-row: 3 / 6; }
 .poe-paper-doll > [data-slot="ring2"]      { grid-column: 6 / 7; grid-row: 4 / 5; }
 .poe-paper-doll > [data-slot="gloves"]     { grid-column: 2 / 4; grid-row: 6 / 8; }
 .poe-paper-doll > [data-slot="belt"]       { grid-column: 4 / 6; grid-row: 6 / 7; }
 .poe-paper-doll > [data-slot="boots"]      { grid-column: 6 / 8; grid-row: 6 / 8; }
+
+/* PoE2 ornamental 3-slice item tooltip header & rarity styling */
+.poe2-item-card {
+  background: #0d0e11;
+  border: 1px solid color-mix(in srgb, var(--rarity-c, #8c8980) 45%, #242529);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.poe2-item-card[data-rarity="NORMAL"] { --rarity-c: var(--rarity-normal, #c8c8c8); }
+.poe2-item-card[data-rarity="MAGIC"]  { --rarity-c: var(--rarity-magic, #8888ff); }
+.poe2-item-card[data-rarity="RARE"]   { --rarity-c: var(--rarity-rare, #e6c86e); }
+.poe2-item-card[data-rarity="UNIQUE"] { --rarity-c: var(--rarity-unique, #d97a38); }
+
+.poe2-header-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.4rem;
+  padding: 0.45rem 2.25rem;
+  overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rarity-c) 24%, #141311), color-mix(in srgb, var(--rarity-c) 8%, #0b0c0e));
+  border-bottom: 1px solid color-mix(in srgb, var(--rarity-c) 45%, #23201b);
+}
+.poe2-header-slices {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  pointer-events: none;
+}
+.poe2-header-content {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+}
+.poe2-sep {
+  height: 1px;
+  margin: 0.55rem 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rarity-c, #d8b66f) 55%, transparent) 22%, color-mix(in srgb, var(--rarity-c, #d8b66f) 55%, transparent) 78%, transparent);
+}

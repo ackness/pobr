@@ -15,6 +15,7 @@ import {
   parseStoredTheme,
   resolveColorMode,
   type ThemeDensity,
+  type ThemeFontSize,
   type ThemeMode,
   type ThemePreset,
   type ThemeRadius,
@@ -28,6 +29,7 @@ interface ThemeContextValue {
   setPreset: (preset: ThemePreset) => void;
   setDensity: (density: ThemeDensity) => void;
   setRadius: (radius: ThemeRadius) => void;
+  setFontSize: (fontSize: ThemeFontSize) => void;
   setAccentHue: (hue: number | null) => void;
   resetTheme: () => void;
 }
@@ -75,6 +77,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.dataset.theme = settings.preset;
     root.dataset.density = settings.density;
     root.dataset.radius = settings.radius;
+    root.dataset.fontSize = settings.fontSize;
     if (settings.accentHue !== null) {
       root.dataset.customAccent = "true";
       root.style.setProperty("--accent-hue", String(settings.accentHue));
@@ -108,6 +111,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setSettings((prev) => ({ ...prev, radius }));
   }, []);
 
+  const setFontSize = useCallback((fontSize: ThemeFontSize) => {
+    setSettings((prev) => ({ ...prev, fontSize }));
+  }, []);
+
   const setAccentHue = useCallback((hue: number | null) => {
     setSettings((prev) => ({ ...prev, accentHue: clampAccentHue(hue) }));
   }, []);
@@ -124,6 +131,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setPreset,
       setDensity,
       setRadius,
+      setFontSize,
       setAccentHue,
       resetTheme,
     }),
@@ -134,6 +142,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setPreset,
       setDensity,
       setRadius,
+      setFontSize,
       setAccentHue,
       resetTheme,
     ],

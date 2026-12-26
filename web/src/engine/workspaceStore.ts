@@ -1,16 +1,35 @@
+import type { ParsedItemMeta, ParsedSkillGroup } from "./pobXmlMeta";
+import type { PaperSlotId } from "./presets";
 import type { BuildSpec, ImportSummary, MetricId } from "./types";
 
-export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v2";
+export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
+
+export interface BuildStageEntry {
+  id: string;
+  name: string;
+  updatedAt: number;
+  build: BuildSpec;
+  ascendancyName?: string;
+  notes?: string;
+  importSummary?: ImportSummary | null;
+  /** Rich multi-group skill metadata parsed from PoB2 XML or created in Skills panel. */
+  skillGroups?: ParsedSkillGroup[];
+  activeSkillGroupId?: string | null;
+  /** Rich PoE2 item cards (rarity, name, sockets, raw text) for PaperDoll & Item Vault. */
+  vaultItems?: ParsedItemMeta[];
+  slotItemIds?: Partial<Record<PaperSlotId, string>>;
+  slotItemTexts?: Record<string, string>;
+  /** Free-form custom modifier lines (applied via `custom_mods` packet). */
+  customModsText?: string;
+}
 
 export interface SavedBuildEntry {
   id: string;
   name: string;
   updatedAt: number;
-  build: BuildSpec;
-  importSummary?: ImportSummary | null;
-  /** Optional raw clipboard item text keyed by paper-doll slot ID (for rich item display). */
-  slotItemTexts?: Record<string, string>;
+  activeStageId: string;
+  stages: BuildStageEntry[];
 }
 
 export interface WorkspaceState {
@@ -24,11 +43,36 @@ export interface BaselineSnapshot {
   metrics: Partial<Record<MetricId, number>>;
 }
 
-export function createEntryId(): string {
-  return `bd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+export function createEntryId(prefix = "bd"): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export function loadWorkspace(fallbackBuild: BuildSpec, fallbackName: string): WorkspaceState {
+export function createBlankStage(
+  build: BuildSpec,
+  name = "Stage 1",
+): BuildStageEntry {
+  return {
+    id: createEntryId("stg"),
+    name,
+    updatedAt: Date.now(),
+    build: structuredClone(build),
+    ascendancyName: "",
+    notes: "",
+    importSummary: null,
+    skillGroups: [],
+    activeSkillGroupId: null,
+    vaultItems: [],
+    slotItemIds: {},
+    slotItemTexts: {},
+    customModsText: "",
+  };
+}
+
+export function loadWorkspace(
+  blankBuild: BuildSpec,
+  defaultBuildName: string,
+  defaultStageName: string,
+): WorkspaceState {
   if (typeof window !== "undefined") {
     try {
       const raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
@@ -37,7 +81,12 @@ export function loadWorkspace(fallbackBuild: BuildSpec, fallbackName: string): W
         if (Array.isArray(parsed.builds) && parsed.builds.length > 0) {
           const valid = parsed.builds.filter(
             (b): b is SavedBuildEntry =>
-              Boolean(b && typeof b.id === "string" && b.build && typeof b.build === "object"),
+              Boolean(
+                b &&
+                  typeof b.id === "string" &&
+                  Array.isArray(b.stages) &&
+                  b.stages.length > 0,
+              ),
           );
           if (valid.length > 0) {
             const activeId = valid.some((b) => b.id === parsed.activeId)
@@ -48,16 +97,16 @@ export function loadWorkspace(fallbackBuild: BuildSpec, fallbackName: string): W
         }
       }
     } catch {
-      // Ignore corrupt storage and initialize cleanly.
+      // Ignore corrupt storage and start cleanly.
     }
   }
+  const stage = createBlankStage(blankBuild, defaultStageName);
   const initial: SavedBuildEntry = {
-    id: "default-build",
-    name: fallbackName,
+    id: "build-1",
+    name: defaultBuildName,
     updatedAt: Date.now(),
-    build: structuredClone(fallbackBuild),
-    importSummary: null,
-    slotItemTexts: {},
+    activeStageId: stage.id,
+    stages: [stage],
   };
   return { activeId: initial.id, builds: [initial] };
 }

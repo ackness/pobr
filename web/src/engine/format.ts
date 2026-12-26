@@ -72,3 +72,10 @@ export function formatPct(pct: number): string {
   const sign = pct > 0 ? "+" : "";
   return `${sign}${pct.toFixed(1)}%`;
 }
+
+/** Strips PoE2 inline hyperlink/keyword markup like `[Projectile|Projectiles]` -> `Projectiles`. */
+export function cleanPoeMarkup(text: string): string {
+  return text
+    .replace(/\[[^\]|]+\|([^\]]+)\]/g, "$1")
+    .replace(/\[([^\]]+)\]/g, "$1");
+}

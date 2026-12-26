@@ -11,9 +11,11 @@ import { useI18n } from "../../i18n";
 import { useTheme } from "../../theme/ThemeProvider";
 import {
   THEME_DENSITIES,
+  THEME_FONT_SIZES,
   THEME_PRESETS,
   THEME_RADII,
   type ThemeDensity,
+  type ThemeFontSize,
   type ThemeMode,
   type ThemePreset,
   type ThemeRadius,
@@ -56,6 +58,7 @@ export function ThemeSettingsDialog() {
     setPreset,
     setDensity,
     setRadius,
+    setFontSize,
     setAccentHue,
     resetTheme,
   } = useTheme();
@@ -191,6 +194,23 @@ export function ThemeSettingsDialog() {
               </SegmentedControl>
             </Field>
           </div>
+
+          <Field>
+            <FieldLabel>{t("settings.fontSize")}</FieldLabel>
+            <SegmentedControl
+              value={settings.fontSize}
+              onValueChange={(value) => {
+                if (value) setFontSize(value as ThemeFontSize);
+              }}
+            >
+              <SegmentedControlIndicator />
+              {THEME_FONT_SIZES.map((sz) => (
+                <SegmentedControlItem key={sz} value={sz}>
+                  {t(`settings.fontSize.${sz}`)}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </Field>
 
           <Field>
             <div className="flex items-center justify-between gap-2">

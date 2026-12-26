@@ -15,13 +15,14 @@ describe("theme settings normalization and validation", () => {
     expect(parseStoredTheme(null)).toEqual(DEFAULT_THEME_SETTINGS);
   });
 
-  test("accepts valid presets, modes, densities, radii, and accent hue", () => {
+  test("accepts valid presets, modes, densities, radii, font sizes, and accent hue", () => {
     const parsed = parseStoredTheme(
       JSON.stringify({
         mode: "light",
         preset: "emerald-studio",
         density: "compact",
         radius: "lg",
+        fontSize: "lg",
         accentHue: 162.4,
       }),
     );
@@ -30,6 +31,7 @@ describe("theme settings normalization and validation", () => {
       preset: "emerald-studio",
       density: "compact",
       radius: "lg",
+      fontSize: "lg",
       accentHue: 162,
     });
   });
@@ -40,6 +42,7 @@ describe("theme settings normalization and validation", () => {
       preset: "zinc",
       density: "huge",
       radius: "none",
+      fontSize: "xxl",
       accentHue: 420,
     });
     expect(parsed).toEqual({
@@ -47,6 +50,7 @@ describe("theme settings normalization and validation", () => {
       preset: "zinc",
       density: "comfortable",
       radius: "none",
+      fontSize: "md",
       accentHue: 360,
     });
   });

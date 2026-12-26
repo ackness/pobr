@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { EngineApiError, HttpEngineAdapter, normalizeApiBase } from "./httpAdapter";
-import { REAL_BASE_MACE } from "./presets";
 import type { BuildSpec, EvalReport, WhatIfReport } from "./types";
+
+const FIXTURE_BASE_MACE =
+  "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1";
 
 const SAMPLE_BUILD: BuildSpec = {
   level: 80,
   base_life: 1080,
   base_mana: 420,
   base_es: 0,
-  equipped_bases: [["weapon_main", REAL_BASE_MACE]],
+  equipped_bases: [["weapon_main", FIXTURE_BASE_MACE]],
   allocated_passives: [12450],
   scenario: {
     enemy_level: 80,
