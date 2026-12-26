@@ -452,3 +452,63 @@ fn e3_eval_batch_propagates_incomplete_gate_without_polluting_neighbors() {
     approx(batch.metric(0, 0), 337.5);
     approx(batch.metric(2, 0), 270.0);
 }
+
+#[test]
+fn skill_batches_project_hits_separately_and_keep_source_slots_on_the_baseline() {
+    let session = Session::open(BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 1.0, 40.0, false)],
+        packets: vec![item_packet(
+            "ring",
+            SlotKind::Jewellery,
+            &[("base_maximum_life", 50.0, false)],
+        )],
+        ..Default::default()
+    })
+    .unwrap();
+    let metrics = [MetricId::HitDps, MetricId::PoisonDps, MetricId::CombinedDps];
+    let report = session.eval_with_sources(&metrics);
+    approx(report.source_stats["ring"][0].value, 50.0);
+    let skill = serde_json::from_str(r#"{"op":"set_skill_group","skill_level":["Test",20],"skill_quality":5,"skill_set_index":1,"linked_supports":["A"],"linked_support_levels":[["A",2]],"has_squire":false}"#).unwrap();
+    let batch = session
+        .eval_batch(&[vec![skill], vec![]], &metrics)
+        .unwrap();
+    assert_eq!(batch.complete, [false, true]);
+    approx(batch.metric(1, 0), 100.0);
+    approx(batch.metric(1, 1), 40.0);
+    approx(batch.metric(1, 2), 140.0);
+    assert!(session.build().skill_level.is_none());
+}
+
+#[test]
+fn ablation_preserves_sibling_slots_and_removes_dependent_metadata() {
+    let mut session = Session::open(BuildSpec {
+        equipped_bases: vec![
+            (SlotKind::Jewellery, "A".into()),
+            (SlotKind::Jewellery, "B".into()),
+        ],
+        linked_supports: vec!["S".into()],
+        linked_support_levels: vec![("S".into(), 5)],
+        active_buffs: vec![("B".into(), 10)],
+        active_buff_qualities: vec![("B".into(), 20)],
+        active_buff_supports: vec![("B".into(), "X".into())],
+        socketed_jewels: vec![(42, vec![])],
+        socketed_jewel_anoints: vec![(42, vec![11])],
+        ..Default::default()
+    })
+    .unwrap();
+    for patch in [
+        BuildPatch::UnequipBaseAt { index: 1 },
+        BuildPatch::RemoveLinkedSupport { id: "S".into() },
+        BuildPatch::RemoveBuff { id: "B".into() },
+        BuildPatch::RemoveJewel { graph_id: 42 },
+    ] {
+        session.apply_patch(&patch);
+    }
+    assert_eq!(
+        session.build(),
+        &BuildSpec {
+            equipped_bases: vec![(SlotKind::Jewellery, "A".into())],
+            ..Default::default()
+        }
+    );
+}
