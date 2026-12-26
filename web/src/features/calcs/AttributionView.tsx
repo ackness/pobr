@@ -69,7 +69,7 @@ export function AttributionView({
                 </span>
                 <code className="break-all">{x.stat_id}</code>
                 <span className="font-mono">{x.value}</span>
-                {x.reason && <span className="text-warning">{reason(x.reason)}</span>}
+                {x.reason && <span className="text-warning wrap-anywhere">{reason(x.reason)}</span>}
               </li>
             ))}
           </ul>

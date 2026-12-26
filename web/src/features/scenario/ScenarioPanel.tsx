@@ -27,6 +27,7 @@ import {
 } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 
+import { ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from "./fields";
 import { QuestRewards } from "./QuestRewards";
 
 type ConfigTab = "options" | "rewards" | "custom" | "whatif";
@@ -38,75 +39,11 @@ const ENEMY_TIERS: readonly EnemyTierId[] = [
   "uber",
 ];
 
-const SCENARIO_VARS: readonly string[] = [
-  "power_charges",
-  "frenzy_charges",
-  "metres_moved_during_skill",
-  "melee_attacks_used_recently",
-  "prior_melee_attacks",
-  "missing_companion_life_pct",
-  "normal_kills_during_skill",
-  "magic_kills_during_skill",
-  "rare_or_unique_kills_during_skill",
-  "seconds_since_shield_wall_placed",
-  "shield_wall_segment_damage",
-  "endurance_charges",
-  "rage",
-  "demon_flame_stacks",
-  "withered_stacks",
-  "critical_weakness_stacks",
-  "poison_stacks_on_enemy",
-  "curses_on_enemy",
-  "wind_dancer_stacks",
-  "scavenged_plating_stacks",
-  "trinity_resonance",
-  "nearby_enemies",
-  "nearby_secondary_enemies",
-  "socketed_runes",
-  "different_warcries_used_recently",
-  "cooldown_skills_used_last_eight_seconds",
-  "skills_on_cooldown",
-  "unique_spells_cast_recently",
-  "warcries_used_recently",
-  "attacks_used_recently",
-  "enemies_killed_recently",
-  "enemy_hits_taken_recently",
-  "blocks_last_ten_seconds",
-  "seconds_since_enemy_entered_presence",
-  "seconds_since_enemy_hit_you",
-  "seconds_since_es_recharge_start",
-  "seconds_since_crit",
-  "seconds_since_melee_hit",
-  "seconds_since_power_charge_consumed",
-  "seconds_since_frenzy_charge_consumed",
-  "seconds_since_life_flask_use",
-  "seconds_since_mana_flask_use",
-  "seconds_since_spending_max_mana",
-  "seconds_since_supported_mana_threshold",
-  "seconds_since_reaching_low_mana",
-  "seconds_since_minion_death",
-  "seconds_since_supported_ignite",
-  "seconds_since_supported_shock",
-  "seconds_since_supported_freeze",
-  "seconds_since_warcry_hit",
-  "seconds_since_remnant_pickup",
-  "purple_flames",
-  "skill_life_cost",
-  "khatal_stacks",
-  "blinded_enemies_in_presence",
-  "enemies_ignited_last_eight_seconds",
-  "enemies_frozen_last_eight_seconds",
-  "missing_life_pct",
-  "seconds_since_low_life_recovery",
-  "missing_mana_pct",
-  "missing_energy_shield_pct",
-  "seconds_since_runic_influx",
-];
-
 export function ScenarioPanel() {
   const { t, locale } = useI18n();
   const {
     build,
+    configField,
     enemyTier,
     setEnemyTier,
     updateScenario,
@@ -132,6 +69,23 @@ export function ScenarioPanel() {
   const [search, setSearch] = useState("");
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(false);
+  const [focusField, setFocusField] = useState<string | null>(null);
+  useEffect(() => {
+    if (!configField || !scenarioFieldLabel(configField)) return;
+    setTab("options");
+    setSearch("");
+    setOnlyActive(false);
+    if (ENEMY_FIELDS.some(([key]) => key === configField)) setShowEnemyDetails(true);
+    setFocusField(configField);
+  }, [configField]);
+
+  function focusInput(input: HTMLElement | null) {
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.scrollIntoView({ block: "center" });
+    setFocusField(null);
+  }
+
   const [customDraft, setCustomDraft] = useState(customModsText);
   const custom = useManualAnalysis(useCallback(
     (signal: AbortSignal) => applyCustomMods(customDraft, locale, signal),
@@ -158,18 +112,9 @@ export function ScenarioPanel() {
   const totalActive = activeConds.size + activeVarCount;
 
   const q = search.trim().toLowerCase();
-  const filterCond = (k: ConditionKey) => {
-    if (onlyActive && !activeConds.has(k)) return false;
-    if (!q) return true;
-    const label = t(`cond.${k}` as TranslationKey).toLowerCase();
-    return label.includes(q) || k.includes(q);
-  };
-  const filterVar = (k: string) => {
-    if (onlyActive && !isSet(k)) return false;
-    if (!q) return true;
-    const label = t(`var.${k}` as TranslationKey).toLowerCase();
-    return label.includes(q) || k.includes(q);
-  };
+  const matches = (key: string, label: TranslationKey, active: boolean) =>
+    (!onlyActive || active) && (!q || key.includes(q) || t(label).toLowerCase().includes(q));
+  const visibleVars = SCENARIO_VARS.filter((key) => matches(key, `var.${key}`, isSet(key)));
 
   const handleApplyCustom = async () => {
     const result = await custom.run();
@@ -202,9 +147,6 @@ export function ScenarioPanel() {
     }
   };
 
-  const resists = sc.enemy_resists ?? [0, 0, 0, 0, 0];
-  const exposures = sc.enemy_exposures ?? [0, 0, 0, 0, 0];
-
   return (
     <div className="space-y-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
@@ -233,7 +175,7 @@ export function ScenarioPanel() {
                   : "px-2.5 py-1 rounded-app-sm border border-border bg-surface text-xs text-muted hover:text-fg cursor-pointer"
               }
             >
-              {t(`enemyTier.${tier}` as TranslationKey)}
+              {t(`enemyTier.${tier}`)}
             </button>
           ))}
         </div>
@@ -243,6 +185,7 @@ export function ScenarioPanel() {
       <section className="rounded-app border border-border bg-surface px-4 py-3 space-y-3">
         <button
           type="button"
+          aria-expanded={showEnemyDetails}
           onClick={() => setShowEnemyDetails((v) => !v)}
           className="w-full flex items-center justify-between text-xs font-semibold text-fg cursor-pointer"
         >
@@ -261,102 +204,44 @@ export function ScenarioPanel() {
         {showEnemyDetails ? (
           <div className="pt-2 border-t border-border space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {(
-                [
-                  ["enemy_level", "scenario.enemyLevel", sc.enemy_level ?? 82],
-                  ["enemy_armour", "scenario.enemyArmour", sc.enemy_armour ?? 0],
-                  ["enemy_evasion", "scenario.enemyEvasion", sc.enemy_evasion ?? 0],
-                  ["enemy_accuracy", "scenario.enemyAccuracy", sc.enemy_accuracy ?? 0],
-                  [
-                    "enemy_ailment_threshold",
-                    "scenario.enemyAilmentThreshold",
-                    sc.enemy_ailment_threshold ?? 0,
-                  ],
-                  [
-                    "base_resistance_penalty",
-                    "scenario.resPenalty",
-                    sc.base_resistance_penalty ?? 0,
-                  ],
-                ] as const
-              ).map(([field, labelKey, val]) => (
-                <label
-                  key={field}
-                  className="flex flex-col gap-1 text-xs text-muted"
-                >
-                  <span>{t(labelKey)}</span>
+              {ENEMY_FIELDS.map(([field, label, fallback]) => (
+                <label key={field} className="flex flex-col gap-1 text-xs text-muted">
+                  <span>{t(label)}</span>
                   <Input
+                    ref={focusField === field ? focusInput : undefined}
                     type="number"
-                    value={String(val)}
-                    onValueChange={(v) =>
-                      updateScenario({ [field]: Number(v) || 0 })
-                    }
+                    value={String(sc[field] ?? fallback)}
+                    onValueChange={(v) => updateScenario({ [field]: Number(v) || 0 })}
                   />
                 </label>
               ))}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-fg-subtle">
-                  {t("scenario.enemyResists")}
-                </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {["Phys", "Fire", "Cold", "Light", "Chaos"].map((lbl, i) => (
-                    <label
-                      key={lbl}
-                      className="flex flex-col gap-1 text-[11px] text-muted"
-                    >
-                      <span>{lbl}</span>
-                      <Input
-                        type="number"
-                        value={String(resists[i] ?? 0)}
-                        onValueChange={(v) => {
-                          const next = [...resists] as [
-                            number,
-                            number,
-                            number,
-                            number,
-                            number,
-                          ];
-                          next[i] = Number(v) || 0;
-                          updateScenario({ enemy_resists: next });
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-fg-subtle">
-                  {t("scenario.enemyExposures")}
-                </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {["Phys", "Fire", "Cold", "Light", "Chaos"].map((lbl, i) => (
-                    <label
-                      key={lbl}
-                      className="flex flex-col gap-1 text-[11px] text-muted"
-                    >
-                      <span>{lbl}</span>
-                      <Input
-                        type="number"
-                        value={String(exposures[i] ?? 0)}
-                        onValueChange={(v) => {
-                          const next = [...exposures] as [
-                            number,
-                            number,
-                            number,
-                            number,
-                            number,
-                          ];
-                          next[i] = Number(v) || 0;
-                          updateScenario({ enemy_exposures: next });
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
+              {([
+                ["enemy_resists", "scenario.enemyResists"],
+                ["enemy_exposures", "scenario.enemyExposures"],
+              ] as const).map(([field, label]) => (
+                <fieldset key={field} className="min-w-0 space-y-1.5">
+                  <legend className="text-xs font-medium text-fg-subtle">{t(label)}</legend>
+                  <div className="grid grid-cols-5 gap-2">
+                    {["Phys", "Fire", "Cold", "Light", "Chaos"].map((element, i) => (
+                      <label key={element} className="flex flex-col gap-1 text-[11px] text-muted">
+                        <span>{element}</span>
+                        <Input
+                          type="number"
+                          value={String(sc[field]?.[i] ?? 0)}
+                          onValueChange={(v) => {
+                            const next = [...(sc[field] ?? [0, 0, 0, 0, 0])];
+                            next[i] = Number(v) || 0;
+                            updateScenario({ [field]: next });
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
             </div>
 
             <div className="flex flex-wrap items-center gap-6 pt-1">
@@ -383,7 +268,7 @@ export function ScenarioPanel() {
         ) : null}
       </section>
 
-      {tab === "options" && <EncounterEvents />}
+      {tab === "options" && <EncounterEvents stolenRef={focusField === "stolen_mods" ? focusInput : undefined} />}
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
@@ -421,6 +306,7 @@ export function ScenarioPanel() {
               <Input
                 value={search}
                 onValueChange={setSearch}
+                aria-label={t("scenario.searchConfig")}
                 placeholder={t("scenario.searchConfig")}
                 className="pl-8"
               />
@@ -459,23 +345,24 @@ export function ScenarioPanel() {
             </h2>
             <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
-              {SCENARIO_VARS.filter(filterVar).map((key) => {
+              {visibleVars.map((key) => {
                 const optional = hasExplicitZero(key);
                 const max = key.endsWith("_pct") ? 100 : key === "khatal_stacks" ? 8 : key === "purple_flames" ? 10 : undefined;
                 return (
                   <label key={key} className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
                     isSet(key) ? "border-primary/45 bg-accent/40" : "border-border bg-bg/50"
                   }`}>
-                    <span className="text-fg">{t(`var.${key}` as TranslationKey)}</span>
-                    <input
+                    <span className="text-fg wrap-anywhere">{t(`var.${key}`)}</span>
+                    <Input
+                      ref={focusField === key ? focusInput : undefined}
                       type="number" min={0} max={max} step={optional || key.endsWith("_pct") ? "any" : 1}
                       placeholder={optional ? "—" : "0"}
-                      value={vars[key] ?? ""}
-                      onChange={({ currentTarget: input }) => {
-                        const n = Math.max(0, input.valueAsNumber);
-                        setScenarioVar(key, Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
+                      value={String(vars[key] ?? "")}
+                      onValueChange={(value) => {
+                        const n = Math.max(0, Number(value));
+                        setScenarioVar(key, value !== "" && Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
                       }}
-                      className="w-16 shrink-0 h-8 rounded border border-border bg-surface px-1.5 text-right text-xs font-mono tabular-nums text-fg"
+                      className="max-w-20 shrink-0 text-right font-mono tabular-nums"
                     />
                   </label>
                 );
@@ -492,7 +379,7 @@ export function ScenarioPanel() {
                 ["scenario.condGroupEnemy", ENEMY_CONDS],
               ] as const
             ).map(([headingKey, list]) => {
-              const visible = list.filter(filterCond);
+              const visible = list.filter((key) => matches(key, `cond.${key}`, activeConds.has(key)));
               if (visible.length === 0) return null;
               return (
                 <section
@@ -511,7 +398,7 @@ export function ScenarioPanel() {
                           className="flex items-center justify-between gap-2 py-2 text-xs cursor-pointer"
                         >
                           <span className={on ? "text-fg font-medium" : "text-fg-subtle"}>
-                            {t(`cond.${cKey}` as TranslationKey)}
+                            {t(`cond.${cKey}`)}
                           </span>
                           <Switch
                             checked={on}
@@ -611,7 +498,7 @@ export function ScenarioPanel() {
               >
                 {CONDITION_KEYS.map((ck) => (
                   <option key={ck} value={ck}>
-                    {t(`cond.${ck}` as TranslationKey)}
+                    {t(`cond.${ck}`)}
                   </option>
                 ))}
               </select>
@@ -624,7 +511,7 @@ export function ScenarioPanel() {
                 >
                   {SCENARIO_VARS.map((vk) => (
                     <option key={vk} value={vk}>
-                      {t(`var.${vk}` as TranslationKey)}
+                      {t(`var.${vk}`)}
                     </option>
                   ))}
                 </select>
@@ -766,11 +653,13 @@ export function ScenarioPanel() {
   );
 }
 
-function EncounterEvents() {
-  const { build, updateScenario, catalog, evalReport } = useBuild();
+function EncounterEvents({ stolenRef }: { stolenRef?: React.Ref<HTMLSelectElement> }) {
+  const { build, updateScenario, catalog, evalReport, configField } = useBuild();
   const { t } = useI18n();
   const sc = build.scenario ?? {};
   const observed = sc.stolen_mods;
+  const showStolen = observed || configField === "stolen_mods" ||
+    evalReport?.coverage_gate.unsupported.some((u) => u.reason === "missing_scenario_input:stolen_mods");
   const choices = catalog?.raw.stolen_mods ?? [];
   const name = (id: string) => id.replace(/^PlayerMonster/, "").replace(/1$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
   const save = (stolen_mods?: [string, number][]) => updateScenario({ stolen_mods });
@@ -791,12 +680,12 @@ function EncounterEvents() {
         </label>
       )}
 
-    {(observed || evalReport?.coverage_gate.unsupported.some((u) => u.reason === "missing_scenario_input:stolen_mods")) && (
+    {showStolen && (
       <section className="space-y-2 rounded-app border border-border p-3 text-xs">
         <label className="flex items-center gap-3 flex-wrap">
           <span className="font-semibold">{t("var.stolen_mods")}</span>
-          <select value={observed?.length ? "add" : observed ? "none" : ""}
-            className="max-w-full h-8 rounded-app-sm border border-border bg-surface px-2"
+          <select ref={stolenRef} value={observed?.length ? "add" : observed ? "none" : ""}
+            className="min-w-0 max-w-full h-8 rounded-app-sm border border-border bg-surface px-2 focus:border-primary"
             onChange={(e) => {
               const id = e.currentTarget.value;
               save(!id ? undefined : id === "none" ? [] : [...(observed ?? []), [id, 0]]);
