@@ -12,7 +12,7 @@ import { useI18n } from "../i18n";
 import { buildDocument } from "./buildExchange";
 import { type WeaponSetHandSlots } from "./pobXmlMeta";
 import { cloneBuildSpec } from "./presets";
-import { type EngineAdapter, type ImportedBuild, type MetricId } from "./types";
+import { type EngineAdapter, type MetricId } from "./types";
 import { loadPinnedMetrics, savePinnedMetrics, type BaselineSnapshot } from "./workspaceStore";
 import { useLibrary, useWorkspace } from "./useWorkspace";
 import { useEvaluation } from "./useEvaluation";
@@ -92,7 +92,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     commitBuild,
     adapterOverride,
   );
-  const { evalReport, hasContent } = evaluation;
+  const { evalReport } = evaluation;
   const groups = useSkillGroups(updateStage, catalog);
   const equipment = useEquipment(
     updateStage,
@@ -167,8 +167,11 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     return adapter.exportPlannerFile(buildDocument(activeStage, activeBuild.name));
   }, [adapter, activeStage, activeBuild.name, t]);
 
+  const importSeq = useRef(0);
   const importBuildCode = useCallback(
-    async (rawInput: string, mode: "new" | "replace" = "replace"): Promise<ImportedBuild> => {
+    async (rawInput: string | File, mode: "new" | "replace" = "replace") => {
+      const current = ++importSeq.current;
+      const source = activeStageRef.current;
       const { result, title, nextStage } = await importStage(
         rawInput,
         adapter,
@@ -181,7 +184,10 @@ function useBuildState(adapterOverride?: EngineAdapter) {
           wasmRequired: t("library.wasmRequired"),
         },
       );
-      if (mode === "new" && hasContent) insertBuild(nextStage, title);
+      if (current !== importSeq.current || source !== activeStageRef.current) {
+        throw new Error(t("library.importSuperseded"));
+      }
+      if (mode === "new") insertBuild(nextStage, title);
       else {
         updateStage(
           (stage) => ({
@@ -198,7 +204,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     [
       adapter,
       catalog,
-      hasContent,
+      activeStageRef,
       localeNames,
       localizeAscendancy,
       t,

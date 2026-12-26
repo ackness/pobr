@@ -47,7 +47,7 @@ export const zhTW: TranslationDict = {
   "library.title": "流派庫",
   "library.desc": "用階段分別保存拓荒、過渡和畢業配裝。",
   "library.importHeading": "匯入流派",
-  "library.importPlaceholder": "貼上 PoB2 構築碼、.build 檔案內容、WeGame 分享或構築連結…",
+  "library.importPlaceholder": "貼上 PoB2 代碼、分享連結、WeGame 資料或 .build 內容…",
   "library.importHint": "支援 PoB2、WeGame、pobb.in、poe.ninja、poe2db 和 maxroll。匯入遊戲內 .build 後角色為 1 級，裝備僅作為建議儲存。",
   "library.importAction": "匯入",
   "library.importModeLabel": "匯入方式：",
@@ -64,6 +64,9 @@ export const zhTW: TranslationDict = {
   "library.copied": "已複製 PoB2 構築碼",
   "library.omitted": "遊戲規劃器已略過 {entries}",
   "library.wasmRequired": "請切換至 WASM 引擎以使用此格式。",
+  "library.oneFile": "請一次拖入一個檔案。",
+  "library.dropHint": "也可以拖入 .build 或 .json 檔案",
+  "library.importSuperseded": "匯入期間流派已變更，已保留目前的內容。",
   "library.fileTooLarge": "構築檔案不可超過 4 MiB。",
   "library.exportJson": "匯出 JSON",
   "library.savedHeading": "已儲存的流派 ({count})",
@@ -100,9 +103,8 @@ export const zhTW: TranslationDict = {
   "cmd.actionRedo": "重做修改",
 
   /* Overview */
-  "overview.emptyTitle": "匯入一套流派，看看它的真實表現",
-  "overview.emptyDesc": "貼上 PoB2 構筑代碼、開啟本機 JSON 備份，或從空白角色開始配置。你會看到傷害、生存、天賦樹以及短板所在。",
-  "overview.emptyCta": "匯入或建立流派",
+  "overview.emptyTitle": "分析你的流派",
+  "overview.emptyDesc": "匯入流派，查看傷害、生存能力與詞綴覆蓋情況。",
   "overview.defaultBuildTitle": "角色",
   "overview.defaultSubtitle": "等級 {level} · {items} 件裝備 · {passives} 點天賦",
   "overview.importedSubtitle": "等級 {level} · {skill} · {passives} 點天賦",
@@ -867,14 +869,14 @@ export const zhTW: TranslationDict = {
   "settings.fontSize.xl": "特大",
 
   /* New-BD creation & workflow guidance */
-  "overview.startBlankCta": "從空白角色新建流派",
-  "overview.guideTitle": "流派建構指引",
+  "overview.startBlankCta": "從技能開始",
+  "overview.guideTitle": "流派規劃",
   "overview.guideStepClass": "選擇職業與昇華",
-  "overview.guideStepSkill": "選擇主輸出技能",
-  "overview.guideStepSupports": "連結核心輔助寶石",
-  "overview.guideStepGear": "裝備武器與核心防具",
+  "overview.guideStepSkill": "選擇主技能",
+  "overview.guideStepSupports": "串連輔助寶石",
+  "overview.guideStepGear": "裝備武器與護甲",
   "overview.guideStepTree": "規劃天賦樹路線",
-  "overview.guideStepConfig": "設定敵人檔位與戰鬥條件",
+  "overview.guideStepConfig": "設定敵人與戰鬥條件",
 
   /* Multi-point passive tree planner & honest delta status */
   "tree.tabPower": "單點性價比",

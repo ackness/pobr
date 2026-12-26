@@ -45,7 +45,7 @@ export const en = {
   "library.title": "Build Library",
   "library.desc": "Use stages to track leveling, midgame, and endgame snapshots for every build.",
   "library.importHeading": "Import Build",
-  "library.importPlaceholder": "Paste a PoB2 code, .build JSON, WeGame share or build link…",
+  "library.importPlaceholder": "PoB2 code, share link, WeGame data or .build JSON…",
   "library.importHint": "Supports PoB2, WeGame, pobb.in, poe.ninja, poe2db and maxroll. Planner .build files start at level 1 and store equipment as hints only.",
   "library.importAction": "Import",
   "library.importModeLabel": "Import into:",
@@ -62,6 +62,9 @@ export const en = {
   "library.copied": "PoB2 code copied",
   "library.omitted": "Planner omitted {entries}",
   "library.wasmRequired": "Switch to the WASM engine to use this format.",
+  "library.oneFile": "Drop one file at a time.",
+  "library.dropHint": "Or drop a .build or .json file",
+  "library.importSuperseded": "The build changed during import. Nothing was replaced.",
   "library.fileTooLarge": "Build files must be 4 MiB or smaller.",
   "library.exportJson": "Export JSON",
   "library.savedHeading": "Saved Builds ({count})",
@@ -98,9 +101,8 @@ export const en = {
   "cmd.actionRedo": "Redo edit",
 
   /* Overview */
-  "overview.emptyTitle": "Import a build to see how it really performs",
-  "overview.emptyDesc": "Paste a Path of Building 2 export code, open a saved JSON file, or start from a blank character to inspect real DPS, survivability, passive tree, and bottlenecks.",
-  "overview.emptyCta": "Import or Create Build",
+  "overview.emptyTitle": "Explore your build",
+  "overview.emptyDesc": "Import a build to check damage, defences and modifier coverage.",
   "overview.defaultBuildTitle": "Character",
   "overview.defaultSubtitle": "Lv.{level} · {items} items · {passives} passives",
   "overview.importedSubtitle": "Lv.{level} · {skill} · {passives} passives",
@@ -865,14 +867,14 @@ export const en = {
   "settings.fontSize.xl": "Extra large",
 
   /* New-BD creation & workflow guidance */
-  "overview.startBlankCta": "Start from scratch",
-  "overview.guideTitle": "Build Checklist",
+  "overview.startBlankCta": "Start with a skill",
+  "overview.guideTitle": "Build checklist",
   "overview.guideStepClass": "Choose class & ascendancy",
-  "overview.guideStepSkill": "Pick main active skill",
-  "overview.guideStepSupports": "Link top support gems",
-  "overview.guideStepGear": "Equip weapons & gear",
+  "overview.guideStepSkill": "Choose a main skill",
+  "overview.guideStepSupports": "Link support gems",
+  "overview.guideStepGear": "Equip weapons and armour",
   "overview.guideStepTree": "Plan passive tree route",
-  "overview.guideStepConfig": "Set enemy tier & conditions",
+  "overview.guideStepConfig": "Set combat conditions",
 
   /* Multi-point passive tree planner & honest delta status */
   "tree.tabPower": "Node Power",

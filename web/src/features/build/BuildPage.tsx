@@ -1,19 +1,17 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowRightIcon,
   CopyIcon,
   DownloadIcon,
-  FileUpIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
-  UploadIcon,
 } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input, Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import { MAX_BUILD_BYTES, parseBuildFile } from "../../engine/buildExchange";
+import { BuildImport } from "./BuildImport";
 import { useI18n } from "../../i18n";
 
 export function BuildPage() {
@@ -46,24 +44,16 @@ export function BuildPage() {
     duplicateStage,
     renameStage,
     deleteStage,
-    importBuildCode,
     exportBuildCode,
     exportPlannerFile,
-    evalSpec,
-    replaceBuild,
     setActiveRoute,
     notify,
   } = useBuild();
 
-  const [codeDraft, setCodeDraft] = useState("");
-  const [importMode, setImportMode] = useState<"new" | "replace">("new");
-  const [importing, setImporting] = useState(false);
-  const [importErr, setImportErr] = useState<string | null>(null);
   const [renamingBuildId, setRenamingBuildId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [stageRenameDraft, setStageRenameDraft] = useState(activeStageName);
   const [editingStageName, setEditingStageName] = useState(false);
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const displayBuildName = (name: string) => translateName(name);
   const displayStageName = (name: string) =>
@@ -78,29 +68,6 @@ export function BuildPage() {
       ),
     [classes, build.class_name],
   );
-
-  const handleImport = async (file?: File) => {
-    setImporting(true);
-    setImportErr(null);
-    try {
-      if (file && file.size > MAX_BUILD_BYTES) throw new Error(t("library.fileTooLarge"));
-      const text = file ? await file.text() : codeDraft.trim();
-      const native = file && parseBuildFile(text, file.name);
-      if (native) {
-        await evalSpec(native);
-        replaceBuild(native, file.name.replace(/\.json$/i, ""));
-      } else {
-        await importBuildCode(text, importMode);
-      }
-      setCodeDraft("");
-      notify(t("topbar.pasteDetectedBuild"), "positive");
-      setActiveRoute("overview");
-    } catch (err) {
-      setImportErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setImporting(false);
-    }
-  };
 
   const download = (text: string, extension: "json" | "build") => {
     const blob = new Blob([text], { type: "application/json" });
@@ -167,92 +134,7 @@ export function BuildPage() {
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(22rem,0.9fr)] gap-6 items-start">
         {/* Left: Import + Stages + Character Setup + Notes */}
         <div className="flex flex-col gap-6 min-w-0">
-          {/* Import BD */}
-          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-fg">
-                {t("library.importHeading")}
-              </h2>
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-muted">{t("library.importModeLabel")}</span>
-                <button
-                  type="button"
-                  onClick={() => setImportMode("new")}
-                  className={
-                    importMode === "new"
-                      ? "px-2 py-0.5 rounded-app-sm bg-accent text-accent-fg border border-primary/40 font-medium cursor-pointer"
-                      : "px-2 py-0.5 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer"
-                  }
-                >
-                  {t("library.importModeNew")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setImportMode("replace")}
-                  className={
-                    importMode === "replace"
-                      ? "px-2 py-0.5 rounded-app-sm bg-accent text-accent-fg border border-primary/40 font-medium cursor-pointer"
-                      : "px-2 py-0.5 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer"
-                  }
-                >
-                  {t("library.importModeReplace", {
-                    stage: displayStageName(activeStageName),
-                  })}
-                </button>
-              </div>
-            </div>
-
-            <Textarea
-              id="pob2-import-textarea"
-              rows={4}
-              value={codeDraft}
-              onValueChange={setCodeDraft}
-              placeholder={t("library.importPlaceholder")}
-              spellCheck={false}
-            />
-
-            <p className="text-xs text-muted">{t("library.importHint")}</p>
-
-            {importErr ? (
-              <div
-                role="alert"
-                className="rounded-app-sm border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative"
-              >
-                {t("import.error")}: {importErr}
-              </div>
-            ) : null}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="primary"
-                disabled={importing || !codeDraft.trim()}
-                onClick={() => void handleImport()}
-              >
-                <UploadIcon className="size-3.5" aria-hidden="true" />
-                {importing ? t("import.importing") : t("library.importAction")}
-              </Button>
-
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".build,.json,application/json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleImport(file);
-                  e.target.value = "";
-                }}
-              />
-              <Button
-                variant="outline"
-                disabled={importing}
-                onClick={() => fileRef.current?.click()}
-              >
-                <FileUpIcon className="size-3.5" aria-hidden="true" />
-                {t("library.importFromFile")}
-              </Button>
-            </div>
-          </section>
+          <BuildImport stage={displayStageName(activeStageName)} />
 
           {/* Stages for current BD */}
           <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3.5">

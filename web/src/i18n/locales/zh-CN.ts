@@ -47,7 +47,7 @@ export const zhCN: TranslationDict = {
   "library.title": "BD 库",
   "library.desc": "用阶段分别保存开荒、过渡和毕业配装。",
   "library.importHeading": "导入 BD",
-  "library.importPlaceholder": "粘贴 PoB2 构筑码、.build 文件内容、WeGame 分享或构筑链接…",
+  "library.importPlaceholder": "粘贴 PoB2 构筑码、分享链接、WeGame 数据或 .build 内容…",
   "library.importHint": "支持 PoB2、WeGame、pobb.in、poe.ninja、poe2db 和 maxroll。游戏内 .build 导入后角色为 1 级，装备仅作为建议保存。",
   "library.importAction": "导入",
   "library.importModeLabel": "导入方式：",
@@ -64,6 +64,9 @@ export const zhCN: TranslationDict = {
   "library.copied": "已复制 PoB2 构筑码",
   "library.omitted": "游戏规划器已略过 {entries}",
   "library.wasmRequired": "请切换到 WASM 引擎以使用此格式。",
+  "library.oneFile": "请一次拖入一个文件。",
+  "library.dropHint": "也可以拖入 .build 或 .json 文件",
+  "library.importSuperseded": "导入期间构筑已变更，已保留当前内容。",
   "library.fileTooLarge": "构筑文件不能超过 4 MiB。",
   "library.exportJson": "导出 JSON",
   "library.savedHeading": "已保存的 BD ({count})",
@@ -100,9 +103,8 @@ export const zhCN: TranslationDict = {
   "cmd.actionRedo": "重做修改",
 
   /* Overview */
-  "overview.emptyTitle": "导入一套 BD，看看它的真实表现",
-  "overview.emptyDesc": "粘贴 PoB2 构筑代码、打开本地 JSON 备份，或从空白角色开始配置。你会看到伤害、生存、天赋树以及拖后腿的地方。",
-  "overview.emptyCta": "导入或创建 BD",
+  "overview.emptyTitle": "分析你的 BD",
+  "overview.emptyDesc": "导入构筑，查看伤害、生存能力和词条覆盖情况。",
   "overview.defaultBuildTitle": "角色",
   "overview.defaultSubtitle": "等级 {level} · {items} 件装备 · {passives} 点天赋",
   "overview.importedSubtitle": "等级 {level} · {skill} · {passives} 点天赋",
@@ -867,14 +869,14 @@ export const zhCN: TranslationDict = {
   "settings.fontSize.xl": "特大",
 
   /* New-BD creation & workflow guidance */
-  "overview.startBlankCta": "从空白角色新建 BD",
-  "overview.guideTitle": "构筑构建指引",
+  "overview.startBlankCta": "从技能开始",
+  "overview.guideTitle": "构筑步骤",
   "overview.guideStepClass": "选择职业与升华",
-  "overview.guideStepSkill": "选择主输出技能",
-  "overview.guideStepSupports": "连接核心辅助宝石",
-  "overview.guideStepGear": "装备武器与核心防具",
+  "overview.guideStepSkill": "选择主技能",
+  "overview.guideStepSupports": "连接辅助宝石",
+  "overview.guideStepGear": "装备武器与护甲",
   "overview.guideStepTree": "规划天赋树路线",
-  "overview.guideStepConfig": "设定敌人档位与战斗条件",
+  "overview.guideStepConfig": "设定敌人与战斗条件",
 
   /* Multi-point passive tree planner & honest delta status */
   "tree.tabPower": "单点性价比",

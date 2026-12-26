@@ -273,6 +273,20 @@ for (const [format, code, first, second, packet] of [
         expect(ctx.build.life_reserved_groups).toEqual([["Second", 20, ["SupportTest"]]]);
         await act(async () => ctx.removeSkillGroup(secondGroup));
         expect(ctx.build.life_reserved_groups).toEqual([]);
+
+        const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
+        const before = ctx.activeBuildId;
+        await act(async () => { await ctx.importBuildCode(new File([native], "Saved.json"), "new"); });
+        expect(ctx.activeBuildId).not.toBe(before);
+        expect(ctx.activeBuildName).toBe("Saved");
+        expect(ctx.build.level).toBe(58);
+        const delayed = Promise.withResolvers<string>();
+        const pending = ctx.importBuildCode({ name: "Late.json", size: 5, text: () => delayed.promise } as File);
+        await act(async () => ctx.selectBuild(before));
+        delayed.resolve(native);
+        await expect(pending).rejects.toThrow();
+        expect(ctx.activeBuildId).toBe(before);
+        expect(ctx.build.level).not.toBe(58);
       }
     } finally {
       await close();

@@ -1,4 +1,4 @@
-import { MAX_BUILD_BYTES, pobStageMetadata, type PlannerImport } from "./buildExchange";
+import { MAX_BUILD_BYTES, parseBuildFile, pobStageMetadata, type PlannerImport } from "./buildExchange";
 import { loadChineseNames, type CatalogIndex, type LocaleNameMaps } from "./catalog";
 import type { ParsedBuildMeta } from "./pobXmlMeta";
 import {
@@ -15,7 +15,7 @@ import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
 
 export async function importStage(
-  rawInput: string,
+  input: string | File,
   adapter: EngineAdapter,
   catalog: CatalogIndex | null,
   localeNames: LocaleNameMaps,
@@ -23,15 +23,23 @@ export async function importStage(
   stageName: string,
   messages?: { fileTooLarge?: string; wasmRequired?: string },
 ) {
-  const trimmed = rawInput.trim();
-  if (trimmed.length > MAX_BUILD_BYTES) {
-    throw new Error(messages?.fileTooLarge ?? "Build file exceeds maximum size");
+  const size = typeof input === "string" ? new Blob([input]).size : input.size;
+  if (size > MAX_BUILD_BYTES) throw new Error(messages?.fileTooLarge ?? "Build file exceeds maximum size");
+  const trimmed = (typeof input === "string" ? input : await input.text()).trim();
+  const filename = typeof input === "string" ? "" : input.name;
+  let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
+  if (!wegameBundle && (filename || trimmed.startsWith("{"))) {
+    const native = parseBuildFile(trimmed, filename);
+    if (native) {
+      await adapter.eval(native, []);
+      const title = filename.replace(/\.json$/i, "") || native.class_name || stageName;
+      return { result: null, title, nextStage: createBlankStage(native, stageName) };
+    }
   }
   let result: ImportedBuild;
   let display: ParsedBuildMeta | null = null;
   let planner: PlannerImport["meta"] | undefined;
 
-  let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
   if (!wegameBundle && isWeGameShareUrl(trimmed)) {
     wegameBundle = await fetchWeGameShare(trimmed);
   }

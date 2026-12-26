@@ -2,8 +2,8 @@
 
 ## Import and evaluate a build
 
-1. In **Build Library**, choose **New Build** or **Replace current stage**.
-2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Choose **Open .build or JSON** to read a local file.
+1. Import from **Overview** to create a new build, or choose **New Build** or **Replace current stage** in **Build Library**.
+2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Open or drop a single `.build` or `.json` file. Press Ctrl+Enter or ⌘+Enter to submit pasted text.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
 For local calculations, leave **Theme & Layout → Engine API Endpoint** blank. This runs the WASM engine. The optional HTTP adapter also supports batch evaluation, item decoding and tree planning. It sends the build and requests to the configured endpoint.

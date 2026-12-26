@@ -4,14 +4,10 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
   CircleIcon,
-  LayersIcon,
-  ShieldIcon,
-  SparklesIcon,
-  SwordsIcon,
-  TreePineIcon,
   XIcon,
 } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
+import { BuildImport } from "../build/BuildImport";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -54,8 +50,6 @@ export function OverviewPanel() {
     translateName,
     evalBatch,
     setActiveRoute,
-    updatePoolStats,
-    setClassName,
   } = useBuild();
 
   const [dismissBanner, setDismissBanner] = useState(false);
@@ -160,93 +154,6 @@ export function OverviewPanel() {
     return list;
   }, [build.skill_level, metrics, evalReport, t]);
 
-  /* ── Empty State (Clean welcome hero — zero hardcoded starter presets!) ── */
-  if (!hasContent) {
-    const startBlankWorkflow = () => {
-      setClassName(build.class_name || "Warrior");
-      updatePoolStats({ level: 80 });
-      setActiveRoute("skills");
-    };
-
-    const steps: Array<{
-      label: string;
-      route: WorkbenchRoute;
-      icon: typeof SwordsIcon;
-    }> = [
-      { label: t("overview.guideStepClass"), route: "build", icon: SparklesIcon },
-      { label: t("overview.guideStepSkill"), route: "skills", icon: SwordsIcon },
-      { label: t("overview.guideStepSupports"), route: "skills", icon: LayersIcon },
-      { label: t("overview.guideStepGear"), route: "items", icon: ShieldIcon },
-      { label: t("overview.guideStepTree"), route: "tree", icon: TreePineIcon },
-      { label: t("overview.guideStepConfig"), route: "config", icon: AlertTriangleIcon },
-    ];
-
-    return (
-      <div className="min-h-[72dvh] flex flex-col items-center justify-center py-10 px-4">
-        <div className="max-w-2xl w-full text-center space-y-6">
-          <BrandMark className="size-12 mx-auto opacity-95" />
-          <div className="space-y-2.5">
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-fg">
-              {t("overview.emptyTitle")}
-            </h1>
-            <p className="text-sm text-muted max-w-xl mx-auto leading-relaxed">
-              {t("overview.emptyDesc")}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setActiveRoute("build")}
-              className="px-5"
-            >
-              {t("overview.emptyCta")}
-              <ArrowRightIcon className="size-4" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              onClick={startBlankWorkflow}
-              className="px-5"
-            >
-              {t("overview.startBlankCta")}
-            </Button>
-          </div>
-
-          {/* Clear 6-step roadmap for building a brand-new BD from scratch */}
-          <div className="pt-6 border-t border-border text-left">
-            <div className="text-xs font-semibold text-fg-subtle mb-3">
-              {t("overview.guideTitle")}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {steps.map((st, idx) => {
-                const Icon = st.icon;
-                return (
-                  <button
-                    key={st.label}
-                    type="button"
-                    onClick={() => setActiveRoute(st.route)}
-                    className="flex items-center gap-2.5 rounded-app border border-border bg-surface px-3 py-2.5 text-left hover:border-primary/50 hover:bg-surface-raised cursor-pointer transition-colors"
-                  >
-                    <span className="size-6 rounded-full bg-bg border border-border flex items-center justify-center text-[11px] font-mono text-primary shrink-0">
-                      {idx + 1}
-                    </span>
-                    <span className="text-xs text-fg font-medium truncate flex-1">
-                      {st.label}
-                    </span>
-                    <Icon className="size-3.5 text-muted shrink-0" aria-hidden="true" />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  /* ── Loaded Build Overview ── */
   const displayClass = ascendancyName
     ? localizeAscendancy(ascendancyName, ascendancyName)
     : localizeAscendancy(build.class_name ?? "Warrior", build.class_name ?? "Warrior");
@@ -257,13 +164,45 @@ export function OverviewPanel() {
     (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);
 
   const checklistItems = [
-    { done: Boolean(build.class_name), label: t("overview.guideStepClass"), route: "build" as WorkbenchRoute },
-    { done: Boolean(mainSkillId), label: t("overview.guideStepSkill"), route: "skills" as WorkbenchRoute },
-    { done: supportCount >= 2, label: t("overview.guideStepSupports"), route: "skills" as WorkbenchRoute },
-    { done: gearCount >= 3, label: t("overview.guideStepGear"), route: "items" as WorkbenchRoute },
-    { done: passiveCount >= 5, label: t("overview.guideStepTree"), route: "tree" as WorkbenchRoute },
-  ];
+    { done: !!build.class_name, label: t("overview.guideStepClass"), route: "build" },
+    { done: !!mainSkillId, label: t("overview.guideStepSkill"), route: "skills" },
+    { done: supportCount >= 2, label: t("overview.guideStepSupports"), route: "skills" },
+    { done: gearCount >= 3, label: t("overview.guideStepGear"), route: "items" },
+    { done: passiveCount >= 5, label: t("overview.guideStepTree"), route: "tree" },
+  ] as const;
   const showBuildGuide = checklistItems.some((c) => !c.done);
+
+  if (!hasContent) {
+    const steps = [...checklistItems, { label: t("overview.guideStepConfig"), route: "config" as const }];
+    return (
+      <div className="mx-auto w-full max-w-2xl lg:min-h-[78dvh] flex flex-col justify-center py-4 sm:py-10 gap-6">
+        <header className="space-y-2 text-center">
+          <BrandMark className="size-10 mx-auto mb-4" />
+          <h1 className="text-balance text-2xl sm:text-3xl font-semibold tracking-tight text-fg">
+            {t("overview.emptyTitle")}
+          </h1>
+          <p className="text-pretty text-sm text-muted leading-relaxed">{t("overview.emptyDesc")}</p>
+        </header>
+        <BuildImport />
+        <section>
+          <div className="flex items-center justify-between pb-2">
+            <h2 className="text-xs font-semibold text-fg-subtle">{t("overview.guideTitle")}</h2>
+            <Button size="sm" variant="ghost" onClick={() => setActiveRoute("skills")}>
+              {t("overview.startBlankCta")} <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {steps.map(({ label, route }, index) => (
+              <button key={label} type="button" onClick={() => setActiveRoute(route)}
+                className="flex items-center gap-2 rounded-app-sm border border-border bg-surface p-3 text-left text-balance text-xs font-medium text-fg hover:border-primary/60 hover:bg-surface-raised cursor-pointer transition-colors">
+                <span className="font-mono text-primary tabular-nums">0{index + 1}</span>{label}
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   // Unified skill DPS lookup used identically for sorting, bar scaling, and display
   // so clicking a skill NEVER swaps its row position!
