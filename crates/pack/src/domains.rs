@@ -590,20 +590,21 @@ fn compile_monster_varieties(
         .collect();
     let type_doc: TableDoc<MonsterTypeRow> =
         parse_member(members, "facts/tables/MonsterTypes.json")?;
-    let res_by_type: BTreeMap<usize, [i32; 4]> = type_doc
-        .rows
-        .into_iter()
-        .map(|r| {
-            let resists = r
-                .values
-                .monster_resistances
-                .first()
-                .and_then(|rk| res_by_row.get(rk))
-                .copied()
-                .unwrap_or([0; 4]);
-            (r.row, resists)
-        })
-        .collect();
+    let mut by_type = BTreeMap::new();
+    for row in type_doc.rows {
+        let mut resists = [0i32; 4];
+        for id in row.values.monster_resistances {
+            let grants = res_by_row
+                .get(&id)
+                .ok_or_else(|| format!("unknown MonsterResistances row {id}"))?;
+            for (res, bonus) in resists.iter_mut().zip(grants) {
+                *res = res
+                    .checked_add(*bonus)
+                    .ok_or("monster resistance overflow")?;
+            }
+        }
+        by_type.insert(row.row, resists);
+    }
     let var_doc: TableDoc<MonsterVarietyRow> =
         parse_member(members, "facts/tables/MonsterVarieties.json")?;
     let mut out = Vec::with_capacity(var_doc.rows.len());
@@ -624,9 +625,9 @@ fn compile_monster_varieties(
         }
         let resists = v
             .monster_type
-            .and_then(|mt| res_by_type.get(&mt))
+            .and_then(|id| by_type.get(&id))
             .copied()
-            .unwrap_or([0; 4]);
+            .unwrap_or_default();
         out.push(MonsterVarietyRecord {
             id: v.id,
             name: v.name,

@@ -399,6 +399,30 @@ fn codex_minion_and_pack_validation_regressions() {
             && u.reason == "unexecuted_mod_key"
     }));
 
+    // The variety has two distinct resistance rows. Cap each element before averaging.
+    let wolf = pack
+        .primary_skill_set("WerewolfPackPlayer")
+        .unwrap()
+        .pack_member
+        .as_ref()
+        .unwrap();
+    let r = eval_pack(
+        &pack,
+        BuildSpec {
+            active_minion: Some((wolf.clone(), 20, 1)),
+            packets: vec![passive_pkt(
+                "res",
+                &[("minion_elemental_resistance_%", 60.)],
+            )],
+            ..Default::default()
+        },
+        &[MetricId::MinionElemResist],
+    );
+    approx(
+        r.metrics[&MetricId::MinionElemResist],
+        (30. + 75. + 60.) / 3.,
+    );
+
     // Codex 373c3d0a #7: Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
     for mid in ["Missing", "", "Raised"] {
         let r_conf = eval_pack(

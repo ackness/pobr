@@ -196,6 +196,7 @@ fn compile_game_pack_inner(
         "facts/tables/SoulCores.json",
         "facts/tables/SoulCoreStats.json",
         "facts/tables/SoulCoreStatCategories.json",
+        "facts/tables/MinionType.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -316,14 +317,13 @@ fn compile_game_pack_inner(
         .map(|r| (r.row, r.values))
         .collect();
 
-    let active_skill_type_table: TableDoc<ActiveSkillTypeRow> =
-        serde_json::from_slice(&member_bytes["facts/tables/ActiveSkillType.json"])
-            .map_err(|e| format!("parse ActiveSkillType.json: {e}"))?;
-    let active_skill_type_by_row: BTreeMap<usize, String> = active_skill_type_table
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.id))
-        .collect();
+    let types = |path| -> Result<BTreeMap<usize, String>, String> {
+        let doc: TableDoc<TypeIdRow> = serde_json::from_slice(&member_bytes[path])
+            .map_err(|e| format!("parse {path}: {e}"))?;
+        Ok(doc.rows.into_iter().map(|r| (r.row, r.values.id)).collect())
+    };
+    let active_skill_type_by_row = types("facts/tables/ActiveSkillType.json")?;
+    let minion_types = types("facts/tables/MinionType.json")?;
     let active_skills_table: TableDoc<ActiveSkillRow> =
         serde_json::from_slice(&member_bytes["facts/tables/ActiveSkills.json"])
             .map_err(|e| format!("parse ActiveSkills.json: {e}"))?;
@@ -395,6 +395,7 @@ fn compile_game_pack_inner(
     let mut mana_cost_idx_by_effect_row: BTreeMap<usize, usize> = BTreeMap::new();
     let mut stat_sets_by_effect_row: BTreeMap<usize, Vec<(u8, usize)>> = BTreeMap::new();
     let mut skill_sets = Vec::new();
+    let mut pack_types = BTreeMap::new();
     for row in ge_table.rows {
         let ge = row.values;
         effect_ids_by_row.insert(row.row, ge.id.clone());
@@ -499,7 +500,13 @@ fn compile_game_pack_inner(
                     }
                 }
             }
+            if skill_types.iter().any(|id| id == "CreatesPackCompanion")
+                && let Some(kind) = ge.minion_type.and_then(|id| minion_types.get(&id))
+            {
+                pack_types.insert(ge.id.clone(), format!("/{kind}PlayerSummoned"));
+            }
             skill_sets.push(SkillStatSetRecord {
+                pack_member: None,
                 effect_id: ge.id.clone(),
                 set_id: ss.id.clone(),
                 set_index,
@@ -557,14 +564,6 @@ fn compile_game_pack_inner(
         &member_bytes["facts/tables/ActiveSkills.json"],
         &member_bytes["facts/tables/GrantedEffects.json"],
     )?;
-    for ss in &mut skill_sets {
-        if ss.is_primary
-            && let Some(extra) = additional_by_ge.get(&ss.effect_id)
-        {
-            ss.additional_granted_effects = extra.clone();
-        }
-    }
-
     let compiled_domains = domains::compile_domains(
         &member_bytes,
         &mod_ids_by_row,
@@ -574,6 +573,22 @@ fn compile_game_pack_inner(
         &stat_sets_by_effect_row,
         &stat_by_row,
     )?;
+
+    for set in skill_sets.iter_mut().filter(|s| s.is_primary) {
+        if let Some(extra) = additional_by_ge.get(&set.effect_id) {
+            set.additional_granted_effects = extra.clone();
+        }
+        if let Some(suffix) = pack_types.get(&set.effect_id) {
+            // The grant has a MinionType, not a variety FK. Accept only a unique exact native ID.
+            let mut candidates = compiled_domains
+                .monster_varieties
+                .iter()
+                .filter(|v| v.id.ends_with(suffix));
+            if let (Some(v), None) = (candidates.next(), candidates.next()) {
+                set.pack_member = Some(v.id.clone());
+            }
+        }
+    }
 
     let mut pack = GamePack {
         meta: PackMeta {
@@ -699,6 +714,8 @@ struct StatRow {
 
 #[derive(Deserialize)]
 struct GrantedEffectRow {
+    #[serde(rename = "MinionType")]
+    minion_type: Option<usize>,
     #[serde(rename = "Id")]
     id: String,
     #[serde(rename = "IsSupport", default)]
@@ -746,7 +763,7 @@ struct ActiveSkillRow {
 }
 
 #[derive(Deserialize)]
-struct ActiveSkillTypeRow {
+struct TypeIdRow {
     #[serde(rename = "Id")]
     id: String,
 }

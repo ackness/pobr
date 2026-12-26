@@ -74,15 +74,6 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
             br#"{"rows":[{"_row":0,"values":{"Id":"base_maximum_life","IsLocal":false}}]}"#
                 .to_vec(),
         ),
-        ("facts/tables/Mods.json", br#"{"rows":[]}"#.to_vec()),
-        (
-            "facts/tables/GrantedEffects.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/GrantedEffectStatSets.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
         (
             "stat-descriptions/item-descriptions/descriptions.json",
             br#"{"files":{}}"#.to_vec(),
@@ -92,78 +83,44 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
             br#"{"default_graph_instances":[],"definitions":[]}"#.to_vec(),
         ),
         (
-            "facts/tables/PassiveSkills.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
             "display-tables/default/tables.json",
             br#"{"Ascendancy":{"rows":[]}}"#.to_vec(),
-        ),
-        (
-            "facts/tables/BaseItemTypes.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/ComponentCharges.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        ("facts/tables/ItemClasses.json", br#"{"rows":[]}"#.to_vec()),
-        (
-            "facts/tables/SoulCoreTypes.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        ("facts/tables/SoulCores.json", br#"{"rows":[]}"#.to_vec()),
-        (
-            "facts/tables/SoulCoreStats.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/SoulCoreStatCategories.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        ("facts/tables/Flasks.json", br#"{"rows":[]}"#.to_vec()),
-        ("facts/tables/WeaponTypes.json", br#"{"rows":[]}"#.to_vec()),
-        ("facts/tables/ArmourTypes.json", br#"{"rows":[]}"#.to_vec()),
-        ("facts/tables/ShieldTypes.json", br#"{"rows":[]}"#.to_vec()),
-        (
-            "facts/tables/GrantedEffectsPerLevel.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/GrantedEffectStatSetsPerLevel.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/DefaultMonsterStats.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        ("facts/tables/ActiveSkills.json", br#"{"rows":[]}"#.to_vec()),
-        (
-            "facts/tables/ActiveSkillType.json",
-            br#"{"rows":[]}"#.to_vec(),
         ),
         (
             "stat-descriptions/supplement/tables.json",
             br#"{"UniqueMagesLegacy":{"rows":[]},"Affinities":{"rows":[]}}"#.to_vec(),
         ),
-        (
-            "facts/tables/GrantedEffectQualityStats.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/MonsterVarieties.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        ("facts/tables/MonsterTypes.json", br#"{"rows":[]}"#.to_vec()),
-        (
-            "facts/tables/MonsterResistances.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
-        (
-            "facts/tables/MinionGemLevelScaling.json",
-            br#"{"rows":[]}"#.to_vec(),
-        ),
     ]);
+    for path in [
+        "facts/tables/ActiveSkillType.json",
+        "facts/tables/ActiveSkills.json",
+        "facts/tables/ArmourTypes.json",
+        "facts/tables/BaseItemTypes.json",
+        "facts/tables/ComponentCharges.json",
+        "facts/tables/DefaultMonsterStats.json",
+        "facts/tables/Flasks.json",
+        "facts/tables/GrantedEffectQualityStats.json",
+        "facts/tables/GrantedEffectStatSets.json",
+        "facts/tables/GrantedEffectStatSetsPerLevel.json",
+        "facts/tables/GrantedEffects.json",
+        "facts/tables/GrantedEffectsPerLevel.json",
+        "facts/tables/ItemClasses.json",
+        "facts/tables/MinionGemLevelScaling.json",
+        "facts/tables/MinionType.json",
+        "facts/tables/Mods.json",
+        "facts/tables/MonsterResistances.json",
+        "facts/tables/MonsterTypes.json",
+        "facts/tables/MonsterVarieties.json",
+        "facts/tables/PassiveSkills.json",
+        "facts/tables/ShieldTypes.json",
+        "facts/tables/SoulCoreStatCategories.json",
+        "facts/tables/SoulCoreStats.json",
+        "facts/tables/SoulCoreTypes.json",
+        "facts/tables/SoulCores.json",
+        "facts/tables/WeaponTypes.json",
+    ] {
+        files.insert(path, br#"{"rows":[]}"#.to_vec());
+    }
     for &(k, v) in overrides {
         files.insert(k, v.as_bytes().to_vec());
     }

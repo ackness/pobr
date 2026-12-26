@@ -19,6 +19,8 @@ pub struct MinionSpec {
     pub base_life: f64,
     pub base_crit_pct: f64,
     pub base_elem_resist: f64,
+    #[serde(skip)]
+    pub native_resists: [i32; 4],
     pub damage_type: Option<DamageType>,
     pub is_spell: bool,
     pub skill_types: Vec<String>,
@@ -39,6 +41,7 @@ impl Default for MinionSpec {
             base_life: 0.0,
             base_crit_pct: 5.0,
             base_elem_resist: 0.0,
+            native_resists: [0; 4],
             damage_type: None,
             is_spell: false,
             skill_types: Vec::new(),
@@ -235,8 +238,16 @@ pub(super) fn evaluate_minion(
         let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
         aps = aps.min(1.0 / eff_cd);
     }
-    let fire_ctx = actor | TagMask::damage_ctx(DamageType::Fire);
-    let chaos_ctx = actor | TagMask::damage_ctx(DamageType::Chaos);
+    let resist = |dt: DamageType| {
+        let base = f64::from(m.native_resists[dt.idx() - 1])
+            + if dt == DamageType::Chaos {
+                0.
+            } else {
+                m.base_elem_resist
+            };
+        mv.eval(ModKey::Resist, actor | TagMask::damage_ctx(dt), base)
+            .min(75.)
+    };
     let life_regen = (mv.eval(ModKey::LifeRegen, actor, 0.)
         + max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.)
         .max(0.);
@@ -246,10 +257,13 @@ pub(super) fn evaluate_minion(
         dps: avg_hit * aps,
         max_life,
         aps,
-        elem_resist: mv
-            .eval(ModKey::Resist, fire_ctx, m.base_elem_resist)
-            .min(75.0),
-        chaos_resist: mv.eval(ModKey::Resist, chaos_ctx, 0.0).min(75.0),
+        elem_resist: DamageType::ALL[1..4]
+            .iter()
+            .copied()
+            .map(resist)
+            .sum::<f64>()
+            / 3.,
+        chaos_resist: resist(DamageType::Chaos),
         life_regen,
         glory_gen_mult,
         rage_regen,

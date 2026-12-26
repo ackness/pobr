@@ -1965,7 +1965,7 @@ impl<'a> ResolveCtx<'a> {
         let mut spec = crate::calc::MinionSpec {
             cooldown_ms: ge_lv.and_then(|l| (l.cooldown_ms > 0).then(|| f64::from(l.cooldown_ms))),
             base_life: f64::from(ml.ally_life.max(0)) * (f64::from(var.life_mult.max(0)) / 100.0),
-            base_elem_resist: var.resists[..3].iter().map(|&r| f64::from(r)).sum::<f64>() / 3.0,
+            native_resists: var.resists,
             skill_types,
             deals_no_damage,
             ..Default::default()

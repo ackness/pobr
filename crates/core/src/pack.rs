@@ -92,6 +92,9 @@ pub struct SkillStatSetRecord {
     pub skill_types: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub minion_skill_types: Vec<String>,
+    /// Unique player-summoned variety for a skill explicitly tagged CreatesPackCompanion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack_member: Option<String>,
     /// Permille stat values per 1% gem quality applicable to this stat set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quality_stats: Vec<(String, i32)>,
