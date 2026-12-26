@@ -42,6 +42,7 @@ const PLAYER_CONDS: readonly ConditionKey[] = [
   "during_mana_flask",
   "while_leeching",
   "while_moving",
+  "dodge_rolled_recently",
   "while_surrounded",
   "weapon_set_one",
   "weapon_set_two",
@@ -122,6 +123,8 @@ const SCENARIO_VARS: readonly string[] = [
   "enemies_ignited_last_eight_seconds",
   "enemies_frozen_last_eight_seconds",
   "missing_mana_pct",
+  "missing_energy_shield_pct",
+  "seconds_since_runic_influx",
 ];
 
 export function ScenarioPanel() {

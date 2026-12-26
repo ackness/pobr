@@ -143,6 +143,10 @@ fn try_condition_suffix(
         ("_while_moving", ModTag::Cond(C::WhileMoving, false)),
         ("_while_surrounded", ModTag::Cond(C::WhileSurrounded, false)),
         (
+            "_if_not_dodge_rolled_recently",
+            ModTag::Cond(C::DodgeRolledRecently, true),
+        ),
+        (
             "_while_you_have_energy_shield",
             ModTag::StatThresh {
                 stat: StatRef::MaxEs,
@@ -346,7 +350,6 @@ fn try_condition_suffix(
                 "movement_speed_+%" => "base_movement_velocity_+%",
                 "area_of_effect_+%" => "base_skill_area_of_effect_+%",
                 "hit_damage_+%" => "damage_+%",
-                "life_regeneration_rate_+%" => "life_recovery_rate_+%",
                 "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+" => {
                     "base_critical_strike_multiplier_+"
                 }

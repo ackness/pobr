@@ -79,6 +79,11 @@ pub enum MetricId {
     SkillDurationSec,
     ManaCostEfficiency,
     EsRechargeDelay,
+    EsRechargeRateMult,
+    DodgeRollSpeedMult,
+    HitDamageTakenMult,
+    DotDamageTakenMult,
+    ChaosDotDamageTakenMult,
     StunThreshold,
     AilmentThreshold,
     FreezeThreshold,
@@ -718,6 +723,18 @@ fn project_metric(
         MetricId::SkillDurationSec => out.hits.skill_duration_sec,
         MetricId::ManaCostEfficiency => out.hits.mana_cost_efficiency,
         MetricId::EsRechargeDelay => out.survival.es_recharge_delay,
+        MetricId::EsRechargeRateMult => {
+            let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
+                player.inc(K::ManaRegen, T::NONE)
+            } else {
+                0.
+            };
+            100. * player.mult_with_inc(K::EsRechargeRate, T::NONE, extra)
+        }
+        MetricId::DodgeRollSpeedMult => mult(K::DodgeRollSpeed, T::NONE),
+        MetricId::HitDamageTakenMult => 100. * player.incoming_mult(T::NONE),
+        MetricId::DotDamageTakenMult => 100. * player.incoming_mult(T::DOT),
+        MetricId::ChaosDotDamageTakenMult => 100. * player.incoming_mult(T::DOT | T::CHAOS),
         MetricId::StunThreshold => out.survival.stun_threshold,
         MetricId::AilmentThreshold => out.survival.ailment_threshold,
         MetricId::FreezeThreshold => out.survival.freeze_threshold,

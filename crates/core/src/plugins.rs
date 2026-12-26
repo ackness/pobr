@@ -6,6 +6,15 @@ use std::collections::BTreeSet;
 
 use crate::rules::PluginId;
 
+/// Without a clock, use the least mitigation independently for each threat.
+pub(crate) fn runic_influx(seconds: Option<f64>, dot: bool) -> f64 {
+    let Some(t) = seconds.filter(|t| *t >= 0.) else {
+        return 0.9;
+    };
+    let phase = (t.rem_euclid(20.) - 10.).abs() * 0.03;
+    if dot { 0.6 + phase } else { 0.9 - phase }
+}
+
 /// Read-only PostHit snapshot passed to `StageId::PostHit` plugins.
 #[derive(Debug, Clone)]
 pub struct PostHitInput<'a> {

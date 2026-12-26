@@ -3,7 +3,9 @@ const percentagePoints = new Set([
   "movement_speed", "area_of_effect", "skill_duration", "mana_cost_efficiency",
   "crit_damage_reduction", "life_recoup", "mana_recoup", "life_leech_amount",
   "stun_buildup", "freeze_buildup", "armour_break_amount", "slow_potency",
-  "knockback_distance_mult", "curse_delay_mult",
+  "knockback_distance_mult", "curse_delay_mult", "curse_effect_on_self",
+  "es_recharge_rate_mult", "dodge_roll_speed_mult", "hit_damage_taken_mult",
+  "dot_damage_taken_mult", "chaos_dot_damage_taken_mult",
 ]);
 const isPercent = (id: string) => id.endsWith("_res") || percentagePoints.has(id);
 const isFraction = (id: string) => id === "shock_effect" || id.endsWith("_chance");
@@ -25,6 +27,7 @@ export function formatMetricValue(metric: string, value: number | undefined): st
   ) {
     return Math.round(value).toLocaleString("en-US");
   }
+  if (metric === "dodge_roll_distance_bonus") return `${(value / 10).toFixed(1)} m`;
   if (metric === "es_recharge_delay") {
     return `${value.toFixed(2)}s`;
   }
@@ -59,6 +62,7 @@ export function formatDelta(delta: number, metric?: string): string {
     return "—";
   }
   const sign = delta > 0 ? "+" : "";
+  if (metric === "dodge_roll_distance_bonus") return sign + formatMetricValue(metric, delta);
   if (metric && isPercent(metric)) {
     return `${sign}${delta.toFixed(0)}%`;
   }

@@ -153,7 +153,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("ailment_threshold_+%", K::AilmentThreshold, M::Inc, U::PercentPoints, TM::NONE),
         ("avoid_all_elemental_status_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::ELEM),
         ("base_avoid_stun_%", K::StunThreshold, M::Base, U::PercentPoints, TM::NONE),
-        ("chaos_damage_taken_over_time_+%", K::DamageTaken, M::Inc, U::PercentPoints, TM::CHAOS),
+        ("chaos_damage_taken_over_time_+%", K::DamageTaken, M::Inc, U::PercentPoints, TM::CHAOS | TM::DOT),
         ("curse_effect_on_self_+%", K::CurseEffectOnSelf, M::Inc, U::PercentPoints, TM::NONE),
         ("base_enemy_critical_strike_chance_+%_against_self", K::CritDamageReduction, M::Base, U::PercentPoints, TM::NONE),
         ("enemies_in_presence_are_blinded", K::BlindEffect, M::Base, U::Flat, TM::BLIND),
@@ -447,7 +447,8 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     reg_all(reg, T::Player, &[
         ("base_life_regeneration_rate_per_minute", K::LifeRegen, M::Base, U::PerMinute, TM::NONE),
         ("mana_regeneration_rate_+%", K::ManaRegen, M::Inc, U::PercentPoints, TM::NONE),
-        ("energy_shield_recharge_rate_+%", K::EsRechargeDelay, M::Inc, U::PercentPoints, TM::NONE),
+        ("energy_shield_recharge_rate_+%", K::EsRechargeRate, M::Inc, U::PercentPoints, TM::NONE),
+        ("energy_shield_recharge_starts_X_ms_sooner", K::EsRechargeDelay, M::Base, U::Milliseconds, TM::NONE),
         ("energy_shield_delay_-%", K::EsRechargeDelay, M::Inc, U::NegatedPercent, TM::NONE),
         ("ward_regeneration_rate_+%", K::Ward, M::Inc, U::PercentPoints, TM::NONE),
         ("base_life_leech_from_physical_attack_damage_permyriad", K::LifeLeechAmount, M::Base, U::Permyriad, TM::LIFE | TM::PHYS),
@@ -501,6 +502,8 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("unique_double_presence_radius", K::Flag(F::DoublePresenceRadius), M::Flag, U::Flat, TM::NONE),
         ("presence_area_+%", K::PresenceArea, M::Inc, U::PercentPoints, TM::NONE),
         ("remnant_pickup_range_+%", K::RemnantPickupRange, M::Inc, U::PercentPoints, TM::NONE),
+        ("dodge_roll_travel_distance_+", K::DodgeRollDistance, M::Base, U::Flat, TM::NONE),
+        ("dodge_roll_speed_+%", K::DodgeRollSpeed, M::Inc, U::PercentPoints, TM::NONE),
         ("dodge_roll_base_travel_distance", K::DodgeRollDistance, M::Base, U::Flat, TM::NONE),
         ("local_%_chance_to_gain_flask_charge_on_kill", K::FlaskChargeOnKillChance, M::Base, U::PercentPoints, TM::FLASK),
         ("local_flask_always_drinking", K::Flag(F::FlaskAlwaysActive), M::Flag, U::Flat, TM::NONE),
@@ -611,9 +614,12 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     reg.register_single("charm_defend_with_double_armour_during_effect", vec![
         mflag(T::Player, F::DefendWithDoubleArmour, TM::NONE, vec![Tag::Cond(C::CharmActive, false)]),
     ])?;
-    reg.register_single("charm_create_consecrated_ground_when_used", vec![
-        EffectOp::Mod { target: T::Player, key: K::LifeRegenPct, mode: M::Base, unit: U::PercentPoints, req: TM::NONE, exc: TM::NONE, expr: ValueExpr::Const(5.0), tags: vec![Tag::Cond(C::CharmActive, false)] },
-    ])?;
+    for (id, tag) in [
+        ("charm_create_consecrated_ground_when_used", Tag::Cond(C::CharmActive,false)),
+        ("consecrated_ground_while_stationary_radius", Tag::Cond(C::WhileMoving,true)),
+    ] {
+        reg.register_single(id,vec![mflag(T::Player, F::ConsecratedGround,TM::NONE,vec![tag])])?;
+    }
     reg.register_single("charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect", vec![
         EffectOp::Mod { target: T::Player, key: K::EnemyUnluckyDamageChance, mode: M::Base, unit: U::PercentPoints, req: TM::CHARM, exc: TM::NONE, expr: ValueExpr::Const(100.0), tags: vec![Tag::Cond(C::CharmActive, false)] },
     ])?;
@@ -726,7 +732,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
 #[rustfmt::skip]
 fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     let conds: &[(&str, K, M, U, TM, C)] = &[
-        ("hand_wraps_damage_taken_+%_final_on_low_life", K::DamageTaken, M::More, U::PercentPoints, TM::PHYS, C::OnLowLife),
+        ("hand_wraps_damage_taken_+%_final_on_low_life", K::DamageTaken, M::More, U::PercentPoints, TM::NONE, C::OnLowLife),
         ("hand_wraps_attack_damage_+%_final_on_low_mana", K::Damage, M::More, U::PercentPoints, TM::ATTACK, C::OnLowMana),
         ("spell_damage_+%_during_mana_flask_effect", K::Damage, M::Inc, U::PercentPoints, TM::SPELL, C::DuringManaFlask),
         ("cast_speed_+%_during_mana_flask_effect", K::Speed, M::Inc, U::PercentPoints, TM::SPELL, C::DuringManaFlask),

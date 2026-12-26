@@ -120,7 +120,7 @@ impl StatSnapshot {
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
             ScenarioVar::PlayerMaxMana => self.max_mana,
-            ScenarioVar::MissingManaPct => self
+            ScenarioVar::MissingManaPct | ScenarioVar::MissingEnergyShieldPct => self
                 .vars
                 .get(&var)
                 .copied()
@@ -342,6 +342,22 @@ impl<'a> ModView<'a> {
     pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).2
     }
+    pub(crate) fn incoming_mult(self, ctx: TagMask) -> f64 {
+        let scale = self.mult(ModKey::DamageTaken, ctx);
+        if self.flag(FlagId::RunicInflux, TagMask::NONE) {
+            scale
+                * crate::plugins::runic_influx(
+                    self.snap
+                        .vars
+                        .get(&ScenarioVar::SecondsSinceRunicInflux)
+                        .copied(),
+                    ctx.matches(TagMask::DOT, TagMask::NONE),
+                )
+        } else {
+            scale
+        }
+    }
+
     pub(crate) fn chance_on_hit(self, ctx: TagMask, effect: TagMask) -> f64 {
         (self.base(ModKey::OnHitChance, ctx | effect) / 100.).clamp(0., 1.)
     }

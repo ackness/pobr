@@ -214,6 +214,67 @@ fn life_and_mana_regen_scaling() {
 }
 
 #[test]
+fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
+    use MetricId::*;
+    use pobr_core::ScenarioVar::*;
+    let mut b = BuildSpec {
+        packets: vec![passive_pkt(
+            "defences",
+            &[
+                ("has_alternating_damage_taken_+%_final", 1.),
+                ("chaos_damage_taken_over_time_+%", 20.),
+                ("energy_shield_recharge_rate_+%", 50.),
+                (
+                    "energy_shield_recharge_rate_+%_per_5%_missing_energy_shield",
+                    3.,
+                ),
+                ("energy_shield_delay_-%", 50.),
+                ("energy_shield_recharge_starts_X_ms_sooner", 1000.),
+                ("dodge_roll_travel_distance_+_while_surrounded", 6.),
+                ("consecrated_ground_while_stationary_radius", 25.),
+                ("charm_create_consecrated_ground_when_used", 1.),
+            ],
+        )],
+        ..Default::default()
+    };
+    b.scenario
+        .vars
+        .extend([(MissingEnergyShieldPct, 14.), (NearbyEnemies, 5.)]);
+    b.scenario.conditions.insert(ConditionKey::CharmActive);
+    for (time, hit, dot) in [
+        (None, 90., 90.),
+        (Some(0.), 60., 90.),
+        (Some(10.), 90., 60.),
+        (Some(15.), 75., 75.),
+        (Some(20.), 60., 90.),
+    ] {
+        if let Some(t) = time {
+            b.scenario.vars.insert(SecondsSinceRunicInflux, t);
+        }
+        let expected = [
+            (PhysMaxHit, 100000. / hit),
+            (FireMaxHit, 100000. / hit),
+            (ChaosMaxHit, 100000. / hit),
+            (HitDamageTakenMult, hit),
+            (DotDamageTakenMult, dot),
+            (ChaosDotDamageTakenMult, 1.2 * dot),
+            (EsRechargeDelay, 2.),
+            (EsRechargeRateMult, 156.),
+            (DodgeRollDistanceBonus, 6.),
+            (LifeRegen, 50.),
+            (CurseEffectOnSelf, 50.),
+        ];
+        let r = Session::open(b.clone())
+            .unwrap()
+            .eval(&expected.map(|(k, _)| k));
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        for (m, v) in expected {
+            approx(r.metrics[&m], v, 1e-6);
+        }
+    }
+}
+
+#[test]
 fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     // Absent enemy_hit_damage fails honestly for Ehp, while WorstMaxHit stays complete.
     let no_hit = BuildSpec {

@@ -337,6 +337,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
 
     #[rustfmt::skip]
     let flags = [
+        ("has_alternating_damage_taken_+%_final", F::RunicInflux),
+        ("additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate", F::ManaRegenToEsRecharge),
         ("keystone_chaos_inoculation", F::ChaosInoculation),
         ("keystone_eldritch_battery", F::EldritchBattery),
         ("keystone_iron_reflexes", F::IronReflexes),
@@ -381,6 +383,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("accuracy_rating_while_dual_wielding_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::ATTACK, C::DualWielding),
         ("damage_vs_enemies_on_low_life_+%", K::Damage, M::Inc, U::PercentPoints, TM::NONE, C::EnemyLowLife),
         ("attack_damage_+%_vs_maimed_enemies", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK, C::EnemyMaimed),
+        ("knockback_chance_%_against_bleeding_enemies_with_hits", K::OnHitChance, M::Base, U::PercentPoints, TM::KNOCKBACK, C::EnemyBleeding),
         ("maim_bleeding_enemies_on_hit_%", K::OnHitChance, M::Base, U::PercentPoints, TM::ATTACK | TM::MAIM, C::EnemyBleeding),
         ("active_skill_knockback_distance_+%_final_while_dual_wielding", K::KnockbackDistance, M::More, U::PercentPoints, TM::ATTACK, C::DualWielding),
         ("attack_damage_vs_bleeding_enemies_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK, C::EnemyBleeding),
@@ -550,6 +553,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     let per_var = [
         ("physical_damage_+%_per_10_rage", K::Damage, TM::PHYS, V::Rage, 10.0, None),
         ("fire_damage_+%_per_rage", K::Damage, TM::FIRE, V::Rage, 1.0, None),
+        ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),
         ("mana_regeneration_rate_+%_per_10%_missing_mana", K::ManaRegen, TM::NONE, V::MissingManaPct, 10.0, None),
         ("damage_+%_per_different_warcry_used_recently", K::Damage, TM::NONE, V::DifferentWarcriesUsedRecently, 1.0, None),
         ("damage_+%_per_warcry_used_recently", K::Damage, TM::NONE, V::WarcriesUsedRecently, 1.0, None),

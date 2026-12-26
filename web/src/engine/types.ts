@@ -63,6 +63,11 @@ export type MetricId =
   | "skill_duration_sec"
   | "mana_cost_efficiency"
   | "es_recharge_delay"
+  | "es_recharge_rate_mult"
+  | "dodge_roll_speed_mult"
+  | "hit_damage_taken_mult"
+  | "dot_damage_taken_mult"
+  | "chaos_dot_damage_taken_mult"
   | "stun_threshold"
   | "ailment_threshold"
   | "freeze_threshold"
@@ -192,6 +197,11 @@ export const DEFENCE_METRICS = [
   "life_regen",
   "mana_regen",
   "es_recharge_delay",
+  "es_recharge_rate_mult",
+  "hit_damage_taken_mult",
+  "dot_damage_taken_mult",
+  "chaos_dot_damage_taken_mult",
+  "curse_effect_on_self",
   "stun_threshold",
   "ailment_threshold",
   "freeze_threshold",
@@ -225,6 +235,8 @@ export const UTILITY_METRICS = [
   "blind_chance",
   "knockback_chance",
   "knockback_distance_mult",
+  "dodge_roll_distance_bonus",
+  "dodge_roll_speed_mult",
   "curse_delay_mult",
 ] as const satisfies readonly MetricId[];
 
@@ -289,6 +301,7 @@ export const CONDITION_KEYS = [
   "blocked_recently",
   "killed_recently",
   "while_moving",
+  "dodge_rolled_recently",
   "melee_hit_recently",
   "crit_recently",
   "while_surrounded",

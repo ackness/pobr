@@ -378,7 +378,9 @@ pub(super) fn evaluate_survival(
         resists[2] = 0.0;
     }
 
-    let dt_mult = v.mult(K::DamageTaken, none).max(1e-9);
+    let [dt_mult, fire, cold, lightning, chaos] =
+        D::ALL.map(|dt| v.incoming_mult(TM::damage_ctx(dt)).max(1e-9));
+    let elem_taken = [fire, cold, lightning, chaos];
     let flat_phys_taken = v.base(K::DamageTaken, TM::PHYS);
     let base_pdr = v.eval(K::PhysDamageReduction, none, 0.0);
     let mom_frac = if has_mom {
@@ -440,9 +442,9 @@ pub(super) fn evaluate_survival(
     let mitigated_max_hit = |pool: f64, i: usize| -> f64 {
         let rt = (1.0 - resists[i] / 100.0).max(1e-9);
         if elem_armour[i] > 0.0 {
-            solve_armoured_max_hit(pool, elem_armour[i], 0.0, 0.0, dt_mult) / rt
+            solve_armoured_max_hit(pool, elem_armour[i], 0.0, 0.0, elem_taken[i]) / rt
         } else {
-            pool / (rt * dt_mult)
+            pool / (rt * elem_taken[i])
         }
     };
     let elem_mit = |raw: f64, i: usize| {
@@ -455,7 +457,7 @@ pub(super) fn evaluate_survival(
         } else {
             1.0
         };
-        pr * am * dt_mult
+        pr * am * elem_taken[i]
     };
     let mut phys_shift =
         NON_PHYS.map(|dt| (v.eval(K::PhysTakenAs, TM::element_req(dt), 0.0) / 100.0).max(0.0));
@@ -546,8 +548,10 @@ pub(super) fn evaluate_survival(
     let as_to_life = v.flag(F::ArcaneSurgeToLifeRegen, none);
     let life_as_mult = if as_to_life { as_mult } else { 1.0 };
     let mana_as_mult = if as_to_life { 1.0 } else { as_mult };
+    let ground = v.flag(F::ConsecratedGround, none);
+    let regen_pct = v.eval(K::LifeRegenPct, none, if ground { 5. } else { 0. });
     let life_regen = ((v.eval(K::LifeRegen, none, 0.0)
-        + max_life * (v.eval(K::LifeRegenPct, none, 0.0) / 100.0) * v.mult(K::LifeRegen, none))
+        + max_life * (regen_pct / 100.0) * v.mult(K::LifeRegen, none))
         * life_as_mult
         - max_life * (rage_degen_pct * cur_rage / 100.0))
         .max(0.0);
@@ -635,7 +639,7 @@ pub(super) fn evaluate_survival(
     {
         0.0
     } else {
-        4.0 / es_delay_speed
+        (4.0 - vu.base(K::EsRechargeDelay, none)).max(0.) / es_delay_speed
     };
     let arm_to_stun = armour * vu.eval(K::ArmourToStunThreshold, none, 0.0).max(0.0) / 100.0;
     let stun_threshold = vu
@@ -717,7 +721,8 @@ pub(super) fn evaluate_survival(
         .eval(K::SelfAilmentAvoidance, TM::AILMENT | TM::ELEM, 0.0)
         .clamp(0.0, 100.0);
     let self_immunity_count = vu.base(K::SelfImmunity, self_ail_ctx).max(0.0);
-    let curse_effect_on_self = (100.0 + vu.inc(K::CurseEffectOnSelf, none)).max(0.0);
+    let curse_effect_on_self =
+        100. * vu.mult_with_inc(K::CurseEffectOnSelf, none, if ground { -50. } else { 0. });
     let rage_on_hit = vu.eval(K::RageOnHit, TM::MELEE, 0.0).max(0.0);
     let glory_gen_mult = 100.0 * vu.mult(K::GloryGen, TM::BANNER | TM::GLORY);
     let meta_energy_gen_mult = 100.0 * vu.mult(K::MetaEnergyGen, TM::TRIGGERED);
