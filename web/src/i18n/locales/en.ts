@@ -664,6 +664,10 @@ export const en = {
   "items.corrupted": "Corrupted",
   "items.quality": "Quality",
   "items.tryOnStop": "Cancel",
+
+  /* Resizable sidebars */
+  "layout.resizeLeftRail": "Drag to resize left stats rail (double-click to reset)",
+  "layout.resizeRightSidebar": "Drag to resize right panel (double-click to reset)",
 } as const;
 
 export type TranslationKey = keyof typeof en;

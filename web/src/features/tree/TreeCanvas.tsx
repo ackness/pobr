@@ -32,6 +32,19 @@ export interface TreeHoverState {
   y: number;
 }
 
+/** Resolves exact PoE2 background sprite key for class (`Class0`) or ascendancy (`Druid1` -> `classDruid:Class1`, `Witch3b` -> `classWitch:Class4`). */
+function resolveAscBackgroundKey(
+  className: string | undefined,
+  ascId: string | null | undefined,
+): string | null {
+  if (!ascId) return null;
+  if (ascId === "Witch3b") return "classWitch:Class4";
+  const m = /^([A-Za-z]+)(\d+)$/.exec(ascId);
+  if (m) return `class${m[1]}:Class${m[2]}`;
+  if (className) return `class${className}:Class1`;
+  return null;
+}
+
 interface TreeCanvasProps {
   nodes: readonly UiPassiveNode[];
   passiveById: ReadonlyMap<number, UiPassiveNode>;
@@ -42,7 +55,6 @@ interface TreeCanvasProps {
   plannedRoute: readonly number[];
   className?: string;
   activeAscId?: string | null;
-  ascIndex?: number;
   startNode?: number;
   cameraCmd: TreeCameraCommand;
   onToggleNode: (node: UiPassiveNode, path: number[]) => void;
@@ -79,7 +91,6 @@ export function TreeCanvas({
   plannedRoute,
   className,
   activeAscId,
-  ascIndex = 0,
   startNode,
   cameraCmd,
   onToggleNode,
@@ -125,12 +136,14 @@ export function TreeCanvas({
       if (!isVisibleTreeNode(n, activeAscId)) continue;
       visibleNodes.push(n);
 
-      if (!n.asc) {
-        if (n.x < minX) minX = n.x;
-        if (n.x > maxX) maxX = n.x;
-        if (n.y < minY) minY = n.y;
-        if (n.y > maxY) maxY = n.y;
-      } else {
+      // Include BOTH main tree and active ascendancy in overall tree bounds so reset/initial view
+      // displays the circular Ascendancy Medallion alongside the main passive tree (matching pobr.win).
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+
+      if (n.asc) {
         if (n.x < ascMinX) ascMinX = n.x;
         if (n.x > ascMaxX) ascMaxX = n.x;
         if (n.y < ascMinY) ascMinY = n.y;
@@ -182,19 +195,29 @@ export function TreeCanvas({
 
   const canAllocate = useMemo(() => {
     const set = new Set<number>();
+    const addAdj = (node: UiPassiveNode) => {
+      if (!node.out) return;
+      for (const o of node.out) {
+        const target = passiveById.get(o);
+        if (target && !allocated.has(o) && isSameTreePlane(node, target, activeAscId)) {
+          set.add(o);
+        }
+      }
+    };
     for (const id of allocated) {
       const n = passiveById.get(id);
-      if (!n?.out) continue;
-      for (const o of n.out) {
-        const target = passiveById.get(o);
-        if (target && !allocated.has(o) && isSameTreePlane(n, target, activeAscId)) {
-          set.add(o);
+      if (n) addAdj(n);
+    }
+    if (activeAscId) {
+      for (const n of graph.visibleNodes) {
+        if (n.asc === activeAscId && n.kind === "ascendancy_start") {
+          addAdj(n);
         }
       }
     }
     if (set.size === 0 && startNode) set.add(startNode);
     return set;
-  }, [allocated, passiveById, startNode, activeAscId]);
+  }, [allocated, passiveById, startNode, activeAscId, graph.visibleNodes]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -241,7 +264,7 @@ export function TreeCanvas({
       const pts: UiPassiveNode[] = [];
       for (const id of allocated) {
         const n = passiveById.get(id);
-        if (n && !n.asc) pts.push(n);
+        if (n && isVisibleTreeNode(n, activeAscId)) pts.push(n);
       }
       if (pts.length === 0 && startNode) {
         const s = passiveById.get(startNode);
@@ -258,13 +281,20 @@ export function TreeCanvas({
           if (p.y < minY) minY = p.y;
           if (p.y > maxY) maxY = p.y;
         }
-        const pad = pts.length === 1 ? 2600 : 1200;
-        const spanX = Math.max(2000, maxX - minX + pad * 2);
-        const spanY = Math.max(2000, maxY - minY + pad * 2);
+        // Keep the selected ascendancy medallion visible alongside allocated nodes
+        if (graph.ascBounds) {
+          minX = Math.min(minX, graph.ascBounds.minX - 600);
+          maxX = Math.max(maxX, graph.ascBounds.maxX + 600);
+          minY = Math.min(minY, graph.ascBounds.minY - 600);
+          maxY = Math.max(maxY, graph.ascBounds.maxY + 600);
+        }
+        const pad = pts.length === 1 ? 2600 : 1400;
+        const spanX = Math.max(2400, maxX - minX + pad * 2);
+        const spanY = Math.max(2400, maxY - minY + pad * 2);
         cameraRef.current = {
           x: (minX + maxX) / 2,
           y: (minY + maxY) / 2,
-          scale: Math.max(0.035, Math.min(w / spanX, h / spanY, 0.24)),
+          scale: Math.max(0.025, Math.min(w / spanX, h / spanY, 0.24)),
         };
         setDrawTick((t) => t + 1);
         return;
@@ -272,15 +302,15 @@ export function TreeCanvas({
     }
 
     const b = graph.bounds;
-    const spanX = Math.max(1, b.maxX - b.minX + 1200);
-    const spanY = Math.max(1, b.maxY - b.minY + 1200);
+    const spanX = Math.max(1, b.maxX - b.minX + 2200);
+    const spanY = Math.max(1, b.maxY - b.minY + 2200);
     cameraRef.current = {
       x: (b.minX + b.maxX) / 2,
       y: (b.minY + b.maxY) / 2,
       scale: Math.min(w / spanX, h / spanY),
     };
     setDrawTick((t) => t + 1);
-  }, [cameraCmd, graph.bounds, graph.ascBounds, allocated, passiveById, startNode, size]);
+  }, [cameraCmd, graph.bounds, graph.ascBounds, allocated, passiveById, startNode, size, activeAscId]);
 
   // Native non-passive wheel zoom around cursor
   useEffect(() => {
@@ -376,21 +406,83 @@ export function TreeCanvas({
         ctx.restore();
       };
 
-      drawBgSprite("MainCircle", 0, 0, 2600, 0.52);
+      // Circular center class portrait + MainCircle ring
       if (className) {
-        drawBgSprite(`class${className}:Class0`, 0, 0, 1780, 0.78);
+        const clsFrame = bgs[`class${className}:Class0`];
+        if (clsFrame) {
+          const img = getSheetImage(manifest, clsFrame.sheet);
+          if (img) {
+            ctx.save();
+            ctx.globalAlpha = 0.88;
+            ctx.beginPath();
+            ctx.arc(0, 0, 1240, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(
+              img,
+              clsFrame.x,
+              clsFrame.y,
+              clsFrame.w,
+              clsFrame.h,
+              -1275,
+              -1275,
+              2550,
+              2550,
+            );
+            ctx.restore();
+          }
+        }
       }
+      drawBgSprite("MainCircle", 0, 0, 3100, 0.9);
 
-      if (graph.ascBounds && className && ascIndex > 0) {
+      // Selected Ascendancy circular portrait medallion (clipped + vignette + antique gold rim)
+      const ascKey = resolveAscBackgroundKey(className, activeAscId);
+      if (graph.ascBounds && ascKey) {
         const ab = graph.ascBounds;
-        const discD = Math.max(2400, ab.radius * 2.15);
-        drawBgSprite(
-          `class${className}:Class${ascIndex}`,
+        const ar = Math.max(1550, ab.radius * 1.25);
+        const ascFrame = bgs[ascKey];
+        if (ascFrame) {
+          const img = getSheetImage(manifest, ascFrame.sheet);
+          if (img) {
+            ctx.save();
+            ctx.globalAlpha = 0.85;
+            ctx.beginPath();
+            ctx.arc(ab.cx, ab.cy, ar, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(
+              img,
+              ascFrame.x,
+              ascFrame.y,
+              ascFrame.w,
+              ascFrame.h,
+              ab.cx - ar * 1.06,
+              ab.cy - ar * 1.06,
+              ar * 2.12,
+              ar * 2.12,
+            );
+            ctx.restore();
+          }
+        }
+        // Subtle vignette + crisp gold medallion rim so the disc always reads clearly
+        const vig = ctx.createRadialGradient(
           ab.cx,
           ab.cy,
-          discD,
-          0.72,
+          ar * 0.35,
+          ab.cx,
+          ab.cy,
+          ar,
         );
+        vig.addColorStop(0, "rgba(8, 10, 14, 0.14)");
+        vig.addColorStop(1, "rgba(8, 10, 14, 0.58)");
+        ctx.fillStyle = vig;
+        ctx.beginPath();
+        ctx.arc(ab.cx, ab.cy, ar, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(216, 182, 111, 0.55)";
+        ctx.lineWidth = Math.max(24, 2 / cam.scale);
+        ctx.beginPath();
+        ctx.arc(ab.cx, ab.cy, ar, 0, Math.PI * 2);
+        ctx.stroke();
       }
     }
 
@@ -598,7 +690,7 @@ export function TreeCanvas({
     powerScores,
     plannedSet,
     className,
-    ascIndex,
+    activeAscId,
     drawTick,
   ]);
 

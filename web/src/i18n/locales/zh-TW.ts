@@ -666,4 +666,8 @@ export const zhTW: TranslationDict = {
   "items.corrupted": "已腐化",
   "items.quality": "品質",
   "items.tryOnStop": "取消試穿",
+
+  /* Resizable sidebars */
+  "layout.resizeLeftRail": "拖曳調整左側面板寬度（雙擊恢復預設）",
+  "layout.resizeRightSidebar": "拖曳調整右側邊欄寬度（雙擊恢復預設）",
 };

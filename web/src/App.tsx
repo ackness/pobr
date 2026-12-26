@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
@@ -34,6 +35,23 @@ function looksLikeItemText(text: string): boolean {
   return /(Item Class:|Rarity:|物品类别:|稀 有 度:|物品種類:)/.test(text);
 }
 
+const LEFT_RAIL_STORAGE_KEY = "pobr.leftRailWidth.v1";
+const LEFT_RAIL_DEFAULT = 288;
+const LEFT_RAIL_MIN = 220;
+const LEFT_RAIL_MAX = 460;
+
+function readStoredRailWidth(): number {
+  if (typeof window === "undefined") return LEFT_RAIL_DEFAULT;
+  try {
+    const raw = Number(window.localStorage.getItem(LEFT_RAIL_STORAGE_KEY));
+    return Number.isFinite(raw) && raw > 0
+      ? clampWidth(raw, LEFT_RAIL_MIN, LEFT_RAIL_MAX)
+      : LEFT_RAIL_DEFAULT;
+  } catch {
+    return LEFT_RAIL_DEFAULT;
+  }
+}
+
 function WorkbenchShell() {
   const { t } = useI18n();
   const {
@@ -50,6 +68,16 @@ function WorkbenchShell() {
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [pastedItemText, setPastedItemText] = useState<string | null>(null);
+  const [leftRailWidth, setLeftRailWidth] = useState<number>(readStoredRailWidth);
+
+  const handleLeftRailWidth = (next: number) => {
+    setLeftRailWidth(next);
+    try {
+      window.localStorage.setItem(LEFT_RAIL_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -118,15 +146,30 @@ function WorkbenchShell() {
 
       <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[18.25rem_minmax(0,1fr)]">
-        <ResultsRail />
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        <div
+          className="w-full lg:w-[var(--left-rail-w)] lg:shrink-0 lg:h-full min-w-0"
+          style={{ "--left-rail-w": `${leftRailWidth}px` } as React.CSSProperties}
+        >
+          <ResultsRail />
+        </div>
+
+        <ResizeHandle
+          side="left"
+          width={leftRailWidth}
+          min={LEFT_RAIL_MIN}
+          max={LEFT_RAIL_MAX}
+          defaultWidth={LEFT_RAIL_DEFAULT}
+          label={t("layout.resizeLeftRail")}
+          onChange={handleLeftRailWidth}
+        />
 
         <main
           id="workspace-main"
           className={
             isTreeRoute
-              ? "min-w-0 min-h-0 h-[78dvh] lg:h-full overflow-hidden relative bg-bg"
-              : "min-w-0 min-h-0 lg:overflow-y-auto px-4 sm:px-6 xl:px-8 py-5 bg-bg"
+              ? "flex-1 min-w-0 min-h-0 h-[78dvh] lg:h-full overflow-hidden relative bg-bg"
+              : "flex-1 min-w-0 min-h-0 lg:overflow-y-auto px-4 sm:px-6 xl:px-8 py-5 bg-bg"
           }
         >
           {activeRoute === "overview" ? <OverviewPanel /> : null}

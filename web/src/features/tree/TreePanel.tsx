@@ -15,6 +15,7 @@ import {
   SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
+import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
@@ -38,6 +39,22 @@ import {
 type SidebarTab = "power" | "route" | "attr";
 
 const BUDGET_PRESETS = [5, 10, 15, 20] as const;
+const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
+const TREE_SIDE_DEFAULT = 396;
+const TREE_SIDE_MIN = 280;
+const TREE_SIDE_MAX = 640;
+
+function readStoredTreeSideWidth(): number {
+  if (typeof window === "undefined") return TREE_SIDE_DEFAULT;
+  try {
+    const raw = Number(window.localStorage.getItem(TREE_SIDE_STORAGE_KEY));
+    return Number.isFinite(raw) && raw > 0
+      ? clampWidth(raw, TREE_SIDE_MIN, TREE_SIDE_MAX)
+      : TREE_SIDE_DEFAULT;
+  } catch {
+    return TREE_SIDE_DEFAULT;
+  }
+}
 
 export function TreePanel() {
   const { t, locale } = useI18n();
@@ -60,7 +77,17 @@ export function TreePanel() {
 
   const [search, setSearch] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sideWidth, setSideWidth] = useState<number>(readStoredTreeSideWidth);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
+
+  const handleSideWidth = (next: number) => {
+    setSideWidth(next);
+    try {
+      window.localStorage.setItem(TREE_SIDE_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
   const [heatmapOn, setHeatmapOn] = useState(true);
   const [includeSmall, setIncludeSmall] = useState(false);
   const [metric, setMetric] = useState<MetricId>("combined_dps");
@@ -120,9 +147,6 @@ export function TreePanel() {
   }, [activeClass, ascendancyName]);
 
   const activeAscId = activeAscObj?.id ?? null;
-  const activeAscIndex = activeAscObj && activeClass
-    ? activeClass.ascendancies.findIndex((a) => a.id === activeAscObj.id) + 1
-    : 0;
 
   // Search matches restricted to visible tree nodes
   const searchMatches = useMemo(() => {
@@ -348,7 +372,6 @@ export function TreePanel() {
             plannedRoute={routePlan?.allNodes ?? []}
             className={activeClass?.name}
             activeAscId={activeAscId}
-            ascIndex={activeAscIndex}
             startNode={activeClass?.start_node}
             cameraCmd={cameraCmd}
             onToggleNode={handleToggleNode}
@@ -489,7 +512,13 @@ export function TreePanel() {
             <select
               aria-label={t("tree.ascLabel")}
               value={ascendancyName}
-              onChange={(e) => setAscendancyName(e.target.value)}
+              onChange={(e) => {
+                setAscendancyName(e.target.value);
+                setCameraCmd((c) => ({
+                  seq: c.seq + 1,
+                  kind: e.target.value ? "focusAsc" : "fitBuild",
+                }));
+              }}
               className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none cursor-pointer"
             >
               <option value="">{t("library.ascendancyNone")}</option>
@@ -553,9 +582,22 @@ export function TreePanel() {
         </div>
       </div>
 
-      {/* Collapsible Right Docked Inspector: N-Point Route | Node Power | Attributes & Jewels */}
+      {/* Draggable Resizer + Collapsible Right Docked Inspector: N-Point Route | Node Power | Attributes & Jewels */}
       {sidebarOpen ? (
-        <aside className="w-full lg:w-[23.5rem] xl:w-[25.5rem] shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-surface flex flex-col max-h-[52dvh] lg:max-h-full lg:h-full overflow-hidden z-10">
+        <>
+          <ResizeHandle
+            side="right"
+            width={sideWidth}
+            min={TREE_SIDE_MIN}
+            max={TREE_SIDE_MAX}
+            defaultWidth={TREE_SIDE_DEFAULT}
+            label={t("layout.resizeRightSidebar")}
+            onChange={handleSideWidth}
+          />
+          <aside
+            style={{ "--tree-side-w": `${sideWidth}px` } as React.CSSProperties}
+            className="w-full lg:w-[var(--tree-side-w)] shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-surface flex flex-col max-h-[52dvh] lg:max-h-full lg:h-full overflow-hidden z-10"
+          >
           {/* Inspector Sub-Tabs */}
           <div className="shrink-0 flex items-center gap-1 p-2 border-b border-border bg-bg/40">
             {(
@@ -1053,6 +1095,7 @@ export function TreePanel() {
             ) : null}
           </div>
         </aside>
+        </>
       ) : null}
     </div>
   );

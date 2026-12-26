@@ -666,4 +666,8 @@ export const zhCN: TranslationDict = {
   "items.corrupted": "已腐化",
   "items.quality": "品质",
   "items.tryOnStop": "取消试穿",
+
+  /* Resizable sidebars */
+  "layout.resizeLeftRail": "拖拽调整左侧面板宽度（双击恢复默认）",
+  "layout.resizeRightSidebar": "拖拽调整右侧边栏宽度（双击恢复默认）",
 };
