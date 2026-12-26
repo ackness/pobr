@@ -5,7 +5,6 @@ import {
   displayBaseName,
   displayPassiveName,
   displaySkillName,
-  loadAffixTiers,
   loadCraftMods,
   loadDisplayPacks,
   loadLocaleNames,
@@ -15,7 +14,6 @@ import {
   translateDisplayName,
   translateModLine,
   translateSupportText,
-  type AffixTierIndex,
   type CatalogIndex,
   type CraftModEntry,
   type DisplayLocaleMaps,
@@ -34,21 +32,18 @@ export function useCatalog(locale: Locale) {
     "zh-CN": null,
     "zh-TW": null,
   });
-  const [affixTiers, setAffixTiers] = useState<AffixTierIndex | null>(null);
-  const [craftMods, setCraftMods] = useState<CraftModEntry[]>([]);
+  const [craftMods, setCraftMods] = useState<Map<string, CraftModEntry[]> | null>(null);
   const [socketables, setSocketables] = useState<SocketableItem[]>([]);
 
   useEffect(() => {
     let alive = true;
     void Promise.all([
       loadUiCatalog(),
-      loadAffixTiers(),
       loadCraftMods(),
       loadSocketables(),
-    ]).then(([cat, tiers, mods, socks]) => {
+    ]).then(([cat, mods, socks]) => {
       if (!alive) return;
       if (cat) setCatalog(cat);
-      if (tiers) setAffixTiers(tiers);
       setCraftMods(mods);
       setSocketables(socks);
     });
@@ -111,7 +106,6 @@ export function useCatalog(locale: Locale) {
     catalog,
     localeNames,
     displayPacks,
-    affixTiers,
     craftMods,
     socketables,
     localizeBase,

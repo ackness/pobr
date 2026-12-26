@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { useBuild } from "../../engine/BuildProvider";
-import {
-  classifyAffixTier,
-  type AffixTierMatch,
-} from "../../engine/catalog";
+import { classifyAffixTier } from "../../engine/catalog";
+import { useAnalysis } from "../../engine/useAnalysis";
 import {
   detectModLocale,
   type ItemRarity,
@@ -12,7 +10,7 @@ import {
   type ParsedItemMeta,
   type ParsedModLine,
 } from "../../engine/pobXmlMeta";
-import type { LineDecode, SlotKind } from "../../engine/types";
+import type { SlotKind } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { Locale } from "../../i18n/types";
 import {
@@ -111,7 +109,7 @@ const PROP_LABEL_MAP: Record<string, Record<Locale, string>> = {
   "critical strike chance": { en: "Crit Chance", "zh-CN": "暴击率", "zh-TW": "暴擊率" },
   "attacks per second": { en: "Attacks/sec", "zh-CN": "每秒攻击次数", "zh-TW": "每秒攻擊次數" },
   "weapon range": { en: "Range", "zh-CN": "攻击距离", "zh-TW": "攻擊距離" },
-  "charm slots": { en: "Charm Slots", "zh-CN": "咒符槽位", "zh-TW": "咒符槽位" },
+  "charm slots": { en: "Charm Slots", "zh-CN": "咒符槽位", "zh-TW": "護符欄位" },
   radius: { en: "Radius", "zh-CN": "范围", "zh-TW": "範圍" },
   "limited to": { en: "Limited to", "zh-CN": "仅限", "zh-TW": "僅限" },
 };
@@ -126,6 +124,10 @@ const MOD_TAG_LABELS: Record<string, [string, string, string]> = {
   attack: ["Attack", "攻击", "攻擊"],
   spell: ["Spell", "法术", "法術"],
   caster: ["Caster", "施法", "施法"],
+  caster_critical: ["Spell Crit", "法术暴击", "法術暴擊"],
+  caster_speed: ["Cast Spd", "施法速度", "施法速度"],
+  flat_life_regen: ["Life Regen", "生命再生", "生命再生"],
+  has_attack_mod: ["Attack", "攻击", "攻擊"],
   caster_damage: ["Spell Dmg", "法伤", "法傷"],
   damage: ["Dmg", "伤害", "傷害"],
   physical: ["Phys", "物理", "物理"],
@@ -133,7 +135,7 @@ const MOD_TAG_LABELS: Record<string, [string, string, string]> = {
   elemental: ["Elem", "元素", "元素"],
   elemental_damage: ["Elem", "元素", "元素"],
   fire: ["Fire", "火焰", "火焰"],
-  cold: ["Cold", "冰霜", "冰霜"],
+  cold: ["Cold", "冰霜", "冰冷"],
   lightning: ["Light", "闪电", "閃電"],
   chaos: ["Chaos", "混沌", "混沌"],
   chaos_damage: ["Chaos", "混沌", "混沌"],
@@ -155,13 +157,13 @@ const MOD_TAG_LABELS: Record<string, [string, string, string]> = {
   poison: ["Poison", "中毒", "中毒"],
   ignite: ["Ignite", "点燃", "點燃"],
   flask: ["Flask", "药剂", "藥劑"],
-  charm: ["Charm", "咒符", "咒符"],
+  charm: ["Charm", "咒符", "護符"],
   resource: ["Resrc", "资源", "資源"],
   accuracy: ["Acc", "命中", "命中"],
   aura: ["Aura", "光环", "光環"],
   curse: ["Curse", "诅咒", "詛咒"],
   warcry: ["Warcry", "战吼", "戰吼"],
-  banner: ["Banner", "战旗", "戰旗"],
+  banner: ["Banner", "旗帜", "鬥旗"],
   movement: ["Move", "移速", "移速"],
   skill: ["Skill", "技能", "技能"],
   spirit: ["Spirit", "精魂", "精魂"],
@@ -178,7 +180,7 @@ const MOD_TAG_LABELS: Record<string, [string, string, string]> = {
   presence: ["Presence", "在场", "存在"],
 };
 
-function formatTagLabel(tag: string, locale: Locale): string {
+export function formatTagLabel(tag: string, locale: Locale): string {
   const key = tag.toLowerCase().replace(/\s+/g, "_");
   const entry = MOD_TAG_LABELS[key];
   if (!entry) return tag;
@@ -227,8 +229,6 @@ function fallbackModLines(item: ParsedItemMeta): ParsedModLine[] {
   return out;
 }
 
-const decodedLineCache = new Map<string, LineDecode[]>();
-
 interface Poe2ItemFrameProps {
   item: ParsedItemMeta;
   baseId?: string;
@@ -247,7 +247,7 @@ export function Poe2ItemFrame({
 }: Poe2ItemFrameProps) {
   const { t, locale } = useI18n();
   const manifest = useArtManifest();
-  const { affixTiers, decodeItemText, translateName, translateMod } = useBuild();
+  const { craftMods, decodeItemText, translateName, translateMod } = useBuild();
   const [showOriginal, setShowOriginal] = useState(false);
 
   const ui = manifest?.ui;
@@ -302,71 +302,15 @@ export function Poe2ItemFrame({
   );
 
   // Lazily decode Rare/Magic explicit mods to compute real PoE2 Prefix/Suffix + Tier (T1..TN)
-  const canClassifyTiers =
-    !compact &&
-    affixTiers !== null &&
-    (item.rarity === "RARE" || item.rarity === "MAGIC") &&
-    explicitMods.length > 0;
-  const explicitTextKey = useMemo(
-    () =>
-      explicitMods
-        .map((m) =>
-          m.text.replace(
-            /\(\s*([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\s*\)/g,
-            (_, a: string, b: string) =>
-              String(Math.round(((Number(a) + Number(b)) / 2) * 10) / 10),
-          ),
-        )
-        .join("\n"),
-    [explicitMods],
-  );
-  const [decodedExplicits, setDecodedExplicits] = useState<LineDecode[] | null>(
-    null,
-  );
-
-  useEffect(() => {
-    if (!canClassifyTiers || !explicitTextKey) {
-      setDecodedExplicits(null);
-      return;
-    }
-    const modLocale = detectModLocale(explicitTextKey, locale);
-    const cacheKey = `${engineSlot}:${modLocale}:${explicitTextKey}`;
-    const cached = decodedLineCache.get(cacheKey);
-    if (cached) {
-      setDecodedExplicits(cached);
-      return;
-    }
-    let alive = true;
-    void decodeItemText(explicitTextKey, modLocale, engineSlot)
-      .then((res) => {
-        if (decodedLineCache.size > 240) decodedLineCache.clear();
-        decodedLineCache.set(cacheKey, res);
-        if (alive) setDecodedExplicits(res);
-      })
-      .catch(() => {
-        if (alive) setDecodedExplicits(null);
-      });
-    return () => {
-      alive = false;
+  const tiers = useAnalysis(useMemo(() => {
+    const pool = baseId && craftMods?.get(baseId);
+    if (!pool || compact || !explicitMods.length || !["RARE", "MAGIC"].includes(item.rarity)) return null;
+    const text = explicitMods.map((m) => m.text).join("\n");
+    return async (signal: AbortSignal) => {
+      const rows = await decodeItemText(text, detectModLocale(text, locale), engineSlot, signal);
+      return rows.map((row) => classifyAffixTier(row, pool, item.itemLevel));
     };
-  }, [canClassifyTiers, explicitTextKey, engineSlot, locale, decodeItemText]);
-
-  const tierByExplicitIdx = useMemo(() => {
-    const out = new Map<number, AffixTierMatch>();
-    if (!decodedExplicits || !affixTiers) return out;
-    decodedExplicits.forEach((line, idx) => {
-      const slot =
-        line.status === "resolved"
-          ? line.slots[0]
-          : line.status === "ambiguous"
-            ? line.candidates[0]?.slots[0]
-            : undefined;
-      if (!slot) return;
-      const hit = classifyAffixTier(slot.stat_id, slot.value, affixTiers);
-      if (hit) out.set(idx, hit);
-    });
-    return out;
-  }, [decodedExplicits, affixTiers]);
+  }, [baseId, craftMods, compact, explicitMods, item.rarity, item.itemLevel, locale, engineSlot, decodeItemText]));
 
   const renderModText = (text: string) =>
     useTranslated ? translateMod(text) : text;
@@ -663,7 +607,7 @@ export function Poe2ItemFrame({
             {renderSep()}
             <ul className="p-0 list-none flex flex-col gap-1.5">
               {explicitMods.map((mod, i) => {
-                const tier = tierByExplicitIdx.get(i);
+                const tier = tiers.data?.[i];
                 const isFractured = mod.sources.includes("fractured");
                 const isCrafted = mod.sources.includes("crafted");
                 const isDesecrated = mod.sources.includes("desecrated");
@@ -711,7 +655,7 @@ export function Poe2ItemFrame({
                                 : t("items.suffix")}
                             </span>
                             <span
-                              title={`T${tier.tier}/${tier.total} · [${tier.min}–${tier.max}] · iLvl ${tier.ilvl}`}
+                              title={`T${tier.tier}/${tier.total} · [${tier.ranges}] · iLvl ${tier.ilvl}`}
                               className={`inline-flex items-center px-1 py-px rounded-[3px] border text-[9.5px] font-mono leading-tight ${
                                 tier.tier === 1
                                   ? "text-[#f2cf78] border-[#d8b66f]/65 bg-[#332710]/85 font-bold"

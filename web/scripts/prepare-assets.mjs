@@ -160,9 +160,6 @@ for k, v in legacy_classes.get("ascendancies", {}).items():
     asc_cn.setdefault(k, strip_markup(v))
 lp_cn["ascendancies"] = dict(sorted(asc_cn.items()))
 
-with open(zh_path, "w", encoding="utf-8") as fh:
-    json.dump(lp_cn, fh, ensure_ascii=False, separators=(",", ":"))
-
 # Also ensure zh-TW ascendancies include English class/ascendancy aliases & strip PoE2 bracket markup
 for section in ("base_items", "active_skills", "passives", "ascendancies"):
     if isinstance(lp_tw.get(section), dict):
@@ -266,6 +263,29 @@ for rec in lp_cn.get("csd", []):
             cn_csd_rows.append({"en": en_t, "src": cn_t})
 
 disp_cn = build_display_pack(dt_cn, words_cn, cn_csd_rows)
+# Restore missing single-stat item templates only when the localized line preserves
+# the same placeholder and the English text identifies exactly one native branch.
+field = re.compile(r"[+-]?\\{0(?::[^}]+)?\\}")
+known = {tuple(r["ids"]) for r in lp_cn["csd"]}
+sources = {}
+for rec in lp_en["csd"]:
+    for br in rec["branches"]:
+        text = strip_markup(br["template"])
+        key = field.sub("#", text).lower()
+        sources[key] = None if key in sources else (rec["ids"], br, text)
+extra = {}
+for key, source in sources.items():
+    text = disp_cn["templates"].get(key)
+    if not text or not source or "dnt" in key: continue
+    ids, branch, original = source
+    if len(ids) != 1 or tuple(ids) in known or key.count("#") != 1: continue
+    if field.findall(original) != field.findall(text) or not field.search(text): continue
+    extra.setdefault(ids[0], []).append(dict(branch, template=text))
+for stat, branches in extra.items():
+    lp_cn["csd"].append({"ids": [stat], "lang": "Simplified Chinese", "branches": branches})
+with open(zh_path, "w", encoding="utf-8") as fh:
+    json.dump(lp_cn, fh, ensure_ascii=False, separators=(",", ":"))
+
 disp_cn["rare_words"] = {
     k.strip(): v.strip()
     for k, v in rare_words_cn.items()
@@ -291,10 +311,7 @@ print(
 }
 
 /**
- * Compiles three lean browser crafting tables directly from official PoE2 facts:
- *   - `affix-tiers.json` (fast O(1) stat -> Prefix/Suffix + Tier lookup for item cards)
- *   - `craft-mods.json` (slot + tag + P/S + Tier + roll-range mod pool for ItemEditor Crafter)
- *   - `socketables.json` (official PoE2 Runes & Soul Cores with slot-specific stat lines)
+ * Compiles per-base affix pools for item cards and the crafter, plus socketable effects.
  */
 function buildAffixTierIndex(factsZipPath) {
   const py = `
@@ -312,6 +329,8 @@ with zipfile.ZipFile(zip_path) as z:
     stats = json.loads(z.read("crafting/Stats.json")).get("rows", [])
     tags = json.loads(z.read("facts/tables/Tags.json")).get("rows", [])
     bits = json.loads(z.read("facts/tables/BaseItemTypes.json")).get("rows", [])
+    classes = {r["_row"]: r["values"] for r in json.loads(z.read("facts/tables/ItemClasses.json"))["rows"]}
+    two_handed = {r["values"]["ItemClass"] for r in json.loads(z.read("facts/tables/WieldableClasses.json"))["rows"] if r["values"]["TwoWeaponSlots"]}
     soul_cores = json.loads(z.read("facts/tables/SoulCores.json")).get("rows", [])
     soul_core_stats = json.loads(z.read("facts/tables/SoulCoreStats.json")).get("rows", [])
     soul_core_cats = json.loads(z.read("facts/tables/SoulCoreStatCategories.json")).get("rows", [])
@@ -358,146 +377,77 @@ def format_csd(csd_map, stat_ids, vals):
 stat_id_by_row = {r["_row"]: r["values"].get("Id", "") for r in stats}
 tag_id_by_row = {r["_row"]: r["values"].get("Id", "") for r in tags}
 
-TAG_TO_SLOTS = {
-    "weapon": ["weapon1", "weapon2"],
-    "one_hand_weapon": ["weapon1", "weapon2"],
-    "two_hand_weapon": ["weapon1"],
-    "martial_weapon": ["weapon1", "weapon2"],
-    "sword": ["weapon1", "weapon2"],
-    "mace": ["weapon1", "weapon2"],
-    "axe": ["weapon1", "weapon2"],
-    "dagger": ["weapon1", "weapon2"],
-    "claw": ["weapon1", "weapon2"],
-    "spear": ["weapon1", "weapon2"],
-    "flail": ["weapon1", "weapon2"],
-    "bow": ["weapon1"],
-    "crossbow": ["weapon1"],
-    "staff": ["weapon1"],
-    "warstaff": ["weapon1"],
-    "wand": ["weapon1", "weapon2"],
-    "sceptre": ["weapon1", "weapon2"],
-    "talisman": ["weapon1"],
-    "hand_wraps": ["weapon1"],
-    "quiver": ["weapon2"],
-    "shield": ["weapon2"],
-    "buckler": ["weapon2"],
-    "focus": ["weapon2"],
-    "helmet": ["helmet"],
-    "body_armour": ["bodyarmour"],
-    "gloves": ["gloves"],
-    "boots": ["boots"],
-    "amulet": ["amulet"],
-    "ring": ["ring1", "ring2", "ring3"],
-    "belt": ["belt"],
-    "armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "str_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "dex_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "int_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "str_dex_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "str_int_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "dex_int_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-    "str_dex_int_armour": ["helmet", "bodyarmour", "gloves", "boots", "weapon2"],
-}
+# Item class flags identify martial weapons (0), melee weapons (2) and armour (5).
+# The first matching spawn weight wins, including zero-weight exclusions.
+def base_tags(base):
+    item = base_rows[base["id"]]
+    cls = classes[item["ItemClass"]]
+    kind = cls["Id"].lower().replace(" ", "_").removeprefix("one_hand_").removeprefix("two_hand_")
+    flags = cls["ItemClassFlags"]
+    names = {tag_id_by_row[t] for t in item["Tags"]}
+    names.update(("default", base["slot_group"], kind.removesuffix("tool")))
+    if 5 in flags: names.add("armour")
+    if 0 in flags:
+        names.update(("weapon", "two_hand_weapon" if item["ItemClass"] in two_handed else "one_hand_weapon"))
+        if 2 not in flags: names.add("ranged")
+    return frozenset(names)
 
-groups = collections.defaultdict(list)
-craft_groups = collections.defaultdict(lambda: {"slots": set(), "tags": [], "rows": []})
+def craft_line(csd, ids, values):
+    combined = template_for_ids(csd, ids, values)
+    if combined: return combined
+    parts, units = [], []
+    for i, (key, value) in enumerate(zip(ids, values)):
+        result = template_for_ids(csd, [key], [value])
+        if not result: return None
+        text, scales = result
+        parts.append(text.replace("{0", "{" + str(i)))
+        units.extend(scales or [[1, 0]])
+    return "\\n".join(parts), units
 
+profiles = collections.defaultdict(list)
+base_rows = {r["values"]["Id"]: r["values"] for r in bits}
+for base in json.load(open(f"{data_dir}/ui-catalog.json", encoding="utf-8"))["bases"]:
+    profiles[base_tags(base)].append(base["id"])
+
+pools = [collections.defaultdict(list) for _ in profiles]
+labels, crafts, grouped = {}, {}, collections.defaultdict(list)
 for r in mods:
     v = r["values"]
-    if v.get("Domain") != 1:
-        continue
-    gen = v.get("GenerationType")
-    if gen not in (1, 2):
-        continue
-    s1 = stat_id_by_row.get(v.get("Stat1"))
-    if not s1:
-        continue
-    sw_tags = v.get("SpawnWeight_Tags") or []
-    sw_vals = v.get("SpawnWeight_Values") or []
-    pos_tags = [tag_id_by_row.get(t, "") for t, w in zip(sw_tags, sw_vals) if w > 0]
-    if not pos_tags:
-        continue
-    side = "P" if gen == 1 else "S"
-    fams = tuple(v.get("Families") or [])
-    s1_min, s1_max = v.get("Stat1Min") or 0, v.get("Stat1Max") or 0
-    s2 = stat_id_by_row.get(v.get("Stat2"))
-    s2_min, s2_max = v.get("Stat2Min") or 0, v.get("Stat2Max") or 0
-    imptags = [tag_id_by_row.get(t, "") for t in (v.get("ImplicitTags") or []) if tag_id_by_row.get(t)]
-    row_obj = {
-        "ilvl": v.get("Level") or 1,
-        "min": min(s1_min, s1_max),
-        "max": max(s1_min, s1_max),
-        "min2": min(s2_min, s2_max) if s2 else None,
-        "max2": max(s2_min, s2_max) if s2 else None,
-        "tags": imptags[:4],
-    }
-    groups[(side, fams, s1, s2 or "")].append(row_obj)
+    gen = v["GenerationType"]
+    if v["Domain"] != 1 or gen not in (1, 2): continue
+    weights = [(tag_id_by_row[t], w) for t, w in zip(v["SpawnWeight_Tags"], v["SpawnWeight_Values"], strict=True)]
+    eligible = [pool for tags, pool in zip(profiles, pools)
+                if next((w for t, w in weights if t in tags), 0) > 0]
+    if not eligible: continue
+    slots = [f"Stat{i}" for i in range(1, 7) if v.get(f"Stat{i}") is not None]
+    ids = tuple(stat_id_by_row[v[s]] for s in slots)
+    if not ids: continue
+    ranges = tuple(tuple(sorted((v[s+"Min"], v[s+"Max"]))) for s in slots)
+    values = [hi for lo, hi in ranges]
+    en = craft_line(csd_en, ids, values)
+    if not en: continue
+    def localized(csd):
+        other = craft_line(csd, ids, values)
+        return other[0] if other and other[1] == en[1] else en[0]
+    template = (en[0], localized(csd_cn), localized(csd_tw), tuple(map(tuple, en[1])))
+    label = labels.setdefault(template, len(labels))
+    tags = tuple(tag_id_by_row[t] for t in v["ImplicitTags"])
+    group = ("P" if gen == 1 else "S", ids, tuple(v["Families"]))
+    for pool in eligible:
+        pool[group].append((v["Level"] or 1, ranges, label, tags))
 
-    mapped_slots = set()
-    for tg in pos_tags:
-        for sl in TAG_TO_SLOTS.get(tg, ()):
-            mapped_slots.add(sl)
-    if mapped_slots:
-        cg = craft_groups[(side, s1, s2 or "")]
-        cg["slots"].update(mapped_slots)
-        for tname in imptags:
-            if tname not in cg["tags"]:
-                cg["tags"].append(tname)
-        cg["rows"].append(row_obj)
-
-by_stat = collections.defaultdict(list)
-for (side, fams, s1, s2), rows in groups.items():
-    rows.sort(key=lambda x: (abs(x["max"]), abs(x["min"]), x["ilvl"]), reverse=True)
-    uniq, seen = [], set()
-    for row in rows:
-        sig = (row["min"], row["max"], row["min2"], row["max2"])
-        if sig in seen: continue
-        seen.add(sig)
-        uniq.append(row)
-    total = len(uniq)
-    for idx, row in enumerate(uniq, 1):
-        by_stat[s1].append([side, idx, total, row["min"], row["max"], row["ilvl"], row["tags"]])
-
-with open(f"{data_dir}/affix-tiers.json", "w", encoding="utf-8") as fh:
-    json.dump({"stats": dict(sorted(by_stat.items()))}, fh, ensure_ascii=False, separators=(",", ":"))
-
-# Build compact craft-mods.json for interactive PoE2 Item Crafter
-craft_mods = []
-for (side, s1, s2), cg in sorted(craft_groups.items()):
-    stat_ids = [s1, s2] if s2 else [s1]
-    rows = cg["rows"]
-    rows.sort(key=lambda x: (abs(x["max"]), abs(x["min"]), x["ilvl"]), reverse=True)
-    uniq, seen = [], set()
-    for row in rows:
-        sig = (row["min"], row["max"], row["min2"], row["max2"])
-        if sig in seen: continue
-        seen.add(sig)
-        uniq.append(row)
-    sample_vals = [uniq[0]["max"], uniq[0]["max2"]] if s2 else [uniq[0]["max"]]
-    en_info = template_for_ids(csd_en, stat_ids, sample_vals)
-    if not en_info:
-        continue
-    cn_info = template_for_ids(csd_cn, stat_ids, sample_vals)
-    tw_info = template_for_ids(csd_tw, stat_ids, sample_vals)
-    tiers = [
-        [idx, r["min"], r["max"], r["min2"], r["max2"], r["ilvl"]]
-        for idx, r in enumerate(uniq[:10], 1)
-    ]
-    entry = {
-        "id": "+".join(stat_ids),
-        "side": side,
-        "slots": sorted(cg["slots"]),
-        "tags": cg["tags"][:5],
-        "en": en_info[0],
-        "cn": cn_info[0] if cn_info else en_info[0],
-        "tw": tw_info[0] if tw_info else en_info[0],
-        "units": en_info[1],
-        "tiers": tiers,
-    }
-    craft_mods.append(entry)
+for bases, pool in zip(profiles.values(), pools):
+    entries = []
+    for (side, ids, family), rows in sorted(pool.items()):
+        tiers = tuple(sorted({r[:3] for r in rows}, reverse=True))
+        tags = tuple(sorted({tag for r in rows for tag in r[3]}))
+        key = (side, ids, tags, tiers)
+        entries.append(crafts.setdefault(key, len(crafts)))
+    if entries: grouped[tuple(entries)].extend(bases)
 
 with open(f"{data_dir}/craft-mods.json", "w", encoding="utf-8") as fh:
-    json.dump({"mods": craft_mods}, fh, ensure_ascii=False, separators=(",", ":"))
+    json.dump({"labels": list(labels), "mods": list(crafts), "pools": list(grouped.items())},
+              fh, ensure_ascii=False, separators=(",", ":"))
 
 # Build socketables.json (official PoE2 Runes & Soul Cores with slot-category effects)
 bit_by_row = {r["_row"]: (r["values"].get("Id", ""), r["values"].get("Name", "")) for r in bits}
@@ -575,8 +525,7 @@ with open(f"{data_dir}/socketables.json", "w", encoding="utf-8") as fh:
     json.dump({"items": socketables}, fh, ensure_ascii=False, separators=(",", ":"))
 
 print(
-    f"crafting tables compiled: affix-tiers(stats={len(by_stat)}), "
-    f"craft-mods(mods={len(craft_mods)}), socketables(items={len(socketables)})"
+    f"Crafting pools={len(grouped)}, affixes={len(crafts)}, socketables={len(socketables)}"
 )
 `;
   execFileSync("python3", ["-I", "-c", py, factsZipPath, DATA_DIR], { stdio: "inherit" });

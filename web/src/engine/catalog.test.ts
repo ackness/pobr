@@ -8,6 +8,8 @@ import {
   isSupportCompatibleWithSkill,
   pickSocketableEffect,
   formatCraftModLine,
+  classifyAffixTier,
+  indexCraftMods,
   translateDisplayName,
   translateModLine,
   type DisplayLocaleMaps,
@@ -204,20 +206,24 @@ test("rune previews use the actual equipment bucket and never a random effect", 
 });
 
 test("roll preview preserves both ranges and uses the selected locale", () => {
-  const mod = {
-    id: "a",
-    side: "P" as const,
-    slots: [],
-    tags: [],
-    units: [],
-    tiers: [],
-    en: "Adds {0} to {1}",
-    cn: "附加 {0} 至 {1}",
-    tw: "附加 {0} 至 {1}",
-  };
-  const tier: [number, number, number, number, number, number] = [2, 2, 6, 8, 12, 30];
-  expect(formatCraftModLine(mod, tier, 0, "en")).toBe("Adds 2 to 8");
-  expect(formatCraftModLine(mod, tier, 0.5, "zh-CN")).toBe("附加 4 至 10");
-  expect(formatCraftModLine(mod, tier, 1, "zh-TW")).toBe("附加 6 至 12");
-  expect(formatCraftModLine({ ...mod, units: [[100, 0], [-1, 0]] }, tier, 0.5, "en")).toBe("Adds 0.04 to -10");
+  const index = indexCraftMods({
+    labels: [["Adds {0} to {1}", "附加 {0} 至 {1}", "附加 {0} 至 {1}", []]],
+    mods: [["P", ["min", "max"], [], [[30, [[2, 6], [8, 12]], 0]]]],
+    pools: [[[0], ["sword", "bow"]]],
+  });
+  const mods = index.get("bow")!;
+  expect(index.get("sword")).toBe(mods);
+  expect(index.has("wand")).toBe(false);
+  const tier = mods[0]!.tiers[0]!;
+  expect(formatCraftModLine(tier, 0, "en")).toBe("Adds 2 to 8");
+  expect(formatCraftModLine(tier, 0.5, "zh-CN")).toBe("附加 4 至 10");
+  expect(formatCraftModLine(tier, 1, "zh-TW")).toBe("附加 6 至 12");
+  expect(formatCraftModLine({ ...tier, units: [[100, 0], [-1, 0]] }, 0.5, "en")).toBe("Adds 0.04 to -10");
+  const hit = (max: number, level?: number) => classifyAffixTier({
+    status: "resolved", stat_ids: ["min", "max"], any_local: true, template: tier.en,
+    slots: [4, max].map((value, i) => ({ value, stat_id: i ? "max" : "min", is_local: true })),
+  }, mods, level);
+  expect(hit(8)?.tier).toBe(1);
+  expect(hit(13)).toBeUndefined();
+  expect(hit(8, 29)).toBeUndefined();
 });

@@ -5,6 +5,28 @@ import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
 
+export function AffixStatus({ value, change, line }: {
+  value: string;
+  change: (value: string) => void;
+  line?: number;
+}) {
+  const { t } = useI18n();
+  const label = t("items.affixStatus");
+  return (
+    <select
+      aria-label={line ? `${label} ${line}` : label}
+      value={value}
+      onChange={(e) => change(e.target.value)}
+      className="h-[var(--control-h)] w-20 shrink-0 rounded-app-sm border border-border bg-bg px-1 text-[11px] text-fg-subtle"
+    >
+      <option value="">{t("items.statusNormal")}</option>
+      {(["crafted", "fractured", "desecrated"] as const).map((tag) => (
+        <option key={tag} value={tag}>{t(`items.${tag}`)}</option>
+      ))}
+    </select>
+  );
+}
+
 export function ModLines({
   lines,
   update,
@@ -46,25 +68,9 @@ export function ModLines({
         return (
           <div key={i} className="flex items-center gap-1.5">
             {!implicit && (
-              <select
-                aria-label={t("items.statusNormal")}
-                value={status}
-                onChange={(e) => {
-                  const tag = e.target.value;
-                  edit(
-                    (tag ? `{${tag}}` : "") +
-                      line.replace(/^\{(crafted|fractured|desecrated)\}\s*/i, ""),
-                  );
-                }}
-                className="h-[var(--control-h)] w-20 shrink-0 rounded-app-sm border border-border bg-bg px-1 text-[11px] text-fg-subtle"
-              >
-                <option value="">{t("items.statusNormal")}</option>
-                {(["crafted", "fractured", "desecrated"] as const).map((tag) => (
-                  <option key={tag} value={tag}>
-                    {t(`items.${tag}`)}
-                  </option>
-                ))}
-              </select>
+              <AffixStatus value={status} line={i+1} change={(tag) =>
+                edit((tag ? `{${tag}}` : "") + line.replace(/^\{(crafted|fractured|desecrated)\}\s*/i, ""))
+              } />
             )}
             <Input
               aria-label={`${title} ${i + 1}`}
@@ -74,7 +80,7 @@ export function ModLines({
             <Button
               size="sm"
               variant="outline"
-              aria-label={t("skills.remove")}
+              aria-label={`${t("skills.remove")} · ${title} ${i+1}`}
               onClick={() => update(lines.filter((_, j) => j !== i))}
             >
               <Trash2Icon className="size-3.5" />
@@ -96,7 +102,7 @@ export function ModLines({
         />
         <Button
           size="sm"
-          aria-label={t("items.crafterAdd")}
+          aria-label={`${t("items.crafterAdd")} · ${title}`}
           disabled={!draft.trim()}
           onClick={add}
         >

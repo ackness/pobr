@@ -84,6 +84,8 @@ In **Calcs → Attribution**, expand an equipment slot, the passive tree, a supp
 
 ## Compare equipment
 
+The item editor lists affixes for the selected base. Choose a prefix or suffix, then pick an available tier. The roll slider controls all values on a hybrid modifier together. The same pool supplies tier badges on rare and magic items. A badge requires an unambiguous roll within one tier and the required item level. A scaled or unresolved line can have no badge.
+
 - In **Items**, choose a metric under **Unequip impact**. Each row shows the change after removing that piece alone. A positive value means the metric improved. Select a row to inspect the slot. A dash means the metric is unavailable in this scenario.
 - **Uniques** combines eight fixed examples from patch 1.0.1.2.2 with unique items in the vault. Adjust the sample roll, expand an item to inspect it, and save it or equip it. For other items, use **Trade** with **Uniques only**. **Swap Base** and **Edit Mods** let you build a custom item. Pick a prefix or suffix, an eligible tier and roll, then add a rune and preview before applying edits.
 - **Trade** accepts one item, an array or a fetch response containing item details (up to 30 items and 1 MB). Search IDs alone have no item stats. Each replacement is compared with the same equipped build. The resistance target defaults to 75% and can be changed. Requirements show the old and new item values when supplied. A dash means the requirement was unavailable. The comparison does not certify that the character meets those requirements.

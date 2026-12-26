@@ -3,44 +3,20 @@ import { HammerIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import {
-  formatCraftModLine,
-  scaleCraftStatValue,
-  type CraftModEntry,
-} from "../../engine/catalog";
-import type { PaperSlotId } from "../../engine/presets";
+import { craftRanges, formatCraftModLine } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
-const CRAFTER_TAGS: ReadonlyArray<{ id: string; en: string; cn: string; tw: string }> = [
-  { id: "life", en: "Life", cn: "生命", tw: "生命" },
-  { id: "mana", en: "Mana", cn: "魔力", tw: "魔力" },
-  { id: "defences", en: "Defences", cn: "防御", tw: "防禦" },
-  { id: "resistance", en: "Resist", cn: "抗性", tw: "抗性" },
-  { id: "attack", en: "Attack", cn: "攻击", tw: "攻擊" },
-  { id: "caster", en: "Spell", cn: "法术", tw: "法術" },
-  { id: "physical", en: "Phys", cn: "物理", tw: "物理" },
-  { id: "elemental", en: "Elem", cn: "元素", tw: "元素" },
-  { id: "chaos", en: "Chaos", cn: "混沌", tw: "混沌" },
-  { id: "speed", en: "Speed", cn: "速度", tw: "速度" },
-  { id: "critical", en: "Crit", cn: "暴击", tw: "暴擊" },
-  { id: "attribute", en: "Attr", cn: "属性", tw: "屬性" },
-  { id: "minion", en: "Minion", cn: "召唤", tw: "召喚" },
-  { id: "gem", en: "Gem", cn: "宝石", tw: "寶石" },
+import { AffixStatus } from "./ModLines";
+import { formatTagLabel } from "./Poe2ItemFrame";
+
+const CRAFTER_TAGS = [
+  "life", "mana", "defences", "resistance", "attack", "caster", "physical",
+  "elemental", "chaos", "speed", "critical", "attribute", "minion", "gem",
 ];
 
-type CraftStatus = "" | "crafted" | "fractured" | "desecrated";
-
-export function AffixPicker({
-  slotId,
-  baseId,
-  baseName,
-  itemLevel,
-  add,
-}: {
-  slotId: PaperSlotId;
+export function AffixPicker({ baseId, itemLevel, add }: {
   baseId?: string;
-  baseName: string;
   itemLevel: number;
-  add: (line: string) => void;
+  add: (lines: string[]) => void;
 }) {
   const { t, locale } = useI18n();
   const { craftMods, notify } = useBuild();
@@ -51,61 +27,32 @@ export function AffixPicker({
   const [pickedModId, setPickedModId] = useState<string | null>(null);
   const [pickedTierIdx, setPickedTierIdx] = useState(0);
   const [rollRatio, setRollRatio] = useState(0.5);
-  const [craftStatus, setCraftStatus] = useState<CraftStatus>("");
+  const [craftStatus, setCraftStatus] = useState("");
 
-  // Filter official PoE2 craftable affixes for the active slot + Prefix/Suffix + Tag + search
-  const normalizedSlotKey = slotId.replace(/^squire_/, "");
-  const isSceptreBase =
-    (baseName || "").toLowerCase().includes("sceptre") || (baseId || "").includes("/Sceptres/");
-  const filteredCraftMods = useMemo<CraftModEntry[]>(() => {
+  const available = baseId && craftMods?.get(baseId);
+  const filteredCraftMods = useMemo(() => {
     const q = craftQuery.trim().toLowerCase();
-    return craftMods
-      .filter((m) => {
-        if (m.slots.length > 0 && !m.slots.includes(normalizedSlotKey)) {
-          return false;
-        }
-        // Sceptre-only presence/ally mods clutter sword/mace/bow craft pickers
-        if (
-          !isSceptreBase &&
-          (normalizedSlotKey === "weapon1" || normalizedSlotKey === "weapon2") &&
-          /^Allies in your Presence/i.test(m.en)
-        ) {
-          return false;
-        }
-        if (craftSide !== "ALL" && m.side !== craftSide) return false;
-        if (craftTag && !m.tags.some((tg) => tg.includes(craftTag))) return false;
-        if (!q) return true;
-        return (
-          m.cn.toLowerCase().includes(q) ||
-          m.tw.toLowerCase().includes(q) ||
-          m.en.toLowerCase().includes(q) ||
-          m.id.toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 40);
-  }, [craftMods, normalizedSlotKey, isSceptreBase, craftSide, craftTag, craftQuery]);
-
-  const pickedMod = useMemo(
-    () => filteredCraftMods.find((m) => m.id === pickedModId) ?? null,
-    [filteredCraftMods, pickedModId],
-  );
-  const activeTier = pickedMod?.tiers[pickedTierIdx] ?? pickedMod?.tiers[0] ?? null;
-
+    return (available || []).filter(({ side, tags, tiers, id }) => {
+      if (craftSide !== "ALL" && side !== craftSide) return false;
+      if (craftTag && !tags.includes(craftTag)) return false;
+      const { cn, en, tw } = tiers[0]!;
+      return !q || [id, cn, en, tw].some((text) => text.toLowerCase().includes(q));
+    });
+  }, [available, craftSide, craftTag, craftQuery]);
+  const pickedMod = filteredCraftMods.find((m) => m.id === pickedModId);
+  const activeTier = pickedMod?.tiers[pickedTierIdx];
   const handleAddCraftedMod = () => {
-    if (!pickedMod || !activeTier) return;
-    const enLine = formatCraftModLine(pickedMod, activeTier, rollRatio, "en");
-    const tagged = craftStatus ? `{${craftStatus}}${enLine}` : enLine;
-    add(tagged);
-    notify(
-      `${t("items.crafterAdd")}: ${formatCraftModLine(pickedMod, activeTier, rollRatio, locale)}`,
-      "info",
-    );
+    if (!activeTier || activeTier.ilvl > itemLevel) return;
+    const prefix = craftStatus ? `{${craftStatus}}` : "";
+    add(formatCraftModLine(activeTier, rollRatio, "en").split("\n").map((line) => prefix + line));
+    notify(`${t("items.crafterAdd")}: ${formatCraftModLine(activeTier, rollRatio, locale)}`, "info");
   };
 
-  return craftMods.length > 0 ? (
+  return available ? (
     <div className="rounded-app-sm border border-primary/30 bg-bg/55 p-3 flex flex-col gap-2.5">
       <button
         type="button"
+        aria-expanded={crafterOpen}
         onClick={() => setCrafterOpen((v) => !v)}
         className="w-full flex items-center justify-between text-xs font-semibold text-primary cursor-pointer"
       >
@@ -129,6 +76,7 @@ export function AffixPicker({
               <button
                 key={val}
                 type="button"
+                aria-pressed={craftSide === val}
                 onClick={() => setCraftSide(val)}
                 className={`px-2 py-0.5 rounded-[4px] border text-[11px] cursor-pointer ${
                   craftSide === val
@@ -152,21 +100,21 @@ export function AffixPicker({
 
           {/* Orthogonal Tag Filter Chips */}
           <div className="flex flex-wrap gap-1">
-            {CRAFTER_TAGS.map((tg) => {
-              const active = craftTag === tg.id;
-              const lbl = locale === "zh-CN" ? tg.cn : locale === "zh-TW" ? tg.tw : tg.en;
+            {CRAFTER_TAGS.filter((tag) => available.some((mod) => mod.tags.includes(tag))).map((tag) => {
+              const active = craftTag === tag;
               return (
                 <button
-                  key={tg.id}
+                  key={tag}
+                  aria-pressed={active}
                   type="button"
-                  onClick={() => setCraftTag(active ? "" : tg.id)}
+                  onClick={() => setCraftTag(active ? "" : tag)}
                   className={`px-1.5 py-0.5 rounded-[3px] text-[10.5px] border cursor-pointer transition-colors ${
                     active
                       ? "border-primary bg-primary text-primary-fg font-semibold"
                       : "border-border/80 bg-surface text-muted hover:text-fg"
                   }`}
                 >
-                  {lbl}
+                  {formatTagLabel(tag, locale)}
                 </button>
               );
             })}
@@ -174,20 +122,24 @@ export function AffixPicker({
 
           {/* Filtered Slot-Compatible Mod List */}
           <div className="max-h-40 overflow-y-auto divide-y divide-border/70 rounded-app-sm border border-border bg-surface">
+            {!filteredCraftMods.length && (
+              <p role="status" className="p-3 text-xs text-muted">{t("items.noAffixes")}</p>
+            )}
             {filteredCraftMods.map((mod) => {
               const selected = mod.id === pickedModId;
               const t1 = mod.tiers[0]!;
-              const preview = formatCraftModLine(mod, t1, 1, locale);
+              const preview = formatCraftModLine(t1, 1, locale);
               return (
                 <button
                   key={mod.id}
+                  aria-pressed={selected}
                   type="button"
                   onClick={() => {
                     setPickedModId(mod.id);
                     setPickedTierIdx(
                       Math.max(
                         0,
-                        mod.tiers.findIndex((tr) => tr[5] <= itemLevel),
+                        mod.tiers.findIndex((tr) => tr.ilvl <= itemLevel),
                       ),
                     );
                     setRollRatio(0.5);
@@ -219,12 +171,12 @@ export function AffixPicker({
           {/* Selected Mod Tier & Roll Controls */}
           {pickedMod && activeTier ? (
             <div className="rounded-app-sm border border-primary/40 bg-surface p-2.5 flex flex-col gap-2">
-              <div className="text-xs font-semibold text-fg">
-                {formatCraftModLine(pickedMod, activeTier, rollRatio, locale)}
+              <div className="text-xs font-semibold text-fg whitespace-pre-line">
+                {formatCraftModLine(activeTier, rollRatio, locale)}
               </div>
-              {activeTier[5] > itemLevel && (
+              {activeTier.ilvl > itemLevel && (
                 <span className="text-warning text-xs">
-                  {t("items.needsLevel", { level: activeTier[5] })}
+                  {t("items.needsLevel", { level: activeTier.ilvl })}
                 </span>
               )}
               <div className="flex flex-wrap gap-2 items-center">
@@ -232,53 +184,37 @@ export function AffixPicker({
                   aria-label={t("items.tier")}
                   value={pickedTierIdx}
                   onChange={(e) => setPickedTierIdx(Number(e.target.value) || 0)}
-                  className="h-7 rounded-app-sm border border-border-strong bg-bg px-2 text-[11px] text-fg outline-none"
+                  className="min-w-0 max-w-full h-7 rounded-app-sm border border-border-strong bg-bg px-2 text-[11px] text-fg outline-none"
                 >
-                  {pickedMod.tiers.map((tr, idx) => {
-                    const s1Min = scaleCraftStatValue(pickedMod, tr[1]);
-                    const s1Max = scaleCraftStatValue(pickedMod, tr[2]);
-                    const s2 =
-                      tr[3] !== null && tr[4] !== null
-                        ? ` / ${scaleCraftStatValue(pickedMod, tr[3], 1)}–${scaleCraftStatValue(pickedMod, tr[4], 1)}`
-                        : "";
-                    return (
-                      <option key={idx} value={idx} disabled={tr[5] > itemLevel}>
-                        T{tr[0]} [{s1Min}–{s1Max}
-                        {s2}] ({t("items.ilvl")} {tr[5]})
-                      </option>
-                    );
-                  })}
+                  {pickedMod.tiers.map((tr, idx) => (
+                    <option key={idx} value={idx} disabled={tr.ilvl > itemLevel}>
+                      T{idx + 1} [{craftRanges(tr)}] ({t("items.ilvl")} {tr.ilvl})
+                    </option>
+                  ))}
                 </select>
 
-                <label className="flex items-center gap-2 text-[11px] text-muted">
-                  <span className="shrink-0">
-                    {t("items.crafterRoll")} {Math.round(rollRatio * 100)}%
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(rollRatio * 100)}
-                    onChange={(e) => setRollRatio(Number(e.target.value) / 100)}
-                    className="w-24 accent-[var(--primary)]"
-                  />
-                </label>
+                {activeTier.rolls.some(([lo, hi]) => lo !== hi) && (
+                  <label className="flex items-center gap-2 text-[11px] text-muted">
+                    <span className="shrink-0">
+                      {t("items.crafterRoll")} {Math.round(rollRatio * 100)}%
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(rollRatio * 100)}
+                      onChange={(e) => setRollRatio(Number(e.target.value) / 100)}
+                      className="w-24 accent-[var(--primary)]"
+                    />
+                  </label>
+                )}
 
                 <div className="flex items-center gap-1.5">
-                  <select
-                    value={craftStatus}
-                    onChange={(e) => setCraftStatus(e.target.value as CraftStatus)}
-                    className="h-7 flex-1 rounded-app-sm border border-border-strong bg-bg px-1.5 text-[11px] text-fg outline-none"
-                  >
-                    <option value="">{t("items.statusNormal")}</option>
-                    <option value="crafted">{t("items.crafted")}</option>
-                    <option value="fractured">{t("items.fractured")}</option>
-                    <option value="desecrated">{t("items.desecrated")}</option>
-                  </select>
+                  <AffixStatus value={craftStatus} change={setCraftStatus} />
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={activeTier[5] > itemLevel}
+                    disabled={activeTier.ilvl > itemLevel}
                     onClick={handleAddCraftedMod}
                   >
                     <PlusIcon className="size-3.5" />

@@ -246,12 +246,10 @@ export function ItemEditor({
           setSocketCount={setSocketCount}
         />
         <AffixPicker
-          key={slotId}
-          slotId={slotId}
+          key={baseId}
           baseId={baseId}
-          baseName={baseName}
           itemLevel={itemLevel}
-          add={(line) => setExplicits((prev) => [...prev, line])}
+          add={(lines) => setExplicits((prev) => [...prev, ...lines])}
         />
         <ModLines
           key={slotId + "imp"}

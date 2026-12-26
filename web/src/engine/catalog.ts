@@ -1,6 +1,7 @@
 import type { Locale } from "../i18n/types";
 import { cleanPoeMarkup } from "./format";
 import type {
+  LineDecode,
   UiBaseItem,
   UiCatalog,
   UiMinionEntry,
@@ -23,26 +24,45 @@ export interface DisplayLocalePack {
   rare_words?: Record<string, string>;
 }
 
-/** Tuple `[tier, min1, max1, min2, max2, ilvl]` for interactive PoE2 mod crafting. */
-export type CraftTierTuple = [
-  number,
-  number,
-  number,
-  number | null,
-  number | null,
-  number,
-];
+type Range = [min: number, max: number];
 
-export interface CraftModEntry {
-  id: string;
-  side: "P" | "S";
-  slots: string[];
-  tags: string[];
+export interface CraftTier {
+  ilvl: number;
+  rolls: Range[];
   en: string;
   cn: string;
   tw: string;
   units: [scale: number, offset: number][];
-  tiers: CraftTierTuple[];
+}
+
+export interface CraftModEntry {
+  id: string;
+  side: "P" | "S";
+  tags: string[];
+  tiers: CraftTier[];
+}
+
+// Both item cards and the crafter share the eligible tiers for a base.
+interface CraftData {
+  labels: [string, string, string, CraftTier["units"]][];
+  mods: ["P" | "S", string[], string[], [number, Range[], number][]][];
+  pools: [number[], string[]][];
+}
+
+export function indexCraftMods({ labels, mods, pools }: CraftData) {
+  const index = new Map<string, CraftModEntry[]>();
+  const entries = mods.map(([side, ids, tags, rows]) => ({
+    side, id: ids.join("+"), tags,
+    tiers: rows.map(([ilvl, rolls, tpl]) => {
+      const [en, cn, tw, units] = labels[tpl]!;
+      return { ilvl, rolls, en, cn, tw, units };
+    }),
+  }));
+  for (const [ids, bases] of pools) {
+    const eligible = ids.map((id) => entries[id]!);
+    for (const base of bases) index.set(base, eligible);
+  }
+  return index;
 }
 
 export interface SocketableEffectBucket {
@@ -59,31 +79,6 @@ export interface SocketableItem {
   kind: "rune" | "soulcore";
   reqLv: number;
   effects: Record<string, SocketableEffectBucket>;
-}
-
-/** Tuple `[side, tier, total, min, max, ilvl, tags]` compiled from `crafting/Mods.json`. */
-export type AffixTierTuple = [
-  "P" | "S",
-  number,
-  number,
-  number,
-  number,
-  number,
-  string[],
-];
-
-export interface AffixTierIndex {
-  stats: Record<string, AffixTierTuple[]>;
-}
-
-export interface AffixTierMatch {
-  side: "P" | "S";
-  tier: number;
-  total: number;
-  min: number;
-  max: number;
-  ilvl: number;
-  tags: string[];
 }
 
 export interface CatalogIndex {
@@ -156,10 +151,8 @@ function asset<T, R>(name: string, select: (data: T) => R) {
 }
 
 export const loadUiCatalog = asset("ui-catalog", buildCatalogIndex);
-export const loadAffixTiers = asset("affix-tiers", (tiers: AffixTierIndex) => tiers);
-const craft = asset("craft-mods", (data: { mods: CraftModEntry[] }) => data.mods);
+export const loadCraftMods = asset("craft-mods", indexCraftMods);
 const sockets = asset("socketables", (data: { items: SocketableItem[] }) => data.items);
-export const loadCraftMods = async () => (await craft()) ?? [];
 export const loadSocketables = async () => (await sockets()) ?? [];
 
 function names(lang: Locale) {
@@ -197,37 +190,49 @@ export async function loadDisplayPacks(locale: Locale): Promise<DisplayLocaleMap
   return { "zh-CN": cn, "zh-TW": tw };
 }
 
-/** Roll the native integer before converting to the displayed unit for this stat. */
-export function scaleCraftStatValue(mod: CraftModEntry, raw: number, index = 0): number {
-  const [scale, offset] = mod.units[index] ?? [1, 0];
-  return Number(((Math.round(raw) - offset) / scale).toFixed(2));
+function displayRoll(tier: CraftTier, i: number, ratio: number) {
+  const [lo, hi] = tier.rolls[i]!;
+  const [scale, offset] = tier.units[i] ?? [1, 0];
+  const raw = Math.round(lo + (hi - lo) * (scale < 0 ? 1 - ratio : ratio));
+  return Number(((raw - offset) / scale).toFixed(2));
 }
 
-/** Formats a craftable PoE2 mod at a chosen tier & roll ratio (`0..1`) into clipboard/display text. */
-export function formatCraftModLine(
-  mod: CraftModEntry,
-  tier: CraftTierTuple,
-  rollRatio: number,
-  locale: Locale,
-): string {
-  const r = Math.max(0, Math.min(1, rollRatio));
-  const lerp = (lo: number, hi: number, index = 0) =>
-    scaleCraftStatValue(mod, lo + (hi - lo) * r, index);
-  const v0 = lerp(tier[1], tier[2]);
-  const vals =
-    tier[3] !== null && tier[4] !== null
-      ? [v0, lerp(tier[3], tier[4], 1)]
-      : [v0];
-  const tpl = locale === "zh-CN" ? mod.cn : locale === "zh-TW" ? mod.tw : mod.en;
-  return tpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (m, idxStr: string, fmt?: string) => {
-    const num = vals[Number(idxStr)];
-    if (num === undefined) return m;
-    const str = String(num);
-    if (fmt?.includes("+") && !str.startsWith("+") && !str.startsWith("-")) {
-      return `+${str}`;
-    }
-    return str;
+export function craftRanges(tier: CraftTier) {
+  return tier.rolls.map((_, i) => {
+    const lo = displayRoll(tier, i, 0), hi = displayRoll(tier, i, 1);
+    return lo === hi ? lo : `${lo}–${hi}`;
+  }).join(" / ");
+}
+
+export function formatCraftModLine(tier: CraftTier, ratio: number, locale: Locale): string {
+  const tpl = locale === "zh-CN" ? tier.cn : locale === "zh-TW" ? tier.tw : tier.en;
+  return tpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (m, idx, fmt) => {
+    if (!tier.rolls[idx]) return m;
+    const value = displayRoll(tier, Number(idx), Math.max(0, Math.min(1, ratio)));
+    return fmt?.includes("+") && value >= 0 ? `+${value}` : String(value);
   });
+}
+
+/** A badge requires a unique tier matching every decoded value on this base. */
+export function classifyAffixTier(line: LineDecode, mods: CraftModEntry[], level?: number) {
+  if (line.status !== "resolved") return;
+  const id = line.stat_ids.join("+");
+  const template = cleanPoeMarkup(line.template);
+  let match;
+  for (const { id: key, side, tags, tiers } of mods) {
+    for (const [i, tier] of tiers.entries()) {
+      if (level && tier.ilvl > level) continue;
+      // The decoder can canonicalize identical wording across wands, staves and foci.
+      if (key !== id && tier.en !== template && tier.cn !== template && tier.tw !== template) continue;
+      if (tier.rolls.length !== line.slots.length || !tier.rolls.every(([lo, hi], n) => {
+        const { value } = line.slots[n]!;
+        return value >= lo && value <= hi;
+      })) continue;
+      if (match) return;
+      match = { side, tags, tier: i + 1, total: tiers.length, ranges: craftRanges(tier), ilvl: tier.ilvl };
+    }
+  }
+  return match;
 }
 
 /** Picks the best matching Rune / Soul Core effect bucket for a given PaperDoll slot. */
@@ -560,53 +565,6 @@ export function translateModLine(
     const val = captured[cursor++];
     return val !== undefined ? val : m;
   });
-}
-
-/** Matches a decoded `(statId, value)` against `affix-tiers.json` to find PoE2 Prefix/Suffix & Tier (T1..TN). */
-export function classifyAffixTier(
-  statId: string,
-  value: number,
-  tiers: AffixTierIndex | null,
-): AffixTierMatch | null {
-  if (!tiers) return null;
-  const list = tiers.stats[statId];
-  if (!list || list.length === 0) return null;
-
-  // Exact range match first (prefer higher-tier / narrower match)
-  let best: AffixTierTuple | null = null;
-  let bestSpan = Infinity;
-  for (const row of list) {
-    const [, , , min, max] = row;
-    if (value >= min && value <= max) {
-      const span = max - min;
-      if (!best || span < bestSpan || (span === bestSpan && row[1] < best[1])) {
-        best = row;
-        bestSpan = span;
-      }
-    }
-  }
-  // Nearest-range fallback (e.g. catalyst-scaled roll slightly above max)
-  if (!best) {
-    let bestDist = Infinity;
-    for (const row of list) {
-      const [, , , min, max] = row;
-      const dist = value < min ? min - value : value > max ? value - max : 0;
-      if (dist < bestDist) {
-        best = row;
-        bestDist = dist;
-      }
-    }
-  }
-  if (!best) return null;
-  return {
-    side: best[0],
-    tier: best[1],
-    total: best[2],
-    min: best[3],
-    max: best[4],
-    ilvl: best[5],
-    tags: best[6],
-  };
 }
 
 /** Evaluates PoE2 RPN skill-type filter matching `crates/core/src/resolve.rs`. */

@@ -2079,6 +2079,12 @@ export const messages = {
   "items.crafterSuffixes": ["Suffixes", "后缀", "後綴"],
   "items.crafterAdd": ["Add Affix", "添加到装备", "加入裝備"],
   "items.crafterRoll": ["Roll", "数值", "數值"],
+  "items.affixStatus": ["Affix status", "词缀状态", "詞綴狀態"],
+  "items.noAffixes": [
+    "No matching affixes for this base.",
+    "当前底材没有符合筛选条件的词缀。",
+    "目前基底沒有符合篩選條件的詞綴。",
+  ],
   "items.statusNormal": ["Normal", "普通", "普通"],
   "calcs.filterAll": ["All", "全部", "全部"],
   "calcs.filterCombat": ["Combat & Passives", "核心战斗与词缀", "核心戰鬥與詞綴"],
