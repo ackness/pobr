@@ -6,9 +6,11 @@ import type {
   EvalReport,
   HealthResponse,
   ImportedBuild,
+  LineDecode,
   MetricId,
   PlanRequest,
   SampleBuild,
+  SlotKind,
   WhatIfReport,
 } from "./types";
 
@@ -125,6 +127,20 @@ export class HttpEngineAdapter implements EngineAdapter {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ code }),
+      signal,
+    });
+  }
+
+  async decodeItemText(
+    text: string,
+    locale: "en" | "zh-CN" | "zh-TW",
+    slot: SlotKind,
+    signal?: AbortSignal,
+  ): Promise<LineDecode[]> {
+    return this.requestJson<LineDecode[]>("/api/decode-item", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, locale, slot }),
       signal,
     });
   }

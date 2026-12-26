@@ -3,9 +3,11 @@
 
 mod domains;
 mod locale;
+mod ui_catalog;
 mod zip_read;
 
 pub use locale::compile_locale_pack;
+pub use ui_catalog::UiCatalog;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -102,13 +104,14 @@ pub(crate) fn verify_member(
     Ok(data)
 }
 
-/// Compiles a verified `repoe-facts-*.zip` into a `GamePack` and any requested `LocalePack`s
-/// in a single pass (reading and parsing `descriptions.json` only once).
-pub fn compile_facts_and_locales(
+/// Compiles a verified `repoe-facts-*.zip` into a `GamePack`, requested `LocalePack`s,
+/// and an optional decoupled `UiCatalog` in a single pass.
+pub fn compile_facts_bundle(
     facts_zip_path: &Path,
     expected_sha256: Option<&str>,
     langs: &[String],
-) -> Result<(GamePack, Vec<pobr_core::LocalePack>), String> {
+    with_ui_catalog: bool,
+) -> Result<(GamePack, Vec<pobr_core::LocalePack>, Option<UiCatalog>), String> {
     let (zip, root_manifest, actual_sha) = read_verified_zip(facts_zip_path, expected_sha256)?;
     let (pack, csd_doc) = compile_game_pack_inner(&zip, &root_manifest, &actual_sha)?;
     let mut locale_packs = Vec::with_capacity(langs.len());
@@ -121,7 +124,28 @@ pub fn compile_facts_and_locales(
             lang,
         )?);
     }
-    Ok((pack, locale_packs))
+    let catalog = if with_ui_catalog {
+        Some(ui_catalog::compile_ui_catalog_from_zip(
+            &zip,
+            &root_manifest,
+            &actual_sha,
+            &pack,
+        )?)
+    } else {
+        None
+    };
+    Ok((pack, locale_packs, catalog))
+}
+
+/// Compiles a verified `repoe-facts-*.zip` into a `GamePack` and any requested `LocalePack`s
+/// in a single pass (reading and parsing `descriptions.json` only once).
+pub fn compile_facts_and_locales(
+    facts_zip_path: &Path,
+    expected_sha256: Option<&str>,
+    langs: &[String],
+) -> Result<(GamePack, Vec<pobr_core::LocalePack>), String> {
+    let (pack, locales, _) = compile_facts_bundle(facts_zip_path, expected_sha256, langs, false)?;
+    Ok((pack, locales))
 }
 
 pub fn compile_facts_zip(

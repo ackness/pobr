@@ -5,10 +5,19 @@ export function formatMetricValue(metric: string, value: number | undefined): st
   if (metric === "projectile_count") {
     return value.toFixed(0);
   }
-  if (metric.endsWith("_res")) {
+  if (
+    metric.endsWith("_res") ||
+    metric === "minion_elem_resist" ||
+    metric === "evade_chance" ||
+    metric === "block_chance"
+  ) {
     return `${value.toFixed(0)}%`;
   }
-  if (metric === "crit_chance") {
+  if (
+    metric === "crit_chance" ||
+    metric === "shock_effect" ||
+    metric.endsWith("_chance")
+  ) {
     return `${(value * 100).toFixed(1)}%`;
   }
   if (metric === "crit_mult") {
@@ -21,17 +30,35 @@ export function formatMetricValue(metric: string, value: number | undefined): st
   ) {
     return value.toFixed(2);
   }
+  if (metric.endsWith("_regen")) {
+    return `${value.toFixed(1)}/s`;
+  }
+  if (Math.abs(value) >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(2)}M`;
+  }
   if (Math.abs(value) >= 1000) {
     return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
   }
   return value.toFixed(1);
 }
 
-export function formatDelta(delta: number): string {
+export function formatDelta(delta: number, metric?: string): string {
   if (!Number.isFinite(delta)) {
     return "—";
   }
   const sign = delta > 0 ? "+" : "";
+  if (metric && (metric.endsWith("_res") || metric === "evade_chance" || metric === "block_chance" || metric === "minion_elem_resist")) {
+    return `${sign}${delta.toFixed(0)}%`;
+  }
+  if (metric && (metric === "crit_chance" || metric === "shock_effect" || metric.endsWith("_chance"))) {
+    return `${sign}${(delta * 100).toFixed(1)}%`;
+  }
+  if (metric === "crit_mult") {
+    return `${sign}${(delta * 100).toFixed(0)}%`;
+  }
+  if (Math.abs(delta) >= 1_000_000) {
+    return `${sign}${(delta / 1_000_000).toFixed(2)}M`;
+  }
   if (Math.abs(delta) >= 1000) {
     return `${sign}${delta.toLocaleString("en-US", { maximumFractionDigits: 1 })}`;
   }

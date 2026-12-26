@@ -24,3 +24,5 @@ pkg/
 .playwright-report/
 test-results/
 *.wasm.map
+web/public/data/
+web/public/wasm/

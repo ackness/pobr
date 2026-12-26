@@ -1,0 +1,155 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildCatalogIndex,
+  displayBaseName,
+  displayPassiveName,
+  displaySkillName,
+  evalSkillTypeRpn,
+  findPassivePath,
+  isSupportCompatibleWithSkill,
+  type LocaleNameMaps,
+} from "./catalog";
+import type { UiCatalog } from "./types";
+
+const MINI_CATALOG: UiCatalog = {
+  meta: {
+    schema_version: 1,
+    game_patch: "1.0.1.2.2",
+    realm: "poe2",
+    facts_sha256: "test",
+  },
+  classes: [
+    {
+      name: "Warrior",
+      base_str: 15,
+      base_dex: 7,
+      base_int: 7,
+      start_node: 1,
+      ascendancies: [{ id: "Titan", name: "Titan" }],
+    },
+  ],
+  passives: [
+    { id: 1, key: "start", name: "Start", kind: "class_start", x: 0, y: 0, out: [2, 5] },
+    { id: 2, key: "p2", name: "Melee Damage", kind: "normal", x: 100, y: 0, out: [1, 3] },
+    { id: 3, key: "p3", name: "Heavy Blow", kind: "notable", x: 200, y: 0, out: [2, 4] },
+    { id: 4, key: "p4", name: "Titan Grip", kind: "keystone", x: 300, y: 0, out: [3] },
+    { id: 5, key: "p5", name: "Armour", kind: "normal", x: 0, y: 100, out: [1, 4] },
+  ],
+  skills: [
+    {
+      id: "LightningBoltPlayer",
+      active_id: "lightning_bolt",
+      base_id: "Metadata/Items/Gems/SkillGemLightningBolt",
+      name: "Lightning Bolt",
+      color: 3,
+      types: ["Spell", "Damage", "Area", "Lightning"],
+    },
+    {
+      id: "Melee1HMacePlayer",
+      active_id: "melee_1h_mace",
+      name: "Mace Strike",
+      color: 1,
+      types: ["Attack", "Melee", "Damage"],
+    },
+    {
+      id: "SupportControlledDestructionPlayer",
+      base_id: "Metadata/Items/Gems/SupportGemControlledDestruction",
+      name: "Controlled Destruction",
+      is_support: true,
+      color: 3,
+      allowed: ["Spell", "Damage", "AND"],
+      excluded: ["Triggered"],
+    },
+    {
+      id: "SupportMeleePhysicalDamagePlayer",
+      base_id: "Metadata/Items/Gems/SupportGemHeavySwing",
+      name: "Heavy Swing",
+      is_support: true,
+      color: 1,
+      allowed: ["Attack", "Melee", "AND"],
+    },
+    {
+      id: "ElementalWeaknessPlayer",
+      active_id: "elemental_weakness",
+      name: "Elemental Weakness",
+      color: 3,
+      is_curse: true,
+      types: ["Spell", "AppliesCurse"],
+    },
+  ],
+  bases: [
+    {
+      id: "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame",
+      name: "Fortified Hammer",
+      slot_group: "weapon_main",
+      drop_level: 79,
+      weapon: [70, 86, 500, 769],
+    },
+  ],
+  minions: [],
+};
+
+const MINI_LOCALES: LocaleNameMaps = {
+  en: {
+    base_items: {
+      "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame":
+        "Fortified Hammer",
+    },
+  },
+  "zh-TW": {
+    base_items: {
+      "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame":
+        "強化戰錘",
+      "Metadata/Items/Gems/SupportGemControlledDestruction": "精準破壞",
+    },
+    passives: { p3: "重擊" },
+    active_skills: { lightning_bolt: "閃電箭矢" },
+  },
+  "zh-CN": {
+    base_items: {},
+    passives: { p3: "沉重打击" },
+    active_skills: {},
+  },
+};
+
+describe("catalog index, RPN, BFS path, and localization", () => {
+  const index = buildCatalogIndex(MINI_CATALOG);
+
+  test("indexes active, support, and buff skills", () => {
+    expect(index.activeSkills.length).toBe(3);
+    expect(index.supportSkills.length).toBe(2);
+    expect(index.buffSkills.map((s) => s.id)).toEqual(["ElementalWeaknessPlayer"]);
+  });
+
+  test("evaluates RPN support compatibility accurately", () => {
+    const bolt = index.skillById.get("LightningBoltPlayer")!;
+    const mace = index.skillById.get("Melee1HMacePlayer")!;
+    const cd = index.skillById.get("SupportControlledDestructionPlayer")!;
+    const heavy = index.skillById.get("SupportMeleePhysicalDamagePlayer")!;
+
+    expect(isSupportCompatibleWithSkill(cd, bolt)).toBe(true);
+    expect(isSupportCompatibleWithSkill(cd, mace)).toBe(false);
+    expect(isSupportCompatibleWithSkill(heavy, mace)).toBe(true);
+    expect(isSupportCompatibleWithSkill(heavy, bolt)).toBe(false);
+    expect(evalSkillTypeRpn(new Set(["Spell", "Triggered"]), ["Spell", "Triggered", "NOT", "AND"], true)).toBe(false);
+  });
+
+  test("finds shortest passive allocation path from allocated set", () => {
+    // Path 1 -> 5 -> 4 is shorter (2 nodes: [5, 4]) than 1 -> 2 -> 3 -> 4 (3 nodes)
+    const path = findPassivePath(index.passiveById, new Set([1]), 4, 1);
+    expect(path).toEqual([5, 4]);
+
+    // Already allocated returns empty
+    expect(findPassivePath(index.passiveById, new Set([1, 5, 4]), 4, 1)).toEqual([]);
+  });
+
+  test("falls back zh-CN -> zh-TW -> en for localized names", () => {
+    const base = index.baseById.get(
+      "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame",
+    );
+    expect(displayBaseName(base, base!.id, "zh-CN", MINI_LOCALES)).toBe("強化戰錘");
+    expect(displayPassiveName(index.passiveById.get(3), 3, "zh-CN", MINI_LOCALES)).toBe("沉重打击");
+    expect(displaySkillName(index.skillById.get("LightningBoltPlayer"), "LightningBoltPlayer", "zh-CN", MINI_LOCALES)).toBe("閃電箭矢");
+    expect(displaySkillName(index.skillById.get("SupportControlledDestructionPlayer"), "SupportControlledDestructionPlayer", "zh-TW", MINI_LOCALES)).toBe("精準破壞");
+  });
+});

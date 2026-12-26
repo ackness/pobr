@@ -1,21 +1,110 @@
-import { BuildProvider } from "./engine/BuildProvider";
+import { useEffect, useState } from "react";
+import { BuildProvider, useBuild } from "./engine/BuildProvider";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
-import { Tabs, TabsPanel } from "./components/ui/Tabs";
+import { CommandPalette } from "./features/header/CommandPalette";
 import { TopBar } from "./features/header/TopBar";
+import { CalcsPanel } from "./features/calcs/CalcsPanel";
+import { ComparePanel } from "./features/compare/ComparePanel";
 import { ItemsPanel } from "./features/items/ItemsPanel";
-import { RawBuildPanel } from "./features/json/RawBuildPanel";
 import { OverviewPanel } from "./features/overview/OverviewPanel";
-import { PassivesPanel } from "./features/passives/PassivesPanel";
 import { ResultsRail } from "./features/results/ResultsRail";
 import { ScenarioPanel } from "./features/scenario/ScenarioPanel";
 import { SkillsPanel } from "./features/skills/SkillsPanel";
+import { TreePanel } from "./features/tree/TreePanel";
+
+function isEditableTarget(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    el.isContentEditable
+  );
+}
+
+function looksLikePob2Code(text: string): boolean {
+  const s = text.trim();
+  return s.length > 60 && !/\s/.test(s) && /^(eNr|eJw|H4sI)/.test(s);
+}
+
+function looksLikeItemText(text: string): boolean {
+  return /(Item Class:|Rarity:|物品类别:|稀 有 度:|物品種類:)/.test(text);
+}
 
 function WorkbenchShell() {
   const { t } = useI18n();
+  const {
+    activeRoute,
+    setActiveRoute,
+    importBuildCode,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
+    toast,
+    notify,
+  } = useBuild();
+
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [pastedItemText, setPastedItemText] = useState<string | null>(null);
+
+  // Global keyboard shortcuts: Ctrl/Cmd+K, Ctrl/Cmd+Z, Ctrl/Cmd+Y
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+        return;
+      }
+      if (isEditableTarget(e.target)) return;
+      if (e.key.toLowerCase() === "z" && !e.shiftKey && canUndo) {
+        e.preventDefault();
+        undo();
+      } else if (
+        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey)) &&
+        canRedo
+      ) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canUndo, canRedo, undo, redo]);
+
+  // Global Ctrl+V paste detector for PoB2 build codes & in-game item text
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      const text = e.clipboardData?.getData("text/plain")?.trim();
+      if (!text) return;
+      if (looksLikePob2Code(text)) {
+        e.preventDefault();
+        void importBuildCode(text)
+          .then(() => notify(t("topbar.pasteDetectedBuild"), "positive"))
+          .catch((err) =>
+            notify(
+              `${t("import.error")}: ${err instanceof Error ? err.message : String(err)}`,
+              "negative",
+            ),
+          );
+      } else if (looksLikeItemText(text)) {
+        e.preventDefault();
+        setPastedItemText(text);
+        setActiveRoute("items");
+        notify(t("topbar.pasteDetectedItem"), "info");
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [importBuildCode, notify, setActiveRoute, t]);
 
   return (
-    <Tabs defaultValue="overview" className="min-h-screen bg-bg text-fg flex flex-col">
+    <div className="min-h-screen bg-bg text-fg flex flex-col">
       <a
         href="#workspace-main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:rounded-app-sm focus:bg-primary focus:text-primary-fg focus:text-xs focus:font-semibold"
@@ -23,36 +112,50 @@ function WorkbenchShell() {
         {t("app.skipToMain")}
       </a>
 
-      <TopBar />
+      <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
 
       <main
         id="workspace-main"
-        className="flex-1 w-full max-w-[1480px] mx-auto px-4 py-4 grid grid-cols-1 lg:grid-cols-[18.5rem_minmax(0,1fr)] gap-5 items-start"
+        className="flex-1 w-full max-w-[1560px] mx-auto px-3 sm:px-4 py-4 grid grid-cols-1 lg:grid-cols-[18.5rem_minmax(0,1fr)] gap-5 items-start"
       >
         <ResultsRail />
 
         <div className="min-w-0">
-          <TabsPanel value="overview">
-            <OverviewPanel />
-          </TabsPanel>
-          <TabsPanel value="skills">
-            <SkillsPanel />
-          </TabsPanel>
-          <TabsPanel value="items">
-            <ItemsPanel />
-          </TabsPanel>
-          <TabsPanel value="passives">
-            <PassivesPanel />
-          </TabsPanel>
-          <TabsPanel value="scenario">
-            <ScenarioPanel />
-          </TabsPanel>
-          <TabsPanel value="json">
-            <RawBuildPanel />
-          </TabsPanel>
+          {activeRoute === "overview" ? <OverviewPanel /> : null}
+          {activeRoute === "skills" ? <SkillsPanel /> : null}
+          {activeRoute === "items" ? (
+            <ItemsPanel
+              incomingPaste={pastedItemText}
+              onConsumePaste={() => setPastedItemText(null)}
+            />
+          ) : null}
+          {activeRoute === "tree" ? <TreePanel /> : null}
+          {activeRoute === "config" ? <ScenarioPanel /> : null}
+          {activeRoute === "compare" ? <ComparePanel /> : null}
+          {activeRoute === "calcs" ? <CalcsPanel /> : null}
         </div>
       </main>
-    </Tabs>
+
+      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
+
+      {toast ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-app border px-3.5 py-2 text-xs font-medium shadow-[var(--shadow-md)] ${
+            toast.tone === "positive"
+              ? "border-positive/40 bg-positive-bg text-positive"
+              : toast.tone === "negative"
+                ? "border-negative/40 bg-negative-bg text-negative"
+                : toast.tone === "warning"
+                  ? "border-warning/40 bg-warning-bg text-warning"
+                  : "border-border-strong bg-surface-overlay text-fg"
+          }`}
+        >
+          {toast.message}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

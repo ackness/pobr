@@ -47,6 +47,7 @@ fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let mut facts: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
+    let mut ui_catalog_out: Option<PathBuf> = None;
     let mut sha256: Option<String> = None;
     let mut locales: Vec<(String, PathBuf)> = Vec::new();
 
@@ -54,6 +55,7 @@ fn run() -> Result<(), String> {
         match arg.as_str() {
             "--facts" => facts = args.next().map(PathBuf::from),
             "--out" => out = args.next().map(PathBuf::from),
+            "--ui-catalog" => ui_catalog_out = args.next().map(PathBuf::from),
             "--sha256" => {
                 let v = args.next().ok_or("missing value for --sha256")?;
                 (!v.is_empty()).ok_or("empty value for --sha256")?;
@@ -71,7 +73,7 @@ fn run() -> Result<(), String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "usage: pobr-pack --facts <facts.zip> --sha256 <hex> --out <game-pack.json> [--locale <lang>:<out.json>]..."
+                    "usage: pobr-pack --facts <facts.zip> --sha256 <hex> --out <game-pack.json> [--ui-catalog <ui-catalog.json>] [--locale <lang>:<out.json>]..."
                 );
                 return Ok(());
             }
@@ -103,11 +105,25 @@ fn run() -> Result<(), String> {
             .ok_or_else(|| format!("conflicting output path for locale '{lang}'"))?;
     }
 
+    if let Some(uc) = &ui_catalog_out {
+        let np = normalize_path(uc);
+        (!np.is_dir()).ok_or("--ui-catalog points to an existing directory")?;
+        (np != norm_facts).ok_or("--ui-catalog must not overwrite --facts input")?;
+        used_paths
+            .insert(np)
+            .ok_or("conflicting output path for --ui-catalog")?;
+    }
+
     let langs: Vec<String> = locales.iter().map(|(l, _)| l.clone()).collect();
-    let (pack, locale_packs) = pobr_pack::compile_facts_and_locales(&facts, Some(&sha256), &langs)?;
+    let (pack, locale_packs, ui_cat) =
+        pobr_pack::compile_facts_bundle(&facts, Some(&sha256), &langs, ui_catalog_out.is_some())?;
 
     // Serialize all outputs in memory before touching disk so partial failures never corrupt files.
     let game_json = serde_json::to_vec(&pack).map_err(|e| format!("serialize game-pack: {e}"))?;
+    let ui_cat_json = ui_cat
+        .as_ref()
+        .map(|c| serde_json::to_vec(c).map_err(|e| format!("serialize ui-catalog: {e}")))
+        .transpose()?;
     let mut locale_jsons = Vec::with_capacity(locale_packs.len());
     for lp in &locale_packs {
         locale_jsons
@@ -150,6 +166,22 @@ fn run() -> Result<(), String> {
             lp.active_skills.len(),
             lp.csd.len(),
             ljson.len()
+        );
+    }
+    if let (Some(uc_path), Some(uc), Some(uc_json)) = (ui_catalog_out, ui_cat, ui_cat_json) {
+        if let Some(parent) = uc_path.parent().filter(|p| !p.is_empty()) {
+            fs::create_dir_all(parent).map_err(|e| format!("create ui-catalog dir: {e}"))?;
+        }
+        fs::write(&uc_path, &uc_json).map_err(|e| format!("write ui-catalog: {e}"))?;
+        println!(
+            "ui_catalog patch={} classes={} passives={} skills={} bases={} minions={} bytes={}",
+            uc.meta.game_patch,
+            uc.classes.len(),
+            uc.passives.len(),
+            uc.skills.len(),
+            uc.bases.len(),
+            uc.minions.len(),
+            uc_json.len()
         );
     }
     Ok(())
