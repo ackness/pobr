@@ -1,13 +1,13 @@
 import { lazy, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
-import { BookmarkIcon, FolderOpenIcon, Redo2Icon, SearchIcon, Undo2Icon } from "lucide-react";
+import { BookmarkIcon, FolderOpenIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
 import { Button as StyledButton } from "../../components/ui/Button";
 import {
   Dialog, DialogBackdrop, DialogCloseIconButton, DialogContent,
-  DialogShortcut, DialogTitle, DialogTrigger,
+  DialogDescription, DialogShortcut, DialogTitle, DialogTrigger,
 } from "../../components/ui/Dialog";
 import {
   SegmentedControl,
@@ -17,8 +17,8 @@ import {
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
 import { LOCALES, type Locale } from "../../i18n/types";
-import { ThemeSettingsDialog } from "../settings/ThemeSettingsDialog";
 
+const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
 const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
 
 const LOCALE_SHORT: Record<Locale, string> = { en: "EN", "zh-CN": "简", "zh-TW": "繁" };
@@ -207,7 +207,22 @@ export function TopBar() {
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
-        <ThemeSettingsDialog />
+        <Dialog>
+          <DialogTrigger render={<StyledButton variant="outline" size="icon" aria-label={t("topbar.settings")} />}>
+            <Settings2Icon className="size-4" aria-hidden="true" />
+          </DialogTrigger>
+          <DialogBackdrop />
+          <DialogContent className="space-y-4 theme-settings">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <DialogTitle>{t("settings.title")}</DialogTitle>
+                <DialogDescription>{t("settings.description")}</DialogDescription>
+              </div>
+              <DialogCloseIconButton label={t("settings.close")} />
+            </div>
+            <AsyncPanel name={t("settings.title")}><ThemeSettingsPanel /></AsyncPanel>
+          </DialogContent>
+        </Dialog>
       </div>
     </header>
   );

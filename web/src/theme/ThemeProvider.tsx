@@ -1,79 +1,52 @@
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
-  useMemo,
-  useState,
+  useReducer,
   type ReactNode,
 } from "react";
 import {
   DEFAULT_THEME_SETTINGS,
   THEME_STORAGE_KEY,
-  clampAccentHue,
+  normalizeThemeSettings,
   parseStoredTheme,
   resolveColorMode,
-  type ThemeDensity,
-  type ThemeFontSize,
-  type ThemeMode,
-  type ThemePreset,
-  type ThemeRadius,
   type ThemeSettings,
 } from "./theme";
 
-interface ThemeContextValue {
-  settings: ThemeSettings;
-  resolvedMode: "dark" | "light";
-  setMode: (mode: ThemeMode) => void;
-  setPreset: (preset: ThemePreset) => void;
-  setDensity: (density: ThemeDensity) => void;
-  setRadius: (radius: ThemeRadius) => void;
-  setFontSize: (fontSize: ThemeFontSize) => void;
-  setAccentHue: (hue: number | null) => void;
-  resetTheme: () => void;
-}
-
-const ThemeContext = createContext<ThemeContextValue | null>(null);
+type ThemeState = [ThemeSettings, (patch: Partial<ThemeSettings>) => void];
+const ThemeContext = createContext<ThemeState | null>(null);
 
 function readInitialSettings(): ThemeSettings {
-  if (typeof window === "undefined") {
-    return { ...DEFAULT_THEME_SETTINGS };
-  }
   try {
     return parseStoredTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
-    return { ...DEFAULT_THEME_SETTINGS };
+    return DEFAULT_THEME_SETTINGS;
   }
 }
 
-function getSystemPrefersDark(): boolean {
-  if (typeof window === "undefined" || !window.matchMedia) {
-    return true;
-  }
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+function updateTheme(settings: ThemeSettings, patch: Partial<ThemeSettings>): ThemeSettings {
+  return normalizeThemeSettings({ ...settings, ...patch });
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<ThemeSettings>(readInitialSettings);
-  const [systemDark, setSystemDark] = useState<boolean>(getSystemPrefersDark);
+  const state = useReducer(updateTheme, undefined, readInitialSettings);
+  const [settings] = state;
 
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) {
-      return;
-    }
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
-    setSystemDark(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-
-  const resolvedMode = resolveColorMode(settings.mode, systemDark);
+  useLayoutEffect(() => {
+    const media = settings.mode === "system" && window.matchMedia?.("(prefers-color-scheme: dark)");
+    const apply = () => {
+      document.documentElement.dataset.mode = resolveColorMode(settings.mode, !media || media.matches);
+    };
+    apply();
+    if (!media) return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [settings.mode]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.dataset.mode = resolvedMode;
     root.dataset.theme = settings.preset;
     root.dataset.density = settings.density;
     root.dataset.radius = settings.radius;
@@ -85,7 +58,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       delete root.dataset.customAccent;
       root.style.removeProperty("--accent-hue");
     }
-  }, [resolvedMode, settings]);
+  }, [settings]);
 
   useEffect(() => {
     try {
@@ -95,65 +68,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, [settings]);
 
-  const setMode = useCallback((mode: ThemeMode) => {
-    setSettings((prev) => ({ ...prev, mode }));
-  }, []);
-
-  const setPreset = useCallback((preset: ThemePreset) => {
-    setSettings((prev) => ({ ...prev, preset, accentHue: null }));
-  }, []);
-
-  const setDensity = useCallback((density: ThemeDensity) => {
-    setSettings((prev) => ({ ...prev, density }));
-  }, []);
-
-  const setRadius = useCallback((radius: ThemeRadius) => {
-    setSettings((prev) => ({ ...prev, radius }));
-  }, []);
-
-  const setFontSize = useCallback((fontSize: ThemeFontSize) => {
-    setSettings((prev) => ({ ...prev, fontSize }));
-  }, []);
-
-  const setAccentHue = useCallback((hue: number | null) => {
-    setSettings((prev) => ({ ...prev, accentHue: clampAccentHue(hue) }));
-  }, []);
-
-  const resetTheme = useCallback(() => {
-    setSettings({ ...DEFAULT_THEME_SETTINGS });
-  }, []);
-
-  const value = useMemo<ThemeContextValue>(
-    () => ({
-      settings,
-      resolvedMode,
-      setMode,
-      setPreset,
-      setDensity,
-      setRadius,
-      setFontSize,
-      setAccentHue,
-      resetTheme,
-    }),
-    [
-      settings,
-      resolvedMode,
-      setMode,
-      setPreset,
-      setDensity,
-      setRadius,
-      setFontSize,
-      setAccentHue,
-      resetTheme,
-    ],
-  );
-
-  return (
-    <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
-  );
+  return <ThemeContext value={state}>{children}</ThemeContext>;
 }
 
-export function useTheme(): ThemeContextValue {
+export function useTheme(): ThemeState {
   const ctx = useContext(ThemeContext);
   if (!ctx) {
     throw new Error("useTheme must be used within ThemeProvider");

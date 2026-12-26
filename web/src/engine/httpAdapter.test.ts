@@ -45,6 +45,10 @@ describe("HttpEngineAdapter", () => {
       pack: "poe2-0.1",
     });
     expect(seen).toEqual([{ url: "http://localhost:8787/health", method: "GET" }]);
+    for (const body of [{ status: "unavailable" }, { status: "ok", wasm_bound: false }]) {
+      const unready = new HttpEngineAdapter("", async () => Response.json(body));
+      await expect(unready.health()).rejects.toThrow();
+    }
   });
 
   test("serializes POST /api/eval payload and parses EvalReport", async () => {

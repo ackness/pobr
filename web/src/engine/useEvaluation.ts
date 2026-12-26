@@ -36,7 +36,7 @@ export function useEvaluation(
   commitBuild: CommitBuild,
   adapterOverride?: EngineAdapter,
 ) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const [apiBase, setApiBaseState] = useState<string>(readInitialApiBase);
   const [recentDeltas, setRecentDeltas] = useState<Partial<Record<MetricId, number>>>({});
   const [deltaRevision, setDeltaRevision] = useState(0);
@@ -58,6 +58,10 @@ export function useEvaluation(
   const healthState: HealthState = health.data ? { status: "online", info: health.data }
     : health.error ? { status: "offline", error: health.error }
     : { status: "checking" };
+
+  const engineLabel = healthState.status === "online"
+    ? t(engineMode === "wasm" ? "topbar.engineOnline" : "topbar.engineHttp")
+    : t(healthState.status === "offline" ? "topbar.engineOffline" : "topbar.engineChecking");
 
   useEffect(() => () => {
     if (!adapterOverride && adapter instanceof WasmEngineAdapter) adapter.dispose();
@@ -167,7 +171,7 @@ export function useEvaluation(
     evaluation: {
       apiBase,
       setApiBase,
-      engineMode,
+      engineLabel,
       healthState,
       refreshHealth: health.run,
       lastEvalMs: data?.ms ?? null,

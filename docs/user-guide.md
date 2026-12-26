@@ -6,7 +6,7 @@
 2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Open or drop a single `.build`, `.json` or plain-text `.txt` file. Press Ctrl+Enter or ⌘+Enter to submit pasted text.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
-For local calculations, leave **Theme & Layout → Engine API Endpoint** blank. This runs the WASM engine. The optional HTTP adapter also supports batch evaluation, item decoding and tree planning. It sends the build and requests to the configured endpoint.
+For local calculations, leave **Appearance & Engine → Optional Remote API Endpoint** blank. To use an HTTP engine, enter a trusted address and select **Save & Check**. The status shows whether the engine is online. A remote engine receives your build data and supports batch evaluation, item decoding and tree planning.
 
 With the local WASM engine, **Copy PoB2 code** shares the current stage including notes, skill groups, equipment text, jewel sockets, passive choices and encounter settings. PoBR stores extra calculation inputs in a `PoBR` XML section. Other tools may discard that section when saving. Use English item text for interoperability with PoB2.
 

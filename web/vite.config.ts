@@ -80,6 +80,18 @@ function apiProxyPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), apiProxyPlugin()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react", test: /node_modules\/(react|react-dom|scheduler)\// },
+            { name: "workbench", test: /\/src\/App\.tsx$/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

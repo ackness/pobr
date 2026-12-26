@@ -663,6 +663,7 @@ export interface SampleBuild {
 }
 
 export interface HealthResponse {
+  wasm_bound?: boolean;
   status: string;
   runtime: string;
   pack?: string;

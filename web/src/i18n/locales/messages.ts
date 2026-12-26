@@ -583,12 +583,11 @@ export const messages = {
   "settings.resetAccent": ["Use preset accent", "恢复预设强调色", "恢復預設強調色"],
   "settings.apiBase": ["Optional Remote API Endpoint", "可选远端 API 地址", "可選遠端 API 位址"],
   "settings.apiBaseHint": [
-    "Leave blank to run locally in-browser via pobr-wasm Web Worker (recommended).",
-    "留空默认在浏览器内通过 pobr-wasm Web Worker 本地计算（推荐）。",
-    "留空預設於瀏覽器內透過 pobr-wasm Web Worker 本機計算（推薦）。",
+    "Leave blank for local calculation. A remote engine receives your build data.",
+    "留空使用本地计算。配置远端引擎后，会将构筑数据发送到该地址。",
+    "留空使用本機計算。設定遠端引擎後，會將流派資料傳送至該位址。",
   ],
   "settings.apiSave": ["Save & Check", "保存并检测", "儲存並檢測"],
-  "settings.apiSaved": ["Engine runtime updated", "已更新计算引擎模式", "已更新計算引擎模式"],
   "settings.resetAll": ["Reset appearance", "重置外观设置", "重設外觀設定"],
   "settings.close": ["Done", "完成", "完成"],
 

@@ -120,7 +120,7 @@ export function ResultsRail() {
     activeRoute, setActiveRoute, hasContent, build,
     evalReport: report, evalError, runEval,
     baseline, pinnedMetrics, togglePinMetric, recentDeltas,
-    engineMode, healthState, refreshHealth, lastEvalMs,
+    engineLabel, healthState, refreshHealth, lastEvalMs,
   } = useBuild();
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
@@ -146,10 +146,6 @@ export function ResultsRail() {
   ) : (
     <span className="text-warning">{t("topbar.coverageIncomplete", { count: issues })}</span>
   );
-  const engine = healthState.status === "online"
-    ? t(engineMode === "wasm" ? "topbar.engineOnline" : "topbar.engineHttp")
-    : t(healthState.status === "offline" ? "topbar.engineOffline" : "topbar.engineChecking");
-
   const resistances = ([
     ["fire_res", locale === "en" ? "F" : "火", "text-[var(--color-fire)]", 75],
     ["cold_res", locale === "en" ? "C" : "冰", "text-[var(--color-cold)]", 75],
@@ -272,7 +268,7 @@ export function ResultsRail() {
             {t(`metric.${hero}`)} {formatMetricValue(hero, metrics[hero])}
           </span>
         )}
-        <span role="status" className="ml-auto text-[11px]">{hasContent ? status : engine}</span>
+        <span role="status" className="ml-auto text-[11px]">{hasContent ? status : engineLabel}</span>
       </CollapsibleTrigger>
       <CollapsiblePanel className="flex flex-col lg:h-full">
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-lg:max-h-[60dvh] px-3.5 py-3.5 space-y-3">
@@ -346,11 +342,11 @@ export function ResultsRail() {
               onClick={() => refreshHealth()}
             >
               <RefreshCwIcon className="size-3" aria-hidden="true" />
-              {engine} · {t("results.retry")}
+              {engineLabel} · {t("results.retry")}
             </Action>
           ) : (
             <span className="truncate tabular-nums">
-              {engine}
+              {engineLabel}
               {healthState.status === "online" && healthState.info.pack &&
                 ` · ${t("topbar.packLabel", { pack: healthState.info.pack })}`}
               {report && lastEvalMs !== null && ` · ${lastEvalMs}ms`}

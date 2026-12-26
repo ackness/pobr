@@ -9,7 +9,7 @@ Self-contained React 19 + Tailwind CSS v4 + `@ui-sdk/react` workbench for the Po
 - `src/i18n/` — Edit each UI message once in [the message table](src/i18n/locales/messages.ts). Columns are English, Simplified Chinese and Traditional Chinese. Type checking requires all three and tests verify matching placeholders.
 - `src/engine/` — Standalone serde-matched domain types (`types.ts`), PoE2 starter presets (`presets.ts`), `BuildProvider` and its workspace, equipment, skill and evaluation hooks. The default WASM worker provides batch evaluation and source stats. A configured endpoint selects `HttpEngineAdapter`.
 - `src/components/ui/` — Thin shadcn-style wrappers around `@ui-sdk/react` subpath entries (`button`, `tabs`, `select`, `switch`, `dialog`, `field`, `input`, `textarea`, `segmented-control`, `separator`).
-- `src/features/` — Decoupled panels: `header/TopBar`, `settings/ThemeSettingsDialog`, `results/ResultsRail` (KPIs + honest `CoverageGate`), `items/ItemsPanel`, `passives/PassivesPanel`, `scenario/ScenarioPanel` (CoW `BuildPatch` simulator), `json/RawBuildPanel`, and shared `PlanReportTable`.
+- `src/features/` — Decoupled panels: `header/TopBar`, `settings/ThemeSettingsPanel`, `results/ResultsRail` (KPIs + honest `CoverageGate`), `items/ItemsPanel`, `tree/TreePanel`, `scenario/ScenarioPanel` (CoW `BuildPatch` simulator), `json/RawBuildPanel`, and shared `PlanReportTable`.
 
 ## Commands
 
@@ -21,4 +21,4 @@ pnpm run build      # typecheck + production Vite bundle
 bun test            # unit and DOM tests, including imports, history, calculations and i18n
 ```
 
-To target a remote or non-proxied backend at runtime, open **Theme & Layout** in the top bar and set **Engine API Endpoint**.
+To target a remote or non-proxied backend at runtime, open **Appearance & Engine** in the top bar, enter the endpoint and select **Save & Check**.

@@ -1,37 +1,20 @@
-export type ThemeMode = "dark" | "light" | "system";
-export type ThemePreset = "slate-amber" | "zinc" | "emerald-studio";
-export type ThemeDensity = "comfortable" | "compact";
-export type ThemeRadius = "none" | "sm" | "md" | "lg";
-export type ThemeFontSize = "sm" | "md" | "lg" | "xl";
-
-export interface ThemeSettings {
-  mode: ThemeMode;
-  preset: ThemePreset;
-  density: ThemeDensity;
-  radius: ThemeRadius;
-  fontSize: ThemeFontSize;
-  accentHue: number | null;
-}
-
 export const THEME_STORAGE_KEY = "pobr.theme.v1";
 
-export const THEME_MODES: readonly ThemeMode[] = ["dark", "light", "system"];
-export const THEME_PRESETS: readonly ThemePreset[] = [
-  "slate-amber",
-  "zinc",
-  "emerald-studio",
-];
-export const THEME_DENSITIES: readonly ThemeDensity[] = [
-  "comfortable",
-  "compact",
-];
-export const THEME_RADII: readonly ThemeRadius[] = ["none", "sm", "md", "lg"];
-export const THEME_FONT_SIZES: readonly ThemeFontSize[] = [
-  "sm",
-  "md",
-  "lg",
-  "xl",
-];
+const options = {
+  mode: ["dark", "light", "system"],
+  preset: ["slate-amber", "zinc", "emerald-studio"],
+  density: ["comfortable", "compact"],
+  radius: ["none", "sm", "md", "lg"],
+  fontSize: ["sm", "md", "lg", "xl"],
+} as const;
+
+export type ThemeSettings = {
+  [K in keyof typeof options]: (typeof options)[K][number];
+} & { accentHue: number | null };
+
+export const THEME_OPTIONS: {
+  [K in keyof typeof options]: readonly ThemeSettings[K][];
+} = options;
 
 export const DEFAULT_THEME_SETTINGS: ThemeSettings = {
   mode: "dark",
@@ -50,44 +33,24 @@ export function clampAccentHue(value: number | null | undefined): number | null 
   return Math.max(0, Math.min(360, rounded));
 }
 
-function isOneOf<T extends string>(
-  list: readonly T[],
-  value: unknown,
-): value is T {
-  return typeof value === "string" && list.includes(value as T);
-}
-
 export function normalizeThemeSettings(raw: unknown): ThemeSettings {
-  if (!raw || typeof raw !== "object") {
-    return { ...DEFAULT_THEME_SETTINGS };
-  }
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_THEME_SETTINGS };
   const record = raw as Record<string, unknown>;
-  const rawHue = record.accentHue;
-  const accentHue =
-    typeof rawHue === "number" ? clampAccentHue(rawHue) : null;
-
+  function choice<K extends keyof typeof THEME_OPTIONS>(key: K): ThemeSettings[K] {
+    return THEME_OPTIONS[key].find((value) => value === record[key]) ?? DEFAULT_THEME_SETTINGS[key];
+  }
   return {
-    mode: isOneOf(THEME_MODES, record.mode)
-      ? record.mode
-      : DEFAULT_THEME_SETTINGS.mode,
-    preset: isOneOf(THEME_PRESETS, record.preset)
-      ? record.preset
-      : DEFAULT_THEME_SETTINGS.preset,
-    density: isOneOf(THEME_DENSITIES, record.density)
-      ? record.density
-      : DEFAULT_THEME_SETTINGS.density,
-    radius: isOneOf(THEME_RADII, record.radius)
-      ? record.radius
-      : DEFAULT_THEME_SETTINGS.radius,
-    fontSize: isOneOf(THEME_FONT_SIZES, record.fontSize)
-      ? record.fontSize
-      : DEFAULT_THEME_SETTINGS.fontSize,
-    accentHue,
+    mode: choice("mode"),
+    preset: choice("preset"),
+    density: choice("density"),
+    radius: choice("radius"),
+    fontSize: choice("fontSize"),
+    accentHue: typeof record.accentHue === "number" ? clampAccentHue(record.accentHue) : null,
   };
 }
 
 export function resolveColorMode(
-  mode: ThemeMode,
+  mode: ThemeSettings["mode"],
   prefersDark: boolean,
 ): "dark" | "light" {
   if (mode === "system") {

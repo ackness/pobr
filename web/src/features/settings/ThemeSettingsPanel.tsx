@@ -1,0 +1,169 @@
+import { useState, type ReactNode } from "react";
+import { MonitorIcon, MoonIcon, RotateCcwIcon, SunIcon } from "lucide-react";
+import { useBuild } from "../../engine/BuildProvider";
+import { normalizeApiBase } from "../../engine/httpAdapter";
+import { useI18n } from "../../i18n";
+import { useTheme } from "../../theme/ThemeProvider";
+import { DEFAULT_THEME_SETTINGS, THEME_OPTIONS, type ThemeSettings } from "../../theme/theme";
+import { Button } from "../../components/ui/Button";
+import { DialogClose } from "../../components/ui/Dialog";
+import { Field, FieldDescription, FieldLabel, Input } from "../../components/ui/Field";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "../../components/ui/SegmentedControl";
+import { Separator } from "../../components/ui/Separator";
+
+const modeIcons = { dark: MoonIcon, light: SunIcon, system: MonitorIcon };
+
+const PRESET_SWATCHES: Record<ThemeSettings["preset"], string> = {
+  "slate-amber": "bg-[oklch(0.76_0.145_72)]",
+  zinc: "bg-[oklch(0.78_0_0)]",
+  "emerald-studio": "bg-[oklch(0.73_0.155_162)]",
+};
+
+export default function ThemeSettingsPanel() {
+  const { t } = useI18n();
+  const [settings, update] = useTheme();
+  const { apiBase, setApiBase, engineLabel, healthState } = useBuild();
+  const [endpoint, setEndpoint] = useState(apiBase);
+
+  function picker<K extends Exclude<keyof typeof THEME_OPTIONS, "preset">>(
+    key: K,
+    label: (option: ThemeSettings[K]) => ReactNode,
+  ) {
+    const options: readonly ThemeSettings[K][] = THEME_OPTIONS[key];
+    return (
+      <Field>
+        <FieldLabel>{t(`settings.${key}`)}</FieldLabel>
+        <SegmentedControl
+          className={options.length === 4 ? "max-[27rem]:grid! max-[27rem]:grid-cols-2" : undefined}
+          aria-label={t(`settings.${key}`)}
+          value={settings[key]}
+          onValueChange={(value) => { if (value) update({ [key]: value }); }}
+        >
+          <SegmentedControlIndicator />
+          {options.map((option) => (
+            <SegmentedControlItem key={option} value={option}>
+              {label(option)}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </Field>
+    );
+  }
+
+  return (
+    <>
+      <Separator />
+      {picker("mode", (mode) => {
+        const Icon = modeIcons[mode];
+        return <><Icon className="size-3.5 max-sm:hidden" aria-hidden="true" />{t(`settings.mode.${mode}`)}</>;
+      })}
+
+      <fieldset className="border-0 p-0 space-y-1.5">
+        <legend className="text-xs font-medium text-fg-subtle mb-1">
+          {t("settings.preset")}
+        </legend>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {THEME_OPTIONS.preset.map((preset) => {
+            const selected = settings.preset === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => update({ preset, accentHue: null })}
+                className={
+                  selected
+                    ? "text-left self-stretch content-start p-2.5 rounded-app border border-primary bg-accent text-accent-fg cursor-pointer transition-colors"
+                    : "text-left self-stretch content-start p-2.5 rounded-app border border-border bg-surface-raised text-fg hover:border-border-strong cursor-pointer transition-colors"
+                }
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`size-3 rounded-full border border-border-strong shrink-0 ${PRESET_SWATCHES[preset]}`}
+                  />
+                  <span className="text-xs font-semibold truncate">
+                    {t(`settings.preset.${preset}`)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-muted mt-1 leading-snug">
+                  {t(`settings.preset.${preset}.desc`)}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      <div className="grid grid-cols-1 gap-3">
+        {picker("density", (v) => t(`settings.density.${v}`))}
+        {picker("radius", (v) => t(`settings.radius.${v}`))}
+        {picker("fontSize", (v) => t(`settings.fontSize.${v}`))}
+      </div>
+
+      <Field>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <FieldLabel>{t("settings.accentHue")}</FieldLabel>
+          <div className="flex items-center gap-2 flex-wrap text-xs text-muted">
+            {settings.accentHue === null ? t("settings.accentHuePreset") : (
+              <>
+                {t("settings.accentHueValue", { hue: settings.accentHue })}
+                <Button variant="ghost" size="sm" onClick={() => update({ accentHue: null })}>
+                  {t("settings.resetAccent")}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={360}
+          aria-label={t("settings.accentHue")}
+          value={settings.accentHue ?? 72}
+          onChange={(e) => update({ accentHue: e.target.valueAsNumber })}
+          className="accent-range"
+        />
+      </Field>
+
+      <Separator />
+      <Field>
+        <FieldLabel>{t("settings.apiBase")}</FieldLabel>
+        <form className="flex gap-2" onSubmit={(event) => {
+          event.preventDefault();
+          setEndpoint(normalizeApiBase(endpoint));
+          setApiBase(endpoint);
+        }}>
+          <Input
+            value={endpoint}
+            onValueChange={setEndpoint}
+            placeholder="http://127.0.0.1:8787"
+            spellCheck={false}
+          />
+          <Button type="submit">{t("settings.apiSave")}</Button>
+        </form>
+        <FieldDescription>{t("settings.apiBaseHint")}</FieldDescription>
+        {endpoint === apiBase && (
+          <p role="status" className="text-xs wrap-anywhere">
+            {healthState.status === "offline"
+              ? <span className="text-negative">{engineLabel} · {healthState.error}</span>
+              : engineLabel}
+          </p>
+        )}
+      </Field>
+
+      <Separator />
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <Button variant="ghost" size="sm" onClick={() => update(DEFAULT_THEME_SETTINGS)}>
+          <RotateCcwIcon className="size-3.5" aria-hidden="true" />
+          {t("settings.resetAll")}
+        </Button>
+        <DialogClose render={<Button variant="primary" />}>{t("settings.close")}</DialogClose>
+      </div>
+    </>
+  );
+}

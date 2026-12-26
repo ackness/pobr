@@ -85,11 +85,12 @@ export class HttpEngineAdapter implements EngineAdapter {
     });
   }
 
-  health(signal?: AbortSignal): Promise<HealthResponse> {
-    return this.requestJson<HealthResponse>("/health", {
-      method: "GET",
-      signal,
-    });
+  async health(signal?: AbortSignal): Promise<HealthResponse> {
+    const info = await this.requestJson<HealthResponse>("/health", { method: "GET", signal });
+    if (info?.status !== "ok" || info.wasm_bound === false) {
+      throw new Error("Calculation engine unavailable");
+    }
+    return info;
   }
 
   eval(
