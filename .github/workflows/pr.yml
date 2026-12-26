@@ -6,63 +6,83 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   hygiene-and-rust:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Hygiene scan (no local paths, secrets, or scratch artifacts)
         run: python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
       - name: Format check
-        run: cargo fmt --all -- --check
+        run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-      - name: WASM target check
-        run: cargo check -p pobr-wasm --target wasm32-unknown-unknown
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Build WASM
+        run: cargo build --locked -p pobr-wasm --target wasm32-unknown-unknown
+      - name: Workspace tests without game data
+        # Discover new targets by default. Only these cases require external packs.
+        run: |
+          cargo test --locked --workspace -- --exact \
+            --skip e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates \
+            --skip pack_lookups_are_independent_of_input_order \
+            --skip m1_full_domains_and_referential_integrity \
+            --skip m1_locale_pack_decoupled_from_calc_and_drives_decoding \
+            --skip planner_v1_ids_hints_and_invalid_files \
+            --skip shared_store_pins_sessions_and_replaces_locale_templates_atomically \
+            --skip pob2_real_reference_build_passive_coverage_and_attribute_scaling
       - name: Run documented CLI session
         run: |
           set -o pipefail
           cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson |
-            jq -e -s 'length == 4 and all(.[]; .ok)
+            jq -e -s 'length == 4 and all(.[]; .ok == true)
               and .[0].result.session_id == 1
-              and .[1].result.complete
+              and .[1].result.complete == true
               and .[1].result.deltas[0].metric == "max_mana"
               and .[1].result.deltas[0].delta == 20
-              and .[2].result.complete
+              and .[2].result.complete == true
               and .[2].result.metrics.max_mana == 300
-              and .[3].result.closed'
-      - name: Core & planner tests (self-contained)
-        run: |
-          cargo test -p pobr-core --lib --test e3_stress_mechanics --test hits --test ailments --test survival --test minions --test import_and_keystones
-          cargo test -p pobr-planner --test e4_planner_and_batch_perf --test m3_planner_domains
+              and .[3].result.closed == true'
 
   sdk-worker-web:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
-      - uses: pnpm/action-setup@v4
         with:
-          version: 12
-      - uses: actions/setup-node@v4
+          bun-version: 1.4.5
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          node-version: 22
+          version: 12.30.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.15.1
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - name: SDK & Worker unit tests
-        run: bun test packages/sdk/src/index.test.ts apps/worker/src/index.test.ts
-      - name: Web typecheck, build, and tests
+        run: |
+          bun test --cwd packages/sdk
+          bun test --cwd apps/worker
+      - name: Typecheck SDK and Worker, build and test Web
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
-          pnpm run typecheck
+          pnpm exec tsc --strict --noEmit --target ES2022 --module NodeNext --allowImportingTsExtensions \
+            ../packages/sdk/src/index.ts ../apps/worker/src/index.ts
           pnpm run build
           bun test

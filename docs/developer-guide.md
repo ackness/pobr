@@ -2,16 +2,27 @@
 
 ## Toolchain and pack inputs
 
-From the repository root, build the CLI with `mise exec -- cargo build --locked -p pobr` (binary at `./target/debug/pobr`). The checkout pins Rust in [`rust-toolchain.toml`](../rust-toolchain.toml). For a real-data session, build a game pack from a verified facts archive and its pinned digest:
+Run commands from the repository root with mise and rustup. [`rust-toolchain.toml`](../rust-toolchain.toml) pins Rust, rustfmt, Clippy and the WASM target. Build `./target/debug/pobr` with `mise exec -- cargo build --locked -p pobr` or [try a session](#try-a-session) without game data.
+
+For native IDs, use a local ZIP from a RePoE `facts/*` release and its pinned SHA-256. The CLI session reads one JSON request per line.
 
 ```sh
 mise exec -- cargo run --locked -p pobr-pack -- \
-  --facts "$FACTS_ARCHIVE" --sha256 "$FACTS_SHA256" --out game-pack.json
+  --facts "${FACTS_ARCHIVE:?}" --sha256 "${FACTS_SHA256:?}" --out target/game-pack.json
+mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio --pack target/game-pack.json
 ```
 
-For the Web workbench, pass `--ui-catalog web/public/data/ui-catalog.json` alongside `--out web/public/data/game-pack.json`. Generate both from the same facts archive so skill groups use the matching support-granted effects and reservation flags.
+For Web and full tests, [prepare the assets](../web/scripts/prepare-assets.mjs) with the matching `locale/*` ZIP and its pinned digest. This builds the browser bindings in `web/public/wasm/` and writes the game pack, UI catalog and three locale packs to `web/public/data/`. The locale ZIP supplies Chinese names for WeGame imports.
 
-Set `FACTS_ARCHIVE` to the input archive and `FACTS_SHA256` to the matching SHA-256 digest (see **Locked Inputs** in [`docs/stage1-experiment.md`](stage1-experiment.md) for the current reference digest). Use `--locale zh-CN:locale-zh-CN.json` to also compile a locale pack. Pass `--pack game-pack.json` to `./target/debug/pobr serve --stdio` before opening sessions that reference native game IDs. Load a matching locale pack for localized item text decoding.
+```sh
+mise exec -- cargo fetch --locked
+mise exec -- cargo build --locked --release -p pobr-pack
+mise exec node@26.15.1 -- node web/scripts/prepare-assets.mjs \
+  --facts "${FACTS_ARCHIVE:?}" --facts-sha256 "${FACTS_SHA256:?}" \
+  --locale-zip "${LOCALE_ARCHIVE:?}" --locale-sha256 "${LOCALE_SHA256:?}"
+```
+
+Add `--skip-wasm` for data alone or `--art "$ART_ARCHIVE"` for the [locked atlas](../web/art.lock.json). Rebuild just the bindings with `mise exec -- scripts/build-wasm.sh web "$PWD/web/public/wasm"`.
 
 Rebuild older packs to include the per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
 
@@ -70,6 +81,37 @@ WASM accepts the serialized document without `op` in `exportBuildCode` and `expo
 
 ## Verify and document changes
 
-Use [PR Checks](../.github/workflows/pr.yml) for the self-contained Rust, SDK, Worker, and web commands. Real-data checks require separately supplied game packs and reference builds. Read the corresponding integration test for its environment variables. Keep private fixtures and diagnostics in ignored local storage.
+Update this guide or the [user guide](user-guide.md) alongside workflow or interface changes. Keep benchmark and rollout history in the [draft PR](https://github.com/ackness/pobr/pull/604).
 
-Update the relevant section of this guide or the [user guide](user-guide.md) when a workflow or interface changes. Prefer a link to the current source, help, or executable example. Record benchmark and rollout history in the [draft PR](https://github.com/ackness/pobr/pull/604).
+### Without game data
+
+Use these commands for a quick check. To reproduce the full run, prefix the Cargo commands in [PR Checks](../.github/workflows/pr.yml) with `mise exec --`. CI discovers workspace tests and excludes pack-only cases by exact name. The Web build typechecks `web/src`.
+
+```sh
+mise exec -- cargo test --locked --workspace --exclude pobr-core
+mise exec -- cargo test --locked -p pobr-core --lib --test hits
+mise exec -- cargo build --locked -p pobr-wasm --target wasm32-unknown-unknown
+mise exec node@26.15.1 pnpm@12.30.1 bun@1.4.5 -- sh -ec '
+  bun test --cwd packages/sdk
+  bun test --cwd apps/worker
+  cd web
+  pnpm install --frozen-lockfile
+  pnpm exec tsc --strict --noEmit --target ES2022 --module NodeNext --allowImportingTsExtensions \
+    ../packages/sdk/src/index.ts ../apps/worker/src/index.ts
+  pnpm run build
+  bun test
+'
+```
+
+### With locked data
+
+WeGame and other tests can return early without data. After [preparing the assets](#toolchain-and-pack-inputs), use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 audit, set `POBR_POB2_SAMPLE_CODE` to the absolute path of a build code file kept outside Git.
+
+```sh
+data="$PWD/web/public/data"
+POBR_NEXT_PACK="$data/game-pack.json" \
+POBR_NEXT_LOCALE_EN="$data/locale-en.json" \
+POBR_NEXT_LOCALE_CN="$data/locale-zh-CN.json" \
+POBR_NEXT_LOCALE_TW="$data/locale-zh-TW.json" \
+mise exec -- cargo test --locked --workspace
+```
