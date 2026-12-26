@@ -294,6 +294,9 @@ for (const [format, code, first, second, packet] of [
         await act(async () => ctx.undo());
         expect(ctx.build.linked_supports).toEqual(["SupportTest"]);
 
+        await act(async () => { await ctx.importBuildCode(new File(["  ", code, "\n"], "PoB.txt")); });
+        expect(ctx.skillGroups).toHaveLength(2);
+        expect(ctx.build.skill_level).toEqual(imported.build.skill_level);
         const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
         const before = ctx.activeBuildId;
         await act(async () => { await ctx.importBuildCode(new File([native], "Saved.json"), "new"); });

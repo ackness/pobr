@@ -28,7 +28,7 @@ export async function importStage(
   const trimmed = (typeof input === "string" ? input : await input.text()).trim();
   const filename = typeof input === "string" ? "" : input.name;
   let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
-  if (!wegameBundle && (filename || trimmed.startsWith("{"))) {
+  if (!wegameBundle && (/\.(?:json|build)$/i.test(filename) || trimmed.startsWith("{"))) {
     const native = parseBuildFile(trimmed, filename);
     if (native) {
       await adapter.eval(native, []);

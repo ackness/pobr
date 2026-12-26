@@ -72,7 +72,7 @@ export function BuildImport({ stage }: { stage?: string }) {
           <UploadIcon className="size-3.5" aria-hidden="true" />
           {pending ? t("import.importing") : t("library.importAction")}
         </Button>
-        <input ref={picker} type="file" accept=".build,.json,application/json" hidden
+        <input ref={picker} type="file" accept=".build,.json,.txt,application/json,text/plain" hidden
           onChange={({ currentTarget: input }) => {
             if (input.files?.[0]) void submit(input.files[0]);
             input.value = "";
