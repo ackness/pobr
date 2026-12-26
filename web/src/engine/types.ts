@@ -268,6 +268,7 @@ export interface BuildSpec {
   item_armour_overrides?: Array<[SlotKind, string, [number, number, number, number]]>;
   allocated_passives?: number[];
   passive_attribute_choices?: Array<[number, string]>;
+  import_unsupported?: UnsupportedEntry[];
   passive_variant_overrides?: Array<[number, number]>;
   socketed_jewels?: Array<[number, SourcePacket[]]>;
   socketed_jewel_anoints?: Array<[number, number[]]>;

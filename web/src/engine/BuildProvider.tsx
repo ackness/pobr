@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { importQuestInputs, setReward } from "./questRewards";
 import { useI18n } from "../i18n";
 import type { Locale } from "../i18n/types";
 import {
@@ -297,6 +298,7 @@ interface BuildContextValue {
   setActiveBuffLevel: (effectId: string, level: number) => void;
   setActiveBuffQuality: (effectId: string, quality: number) => void;
   setActiveMinion: (minion: [string, number, number] | null) => void;
+  changeReward: (id: number, effect?: number) => void;
   setPassiveNodes: (
     nodes: number[],
     attrChoices?: Array<[number, string]>,
@@ -1511,7 +1513,9 @@ export function BuildProvider({
 
       // Fill only absent enemy accuracy/hit/ailment_threshold from Boss tier so EHP & Evade Chance
       // compute immediately out-of-the-box without overriding any explicit PoB2 XML config values.
-      const importedBuild = cloneBuildSpec(result.build);
+      const importedBuild = cloneBuildSpec(xmlMeta?.questInputs
+        ? importQuestInputs(result.build, xmlMeta.questInputs)
+        : result.build);
       const sc = { ...(importedBuild.scenario ?? {}) };
       const bossDef = ENEMY_TIER_SCENARIOS.boss;
       if (sc.enemy_accuracy === undefined || sc.enemy_accuracy === null) {
@@ -1729,6 +1733,11 @@ export function BuildProvider({
         return next;
       });
     },
+    [commitBuild],
+  );
+
+  const changeReward = useCallback(
+    (id: number, effect?: number) => commitBuild((prev) => setReward(prev, id, effect)),
     [commitBuild],
   );
 
@@ -2568,6 +2577,7 @@ function setHandWeaponQuality(
       setActiveBuffLevel,
       setActiveBuffQuality,
       setActiveMinion,
+      changeReward,
       setPassiveNodes,
       setAttributeChoice,
       setJewelSocketPackets,
@@ -2691,6 +2701,7 @@ function setHandWeaponQuality(
       setActiveBuffLevel,
       setActiveBuffQuality,
       setActiveMinion,
+      changeReward,
       setPassiveNodes,
       setAttributeChoice,
       setJewelSocketPackets,

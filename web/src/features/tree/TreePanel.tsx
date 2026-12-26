@@ -19,6 +19,7 @@ import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
+import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import {
@@ -152,6 +153,7 @@ export function TreePanel() {
     () => new Set(build.allocated_passives ?? []),
     [build.allocated_passives],
   );
+  const treeCount = [...allocated].filter((id) => !isReward(id)).length;
   const attrChoiceMap = useMemo(
     () => new Map(build.passive_attribute_choices ?? []),
     [build.passive_attribute_choices],
@@ -753,7 +755,7 @@ export function TreePanel() {
         <div className="absolute bottom-3 left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-surface/92 backdrop-blur border border-border rounded-app px-3 py-1.5 shadow-[var(--shadow-md)] text-xs">
             <Badge variant="primary">
-              {t("tree.allocatedCount", { count: allocated.size })}
+              {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
 
             <select
@@ -828,12 +830,12 @@ export function TreePanel() {
               <RotateCcwIcon className="size-3.5" />
               {t("tree.resetView")}
             </Button>
-            {allocated.size > 0 ? (
+            {treeCount > 0 ? (
               <Button
                 size="sm"
                 variant="danger"
                 onClick={() => {
-                  setPassiveNodes([]);
+                  setPassiveNodes([...allocated].filter(isReward));
                   setRoutePlan(null);
                   setPowerScan(null);
                 }}

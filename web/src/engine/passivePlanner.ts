@@ -1,3 +1,4 @@
+import { isReward } from "./questRewards";
 import type {
   BatchEvalResult,
   BuildPatch,
@@ -60,6 +61,7 @@ export function isVisibleTreeNode(
   node: UiPassiveNode,
   activeAscId: string | null | undefined,
 ): boolean {
+  if (isReward(node.id)) return false;
   if (!node.asc) {
     return node.kind === "class_start" || Boolean((node.name || "").trim());
   }
