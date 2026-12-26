@@ -240,6 +240,10 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_weapon_range_+", K::MeleeRange, FLAT, TM::NONE),
         ("local_+%_weapon_range", K::MeleeRange, INC, TM::NONE),
         ("local_always_hit", K::Flag(F::AlwaysHit), FLAG, TM::NONE),
+        ("local_armour_and_evasion_+%", K::Unmodeled, INC, TM::NONE),
+        ("local_armour_and_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
+        ("local_evasion_and_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
+        ("local_armour_and_evasion_and_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
         ("local_base_physical_damage_reduction_rating", K::Unmodeled, FLAT, TM::NONE),
         ("local_physical_damage_reduction_rating_+%", K::Unmodeled, INC, TM::NONE),
         ("local_base_evasion_rating", K::Unmodeled, FLAT, TM::NONE),
@@ -275,13 +279,6 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_hit_damage_stun_multiplier_+%", K::StunBuildup, INC, TM::NONE),
     ])?;
     reg.register_single("local_display_socketed_gems_damage_+%_final_while_on_low_life", vec![mc(T::SelfItem, K::Unmodeled, M::More, U::PercentPoints, TM::NONE, C::OnLowLife)])?;
-    let local_defence = m(T::SelfItem, K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE);
-    for (id, parts) in [
-        ("local_armour_and_evasion_+%", 2), ("local_armour_and_energy_shield_+%", 2),
-        ("local_evasion_and_energy_shield_+%", 2), ("local_armour_and_evasion_and_energy_shield_+%", 3),
-    ] {
-        reg.register_single(id, vec![local_defence.clone(); parts])?;
-    }
     Ok(())
 }
 

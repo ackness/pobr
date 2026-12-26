@@ -321,7 +321,7 @@ pub(crate) const PKT_ACTIVE: u8 = 8;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
-    pub effects: Vec<(SlotKind, u8, BoundEffect)>,
+    effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
     pub pack_order: Option<PackOrder>,
@@ -361,7 +361,6 @@ pub(crate) struct ActorInputs {
     pub conversions: Vec<ConvEntry>,
     pub minion_conversions: Vec<ConvEntry>,
     pub ally_in_presence_bonus_damage: f64,
-    pub unexecuted: Vec<crate::rules::UnsupportedEntry>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -478,12 +477,7 @@ pub(crate) fn evaluate_pipeline(
     let (mut flasks, conflicts) = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
-    let actors = stage2_actor_inputs(build, &resolved, pack);
-    if !actors.unexecuted.is_empty() {
-        let g = &mut resolved.coverage_gate;
-        g.modeled_slots = g.modeled_slots.saturating_sub(actors.unexecuted.len());
-        g.unsupported.extend(actors.unexecuted.iter().cloned());
-    }
+    let actors = stage2_actor_inputs(build, &mut resolved, pack);
     let (mut survival, mut snap, flasks) =
         survival::evaluate_survival(build, &actors, flasks, &buffs, &mut resolved.coverage_gate);
     let mut buff_stats = BTreeMap::new();
@@ -747,7 +741,7 @@ fn stage1_resolve(
                         && buffs.iter_mut().any(|b| b.bind_global(stat))))
         });
         gate.merge(pkt_gate);
-        for eff in bound {
+        for (group, eff) in bound {
             if let EffectOp::Plugin { id, stage } = eff.op {
                 if stage == StageId::PostHit && id == PluginId::DarkEffigyTargetCount {
                     post_hit.push(id);
@@ -758,18 +752,10 @@ fn stage1_resolve(
                 {
                     action = Some(bound);
                 } else {
-                    gate.modeled_slots = gate.modeled_slots.saturating_sub(eff.slot_values.len());
-                    for s in &eff.slot_values {
-                        gate.unsupported.log(
-                            pkt.instance_id.0.clone(),
-                            &s.stat_id,
-                            s.value,
-                            "invalid_skill_parameters",
-                        );
-                    }
+                    gate.reject(&eff, "invalid_skill_parameters");
                 }
             } else {
-                effects.push((slot, pkt_flags, eff));
+                effects.push((slot, pkt_flags, group, eff));
             }
         }
     }
@@ -823,7 +809,7 @@ pub(crate) struct LocalWeaponMods {
 
 fn stage2_actor_inputs(
     build: &BuildSpec,
-    resolved: &ResolvedBuild,
+    resolved: &mut ResolvedBuild,
     pack: Option<&crate::GamePack>,
 ) -> ActorInputs {
     let mut archon = None;
@@ -831,30 +817,20 @@ fn stage2_actor_inputs(
     let mut mods = ModStore::default();
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
-    let (
-        mut global_added_ranges,
-        mut conversions,
-        mut minion_conversions,
-        mut rally_ratios,
-        mut flat_ally_bonus,
-        mut unexecuted,
-    ) = (
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        0.0_f64,
-        Vec::new(),
-    );
-    let push_unexec = |u: &mut Vec<crate::rules::UnsupportedEntry>, bound: &BoundEffect| {
-        let (sid, v) = bound
-            .slot_values
-            .first()
-            .map_or(("", 0.0), |s| (&s.stat_id, s.value));
-        u.log(bound.instance_id.0.clone(), sid, v, "unexecuted_mod_key");
-    };
-
-    for (slot, pkt_flags, bound) in &resolved.effects {
+    let mut global_added_ranges = Vec::new();
+    let mut conversions = Vec::new();
+    let mut minion_conversions = Vec::new();
+    let mut rally_ratios = Vec::new();
+    let mut flat_ally_bonus = 0.;
+    let mut rejected = None;
+    for (slot, pkt_flags, group, bound) in &resolved.effects {
+        let mut reject = |reason| {
+            let source = (&bound.instance_id, group);
+            if rejected != Some(source) {
+                resolved.coverage_gate.reject(bound, reason);
+                rejected = Some(source);
+            }
+        };
         let (to_p, to_m, is_src) = (
             (pkt_flags & PKT_PLAYER) != 0,
             (pkt_flags & PKT_MINION) != 0,
@@ -878,7 +854,7 @@ fn stage2_actor_inputs(
         };
         let mut check_hit = |ok: bool| {
             if to_m || !ok {
-                push_unexec(&mut unexecuted, bound);
+                reject("unexecuted_mod_key");
             }
             ok
         };
@@ -902,13 +878,7 @@ fn stage2_actor_inputs(
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon) => false,
                     ModKey::DoubleArmourChance if build.scenario.enemy_hit().is_none() => {
-                        let s = &bound.slot_values[0];
-                        unexecuted.log(
-                            bound.instance_id.0.clone(),
-                            &s.stat_id,
-                            s.value,
-                            "missing_scenario_input:enemy_hit_damage",
-                        );
+                        reject("missing_scenario_input:enemy_hit_damage");
                         continue;
                     }
                     ModKey::AilmentDuration
@@ -946,7 +916,7 @@ fn stage2_actor_inputs(
                                 .iter()
                                 .any(|w| w.slot == *slot && w.base_range_dm > 0)
                     }
-                    ModKey::RageRetention => resolved.effects.iter().any(|(_, _, e)| {
+                    ModKey::RageRetention => resolved.effects.iter().any(|(_, _, _, e)| {
                         matches!(
                             e.op,
                             EffectOp::Mod {
@@ -982,7 +952,7 @@ fn stage2_actor_inputs(
                         other => k.is_executed_on(other, *m, *req),
                     };
                 if !ok {
-                    push_unexec(&mut unexecuted, bound);
+                    reject("unexecuted_mod_key");
                     continue;
                 }
                 if let crate::rules::ValueExpr::BasePlusPerVar { var, .. } = expr {
@@ -1034,7 +1004,7 @@ fn stage2_actor_inputs(
                                 .into_iter()
                                 .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
                                 .for_each(|dt| lw.pen[dt.idx()] += ev),
-                            _ => push_unexec(&mut unexecuted, bound),
+                            _ => reject("unexecuted_mod_key"),
                         }
                     }
                 } else {
@@ -1243,7 +1213,6 @@ fn stage2_actor_inputs(
         conversions,
         minion_conversions,
         ally_in_presence_bonus_damage,
-        unexecuted,
     }
 }
 

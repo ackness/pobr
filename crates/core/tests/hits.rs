@@ -1287,6 +1287,22 @@ fn codex_recheck_regressions() {
     crit_psn.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
     assert_metrics(crit_psn, [(PoisonDps, 40.0)]);
 
+    // Count each source slot once, even for repeated identical rolls and coupled ranges.
+    let hybrid = "ignite_shock_chill_duration_+%";
+    let lo = "local_minimum_added_fire_damage";
+    let hi = "local_maximum_added_fire_damage";
+    let stats = [
+        (hybrid, 10.),
+        (hybrid, 10.),
+        (lo, 5.),
+        (hi, 10.),
+        ("base_maximum_life", 10.),
+    ];
+    let r = eval_build(passive_build("tuples", &stats), &[MaxLife]);
+    assert_unsupported_stats(&r, &[lo, hi, hybrid, hybrid]);
+    assert_eq!(r.coverage_gate.modeled_slots, 1);
+    approx(r.metrics[&MaxLife], 1010.);
+
     // #6 Unexecuted AilmentDuration (ignite) and ProjectileSpeed More fail closed.
     for stat in [
         "ignite_duration_+%",

@@ -1090,6 +1090,14 @@ pub struct CoverageGate {
 }
 
 impl CoverageGate {
+    pub(crate) fn reject(&mut self, bound: &BoundEffect, reason: &str) {
+        self.modeled_slots -= bound.slot_values.len();
+        for s in &bound.slot_values {
+            self.unsupported
+                .log(bound.instance_id.0.clone(), &s.stat_id, s.value, reason);
+        }
+    }
+
     pub fn is_complete(&self) -> bool {
         self.unsupported.is_empty() && self.ambiguous.is_empty()
     }
@@ -1206,7 +1214,8 @@ impl BindingRegistry {
     /// Binds a `SourcePacket`: matches coupled multi-slot tuples first (non-overlapping),
     /// then single slots. Any unconsumed slot lands in `CoverageGate::unsupported`.
     pub fn bind_packet(&self, packet: &SourcePacket) -> (Vec<BoundEffect>, CoverageGate) {
-        self.bind_with_local(packet, |_| false, |_| false)
+        let (effects, gate) = self.bind_with_local(packet, |_| false, |_| false);
+        (effects.into_iter().map(|(_, op)| op).collect(), gate)
     }
 
     pub(crate) fn bind_with_local(
@@ -1214,7 +1223,7 @@ impl BindingRegistry {
         packet: &SourcePacket,
         has_input: impl Fn(&ScenarioVar) -> bool,
         mut bind: impl FnMut(&StatSlot) -> bool,
-    ) -> (Vec<BoundEffect>, CoverageGate) {
+    ) -> (Vec<(usize, BoundEffect)>, CoverageGate) {
         let n = packet.slots.len();
         let mut consumed = vec![false; n];
         let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
@@ -1239,15 +1248,27 @@ impl BindingRegistry {
                 return;
             }
             gate.modeled_slots += sv.len();
-            for op in ops {
-                effects.push(BoundEffect {
+            // Consecutive operations emitted for one tuple share its first effect index.
+            let group = effects.len();
+            let mut values = sv;
+            for (i, op) in ops.iter().enumerate() {
+                let slot_values = if i + 1 == ops.len() {
+                    std::mem::take(&mut values)
+                } else {
+                    values.clone()
+                };
+                let effect = BoundEffect {
                     instance_id: id.clone(),
                     op: op.clone(),
-                    slot_values: sv.clone(),
-                });
+                    slot_values,
+                };
+                effects.push((group, effect));
             }
         };
         for (pattern, ops) in &self.multi {
+            if n < pattern.len() {
+                continue;
+            }
             let idxs: Option<Vec<usize>> = pattern
                 .iter()
                 .map(|w| {
