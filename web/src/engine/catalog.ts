@@ -322,25 +322,29 @@ export function formatCraftModLine(
 export function pickSocketableEffect(
   item: SocketableItem,
   slotId: string,
+  baseId?: string,
 ): SocketableEffectBucket | null {
   const clean = slotId.replace(/^squire_/, "");
-  const order: string[] =
-    clean === "weapon1"
-      ? ["weapon", "caster", "all"]
-      : clean === "weapon2"
-        ? ["shield", "focus", "weapon", "caster", "armour", "all"]
-        : clean === "helmet" ||
-            clean === "bodyarmour" ||
-            clean === "gloves" ||
-            clean === "boots"
-          ? [clean, "armour", "all"]
-          : ["all", "armour", "weapon"];
+  let order = ["all"];
+  if (clean === "weapon1" || clean === "weapon2") {
+    if (baseId?.includes("/Shields/")) order = ["shield", "armour", "all"];
+    else if (baseId?.includes("/Foci")) order = ["focus", "armour", "all"];
+    else if (baseId?.includes("/Quivers/")) order = ["all"];
+    else if (
+      baseId &&
+      /\/(Wands|Sceptres|Staves)\//.test(baseId) &&
+      !baseId.includes("Quarterstaff")
+    )
+      order = ["caster", "all"];
+    else order = ["weapon", "all"];
+  } else if (["helmet", "bodyarmour", "gloves", "boots"].includes(clean)) {
+    order = [clean, "armour", "all"];
+  }
   for (const key of order) {
     const hit = item.effects[key];
     if (hit && hit.en.length > 0) return hit;
   }
-  const first = Object.values(item.effects)[0];
-  return first && first.en.length > 0 ? first : null;
+  return null;
 }
 
 function localeFallbackOrder(locale: Locale): Locale[] {
@@ -439,7 +443,14 @@ function activeDisplayPack(
   return null;
 }
 
-/** Translates an English game entity title (Unique, Magic, 2-word Rare, Rune, Base, Skill) cleanly. */
+// Some fixed uniques have no standalone title in the Traditional display pack.
+const uniqueTitlesTW = new Map([
+  ["Duskblight", "幽暗凋零"],
+  ["Kaom's Roots", "岡姆的穩重之靴"],
+  ["Winter's Bite", "寒冬嚙蝕"],
+  ["Aegis Aurora", "幻芒聖盾"],
+]);
+
 export function translateDisplayName(
   text: string,
   locale: Locale,
@@ -450,6 +461,7 @@ export function translateDisplayName(
   if (!pack) return text;
   const clean = text.trim();
   if (pack.entries[clean]) return pack.entries[clean]!;
+  if (locale === "zh-TW" && uniqueTitlesTW.has(clean)) return uniqueTitlesTW.get(clean)!;
   // Compound unique/item title: e.g. `Prospero's Coin - Lead me through Grace`
   const dashIdx = clean.indexOf(" - ");
   if (dashIdx > 0) {
@@ -584,6 +596,10 @@ export function translateModLine(
       : `范围内的${kindZh}额外赋予：${inner}`;
   }
   const fixedUiMods: Record<string, [string, string]> = {
+    "ignites inflicted with this weapon spread to other enemies that stay within 2 metres for 0.5 seconds": [
+      "此武器造成的点燃会扩散至在 2 米内停留 0.5 秒的其他敌人",
+      "此武器造成的點燃會擴散至在 2 公尺內停留 0.5 秒的其他敵人",
+    ],
     "twice corrupted": ["双重腐化", "雙重腐化"],
     "requires no charge to use": ["使用时无需充能", "使用時無需充能"],
     "cannot be used more than once per second": ["每秒最多使用一次", "每秒最多使用一次"],
@@ -610,6 +626,9 @@ export function translateModLine(
   }
   if (!tmpl && skeleton.startsWith("#")) {
     tmpl = pack.templates[`+${skeleton}`];
+  }
+  if (!tmpl && locale === "zh-TW" && skeleton === "#% increased movement speed") {
+    tmpl = "增加 {0}% 移動速度";
   }
   if (!tmpl) return clean;
 

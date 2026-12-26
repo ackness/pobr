@@ -56,7 +56,6 @@ import {
   type WeGameBundle,
 } from "./wegameMeta";
 import {
-  PAPER_SLOT_MAP,
   applyPatchesToBuild,
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -66,6 +65,8 @@ import {
   hasBuildContent,
   matchesSlotPacket,
   selectEvalMetrics,
+  setHandWeaponQuality,
+  replaceSlotItem,
   setPaperSlotBase,
   setPaperSlotPacket,
   type PaperSlotId,
@@ -316,6 +317,7 @@ interface BuildContextValue {
     slots: SourceSlot[],
     locale: Locale,
     existingVaultItemId?: string,
+    omitted?: number,
   ) => void;
   updateScenario: (patch: Partial<ScenarioSpec>) => void;
   updatePoolStats: (patch: {
@@ -1824,20 +1826,6 @@ function syncActiveWeaponSetHand(
   return next;
 }
 
-function setHandWeaponQuality(
-  build: BuildSpec,
-  paperSlot: PaperSlotId,
-  quality: number,
-): BuildSpec {
-  if (paperSlot !== "weapon1" && paperSlot !== "weapon2") return build;
-  const q: [number, number] = [
-    build.weapon_quality?.[0] ?? 0,
-    build.weapon_quality?.[1] ?? 0,
-  ];
-  q[paperSlot === "weapon1" ? 0 : 1] = Math.max(0, Math.min(30, quality || 0));
-  return { ...build, weapon_quality: q };
-}
-
   const equipPaperSlotBase = useCallback(
     (paperSlot: PaperSlotId, baseId: string) => {
       const clean = baseId.trim();
@@ -1847,7 +1835,7 @@ function setHandWeaponQuality(
         const nextSlots = { ...(stage.slotItemIds ?? {}) };
         delete nextSlots[paperSlot];
         const nextTexts = { ...(stage.slotItemTexts ?? {}) };
-        if (paperSlot.startsWith("squire_")) {
+        if (paperSlot.startsWith("squire_") || /^(ring|arm|leg|charm|flask)\d$/.test(paperSlot)) {
           const base = catalog?.baseById.get(clean);
           nextTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? clean}\nImplicits: 0`;
         } else {
@@ -1859,7 +1847,7 @@ function setHandWeaponQuality(
           null,
           prevItemId,
         );
-        const withBase = setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById);
+        const withBase = setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById, undefined, stage);
         return {
           ...stage,
           slotItemIds: nextSlots,
@@ -1885,6 +1873,7 @@ function setHandWeaponQuality(
           paperSlot,
           catalog?.baseById,
           prevItemId,
+          stage,
         );
         return {
           ...stage,
@@ -1906,6 +1895,7 @@ function setHandWeaponQuality(
       slots: SourceSlot[],
       itemLocale: Locale,
       existingVaultItemId?: string,
+      omitted?: number,
     ) => {
       const targetItemId = existingVaultItemId ?? createEntryId("itm");
       const parsedMeta = parseRawItemText(targetItemId, rawText);
@@ -1923,33 +1913,21 @@ function setHandWeaponQuality(
           : null);
       updateStage((stage) => {
         const prevItemId = stage.slotItemIds?.[paperSlot];
-        let next = stage.build;
-        if (inferredBaseId) {
-          next = setPaperSlotBase(
-            next,
-            paperSlot,
-            inferredBaseId,
-            catalog?.baseById,
-          );
-        }
-        const engSlot = inferredBaseId
-          ? engineSlotForBase(paperSlot, inferredBaseId, catalog?.baseById)
-          : (PAPER_SLOT_MAP.get(paperSlot)?.engineSlot ?? "armour");
-        const packet: SourcePacket | null =
-          slots.length > 0
-            ? {
-                instance_id: `ui_slot:${paperSlot}`,
-                domain: { kind: "clipboard", slot: engSlot, locale: itemLocale },
-                slots,
-                provenance: {
-                  entity_id: baseId ?? paperSlot,
-                  origin: "authored",
-                  raw_text: rawText,
-                },
-              }
-            : null;
-        next = setPaperSlotPacket(next, paperSlot, packet, prevItemId);
-        next = setHandWeaponQuality(next, paperSlot, parsedMeta.quality ?? 0);
+        const next = replaceSlotItem(
+          stage.build,
+          paperSlot,
+          catalog?.baseById,
+          prevItemId,
+          {
+            baseId: inferredBaseId,
+            rawText,
+            slots,
+            locale: itemLocale,
+            quality: parsedMeta.quality ?? 0,
+            omitted,
+          },
+          stage,
+        );
 
         // Preserve previously equipped item in Vault cleanly (clearing its assignedSlot) and avoid duplicates!
         const existingVault = stage.vaultItems ?? [];
@@ -2000,7 +1978,7 @@ function setHandWeaponQuality(
       });
       if (cjkIdx.length > 0 && enIdx.length > 0) {
         const cjkLoc: Locale =
-          itemLocale === "zh-TW" ? "zh-TW" : locale === "zh-TW" ? "zh-TW" : "zh-CN";
+          itemLocale === "en" ? (locale === "zh-TW" ? "zh-TW" : "zh-CN") : itemLocale;
         const [enRes, cjkRes] = await Promise.all([
           adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot),
           adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot),

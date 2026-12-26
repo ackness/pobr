@@ -7,6 +7,8 @@ import {
   evalSkillTypeRpn,
   findPassivePath,
   isSupportCompatibleWithSkill,
+  pickSocketableEffect,
+  formatCraftModLine,
   translateDisplayName,
   translateModLine,
   type DisplayLocaleMaps,
@@ -195,4 +197,37 @@ describe("catalog index, RPN, BFS path, and localization", () => {
       translateModLine("Notable Passive Skills in Radius also grant 10% increased maximum Life", "zh-CN", disp),
     ).toBe("范围内的核心天赋额外赋予：生命上限提高 10%");
   });
+});
+
+test("rune previews use the actual equipment bucket and never a random effect", () => {
+  const effect = (line: string) => ({ en: [line], cn: [], tw: [] });
+  const effects = {
+    caster: effect("spell"),
+    weapon: effect("attack"),
+    shield: effect("block"),
+  };
+  const item = { id: "r", name: "r", cn: "", tw: "", kind: "rune" as const, reqLv: 1, effects };
+  expect(pickSocketableEffect(item, "weapon1", "/Wands/Wand")).toBe(effects.caster);
+  expect(pickSocketableEffect(item, "weapon2", "/Shields/Shield")).toBe(effects.shield);
+  expect(pickSocketableEffect(item, "squire_weapon2", "/Swords/Sword")).toBe(effects.weapon);
+  expect(pickSocketableEffect(item, "boots")).toBeNull();
+});
+
+test("roll preview preserves both ranges and uses the selected locale", () => {
+  const mod = {
+    id: "a",
+    side: "P" as const,
+    slots: [],
+    tags: [],
+    neg: false,
+    pm: false,
+    tiers: [],
+    en: "Adds {0} to {1}",
+    cn: "附加 {0} 至 {1}",
+    tw: "附加 {0} 至 {1}",
+  };
+  const tier: [number, number, number, number, number, number] = [2, 2, 6, 8, 12, 30];
+  expect(formatCraftModLine(mod, tier, 0, "en")).toBe("Adds 2 to 8");
+  expect(formatCraftModLine(mod, tier, 0.5, "zh-CN")).toBe("附加 4 至 10");
+  expect(formatCraftModLine(mod, tier, 1, "zh-TW")).toBe("附加 6 至 12");
 });

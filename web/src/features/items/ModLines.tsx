@@ -1,0 +1,108 @@
+import { useState, type Dispatch, type SetStateAction } from "react";
+import { PlusIcon, Trash2Icon } from "lucide-react";
+import { Button } from "../../components/ui/Button";
+import { Input } from "../../components/ui/Field";
+import { useBuild } from "../../engine/BuildProvider";
+import { useI18n } from "../../i18n";
+
+export function ModLines({
+  lines,
+  update,
+  implicit = false,
+  original,
+  toggleOriginal,
+}: {
+  lines: string[];
+  update: Dispatch<SetStateAction<string[]>>;
+  implicit?: boolean;
+  original: boolean;
+  toggleOriginal?: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const { translateMod } = useBuild();
+  const [draft, setDraft] = useState("");
+  const title = t(implicit ? "items.editImplicits" : "items.editExplicits");
+  function add() {
+    if (!draft.trim()) return;
+    update([...lines, implicit ? `{custom}${draft.trim()}` : draft.trim()]);
+    setDraft("");
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-fg-subtle">
+        {title}
+        {toggleOriginal && locale !== "en" && (
+          <Button size="sm" variant="ghost" onClick={toggleOriginal}>
+            {t(original ? "items.showTranslated" : "items.showOriginal")}
+          </Button>
+        )}
+      </div>
+      {lines.map((line, i) => {
+        const prefix = /^(?:\{[^}]+\}\s*)+/.exec(line)?.[0] ?? "";
+        const status =
+          /^\{(crafted|fractured|desecrated)\}/i.exec(prefix)?.[1]?.toLowerCase() ?? "";
+        const text = line.slice(prefix.length);
+        const edit = (value: string) => update(lines.map((x, j) => (i === j ? value : x)));
+        return (
+          <div key={i} className="flex items-center gap-1.5">
+            {!implicit && (
+              <select
+                aria-label={t("items.statusNormal")}
+                value={status}
+                onChange={(e) => {
+                  const tag = e.target.value;
+                  edit(
+                    (tag ? `{${tag}}` : "") +
+                      line.replace(/^\{(crafted|fractured|desecrated)\}\s*/i, ""),
+                  );
+                }}
+                className="h-[var(--control-h)] w-20 shrink-0 rounded-app-sm border border-border bg-bg px-1 text-[11px] text-fg-subtle"
+              >
+                <option value="">{t("items.statusNormal")}</option>
+                {(["crafted", "fractured", "desecrated"] as const).map((tag) => (
+                  <option key={tag} value={tag}>
+                    {t(`items.${tag}`)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Input
+              aria-label={`${title} ${i + 1}`}
+              value={original ? text : translateMod(text)}
+              onValueChange={(v) => edit(prefix + v)}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={t("skills.remove")}
+              onClick={() => update(lines.filter((_, j) => j !== i))}
+            >
+              <Trash2Icon className="size-3.5" />
+            </Button>
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-1.5">
+        <Input
+          value={draft}
+          onValueChange={setDraft}
+          placeholder={t("items.addModPlaceholder")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <Button
+          size="sm"
+          aria-label={t("items.crafterAdd")}
+          disabled={!draft.trim()}
+          onClick={add}
+        >
+          <PlusIcon className="size-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
