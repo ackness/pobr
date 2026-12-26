@@ -1,41 +1,123 @@
-//! E4 verification: core-driven support ranking, incomplete-candidate segregation,
+//! Core-driven support ranking, incomplete-candidate segregation,
 //! CoW what-if / verify / ablate, and 500-variant `eval_batch` performance.
 
+use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Instant;
 
+use pobr_core::MetricId::{Armour, CombinedDps, MaxLife, MaxMana, MinionDps, ShockEffect};
 use pobr_core::{
-    BuildPatch, BuildSpec, MetricId, Provenance, ScenarioInput, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, StatSlot, SupportSpec,
+    BuildPatch, BuildSpec, EvalReport, GamePack, MetricId, Provenance, Session, SlotKind,
+    SourceDomain, SourceInstanceId, SourcePacket, StatSlot, SupportSpec, WeaponSpec,
 };
-use pobr_planner::{ExpectDirection, ablate, rank_supports, verify_hypothesis, what_if};
+use pobr_planner::{
+    CandidatePlanReport, ExpectDirection, RankedCandidate, ablate, rank_base_items, rank_passives,
+    rank_supports, verify_hypothesis, what_if,
+};
 
-fn support(id: &str, stats: &[(&str, f64)]) -> SupportSpec {
+const BOLT: &str = "LightningBoltPlayer";
+const INEVITABLE: &str = "SupportInevitableCriticalsPlayer";
+
+fn packet(id: impl Into<String>, domain: SourceDomain, stats: &[(&str, f64)]) -> SourcePacket {
+    SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain,
+        slots: stats
+            .iter()
+            .map(|&(stat_id, value)| StatSlot {
+                stat_id: stat_id.into(),
+                value,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    }
+}
+
+fn support_instance(id: &str, instance: impl Into<String>, stats: &[(&str, f64)]) -> SupportSpec {
+    let domain = SourceDomain::Skill {
+        effect_id: id.into(),
+        set_id: id.into(),
+    };
     SupportSpec {
         id: id.into(),
-        packet: SourcePacket {
-            instance_id: SourceInstanceId(format!("sup:{id}")),
-            domain: SourceDomain::Skill {
-                effect_id: id.into(),
-                set_id: id.into(),
-            },
-            slots: stats
-                .iter()
-                .map(|&(s, v)| StatSlot {
-                    stat_id: s.into(),
-                    value: v,
-                    is_local: false,
-                })
-                .collect(),
-            provenance: Provenance::default(),
-        },
+        packet: packet(instance, domain, stats),
     }
+}
+
+fn support(id: &str, stats: &[(&str, f64)]) -> SupportSpec {
+    support_instance(id, format!("sup:{id}"), stats)
+}
+
+fn skill(id: &str, links: &[&str]) -> BuildSpec {
+    BuildSpec {
+        skill_level: Some((id.into(), 20)),
+        linked_supports: links.iter().map(|&id| id.into()).collect(),
+        ..Default::default()
+    }
+}
+
+#[track_caller]
+fn open(pack: &Arc<GamePack>, build: BuildSpec) -> Session {
+    Session::open_with_pack(build, pack.clone()).unwrap()
+}
+
+fn rank_one(session: &Session, candidate: &SupportSpec, metric: MetricId) -> CandidatePlanReport {
+    rank_supports(session, std::slice::from_ref(candidate), metric, 5)
+}
+
+fn ids(rows: &[RankedCandidate]) -> Vec<&str> {
+    rows.iter().map(|row| row.id.as_str()).collect()
+}
+
+#[track_caller]
+fn assert_rejected(report: &CandidatePlanReport, count: usize) {
+    assert!(report.ranked.is_empty(), "{report:?}");
+    assert_eq!(report.incomplete.len(), count, "{report:?}");
+}
+
+#[track_caller]
+fn only_ranked(report: &CandidatePlanReport) -> &RankedCandidate {
+    assert_eq!(report.ranked.len(), 1, "{report:?}");
+    &report.ranked[0]
+}
+
+#[track_caller]
+fn assert_close(actual: f64, expected: f64, epsilon: f64) {
+    assert!(
+        (actual - expected).abs() < epsilon,
+        "expected {expected} within {epsilon}, got {actual}"
+    );
+}
+
+#[track_caller]
+fn assert_after(row: &RankedCandidate, id: &str, expected: f64, epsilon: f64) {
+    assert_eq!(row.id, id);
+    assert_close(row.after, expected, epsilon);
+}
+
+fn has_reason(report: &EvalReport, reason: &str) -> bool {
+    report
+        .coverage_gate
+        .unsupported
+        .iter()
+        .any(|u| u.reason == reason)
+}
+
+#[track_caller]
+fn assert_unsupported(report: &EvalReport, reason: &str, input: impl Debug) {
+    assert!(!report.complete, "{input:?} should fail with {reason}");
+    assert!(
+        has_reason(report, reason),
+        "{input:?}: expected {reason}, got {:?}",
+        report.coverage_gate.unsupported
+    );
 }
 
 #[test]
 fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministically() {
     let sess = Session::open(BuildSpec::default()).unwrap();
-    let candidates = vec![
+    let candidates = [
         support("brutality", &[("support_damage_+%_final", 35.0)]),
         support("faster_attacks", &[("support_attack_speed_+%_final", 20.0)]),
         support(
@@ -77,15 +159,15 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         ),
     ];
 
-    let rep = rank_supports(&sess, &candidates, MetricId::CombinedDps, 5);
+    let rep = rank_supports(&sess, &candidates, CombinedDps, 5);
     assert!(rep.baseline_complete);
-    // Incomplete candidates (unmapped or unexecuted_mod_key) MUST NEVER appear in `ranked`!
-    let ids: Vec<&str> = rep.ranked.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(ids, vec!["melee_phys", "brutality", "faster_attacks"]);
-    let inc_ids: Vec<&str> = rep.incomplete.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
-        inc_ids,
-        vec![
+        ids(&rep.ranked),
+        ["melee_phys", "brutality", "faster_attacks"]
+    );
+    assert_eq!(
+        ids(&rep.incomplete),
+        [
             "broken_huge_more",
             "unexecuted_proj",
             "unexecuted_ally_acc",
@@ -100,9 +182,8 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
             .all(|c| !c.complete && c.unsupported_count == 1)
     );
 
-    // Codex 15200e9c #1: On a deals_no_damage build, Player-targeted gain-as-extra and flat
-    //                    attack added damage support candidates MUST go to `incomplete`, never `ranked`.
-    let no_dmg_sess = Session::open(BuildSpec {
+    // Player-only damage bonuses cannot improve a minion-only build.
+    let no_damage = Session::open(BuildSpec {
         deals_no_damage: true,
         minion: Some(pobr_core::MinionSpec {
             base_damage: 100.0,
@@ -112,7 +193,7 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         ..Default::default()
     })
     .unwrap();
-    let no_dmg_cands = vec![
+    let minion_candidates = [
         support(
             "gain_chaos",
             &[("non_skill_base_all_damage_%_to_gain_as_chaos", 20.0)],
@@ -130,1054 +211,522 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
         ),
         support("minion_more", &[("support_damage_+%_final", 30.0)]),
     ];
-    let rep_nd = rank_supports(&no_dmg_sess, &no_dmg_cands, MetricId::MinionDps, 5);
-    assert!(rep_nd.baseline_complete);
-    let nd_ranked: Vec<&str> = rep_nd.ranked.iter().map(|r| r.id.as_str()).collect();
-    let nd_inc: Vec<&str> = rep_nd.incomplete.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(nd_ranked, vec!["minion_more"]);
-    assert_eq!(nd_inc, vec!["add_fire", "gain_chaos", "heft"]);
+    let report = rank_supports(&no_damage, &minion_candidates, MinionDps, 5);
+    assert!(report.baseline_complete);
+    assert_eq!(ids(&report.ranked), ["minion_more"]);
+    assert_eq!(ids(&report.incomplete), ["add_fire", "gain_chaos", "heft"]);
 
-    // Codex 616a0603 #1 & #2b on real 1.0.1.2.2 GamePack:
-    // #1: Planner `SupportControlledDestructionPlayer` must respect RPN target matching on
-    //     MeleePlayer + AnchoriteMother (never drop player crit/DPS by -50%!).
-    // #2b: Planner `heft` candidate on Verisium + SkeletonArcher MUST land in `incomplete`.
-    if let Ok(pack_path) = std::env::var("POBR_NEXT_PACK") {
-        let pack = std::sync::Arc::new(
-            pobr_core::GamePack::from_json_slice(&std::fs::read(pack_path).unwrap()).unwrap(),
-        );
-        let melee_anc = Session::open_with_pack(
-            BuildSpec {
-                weapons: vec![pobr_core::WeaponSpec {
-                    slot: SlotKind::WeaponMain,
-                    base_phys_min: 1000.0,
-                    base_phys_max: 1000.0,
-                    base_aps: 1.0,
-                    base_crit_pct: 100.0,
-                    ..Default::default()
-                }],
-                skill_level: Some(("MeleePlayer".into(), 20)),
-                active_minion: Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4)),
-                scenario: pobr_core::ScenarioInput {
-                    apply_crit_average: true,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            std::sync::Arc::clone(&pack),
+    let Ok(path) = std::env::var("POBR_NEXT_PACK") else {
+        return;
+    };
+    let pack = {
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
+        Arc::new(
+            GamePack::from_json_slice(&bytes).unwrap_or_else(|e| panic!("parse {path:?}: {e}")),
         )
-        .unwrap();
-        let cd_cand = vec![support(
-            "SupportControlledDestructionPlayer",
-            &[
-                ("support_controlled_destruction_spell_damage_+%_final", 30.0),
-                ("global_cannot_crit", 1.0),
-            ],
-        )];
-        let rep_p = rank_supports(&melee_anc, &cd_cand, MetricId::CombinedDps, 5);
-        assert!(rep_p.baseline_complete);
-        assert!((rep_p.baseline - 6240.0).abs() < 1e-6);
-        assert_eq!(rep_p.ranked.len(), 1);
-        assert!(
-            rep_p.ranked[0].delta.abs() < 1e-6,
-            "minion-only Controlled Destruction must not reduce MeleePlayer DPS, got delta={}",
-            rep_p.ranked[0].delta
-        );
+    };
+    let destruction = support(
+        "SupportControlledDestructionPlayer",
+        &[
+            ("support_controlled_destruction_spell_damage_+%_final", 30.0),
+            ("global_cannot_crit", 1.0),
+        ],
+    );
+    let lightning_mastery = support(
+        "SupportLightningMasteryPlayer",
+        &[("supported_lightning_skill_gem_level_+", 1.0)],
+    );
+    check_support_targets(&pack, &destruction, &lightning_mastery);
+    check_support_conflicts(&pack);
+    check_support_identity(&pack, &destruction, &lightning_mastery);
+    check_spell_levels(&pack);
+    check_passive_overrides(&pack);
+    check_invalid_references(&pack);
+    check_equipment(&pack);
+    check_lightning_passives(&pack);
+}
 
-        let verisium = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("VerisiumManifestationPlayer".into(), 20)),
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    20,
-                    1,
-                )),
-                ..Default::default()
-            },
-            std::sync::Arc::clone(&pack),
-        )
-        .unwrap();
-        let heft_cand = vec![support(
-            "heft_cand",
-            &[("support_heft_maximum_physical_damage_+%_final", 30.0)],
-        )];
-        let rep_v = rank_supports(&verisium, &heft_cand, MetricId::MinionDps, 5);
-        assert!(rep_v.baseline_complete);
-        assert!(rep_v.ranked.is_empty());
-        assert_eq!(rep_v.incomplete.len(), 1);
-        assert_eq!(rep_v.incomplete[0].id, "heft_cand");
-
-        // Codex f150f322 #1a: Inapplicable support (`SupportMetaCastOnShockPlayer`) must NOT add
-        // `Triggered` before RPN matching and wipe `SupportInevitableCriticalsPlayer`'s 3 errors.
-        let melee_ic = Session::open_with_pack(
-            BuildSpec {
-                weapons: vec![pobr_core::WeaponSpec {
-                    slot: SlotKind::WeaponMain,
-                    base_phys_min: 1000.0,
-                    base_phys_max: 1000.0,
-                    base_aps: 1.0,
-                    base_crit_pct: 100.0,
-                    ..Default::default()
-                }],
-                skill_level: Some(("MeleePlayer".into(), 20)),
-                linked_supports: vec!["SupportInevitableCriticalsPlayer".into()],
-                ..Default::default()
-            },
-            std::sync::Arc::clone(&pack),
-        )
-        .unwrap();
-        let meta_cand = vec![support(
-            "SupportMetaCastOnShockPlayer",
-            &[("triggered_by_meta_gem", 1.0)],
-        )];
-        let rep_m = rank_supports(&melee_ic, &meta_cand, MetricId::CombinedDps, 5);
-        assert!(!rep_m.baseline_complete);
-        assert!(rep_m.ranked.is_empty());
-        assert_eq!(rep_m.incomplete.len(), 1);
-        assert!(rep_m.incomplete[0].unsupported_count >= 4);
-
-        // Codex f150f322 #1b: Zero-target support candidate on minionless `MeleePlayer` must land in `incomplete`.
-        let melee_only = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("MeleePlayer".into(), 20)),
-                ..Default::default()
-            },
-            std::sync::Arc::clone(&pack),
-        )
-        .unwrap();
-        let rep_zero = rank_supports(&melee_only, &cd_cand, MetricId::CombinedDps, 5);
-        assert!(rep_zero.baseline_complete);
-        assert!(rep_zero.ranked.is_empty());
-        assert_eq!(rep_zero.incomplete.len(), 1);
-
-        // Codex f150f322 #2: `SupportLightningMasteryPlayer` via planner `supports` boosts
-        // `LightningBoltPlayer` (350 -> 397.647059) without leaking +1 level to `SkeletonArcher`.
-        let lb_skel = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    20,
-                    1,
-                )),
-                ..Default::default()
-            },
-            std::sync::Arc::clone(&pack),
-        )
-        .unwrap();
-        let lm_cand = vec![support(
-            "SupportLightningMasteryPlayer",
-            &[("supported_lightning_skill_gem_level_+", 1.0)],
-        )];
-        let rep_lm_p = rank_supports(&lb_skel, &lm_cand, MetricId::CombinedDps, 5);
-        assert!(rep_lm_p.baseline_complete);
-        assert_eq!(rep_lm_p.ranked.len(), 1);
-        assert!((rep_lm_p.ranked[0].after - 397.647_058_823_5).abs() < 1e-4);
-        let rep_lm_m = rank_supports(&lb_skel, &lm_cand, MetricId::MinionDps, 5);
-        assert_eq!(rep_lm_m.ranked.len(), 1);
-        assert!((rep_lm_m.ranked[0].after - 234.6).abs() < 1e-6);
-        assert!(rep_lm_m.ranked[0].delta.abs() < 1e-6);
-
-        // Codex f150f322 #3: Already-linked support must NOT stack a second time via `plan_supports`.
-        let lb_cd = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                linked_supports: vec!["SupportControlledDestructionPlayer".into()],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let rep_dup = rank_supports(&lb_cd, &cd_cand, MetricId::CombinedDps, 5);
-        assert!(rep_dup.baseline_complete);
-        assert!((rep_dup.baseline - 455.0).abs() < 1e-6);
-        assert!(rep_dup.ranked.is_empty());
-        assert_eq!(rep_dup.incomplete.len(), 1);
-
-        // Codex a77816b8 #1a: Mutually conflicting supports are order-independent & fail closed;
-        //                     a single proxy support alone does NOT self-conflict.
-        let r_dr_only = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                linked_supports: vec!["SupportDeadRingerPlayer".into()],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
-        assert!(
-            !r_dr_only
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "conflicting_support_types")
-        );
-        let eval_pair = |a: &str, b: &str| {
-            Session::open_with_pack(
-                BuildSpec {
-                    skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                    linked_supports: vec![a.into(), b.into()],
-                    ..Default::default()
-                },
-                Arc::clone(&pack),
-            )
-            .unwrap()
-            .eval(&[MetricId::CombinedDps])
-        };
-        let r_ab = eval_pair(
-            "SupportMetaTotemSpellTotemPlayer",
-            "SupportDeadRingerPlayer",
-        );
-        let r_ba = eval_pair(
-            "SupportDeadRingerPlayer",
-            "SupportMetaTotemSpellTotemPlayer",
-        );
-        assert!(!r_ab.complete && !r_ba.complete);
-        assert!(
-            r_ab.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "conflicting_support_types")
-        );
-        assert!(
-            r_ba.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "conflicting_support_types")
-        );
-        assert!(
-            (r_ab.metrics[&MetricId::CombinedDps] - r_ba.metrics[&MetricId::CombinedDps]).abs()
-                < 1e-9
-        );
-
-        // Codex a77816b8 #1b: Planning `SupportDeadRingerPlayer` alongside `SupportInevitableCriticalsPlayer`
-        //                     must NOT wipe baseline errors or enter `ranked`.
-        let lb_ic = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                linked_supports: vec!["SupportInevitableCriticalsPlayer".into()],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let dr_cand = vec![SupportSpec {
-            id: "SupportDeadRingerPlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:SupportDeadRingerPlayer".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportDeadRingerPlayer".into(),
-                    set_id: "SupportDeadRingerPlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "support_damage_+%_final".into(),
-                    value: 10.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        }];
-        let rep_ic_dr = rank_supports(&lb_ic, &dr_cand, MetricId::CombinedDps, 5);
-        assert!(!rep_ic_dr.baseline_complete);
-        assert!(rep_ic_dr.ranked.is_empty());
-        assert_eq!(rep_ic_dr.incomplete.len(), 1);
-
-        // Codex a77816b8 #2: `SupportMinionMasteryPlayer` boosts summoned minion DPS & Life via planner.
-        let mm_sess = Session::open_with_pack(
-            BuildSpec {
-                level: 50,
-                class_name: "Witch".into(),
-                skill_level: Some(("VerisiumManifestationPlayer".into(), 20)),
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    20,
-                    1,
-                )),
-                scenario: ScenarioInput {
-                    apply_crit_average: true,
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let mm_cand = vec![SupportSpec {
-            id: "SupportMinionMasteryPlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:SupportMinionMasteryPlayer".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportMinionMasteryPlayer".into(),
-                    set_id: "SupportMinionMasteryPlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "supported_minion_skill_gem_level_+".into(),
-                    value: 1.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        }];
-        let rep_mm = rank_supports(&mm_sess, &mm_cand, MetricId::MinionDps, 5);
-        assert!(rep_mm.baseline_complete);
-        assert!((rep_mm.baseline - 246.33).abs() < 1e-4);
-        assert!(rep_mm.incomplete.is_empty());
-        assert_eq!(rep_mm.ranked.len(), 1);
-        assert!((rep_mm.ranked[0].after - 277.725).abs() < 1e-4);
-
-        // Codex a77816b8 #3: Conflicting `SupportSpec.id` vs `packet.domain.effect_id` must fail closed.
-        let spoof_cd = vec![SupportSpec {
-            id: "SupportAddedChaosDamagePlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:spoof_cd".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportControlledDestructionPlayer".into(),
-                    set_id: "SupportControlledDestructionPlayer".into(),
-                },
-                slots: vec![
-                    StatSlot {
-                        stat_id: "support_controlled_destruction_spell_damage_+%_final".into(),
-                        value: 30.0,
-                        is_local: false,
-                    },
-                    StatSlot {
-                        stat_id: "global_cannot_crit".into(),
-                        value: 1.0,
-                        is_local: false,
-                    },
-                ],
-                provenance: Provenance::default(),
-            },
-        }];
-        let rep_spoof1 = rank_supports(&lb_cd, &spoof_cd, MetricId::CombinedDps, 5);
-        assert!(rep_spoof1.ranked.is_empty());
-        assert_eq!(rep_spoof1.incomplete.len(), 1);
-
-        let lb_ac = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                linked_supports: vec!["SupportAddedChaosDamagePlayer".into()],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let spoof_ac = vec![SupportSpec {
-            id: "SupportControlledDestructionPlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:spoof_ac".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportAddedChaosDamagePlayer".into(),
-                    set_id: "SupportAddedChaosDamagePlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "non_skill_base_all_damage_%_to_gain_as_chaos".into(),
-                    value: 20.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        }];
-        let rep_spoof2 = rank_supports(&lb_ac, &spoof_ac, MetricId::CombinedDps, 5);
-        assert!(rep_spoof2.ranked.is_empty());
-        assert_eq!(rep_spoof2.incomplete.len(), 1);
-
-        // Codex a77816b8 #4: Duplicate `instance_id` must be rejected BEFORE gem-level preprocessing.
-        let dup_lvl_sess = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                packets: vec![SourcePacket {
-                    instance_id: SourceInstanceId("dup_lvl_id".into()),
-                    domain: SourceDomain::Passive,
-                    slots: vec![StatSlot {
-                        stat_id: "all_skill_gem_level_+".into(),
-                        value: 1.0,
-                        is_local: false,
-                    }],
-                    provenance: Provenance::default(),
-                }],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let dup_lm = SupportSpec {
-            id: "SupportLightningMasteryPlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("dup_lvl_id".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportLightningMasteryPlayer".into(),
-                    set_id: "SupportLightningMasteryPlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "supported_lightning_skill_gem_level_+".into(),
-                    value: 1.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        };
-        let rep_dl = rank_supports(
-            &dup_lvl_sess,
-            std::slice::from_ref(&dup_lm),
-            MetricId::CombinedDps,
-            5,
-        );
-        assert!(rep_dl.baseline_complete);
-        assert!((rep_dl.baseline - 397.647_058_8).abs() < 1e-4);
-        assert!(rep_dl.ranked.is_empty());
-        assert_eq!(rep_dl.incomplete.len(), 1);
-        let mut b_dl = dup_lvl_sess.build().clone();
-        b_dl.supports.push(dup_lm);
-        let direct_dl = Session::open_with_pack(b_dl, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
-        assert!(!direct_dl.complete);
-        assert!((direct_dl.metrics[&MetricId::CombinedDps] - 397.647_058_8).abs() < 1e-4);
-        assert!(
-            direct_dl
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "duplicate_instance_id")
-        );
-
-        // Codex 12e80eee #1: Generated `linked_support:0:...` instance_id collisions with explicit
-        //                    packets OR planner candidates must fail closed (`duplicate_instance_id`).
-        let gen_id = "linked_support:0:SupportLightningMasteryPlayer";
-        let r_gen_pkt = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                linked_supports: vec!["SupportLightningMasteryPlayer".into()],
-                packets: vec![SourcePacket {
-                    instance_id: SourceInstanceId(gen_id.into()),
-                    domain: SourceDomain::Passive,
-                    slots: vec![StatSlot {
-                        stat_id: "all_skill_gem_level_+".into(),
-                        value: 1.0,
-                        is_local: false,
-                    }],
-                    provenance: Provenance::default(),
-                }],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
-        assert!(!r_gen_pkt.complete);
-        assert!((r_gen_pkt.metrics[&MetricId::CombinedDps] - 397.647_058_8).abs() < 1e-4);
-        assert!(
-            r_gen_pkt
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "duplicate_instance_id")
-        );
-
-        let lb_lm_sess = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                linked_supports: vec!["SupportLightningMasteryPlayer".into()],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let gen_cand = vec![SupportSpec {
-            id: "SupportAddedChaosDamagePlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId(gen_id.into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportAddedChaosDamagePlayer".into(),
-                    set_id: "SupportAddedChaosDamagePlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "non_skill_base_all_damage_%_to_gain_as_chaos".into(),
-                    value: 20.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        }];
-        let rep_gen = rank_supports(&lb_lm_sess, &gen_cand, MetricId::CombinedDps, 5);
-        assert!(rep_gen.baseline_complete);
-        assert!(rep_gen.ranked.is_empty());
-        assert_eq!(rep_gen.incomplete.len(), 1);
-
-        // Codex 12e80eee #2: Multi-round RPN exclusion (`ProlongedDuration` enabled in round 2 by
-        //                    `Innervate`, excluded by `Hourglass`'s `Cooldown`) must emit
-        //                    `conflicting_support_types`, and an incomplete baseline must never rank.
-        let innervate_sup = SupportSpec {
-            id: "SupportInnervatePlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:innervate".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportInnervatePlayer".into(),
-                    set_id: "SupportInnervatePlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "support_innervate_buff_grant_%_added_lightning_attack_damage".into(),
-                    value: 25.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        };
-        let hourglass_sup = SupportSpec {
-            id: "SupportHourglassPlayer".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:hourglass".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "SupportHourglassPlayer".into(),
-                    set_id: "SupportHourglassPlayer".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "support_hourglass_damage_+%_final".into(),
-                    value: 30.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        };
-        let prolonged_sup = SupportSpec {
-            id: "ProlongedDurationSupportPlayerThree".into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId("sup:prolonged".into()),
-                domain: SourceDomain::Skill {
-                    effect_id: "ProlongedDurationSupportPlayerThree".into(),
-                    set_id: "ProlongedDurationSupportPlayerThree".into(),
-                },
-                slots: vec![StatSlot {
-                    stat_id: "support_innervate_buff_base_duration_ms".into(),
-                    value: 4000.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        };
-        let rpn_base = BuildSpec {
-            skill_level: Some(("LightningBoltPlayer".into(), 20)),
-            supports: vec![prolonged_sup, innervate_sup],
+fn check_support_targets(pack: &Arc<GamePack>, destruction: &SupportSpec, mastery: &SupportSpec) {
+    let melee = BuildSpec {
+        weapons: vec![WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 1000.0,
+            base_phys_max: 1000.0,
+            base_aps: 1.0,
+            base_crit_pct: 100.0,
             ..Default::default()
-        };
-        let rpn_sess = Session::open_with_pack(rpn_base.clone(), Arc::clone(&pack)).unwrap();
-        let rep_rpn = rank_supports(
-            &rpn_sess,
-            std::slice::from_ref(&hourglass_sup),
-            MetricId::CombinedDps,
-            5,
-        );
-        assert!(!rep_rpn.baseline_complete);
-        assert!(rep_rpn.ranked.is_empty());
-        assert_eq!(rep_rpn.incomplete.len(), 1);
-        let mut rpn_both = rpn_base;
-        rpn_both.supports.push(hourglass_sup);
-        let r_both = Session::open_with_pack(rpn_both, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
-        assert!(!r_both.complete);
-        assert!(
-            r_both
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "conflicting_support_types"),
-            "expected conflicting_support_types for multi-round RPN conflict, got {:?}",
-            r_both.coverage_gate.unsupported
-        );
+        }],
+        ..skill("MeleePlayer", &[])
+    };
+    let mut anchorite = melee.clone();
+    anchorite.active_minion = Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4));
+    anchorite.scenario.apply_crit_average = true;
+    let player = rank_one(&open(pack, anchorite), destruction, CombinedDps);
+    assert!(player.baseline_complete);
+    assert_close(player.baseline, 6240.0, 1e-6);
+    let delta = only_ranked(&player).delta;
+    assert!(
+        delta.abs() < 1e-6,
+        "minion-only Controlled Destruction must not reduce MeleePlayer DPS, got delta={delta}"
+    );
 
-        // Codex 9b569320 #1: Unregistered `*_spell_skill_gem_level_+` stats must fail closed
-        //                    (`unmapped_stat_id`, excluded from `ranked`), while modeled
-        //                    `lightning_spell_skill_gem_level_+` still ranks cleanly.
-        let lb_only_sess = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let mk_lv_cand = |id: &str, sid: &str| SupportSpec {
-            id: id.into(),
-            packet: SourcePacket {
-                instance_id: SourceInstanceId(format!("lv:{id}")),
-                domain: SourceDomain::Passive,
-                slots: vec![StatSlot {
-                    stat_id: sid.into(),
-                    value: 1.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            },
-        };
-        let bad_lv_cands = vec![
-            mk_lv_cand("area_spell", "area_spell_skill_gem_level_+"),
-            mk_lv_cand("zzz_spell", "zzz_spell_skill_gem_level_+"),
-            mk_lv_cand("corrupted_spell", "corrupted_spell_skill_gem_level_+"),
-        ];
-        let rep_bad_lv = rank_supports(&lb_only_sess, &bad_lv_cands, MetricId::CombinedDps, 5);
-        assert!(rep_bad_lv.baseline_complete);
-        assert!(rep_bad_lv.ranked.is_empty());
-        assert_eq!(rep_bad_lv.incomplete.len(), 3);
-        let good_lv = vec![mk_lv_cand("lit_spell", "lightning_spell_skill_gem_level_+")];
-        let rep_good_lv = rank_supports(&lb_only_sess, &good_lv, MetricId::CombinedDps, 5);
-        assert_eq!(rep_good_lv.ranked.len(), 1);
-        assert!((rep_good_lv.ranked[0].after - 397.647_058_8).abs() < 1e-4);
+    // Without a minion, Controlled Destruction has no matching target.
+    let alone = open(pack, skill("MeleePlayer", &[]));
+    let zero_targets = rank_one(&alone, destruction, CombinedDps);
+    assert!(zero_targets.baseline_complete);
+    assert_rejected(&zero_targets, 1);
 
-        // Codex 9b569320 #7: Direct `BuildSpec` duplicate / conflicting `passive_attribute_choices`
-        //                    must fail closed and stay order-independent (and packless fails closed).
-        let attr_eval = |choices: Vec<(u32, String)>| {
-            Session::open_with_pack(
-                BuildSpec {
-                    allocated_passives: vec![168],
-                    passive_attribute_choices: choices,
-                    ..Default::default()
-                },
-                Arc::clone(&pack),
-            )
-            .unwrap()
-            .eval(&[MetricId::MaxLife, MetricId::MaxMana])
-        };
-        let r_one = attr_eval(vec![(168, "str".into())]);
-        assert!(r_one.complete);
-        assert!((r_one.metrics[&MetricId::MaxLife] - 1010.0).abs() < 1e-6);
-        let r_dup = attr_eval(vec![(168, "str".into()), (168, "str".into())]);
-        assert!(!r_dup.complete);
-        assert!((r_dup.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
+    // Inapplicable meta gems cannot add Triggered and erase the three existing errors.
+    let mut criticals = melee;
+    criticals.linked_supports.push(INEVITABLE.into());
+    let meta = support(
+        "SupportMetaCastOnShockPlayer",
+        &[("triggered_by_meta_gem", 1.0)],
+    );
+    let report = rank_one(&open(pack, criticals), &meta, CombinedDps);
+    assert!(!report.baseline_complete);
+    assert_rejected(&report, 1);
+    assert!(report.incomplete[0].unsupported_count >= 4);
+
+    let archer = |skill_id| BuildSpec {
+        active_minion: Some((
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
+            20,
+            1,
+        )),
+        ..skill(skill_id, &[])
+    };
+    let mut summoner = archer("VerisiumManifestationPlayer");
+    let heft = support(
+        "heft_cand",
+        &[("support_heft_maximum_physical_damage_+%_final", 30.0)],
+    );
+    let report = rank_one(&open(pack, summoner.clone()), &heft, MinionDps);
+    assert!(report.baseline_complete);
+    assert_rejected(&report, 1);
+    assert_eq!(report.incomplete[0].id, "heft_cand");
+
+    // Lightning Mastery raises Lightning Bolt's level without changing the archer.
+    let bolt = open(pack, archer(BOLT));
+    let player = rank_one(&bolt, mastery, CombinedDps);
+    assert!(player.baseline_complete);
+    assert_close(only_ranked(&player).after, 397.647_058_823_5, 1e-4);
+    let minion = rank_one(&bolt, mastery, MinionDps);
+    let row = only_ranked(&minion);
+    assert_close(row.after, 234.6, 1e-6);
+    assert_close(row.delta, 0.0, 1e-6);
+
+    // Minion Mastery on the summoning gem does propagate to the archer.
+    summoner.level = 50;
+    summoner.class_name = "Witch".into();
+    summoner.scenario.apply_crit_average = true;
+    let minion_mastery = support(
+        "SupportMinionMasteryPlayer",
+        &[("supported_minion_skill_gem_level_+", 1.0)],
+    );
+    let minion = rank_one(&open(pack, summoner), &minion_mastery, MinionDps);
+    assert!(minion.baseline_complete);
+    assert_close(minion.baseline, 246.33, 1e-4);
+    assert!(minion.incomplete.is_empty());
+    assert_close(only_ranked(&minion).after, 277.725, 1e-4);
+}
+
+fn check_support_conflicts(pack: &Arc<GamePack>) {
+    let ringer = "SupportDeadRingerPlayer";
+    let totem = "SupportMetaTotemSpellTotemPlayer";
+    let conflict = "conflicting_support_types";
+    let eval = |links: &[&str]| open(pack, skill(BOLT, links)).eval(&[CombinedDps]);
+    assert!(!has_reason(&eval(&[ringer]), conflict));
+    let [forward, reverse] = [[totem, ringer], [ringer, totem]].map(|links| {
+        let report = eval(&links);
+        assert_unsupported(&report, conflict, links);
+        report.metrics[&CombinedDps]
+    });
+    assert_close(forward, reverse, 1e-9);
+
+    let criticals = open(pack, skill(BOLT, &[INEVITABLE]));
+    let candidate = support(ringer, &[("support_damage_+%_final", 10.0)]);
+    let report = rank_one(&criticals, &candidate, CombinedDps);
+    assert!(!report.baseline_complete);
+    assert_rejected(&report, 1);
+
+    // Innervate enables Prolonged Duration in round two of RPN matching.
+    // Hourglass then excludes it via Cooldown.
+    let prolonged = support_instance(
+        "ProlongedDurationSupportPlayerThree",
+        "sup:prolonged",
+        &[("support_innervate_buff_base_duration_ms", 4000.0)],
+    );
+    let innervate = support_instance(
+        "SupportInnervatePlayer",
+        "sup:innervate",
+        &[(
+            "support_innervate_buff_grant_%_added_lightning_attack_damage",
+            25.0,
+        )],
+    );
+    let hourglass = support_instance(
+        "SupportHourglassPlayer",
+        "sup:hourglass",
+        &[("support_hourglass_damage_+%_final", 30.0)],
+    );
+    let mut build = BuildSpec {
+        supports: vec![prolonged, innervate],
+        ..skill(BOLT, &[])
+    };
+    let session = open(pack, build.clone());
+    let report = rank_one(&session, &hourglass, CombinedDps);
+    assert!(!report.baseline_complete);
+    assert_rejected(&report, 1);
+    build.supports.push(hourglass);
+    let combined = open(pack, build).eval(&[CombinedDps]);
+    assert_unsupported(&combined, conflict, "Hourglass after Innervate");
+}
+
+fn check_support_identity(pack: &Arc<GamePack>, destruction: &SupportSpec, mastery: &SupportSpec) {
+    // Already linked supports must not stack a second time via the planner.
+    let with_destruction = open(pack, skill(BOLT, &[&destruction.id]));
+    let duplicate = rank_one(&with_destruction, destruction, CombinedDps);
+    assert!(duplicate.baseline_complete);
+    assert_close(duplicate.baseline, 455.0, 1e-6);
+    assert_rejected(&duplicate, 1);
+
+    // Keep the packet's skill domain intact while forging the advertised support ID.
+    let mut chaos = support(
+        "SupportAddedChaosDamagePlayer",
+        &[("non_skill_base_all_damage_%_to_gain_as_chaos", 20.0)],
+    );
+    let with_chaos = open(pack, skill(BOLT, &[&chaos.id]));
+    for (session, mut forged, claimed, instance) in [
+        (
+            &with_destruction,
+            destruction.clone(),
+            &chaos.id,
+            "sup:spoof_cd",
+        ),
+        (&with_chaos, chaos.clone(), &destruction.id, "sup:spoof_ac"),
+    ] {
+        forged.id.clone_from(claimed);
+        forged.packet.instance_id = SourceInstanceId(instance.into());
+        assert_rejected(&rank_one(session, &forged, CombinedDps), 1);
+    }
+
+    // Reject duplicate instances before applying a second gem level bonus.
+    let duplicate_id = "dup_lvl_id";
+    let level_packet =
+        |id: &str| packet(id, SourceDomain::Passive, &[("all_skill_gem_level_+", 1.0)]);
+    let session = open(
+        pack,
+        BuildSpec {
+            packets: vec![level_packet(duplicate_id)],
+            ..skill(BOLT, &[])
+        },
+    );
+    let mut candidate = mastery.clone();
+    candidate.packet.instance_id = SourceInstanceId(duplicate_id.into());
+    let report = rank_one(&session, &candidate, CombinedDps);
+    assert!(report.baseline_complete);
+    assert_close(report.baseline, 397.647_058_8, 1e-4);
+    assert_rejected(&report, 1);
+
+    // Explicit and generated IDs must collide in direct evaluation and planning alike.
+    let generated_id = "linked_support:0:SupportLightningMasteryPlayer";
+    let mut direct = session.build().clone();
+    direct.supports.push(candidate);
+    let linked = BuildSpec {
+        packets: vec![level_packet(generated_id)],
+        ..skill(BOLT, &[&mastery.id])
+    };
+    for (id, build) in [(duplicate_id, direct), (generated_id, linked)] {
+        let report = open(pack, build).eval(&[CombinedDps]);
+        assert_unsupported(&report, "duplicate_instance_id", id);
+        assert_close(report.metrics[&CombinedDps], 397.647_058_8, 1e-4);
+    }
+
+    let session = open(pack, skill(BOLT, &[&mastery.id]));
+    chaos.packet.instance_id = SourceInstanceId(generated_id.into());
+    let report = rank_one(&session, &chaos, CombinedDps);
+    assert!(report.baseline_complete);
+    assert_rejected(&report, 1);
+}
+
+fn check_spell_levels(pack: &Arc<GamePack>) {
+    let bolt = open(pack, skill(BOLT, &[]));
+    let level = |id: &str, stat: &str| SupportSpec {
+        id: id.into(),
+        packet: packet(format!("lv:{id}"), SourceDomain::Passive, &[(stat, 1.0)]),
+    };
+    let unregistered = [
+        level("area_spell", "area_spell_skill_gem_level_+"),
+        level("zzz_spell", "zzz_spell_skill_gem_level_+"),
+        level("corrupted_spell", "corrupted_spell_skill_gem_level_+"),
+    ];
+    let report = rank_supports(&bolt, &unregistered, CombinedDps, 5);
+    assert!(report.baseline_complete);
+    assert_rejected(&report, 3);
+
+    let lightning = level("lit_spell", "lightning_spell_skill_gem_level_+");
+    let report = rank_one(&bolt, &lightning, CombinedDps);
+    assert_close(only_ranked(&report).after, 397.647_058_8, 1e-4);
+}
+
+#[track_caller]
+fn assert_ignored_override(report: &EvalReport, reason: &str, input: impl Debug) {
+    assert_unsupported(report, reason, &input);
+    for (metric, expected) in [(MaxLife, 1000.0), (MaxMana, 300.0)] {
+        let actual = report.metrics[&metric];
         assert!(
-            r_dup
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "duplicate_attribute_override")
+            (actual - expected).abs() < 1e-6,
+            "{input:?}: expected {metric:?} to stay at {expected}, got {actual}"
         );
-        for pair in [
-            vec![(168, "str".into()), (168, "int".into())],
-            vec![(168, "int".into()), (168, "str".into())],
-        ] {
-            let rc = attr_eval(pair);
-            assert!(!rc.complete);
-            assert!((rc.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
-            assert!((rc.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
-            assert!(
-                rc.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.reason == "conflicting_attribute_override")
-            );
-        }
-        let r_packless_attr = Session::open(BuildSpec {
-            passive_attribute_choices: vec![(168, "str".into())],
+    }
+}
+
+fn check_passive_overrides(pack: &Arc<GamePack>) {
+    let eval = |build| open(pack, build).eval(&[MaxLife, MaxMana]);
+    let attributes = |choices: &[&str]| {
+        eval(BuildSpec {
+            allocated_passives: vec![168],
+            passive_attribute_choices: choices.iter().map(|&attr| (168, attr.into())).collect(),
             ..Default::default()
         })
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
-        assert!(!r_packless_attr.complete);
-        assert!(
-            r_packless_attr
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "missing_game_pack")
-        );
+    };
+    let single = attributes(&["str"]);
+    assert!(single.complete);
+    assert_close(single.metrics[&MaxLife], 1010.0, 1e-6);
 
-        // Codex f64ddece #1: Nonexistent passive in `passive_variant_overrides` must NOT enter
-        // `ranked`, and duplicate/conflicting variant overrides must be order-independent & fail closed.
-        let bad_var_sess = Session::open_with_pack(
+    let repeated = ["str", "str"];
+    let duplicate = attributes(&repeated);
+    assert_unsupported(&duplicate, "duplicate_attribute_override", repeated);
+    assert_close(duplicate.metrics[&MaxLife], 1000.0, 1e-6);
+    for pair in [["str", "int"], ["int", "str"]] {
+        assert_ignored_override(&attributes(&pair), "conflicting_attribute_override", pair);
+    }
+
+    let missing = open(
+        pack,
+        BuildSpec {
+            passive_variant_overrides: vec![(9_999_999, 7218)],
+            ..Default::default()
+        },
+    );
+    let report = rank_passives(&missing, &[9_999_999, 7218], MaxLife, 10);
+    assert!(!report.baseline_complete);
+    assert_rejected(&report, 2);
+
+    // A conflict wins over a duplicate in either order, even with an unknown variant.
+    let conflict = "conflicting_variant_override";
+    let cases: &[(&[u32], &str)] = &[
+        (&[7218, 6287], conflict),
+        (&[6287, 7218], conflict),
+        (&[9_999_999, 7218], conflict),
+        (&[7218, 9_999_999], conflict),
+        (&[7218, 7218], "duplicate_variant_override"),
+        (&[7218, 7218, 6287], conflict),
+        (&[7218, 6287, 7218], conflict),
+    ];
+    for &(variants, reason) in cases {
+        let report = eval(BuildSpec {
+            allocated_passives: vec![168],
+            passive_variant_overrides: variants.iter().map(|&id| (168, id)).collect(),
+            ..Default::default()
+        });
+        assert_ignored_override(&report, reason, variants);
+    }
+
+    for anoints in [[7218, 6287], [6287, 7218]] {
+        let report = eval(BuildSpec {
+            allocated_passives: vec![344],
+            socketed_jewel_anoints: anoints.map(|id| (344, vec![id])).into(),
+            ..Default::default()
+        });
+        assert_ignored_override(&report, "duplicate_jewel_socket", anoints);
+    }
+}
+
+#[track_caller]
+fn assert_invalid_reference(session: Session, reason: &str) {
+    assert_unsupported(&session.eval(&[MaxLife]), reason, session.build());
+    let report = rank_passives(&session, &[7218], MaxLife, 5);
+    assert!(!report.baseline_complete, "{reason}");
+    assert!(report.ranked.is_empty(), "{reason}: {report:?}");
+}
+
+fn check_invalid_references(pack: &Arc<GamePack>) {
+    let anoint = |socket, passive| BuildSpec {
+        socketed_jewel_anoints: vec![(socket, vec![passive])],
+        ..Default::default()
+    };
+    let support_level = |id: &str, level| BuildSpec {
+        linked_support_levels: vec![(id.into(), level)],
+        ..Default::default()
+    };
+    let buff_quality = |id: &str, quality| BuildSpec {
+        active_buff_qualities: vec![(id.into(), quality)],
+        ..Default::default()
+    };
+
+    let unallocated = open(
+        pack,
+        BuildSpec {
+            passive_attribute_choices: vec![(9_999_999, "str".into())],
+            ..Default::default()
+        },
+    );
+    assert!(!unallocated.eval(&[MaxLife]).complete);
+    let bad_socket = open(pack, anoint(7218, 168));
+    assert_unsupported(&bad_socket.eval(&[MaxLife]), "non_jewel_socket_node", 7218);
+
+    let packless = Session::open(BuildSpec {
+        passive_attribute_choices: vec![(168, "str".into())],
+        ..Default::default()
+    })
+    .unwrap();
+    assert_unsupported(&packless.eval(&[MaxLife]), "missing_game_pack", 168);
+    for build in [
+        anoint(344, 7218),
+        BuildSpec {
+            passive_variant_overrides: vec![(168, 7218)],
+            ..Default::default()
+        },
+        support_level("SupportAddedChaosDamagePlayer", 20),
+        buff_quality("TransiencePlayer", 20),
+    ] {
+        assert_invalid_reference(Session::open(build).unwrap(), "missing_game_pack");
+    }
+
+    for (build, reason) in [
+        (support_level("Bogus", 65535), "unknown_linked_support"),
+        (buff_quality("Bogus", 65535), "unknown_active_buff"),
+        (anoint(344, 9_999_999), "unknown_passive_graph_id"),
+        (
             BuildSpec {
-                passive_variant_overrides: vec![(9_999_999, 7218)],
+                skill_set_index: 254,
                 ..Default::default()
             },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let rep_bv =
-            pobr_planner::rank_passives(&bad_var_sess, &[9_999_999, 7218], MetricId::MaxLife, 10);
-        assert!(!rep_bv.baseline_complete);
-        assert!(rep_bv.ranked.is_empty());
-        assert_eq!(rep_bv.incomplete.len(), 2);
-
-        let var_eval = |ovs: Vec<(u32, u32)>| {
-            Session::open_with_pack(
-                BuildSpec {
-                    allocated_passives: vec![168],
-                    passive_variant_overrides: ovs,
-                    ..Default::default()
-                },
-                Arc::clone(&pack),
-            )
-            .unwrap()
-            .eval(&[MetricId::MaxLife, MetricId::MaxMana])
-        };
-        for (ovs, expected_reason) in [
-            (
-                vec![(168, 7218), (168, 6287)],
-                "conflicting_variant_override",
-            ),
-            (
-                vec![(168, 6287), (168, 7218)],
-                "conflicting_variant_override",
-            ),
-            (
-                vec![(168, 9_999_999), (168, 7218)],
-                "conflicting_variant_override",
-            ),
-            (
-                vec![(168, 7218), (168, 9_999_999)],
-                "conflicting_variant_override",
-            ),
-            (vec![(168, 7218), (168, 7218)], "duplicate_variant_override"),
-        ] {
-            let r = var_eval(ovs);
-            assert!(!r.complete);
-            assert!((r.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
-            assert!((r.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.reason == expected_reason),
-                "expected {expected_reason}, got {:?}",
-                r.coverage_gate.unsupported
-            );
-        }
-        // Invalid unallocated attribute override & invalid jewel-anoint socket fail closed too.
-        let r_unalloc_bad_attr = Session::open_with_pack(
+            "orphan_skill_set_index",
+        ),
+        (
             BuildSpec {
-                passive_attribute_choices: vec![(9_999_999, "str".into())],
+                skill_quality: 123,
                 ..Default::default()
             },
-            Arc::clone(&pack),
-        )
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
-        assert!(!r_unalloc_bad_attr.complete);
-        let r_bad_anoint_sock = Session::open_with_pack(
-            BuildSpec {
-                socketed_jewel_anoints: vec![(7218, vec![168])],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
-        assert!(!r_bad_anoint_sock.complete);
-        assert!(
-            r_bad_anoint_sock
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "non_jewel_socket_node")
-        );
+            "orphan_skill_quality",
+        ),
+    ] {
+        assert_invalid_reference(open(pack, build), reason);
+    }
+}
 
-        // Codex f64ddece #7 (packless): Pack-dependent fields must fail closed without a pack.
-        for b in [
-            BuildSpec {
-                socketed_jewel_anoints: vec![(344, vec![7218])],
-                ..Default::default()
-            },
-            BuildSpec {
-                passive_variant_overrides: vec![(168, 7218)],
-                ..Default::default()
-            },
-            BuildSpec {
-                linked_support_levels: vec![("SupportAddedChaosDamagePlayer".into(), 20)],
-                ..Default::default()
-            },
-            BuildSpec {
-                active_buff_qualities: vec![("TransiencePlayer".into(), 20)],
-                ..Default::default()
-            },
-        ] {
-            let sess = Session::open(b).unwrap();
-            let r = sess.eval(&[MetricId::MaxLife]);
-            assert!(!r.complete);
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.reason == "missing_game_pack")
-            );
-            let rp = pobr_planner::rank_passives(&sess, &[7218], MetricId::MaxLife, 5);
-            assert!(!rp.baseline_complete && rp.ranked.is_empty());
-        }
+fn check_equipment(pack: &Arc<GamePack>) {
+    // Holding a shield grants 6689, but Mighty Tower (10500) requires a shield skill.
+    let shield = (
+        SlotKind::WeaponOff,
+        "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
+    );
+    let mace = (
+        SlotKind::WeaponMain,
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1".into(),
+    );
+    let melee = open(
+        pack,
+        BuildSpec {
+            equipped_bases: vec![mace, shield.clone()],
+            skip_base_implicits: true,
+            ..skill("Melee1HMacePlayer", &[])
+        },
+    );
+    let report = rank_passives(&melee, &[10500, 6689], CombinedDps, 5);
+    assert!(report.baseline_complete && report.incomplete.is_empty());
+    assert_eq!(report.ranked.len(), 2);
+    assert_eq!(report.ranked[0].id, "6689");
+    assert_close(report.ranked[0].pct_change, 10.0, 1e-4);
+    assert_eq!(report.ranked[1].id, "10500");
+    assert_close(report.ranked[1].delta, 0.0, 1e-9);
 
-        // Codex 0f0597eb #3: Pack-loaded orphan or invalid BuildSpec references must fail closed
-        //                    and never enter planner `ranked`.
-        for (b, expected_reason) in [
-            (
-                BuildSpec {
-                    linked_support_levels: vec![("Bogus".into(), 65535)],
-                    ..Default::default()
-                },
-                "unknown_linked_support",
-            ),
-            (
-                BuildSpec {
-                    active_buff_qualities: vec![("Bogus".into(), 65535)],
-                    ..Default::default()
-                },
-                "unknown_active_buff",
-            ),
-            (
-                BuildSpec {
-                    socketed_jewel_anoints: vec![(344, vec![9_999_999])],
-                    ..Default::default()
-                },
-                "unknown_passive_graph_id",
-            ),
-            (
-                BuildSpec {
-                    skill_set_index: 254,
-                    ..Default::default()
-                },
-                "orphan_skill_set_index",
-            ),
-            (
-                BuildSpec {
-                    skill_quality: 123,
-                    ..Default::default()
-                },
-                "orphan_skill_quality",
-            ),
-        ] {
-            let sess = Session::open_with_pack(b, Arc::clone(&pack)).unwrap();
-            let r = sess.eval(&[MetricId::MaxLife]);
-            assert!(!r.complete, "expected incomplete for {expected_reason}");
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.reason == expected_reason),
-                "expected {expected_reason}, got {:?}",
-                r.coverage_gate.unsupported
-            );
-            let rp = pobr_planner::rank_passives(&sess, &[7218], MetricId::MaxLife, 5);
-            assert!(!rp.baseline_complete && rp.ranked.is_empty());
-        }
+    let mut wall = BuildSpec {
+        equipped_bases: vec![shield],
+        skip_base_implicits: true,
+        ..skill("ShieldWallPlayer", &[])
+    };
+    let before = open(pack, wall.clone()).eval(&[CombinedDps]);
+    wall.allocated_passives.push(10500);
+    let after = open(pack, wall).eval(&[CombinedDps]);
+    assert!(after.metrics[&CombinedDps] > before.metrics[&CombinedDps] * 1.35);
 
-        // Codex 0f0597eb bonus (a): 3-entry `passive_variant_overrides` with mixed values must
-        //                          emit `conflicting_variant_override` order-independently.
-        for ovs in [
-            vec![(168, 7218), (168, 7218), (168, 6287)],
-            vec![(168, 7218), (168, 6287), (168, 7218)],
-        ] {
-            let r = Session::open_with_pack(
-                BuildSpec {
-                    allocated_passives: vec![168],
-                    passive_variant_overrides: ovs,
-                    ..Default::default()
-                },
-                Arc::clone(&pack),
-            )
-            .unwrap()
-            .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
-            assert!(!r.complete);
-            assert!((r.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
-            assert!((r.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.reason == "conflicting_variant_override")
-            );
-        }
-
-        // Codex 0f0597eb bonus (b): Duplicate `socketed_jewel_anoints` sockets drop both order-independently.
-        for anoints in [
-            vec![(344, vec![7218]), (344, vec![6287])],
-            vec![(344, vec![6287]), (344, vec![7218])],
-        ] {
-            let r = Session::open_with_pack(
-                BuildSpec {
-                    allocated_passives: vec![344],
-                    socketed_jewel_anoints: anoints,
-                    ..Default::default()
-                },
-                Arc::clone(&pack),
-            )
-            .unwrap()
-            .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
-            assert!(!r.complete);
-            assert!((r.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
-            assert!((r.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.reason == "duplicate_jewel_socket")
-            );
-        }
-
-        // Codex 0b04b91c #1: Holding a shield (`TM::SHIELD`) vs ShieldSkill (`TM::SHIELD_SKILL`).
-        //                    `Melee1HMacePlayer` + shield gets `6689` (+10%) and NOT `10500` Mighty Tower (0%);
-        //                    `ShieldWallPlayer` DOES get `10500` Mighty Tower.
-        let mace_sh = Session::open_with_pack(
+    // EquipBase must replace the exact sub-slot regardless of equipment order.
+    let body15 = "Metadata/Items/Armours/BodyArmours/FourBodyStr15";
+    let body10 = "Metadata/Items/Armours/BodyArmours/FourBodyStr10";
+    let helm2 = "Metadata/Items/Armours/Helmets/FourHelmetStr2";
+    let helm11 = "Metadata/Items/Armours/Helmets/FourHelmetStr11";
+    let replacements = [body10.into(), helm11.into()];
+    for order in [[body15, helm2], [helm2, body15]] {
+        let session = open(
+            pack,
             BuildSpec {
-                skill_level: Some(("Melee1HMacePlayer".into(), 20)),
-                equipped_bases: vec![
-                    (
-                        SlotKind::WeaponMain,
-                        "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1"
-                            .into(),
-                    ),
-                    (
-                        SlotKind::WeaponOff,
-                        "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
-                    ),
-                ],
+                equipped_bases: order.map(|id| (SlotKind::Armour, id.into())).into(),
                 skip_base_implicits: true,
                 ..Default::default()
             },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let rp_sh = pobr_planner::rank_passives(&mace_sh, &[10500, 6689], MetricId::CombinedDps, 5);
-        assert!(rp_sh.baseline_complete && rp_sh.incomplete.is_empty());
-        assert_eq!(rp_sh.ranked.len(), 2);
-        assert_eq!(rp_sh.ranked[0].id, "6689");
-        assert!((rp_sh.ranked[0].pct_change - 10.0).abs() < 1e-4);
-        assert_eq!(rp_sh.ranked[1].id, "10500");
-        assert!(rp_sh.ranked[1].delta.abs() < 1e-9);
+        );
+        let report = rank_base_items(&session, SlotKind::Armour, &replacements, Armour, 5);
+        assert!(
+            report.baseline_complete && report.incomplete.is_empty(),
+            "{order:?}"
+        );
+        assert_close(report.baseline, 650.0, 1e-6);
+        assert_after(&report.ranked[0], helm11, 876.0, 1e-6);
+        assert_after(&report.ranked[1], body10, 470.0, 1e-6);
+    }
 
-        let sw_base = BuildSpec {
-            skill_level: Some(("ShieldWallPlayer".into(), 20)),
-            equipped_bases: vec![(
-                SlotKind::WeaponOff,
-                "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
-            )],
+    let rings = open(
+        pack,
+        BuildSpec {
+            equipped_bases: vec![
+                (SlotKind::Jewellery, "Metadata/Items/Rings/Ring1".into()),
+                (SlotKind::Jewellery, "Metadata/Items/Rings/Ring2".into()),
+            ],
             skip_base_implicits: true,
             ..Default::default()
-        };
-        let r_sw0 = Session::open_with_pack(sw_base.clone(), Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
-        let mut sw_mt = sw_base;
-        sw_mt.allocated_passives.push(10500);
-        let r_sw1 = Session::open_with_pack(sw_mt, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
-        assert!(
-            r_sw1.metrics[&MetricId::CombinedDps] > r_sw0.metrics[&MetricId::CombinedDps] * 1.35
-        );
+        },
+    );
+    let ambiguous = rank_base_items(
+        &rings,
+        SlotKind::Jewellery,
+        &["Metadata/Items/Rings/Ring3".into()],
+        MaxLife,
+        5,
+    );
+    assert_rejected(&ambiguous, 1);
+}
 
-        // Codex 0b04b91c #2: `EquipBase` targets exact Armour sub-slot order-independently and
-        //                    fails closed when multiple items match the same sub-slot (e.g. 2 rings).
-        let body15 = "Metadata/Items/Armours/BodyArmours/FourBodyStr15".to_string();
-        let body10 = "Metadata/Items/Armours/BodyArmours/FourBodyStr10".to_string();
-        let helm2 = "Metadata/Items/Armours/Helmets/FourHelmetStr2".to_string();
-        let helm11 = "Metadata/Items/Armours/Helmets/FourHelmetStr11".to_string();
-        for init in [
-            vec![
-                (SlotKind::Armour, body15.clone()),
-                (SlotKind::Armour, helm2.clone()),
-            ],
-            vec![
-                (SlotKind::Armour, helm2.clone()),
-                (SlotKind::Armour, body15.clone()),
-            ],
-        ] {
-            let s = Session::open_with_pack(
-                BuildSpec {
-                    equipped_bases: init,
-                    skip_base_implicits: true,
-                    ..Default::default()
-                },
-                Arc::clone(&pack),
-            )
-            .unwrap();
-            let rb = pobr_planner::rank_base_items(
-                &s,
-                SlotKind::Armour,
-                &[body10.clone(), helm11.clone()],
-                MetricId::Armour,
-                5,
-            );
-            assert!(rb.baseline_complete && rb.incomplete.is_empty());
-            assert!((rb.baseline - 650.0).abs() < 1e-6);
-            assert_eq!(rb.ranked[0].id, helm11);
-            assert!((rb.ranked[0].after - 876.0).abs() < 1e-6);
-            assert_eq!(rb.ranked[1].id, body10);
-            assert!((rb.ranked[1].after - 470.0).abs() < 1e-6);
-        }
-        let two_rings = Session::open_with_pack(
-            BuildSpec {
-                equipped_bases: vec![
-                    (SlotKind::Jewellery, "Metadata/Items/Rings/Ring1".into()),
-                    (SlotKind::Jewellery, "Metadata/Items/Rings/Ring2".into()),
-                ],
-                skip_base_implicits: true,
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let rb_ambig = pobr_planner::rank_base_items(
-            &two_rings,
-            SlotKind::Jewellery,
-            &["Metadata/Items/Rings/Ring3".into()],
-            MetricId::MaxLife,
-            5,
-        );
-        assert!(rb_ambig.ranked.is_empty() && rb_ambig.incomplete.len() == 1);
+fn check_lightning_passives(pack: &Arc<GamePack>) {
+    // Elemental and lightning skill speed must leave per-element damage isolated.
+    let bolt = open(pack, skill(BOLT, &[]));
+    let speed = rank_passives(&bolt, &[3544, 13738], CombinedDps, 5);
+    assert!(speed.baseline_complete && speed.incomplete.is_empty());
+    assert_after(&speed.ranked[0], "13738", 422.94, 1e-4);
+    assert_after(&speed.ranked[1], "3544", 402.5, 1e-4);
+    let both = open(
+        pack,
+        BuildSpec {
+            allocated_passives: vec![5088, 13576],
+            ..skill(BOLT, &[])
+        },
+    )
+    .eval(&[CombinedDps]);
+    assert!(both.complete);
+    assert_close(both.metrics[&CombinedDps], 371.0, 1e-4);
 
-        // Codex 0b04b91c #3: Elemental & Lightning skill speed apply to `LightningBoltPlayer`
-        //                    in `stage4_rates` without polluting per-element damage isolation.
-        let lb_spd = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let rp_spd = pobr_planner::rank_passives(&lb_spd, &[3544, 13738], MetricId::CombinedDps, 5);
-        assert!(rp_spd.baseline_complete && rp_spd.incomplete.is_empty());
-        assert_eq!(rp_spd.ranked[0].id, "13738");
-        assert!((rp_spd.ranked[0].after - 422.94).abs() < 1e-4);
-        assert_eq!(rp_spd.ranked[1].id, "3544");
-        assert!((rp_spd.ranked[1].after - 402.5).abs() < 1e-4);
-        let r_both_spd = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                allocated_passives: vec![5088, 13576],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
-        assert!(r_both_spd.complete);
-        assert!((r_both_spd.metrics[&MetricId::CombinedDps] - 371.0).abs() < 1e-4);
-
-        // Codex 0b04b91c #4: Electrocute Buildup (`5564`) must fail closed (`Unmodeled`) and
-        //                    NEVER inflate ShockEffect like genuine Shock Effect (`1953`).
-        let lb_shk = Session::open_with_pack(
-            BuildSpec {
-                skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                scenario: ScenarioInput {
-                    enemy_ailment_threshold: Some(1000.0),
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
-        .unwrap();
-        let rp_shk = pobr_planner::rank_passives(&lb_shk, &[5564, 1953], MetricId::ShockEffect, 5);
-        assert!(rp_shk.baseline_complete);
-        assert!((rp_shk.baseline - 0.20).abs() < 1e-6);
-        assert_eq!(rp_shk.ranked.len(), 1);
-        assert_eq!(rp_shk.ranked[0].id, "1953");
-        assert!((rp_shk.ranked[0].after - 0.23).abs() < 1e-6);
-        assert_eq!(rp_shk.incomplete.len(), 1);
-        assert_eq!(rp_shk.incomplete[0].id, "5564");
-        assert!((rp_shk.incomplete[0].after - 0.20).abs() < 1e-6);
-    }
+    // Electrocute buildup (5564) cannot stand in for shock effect (1953).
+    let mut build = skill(BOLT, &[]);
+    build.scenario.enemy_ailment_threshold = Some(1000.0);
+    let shock = rank_passives(&open(pack, build), &[5564, 1953], ShockEffect, 5);
+    assert!(shock.baseline_complete);
+    assert_close(shock.baseline, 0.20, 1e-6);
+    assert_after(only_ranked(&shock), "1953", 0.23, 1e-6);
+    assert_eq!(shock.incomplete.len(), 1);
+    assert_after(&shock.incomplete[0], "5564", 0.20, 1e-6);
 }
 
 #[test]
