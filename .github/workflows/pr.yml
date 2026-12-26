@@ -3,11 +3,11 @@ name: PR Checks (PoBR v2)
 on:
   pull_request:
     branches: [master]
-  push:
-    branches: [refactor/pobr-next]
+  workflow_dispatch:
 
 jobs:
   hygiene-and-rust:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +43,7 @@ jobs:
           cargo test -p pobr-planner --test e4_planner_and_batch_perf --test m3_planner_domains
 
   sdk-worker-web:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
