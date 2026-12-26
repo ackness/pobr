@@ -5,7 +5,7 @@ use crate::rules::{ConditionKey, FlagId, ModKey, TagMask, TargetSel};
 use crate::types::{DamageType, SlotKind};
 
 use super::mod_store::StatSnapshot;
-use super::{ActorInputs, BuildSpec, FlaskReport, flasks};
+use super::{ActorInputs, BuildSpec, FlaskReport, buffs::BuffInput, flasks};
 
 const INHERENT_MANA_REGEN_FRAC_PS: f64 = 0.04;
 const INHERENT_BLOCK_CHANCE_MAX: f64 = 50.0;
@@ -30,6 +30,7 @@ pub(crate) struct Survival {
     pub evade_chance: Option<f64>,
     pub block_chance: f64,
     pub ehp: Option<f64>,
+    pub companion_hit_taken: Option<f64>,
     pub chaos_es_absorbed: f64,
     pub chaos_life_taken: f64,
     pub spirit: f64,
@@ -108,6 +109,7 @@ pub(super) fn evaluate_survival(
     build: &BuildSpec,
     actors: &ActorInputs,
     items: Vec<flasks::Equipped<'_>>,
+    buffs: &[BuffInput],
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
@@ -394,13 +396,19 @@ pub(super) fn evaluate_survival(
     } else {
         uses.guard
     };
-    let full_pool = (life_before_hit + eff_es + mom_pool + active_guard).max(0.0);
+    let (share, available) = BuffInput::hit_share(buffs, mods, &snap, gate);
+    let redirect = |hit: f64| (hit * share).min(available);
+    let pool = |es: f64| {
+        let own = (life_before_hit + es + mom_pool + active_guard).max(0.);
+        own + redirect(own / (1. - share))
+    };
+    let full_pool = pool(eff_es);
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
         eff_es
     } else {
         eff_es * 0.5
     };
-    let chaos_pool = (life_before_hit + es_chaos_cap + mom_pool + active_guard).max(0.0);
+    let chaos_pool = pool(es_chaos_cap);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
     let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
@@ -522,7 +530,8 @@ pub(super) fn evaluate_survival(
         if has_ci || build.scenario.incoming_chaos_hit <= 0.0 {
             (0.0, 0.0)
         } else {
-            let inc_ch = build.scenario.incoming_chaos_hit;
+            let raw = build.scenario.incoming_chaos_hit;
+            let inc_ch = raw - redirect(raw);
             let absorbed = inc_ch.min(es_chaos_cap);
             let after_es = (inc_ch - absorbed).max(0.0);
             let mana_taken = (after_es * mom_frac).min(max_mana.max(0.0));
@@ -606,9 +615,14 @@ pub(super) fn evaluate_survival(
             };
             1.0 - p * deflect_red
         });
-    let ehp = build.scenario.enemy_hit().and_then(|dmg| {
+    let hit = build.scenario.enemy_hit().map(|dmg| {
         let dealt = mods.view(TargetSel::Enemy, &snap).mult(K::Damage, none);
-        let (nc, ch) = split_hit(dmg.map(|v| v * dealt));
+        (dmg, split_hit(dmg.map(|v| v * dealt)))
+    });
+    let companion_hit_taken = hit
+        .filter(|_| share > 0.)
+        .map(|(_, (nc, ch))| redirect(nc + ch));
+    let ehp = hit.and_then(|(dmg, (nc, ch))| {
         let drain = (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
         let eff_block = (block_chance / 100.0) * (1.0 - block_dmg_taken);
         let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
@@ -678,6 +692,7 @@ pub(super) fn evaluate_survival(
             evade_chance,
             block_chance,
             ehp,
+            companion_hit_taken,
             chaos_es_absorbed,
             chaos_life_taken,
             spirit,

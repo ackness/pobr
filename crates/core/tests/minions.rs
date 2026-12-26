@@ -205,6 +205,34 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
         approx(r.buff_stats["WolfPackPlayer"]["minion_elem_resist"], 30.);
     }
     b.skill_level = Some((wolf.into(), 20));
+    b.linked_supports = vec!["SupportRomirasRequitalPlayer".into()];
+    b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    use MetricId::{LifeRegen, PhysMaxHit};
+    let share = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[PhysMaxHit, LifeRegen]);
+    let protected = share(&b);
+    assert!(
+        protected.complete,
+        "{:?}",
+        protected.coverage_gate.unsupported
+    );
+    let row = &protected.buff_stats[wolf];
+    approx(row["companion_hit_taken"], 100.);
+    approx(row["companion_life_recoup"], 200.);
+    for missing in [99.99, 100.] {
+        b.scenario.vars.insert(V::MissingCompanionLifePct, missing);
+        let hurt = share(&b);
+        let cap = row["minion_max_life"] * row["pack_size"] * (1. - missing / 100.);
+        approx(hurt.buff_stats[wolf]["companion_hit_taken"], cap);
+        approx(
+            hurt.metrics[&PhysMaxHit],
+            protected.metrics[&PhysMaxHit] * 0.9 + cap,
+        );
+        approx(hurt.metrics[&LifeRegen], protected.metrics[&LifeRegen]);
+    }
+    b.active_buff_supports
+        .push(("WolfPackPlayer".into(), "SupportLoyaltyPlayer".into()));
+    assert!(!share(&b).complete);
+    b.active_buff_supports.pop();
     b.active_minion = Some(("SkeletonArcherPlayerSummoned".into(), 20, 1));
     let r = eval_pack(&pack, b, &[MetricId::MinionDps]);
     assert!(!r.complete);

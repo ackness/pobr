@@ -14,6 +14,17 @@ impl LocalBonuses {
         self.count == 0
     }
 
+    pub fn bind_share(&mut self, support: &SkillStatSetRecord, slots: &mut Vec<StatSlot>) {
+        use super::{RECOUP, SHARE};
+        let fraction = support.constant(SHARE);
+        let recoup = support.constant(RECOUP);
+        if self.share == 0. && fraction > 0. && fraction < 100. && recoup >= 0. {
+            self.share = fraction / 100.;
+            self.recoup = recoup / 100.;
+            slots.retain(|s| s.stat_id != SHARE && s.stat_id != RECOUP);
+        }
+    }
+
     pub fn bind(
         &mut self,
         slot: &StatSlot,

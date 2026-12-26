@@ -102,6 +102,7 @@ const SCENARIO_VARS: readonly string[] = [
   "metres_moved_during_skill",
   "melee_attacks_used_recently",
   "prior_melee_attacks",
+  "missing_companion_life_pct",
   "normal_kills_during_skill",
   "magic_kills_during_skill",
   "rare_or_unique_kills_during_skill",

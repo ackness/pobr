@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::{ModStore, StatSnapshot, skill_elem_mask, skill_types_to_mask, survival::Survival};
 use crate::StatSlot;
 use crate::plugins::companions::CompanionPack;
-use crate::resolve::has_ci;
+use crate::resolve::{UnsupLog, has_ci};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
 
 const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
@@ -21,6 +21,9 @@ fn can_cast(set: &SkillStatSetRecord) -> bool {
         .any(|t| has_ci(&set.skill_types, t))
 }
 
+const SHARE: &str = "support_loyalty_parent_damage_takes_%_from_companion_life";
+const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner";
+
 #[derive(Default)]
 pub(crate) struct LocalBonuses {
     count: usize,
@@ -29,6 +32,8 @@ pub(crate) struct LocalBonuses {
     cooldown: f64,
     double_uses: bool,
     death_delay: f64,
+    share: f64,
+    recoup: f64,
     glory: Option<f64>,
     remnant_effect: f64,
     pickup: f64,
@@ -207,6 +212,43 @@ impl BuffInput {
         self.only_flame.is_some()
     }
 
+    // One fraction is shared by the eligible pack. Never add fractions from multiple links.
+    pub(super) fn hit_share(
+        buffs: &[Self],
+        mods: &ModStore,
+        snap: &StatSnapshot,
+        gate: &mut crate::CoverageGate,
+    ) -> (f64, f64) {
+        let eligible = || buffs.iter().filter(|b| b.local.share > 0.);
+        let Some(buff) = eligible().next() else {
+            return (0., 0.);
+        };
+        if let Some(group) = &buff.pack
+            && eligible().nth(1).is_none()
+        {
+            let view = mods
+                .view(TargetSel::Minion, snap)
+                .for_skill(&buff.local.mods);
+            let missing = snap
+                .var(crate::ScenarioVar::MissingCompanionLifePct)
+                .clamp(0., 100.);
+            let capacity = group.member.max_life(view, CompanionPack::ATTACK)
+                * group.size
+                * (1. - missing / 100.);
+            gate.modeled_slots += 1;
+            return (buff.local.share, capacity);
+        }
+        for b in eligible() {
+            gate.unsupported.log(
+                &b.id,
+                SHARE,
+                b.local.share * 100.,
+                "ambiguous_companion_redirect",
+            );
+        }
+        (0., 0.)
+    }
+
     pub(super) fn settle(
         &self,
         mods: &ModStore,
@@ -259,6 +301,18 @@ impl BuffInput {
                     "pack_first_revive",
                     l.death_delay + 8. / (1. + group.revival_speed / 100.),
                 );
+            }
+            if l.share > 0.
+                && let Some(n) = survival.companion_hit_taken
+            {
+                put("companion_hit_taken", n);
+                if l.recoup > 0. {
+                    put("companion_life_recoup", n * l.recoup);
+                    gate.modeled_slots += 1;
+                }
+            } else if l.recoup > 0. {
+                gate.unsupported
+                    .log(&self.id, RECOUP, 100. * l.recoup, "missing_companion_hit");
             }
             gate.modeled_slots += 3;
         }

@@ -440,7 +440,7 @@ pub(crate) fn evaluate_pipeline(
         g.unsupported.extend(actors.unexecuted.iter().cloned());
     }
     let (mut survival, mut snap, flasks) =
-        survival::evaluate_survival(build, &actors, flasks, &mut resolved.coverage_gate);
+        survival::evaluate_survival(build, &actors, flasks, &buffs, &mut resolved.coverage_gate);
     let mut buff_stats = BTreeMap::new();
     for buff in buffs {
         let row = buff.settle(

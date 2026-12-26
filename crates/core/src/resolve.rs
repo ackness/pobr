@@ -2273,7 +2273,7 @@ impl<'a> ResolveCtx<'a> {
                 let level = pack
                     .find_skill_level(sup, 0, 1)
                     .or_else(|| pack.skill_level_slice(sup, 0).first());
-                let slots = collect_skill_slots(
+                let mut slots = collect_skill_slots(
                     set,
                     level.map_or(&[][..], |r| r.level_stats.as_slice()),
                     false,
@@ -2281,6 +2281,9 @@ impl<'a> ResolveCtx<'a> {
                 if slots.is_empty() {
                     self.unsup.log0(instance, sup, "empty_support_effect");
                     continue;
+                }
+                if eligible && buff.pack_member.is_some() {
+                    bonus.local.bind_share(set, &mut slots);
                 }
                 let mut player = Vec::new();
                 for slot in slots {

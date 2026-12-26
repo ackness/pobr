@@ -340,6 +340,7 @@ pub enum ScenarioVar {
     EnemiesFrozenLastEightSeconds,
     MissingManaPct,
     MissingLifePct,
+    MissingCompanionLifePct,
     SecondsSinceLowLifeRecovery,
     MissingEnergyShieldPct,
     SelfCurses,
