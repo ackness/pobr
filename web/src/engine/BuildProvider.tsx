@@ -193,7 +193,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
           { pushUndo: true, buildName: title },
         );
       }
-      resetAnalysis(true);
+      resetAnalysis();
       return result;
     },
     [

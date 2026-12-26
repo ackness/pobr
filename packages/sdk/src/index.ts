@@ -174,6 +174,7 @@ export interface BatchEvalResult {
   values: number[];
   complete: boolean[];
   unsupported_counts: number[];
+  added_unsupported_counts: number[];
 }
 
 export interface RankedCandidate {
@@ -184,12 +185,14 @@ export interface RankedCandidate {
   pct_change: number;
   complete: boolean;
   unsupported_count: number;
+  added_unsupported_count: number;
 }
 
 export interface CandidatePlanReport {
   metric: MetricId;
   baseline: number;
   baseline_complete: boolean;
+  baseline_unsupported_count: number;
   ranked: RankedCandidate[];
   incomplete: RankedCandidate[];
 }

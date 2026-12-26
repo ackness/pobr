@@ -513,6 +513,7 @@ export interface BatchEvalResult {
   values: number[];
   complete: boolean[];
   unsupported_counts: number[];
+  added_unsupported_counts: number[];
 }
 
 export interface WhatIfDelta {
@@ -539,12 +540,14 @@ export interface RankedCandidate {
   pct_change: number;
   complete: boolean;
   unsupported_count: number;
+  added_unsupported_count: number;
 }
 
 export interface CandidatePlanReport {
   metric: MetricId;
   baseline: number;
   baseline_complete: boolean;
+  baseline_unsupported_count: number;
   ranked: RankedCandidate[];
   incomplete: RankedCandidate[];
 }
@@ -552,7 +555,7 @@ export interface CandidatePlanReport {
 export interface PlanRequest {
   build: BuildSpec;
   kind: PlanKind;
-  candidates: Array<string | number | SupportSpec>;
+  candidates: Array<string | number | SupportSpec | { gem: string; buffs?: string[] }>;
   slot?: SlotKind;
   metric: MetricId;
   top_k: number;

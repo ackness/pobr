@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
   LoaderCircleIcon,
   PlusIcon,
   SearchIcon,
@@ -20,9 +18,10 @@ import {
   useBuild,
 } from "../../engine/BuildProvider";
 import { isSupportCompatibleWithSkill } from "../../engine/catalog";
-import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { formatMetricValue } from "../../engine/format";
 import type { ParsedGemMeta } from "../../engine/pobXmlMeta";
-import { cloneBuildSpec } from "../../engine/presets";
+import { useManualAnalysis } from "../../engine/useEvaluation";
+import { PlanReportTable } from "../shared/PlanReportTable";
 import type { MetricId, UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
@@ -88,16 +87,6 @@ const SUPPORT_RANK_METRICS: readonly MetricId[] = [
   "life_regen",
 ];
 
-interface RankedSupportRow {
-  id: string;
-  name: string;
-  afterVal: number;
-  delta: number;
-  pct: number;
-  complete: boolean;
-  addedUnsupported: number;
-}
-
 function gemRoleKey(entry: UiSkillEntry | undefined): TranslationKey {
   const types = entry?.types ?? [];
   if (types.includes("Banner")) return "skills.roleBanner";
@@ -133,7 +122,7 @@ export function SkillsPanel() {
     toggleActiveBuff,
     setActiveBuffLevel,
     setActiveMinion,
-    evalSpec,
+    runPlan,
     notify,
   } = useBuild();
 
@@ -147,14 +136,8 @@ export function SkillsPanel() {
   const [buffQuery, setBuffQuery] = useState("");
   const [minionQuery, setMinionQuery] = useState("");
   const [rankMetric, setRankMetric] = useState<MetricId | null>(null);
-  const [rankingSupports, setRankingSupports] = useState(false);
-  const [rankedSupports, setRankedSupports] = useState<
-    RankedSupportRow[] | null
-  >(null);
-
   useEffect(() => {
     setInspectedGroupId(activeSkillGroupId);
-    setRankedSupports(null);
   }, [activeSkillGroupId]);
 
   const activeSkillId = build.skill_level?.[0] ?? null;
@@ -348,7 +331,6 @@ export function SkillsPanel() {
   const handleAddActiveSkill = (entry: UiSkillEntry) => {
     addSkillGroup(entry.id, localizeSkill(entry.id));
     setNewSkillQuery("");
-    setRankedSupports(null);
   };
 
   const handleSocketSkillIntoGroup = (entry: UiSkillEntry) => {
@@ -445,91 +427,20 @@ export function SkillsPanel() {
     }
   };
 
-  /**
-   * Evaluates ALL compatible real GamePack v3 support gems for the inspected skill group:
-   * - Buff/Aura/Banner/Curse group: injects `(buffId, sup.id)` into `active_buff_supports`
-   *   and evaluates against the build's live main calculation skill (modelling aura/banner/curse/herald
-   *   effect, +gem level, +quality, and persistent buff supports like Vitality/Precision/Heightened Curse).
-   * - Main active skill group (or standalone active skill): evaluates via `linked_supports`.
-   * - Non-main active damage group: evaluates with that group temporarily active via `applySkillGroupToBuild`.
-   */
-  const handleRankRealSupports = async () => {
-    if (!catalog) return;
-    const metric = effectiveRankMetric;
-    const pool = catalog.supportSkills.filter(
-      (s) =>
-        Boolean(s.base_id) &&
-        !inspectedLinkedSet.has(s.id) &&
-        isSupportCompatibleWithGroup(s),
-    );
-
-    const baseSpec =
-      inspectedGroup && !isInspectingMainGroup && !isBuffAuraGroup
+  const supportRequest = useMemo(() => {
+    if (!catalog || !inspectedPrimaryId) return null;
+    return (signal: AbortSignal) => {
+      const target = inspectedGroup && !isInspectingMainGroup && !isBuffAuraGroup
         ? applySkillGroupToBuild(build, inspectedGroup, catalog)
-        : cloneBuildSpec(build);
-
-    setRankingSupports(true);
-    try {
-      const baseRep =
-        inspectedGroup && !isInspectingMainGroup && !isBuffAuraGroup
-          ? await evalSpec(baseSpec)
-          : evalReport ?? (await evalSpec(baseSpec));
-      const baseVal = baseRep.metrics[metric] ?? 0;
-      const baseUnsup = baseRep.coverage_gate.unsupported.length;
-
-      const results: RankedSupportRow[] = [];
-      for (const sup of pool) {
-        const spec = cloneBuildSpec(baseSpec);
-        if (isBuffAuraGroup) {
-          const existing = spec.active_buff_supports ?? [];
-          const added: Array<[string, string]> = inspectedBuffIds.map((bf) => [
-            bf,
-            sup.id,
-          ]);
-          spec.active_buff_supports = [...existing, ...added];
-        } else {
-          spec.linked_supports = [...(spec.linked_supports ?? []), sup.id];
-        }
-        try {
-          const rep = await evalSpec(spec);
-          const afterVal = rep.metrics[metric] ?? baseVal;
-          const delta = afterVal - baseVal;
-          const pct = baseVal > 0 ? (delta / baseVal) * 100 : 0;
-          const addedUnsupported = Math.max(
-            0,
-            rep.coverage_gate.unsupported.length - baseUnsup,
-          );
-          results.push({
-            id: sup.id,
-            name: localizeSkill(sup.id),
-            afterVal,
-            delta,
-            pct,
-            complete: rep.complete,
-            addedUnsupported,
-          });
-        } catch {
-          // ignore invalid single candidate
-        }
-      }
-      // Positive gains FIRST (clean before incomplete), then delta descending
-      results.sort((a, b) => {
-        const aPos = a.delta > 1e-6;
-        const bPos = b.delta > 1e-6;
-        if (aPos !== bPos) return aPos ? -1 : 1;
-        if (aPos && bPos) {
-          if (Math.abs(b.delta - a.delta) > 1e-6) return b.delta - a.delta;
-        }
-        if ((a.addedUnsupported === 0) !== (b.addedUnsupported === 0)) {
-          return a.addedUnsupported === 0 ? -1 : 1;
-        }
-        return b.delta - a.delta;
-      });
-      setRankedSupports(results.slice(0, 15));
-    } finally {
-      setRankingSupports(false);
-    }
-  };
+        : build;
+      const candidates = catalog.supportSkills
+        .filter((s) => s.base_id && !inspectedLinkedSet.has(s.id) && isSupportCompatibleWithGroup(s))
+        .map((s) => ({ gem: s.id, buffs: isBuffAuraGroup ? inspectedBuffIds : undefined }));
+      return runPlan({ kind: "supports", candidates, metric: effectiveRankMetric, top_k: 15 }, signal, target);
+    };
+  }, [build, catalog, inspectedPrimaryId, inspectedGroup, isInspectingMainGroup, isBuffAuraGroup,
+      inspectedBuffIds, inspectedLinkedSet, groupCompatTargets, effectiveRankMetric, runPlan]);
+  const ranking = useManualAnalysis(supportRequest);
 
   /* ── Empty State (building a brand-new BD from scratch) ── */
   if (!activeSkillId && skillGroups.length === 0) {
@@ -760,7 +671,6 @@ export function SkillsPanel() {
                         type="button"
                         onClick={() => {
                           setInspectedGroupId(grp.id);
-                          setRankedSupports(null);
                         }}
                         className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                       >
@@ -1455,7 +1365,6 @@ export function SkillsPanel() {
                   value={effectiveRankMetric}
                   onChange={(e) => {
                     setRankMetric(e.target.value as MetricId);
-                    setRankedSupports(null);
                   }}
                   className="h-[var(--control-h)] rounded-app-sm border border-border bg-bg px-2 text-xs text-fg"
                 >
@@ -1468,107 +1377,26 @@ export function SkillsPanel() {
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={rankingSupports || !inspectedPrimaryId}
-                  onClick={() => void handleRankRealSupports()}
+                  disabled={ranking.pending || !inspectedPrimaryId}
+                  onClick={() => void ranking.run()}
                 >
-                  {rankingSupports ? (
+                  {ranking.pending ? (
                     <LoaderCircleIcon className="size-3.5 animate-spin" />
                   ) : null}
-                  {rankingSupports ? t("skills.ranking") : t("skills.rankAction")}
+                  {ranking.pending ? t("skills.ranking") : t("skills.rankAction")}
                 </Button>
               </div>
             </div>
 
-            {rankedSupports && rankedSupports.length > 0 ? (
-              <div className="overflow-x-auto rounded-app-sm border border-border">
-                <table className="w-full border-collapse text-xs">
-                  <thead className="bg-surface-raised text-muted">
-                    <tr className="border-b border-border text-left">
-                      <th className="py-2 px-2.5 font-medium w-8">#</th>
-                      <th className="py-2 px-2.5 font-medium">
-                        {t("plan.colCandidate")}
-                      </th>
-                      <th className="py-2 px-2.5 font-medium text-right">
-                        {t("plan.colValue")}
-                      </th>
-                      <th className="py-2 px-2.5 font-medium text-right">
-                        {t("plan.colDelta")}
-                      </th>
-                      <th className="py-2 px-2.5 font-medium">
-                        {t("plan.colStatus")}
-                      </th>
-                      <th className="py-2 px-2.5 font-medium text-right">
-                        {t("plan.colAction")}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border bg-surface">
-                    {rankedSupports.map((row, idx) => (
-                      <tr
-                        key={row.id}
-                        className="h-[var(--row-h)] hover:bg-surface-raised/60"
-                      >
-                        <td className="px-2.5 font-mono text-muted">
-                          {idx + 1}
-                        </td>
-                        <td className="px-2.5 font-medium text-fg">
-                          {row.name}
-                        </td>
-                        <td className="px-2.5 text-right font-mono tabular-nums">
-                          {formatMetricValue(effectiveRankMetric, row.afterVal)}
-                        </td>
-                        <td
-                          className={`px-2.5 text-right font-mono tabular-nums font-medium ${
-                            row.delta > 0
-                              ? "text-positive"
-                              : row.delta < 0
-                                ? "text-negative"
-                                : "text-muted"
-                          }`}
-                        >
-                          {formatDelta(row.delta, effectiveRankMetric)}{" "}
-                          <span className="opacity-80">
-                            ({formatPct(row.pct)})
-                          </span>
-                        </td>
-                        <td className="px-2.5">
-                          {row.complete ? (
-                            <Badge variant="positive">
-                              <CheckCircle2Icon className="size-3" />
-                              {t("plan.complete")}
-                            </Badge>
-                          ) : row.addedUnsupported === 0 ? (
-                            <Badge variant="positive">
-                              <CheckCircle2Icon className="size-3" />
-                              {t("tree.deltaClean")}
-                            </Badge>
-                          ) : (
-                            <Badge variant="warning">
-                              <AlertTriangleIcon className="size-3" />
-                              {t("tree.addsUnsupported", {
-                                count: row.addedUnsupported,
-                              })}
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="px-2.5 text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={inspectedLinkedSet.has(row.id)}
-                            onClick={() => handleLinkSupport(row.id)}
-                          >
-                            {t("skills.applySupport")}
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : rankedSupports && rankedSupports.length === 0 ? (
-              <p className="text-xs text-muted">{t("skills.plannerNoGain")}</p>
-            ) : null}
+            {ranking.error && <p className="text-xs text-negative">{ranking.error}</p>}
+            {ranking.data && (
+              <PlanReportTable
+                report={ranking.data}
+                applyLabel={t("skills.applySupport")}
+                onApply={handleLinkSupport}
+                formatCandidate={localizeSkill}
+              />
+            )}
           </section>
         </div>
       </div>

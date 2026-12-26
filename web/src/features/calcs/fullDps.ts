@@ -12,10 +12,15 @@ export const DPS_COLUMNS = [
   "combined_dps",
 ] as const;
 
-export function damageGroups(groups: ParsedSkillGroup[], catalog: CatalogIndex | null) {
+export function damageGroups(
+  groups: ParsedSkillGroup[],
+  catalog: CatalogIndex | null,
+  activeWeaponSet: 1 | 2 | 3 = 1,
+) {
   return groups.flatMap((group, index) => {
+    if (!group.enabled || group.sets?.[activeWeaponSet - 1] === false) return [];
     const gem = enabledActiveGem(group, catalog);
-    if (!group.enabled || !gem || isBuffLikeSkill(gem.skillId, catalog)) return [];
+    if (!gem || isBuffLikeSkill(gem.skillId, catalog)) return [];
     return [{ group, gem, index }];
   });
 }

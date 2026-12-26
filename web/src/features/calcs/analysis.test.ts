@@ -24,6 +24,17 @@ const group: ParsedSkillGroup = {
 };
 const signal = new AbortController().signal;
 
+test("Full DPS only includes skills available on the current weapon set", () => {
+  const groups = [
+    { ...group, sets: [true, false, false] },
+    { ...group, id: "B", sets: [false, true, false] },
+    { ...group, id: "C" },
+  ] satisfies ParsedSkillGroup[];
+  expect(damageGroups(groups, null, 1).map((g) => g.group.id)).toEqual(["A", "C"]);
+  expect(damageGroups(groups, null, 2).map((g) => g.group.id)).toEqual(["B", "C"]);
+  expect(damageGroups(groups, null, 3).map((g) => g.group.id)).toEqual(["C"]);
+});
+
 test("Full DPS batches selected groups once, preserves gem settings and respects engine metric order and coverage", async () => {
   const groups = damageGroups(
     [
@@ -257,7 +268,6 @@ test("cancelling attribution stops queued probes even if an adapter finishes the
       build: { ...createBlankBuild(), linked_supports: ["A", "B"] },
       catalog: null,
       slotItemIds: {},
-      slotItemTexts: {},
       slotItemTexts: {},
       jewelSocketItemIds: {},
     },

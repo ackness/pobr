@@ -7,9 +7,9 @@ import { useAnalysis } from "./useAnalysis";
 
 export function FullDpsView() {
   const { t } = useI18n();
-  const { skillGroups, build, catalog, evalBatch, localizeSkill, setIncludeInFullDps } =
+  const { skillGroups, activeWeaponSet, build, catalog, evalBatch, localizeSkill, setIncludeInFullDps } =
     useBuild();
-  const groups = useMemo(() => damageGroups(skillGroups, catalog), [skillGroups, catalog]);
+  const groups = useMemo(() => damageGroups(skillGroups, catalog, activeWeaponSet), [skillGroups, catalog, activeWeaponSet]);
   const run = useMemo(
     () =>
       groups.some(({ group }) => group.includeInFullDps)

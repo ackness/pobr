@@ -268,15 +268,14 @@ export function useEvaluation(
   }, [previewWhatIf, build, whatIfPatches]);
   const whatIf = useManualAnalysis(whatIfRequest);
   const runPlan = useCallback(
-    (req: Omit<PlanRequest, "build">, signal: AbortSignal) =>
-      adapter.plan({ ...req, build }, signal),
+    (req: Omit<PlanRequest, "build">, signal: AbortSignal, target = build) =>
+      adapter.plan({ ...req, build: target }, signal),
     [adapter, build],
   );
-  const resetAnalysis: (clearError?: boolean) => void = clearWhatIfPatches;
 
   return {
     adapter,
-    resetAnalysis,
+    resetAnalysis: clearWhatIfPatches,
     evaluation: {
       apiBase,
       setApiBase,
