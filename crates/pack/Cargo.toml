@@ -1,0 +1,17 @@
+[package]
+name = "pobr-pack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+crc32fast = { workspace = true }
+flate2 = { workspace = true }
+pobr-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,702 @@
+//! Public evaluation session, typed metrics, `BuildPatch`, and `eval_batch`.
+//! Internal `ModStore` and intermediate stages remain strictly private.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::calc::{BuildSpec, StageOutputs, SupportSpec, evaluate_pipeline};
+use crate::pack::GamePack;
+use crate::resolve::{UnsupLog, has_unresolved_pack_refs, resolve_build_with_pack};
+use crate::rules::{BindingRegistry, ConditionKey, CoverageGate, ScenarioVar};
+use crate::rules_items::build_default_registry;
+use crate::types::{SourceInstanceId, SourcePacket, StatOrigin, StatSlot};
+
+/// Strongly-typed public metric identifiers (replaces 348-field `OutputTable`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricId {
+    CombinedDps,
+    HitDps,
+    CombinedAps,
+    MainHandAps,
+    OffHandAps,
+    MainHandAvgHit,
+    OffHandAvgHit,
+    ProjectileCount,
+    IgniteMult,
+    IgniteDps,
+    BleedDps,
+    PoisonDps,
+    ShockEffect,
+    IgniteChance,
+    BleedChance,
+    PoisonChance,
+    ShockChance,
+    TotalTriggerRate,
+    MaxLife,
+    MaxMana,
+    MaxEs,
+    Armour,
+    Evasion,
+    FireRes,
+    ColdRes,
+    LightningRes,
+    ChaosRes,
+    PhysMaxHit,
+    FireMaxHit,
+    ColdMaxHit,
+    LightningMaxHit,
+    ChaosMaxHit,
+    WorstMaxHit,
+    Ehp,
+    CritChance,
+    CritMult,
+    LifeRegen,
+    ManaRegen,
+    EvadeChance,
+    BlockChance,
+    ChaosEsAbsorbed,
+    ChaosLifeTaken,
+    AllyInPresenceBonusDamage,
+    AllyOutOfPresenceBonusDamage,
+    MinionDps,
+    MinionMaxLife,
+    MinionAps,
+    MinionElemResist,
+    MinionChaosResist,
+    MinionLifeRegen,
+    MinionGloryGenMult,
+    MinionRageRegen,
+    // Character & skill utility metrics (executed in calc/)
+    Spirit,
+    MovementSpeed,
+    AreaOfEffect,
+    SkillDuration,
+    SkillDurationSec,
+    ManaCostEfficiency,
+    EsRechargeDelay,
+    StunThreshold,
+    AilmentThreshold,
+    FreezeThreshold,
+    MaxRage,
+    CritDamageReduction,
+    LifeRecoup,
+    ManaRecoup,
+    LifeLeechAmount,
+    StunBuildup,
+    FreezeBuildup,
+    ArmourBreakAmount,
+    SlowPotency,
+    MaxWard,
+    ThornsDamage,
+    ReservationEfficiency,
+    FlaskRecoveryMult,
+    FlaskManaRecoveryMult,
+    FlaskEsRecoveryMult,
+    FlaskChargesPerMin,
+    FlaskInstantPct,
+    FlaskChargeOnKillChance,
+    CharmUtilityMult,
+    CharmLifeRecovery,
+    CharmManaRecovery,
+    CharmSpiritDuration,
+    CharmIgniteDps,
+    GuardPool,
+    LifeOnKill,
+    ManaOnKill,
+    LifeOnBlock,
+    ManaOnBlock,
+    EsOnBlock,
+    LifeGainOnHit,
+    WarcryRecoveryPct,
+    BannerRecoveryPct,
+    EsRegen,
+    SelfAilmentDurationMult,
+    SelfAilmentAvoidance,
+    SelfImmunityCount,
+    CurseEffectOnSelf,
+    BlindEffect,
+    RageOnHit,
+    WarcryPowerMult,
+    ExertedAttacks,
+    GloryGenMult,
+    MetaEnergyGenMult,
+    ProjectileChains,
+    MarkEffectMult,
+    RemnantEffectMult,
+    ManaRemnantGain,
+    ArchonEffectMult,
+    ParryDebuffMult,
+    FissureChance,
+    MaxFrenzyCharges,
+    MaxPowerCharges,
+    MaxEnduranceCharges,
+    ChargeGenChance,
+    EnemyUnluckyDamageChance,
+    IntimidateChance,
+    IntimidateEffectMult,
+    ComboInfusionBonus,
+    MeleeRange,
+    CooldownUses,
+    BleedDuration,
+    ShockDuration,
+    FreezeDuration,
+}
+
+/// Incremental CoW patch applied inside `Session::eval_batch` or `Session::apply_patch`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BuildPatch {
+    SetSkillGroup {
+        skill_level: (String, u16),
+        skill_quality: u16,
+        skill_set_index: u8,
+        linked_supports: Vec<String>,
+        linked_support_levels: Vec<(String, u16)>,
+        active_minion: Option<(String, u16, u8)>,
+        has_squire: bool,
+    },
+    RemoveLinkedSupport {
+        id: String,
+    },
+    RemoveBuff {
+        id: String,
+    },
+    RemoveJewel {
+        graph_id: u32,
+    },
+    /// Unlike UnequipBase, remove only one occurrence (e.g. the second ring).
+    UnequipBaseAt {
+        index: usize,
+    },
+    RemoveSquireWeapon {
+        slot: crate::types::SlotKind,
+    },
+    AddPacket {
+        packet: SourcePacket,
+    },
+    RemovePacket {
+        instance_id: SourceInstanceId,
+    },
+    AddSupport {
+        support: SupportSpec,
+    },
+    RemoveSupport {
+        id: String,
+    },
+    SetCondition {
+        condition: ConditionKey,
+        active: bool,
+    },
+    SetScenarioVar {
+        var: ScenarioVar,
+        value: f64,
+    },
+    AllocatePassive {
+        graph_id: u32,
+    },
+    DeallocatePassive {
+        graph_id: u32,
+    },
+    EquipBase {
+        slot: crate::types::SlotKind,
+        base_id: String,
+    },
+    UnequipBase {
+        slot: crate::types::SlotKind,
+    },
+}
+
+/// Single evaluation output always carrying honest `coverage_gate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EvalReport {
+    pub complete: bool,
+    pub metrics: BTreeMap<MetricId, f64>,
+    pub coverage_gate: CoverageGate,
+    /// Resolved input slots, only requested by the interactive inspection view.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_stats: BTreeMap<String, Vec<StatSlot>>,
+    pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
+    pub trigger_rates: BTreeMap<String, f64>,
+}
+
+/// Compact batch evaluation output for planners, `what-if`, `verify`, and `ablate`.
+/// Propagates per-patch `complete` status so incomplete candidates are never ranked as complete.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchEvalResult {
+    pub metric_ids: Vec<MetricId>,
+    /// Row-major matrix: `patch_idx * metric_ids.len() + metric_idx`.
+    pub values: Vec<f64>,
+    pub complete: Vec<bool>,
+    pub unsupported_counts: Vec<usize>,
+}
+
+impl BatchEvalResult {
+    pub fn metric(&self, patch_idx: usize, metric_pos: usize) -> f64 {
+        self.values[patch_idx * self.metric_ids.len() + metric_pos]
+    }
+}
+
+/// Stateful build session exposing only the stable public primitives.
+#[derive(Debug, Clone)]
+pub struct Session {
+    registry: BindingRegistry,
+    build: BuildSpec,
+    pack: Option<Arc<GamePack>>,
+}
+
+impl Session {
+    fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
+        Ok(Self {
+            registry: build_default_registry()?,
+            build,
+            pack,
+        })
+    }
+    pub fn open(build: BuildSpec) -> Result<Self, String> {
+        Self::init(build, None)
+    }
+    pub fn open_with_pack(build: BuildSpec, pack: Arc<GamePack>) -> Result<Self, String> {
+        Self::init(build, Some(pack))
+    }
+
+    fn eval_build(&self, build: &BuildSpec, inspect: impl FnOnce(&BuildSpec)) -> StageOutputs {
+        let (mut extra, b, sc) = (Vec::new(), build, &build.scenario);
+        for (opt, stat) in [
+            (b.skill_base_multiplier, "skill_base_multiplier"),
+            (
+                b.skill_attack_speed_multiplier,
+                "skill_attack_speed_multiplier",
+            ),
+            (b.skill_added_attack_time_ms, "skill_added_attack_time_ms"),
+            (Some(sc.enemy_armour), "enemy_armour"),
+            (sc.enemy_accuracy, "enemy_accuracy"),
+            (sc.enemy_ailment_threshold, "enemy_ailment_threshold"),
+        ] {
+            if let Some(v) = opt
+                && (!v.is_finite() || v < 0.0 || (stat == "enemy_ailment_threshold" && v == 0.0))
+            {
+                let inst = if stat.starts_with("enemy_") {
+                    "scenario"
+                } else {
+                    "build"
+                };
+                let r = if stat.ends_with("_multiplier") {
+                    "invalid_skill_multiplier".into()
+                } else {
+                    format!("invalid_{}", stat.strip_suffix("_ms").unwrap_or(stat))
+                };
+                extra.log(inst, stat, v, r);
+            }
+        }
+        if sc
+            .enemy_hit_damage
+            .is_some_and(|d| d.iter().any(|v| !v.is_finite() || *v < 0.0))
+        {
+            extra.log0("scenario", "enemy_hit_damage", "invalid_enemy_hit_damage");
+        }
+        if self.pack.is_none() && has_unresolved_pack_refs(b) {
+            extra.log0("build", "game_pack", "missing_game_pack");
+        }
+        extra.extend(b.import_unsupported.iter().cloned());
+        let mut out = match &self.pack {
+            Some(pack) => {
+                let (eff, mut pu) = resolve_build_with_pack(b, pack);
+                extra.append(&mut pu);
+                inspect(&eff);
+                evaluate_pipeline(&eff, &self.registry)
+            }
+            None => {
+                inspect(b);
+                evaluate_pipeline(b, &self.registry)
+            }
+        };
+        out.resolved.coverage_gate.unsupported.append(&mut extra);
+        out
+    }
+
+    pub fn build(&self) -> &BuildSpec {
+        &self.build
+    }
+    pub fn pack(&self) -> Option<&Arc<GamePack>> {
+        self.pack.as_ref()
+    }
+    pub fn apply_patch(&mut self, patch: &BuildPatch) {
+        apply_patch_to_build(&mut self.build, patch);
+    }
+
+    pub fn eval(&self, metrics: &[MetricId]) -> EvalReport {
+        self.eval_report(metrics, false)
+    }
+
+    pub fn eval_with_sources(&self, metrics: &[MetricId]) -> EvalReport {
+        self.eval_report(metrics, true)
+    }
+
+    fn eval_report(&self, metrics: &[MetricId], include_sources: bool) -> EvalReport {
+        let mut source_stats = BTreeMap::new();
+        let mut out = self.eval_build(&self.build, |resolved| {
+            if include_sources {
+                for p in resolved
+                    .packets
+                    .iter()
+                    .chain(resolved.supports.iter().map(|s| &s.packet))
+                {
+                    source_stats.insert(p.instance_id.0.clone(), p.slots.clone());
+                }
+            }
+        });
+        let mut map = BTreeMap::new();
+        for &m in metrics {
+            let val = project_metric(&out, m, &self.build)
+                .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
+                .unwrap_or_else(|r| {
+                    let i = if r == "non_finite_metric" {
+                        "calc"
+                    } else {
+                        "scenario"
+                    };
+                    out.resolved
+                        .coverage_gate
+                        .unsupported
+                        .log0(i, format!("{m:?}"), r);
+                    0.0
+                });
+            map.insert(m, val);
+        }
+        EvalReport {
+            source_stats,
+            complete: out.resolved.coverage_gate.is_complete(),
+            metrics: map,
+            coverage_gate: out.resolved.coverage_gate,
+            active_skill_stats: out.resolved.active_skill_stats,
+            trigger_rates: out.rates.trigger_rates,
+        }
+    }
+
+    /// Evaluates N independent CoW patches against the baseline session in one call.
+    /// Returns `Err` instead of panicking if `patches.len() * metrics.len()` exceeds budget.
+    pub fn eval_batch(
+        &self,
+        patches: &[Vec<BuildPatch>],
+        metrics: &[MetricId],
+    ) -> Result<BatchEvalResult, String> {
+        const MAX_BATCH_CELLS: usize = 1_000_000;
+        let (n, m) = (patches.len(), metrics.len());
+        let total = n
+            .checked_mul(m)
+            .filter(|&c| c <= MAX_BATCH_CELLS)
+            .ok_or_else(|| format!("eval_batch cell budget exceeded ({n} x {m})"))?;
+        let (mut values, mut complete, mut unsupported_counts) = (
+            Vec::with_capacity(total),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
+        for patch_set in patches {
+            let mut cand = self.build.clone();
+            patch_set
+                .iter()
+                .for_each(|p| apply_patch_to_build(&mut cand, p));
+            let out = self.eval_build(&cand, |_| {});
+            let mut bad = 0usize;
+            for &metric in metrics {
+                let raw = project_metric(&out, metric, &cand)
+                    .ok()
+                    .filter(|v| v.is_finite());
+                bad += usize::from(raw.is_none());
+                values.push(raw.unwrap_or(0.0));
+            }
+            complete.push(out.resolved.coverage_gate.is_complete() && bad == 0);
+            unsupported_counts.push(out.resolved.coverage_gate.unsupported.len() + bad);
+        }
+        Ok(BatchEvalResult {
+            metric_ids: metrics.to_vec(),
+            values,
+            complete,
+            unsupported_counts,
+        })
+    }
+}
+
+fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'static str> {
+    use crate::types::SlotKind as S;
+    let pats: &[&str] = match slot {
+        S::Armour => &[
+            "/BodyArmours/",
+            "/Helmets/",
+            "/Gloves/",
+            "/Boots/",
+            "/Foci/",
+            "/Focii/",
+        ],
+        S::Jewellery => &[
+            "/Amulets/",
+            "/Belts/",
+            "/Rings/",
+            "/Incursion/Arm",
+            "/Incursion/Leg",
+        ],
+        _ => return None,
+    };
+    pats.iter()
+        .copied()
+        .find(|p| base_id.contains(p))
+        .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
+}
+
+fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
+    use BuildPatch as P;
+    match patch {
+        P::SetSkillGroup {
+            skill_level,
+            skill_quality,
+            skill_set_index,
+            linked_supports,
+            linked_support_levels,
+            active_minion,
+            has_squire,
+        } => {
+            build.skill_level = Some(skill_level.clone());
+            build.skill_quality = *skill_quality;
+            build.skill_set_index = *skill_set_index;
+            build.linked_supports.clone_from(linked_supports);
+            build
+                .linked_support_levels
+                .clone_from(linked_support_levels);
+            build.active_minion.clone_from(active_minion);
+            build.has_squire = *has_squire;
+        }
+        P::RemoveLinkedSupport { id } => {
+            build.linked_supports.retain(|s| s != id);
+            build.linked_support_levels.retain(|(s, _)| s != id);
+        }
+        P::RemoveBuff { id } => {
+            build.active_buffs.retain(|(s, _)| s != id);
+            build.active_buff_qualities.retain(|(s, _)| s != id);
+            build.active_buff_supports.retain(|(s, _)| s != id);
+            build.life_reserved_groups.retain(|(s, ..)| s != id);
+        }
+        P::RemoveJewel { graph_id } => {
+            build.socketed_jewels.retain(|(g, _)| g != graph_id);
+            build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
+            build.radius_jewel_grants.retain(|(g, ..)| g != graph_id);
+        }
+        P::RemoveSquireWeapon { slot } => build.squire_weapons.retain(|w| w.slot != *slot),
+        P::UnequipBaseAt { index } => {
+            if *index < build.equipped_bases.len() {
+                let base = build.equipped_bases.remove(*index);
+                if !build.equipped_bases.contains(&base) {
+                    build
+                        .item_armour_overrides
+                        .retain(|(s, id, _)| (*s, id) != (base.0, &base.1));
+                }
+                match base.0 {
+                    crate::types::SlotKind::WeaponMain => build.weapon_quality[0] = 0.0,
+                    crate::types::SlotKind::WeaponOff => build.weapon_quality[1] = 0.0,
+                    _ => {}
+                }
+            }
+        }
+        P::AddPacket { packet } => build.packets.push(packet.clone()),
+        P::RemovePacket { instance_id } => build.packets.retain(|p| &p.instance_id != instance_id),
+        P::AddSupport { support } => build.supports.push(support.clone()),
+        P::RemoveSupport { id } => build.supports.retain(|s| s.id != *id),
+        P::SetCondition { condition, active } => {
+            if *active {
+                build.scenario.conditions.insert(*condition);
+            } else {
+                build.scenario.conditions.remove(condition);
+            }
+        }
+        P::SetScenarioVar { var, value } => {
+            if let Some(i) = ScenarioVar::CHARGES.iter().position(|v| v == var) {
+                build.use_max_charges[i] = false;
+            }
+            build.scenario.vars.insert(*var, *value);
+        }
+        P::AllocatePassive { graph_id } => {
+            if !build.allocated_passives.contains(graph_id) {
+                build.allocated_passives.push(*graph_id);
+            }
+        }
+        P::DeallocatePassive { graph_id } => build.allocated_passives.retain(|id| id != graph_id),
+        P::EquipBase { slot, base_id } => {
+            let sub = equip_base_subslot(*slot, base_id);
+            let matches: Vec<usize> = build
+                .equipped_bases
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (s, id))| {
+                    (*s == *slot && (sub.is_none() || equip_base_subslot(*s, id) == sub))
+                        .then_some(i)
+                })
+                .collect();
+            match matches.as_slice() {
+                [] => build.equipped_bases.push((*slot, base_id.clone())),
+                [idx] => build.equipped_bases[*idx].1.clone_from(base_id),
+                _ => build.import_unsupported.log0(
+                    format!("equip_base:{slot:?}:{base_id}"),
+                    base_id,
+                    "ambiguous_equip_base_slot",
+                ),
+            }
+        }
+        P::UnequipBase { slot } => build.equipped_bases.retain(|(s, _)| s != slot),
+    }
+}
+
+fn project_metric(
+    out: &StageOutputs,
+    metric: MetricId,
+    build: &BuildSpec,
+) -> Result<f64, &'static str> {
+    use crate::types::SlotKind as S;
+    let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
+    let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
+    let hand_aps = |slot| {
+        out.hits
+            .hands
+            .iter()
+            .zip(&out.rates.per_hand_aps)
+            .find(|(h, _)| h.slot == slot)
+            .map_or(0.0, |(_, &a)| a)
+    };
+    let val = match metric {
+        MetricId::CombinedDps => out.combined_dps,
+        MetricId::HitDps => out.hit_dps,
+        MetricId::CombinedAps => out.rates.combined_aps,
+        MetricId::MainHandAps => hand_aps(S::WeaponMain),
+        MetricId::OffHandAps => hand_aps(S::WeaponOff),
+        MetricId::MainHandAvgHit => main_hand().map_or(0.0, |h| h.hit.avg_hit),
+        MetricId::OffHandAvgHit => hand(S::WeaponOff).map_or(0.0, |h| h.hit.avg_hit),
+        MetricId::ProjectileCount => out.hits.projectile_count,
+        MetricId::IgniteMult => out.ailments.ignite_mult,
+        MetricId::IgniteDps => out.ailments.ignite_dps,
+        MetricId::BleedDps => out.ailments.bleed_dps,
+        MetricId::PoisonDps => out.ailments.poison_dps,
+        MetricId::ShockEffect => out.ailments.shock_effect,
+        MetricId::IgniteChance => out.ailments.ignite_chance,
+        MetricId::BleedChance => out.ailments.bleed_chance,
+        MetricId::PoisonChance => out.ailments.poison_chance,
+        MetricId::ShockChance => out.ailments.shock_chance,
+        MetricId::TotalTriggerRate => out.rates.total_trigger_rate,
+        MetricId::MaxLife => out.survival.max_life,
+        MetricId::MaxMana => out.survival.max_mana,
+        MetricId::MaxEs => out.survival.max_es,
+        MetricId::Armour => out.survival.armour,
+        MetricId::Evasion => out.survival.evasion,
+        MetricId::FireRes => out.survival.resists[0],
+        MetricId::ColdRes => out.survival.resists[1],
+        MetricId::LightningRes => out.survival.resists[2],
+        MetricId::ChaosRes => out.survival.resists[3],
+        MetricId::PhysMaxHit => out.survival.max_hits[0],
+        MetricId::FireMaxHit => out.survival.max_hits[1],
+        MetricId::ColdMaxHit => out.survival.max_hits[2],
+        MetricId::LightningMaxHit => out.survival.max_hits[3],
+        MetricId::ChaosMaxHit => out.survival.max_hits[4],
+        MetricId::WorstMaxHit => out.survival.worst_max_hit,
+        MetricId::Ehp => {
+            return out.survival.ehp.ok_or_else(|| {
+                if build.scenario.enemy_hit_damage.is_none() {
+                    "missing_enemy_hit_damage"
+                } else {
+                    "missing_enemy_accuracy"
+                }
+            });
+        }
+        MetricId::CritChance => main_hand().map_or(0.0, |h| h.hit.crit_chance),
+        MetricId::CritMult => main_hand().map_or(2.0, |h| h.hit.crit_mult),
+        MetricId::LifeRegen => out.survival.life_regen,
+        MetricId::ManaRegen => out.survival.mana_regen,
+        MetricId::EvadeChance => out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,
+        MetricId::BlockChance => out.survival.block_chance,
+        MetricId::ChaosEsAbsorbed => out.survival.chaos_es_absorbed,
+        MetricId::ChaosLifeTaken => out.survival.chaos_life_taken,
+        MetricId::AllyInPresenceBonusDamage => out.actors.ally_in_presence_bonus_damage,
+        MetricId::AllyOutOfPresenceBonusDamage => 0.0,
+        MetricId::MinionDps => out.minion.dps,
+        MetricId::MinionMaxLife => out.minion.max_life,
+        MetricId::MinionAps => out.minion.aps,
+        MetricId::MinionElemResist => out.minion.elem_resist,
+        MetricId::MinionChaosResist => out.minion.chaos_resist,
+        MetricId::MinionLifeRegen => out.minion.life_regen,
+        MetricId::MinionGloryGenMult => out.minion.glory_gen_mult,
+        MetricId::MinionRageRegen => out.minion.rage_regen,
+        MetricId::Spirit => out.survival.spirit,
+        MetricId::MovementSpeed => out.survival.movement_speed,
+        MetricId::AreaOfEffect => out.hits.area_of_effect,
+        MetricId::SkillDuration => out.hits.skill_duration,
+        MetricId::SkillDurationSec => out.hits.skill_duration_sec,
+        MetricId::ManaCostEfficiency => out.hits.mana_cost_efficiency,
+        MetricId::EsRechargeDelay => out.survival.es_recharge_delay,
+        MetricId::StunThreshold => out.survival.stun_threshold,
+        MetricId::AilmentThreshold => out.survival.ailment_threshold,
+        MetricId::FreezeThreshold => out.survival.freeze_threshold,
+        MetricId::MaxRage => out.survival.max_rage,
+        MetricId::CritDamageReduction => out.survival.crit_damage_reduction,
+        MetricId::LifeRecoup => out.survival.life_recoup,
+        MetricId::ManaRecoup => out.survival.mana_recoup,
+        MetricId::LifeLeechAmount => out.survival.life_leech_amount,
+        MetricId::StunBuildup => out.hits.stun_buildup,
+        MetricId::FreezeBuildup => out.hits.freeze_buildup,
+        MetricId::ArmourBreakAmount => out.hits.armour_break_amount,
+        MetricId::SlowPotency => out.hits.slow_potency,
+        MetricId::MaxWard => out.survival.max_ward,
+        MetricId::ThornsDamage => out.survival.thorns_damage,
+        MetricId::ReservationEfficiency => out.survival.reservation_efficiency,
+        MetricId::FlaskRecoveryMult => out.survival.flask_recovery_mult,
+        MetricId::FlaskManaRecoveryMult => out.survival.flask_mana_recovery_mult,
+        MetricId::FlaskEsRecoveryMult => out.survival.flask_es_recovery_mult,
+        MetricId::FlaskChargesPerMin => out.survival.flask_charges_per_min,
+        MetricId::FlaskInstantPct => out.survival.flask_instant_pct,
+        MetricId::FlaskChargeOnKillChance => out.survival.flask_charge_on_kill_chance,
+        MetricId::CharmUtilityMult => out.survival.charm_utility_mult,
+        MetricId::CharmLifeRecovery => out.survival.charm_life_recovery,
+        MetricId::CharmManaRecovery => out.survival.charm_mana_recovery,
+        MetricId::CharmSpiritDuration => out.survival.charm_spirit_duration,
+        MetricId::CharmIgniteDps => out.ailments.charm_ignite_dps,
+        MetricId::GuardPool => out.survival.guard_pool,
+        MetricId::LifeOnKill => out.survival.life_on_kill,
+        MetricId::ManaOnKill => out.survival.mana_on_kill,
+        MetricId::LifeOnBlock => out.survival.life_on_block,
+        MetricId::ManaOnBlock => out.survival.mana_on_block,
+        MetricId::EsOnBlock => out.survival.es_on_block,
+        MetricId::LifeGainOnHit => out.survival.life_gain_on_hit,
+        MetricId::WarcryRecoveryPct => out.survival.warcry_recovery_pct,
+        MetricId::BannerRecoveryPct => out.survival.banner_recovery_pct,
+        MetricId::EsRegen => out.survival.es_regen,
+        MetricId::SelfAilmentDurationMult => out.survival.self_ailment_duration_mult,
+        MetricId::SelfAilmentAvoidance => out.survival.self_ailment_avoidance,
+        MetricId::SelfImmunityCount => out.survival.self_immunity_count,
+        MetricId::CurseEffectOnSelf => out.survival.curse_effect_on_self,
+        MetricId::BlindEffect => out.survival.blind_effect,
+        MetricId::RageOnHit => out.survival.rage_on_hit,
+        MetricId::WarcryPowerMult => out.hits.warcry_power_mult,
+        MetricId::ExertedAttacks => out.hits.exerted_attacks,
+        MetricId::GloryGenMult => out.survival.glory_gen_mult,
+        MetricId::MetaEnergyGenMult => out.survival.meta_energy_gen_mult,
+        MetricId::ProjectileChains => out.hits.projectile_chains,
+        MetricId::MarkEffectMult => out.hits.mark_effect_mult,
+        MetricId::RemnantEffectMult => out.survival.remnant_effect_mult,
+        MetricId::ManaRemnantGain => out.survival.mana_remnant_gain,
+        MetricId::ArchonEffectMult => out.survival.archon_effect_mult,
+        MetricId::ParryDebuffMult => out.survival.parry_debuff_mult,
+        MetricId::FissureChance => out.hits.fissure_chance,
+        MetricId::MaxFrenzyCharges => out.survival.max_frenzy_charges,
+        MetricId::MaxPowerCharges => out.survival.max_power_charges,
+        MetricId::MaxEnduranceCharges => out.survival.max_endurance_charges,
+        MetricId::ChargeGenChance => out.survival.charge_gen_chance,
+        MetricId::EnemyUnluckyDamageChance => out.survival.enemy_unlucky_damage_chance,
+        MetricId::IntimidateChance => out.hits.intimidate_chance,
+        MetricId::IntimidateEffectMult => out.hits.intimidate_effect_mult,
+        MetricId::ComboInfusionBonus => out.hits.combo_infusion_bonus,
+        MetricId::MeleeRange => out.hits.melee_range,
+        MetricId::CooldownUses => out.hits.cooldown_uses,
+        MetricId::BleedDuration => out.ailments.bleed_duration,
+        MetricId::ShockDuration => out.ailments.shock_duration,
+        MetricId::FreezeDuration => out.ailments.freeze_duration,
+    };
+    Ok(val)
+}

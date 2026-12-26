@@ -1,0 +1,265 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useI18n } from "../i18n";
+import { buildDocument } from "./buildExchange";
+import { type WeaponSetHandSlots } from "./pobXmlMeta";
+import { cloneBuildSpec } from "./presets";
+import { type EngineAdapter, type ImportedBuild, type MetricId } from "./types";
+import { loadPinnedMetrics, savePinnedMetrics, type BaselineSnapshot } from "./workspaceStore";
+import { useLibrary, useWorkspace } from "./useWorkspace";
+import { useEvaluation } from "./useEvaluation";
+import { useCatalog } from "./useCatalog";
+import { useEquipment } from "./useEquipment";
+import { useSkillGroups } from "./skillGroups";
+import { importStage } from "./importBuild";
+import { detectEnemyTier, useBuildEdits } from "./buildEdits";
+export { canonicalBuffEffectId, isBuffLikeSkill, applySkillGroupToBuild } from "./skillGroups";
+export { ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./buildEdits";
+
+export const WORKBENCH_ROUTES = [
+  "overview",
+  "skills",
+  "items",
+  "tree",
+  "config",
+  "compare",
+  "calcs",
+  "build",
+] as const;
+
+export type WorkbenchRoute = (typeof WORKBENCH_ROUTES)[number];
+export interface ToastNotice {
+  id: number;
+  message: string;
+  tone: "info" | "positive" | "warning" | "negative";
+}
+
+function readInitialRoute(): WorkbenchRoute {
+  if (typeof window === "undefined") return "overview";
+  const hash = window.location.hash.replace(/^#\/?/, "");
+  return (WORKBENCH_ROUTES as readonly string[]).includes(hash)
+    ? (hash as WorkbenchRoute)
+    : "overview";
+}
+
+type BuildContextValue = ReturnType<typeof useBuildState>;
+const BuildContext = createContext<BuildContextValue | null>(null);
+function useBuildState(adapterOverride?: EngineAdapter) {
+  const { locale, t } = useI18n();
+  const [activeRoute, setActiveRouteState] = useState<WorkbenchRoute>(readInitialRoute);
+  const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
+  const [pinnedMetrics, setPinnedMetrics] = useState<MetricId[]>(loadPinnedMetrics);
+
+  const [toast, setToast] = useState<ToastNotice | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  const workspace = useWorkspace();
+  const { activeBuild, activeStage, activeStageRef, updateStage, commitBuild } = workspace;
+  const build = activeStage.build;
+  const importSummary = activeStage.importSummary ?? null;
+  const slotItemTexts = activeStage.slotItemTexts ?? {};
+  const ascendancyName = activeStage.ascendancyName ?? importSummary?.ascendancy_name ?? "";
+  const notes = activeStage.notes ?? "";
+  const skillGroups = activeStage.skillGroups ?? [];
+  const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
+  const vaultItems = activeStage.vaultItems ?? [];
+  const slotItemIds = activeStage.slotItemIds ?? {};
+  const weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] =
+    activeStage.weaponSetSlotIds ?? [{}, {}, {}];
+  const jewelSocketItemIds = activeStage.jewelSocketItemIds ?? {};
+  const weaponSetNodes: [number[], number[], number[]] = activeStage.weaponSetNodes ?? [
+    [],
+    [],
+    [],
+  ];
+  const activeWeaponSet: 1 | 2 | 3 = activeStage.activeWeaponSet ?? 1;
+  const customModsText = activeStage.customModsText ?? "";
+  const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);
+  const stageKey = `${activeBuild.id}:${activeStage.id}`;
+
+  const names = useCatalog(locale);
+  const { catalog, localeNames, localizeBase, localizeAscendancy } = names;
+  const { adapter, resetAnalysis, evaluation } = useEvaluation(
+    build,
+    stageKey,
+    commitBuild,
+    adapterOverride,
+  );
+  const { evalReport, hasContent } = evaluation;
+  const groups = useSkillGroups(updateStage, catalog);
+  const equipment = useEquipment(
+    updateStage,
+    activeStageRef,
+    adapter,
+    catalog,
+    localizeBase,
+    locale,
+  );
+  const edits = useBuildEdits(updateStage, commitBuild, adapter);
+  const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
+  const setActiveRoute = useCallback((route: WorkbenchRoute) => {
+    setActiveRouteState(route);
+    if (typeof window !== "undefined") {
+      const nextHash = `#/${route}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, "", nextHash);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHash = () => setActiveRouteState(readInitialRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    savePinnedMetrics(pinnedMetrics);
+  }, [pinnedMetrics]);
+
+  const notify = useCallback((message: string, tone: ToastNotice["tone"] = "info") => {
+    if (toastTimer.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(toastTimer.current);
+    }
+    setToast({ id: Date.now(), message, tone });
+    if (typeof window !== "undefined") {
+      toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+    }
+  }, []);
+
+  /* ── Baseline & pinned metrics ── */
+  const pinBaseline = useCallback(
+    (label?: string) => {
+      if (!evalReport) return;
+      setBaseline({
+        label: label || `${activeBuild.name} / ${activeStage.name}`,
+        build: cloneBuildSpec(build),
+        metrics: { ...evalReport.metrics },
+      });
+      notify(t("results.baselinePinned"), "positive");
+    },
+    [evalReport, activeBuild.name, activeStage.name, build, notify, t],
+  );
+
+  const clearBaseline = useCallback(() => setBaseline(null), []);
+
+  const togglePinMetric = useCallback((metric: MetricId) => {
+    setPinnedMetrics((prev) =>
+      prev.includes(metric) ? prev.filter((m) => m !== metric) : [...prev, metric],
+    );
+  }, []);
+
+  const exportBuildCode = useCallback(async () => {
+    if (!adapter.exportBuildCode) throw new Error(t("library.wasmRequired"));
+    return adapter.exportBuildCode(buildDocument(activeStage, activeBuild.name));
+  }, [adapter, activeStage, activeBuild.name, t]);
+
+  const exportPlannerFile = useCallback(async () => {
+    if (!adapter.exportPlannerFile) throw new Error(t("library.wasmRequired"));
+    return adapter.exportPlannerFile(buildDocument(activeStage, activeBuild.name));
+  }, [adapter, activeStage, activeBuild.name, t]);
+
+  const importBuildCode = useCallback(
+    async (rawInput: string, mode: "new" | "replace" = "replace"): Promise<ImportedBuild> => {
+      const { result, title, nextStage } = await importStage(
+        rawInput,
+        adapter,
+        catalog,
+        localeNames,
+        localizeAscendancy,
+        t("library.defaultStageName"),
+        {
+          fileTooLarge: t("library.fileTooLarge"),
+          wasmRequired: t("library.wasmRequired"),
+        },
+      );
+      if (mode === "new" && hasContent) insertBuild(nextStage, title);
+      else {
+        updateStage(
+          (stage) => ({
+            ...nextStage,
+            id: stage.id,
+            name: stage.name,
+          }),
+          { pushUndo: true, buildName: title },
+        );
+      }
+      resetAnalysis(true);
+      return result;
+    },
+    [
+      adapter,
+      catalog,
+      hasContent,
+      localeNames,
+      localizeAscendancy,
+      t,
+      updateStage,
+      insertBuild,
+      resetAnalysis,
+    ],
+  );
+  return {
+    activeRoute,
+    setActiveRoute,
+    ...names,
+    ...library,
+    ...evaluation,
+    ...groups,
+    ...equipment,
+    ...edits,
+    ascendancyName,
+    notes,
+    skillGroups,
+    activeSkillGroupId,
+    vaultItems,
+    slotItemIds,
+    weaponSetSlotIds,
+    jewelSocketItemIds,
+    weaponSetNodes,
+    activeWeaponSet,
+    customModsText,
+    enemyTier,
+    baseline,
+    pinBaseline,
+    clearBaseline,
+    pinnedMetrics,
+    togglePinMetric,
+    build,
+    importSummary,
+    slotItemTexts,
+    exportBuildCode,
+    exportPlannerFile,
+    importBuildCode,
+    toast,
+    notify,
+  };
+}
+
+export function BuildProvider({
+  children,
+  adapterOverride,
+}: {
+  children: ReactNode;
+  adapterOverride?: EngineAdapter;
+}) {
+  const value = useBuildState(adapterOverride);
+  return <BuildContext.Provider value={value}>{children}</BuildContext.Provider>;
+}
+
+export function useBuild(): BuildContextValue {
+  const ctx = useContext(BuildContext);
+  if (!ctx) {
+    throw new Error("useBuild must be used within BuildProvider");
+  }
+  return ctx;
+}

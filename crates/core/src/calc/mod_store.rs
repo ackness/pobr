@@ -1,0 +1,304 @@
+//! PoB2-inspired orthogonal `ModStore` with `TagMask(u64)` filtering and composable `ModTag`
+//! evaluation against an immutable `StatSnapshot`. Zero string lookups; zero per-stat branches.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::calc::BuildSpec;
+use crate::rules::{
+    AggMode, ConditionKey, FlagId, ModKey, ModTag, ScenarioVar, StatRef, TagMask, TargetSel,
+};
+
+/// Immutable snapshot of character attributes, pools, defences, and scenario state.
+/// Defence pass populates the settled stat fields so offence, exposure, and minion passes can
+/// evaluate `PerStat` / `InvPerStat` / `PercentStat` / `StatThresh` cleanly in one pass.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StatSnapshot {
+    pub level: f64,
+    pub strength: f64,
+    pub dexterity: f64,
+    pub intelligence: f64,
+    pub max_life: f64,
+    pub max_mana: f64,
+    pub max_es: f64,
+    pub armour: f64,
+    pub evasion: f64,
+    pub block_chance: f64,
+    pub spirit: f64,
+    pub lightning_resist: f64,
+    pub helmet_armour: f64,
+    pub helmet_evasion: f64,
+    pub helmet_es: f64,
+    pub boots_armour: f64,
+    pub boots_evasion: f64,
+    pub boots_es: f64,
+    pub gloves_armour: f64,
+    pub body_armour: f64,
+    pub body_evasion: f64,
+    pub body_es: f64,
+    pub shield_armour: f64,
+    pub shield_evasion: f64,
+    pub focus_es: f64,
+    pub boots_gloves_helmet_req_str: f64,
+    pub indomitable_will: bool,
+    pub minion_max_life: f64,
+    pub surrounded_offset: f64,
+    pub dual_wielding: bool,
+    pub always_low_life: bool,
+    pub flask_always_active: bool,
+    pub full_mana_on_low_mana: bool,
+    pub conditions: BTreeSet<ConditionKey>,
+    pub vars: BTreeMap<ScenarioVar, f64>,
+    pub enemy_distance: Option<f64>,
+}
+
+impl StatSnapshot {
+    pub(crate) fn from_build(build: &BuildSpec) -> Self {
+        Self {
+            level: f64::from(build.level),
+            max_life: build.base_life,
+            max_mana: build.base_mana,
+            max_es: build.base_es,
+            armour: build.base_armour,
+            evasion: build.base_evasion,
+            block_chance: build.base_block_chance,
+            boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
+            dual_wielding: build.weapons.len() >= 2,
+            conditions: build.scenario.conditions.clone(),
+            vars: build.scenario.vars.clone(),
+            enemy_distance: build.scenario.enemy_distance,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn stat(&self, stat: StatRef) -> f64 {
+        use StatRef as S;
+        match stat {
+            S::Level => self.level,
+            S::Strength => self.strength,
+            S::Dexterity => self.dexterity,
+            S::Intelligence => self.intelligence,
+            S::LowestAttribute => self.strength.min(self.dexterity).min(self.intelligence),
+            S::MaxLife => self.max_life,
+            S::MaxMana => self.max_mana,
+            S::MaxEs => self.max_es,
+            S::Armour => self.armour,
+            S::Evasion => self.evasion,
+            S::BlockChance => self.block_chance,
+            S::Spirit => self.spirit,
+            S::HelmetArmour => self.helmet_armour,
+            S::HelmetEvasion => self.helmet_evasion,
+            S::HelmetEs => self.helmet_es,
+            S::BootsArmour => self.boots_armour,
+            S::BootsEvasion => self.boots_evasion,
+            S::BootsEs => self.boots_es,
+            S::BootsMinArmourEvasion => self.boots_armour.min(self.boots_evasion),
+            S::GlovesArmour => self.gloves_armour,
+            S::BodyArmour => self.body_armour,
+            S::BodyEvasion => self.body_evasion,
+            S::BodyEs => self.body_es,
+            S::ShieldArmour => self.shield_armour,
+            S::ShieldEvasion => self.shield_evasion,
+            S::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
+            S::FocusEs => self.focus_es,
+            S::BootsGlovesHelmetReqStr => self.boots_gloves_helmet_req_str,
+            S::ThresholdEsPool => {
+                if self.indomitable_will {
+                    self.max_mana
+                } else {
+                    self.max_es
+                }
+            }
+            S::MinionMaxLife => self.minion_max_life,
+        }
+    }
+
+    pub(crate) fn var(&self, var: ScenarioVar) -> f64 {
+        match var {
+            ScenarioVar::PlayerLevel => self.level,
+            ScenarioVar::PlayerInt => self.intelligence,
+            ScenarioVar::PlayerMaxLife => self.max_life,
+            ScenarioVar::PlayerMaxMana => self.max_mana,
+            other => self.vars.get(&other).copied().unwrap_or(0.0),
+        }
+    }
+
+    pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
+        match cond {
+            ConditionKey::Always => true,
+            ConditionKey::DualWielding => self.dual_wielding,
+            ConditionKey::OnLowLife => {
+                self.always_low_life || self.conditions.contains(&ConditionKey::OnLowLife)
+            }
+            ConditionKey::Above90PctMana => {
+                self.conditions.contains(&ConditionKey::Above90PctMana)
+                    || (self.full_mana_on_low_mana && self.has_cond(ConditionKey::OnLowMana))
+            }
+            ConditionKey::DuringFlask => {
+                self.flask_always_active || self.conditions.contains(&ConditionKey::DuringFlask)
+            }
+            ConditionKey::EnemyCloseRange => {
+                self.conditions.contains(&ConditionKey::EnemyCloseRange)
+                    || self.enemy_distance.is_some_and(|d| d <= 20.0)
+            }
+            ConditionKey::HelmetArmourGtEvasion => {
+                self.helmet_armour > self.helmet_evasion && self.helmet_armour > 0.0
+            }
+            ConditionKey::HelmetEvasionGtArmour => {
+                self.helmet_evasion > self.helmet_armour && self.helmet_evasion > 0.0
+            }
+            ConditionKey::WhileSurrounded => {
+                self.conditions.contains(&ConditionKey::WhileSurrounded)
+                    || self.var(ScenarioVar::NearbyEnemies)
+                        >= (5.0 + self.surrounded_offset).max(1.0)
+            }
+            ConditionKey::HasRage => self.vars.get(&ScenarioVar::Rage).map_or_else(
+                || self.conditions.contains(&ConditionKey::HasRage),
+                |&r| r >= 10.0,
+            ),
+            other => self.conditions.contains(&other),
+        }
+    }
+}
+
+/// Evaluates a composable tag chain against a modifier value and immutable snapshot.
+/// Returns `None` if any gating predicate fails.
+pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Option<f64> {
+    let scale_per = |v: f64, base: f64, div: f64, cap: Option<f64>| -> Option<f64> {
+        (div > 0.0).then(|| {
+            let s = v * (base / div).floor().max(0.0);
+            cap.map_or(s, |c| s.min(c))
+        })
+    };
+    for tag in tags {
+        match *tag {
+            ModTag::Cond(c, neg) if snap.has_cond(c) == neg => return None,
+            ModTag::VarThresh { var, op, val: t } if !op.test(snap.var(var), t) => return None,
+            ModTag::StatThresh { stat, op, val: t } if !op.test(snap.stat(stat), t) => return None,
+            ModTag::PerVar { var, div, cap } => val = scale_per(val, snap.var(var), div, cap)?,
+            ModTag::PerStat { stat, div, cap } => val = scale_per(val, snap.stat(stat), div, cap)?,
+            ModTag::InvPerStat { .. } if val <= 0.0 => return None,
+            ModTag::InvPerStat { stat } => val = (snap.stat(stat) / val).floor().max(0.0),
+            ModTag::PercentStat { stat, cap } => {
+                let raw = snap.stat(stat) * (val / 100.0);
+                val = cap.map_or(raw, |c| raw.min(c));
+            }
+            ModTag::Scale(f) => val *= f,
+            ModTag::DistanceRamp {
+                near,
+                far,
+                near_mult,
+                far_mult,
+            } => {
+                let d = snap.enemy_distance?;
+                let t = if far > near {
+                    ((d - near) / (far - near)).clamp(0.0, 1.0)
+                } else {
+                    f64::from(u8::from(d >= far))
+                };
+                val *= near_mult + (far_mult - near_mult) * t;
+            }
+            ModTag::Cond(..) | ModTag::VarThresh { .. } | ModTag::StatThresh { .. } => {}
+        }
+    }
+    Some(val)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ModEntry {
+    pub mode: AggMode,
+    pub val: f64,
+    pub req: TagMask,
+    pub exc: TagMask,
+    pub tags: Vec<ModTag>,
+}
+
+/// Private modifier store indexed strictly by `(TargetSel, ModKey)`.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ModStore {
+    entries: BTreeMap<(TargetSel, ModKey), Vec<ModEntry>>,
+}
+
+impl ModStore {
+    pub(crate) fn add(&mut self, target: TargetSel, key: ModKey, entry: ModEntry) {
+        self.entries.entry((target, key)).or_default().push(entry);
+    }
+
+    fn agg(
+        &self,
+        target: TargetSel,
+        key: ModKey,
+        ctx: TagMask,
+        snap: &StatSnapshot,
+    ) -> (f64, f64, f64, Option<f64>) {
+        let Some(list) = self.entries.get(&(target, key)) else {
+            return (0.0, 0.0, 1.0, None);
+        };
+        let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
+        let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
+        for e in list.iter().filter(|e| ctx.matches(e.req, e.exc)) {
+            let Some(v) = eval_tags(e.val, &e.tags, snap) else {
+                continue;
+            };
+            match e.mode {
+                AggMode::Base | AggMode::Cap => base += v,
+                AggMode::Inc => inc += v,
+                AggMode::More => more *= 1.0 + v / 100.0,
+                AggMode::GroupedMore(g) => *grouped.entry(g).or_insert(0.0) += v,
+                AggMode::Override => ov = Some(v),
+                AggMode::Flag => {}
+            }
+        }
+        grouped.values().for_each(|&g| more *= 1.0 + g / 100.0);
+        (base, inc, more, ov)
+    }
+
+    pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
+        ModView {
+            store: self,
+            target,
+            snap,
+        }
+    }
+}
+
+/// Ergonomic read-only projection of `ModStore` bound to a fixed `(TargetSel, &StatSnapshot)`.
+#[derive(Clone, Copy)]
+pub(crate) struct ModView<'a> {
+    store: &'a ModStore,
+    target: TargetSel,
+    snap: &'a StatSnapshot,
+}
+
+impl ModView<'_> {
+    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
+        self.store.agg(self.target, k, c, self.snap)
+    }
+    pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
+        let (base, inc, more, ov) = self.agg(key, ctx);
+        ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
+    }
+    pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
+        let (_, inc, more, _) = self.agg(key, ctx);
+        (1.0 + inc / 100.0).max(0.0) * more.max(0.0)
+    }
+    pub(crate) fn base(self, k: ModKey, c: TagMask) -> f64 {
+        self.agg(k, c).0
+    }
+    pub(crate) fn inc(self, k: ModKey, c: TagMask) -> f64 {
+        self.agg(k, c).1
+    }
+    pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
+        self.agg(k, c).2
+    }
+    pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {
+        self.store
+            .entries
+            .get(&(self.target, ModKey::Flag(f)))
+            .is_some_and(|list| {
+                list.iter().any(|e| {
+                    c.matches(e.req, e.exc)
+                        && eval_tags(e.val, &e.tags, self.snap).is_some_and(|v| v != 0.0)
+                })
+            })
+    }
+}

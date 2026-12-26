@@ -1,138 +1,104 @@
-# Repository Guidelines
+# AGENTS.md — PoBR Next
 
-Concise authoritative entry point for contributors and coding agents (imported
-by [CLAUDE.md](CLAUDE.md)). Deeper architecture, validation, and diagnostic
-policies live in [docs/maintainer-guide.md](docs/maintainer-guide.md); where
-prose and code disagree, code and regression tests win.
+Concise authoritative rules for humans and coding agents. Rewrite or delete
+obsolete rules instead of appending history.
 
-## Three-Repository Split & Ownership
+## Language, i18n & Releases
+- **Code, comments, commits, PRs, and docs**: English as the primary language.
+- **Version releases** (Release Notes / CHANGELOG / user-facing announcements):
+  bilingual (English + Simplified Chinese).
+- **Runtime i18n architecture**: core calculation runs strictly on canonical
+  international-realm English/native IDs (language-independent), while the i18n
+  boundary supports all international-realm client locales AND official China-realm
+  (`zh-CN`) translations (tracking `realm` separately from `locale`; switching
+  locale never changes calculated numbers or internal IDs).
+- Published tags (`facts/*`, `art/*`, `locale/*`, `v*`) are immutable; fix
+  forward with a new sequence. Push, PR, merge, tag, and release each require
+  explicit user authorization.
 
-PoBR is the consumer repository of a three-repository pipeline. Put each fix in
-the repository that owns it ([cross-repo guide](docs/cross-repo-guide.md),
-[CONTRIBUTING.md](CONTRIBUTING.md#which-repository-owns-the-fix)):
+## Modern Rust Conventions (MSRV 1.100, Edition 2024)
+- Follow stable Rust 1.93–1.100 idioms: `edition = "2024"`, `rust-version = "1.100"`,
+  workspace `[lints.cargo] unused_dependencies = "deny"`, `.cargo/config.toml`
+  `warnings = "deny"` and `global-min-publish-age = "3 days"`.
+- Prefer std over tiny crates: `std::fmt::from_fn`, `std::fmt::NumBuffer`,
+  `std::mem::DropGuard`, `std::assert_matches`, `cfg_select!`, `!`,
+  `bool::ok_or`, `Option::map_or_default`, `str::trim_prefix/suffix`,
+  `str::strip_circumfix`, `Vec::from_fn`, `Vec::push_mut`, `slice::array_windows`,
+  `if let ... && ...` chains and match-arm guards.
+- Keep dependencies minimal: zero heavy proc-macro or runtime crates in `core`,
+  `planner`, `wasm`, or `cli`.
 
-- **`ackness/repoe`**: client acquisition/decoding, neutral game facts
-  (`facts/<patch>-<n>`), derived WebP visual atlases (`art/<patch>-<n>`),
-  asynchronous China-realm text (`china-text/<patch>-<n>`), and standalone
-  `trade2` snapshots.
-- **`ackness/poe2-zh-cn-stats`**: term templates, reviewed translations, and
-  language packages (`locale/<patch>-<m>`).
-- **`ackness/pobr` (here)**: data contracts (`crates/pobr-data`), evergreen
-  rules (`rules/`), runtime JSON projection (`tools/pobr-pack`), modifier rules,
-  calculation engine, CLI (`pobr` + 17 planners), WASM + zero-dep Developer SDK
-  (`sdk.mjs`), and the Web app (`web/`).
+## Architecture Boundaries (Hard)
+- **Three-repo DAG**: `repoe` (neutral facts) -> `locale` (translations, zero
+  Rust/PoBR dependency) and `{repoe, locale, rules}` -> `pobr`. No reverse deps.
+- **Data trust**: download into a fresh empty dir, verify locked SHA-256 and
+  bounds-checked extraction (reject path traversal/symlinks) before promoting
+  to read-only `<workspace>/inputs/`. Never derive production rules/data from PoB2.
+- **Domain reference sources**: when clarifying PoE2 mechanics or formulas,
+  consult the official PoE2 Wiki, `poe2db.tw`, `11wonder/poe2-foundry`, and PoB2
+  algorithms as conceptual/oracle references only—then adapt cleanly into
+  `pobr-core`'s own typed stages and primitives.
+- **`crates/pack`**: compiles locked `facts + rules` into one immutable
+  `game-pack`. Zero `compat_seed`, zero PoB2 production files.
+- **`crates/core`**: immutable staged calc pipeline + 4-layer rule engine
+  (`SourcePacket -> Binding -> Effect -> plugins`) + 3-locale clipboard decoder
+  + minimal PoB Build Code codec + `evalBatch`.
+  - Keep internal stages and `ModDb` private.
+  - Entity-specific mechanics belong in explicit `plugins/` registry (pure fn
+    reading one immutable stage, bounded typed output; >100 LOC triggers
+    abstraction review).
+  - Never mark empty/unmodelled/partial effects as complete; propagate
+    `Unsupported`/`Ambiguous` (`coverage_gate`) through core, WASM, and CLI.
+  - Enforce pre-allocation size/decompression limits on Build Code, clipboard,
+    and stdio inputs; fail explicitly.
+- **`crates/planner`**: internal calculation deps limited to `core` public API
+  (`evalBatch`, tree/slot queries). Never rank incomplete builds as complete.
+- **`apps/wasm` & `apps/cli`**: thin, core-driven shells over shared primitives.
+  - Extra features (AI-agent workflows, auditing, CoW exploration, solvers) MUST
+    remain cleanly organized, dependency-light, and strictly core-driven (built
+    on `evalBatch`, `coverage_gate`, and `game-pack` catalog—never parallel logic).
+  - CLI must serve both AI agents and humans: `--format auto` (CSV-first tables,
+    concise `key: value` summaries), `--json`/`--compact`/`--fields`/
+    `--max-output-bytes`, `@file`/`-`, `--skill [topic]`, `doctor`, CoW
+    `what-if`/`verify`/`ablate`, `serve --stdio`, deterministic exit codes
+    (`0` ok, `1` internal, `2` bad_request/gate, `3` decode, `4` data, `5` net/offline).
+  - Core is 100% offline; any optional public live endpoint is strictly
+    zero-cookie, stops on HTTP 403/429, and hard-blocks under `--offline` (exit 5).
+- **`web/` (TS)**: UI, display formatting/grouping, WeGame/`.build`, Trade URL
+  assembly, Cloudflare `_worker.js`. Zero PoE2 math formulas, zero planner mirrors.
 
-Data never lives in PoBR Git. `pipeline/data.lock.json` pins `facts/*` and
-`locale/*`; `web/art.lock.json` pins `art/*`. `mise run data:prepare` compiles
-the runtime snapshot locally; `mise run art:prepare` downloads and verifies
-WebP art atlases. For multi-repo external contributions (local testing without
-publish permissions and PR ordering), follow
-[docs/cross-repo-guide.md](docs/cross-repo-guide.md). Never derive production
-data from PoB2 vendor Lua (test reference only, pinned in
-`devs/reference-sources.json`).
+## Code Quality & Anti-Bloat
+- **Reuse before writing**: search first and reuse existing functions, domain
+  concepts, and test harnesses instead of creating parallel helpers or conventions.
+- **Keep files concise**: split modules by responsibility before a single file
+  grows unwieldy (target <=400–500 LOC per logic file; keep pure data tables compact).
+- **Zero dual-track**: clean cutover on every design change; no `legacy`
+  fallbacks, shims, or second hand-maintained JSON truth sources.
+- **Prune every change**: before committing, deduplicate and prune touched
+  modules (dead code, unused bindings, redundant branches, stale comments).
+- **Keep guides current**: update the relevant [user guide](docs/user-guide.md)
+  or [developer guide](docs/developer-guide.md) in the same PR as a change to
+  documented workflows, interfaces, or setup. Edit the existing section, remove
+  superseded instructions, and link to executable examples and command help.
+  Keep rollout and benchmark history in the draft PR.
+- **Anti-cement tests**: prefer compact data-driven tables (inline Rust or
+  shared JSON/TOML) and offline black-box Oracle parity. Never snapshot UI prose
+  or assert CI YAML strings.
 
-Layout: `crates/` (8 libraries), `apps/` (`pobr-cli`, `pobr-wasm`), `tools/`
-(`pobr-pack`, `pobr-parity`, `pob2-oracle`), `rules/`, `web/`, `pipeline/`,
-`devtools/`, `devs/`, `examples/`. See
-[workspace layout](docs/maintainer-guide.md#workspace-layout).
+## Privacy, Local Files & Hygiene
+- **Zero local paths, usernames, hostnames, secrets, or local overrides** in
+  tracked files, commit messages, author/committer emails, receipts, or shipped
+  artifacts. Enforced via `.githooks/` (`pre-commit`, `commit-msg`, `pre-push`)
+  and CI history scans. Never echo matched secrets in logs; revoke/rotate
+  immediately if a real secret leaks.
+- Keep scratch notes, verification reports, and progress logs outside worktrees
+  in gitignored `<workspace>/.local/` (`.local/progress/`, `.local/scratch/`,
+  `.local/cache/`). `docs/` holds only current live specs.
 
-## Commands
-
-Run everything through `mise` from the repository root (`mise run <task>` or
-`mise exec -- <command>`; `mise tasks` lists all tasks). First-time setup:
-`mise trust && mise bootstrap --only packages,tools,task`.
-
-```bash
-mise run check:pr                        # before pushing; optional pre-push hook (mise run hooks:install)
-mise run check:pr --quick                # fast edit loop: fmt, cargo check, web i18n/lint/typecheck/changed tests
-mise run data:prepare                    # compile/install pinned owner data for real-data tests
-mise run art:prepare                     # fetch/verify pinned RePoE visual art archive for Web builds
-mise run patch:status                    # read-only cross-repo patch handoff status
-mise run patch:sync                      # isolated replay of reviewed v3 lock or candidate patch
-mise run data:adopt <replay-dir>         # promote a verified v3 replay into pipeline/data.lock.json
-mise run data:migrate                    # collect migration config/L2 drafts after data:adopt
-mise run data:accept                     # accept an adopted patch (smoke, L2, strict display, browser smoke)
-mise run test rules parser mod_parser::  # one suite, one filter
-mise run verify build skills support_gating::
-mise run schema:check                    # check WASM TypeScript contract drift
-mise run targets                         # list Rust crates & test suites without compiling
-mise run web test src/lib/skillSelection.test.ts
-mise run web:preview                     # build and serve locally on loopback (--tunnel for preview)
-mise run e2e [browser|smoke|affected|default|release]  # tiered local browser tests
-```
-
-More entry points: [change recipes](docs/recipes.md),
-[development workflow](docs/development-workflow.md),
-[RELEASING.md](RELEASING.md), and [docs/README.md](docs/README.md).
-Project skills live in `.agents/skills/` (symlinked under `.claude/skills/`):
-`workflow`, `run-pobr`, `audit-builds`, `use-pobr-wasm`, and `release-pobr`.
-
-## Common Pitfalls
-
-- **`missing manifest` / `Cannot find module '../fixtures/*.json'` in a new worktree**:
-  `data/` starts with only `CURRENT` and `overlay-common/`, and `web/` has no
-  `node_modules`. Run `mise run data:prepare` and `mise run setup` first (or
-  run targeted Rust checks if working on a Rust-only fork PR without Web deps).
-- **Tests reading another checkout's data**: `POBR_DATA_ROOT` overrides `data/`.
-  Leave it unset in a worktree or set `POBR_DATA_ROOT=$PWD/data`.
-- **Never `git add` `web/src/fixtures/*.json`**: untracked local inputs
-  ([repository layout](docs/development-workflow.md#repository-layout)).
-- **`mise run` fails with read-only `trusted-configs`**: run `mise trust`; in
-  read-only sandboxes point `MISE_STATE_DIR` and `MISE_CACHE_DIR` at writable
-  temp dirs.
-- **`<tool> is not provided by the active node@...`**: inside the repo, `mise`
-  pins Node and hides global npm CLIs built for other versions; run those from
-  outside the repo.
-- **`mise run check:pr` stops at `Rust fmt`**: `mise run lint` only checks. Run
-  `mise exec -- cargo fmt --all` before committing.
-- **Offline or sandboxed Cargo fails to resolve crates**: set
-  `CARGO_NET_OFFLINE=true`.
-
-## Hard Rules
-
-- **Validate by risk**: choose checks by risk and cost
-  ([validation tiers](docs/maintainer-guide.md#validation-tiers)). Docs need
-  diff/link review (`python3 -m devtools check-docs`). Changed behavior needs
-  regression assertions. Report what you inspected and actually ran; never
-  present review or `cargo check` as passing tests. Engine PRs must not change
-  L2 outputs unexpectedly; data PRs attribute every L2 change before accepting
-  ([parity system](docs/maintainer-guide.md#parity-system-regression-baselines)).
-- **Before merging**: verify automatic `PR integration / Full gate` and
-  `PR gate` on the latest head for Rust, active data, or pipeline PRs (do not
-  dispatch a duplicate CI run). Run `mise run check:pr` before pushing
-  ([daily commands](docs/development-workflow.md#daily-commands)).
-- **Builds**: one `./target` per worktree and one Cargo command at a time;
-  never share a writable `CARGO_TARGET_DIR` across worktrees. Preserve
-  `Cargo.toml` dev/test profiles and avoid automatic `cargo clean`.
-- **Parallel agents**: one worktree/branch per writer; never `git stash`
-  (shared across worktrees). Merge PRs with merge commits; regenerate generated
-  files instead of hand-merging them
-  ([parallel agents](docs/maintainer-guide.md#parallel-agents-commits-and-prs)).
-- **Calculation & modifier coverage**: use stable IDs internally and translate
-  at display boundaries. Keep outputs deterministic, preserve raw text and JSON
-  compatibility, and report dropped inputs. Follow game data first (PoB2 is a
-  cross-check only) and never add legacy-patch compatibility layers. Calculate
-  static effects directly; expose user settings for event/timing conditions;
-  reserve `unmodelled` for missing game data or purely random outcomes and `S0`
-  for true no-ops
-  ([static simulation scope](docs/maintainer-guide.md#static-simulation-scope-and-trade-offs)).
-- **Accuracy work**: start with `mise run triage`; never triage or diagnose a
-  holdout set ([diagnosis loop](docs/maintainer-guide.md#diagnosing-numeric-discrepancies)).
-- **Style & language**: English for code, comments, commit subjects
-  (`fix: ...`, `docs(pipeline): ...`), PR descriptions, and developer docs
-  (`README.zh-CN.md` and `web/README.zh-CN.md` mirror end-user READMEs). Rust
-  edition 2024 (`rustfmt`); 2-space TypeScript; `snake_case` Rust items,
-  `PascalCase` types/React components.
-- **Documentation upkeep**: rewrite or delete superseded prose instead of
-  appending history; keep scratch reports in `.cache/` or `study/`. Each rule
-  has one home ([documentation upkeep](docs/maintainer-guide.md#documentation-upkeep)).
-- **CLI-only agent interface (never add an MCP server)**: PoBR serves AI agents
-  exclusively through the standalone `pobr` CLI (`pobr --skill`, `pobr setup`,
-  structured CSV/JSON output, and deterministic exit codes). Never add, propose,
-  or wrap PoBR in an MCP server or long-lived RPC daemon.
-- **Zero-cookie network boundary**: all core calculation, audit, solver,
-  encyclopedia, crafting-odds, and regex commands remain 100% offline. Optional
-  live public queries (WeGame, public `trade2` instant-buyout `securable`,
-  `poe2scout`, `poe.ninja`, and public share URLs) must never accept, read, or
-  emit `POESESSID` or any account cookie, must stop immediately on HTTP 403/429,
-  and must fail fast with exit code `5` under `--offline`.
+## Git & Multi-Worktree Workflow
+- **Atomic small commits**: one independently verifiable, revertible change per
+  commit (`type(scope): imperative lowercase`). Always run `fmt`, lint, and
+  scoped tests (or document skipped checks on doc-only commits).
+- **Multi-worktree**: one writer per branch/worktree under
+  `wt/<repo>/<topic>`; never use `git stash`; keep `./target` isolated per
+  worktree; verify merged, idle, and no needed ignored files before removing.

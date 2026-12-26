@@ -1,0 +1,247 @@
+//! Independent Minion / Companion actor evaluation consuming `TargetSel::Minion` modifiers
+//! through the shared `ModStore` and immutable `StatSnapshot`.
+
+use serde::{Deserialize, Serialize};
+
+use super::mod_store::StatSnapshot;
+use super::{ActorInputs, BuildSpec};
+use crate::rules::{FlagId, ModKey, TagMask, TargetSel};
+use crate::types::DamageType;
+
+/// Baseline stats for an active Minion or Companion actor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MinionSpec {
+    pub base_damage: f64,
+    pub base_damages: Option<[f64; 5]>,
+    pub base_aps: f64,
+    pub cooldown_ms: Option<f64>,
+    pub base_life: f64,
+    pub base_crit_pct: f64,
+    pub base_elem_resist: f64,
+    pub damage_type: Option<DamageType>,
+    pub is_spell: bool,
+    pub skill_types: Vec<String>,
+    pub deals_no_damage: bool,
+    /// True for a background companion (e.g. secondary Summon Squire) that should not absorb main-skill supports.
+    pub is_secondary: bool,
+    /// True ONLY when this minion actor is the Knight's Squire companion (gates `import_squire_*` / `ui_slot:squire_*`).
+    pub is_squire: bool,
+}
+
+impl Default for MinionSpec {
+    fn default() -> Self {
+        Self {
+            base_damage: 0.0,
+            base_damages: None,
+            base_aps: 0.0,
+            cooldown_ms: None,
+            base_life: 0.0,
+            base_crit_pct: 5.0,
+            base_elem_resist: 0.0,
+            damage_type: None,
+            is_spell: false,
+            skill_types: Vec::new(),
+            deals_no_damage: false,
+            is_secondary: false,
+            is_squire: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MinionSummary {
+    pub dps: f64,
+    pub max_life: f64,
+    pub aps: f64,
+    pub elem_resist: f64,
+    pub chaos_resist: f64,
+    pub life_regen: f64,
+    pub glory_gen_mult: f64,
+    pub rage_regen: f64,
+}
+
+pub(super) fn evaluate_minion(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    snap: &StatSnapshot,
+) -> MinionSummary {
+    let Some(m) = &build.minion else {
+        return MinionSummary::default();
+    };
+    let style = if !m.skill_types.is_empty() {
+        let mask = super::skill_types_to_mask(&m.skill_types);
+        let need = (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0;
+        mask | if !need {
+            TagMask::NONE
+        } else if m.is_spell {
+            TagMask::SPELL
+        } else {
+            TagMask::ATTACK
+        }
+    } else if m.is_spell {
+        TagMask::SPELL | TagMask::AREA
+    } else {
+        TagMask::ATTACK | TagMask::MELEE
+    };
+    let base_ctx = TagMask::MINION | style;
+    let init_mv = actors.mods.view(TargetSel::Minion, snap);
+    let bonus_str = init_mv.eval(ModKey::Strength, base_ctx, 0.0).max(0.0);
+    let max_life = init_mv
+        .eval(
+            ModKey::Life,
+            base_ctx,
+            m.base_life.max(0.0) + bonus_str * 2.0,
+        )
+        .max(0.0);
+    let mut msnap = snap.clone();
+    msnap.minion_max_life = max_life;
+    let (mv, ev) = (
+        actors.mods.view(TargetSel::Minion, &msnap),
+        actors.mods.view(TargetSel::Enemy, &msnap),
+    );
+    let use_squire_w = !actors.settled_squire_weapons.is_empty()
+        && crate::resolve::has_ci(&m.skill_types, "Companion");
+    let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
+        let n = actors.settled_squire_weapons.len() as f64;
+        let (mut dmgs, mut aps_sum, mut crit_sum, mut pen, mut cm) =
+            ([0.0; 5], 0.0, 0.0, [0.0; 5], 0.0);
+        for w in &actors.settled_squire_weapons {
+            for i in 0..5 {
+                dmgs[i] += (w.base_min[i] + w.base_max[i]) * 0.5 / n;
+                pen[i] += w.lw.pen[i] / n;
+            }
+            aps_sum += w.local_aps / n;
+            crit_sum += w.base_crit_pct / n;
+            cm += w.lw.crit_mult / n;
+        }
+        (dmgs, aps_sum, crit_sum, pen, cm)
+    } else {
+        let dmgs = m.base_damages.unwrap_or_else(|| {
+            let mut a = [0.0; 5];
+            a[m.damage_type.unwrap_or(DamageType::Physical).idx()] = m.base_damage.max(0.0);
+            a
+        });
+        (dmgs, m.base_aps, m.base_crit_pct, [0.0; 5], 0.0)
+    };
+    let crit_chance = if mv.flag(FlagId::CannotCrit, base_ctx) {
+        0.0
+    } else {
+        (base_crit_pct.max(0.0) * mv.mult(ModKey::CritChance, base_ctx) / 100.0).clamp(0.0, 1.0)
+    };
+    let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0 + local_cm) / 100.0).max(1.0);
+    let crit_factor = if build.scenario.apply_crit_average && crit_chance > 0.0 {
+        1.0 + crit_chance * (crit_mult - 1.0)
+    } else {
+        1.0
+    };
+    let no_mit = !use_squire_w && m.base_damages.is_none() && m.damage_type.is_none();
+    let mut base_dmgs = [0.0_f64; 5];
+    if !m.deals_no_damage {
+        for dt in DamageType::ALL {
+            let ctx = base_ctx | TagMask::damage_ctx(dt);
+            base_dmgs[dt.idx()] =
+                elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0);
+        }
+    }
+    let post_dmgs = if actors.minion_conversions.is_empty() || m.deals_no_damage {
+        base_dmgs
+    } else {
+        let mut tbl = super::hit::ConversionTable::default();
+        for c in &actors.minion_conversions {
+            if !base_ctx.matches(c.req, c.exc) {
+                continue;
+            }
+            let Some(pct) = super::mod_store::eval_tags(c.pct, &c.tags, &msnap) else {
+                continue;
+            };
+            if pct <= 0.0 {
+                continue;
+            }
+            if c.is_gain {
+                if let Some(src) = c.from {
+                    tbl.gains[src.idx()][c.to.idx()] += pct;
+                } else {
+                    tbl.gain_all_as[c.to.idx()] += pct;
+                }
+            } else if let Some(src) = c.from {
+                if c.is_skill_phase {
+                    tbl.skill[src.idx()][c.to.idx()] += pct;
+                } else {
+                    tbl.global[src.idx()][c.to.idx()] += pct;
+                }
+            }
+        }
+        super::hit::apply_conversion_and_gain(base_dmgs, &tbl)
+    };
+    let mut avg_hit = 0.0_f64;
+    for dt in DamageType::ALL {
+        let ctx = base_ctx | TagMask::damage_ctx(dt);
+        let base = post_dmgs[dt.idx()];
+        let elem = matches!(
+            dt,
+            DamageType::Fire | DamageType::Cold | DamageType::Lightning
+        );
+        if base <= 0.0
+            || (elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
+            || (dt == DamageType::Chaos && mv.flag(FlagId::DealNoChaosDamage, ctx))
+        {
+            continue;
+        }
+        let pre_mit = base * mv.mult(ModKey::Damage, ctx) * crit_factor;
+        let mit = if no_mit {
+            1.0
+        } else if dt == DamageType::Physical {
+            let pdr = super::hit::phys_pdr(build.scenario.enemy_armour.max(0.0), pre_mit);
+            (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
+        } else {
+            let pen = mv.base(ModKey::Penetration, ctx) + local_pen[dt.idx()];
+            let base_er = if elem
+                && actors
+                    .mods
+                    .view(TargetSel::Player, &msnap)
+                    .flag(FlagId::EnemyLowestElemRes, ctx)
+            {
+                build.scenario.enemy_resists[1..=3]
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min)
+            } else {
+                build.scenario.enemy_resists[dt.idx()]
+            };
+            let r = (base_er
+                + ev.base(ModKey::EnemyResist, ctx)
+                + build.scenario.enemy_exposures[dt.idx()]
+                - pen)
+                .clamp(-200.0, 90.0);
+            (1.0 - r / 100.0).max(0.0)
+        };
+        avg_hit += (pre_mit * mit * ev.mult(ModKey::EnemyDamageTaken, ctx)).max(0.0);
+    }
+
+    let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
+    if aps > 0.0
+        && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
+    {
+        let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
+        aps = aps.min(1.0 / eff_cd);
+    }
+    let fire_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Fire);
+    let chaos_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Chaos);
+    let life_regen =
+        (max_life * (mv.eval(ModKey::LifeRegenPct, TagMask::MINION, 0.0) / 100.0)).max(0.0);
+    let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
+    let rage_regen = mv.eval(ModKey::RageOnHit, TagMask::MINION, 0.0).max(0.0);
+    MinionSummary {
+        dps: avg_hit * aps,
+        max_life,
+        aps,
+        elem_resist: mv
+            .eval(ModKey::Resist, fire_ctx, m.base_elem_resist)
+            .min(75.0),
+        chaos_resist: mv.eval(ModKey::Resist, chaos_ctx, 0.0).min(75.0),
+        life_regen,
+        glory_gen_mult,
+        rage_regen,
+    }
+}

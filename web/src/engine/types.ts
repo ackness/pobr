@@ -1,0 +1,607 @@
+import type { BuildDocument, PlannerExport, PlannerImport } from "./buildExchange";
+
+export const METRIC_IDS = [
+  "combined_dps",
+  "combined_aps",
+  "main_hand_aps",
+  "off_hand_aps",
+  "main_hand_avg_hit",
+  "off_hand_avg_hit",
+  "projectile_count",
+  "ignite_mult",
+  "ignite_dps",
+  "bleed_dps",
+  "poison_dps",
+  "shock_effect",
+  "ignite_chance",
+  "bleed_chance",
+  "poison_chance",
+  "shock_chance",
+  "total_trigger_rate",
+  "max_life",
+  "max_mana",
+  "max_es",
+  "armour",
+  "evasion",
+  "fire_res",
+  "cold_res",
+  "lightning_res",
+  "chaos_res",
+  "phys_max_hit",
+  "fire_max_hit",
+  "cold_max_hit",
+  "lightning_max_hit",
+  "chaos_max_hit",
+  "worst_max_hit",
+  "ehp",
+  "crit_chance",
+  "crit_mult",
+  "life_regen",
+  "mana_regen",
+  "evade_chance",
+  "block_chance",
+  "minion_dps",
+  "minion_max_life",
+  "minion_aps",
+  "minion_elem_resist",
+  "minion_chaos_resist",
+  "minion_life_regen",
+  "spirit",
+  "movement_speed",
+  "area_of_effect",
+  "skill_duration",
+  "mana_cost_efficiency",
+  "es_recharge_delay",
+  "stun_threshold",
+  "ailment_threshold",
+  "freeze_threshold",
+  "max_rage",
+  "crit_damage_reduction",
+  "life_recoup",
+  "mana_recoup",
+  "life_leech_amount",
+  "stun_buildup",
+  "freeze_buildup",
+  "armour_break_amount",
+  "slow_potency",
+  "guard_pool",
+  "life_on_kill",
+  "life_on_block",
+] as const;
+
+export type MetricId =
+  | "hit_dps"
+  | (typeof METRIC_IDS)[number]
+  | "chaos_es_absorbed"
+  | "chaos_life_taken"
+  | "ally_in_presence_bonus_damage"
+  | "ally_out_of_presence_bonus_damage";
+
+export const PRIMARY_METRICS: readonly MetricId[] = [
+  "combined_dps",
+  "ehp",
+  "max_life",
+  "max_es",
+  "max_mana",
+];
+
+export const COMBAT_METRICS: readonly MetricId[] = [
+  "combined_aps",
+  "main_hand_avg_hit",
+  "off_hand_avg_hit",
+  "crit_chance",
+  "crit_mult",
+  "projectile_count",
+  "ignite_dps",
+  "bleed_dps",
+  "poison_dps",
+  "shock_effect",
+  "total_trigger_rate",
+];
+
+export const DEFENCE_METRICS: readonly MetricId[] = [
+  "armour",
+  "evasion",
+  "evade_chance",
+  "block_chance",
+  "life_regen",
+  "mana_regen",
+  "es_recharge_delay",
+  "stun_threshold",
+  "ailment_threshold",
+  "freeze_threshold",
+  "guard_pool",
+  "crit_damage_reduction",
+  "life_recoup",
+  "mana_recoup",
+  "life_on_kill",
+  "life_on_block",
+  "phys_max_hit",
+  "fire_max_hit",
+  "cold_max_hit",
+  "lightning_max_hit",
+  "chaos_max_hit",
+  "worst_max_hit",
+];
+
+export const UTILITY_METRICS: readonly MetricId[] = [
+  "spirit",
+  "movement_speed",
+  "max_rage",
+  "area_of_effect",
+  "skill_duration",
+  "mana_cost_efficiency",
+  "life_leech_amount",
+  "stun_buildup",
+  "freeze_buildup",
+  "armour_break_amount",
+  "slow_potency",
+];
+
+export const MINION_METRICS: readonly MetricId[] = [
+  "minion_dps",
+  "minion_max_life",
+  "minion_aps",
+  "minion_elem_resist",
+  "minion_chaos_resist",
+  "minion_life_regen",
+];
+
+export const SLOT_KINDS = [
+  "weapon_main",
+  "weapon_off",
+  "armour",
+  "shield",
+  "jewellery",
+  "quiver",
+  "flask",
+  "charm",
+  "jewel",
+] as const;
+
+export type SlotKind = (typeof SLOT_KINDS)[number];
+
+export type UiSlotGroup =
+  | "weapon_main"
+  | "body"
+  | "helmet"
+  | "gloves"
+  | "boots"
+  | "shield"
+  | "quiver"
+  | "focus"
+  | "amulet"
+  | "ring"
+  | "belt"
+  | "flask"
+  | "charm"
+  | "jewel"
+  | "arm"
+  | "leg";
+
+export const CONDITION_KEYS = [
+  "on_full_life",
+  "on_low_life",
+  "on_full_es",
+  "on_low_mana",
+  "during_flask",
+  "during_mana_flask",
+  "charm_active",
+  "guard_active",
+  "while_leeching",
+  "not_hit_recently",
+  "been_hit_recently",
+  "blocked_recently",
+  "killed_recently",
+  "while_moving",
+  "melee_hit_recently",
+  "crit_recently",
+  "while_surrounded",
+  "banner_planted",
+  "arcane_surge",
+  "used_warcry_recently",
+  "has_rage",
+  "weapon_set_one",
+  "weapon_set_two",
+  "have_momentum",
+  "has_ice_bite",
+  "buff_lifetap",
+  "shield_wall_slammed",
+  "enemy_marked",
+  "enemy_immobilised",
+  "enemy_frozen",
+  "enemy_ignited",
+  "enemy_intimidated",
+  "enemy_blinded",
+  "enemy_hindered",
+  "enemy_armour_broken",
+  "enemy_dazed",
+  "enemy_rare_or_unique",
+  "enemy_cursed",
+  "enemy_low_life",
+  "enemy_isolated",
+  "enemy_bleeding",
+  "impaled_recently",
+  "while_frozen",
+  "while_shocked",
+  "on_elemental_ground",
+] as const;
+
+export type ConditionKey = (typeof CONDITION_KEYS)[number];
+
+export interface ScenarioSpec {
+  enemy_level?: number;
+  enemy_armour?: number;
+  enemy_evasion?: number | null;
+  enemy_accuracy?: number | null;
+  enemy_distance?: number | null;
+  enemy_ailment_threshold?: number | null;
+  enemy_phys_overwhelm?: number;
+  base_resistance_penalty?: number;
+  apply_crit_average?: boolean;
+  armour_applies_to_elem?: boolean;
+  enemy_resists?: [number, number, number, number, number];
+  enemy_exposures?: [number, number, number, number, number];
+  enemy_hit_damage?: [number, number, number, number, number] | null;
+  conditions?: ConditionKey[];
+  vars?: Record<string, number>;
+  [key: string]: unknown;
+}
+
+export interface WeaponSpec {
+  slot: SlotKind;
+  base_phys_min: number;
+  base_phys_max: number;
+  base_aps: number;
+  base_crit_pct: number;
+  ignore_poison_cap?: boolean;
+  base_poison_dps?: number;
+}
+
+export interface BuildSpec {
+  level: number;
+  class_name?: string;
+  base_life: number;
+  base_mana: number;
+  base_es: number;
+  base_armour?: number;
+  base_evasion?: number;
+  base_block_chance?: number;
+  skip_base_implicits?: boolean;
+  import_unsupported?: UnsupportedEntry[];
+  equipped_bases?: Array<[SlotKind, string]>;
+  item_armour_overrides?: Array<[SlotKind, string, [number, number, number, number]]>;
+  allocated_passives?: number[];
+  passive_attribute_choices?: Array<[number, string]>;
+  passive_variant_overrides?: Array<[number, number]>;
+  socketed_jewels?: Array<[number, SourcePacket[]]>;
+  socketed_jewel_anoints?: Array<[number, number[]]>;
+  radius_jewel_grants?: Array<[number, number, boolean, string, number]>;
+  life_reserved_groups?: Array<[string, number, string[]]>;
+  use_max_charges?: [boolean, boolean, boolean];
+  skill_level?: [string, number] | null;
+  skill_quality?: number;
+  skill_set_index?: number;
+  linked_supports?: string[];
+  linked_support_levels?: Array<[string, number]>;
+  active_buffs?: Array<[string, number]>;
+  active_buff_qualities?: Array<[string, number]>;
+  active_buff_supports?: Array<[string, string]>;
+  active_minion?: [string, number, number] | null;
+  squire_weapons?: WeaponSpec[];
+  has_squire?: boolean;
+  packets?: SourcePacket[];
+  supports?: SupportSpec[];
+  scenario?: ScenarioSpec;
+  skill_base_multiplier?: number | null;
+  skill_attack_speed_multiplier?: number | null;
+  weapon_quality?: [number, number];
+  [key: string]: unknown;
+}
+
+export interface SourceDomain {
+  kind: string;
+  effect_id?: string;
+  set_id?: string;
+  slot?: SlotKind;
+  locale?: string;
+  [key: string]: unknown;
+}
+
+export interface SourceSlot {
+  stat_id: string;
+  value: number;
+  is_local: boolean;
+}
+
+export interface SourceProvenance {
+  entity_id: string;
+  origin: string;
+  raw_text?: string | null;
+  [key: string]: unknown;
+}
+
+export interface SourcePacket {
+  instance_id: string;
+  domain: SourceDomain;
+  slots: SourceSlot[];
+  provenance: SourceProvenance;
+  [key: string]: unknown;
+}
+
+export interface SupportSpec {
+  id: string;
+  packet: SourcePacket;
+}
+
+export type BuildPatch =
+  | { op: "add_packet"; packet: SourcePacket }
+  | { op: "remove_packet"; instance_id: string }
+  | { op: "add_support"; support: SupportSpec }
+  | { op: "remove_support"; id: string }
+  | { op: "set_condition"; condition: ConditionKey; active: boolean }
+  | { op: "set_scenario_var"; var: string; value: number }
+  | { op: "allocate_passive"; graph_id: number }
+  | { op: "deallocate_passive"; graph_id: number }
+  | { op: "equip_base"; slot: SlotKind; base_id: string }
+  | { op: "unequip_base"; slot: SlotKind };
+
+// These probes are never committed by the scenario editor.
+export type SimulationPatch =
+  | BuildPatch
+  | {
+      op: "set_skill_group";
+      skill_level: [string, number];
+      skill_quality: number;
+      skill_set_index: number;
+      linked_supports: string[];
+      linked_support_levels: Array<[string, number]>;
+      active_minion?: BuildSpec["active_minion"];
+      has_squire: boolean;
+    }
+  | { op: "remove_linked_support" | "remove_buff"; id: string }
+  | { op: "remove_jewel"; graph_id: number }
+  | { op: "unequip_base_at"; index: number }
+  | { op: "remove_squire_weapon"; slot: SlotKind };
+
+export interface UnsupportedEntry {
+  instance_id: string;
+  stat_id: string;
+  value: number;
+  reason: string;
+}
+
+export interface CoverageGate {
+  modeled_slots: number;
+  no_combat_slots: number;
+  unsupported: UnsupportedEntry[];
+  ambiguous: string[];
+}
+
+export interface EvalReport {
+  complete: boolean;
+  metrics: Partial<Record<MetricId, number>>;
+  coverage_gate: CoverageGate;
+  source_stats?: Record<string, SourceSlot[]>;
+  active_skill_stats: Record<string, [number, string]>;
+  trigger_rates: Record<string, number>;
+}
+
+export interface BatchEvalResult {
+  metric_ids: MetricId[];
+  values: number[];
+  complete: boolean[];
+  unsupported_counts: number[];
+}
+
+export interface WhatIfDelta {
+  metric: string;
+  before: number;
+  after: number;
+  delta: number;
+  pct_change: number;
+}
+
+export interface WhatIfReport {
+  complete: boolean;
+  deltas: WhatIfDelta[];
+  coverage_gate: CoverageGate;
+}
+
+export type PlanKind = "supports" | "passives" | "bases";
+
+export interface RankedCandidate {
+  id: string;
+  before: number;
+  after: number;
+  delta: number;
+  pct_change: number;
+  complete: boolean;
+  unsupported_count: number;
+}
+
+export interface CandidatePlanReport {
+  metric: MetricId;
+  baseline: number;
+  baseline_complete: boolean;
+  ranked: RankedCandidate[];
+  incomplete: RankedCandidate[];
+}
+
+export interface PlanRequest {
+  build: BuildSpec;
+  kind: PlanKind;
+  candidates: Array<string | number | SupportSpec>;
+  slot?: SlotKind;
+  metric: MetricId;
+  top_k: number;
+}
+
+export interface ImportSummary {
+  level: number;
+  class_name: string;
+  ascendancy_name: string;
+  main_skill: string;
+  passive_count: number;
+  equipped_bases_count: number;
+  decoded_item_packets: number;
+  unmatched_item_lines: number;
+}
+
+export interface ImportedBuild {
+  build: BuildSpec;
+  summary: ImportSummary;
+}
+
+export interface DecodeCandidate {
+  stat_ids: string[];
+  slots: SourceSlot[];
+  template: string;
+  any_local: boolean;
+}
+
+export type LineDecode =
+  | ({ status: "resolved" } & DecodeCandidate)
+  | { status: "ambiguous"; raw_line: string; candidates: DecodeCandidate[] }
+  | { status: "unmatched"; raw_line: string };
+
+export interface SampleBuild {
+  id: string;
+  title: string;
+  level: number;
+  code: string;
+}
+
+export interface HealthResponse {
+  status: string;
+  runtime: string;
+  pack?: string;
+  locale?: string;
+}
+
+export interface EngineAdapter {
+  health(signal?: AbortSignal): Promise<HealthResponse>;
+  eval(
+    build: BuildSpec,
+    metrics: MetricId[],
+    signal?: AbortSignal,
+  ): Promise<EvalReport>;
+  evalBatch?(
+    build: BuildSpec,
+    patches: SimulationPatch[][],
+    metrics: MetricId[],
+    signal?: AbortSignal,
+  ): Promise<BatchEvalResult>;
+  whatIf(
+    build: BuildSpec,
+    patches: SimulationPatch[],
+    metrics: MetricId[],
+    signal?: AbortSignal,
+  ): Promise<WhatIfReport>;
+  plan(req: PlanRequest, signal?: AbortSignal): Promise<CandidatePlanReport>;
+  importBuildCode(
+    code: string,
+    signal?: AbortSignal,
+  ): Promise<ImportedBuild>;
+  importPlannerFile?(rawJson: string): Promise<PlannerImport>;
+  exportPlannerFile?(doc: BuildDocument): Promise<PlannerExport>;
+  exportBuildCode?(doc: BuildDocument): Promise<string>;
+  importWeGameJson?(
+    rawJson: string,
+    signal?: AbortSignal,
+  ): Promise<ImportedBuild>;
+  decodeItemText?(
+    text: string,
+    locale: "en" | "zh-CN" | "zh-TW",
+    slot: SlotKind,
+    signal?: AbortSignal,
+  ): Promise<LineDecode[]>;
+  setLocale?(locale: "en" | "zh-CN" | "zh-TW"): Promise<void>;
+  fetchSampleBuilds?(signal?: AbortSignal): Promise<SampleBuild[]>;
+}
+
+/* ── Decoupled UI Catalog schema (`pobr-pack --ui-catalog`) ── */
+
+export interface UiAscendancy {
+  id: string;
+  name: string;
+}
+
+export interface UiClass {
+  name: string;
+  base_str: number;
+  base_dex: number;
+  base_int: number;
+  start_node?: number;
+  ascendancies: UiAscendancy[];
+}
+
+export type UiPassiveKind =
+  | "normal"
+  | "notable"
+  | "keystone"
+  | "jewel_socket"
+  | "ascendancy_start"
+  | "class_start";
+
+export interface UiPassiveNode {
+  id: number;
+  key: string;
+  name: string;
+  kind: UiPassiveKind;
+  is_attr?: boolean;
+  asc?: string;
+  x: number;
+  y: number;
+  icon?: string;
+  stats?: string[];
+  out?: number[];
+}
+
+export interface UiSkillEntry {
+  id: string;
+  base_id?: string;
+  active_id?: string;
+  name: string;
+  is_support?: boolean;
+  additional_granted_effects?: string[];
+  reserves_life?: boolean;
+  color: number;
+  types?: string[];
+  is_buff?: boolean;
+  is_curse?: boolean;
+  is_minion?: boolean;
+  support_text?: string;
+  allowed?: string[];
+  excluded?: string[];
+}
+
+export interface UiBaseItem {
+  id: string;
+  name: string;
+  slot_group: UiSlotGroup;
+  drop_level: number;
+  weapon?: [number, number, number, number];
+  armour?: [number, number, number, number];
+}
+
+export interface UiMinionEntry {
+  id: string;
+  name: string;
+  skill_count: number;
+}
+
+export interface UiCatalog {
+  meta: {
+    schema_version: number;
+    game_patch: string;
+    realm: string;
+    facts_sha256: string;
+  };
+  classes: UiClass[];
+  passives: UiPassiveNode[];
+  skills: UiSkillEntry[];
+  bases: UiBaseItem[];
+  minions: UiMinionEntry[];
+  jewel_slots?: [number, number][];
+}

@@ -1,0 +1,389 @@
+//! PoB2 XML writer and bounded URL-safe zlib transport.
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::Write as _;
+
+use flate2::{Compression, write::ZlibEncoder};
+use serde_json::Value;
+
+use crate::build_code::{
+    CONDS, ENEMY_KEYS, MAX_DECODED_BYTES, MAX_ENCODED_BYTES, VARS, import_build_xml,
+};
+use crate::{
+    BuildDocument, BuildMeta, BuildSpec, ClipboardDecoder, ConditionKey as C, GamePack, LocalePack,
+    ScenarioVar as V,
+};
+
+fn text(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn esc(s: &str) -> String {
+    text(s)
+        .replace('"', "&quot;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;")
+        .replace('\t', "&#9;")
+}
+
+fn csv(ids: impl Iterator<Item = u32>) -> String {
+    ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",")
+}
+
+pub(crate) fn write_skills(xml: &mut String, m: &BuildMeta) {
+    xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1">"#);
+    for group in &m.skill_groups {
+        let [a, b, c] = group.sets.unwrap_or([true; 3]);
+        write!(
+            xml,
+            r#"<Skill enabled="{}" set1="{a}" set2="{b}" set3="{c}" mainActiveSkill="{}" label="{}" includeInFullDPS="{}""#,
+            group.enabled, group.main_active_skill, esc(&group.label), group.include_in_full_dps
+        ).unwrap();
+        for (key, value) in [("slot", &group.slot), ("source", &group.source)] {
+            if let Some(v) = value {
+                write!(xml, r#" {key}="{}""#, esc(v)).unwrap();
+            }
+        }
+        xml.push('>');
+        for g in &group.gems {
+            write!(
+                xml,
+                r#"<Gem skillId="{}" nameSpec="{}" level="{}" quality="{}" enabled="{}" statSetIndex="{}""#,
+                esc(&g.skill_id), esc(&g.name_spec), g.level, g.quality, g.enabled, u16::from(g.stat_set_index)+1
+            ).unwrap();
+            if let Some(id) = &g.gem_id {
+                write!(xml, r#" gemId="{}""#, esc(id)).unwrap();
+            }
+            if let Some(name) = &g.skill_minion {
+                write!(
+                    xml,
+                    r#" skillMinion="{}" skillMinionSkill="{}""#,
+                    esc(name),
+                    g.skill_minion_skill.unwrap_or(1)
+                )
+                .unwrap();
+            }
+            xml.push_str("/>");
+        }
+        xml.push_str("</Skill>");
+    }
+    xml.push_str("</SkillSet></Skills>");
+}
+
+fn write_config(xml: &mut String, b: &BuildSpec) {
+    let s = &b.scenario;
+    xml.push_str(r#"<Config activeConfigSet="1"><ConfigSet id="1">"#);
+    let mut flag = |name: &str, on: bool| {
+        if on {
+            write!(xml, r#"<Input name="{name}" boolean="true"/>"#).unwrap()
+        }
+    };
+    for &(k, c) in CONDS {
+        flag(k, s.conditions.contains(&c))
+    }
+    flag(
+        "conditionEnemyIgnited",
+        s.conditions.contains(&C::EnemyIgnited),
+    );
+    flag(
+        "conditionEnemyFrozen",
+        s.conditions.contains(&C::EnemyFrozen),
+    );
+    flag(
+        "conditionEnemyCriticalWeakness",
+        s.vars.contains_key(&V::CriticalWeaknessStacks),
+    );
+    for (i, key) in ["Fire", "Cold", "Lightning"].iter().enumerate() {
+        flag(
+            &format!("conditionEnemy{key}Exposure"),
+            s.enemy_exposures[i + 1] < 0.0,
+        );
+    }
+    for (key, v) in [
+        ("usePowerCharges", V::PowerCharges),
+        ("useFrenzyCharges", V::FrenzyCharges),
+        ("useEnduranceCharges", V::EnduranceCharges),
+    ] {
+        flag(key, s.vars.get(&v).is_some_and(|v| *v > 0.0));
+    }
+    let mut num =
+        |name: &str, v: f64| write!(xml, r#"<Input name="{name}" number="{v}"/>"#).unwrap();
+    num("resistancePenalty", s.base_resistance_penalty);
+    if s.conditions.contains(&C::EnemyRareOrUnique) {
+        num("multiplierNearbyRareOrUniqueEnemies", 1.0)
+    }
+    for &(k, v) in VARS
+        .iter()
+        .chain(&[("enemyCriticalWeaknessStacks", V::CriticalWeaknessStacks)])
+    {
+        if let Some(n) = s.vars.get(&v) {
+            num(k, *n)
+        }
+    }
+    for (i, key) in ENEMY_KEYS.split('|').enumerate() {
+        let value = match i {
+            0 => Some(s.enemy_armour),
+            1..=4 => Some(s.enemy_resists[i]),
+            5..=9 => s.enemy_hit_damage.map(|d| d[i - 5]),
+            10 => s.enemy_level.map(f64::from),
+            11 => s.enemy_evasion,
+            _ => s.enemy_distance,
+        };
+        if let Some(n) = value {
+            num(key, n)
+        }
+    }
+    for (id, key) in [
+        (34570u32, "questAct 1ClearfellBeira"),
+        (46213, "questAct 1FreythornKing In The Mists"),
+        (17386, "questAct 1Ogham ManorCandlemass"),
+        (
+            49308,
+            "questAct 2Spires of DesharSisters of Garukhan Shrine",
+        ),
+        (14354, "questAct 3Azak BogIgnagduk"),
+        (49123, "questAct 3Jiquani's MachinariumBlackjaw"),
+        (9654, "questAct 4Eye of HinekoraSilent Hall"),
+        (48343, "questInterlude 2Khari CrossingMolten Shrine"),
+        (55625, "questInterlude 3Kriar VillageLythara"),
+    ] {
+        if !b.allocated_passives.contains(&id) {
+            write!(xml, r#"<Input name="{}" boolean="false"/>"#, esc(key)).unwrap();
+        }
+    }
+    xml.push_str("</ConfigSet></Config>");
+}
+
+fn write_tree_items(
+    xml: &mut String,
+    b: &BuildSpec,
+    m: &BuildMeta,
+    asc: &str,
+    pack: &GamePack,
+) -> Result<(), String> {
+    let class = crate::build_document::CLASSES
+        .iter()
+        .position(|&s| s == b.class_name)
+        .ok_or("unknown character class")?;
+    let version = pack
+        .meta
+        .game_patch
+        .split('.')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("_");
+    let mut seen = std::collections::BTreeSet::new();
+    let nodes = csv(b
+        .allocated_passives
+        .iter()
+        .chain(m.weapon_set_nodes.iter().flatten())
+        .copied()
+        .filter(|id| seen.insert(*id)));
+    write!(
+        xml,
+        r#"<Tree activeSpec="1"><Spec treeVersion="{}" classInternalId="{class}" ascendancyInternalId="{}" nodes="{nodes}">"#,
+        esc(&version), esc(asc)
+    ).unwrap();
+    for (i, nodes) in m
+        .weapon_set_nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| !n.is_empty())
+    {
+        write!(
+            xml,
+            r#"<WeaponSet{} nodes="{}"/>"#,
+            i + 1,
+            csv(nodes.iter().copied())
+        )
+        .unwrap();
+    }
+    xml.push_str("<Overrides><AttributeOverride");
+    for attr in ["str", "dex", "int"] {
+        let ids = b
+            .passive_attribute_choices
+            .iter()
+            .filter_map(|(id, v)| (v == attr).then_some(*id));
+        write!(xml, r#" {attr}Nodes="{}""#, csv(ids)).unwrap();
+    }
+    xml.push('>');
+    for (id, attr) in &b.passive_attribute_choices {
+        let name = match attr.as_str() {
+            "str" | "dex" | "int" => continue,
+            "defences" => "Defences",
+            "damage" => "Damage",
+            "cost_efficiency" => "Cost Efficiency",
+            _ => return Err(format!("invalid attribute choice {attr}")),
+        };
+        write!(xml, r#"<other id="{id}" dn="{name}"/>"#).unwrap();
+    }
+    xml.push_str("</AttributeOverride>");
+    for (id, e) in &b.passive_variant_overrides {
+        write!(xml, r#"<VariantOverride nodeId="{id}" effectId="{e}"/>"#).unwrap();
+    }
+    xml.push_str("</Overrides><Sockets>");
+    let mut slots = String::new();
+    for (i, (slot, _)) in m.items.iter().enumerate() {
+        let id = i + 1;
+        if let Some(node) = slot.strip_prefix("Jewel ") {
+            let node = node.parse::<u32>().map_err(|_| "invalid jewel socket")?;
+            write!(xml, r#"<Socket nodeId="{node}" itemId="{id}"/>"#).unwrap();
+        } else {
+            write!(
+                slots,
+                r#"<Slot name="{}" itemId="{id}" active="true"/>"#,
+                esc(slot)
+            )
+            .unwrap();
+        }
+    }
+    xml.push_str(r#"</Sockets></Spec></Tree><Items activeItemSet="1">"#);
+    for (i, (_, raw)) in m.items.iter().enumerate() {
+        writeln!(xml, "<Item id=\"{}\">\n{}\n</Item>", i + 1, text(raw)).unwrap();
+    }
+    write!(
+        xml,
+        r#"<ItemSet id="1" weaponSet="{}">{slots}</ItemSet></Items>"#,
+        m.active_weapon_set
+    )
+    .unwrap();
+    Ok(())
+}
+
+// PoB2 has no fields for native base pools, arbitrary stat packets or some encounter inputs.
+// Save only differences from normal XML decoding. Never override character, tree, skill IDs or diagnostics.
+const NATIVE_FIELDS: &[&str] = &[
+    "base_life",
+    "base_mana",
+    "base_es",
+    "base_armour",
+    "base_evasion",
+    "base_block_chance",
+    "skip_base_implicits",
+    "weapons",
+    "weapon_quality",
+    "dual_wield_mode",
+    "equipped_bases",
+    "item_armour_overrides",
+    "packets",
+    "socketed_jewels",
+    "socketed_jewel_anoints",
+    "scenario",
+    "linked_support_levels",
+    "squire_weapons",
+    "has_squire",
+    "active_buffs",
+    "active_buff_qualities",
+    "active_buff_supports",
+    "life_reserved_groups",
+    "radius_jewel_grants",
+    "use_max_charges",
+];
+
+pub(crate) fn restore_inputs(build: &mut BuildSpec, text: &str) -> Result<(), String> {
+    let mut delta: BTreeMap<String, Value> =
+        serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(extra) = delta.remove("import_unsupported") {
+        let entries: Vec<crate::UnsupportedEntry> =
+            serde_json::from_value(extra).map_err(|e| e.to_string())?;
+        build.import_unsupported.extend(entries);
+    }
+    let mut obj = serde_json::to_value(&*build).map_err(|e| e.to_string())?;
+    for (k, v) in delta {
+        NATIVE_FIELDS
+            .contains(&k.as_str())
+            .ok_or("invalid PoBR input")?;
+        obj[k] = v;
+    }
+    *build = serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn export_build_code(
+    mut doc: BuildDocument,
+    pack: &GamePack,
+    en: Option<&LocalePack>,
+    decoder: &ClipboardDecoder,
+) -> Result<String, String> {
+    let (b, m) = (&doc.build, &mut doc.meta);
+    (1..=100)
+        .contains(&b.level)
+        .ok_or("invalid character level")?;
+    m.prepare(b, pack)?;
+    let mut xml = format!(
+        r#"<PathOfBuilding2><Build targetVersion="0_1" level="{}" className="{}" ascendClassName="{}""#,
+        b.level,
+        esc(&b.class_name),
+        esc(&m.ascendancy_name)
+    );
+    if !m.skill_groups.is_empty() {
+        write!(xml, r#" mainSocketGroup="{}""#, m.main_socket_group).unwrap();
+    }
+    xml.push_str("/>");
+    write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
+    write_skills(&mut xml, m);
+    write_config(&mut xml, b);
+    write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
+    (xml.len() <= MAX_DECODED_BYTES).ok_or("build XML too large")?;
+    let normal = import_build_xml(
+        &format!("{xml}</PathOfBuilding2>"),
+        Some(pack),
+        Some(decoder),
+    )?;
+    let before = serde_json::to_value(b).map_err(|e| e.to_string())?;
+    let after = serde_json::to_value(&normal.build).map_err(|e| e.to_string())?;
+    let mut delta: BTreeMap<_, Value> = NATIVE_FIELDS
+        .iter()
+        .copied()
+        .filter(|k| {
+            before[*k] != after[*k]
+                && (*k == "linked_support_levels"
+                    || !before[*k].as_array().is_some_and(Vec::is_empty))
+        })
+        .map(|k| (k, before[k].clone()))
+        .collect();
+    let missing: Vec<_> = b
+        .import_unsupported
+        .iter()
+        .filter(|v| !normal.build.import_unsupported.contains(v))
+        .collect();
+    if !missing.is_empty() {
+        delta.insert("import_unsupported", serde_json::json!(missing));
+    }
+    if !delta.is_empty() {
+        write!(
+            xml,
+            "<PoBR>{}</PoBR>",
+            text(&serde_json::to_string(&delta).map_err(|e| e.to_string())?)
+        )
+        .unwrap();
+    }
+    xml.push_str("</PathOfBuilding2>");
+    encode_pob_xml(&xml)
+}
+
+/// Encodes raw XML bytes without interpreting them. Use export_build_code for a validated build.
+pub fn encode_pob_xml(xml: &str) -> Result<String, String> {
+    (xml.len() <= MAX_DECODED_BYTES).ok_or("build XML too large")?;
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+    z.write_all(xml.as_bytes()).map_err(|e| e.to_string())?;
+    let bytes = z.finish().map_err(|e| e.to_string())?;
+    let cap = bytes.len().div_ceil(3) * 4;
+    (cap <= MAX_ENCODED_BYTES).ok_or("compressed build code too large")?;
+    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(cap);
+    for chunk in bytes.chunks(3) {
+        let n = u32::from_be_bytes([
+            0,
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ]);
+        for shift in [18, 12, 6, 0].into_iter().take(chunk.len() + 1) {
+            out.push(ALPHA[((n >> shift) & 63) as usize] as char);
+        }
+    }
+    Ok(out)
+}

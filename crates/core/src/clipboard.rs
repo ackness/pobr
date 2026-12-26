@@ -1,0 +1,489 @@
+//! Zero-regex, bounds-checked reverse CSD clipboard decoder.
+//!
+//! Disambiguates local vs global candidates using `SlotKind` context; when multiple
+//! distinct semantic candidates remain (e.g. `10% increased Attack Speed` with
+//! `SlotKind::Unknown`), preserves explicit `Ambiguous` status rather than guessing.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::pack::{CsdRecord, GamePack};
+use crate::types::{LocaleCode, SlotKind, StatSlot};
+
+pub const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
+pub const MAX_CLIPBOARD_LINES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecodeCandidate {
+    pub stat_ids: Vec<String>,
+    pub slots: Vec<StatSlot>,
+    pub template: String,
+    pub any_local: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum LineDecode {
+    Resolved(DecodeCandidate),
+    Ambiguous {
+        raw_line: String,
+        candidates: Vec<DecodeCandidate>,
+    },
+    Unmatched {
+        raw_line: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct CompiledTemplate {
+    ids: Vec<String>,
+    is_local: Vec<bool>,
+    raw_template: String,
+    negate: bool,
+    per_minute: bool,
+    conditions: Vec<String>,
+    /// Literal segments separating `{idx}` placeholders (normalized lowercase, brackets stripped).
+    literals: Vec<String>,
+    placeholder_indices: Vec<usize>,
+}
+
+/// Precompiled zero-regex reverse CSD index built from `GamePack` + optional locale templates.
+#[derive(Debug, Clone, Default)]
+pub struct ClipboardDecoder {
+    by_locale: BTreeMap<LocaleCode, Vec<CompiledTemplate>>,
+}
+
+impl ClipboardDecoder {
+    pub fn from_pack(pack: &GamePack) -> Self {
+        let local_map = pack_local_map(pack);
+        let (mut by_locale, mut seen) = (BTreeMap::new(), BTreeSet::new());
+        for rec in &pack.csd {
+            let loc = match rec.lang.as_deref() {
+                None => LocaleCode::En,
+                Some("Simplified Chinese") => LocaleCode::ZhCn,
+                Some("Traditional Chinese") => LocaleCode::ZhTw,
+                _ => continue,
+            };
+            compile_csd_record(
+                loc,
+                rec,
+                &local_map,
+                &mut seen,
+                by_locale.entry(loc).or_default(),
+            );
+        }
+        Self { by_locale }
+    }
+
+    pub fn from_pack_with_locales(
+        pack: &GamePack,
+        locales: &[&crate::LocalePack],
+    ) -> Result<Self, String> {
+        let (mut decoder, local_map) = (Self::from_pack(pack), pack_local_map(pack));
+        for lp in locales {
+            lp.validate_against(pack)?;
+            let loc = match lp.meta.lang.as_str() {
+                "en" => LocaleCode::En,
+                "zh-CN" => LocaleCode::ZhCn,
+                "zh-TW" => LocaleCode::ZhTw,
+                other => return Err(format!("unsupported locale-pack lang '{other}'")),
+            };
+            decoder.add_locale_templates(loc, &lp.csd, &local_map);
+        }
+        Ok(decoder)
+    }
+
+    pub fn add_locale_templates(
+        &mut self,
+        locale: LocaleCode,
+        records: &[CsdRecord],
+        local_map: &BTreeMap<&str, bool>,
+    ) {
+        let (entry, mut seen) = (self.by_locale.entry(locale).or_default(), BTreeSet::new());
+        records
+            .iter()
+            .for_each(|r| compile_csd_record(locale, r, local_map, &mut seen, entry));
+    }
+
+    /// Decodes a clipboard text block under strict size/line caps.
+    pub fn decode_block(
+        &self,
+        text: &str,
+        locale: LocaleCode,
+        slot: SlotKind,
+    ) -> Result<Vec<LineDecode>, String> {
+        (text.len() <= MAX_CLIPBOARD_BYTES)
+            .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_BYTES} bytes"))?;
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("--------"))
+            .collect();
+        (lines.len() <= MAX_CLIPBOARD_LINES)
+            .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_LINES} lines"))?;
+        Ok(lines
+            .into_iter()
+            .map(|l| self.decode_line(l, locale, slot))
+            .collect())
+    }
+
+    pub fn decode_line(&self, raw_line: &str, locale: LocaleCode, slot: SlotKind) -> LineDecode {
+        let norm = normalize_text(raw_line);
+        let unm = || LineDecode::Unmatched {
+            raw_line: raw_line.to_owned(),
+        };
+        let Some(templates) = self.by_locale.get(&locale) else {
+            return unm();
+        };
+
+        let (mut matches, mut seen_sig) = (Vec::new(), BTreeSet::new());
+        for tpl in templates {
+            let Some(mut vals) = match_template(tpl, &norm) else {
+                continue;
+            };
+            if tpl.negate && raw_line.trim_start().starts_with('+') {
+                continue;
+            }
+            let scale =
+                if tpl.negate { -1.0 } else { 1.0 } * if tpl.per_minute { 60.0 } else { 1.0 };
+            if scale != 1.0 {
+                vals.iter_mut().for_each(|v| *v *= scale);
+            }
+            if !conditions_match(&tpl.conditions, &vals) {
+                continue;
+            }
+            let n = tpl.ids.len();
+            let (mut slots, mut stat_ids, mut any_local) =
+                (Vec::with_capacity(n), Vec::with_capacity(n), false);
+            for (i, sid) in tpl.ids.iter().enumerate() {
+                let val = if tpl.placeholder_indices.contains(&i) {
+                    vals.get(i).copied().unwrap_or(0.0)
+                } else {
+                    match tpl.conditions.get(i).map(String::as_str) {
+                        Some("0" | "0|0") => continue,
+                        Some(c) if let Ok(exact) = c.parse::<f64>() => exact,
+                        _ if tpl.placeholder_indices.is_empty() => 1.0,
+                        _ => continue,
+                    }
+                };
+                // Clipboard text renders permyriad local crit as percentage points (`+2%`),
+                // whereas native `local_critical_strike_chance` is stored in basis points (200).
+                let norm_val = if sid == "local_critical_strike_chance" {
+                    val * 100.0
+                } else {
+                    val
+                };
+                any_local |= tpl.is_local[i];
+                stat_ids.push(sid.clone());
+                slots.push(StatSlot {
+                    stat_id: sid.clone(),
+                    value: norm_val,
+                    is_local: tpl.is_local[i],
+                });
+            }
+            if !slots.is_empty() && seen_sig.insert((stat_ids.clone(), any_local, tpl.negate)) {
+                matches.push(DecodeCandidate {
+                    stat_ids,
+                    any_local,
+                    slots,
+                    template: tpl.raw_template.clone(),
+                });
+            }
+        }
+
+        if matches.is_empty() {
+            return unm();
+        }
+        // Disambiguate signed (`+18%` -> `{0:+d}`) vs unsigned override (`18%` -> `{0}`),
+        // critical for zh-CN where `冰霜抗性 +18%` and `冰霜抗性 18%` share the same words.
+        if matches.len() > 1 && norm.contains('+') {
+            let signed: Vec<_> = matches
+                .iter()
+                .filter(|c| c.template.contains(":+"))
+                .cloned()
+                .collect();
+            if !signed.is_empty() {
+                matches = signed;
+            }
+        }
+        let narrow = |pred: &dyn Fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
+            let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
+            (!v.is_empty()).then_some(v)
+        };
+        let is_local_armour = |c: &DecodeCandidate| {
+            const K: &str =
+                "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward";
+            c.any_local
+                && c.stat_ids
+                    .iter()
+                    .all(|id| K.split('|').any(|k| id.contains(k)))
+        };
+        let filtered = match slot {
+            SlotKind::Unknown => matches,
+            s if s.is_weapon() => narrow(&|c| c.any_local).unwrap_or(matches),
+            s if s.is_armour_or_shield() => narrow(&is_local_armour)
+                .or_else(|| narrow(&|c| !c.any_local))
+                .unwrap_or(matches),
+            SlotKind::Charm | SlotKind::Flask => narrow(&|c| {
+                let want = slot == SlotKind::Charm;
+                c.stat_ids.iter().all(|i| i.contains("charm") == want)
+            })
+            .unwrap_or(matches),
+            _ => narrow(&|c| !c.any_local).unwrap_or(matches),
+        };
+        if filtered.len() == 1 {
+            return LineDecode::Resolved(filtered.into_iter().next().unwrap());
+        }
+        if slot != SlotKind::Unknown
+            && let Some(resolved) = pick_canonical_synonym(&filtered)
+        {
+            return LineDecode::Resolved(resolved);
+        }
+        LineDecode::Ambiguous {
+            raw_line: raw_line.to_owned(),
+            candidates: filtered,
+        }
+    }
+}
+
+fn canonical_stem(stat_id: &str) -> &str {
+    const PFX: &str = concat!(
+        "essence_grants_|natures_sustenance_|virtual_|map_|global_|local_|",
+        "wand_mod_|staff_mod_|foci_mod_|additional_|base_"
+    );
+    let mut s = stat_id.strip_suffix("_from_equipment").unwrap_or(stat_id);
+    for p in PFX.split('|') {
+        s = s.strip_prefix(p).unwrap_or(s);
+    }
+    s
+}
+
+fn pack_local_map(pack: &GamePack) -> BTreeMap<&str, bool> {
+    pack.stats
+        .iter()
+        .map(|s| (s.id.as_str(), s.is_local))
+        .collect()
+}
+
+fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandidate> {
+    let first = candidates.first().filter(|_| candidates.len() >= 2)?;
+    if candidates.iter().any(|c| c.slots.len() != 1) {
+        return None;
+    }
+    // Identical stat_id + value duplicated across CSD branches (e.g. fire_damage_resistance_%_when_on_low_life)
+    if candidates.iter().all(|c| {
+        c.stat_ids[0] == first.stat_ids[0] && (c.slots[0].value - first.slots[0].value).abs() < 1e-9
+    }) {
+        return Some(first.clone());
+    }
+    // Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
+    const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
+        (
+            "recover_%_maximum_life_on_kill",
+            &["maximum_life_%_lost_on_kill"],
+        ),
+        (
+            "recover_%_maximum_mana_on_kill",
+            &["maximum_mana_%_gained_on_kill"],
+        ),
+        (
+            "local_flask_recovers_instantly",
+            &["local_flask_recovery_amount_%_to_recover_instantly"],
+        ),
+        (
+            "enemies_in_presence_are_blinded",
+            &["enemies_in_presence_are_blinded_by_the_wendigo"],
+        ),
+        (
+            "base_armour_%_applies_to_lightning_damage",
+            &["base_armour_applies_to_lightning_damage"],
+        ),
+        (
+            "base_enemy_critical_strike_chance_+%_against_self",
+            &["enemy_critical_strike_chance_+%_against_self_20_times_value"],
+        ),
+        (
+            "hand_wraps_evasion_rating_and_energy_shield_+%_final",
+            &["evasion_rating_and_energy_shield_+%_final_from_killstreak"],
+        ),
+        (
+            "life_lost_%_per_minute_nonlethal",
+            &["life_degeneration_%_per_minute_not_in_grace"],
+        ),
+        (
+            "oracle_maximum_mana_+%_final",
+            &["vivisection_maximum_mana_+%_final"],
+        ),
+        (
+            "berserker_damage_+%_final",
+            &["doedre_aura_damage_+%_final", "vivisection_damage_+%_final"],
+        ),
+        (
+            "display_can_take_character_start_point",
+            &[
+                "local_jewel_can_allocate_passives_from_str_start",
+                "local_jewel_can_allocate_passives_from_dex_start",
+                "local_jewel_can_allocate_passives_from_int_start",
+                "local_jewel_can_allocate_passives_from_strdex_start",
+                "local_jewel_can_allocate_passives_from_strint_start",
+                "local_jewel_can_allocate_passives_from_dexint_start",
+            ],
+        ),
+        ("spirit_+%", &["local_spirit_+%"]),
+        (
+            "oracle_maximum_life_+%_final",
+            &[
+                "monster_life_+%_final_from_rarity",
+                "monster_life_+%_final_from_map",
+                "maximum_life_+%_final_from_caster_weapon_runic_ward_socketable",
+                "titan_maximum_life_+%_final",
+                "unique_jewel_reserved_blood_maximum_life_+%_final",
+                "vivisection_maximum_life_+%_final",
+            ],
+        ),
+    ];
+    for &(preferred, aliases) in EXACT_SYNONYMS {
+        if candidates
+            .iter()
+            .all(|c| c.stat_ids[0] == preferred || aliases.contains(&c.stat_ids[0].as_str()))
+            && let Some(hit) = candidates.iter().find(|c| c.stat_ids[0] == preferred)
+        {
+            return Some(hit.clone());
+        }
+    }
+    let (stem, val, local) = (
+        canonical_stem(&first.stat_ids[0]),
+        first.slots[0].value,
+        first.any_local,
+    );
+    if !candidates.iter().all(|c| {
+        canonical_stem(&c.stat_ids[0]) == stem
+            && c.any_local == local
+            && (c.slots[0].value - val).abs() < 1e-9
+    }) {
+        return None;
+    }
+    let by = |f: fn(&str) -> bool| candidates.iter().find(|c| f(&c.stat_ids[0]));
+    by(|s| s.starts_with("additional_"))
+        .or_else(|| by(|s| s.starts_with("base_") && !s.ends_with("_from_equipment")))
+        .or_else(|| {
+            by(|id| {
+                !"essence_|map_|virtual_|natures_sustenance_"
+                    .split('|')
+                    .any(|p| id.starts_with(p))
+            })
+        })
+        .or(Some(first))
+        .cloned()
+}
+
+fn compile_csd_record(
+    locale: LocaleCode,
+    rec: &CsdRecord,
+    local_map: &BTreeMap<&str, bool>,
+    seen: &mut BTreeSet<(LocaleCode, Vec<String>, String, bool)>,
+    out: &mut Vec<CompiledTemplate>,
+) {
+    let is_local: Vec<bool> = rec
+        .ids
+        .iter()
+        .map(|id| local_map.get(id.as_str()).copied().unwrap_or(false))
+        .collect();
+    for br in &rec.branches {
+        let norm_tpl = normalize_text(&br.template);
+        if norm_tpl.is_empty()
+            || !seen.insert((locale, rec.ids.clone(), norm_tpl.clone(), br.negate))
+        {
+            continue;
+        }
+        if let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl) {
+            out.push(CompiledTemplate {
+                ids: rec.ids.clone(),
+                is_local: is_local.clone(),
+                raw_template: br.template.clone(),
+                negate: br.negate,
+                per_minute: br.per_minute,
+                conditions: br.conditions.clone(),
+                literals,
+                placeholder_indices,
+            });
+        }
+    }
+}
+
+fn conditions_match(conds: &[String], vals: &[f64]) -> bool {
+    conds.iter().zip(vals).all(|(tok, &v)| {
+        if tok == "#" || tok.is_empty() {
+            return true;
+        }
+        if let Some((lo, hi)) = tok.split_once('|') {
+            (lo == "#" || !lo.parse::<f64>().is_ok_and(|x| v < x))
+                && (hi == "#" || !hi.parse::<f64>().is_ok_and(|x| v > x))
+        } else {
+            !tok.parse::<f64>().is_ok_and(|ex| (v - ex).abs() > 1e-9)
+        }
+    })
+}
+
+/// Strips PoE2 bracket annotations like `[Attack]` or `[Armour|Physical]` -> visible label,
+/// collapses whitespace, and lowercases.
+fn normalize_text(input: &str) -> String {
+    let (mut out, mut chars) = (String::with_capacity(input.len()), input.chars());
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            let inner: String = chars.by_ref().take_while(|&nc| nc != ']').collect();
+            out.push_str(inner.rsplit('|').next().unwrap_or(&inner));
+        } else {
+            out.push(c);
+        }
+    }
+    let out = out.replace("\\n", " ");
+    out.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn parse_template_parts(tpl: &str) -> Option<(Vec<String>, Vec<usize>)> {
+    let (mut literals, mut indices, mut rest) = (Vec::new(), Vec::new(), tpl);
+    while let Some(open) = rest.find('{') {
+        let close = rest[open + 1..].find('}')? + open + 1;
+        let raw_idx = rest[open + 1..close].split(':').next()?;
+        let idx: usize = if raw_idx.is_empty() {
+            indices.len()
+        } else {
+            raw_idx.parse().ok()?
+        };
+        literals.push(rest[..open].to_owned());
+        indices.push(idx);
+        rest = &rest[close + 1..];
+    }
+    literals.push(rest.to_owned());
+    Some((literals, indices))
+}
+
+fn match_template(tpl: &CompiledTemplate, norm: &str) -> Option<Vec<f64>> {
+    let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
+    if tpl.placeholder_indices.is_empty() {
+        return rest.is_empty().then(Vec::new);
+    }
+    let mut values = vec![0.0; tpl.placeholder_indices.iter().copied().max().unwrap_or(0) + 1];
+    for (pos, &slot_idx) in tpl.placeholder_indices.iter().enumerate() {
+        let next_lit = &tpl.literals[pos + 1];
+        let num_str = if next_lit.is_empty() {
+            std::mem::take(&mut rest)
+        } else {
+            let end = rest.find(next_lit.as_str())?;
+            let s = &rest[..end];
+            rest = &rest[end + next_lit.len()..];
+            s
+        };
+        let parsed: f64 = num_str.trim().trim_prefix('+').parse().ok()?;
+        if !parsed.is_finite() {
+            return None;
+        }
+        values[slot_idx] = parsed;
+    }
+    rest.is_empty().then_some(values)
+}

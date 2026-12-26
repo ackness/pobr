@@ -1,0 +1,228 @@
+use serde::{Deserialize, Serialize};
+
+pub use crate::pack_domains::{
+    ArmourProps, BaseItemRecord, MonsterLevelRecord, MonsterVarietyRecord, PassiveNodeRecord,
+    SkillLevelRecord, WeaponProps,
+};
+
+pub const PACK_SCHEMA_VERSION: u32 = 3;
+
+/// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
+/// Never contains host paths or environment details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackMeta {
+    pub schema_version: u32,
+    pub game_patch: String,
+    pub realm: String,
+    pub facts_sha256: String,
+}
+
+/// Native stat entry from `facts/tables/Stats.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatRecord {
+    pub id: String,
+    pub is_local: bool,
+}
+
+/// Ordered stat slot range on a native `Mods.json` row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModStatRange {
+    pub stat_id: String,
+    pub min: i32,
+    pub max: i32,
+    pub is_local: bool,
+}
+
+/// Compact native mod entry compiled directly from `facts/tables/Mods.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModRecord {
+    pub id: String,
+    pub domain: u16,
+    pub generation_type: u16,
+    pub level: u16,
+    pub stats: Vec<ModStatRange>,
+}
+
+/// Single branch of a native CSD description group.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CsdBranch {
+    pub conditions: Vec<String>,
+    pub template: String,
+    pub negate: bool,
+    pub per_minute: bool,
+}
+
+/// Ordered-stat CSD description record from `stat-descriptions/item-descriptions`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CsdRecord {
+    pub ids: Vec<String>,
+    pub lang: Option<String>,
+    pub branches: Vec<CsdBranch>,
+}
+
+/// Native skill/support stat set preserving authored, inherited, ignored, quality, and type-filter data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillStatSetRecord {
+    pub effect_id: String,
+    pub set_id: String,
+    pub set_index: u8,
+    pub is_support: bool,
+    pub is_primary: bool,
+    pub constant_stats: Vec<(String, f64)>,
+    pub implicit_stats: Vec<String>,
+    pub ignored_stats: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skill_types: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub minion_skill_types: Vec<String>,
+    /// Permille stat values per 1% gem quality applicable to this stat set.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quality_stats: Vec<(String, i32)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_skill_types: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded_skill_types: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added_skill_types: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added_minion_skill_types: Vec<String>,
+    #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
+    pub ignore_minion_types: bool,
+    /// Additional active effect IDs granted by this gem/support from `GemEffects.AdditionalGrantedEffects`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_granted_effects: Vec<String>,
+}
+
+impl SkillStatSetRecord {
+    pub fn life_reservation_per_spirit(&self) -> f64 {
+        self.constant_stats
+            .iter()
+            .filter(|(k, _)| k == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit")
+            .map(|(_, v)| *v / 100.0)
+            .sum()
+    }
+}
+
+/// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GamePack {
+    pub meta: PackMeta,
+    pub stats: Vec<StatRecord>,
+    pub mods: Vec<ModRecord>,
+    pub csd: Vec<CsdRecord>,
+    pub skill_sets: Vec<SkillStatSetRecord>,
+    pub passives: Vec<PassiveNodeRecord>,
+    pub base_items: Vec<BaseItemRecord>,
+    pub skill_levels: Vec<SkillLevelRecord>,
+    pub monster_levels: Vec<MonsterLevelRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monster_varieties: Vec<MonsterVarietyRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub minion_level_scaling: Vec<(u16, u16)>,
+    /// Named stat grants compiled from `stat-descriptions/supplement/tables.json`
+    /// (`UniqueMagesLegacy` as `"Legacy of <Name>"` and `Affinities` by exact `Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_grants: Vec<(String, Vec<(String, i32)>)>,
+    /// `PassiveJewelSlots` row index -> `PassiveSkillGraphId` (for WeGame `PassiveJewel_<n>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jewel_slots: Vec<(u32, u32)>,
+    /// `BaseItemTypes.Id` (gem) or `ActiveSkills.Id` -> primary `GrantedEffects.Id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gem_effects: Vec<(String, String)>,
+}
+
+pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl GamePack {
+    /// Deserializes a `GamePack` from JSON bytes, validating schema version and metadata.
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self, String> {
+        let pack: Self =
+            serde_json::from_slice(bytes).map_err(|e| format!("invalid game-pack json: {e}"))?;
+        let m = &pack.meta;
+        (m.schema_version == PACK_SCHEMA_VERSION)
+            .ok_or_else(|| format!("unsupported game-pack schema_version: {}", m.schema_version))?;
+        (!m.game_patch.is_empty()).ok_or("game-pack meta.game_patch must be non-empty")?;
+        (m.realm == "international").ok_or_else(|| {
+            format!(
+                "game-pack meta.realm must be 'international', got '{}'",
+                m.realm
+            )
+        })?;
+        is_valid_sha256_hex(&m.facts_sha256).ok_or("invalid game-pack meta.facts_sha256")?;
+        pack.csd
+            .iter()
+            .all(|c| c.lang.is_none())
+            .ok_or("game-pack csd must have lang = null")?;
+        if let Some(mv) = pack.monster_varieties.iter().find(|mv| {
+            !mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
+                || [
+                    mv.life_mult,
+                    mv.damage_mult,
+                    mv.attack_speed_ms,
+                    mv.attack_crit_bp,
+                ]
+                .into_iter()
+                .any(|x| x < 0)
+        }) {
+            return Err(format!(
+                "monster_variety `{}` has out-of-range fields",
+                mv.id
+            ));
+        }
+        pack.monster_levels
+            .iter()
+            .all(|m| m.minion_damage.is_finite() && m.minion_damage >= 0.0)
+            .ok_or("invalid monster_levels minion_damage")?;
+        pack.skill_sets
+            .iter()
+            .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
+            .ok_or("non-finite skill_sets constant_stats")?;
+        Ok(pack)
+    }
+
+    pub fn find_skill_level(
+        &self,
+        effect_id: &str,
+        set_index: u8,
+        level: u16,
+    ) -> Option<&SkillLevelRecord> {
+        self.skill_levels
+            .binary_search_by(|r| {
+                r.effect_id
+                    .as_str()
+                    .cmp(effect_id)
+                    .then(r.set_index.cmp(&set_index))
+                    .then(r.level.cmp(&level))
+            })
+            .ok()
+            .map(|i| &self.skill_levels[i])
+    }
+
+    pub fn primary_skill_set(&self, effect_id: &str) -> Option<&SkillStatSetRecord> {
+        self.skill_sets
+            .iter()
+            .find(|s| s.effect_id == effect_id && s.is_primary)
+    }
+
+    pub fn skill_set(&self, effect_id: &str, set_index: u8) -> Option<&SkillStatSetRecord> {
+        self.skill_sets
+            .iter()
+            .find(|s| s.effect_id == effect_id && s.set_index == set_index)
+            .or_else(|| self.primary_skill_set(effect_id))
+    }
+
+    pub fn skill_level_slice(&self, effect_id: &str, set_index: u8) -> &[SkillLevelRecord] {
+        let start = self
+            .skill_levels
+            .partition_point(|r| (r.effect_id.as_str(), r.set_index) < (effect_id, set_index));
+        let end = self
+            .skill_levels
+            .partition_point(|r| (r.effect_id.as_str(), r.set_index) <= (effect_id, set_index));
+        &self.skill_levels[start..end]
+    }
+}

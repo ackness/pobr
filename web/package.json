@@ -1,57 +1,30 @@
 {
-  "name": "pobr-web",
-  "private": true,
+  "name": "@pobr/web",
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "lint": "oxlint -c .oxlintrc.json --deny-warnings src e2e scripts worker-tests public/_worker.js public/build-import.mjs",
-    "audit:prod": "pnpm audit --prod --audit-level=high",
-    "bundle:check": "node scripts/check-bundle-size.mjs",
     "typecheck": "tsc --noEmit",
-    "i18n:check": "node scripts/check-locales.mjs",
-    "test": "vitest run",
-    "test:browser": "vitest run --config vitest.browser.config.ts",
-    "test:real-data": "vitest run --mode real-data",
-    "test:wasm-contract": "POBR_WASM_CONTRACT=1 vitest run src/hooks/useBuildSession.wasm.test.ts",
-    "test:worker": "node --test worker-tests/*.test.mjs",
-    "prepare-art": "node scripts/prepare-art.mjs",
-    "sync-data": "node scripts/sync-data.mjs",
-    "package-wasm": "node scripts/package-wasm.mjs",
-    "smoke-wasm-package": "node scripts/smoke-wasm-package.mjs",
-    "build-wasm": "node scripts/build-wasm.mjs"
+    "test": "bun test"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.25",
     "@ui-sdk/react": "0.1.0-beta.25",
-    "class-variance-authority": "^0.7.1",
-    "cn": "^0.5.2",
     "lucide-react": "^1.92.0",
-    "opencc-js": "^1.4.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.1",
-    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "@vitest/browser-playwright": "5.1.2",
-    "miniflare": "5.20261208.1",
-    "oxlint": "^1.98.0",
+    "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.5",
-    "tw-animate-css": "^1.5.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.4",
-    "vitest": "^5.1.2",
-    "vitest-browser-react": "2.3.0"
-  },
-  "engines": {
-    "pnpm": "12"
+    "typescript": "^5.8.2",
+    "vite": "^8.4.4"
   }
 }

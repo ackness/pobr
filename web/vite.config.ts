@@ -1,88 +1,90 @@
-/// <reference types="vitest/config" />
-import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
+import { defineConfig, type Plugin } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { handleApiRequest } from "./public/_worker.js";
 
-const cargoManifest = readFileSync(resolve(process.cwd(), '../Cargo.toml'), 'utf8');
-const appVersion = cargoManifest.match(/\[workspace\.package\]\s*\nversion\s*=\s*"([^"]+)"/)?.[1];
-if (!appVersion) throw new Error('Missing [workspace.package].version in Cargo.toml');
-function configDataVersion(mode: string) {
-  // Unit tests exercise version gating without installing a game snapshot.
-  if (mode === 'test' && !process.env.POBR_WASM_CONTRACT) return 'synthetic-test-version';
-  const version = readFileSync(resolve(process.cwd(), '../data/CURRENT'), 'utf8').trim();
-  if (!version) throw new Error('Missing active data version in data/CURRENT');
-  return version;
-}
-
-// Use the production Pages handler in dev and preview, including upstream limits.
-function importService(): Plugin {
-  const middleware = (server: ViteDevServer | PreviewServer) => {
-    server.middlewares.use('/api', async (req, res) => {
+function apiProxyPlugin(): Plugin {
+  const middleware = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: () => void,
+  ) => {
+    const rawUrl = req.url ?? "";
+    if (!rawUrl.startsWith("/api/import/") && !rawUrl.startsWith("/api/trade/")) {
+      next();
+      return;
+    }
+    void (async () => {
       try {
         const chunks: Buffer[] = [];
-        let size = 0;
+        let total = 0;
         for await (const chunk of req) {
-          size += chunk.length;
-          if (size > 32768) {
-            res.writeHead(413);
-            res.end();
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > 16 * 1024) {
+            res.statusCode = 413;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: "Request body too large." }));
             return;
           }
-          chunks.push(chunk);
+          chunks.push(buf);
         }
+        const host = req.headers.host ?? "127.0.0.1:4173";
+        const proto =
+          req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
         const headers = new Headers();
-        for (const [name, value] of Object.entries(req.headers)) {
-          if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+        for (const [k, v] of Object.entries(req.headers)) {
+          if (typeof v === "string") headers.set(k, v);
+          else if (Array.isArray(v)) headers.set(k, v.join(", "));
         }
-        const request = new Request(`http://${req.headers.host}/api${req.url}`, {
-          method: req.method, headers,
-          ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}),
+        const webReq = new Request(`${proto}://${host}${rawUrl}`, {
+          method: req.method ?? "GET",
+          headers,
+          body:
+            req.method && !["GET", "HEAD"].includes(req.method)
+              ? Buffer.concat(chunks)
+              : undefined,
         });
-        const { default: worker } = await import('./public/_worker.js');
-        const response = await worker.fetch(request, { ASSETS: { fetch: () => new Response('Not found', { status: 404 }) } });
-        res.writeHead(response.status, Object.fromEntries(response.headers));
-        res.end(await response.text());
-      } catch {
-        res.writeHead(502, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Trade/import service failed.' }));
+        const webRes = await handleApiRequest(webReq);
+        if (!webRes) {
+          next();
+          return;
+        }
+        res.statusCode = webRes.status;
+        webRes.headers.forEach((v, k) => res.setHeader(k, v));
+        const body = Buffer.from(await webRes.arrayBuffer());
+        res.end(body);
+      } catch (err) {
+        res.statusCode = 500;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            error: err instanceof Error ? err.message : "API proxy error.",
+          }),
+        );
       }
-    });
+    })();
   };
-  return { name: 'wegame-import', configureServer: middleware, configurePreviewServer: middleware };
+
+  return {
+    name: "pobr-api-proxy",
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
 }
 
-export default defineConfig(({ mode }) => ({
-  define: {
-    __POBR_APP_VERSION__: JSON.stringify(appVersion),
-    __POBR_CONFIG_DATA_VERSION__: JSON.stringify(configDataVersion(mode)),
-  },
-  plugins: [react(), tailwindcss(), importService()],
-  resolve: { tsconfigPaths: true },
-  // The default `pnpm test` must run on a fresh source copy: no prepared game
-  // data, no imported API fixtures, no generated WASM. Suites pinned to the
-  // real data snapshot are named `*.real-data.test.ts` and run explicitly with
-  // `pnpm test:real-data` (mode real-data), which the data-preparing CI jobs collect.
-  test: {
-    pool: 'threads',
-    setupFiles: ['src/testing/vitestSetup.ts'],
-    ...(mode === 'real-data'
-      ? { include: ['src/**/*.real-data.test.{ts,tsx}'] }
-      : {
-        // e2e/ belongs to Playwright and *.browser.test.* runs in Chromium via vitest.browser.config.ts.
-        include: ['src/**/*.test.{ts,tsx}'],
-        exclude: ['src/**/*.real-data.test.{ts,tsx}', 'src/**/*.browser.test.{ts,tsx}'],
-      }),
-  },
-  // The wasm-pack output (src/wasm/pkg) is imported as ES modules + .wasm assets.
-  assetsInclude: ['**/*.wasm'],
-  // The engine runs in a module worker that loads the WASM package by dynamic import.
-  worker: { format: 'es' },
+export default defineConfig({
+  plugins: [react(), tailwindcss(), apiProxyPlugin()],
   server: {
-    fs: {
-      // Allow referencing one level above web/ (WASM pkg stays inside web/; kept conservatively).
-      allow: ['..'],
+    port: 5173,
+    proxy: {
+      "/api/v1": "http://127.0.0.1:8787",
+      "/health": "http://127.0.0.1:8787",
     },
   },
-}));
+});

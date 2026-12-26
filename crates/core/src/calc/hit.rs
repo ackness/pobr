@@ -1,0 +1,233 @@
+//! Pure hit-stage arithmetic: `[min, max]` weapon settlement, PoE2 two-phase damage conversion,
+//! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
+//! zero-floored resistance penetration.
+
+/// Split conversion and gain-as-extra tables collected for one hit context.
+///
+/// Phase 1 (`skill`) converts from the original hit base vector.
+/// Phase 2 (`global`) converts from the post-skill intermediate vector.
+/// Gains apply once from the post-conversion vector (never recursively).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ConversionTable {
+    pub skill: [[f64; 5]; 5],
+    pub global: [[f64; 5]; 5],
+    pub gains: [[f64; 5]; 5],
+    pub gain_all_as: [f64; 5],
+    pub gain_as_cold_instead: bool,
+}
+
+/// Output of resolving a single 5-element hit prior to action-rate multiplication.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResolvedHit {
+    pub avg_hit: f64,
+    /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
+    pub damaging_hit: [f64; 5],
+    /// Scaled pre-mitigation per-type `[min, max]` rolls indexed by `DamageType::idx()`.
+    pub damaging_min: [f64; 5],
+    pub damaging_max: [f64; 5],
+    pub hit_chance: f64,
+    pub crit_chance: f64,
+    pub crit_mult: f64,
+}
+
+/// Settles one weapon's local base `[min, max]` damage prior to cross-actor snapshots.
+/// Local flat added physical applies before local `% increased physical damage` and quality.
+/// When `no_phys` is set, weapon base and local physical are zeroed while non-physical flats remain.
+pub(crate) fn settle_weapon_base(
+    w: &super::WeaponSpec,
+    (mut lo, mut hi): ([f64; 5], [f64; 5]),
+    local_phys_inc_pct: f64,
+    quality_pct: f64,
+    no_phys: bool,
+) -> (f64, [f64; 5], [f64; 5]) {
+    let m = (1.0 + local_phys_inc_pct / 100.0).max(0.0) * (1.0 + quality_pct.max(0.0) / 100.0);
+    (lo[0], hi[0]) = if no_phys {
+        (0.0, 0.0)
+    } else {
+        (
+            (w.base_phys_min + lo[0]).max(0.0) * m,
+            (w.base_phys_max + hi[0]).max(0.0) * m,
+        )
+    };
+    ((lo[0] + hi[0]) * 0.5, lo, hi)
+}
+
+/// Runs a single simultaneous conversion phase reading strictly from `input`
+/// (preventing intra-phase chaining and conversion loops).
+/// Per-source outgoing conversions exceeding 100% are proportionally normalized.
+pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) -> [f64; 5] {
+    let mut out = [0.0_f64; 5];
+    for (src, &amt) in input.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
+        let sum: f64 = matrix[src]
+            .iter()
+            .enumerate()
+            .filter_map(|(d, &p)| (d != src && p > 0.0).then_some(p))
+            .sum();
+        let scale = if sum > 100.0 { 100.0 / sum } else { 1.0 };
+        let mut moved = 0.0;
+        for (dst, &pct) in matrix[src].iter().enumerate() {
+            if dst != src && pct > 0.0 {
+                let delta = amt * (pct * scale / 100.0);
+                out[dst] += delta;
+                moved += delta;
+            }
+        }
+        out[src] += (amt - moved).max(0.0);
+    }
+    out
+}
+
+/// Applies PoE2 two-phase damage conversion followed by a single non-recursive
+/// gain-as-extra pass over the post-conversion vector.
+pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
+    let after_conv =
+        apply_conversion_phase(apply_conversion_phase(base, &table.skill), &table.global);
+    let mut final_base = after_conv;
+    for (src, &amt) in after_conv.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
+        for dst in 0..5 {
+            let g_pct = table.gains[src][dst] + table.gain_all_as[dst];
+            if g_pct > 0.0 {
+                final_base[if table.gain_as_cold_instead { 2 } else { dst }] +=
+                    amt * (g_pct / 100.0);
+            }
+        }
+    }
+    final_base
+}
+
+/// Expected roll over `[min, max]` with probability `luck_frac` in `[0, 1]` of rolling twice
+/// and taking the higher value (`(min + max)/2` at 0, `(min + 2*max)/3` at 1).
+pub(crate) fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
+    let (lo, hi) = (min.min(max).max(0.0), min.max(max).max(0.0));
+    (lo + hi) * 0.5 + (hi - lo) / 6.0 * luck_frac.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
+    expected_roll_prob(min, max, if lucky { 1.0 } else { 0.0 })
+}
+
+/// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
+/// Returns `1.0` when `always_hit` is true or enemy evasion is absent/zero.
+pub(crate) fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>, always_hit: bool) -> f64 {
+    let Some(eva) = enemy_evasion.filter(|&e| !always_hit && e > 0.0) else {
+        return 1.0;
+    };
+    if accuracy <= 0.0 {
+        return 0.05;
+    }
+    let clamped = (accuracy * 1.25 / (accuracy + eva * 0.3)).clamp(0.05, 1.0);
+    if clamped > 0.9999 {
+        1.0
+    } else {
+        (clamped * 100.0).round() / 100.0
+    }
+}
+
+/// PoE2 physical armour damage reduction `armour / (armour + 10 * hit)`, capped at 90%.
+pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
+    if armour > 0.0 && hit > 0.0 {
+        (armour / (armour + 10.0 * hit)).min(0.90)
+    } else {
+        0.0
+    }
+}
+
+/// Applies PoE2 resistance penetration down to `floor` (`0.0` normally, `-50.0` with
+/// `elemental_penetration_can_go_down_to_override`).
+pub(crate) fn apply_penetration_floor(resist: f64, pen: f64, floor: f64) -> f64 {
+    let r = resist.clamp(-200.0, 90.0);
+    if r > floor {
+        (r - pen.max(0.0)).max(floor)
+    } else {
+        r
+    }
+}
+
+/// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
+#[cfg(test)]
+pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
+    apply_penetration_floor(resist, pen, 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::{BuildSpec, ScenarioInput, WeaponSpec, evaluate_pipeline};
+    use crate::rules_items::build_default_registry;
+    use crate::types::{
+        Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
+    };
+
+    fn approx(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "expected {b}, got {a}");
+    }
+
+    #[test]
+    fn hand_hit_damaging_hit_pre_mitigation_and_crit_toggle() {
+        let reg = build_default_registry().unwrap();
+        let w = WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 50.0,
+            ..Default::default()
+        };
+        let slot = |id: &str, value| StatSlot {
+            stat_id: id.into(),
+            value,
+            is_local: false,
+        };
+        let b1 = BuildSpec {
+            weapons: vec![w.clone()],
+            packets: vec![SourcePacket {
+                instance_id: SourceInstanceId("mods".into()),
+                domain: SourceDomain::Passive,
+                slots: vec![
+                    slot(
+                        "active_skill_base_physical_damage_%_to_convert_to_fire",
+                        40.0,
+                    ),
+                    slot("fire_damage_+%", 50.0),
+                ],
+                provenance: Provenance::default(),
+            }],
+            scenario: ScenarioInput {
+                enemy_armour: 10_000.0,
+                enemy_resists: [0.0, 75.0, 0.0, 0.0, 0.0],
+                apply_crit_average: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let h1 = &evaluate_pipeline(&b1, &reg).hits.hands[0].hit;
+        approx(h1.damaging_hit[0], 90.0);
+        approx(h1.damaging_hit[1], 90.0);
+        assert!(h1.avg_hit < h1.damaging_hit.iter().sum::<f64>());
+        let b2 = BuildSpec {
+            weapons: vec![w],
+            scenario: ScenarioInput {
+                enemy_armour: 10_000.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let h2 = &evaluate_pipeline(&b2, &reg).hits.hands[0].hit;
+        approx(h2.damaging_hit[0], 100.0);
+        approx(h2.crit_chance, 0.5);
+        approx(h2.crit_mult, 2.0);
+    }
+
+    #[test]
+    fn expected_roll_lucky_and_penetration_floor() {
+        approx(expected_roll(10.0, 40.0, false), 25.0);
+        approx(expected_roll(10.0, 40.0, true), 30.0);
+        approx(apply_penetration(50.0, 20.0), 30.0);
+        approx(apply_penetration(50.0, 80.0), 0.0);
+        approx(apply_penetration(0.0, 30.0), 0.0);
+        approx(apply_penetration(-25.0, 30.0), -25.0);
+        approx(apply_penetration(120.0, 20.0), 70.0);
+        approx(apply_penetration(50.0, -10.0), 50.0);
+    }
+}

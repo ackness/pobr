@@ -1,400 +1,68 @@
-name: Contribution checks
+name: PR Checks (PoBR v2)
 
 on:
   pull_request:
     branches: [master]
-  push:
-    branches: [master]
-    # PRs always report PR gate; a docs-only push needs no status for merging.
-    # Fixture Markdown remains executable input, including moved/deleted files.
-    paths:
-      - '**'
-      - '!**/*.md'
-      - '**/fixtures/**/*.md'
-      - 'fixtures/**/*.md'
-      - '!**/fixtures/**/README*.md'
-      - '!fixtures/**/README*.md'
-      - '!apps/pobr-wasm/tests/fixtures/pob2-planner.md'
-      - '!docs/**/*.png'
-      - '!docs/**/*.jpg'
-      - '!docs/**/*.jpeg'
-      - '!docs/**/*.svg'
-      - '!docs/**/*.webp'
-
-permissions:
-  contents: read
-
-# A replacement PR run covers the cumulative PR. Master push ranges are
-# incremental: give each push its own group so a docs push cannot cancel code CI.
-concurrency:
-  group: pr-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: 1
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 jobs:
-  changes:
-    name: plan checks
-    permissions:
-      contents: read
-      actions: read
+  hygiene-and-rust:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      tree: ${{ steps.tree.outputs.tree }}
-      web: ${{ steps.plan.outputs.web }}
-      scripts: ${{ steps.plan.outputs.scripts }}
-      full: ${{ steps.plan.outputs.full }}
-      candidate: ${{ steps.plan.outputs.candidate }}
-      web_unit_checks: ${{ steps.plan.outputs.web_unit_checks }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
-          sparse-checkout: |
-            devtools/__init__.py
-            devtools/ci_plan.py
-            devtools/ci_reuse.py
-            devs/scripts/release-policy.py
-            Cargo.toml
-            Cargo.lock
-            CHANGELOG.md
-            crates/*/Cargo.toml
-            apps/*/Cargo.toml
-            tools/*/Cargo.toml
-            mise.toml
-            rust-toolchain.toml
-            pipeline/data.lock.json
-          sparse-checkout-cone-mode: false
-      # Routing uses only the runner's stdlib, before installing test toolchains.
-      - id: tree
-        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-      - id: plan
-        env:
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: python3 -m devtools.ci_plan
-      - name: Confirm validated PR tree
-        if: github.event_name == 'push' && steps.plan.outputs.validated_run != ''
-        env:
-          RUN_ID: ${{ steps.plan.outputs.validated_run }}
-        run: echo "Full PR checks verified for this tree in run $RUN_ID." >> "$GITHUB_STEP_SUMMARY"
-      - name: Validate version bump
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BASE: ${{ github.event.before }}
+      - name: Hygiene scan (no local paths, secrets, or scratch artifacts)
+        run: python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: WASM target check
+        run: cargo check -p pobr-wasm --target wasm32-unknown-unknown
+      - name: Run documented CLI session
         run: |
-          if [ "$EVENT_NAME" = pull_request ]; then
-            python3 devs/scripts/release-policy.py bump HEAD^1
-          elif git cat-file -e "$PUSH_BASE:Cargo.toml" 2>/dev/null; then
-            python3 devs/scripts/release-policy.py bump "$PUSH_BASE" --allow-existing-tag
-          fi
+          set -o pipefail
+          cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson |
+            jq -e -s 'length == 4 and all(.[]; .ok)
+              and .[0].result.session_id == 1
+              and .[1].result.complete
+              and .[1].result.deltas[0].metric == "max_mana"
+              and .[1].result.deltas[0].delta == 20
+              and .[2].result.complete
+              and .[2].result.metrics.max_mana == 300
+              and .[3].result.closed'
+      - name: Core & planner tests (self-contained)
+        run: |
+          cargo test -p pobr-core --lib --test e3_stress_mechanics --test hits --test ailments --test survival --test minions --test import_and_keystones
+          cargo test -p pobr-planner --test e4_planner_and_batch_perf --test m3_planner_domains
 
-  web:
-    name: web checks + build
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
+  sdk-worker-web:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      bundle_id: ${{ steps.prepare.outputs.bundle_id }}
-    defaults:
-      run:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: SDK & Worker unit tests
+        run: bun test packages/sdk/src/index.test.ts apps/worker/src/index.test.ts
+      - name: Web typecheck, build, and tests
         working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          rust: 'true'
-          node: 'true'
-          wasm: 'true'
-          python: 'true'
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: wasm-build
-          cache-bin: 'false'
-          cache-directories: ~/.cache/.wasm-pack
-          save-if: 'false'
-      - name: WASM build identity
-        id: wasm-key
-        run: node scripts/wasm-cache-key.mjs
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: web/src/wasm/pkg
-          key: wasm-bindings-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm i18n:check
-      - name: Unused UI locale keys
-        run: node scripts/check-locales.mjs --unused-ui
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm test:worker
-      - name: Architecture invariants
-        working-directory: .
-        run: python3 -m unittest devs/scripts/test_architecture.py
-      - name: Prepare pinned external data
-        id: prepare
-        uses: ./.github/actions/prepare-data
-        with:
-          mode: share
-      - name: Game-text translation coverage (report only)
-        working-directory: .
-        # A report, never a gate: gaps and unreadable tables are printed, and even a broken
-        # script must not fail the job.
-        continue-on-error: true
         run: |
-          python3 -m devtools translation-coverage > "$RUNNER_TEMP/translation-coverage.md"
-          cat "$RUNNER_TEMP/translation-coverage.md" >> "$GITHUB_STEP_SUMMARY"
-          cat "$RUNNER_TEMP/translation-coverage.md"
-      - run: pnpm test:real-data
-      - name: Build WASM
-        env:
-          BINARYEN_CORES: '1'
-        run: node scripts/build-wasm.mjs
-      - name: Typecheck E2E specs
-        run: pnpm exec tsc -p tsconfig.e2e.json --noEmit
-      - name: Restore visual art archive cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .cache/art-downloads
-          key: art-pack-${{ hashFiles('web/art.lock.json') }}
-      - name: Prepare visual art archive
-        run: pnpm prepare-art
-      - name: Sync game data
-        env:
-          POBR_REQUIRE_ART: '1'
-        run: pnpm sync-data
-      - run: pnpm test:wasm-contract
-      - run: pnpm exec vite build
-      - name: Check bundle sizes
-        run: pnpm bundle:check
-      - name: Strict display audit
-        working-directory: .
-        run: |
-          status=0
-          node web/scripts/display-audit.mjs --strict examples/reference-builds/current/builds > "$RUNNER_TEMP/display-audit.md" || status=$?
-          cat "$RUNNER_TEMP/display-audit.md"
-          sed '/^## Per build$/,$d' "$RUNNER_TEMP/display-audit.md" >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-      - name: Upload WASM bindings
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wasm-pkg
-          path: web/src/wasm/pkg
-          if-no-files-found: error
-          retention-days: 1
-      - name: Upload dist for smoke
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-dist
-          path: web/dist
-          if-no-files-found: error
-          retention-days: 1
-
-  web-smoke:
-    name: Playwright @smoke (${{ matrix.shard }}/3)
-    needs: [changes, web]
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          node: 'true'
-          python: 'true'
-      - run: pnpm install --frozen-lockfile
-      - name: Prepare pinned external data
-        uses: ./.github/actions/prepare-data
-        with:
-          mode: restore
-          bundle_id: ${{ needs.web.outputs.bundle_id }}
-      - name: Download WASM bindings
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wasm-pkg
-          path: web/src/wasm/pkg
-      - run: pnpm sync-data
-      - name: Download dist
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-dist
-          path: web/dist
-      - name: Restore Playwright browsers
-        id: pw-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
-      - name: Install Chromium for @smoke
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --only-shell chromium
-      - name: Browser component tests
-        if: matrix.shard == 2
-        run: pnpm test:browser
-      - name: Playwright @smoke
-        run: node scripts/run-playwright-smoke.mjs --shard=${{ matrix.shard }}/3
-      - name: Upload E2E failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-pr-failure-shard-${{ matrix.shard }}
-          path: web/test-results
-          if-no-files-found: ignore
-          retention-days: 7
-
-  scripts:
-    name: automation contracts
-    needs: changes
-    if: needs.changes.outputs.scripts == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          node: 'true'
-          rust: 'true'
-          scripts: 'true'
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: pobr-pack
-          cache-bin: 'false'
-          save-if: 'false'
-      # setup-node restores the pnpm store, not the linked node_modules tree.
-      # The package contract test invokes the project's TypeScript compiler.
-      - name: Install automation test dependencies
-        run: pnpm --dir web install --frozen-lockfile
-      - name: Prepare pinned external data
-        id: prepare
-        uses: ./.github/actions/prepare-data
-        with:
-          mode: share
-      - run: bash devs/scripts/check-workflows.sh
-
-  full:
-    name: ${{ github.event_name == 'pull_request' && 'PR integration' || 'master integration' }}
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    uses: ./.github/workflows/ci.yml
-    with:
-      skip_web_checks: ${{ needs.changes.outputs.web_unit_checks != 'true' }}
-
-  candidate:
-    name: v3 data lock preview
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.candidate == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          rust: 'true'
-          node: 'true'
-          wasm: 'true'
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: pobr-pack
-          cache-bin: 'false'
-          cache-directories: ~/.cache/.wasm-pack
-          save-if: 'false'
-      - name: WASM build identity
-        id: wasm-key
-        working-directory: web
-        run: node scripts/wasm-cache-key.mjs
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: web/src/wasm/pkg
-          key: wasm-bindings-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
-      - name: Fetch locked build dependencies
-        run: cargo fetch --locked
-      - name: Build snapshot compiler
-        run: cargo build --locked --release -p pobr-pack
-      - name: Build WASM for candidate display audit
-        env:
-          BINARYEN_CORES: '1'
-        run: |
-          pnpm --dir web install --frozen-lockfile
-          cd web
-          node scripts/build-wasm.mjs
-      - name: Rebuild the proposed lock and require display and L2 evidence
-        run: |
-          python3 -B -m devtools patch:sync --lock pipeline/data.lock.v3.json \
-            --fetch --strict --verify-display --verify-l2 --out .cache/ci-v3-preview
-      - name: Restore Playwright browsers
-        id: pw-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
-      - name: Install Chromium for candidate smoke
-        if: steps.pw-cache.outputs.cache-hit != 'true'
-        working-directory: web
-        run: pnpm exec playwright install --only-shell chromium
-      - name: Exercise the proposed lock in the browser
-        shell: bash
-        run: node web/scripts/test-candidate.mjs .cache/ci-v3-preview --smoke 2>&1 | tee .cache/ci-v3-preview/browser.log
-      - name: Require zero numeric changes after browser verification
-        run: jq -e '.verifications.l2 | .report_valid == true and .l2_zero_diff == true' .cache/ci-v3-preview/build-receipt.json
-      - name: Retain candidate review evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: v3-data-review
-          path: |
-            .cache/ci-v3-preview/*.json
-            .cache/ci-v3-preview/*.md
-            .cache/ci-v3-preview/*.log
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-
-  gate:
-    name: PR gate
-    needs: [changes, web, web-smoke, scripts, full, candidate]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every planned check
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          jq -e '
-            . as $n
-            | ($n | keys | sort) == ["candidate", "changes", "full", "scripts", "web", "web-smoke"]
-            | . and $n.changes.result == "success"
-            | . and (["web", "scripts", "full", "candidate", "web_unit_checks"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
-            | . and (($n.changes.outputs.full == "true" and (["web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
-            | . and (["web", "scripts", "full", "candidate"] | all(. as $a |
-                if $n.changes.outputs[$a] == "true" then $n[$a].result == "success"
-                else ($n[$a].result == "skipped" or $n[$a].result == "success")
-                end
-              ))
-            | . and (if $n.changes.outputs.web == "true" then $n["web-smoke"].result == "success"
-                else ($n["web-smoke"].result == "skipped" or $n["web-smoke"].result == "success")
-                end)
-          ' <<< "$NEEDS_JSON" > /dev/null
-      # The job API preserves step names after GitHub removes the PR association.
-      - name: Validated PR ${{ github.event.pull_request.number }} tree ${{ needs.changes.outputs.tree }} on ${{ github.event.pull_request.base.sha }} with ${{ github.event.pull_request.head.sha }}
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.full.result == 'success'
-        run: echo "Full validation passed for the tested merge tree."
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+          bun test

@@ -1,67 +1,44 @@
 [workspace]
 members = [
-    "crates/pobr-data",
-    "crates/pobr-calc",
-    "crates/pobr-rules",
-    "crates/pobr-gamedata",
-    "crates/pobr-i18n",
-    "crates/pobr-tree",
-    "crates/pobr-item",
-    "crates/pobr-build",
-    "apps/pobr-cli",
-    "apps/pobr-wasm",
-    # Tools
-    "tools/pobr-pack",
-    "tools/pobr-parity",
+    "crates/core",
+    "crates/pack",
+    "crates/planner",
+    "apps/cli",
+    "apps/wasm",
 ]
-resolver = "2"
+resolver = "3"
 
-# Release version for apps and tools; library crate versions stay stable for build reuse.
 [workspace.package]
-version = "0.1.14"
+version = "0.1.0-exp.1"
 edition = "2024"
+rust-version = "1.100"
 
 [workspace.dependencies]
-pobr-data = { path = "crates/pobr-data" }
-pobr-calc = { path = "crates/pobr-calc" }
-pobr-rules = { path = "crates/pobr-rules" }
-pobr-gamedata = { path = "crates/pobr-gamedata" }
-pobr-i18n = { path = "crates/pobr-i18n" }
-pobr-tree = { path = "crates/pobr-tree" }
-pobr-item = { path = "crates/pobr-item" }
-pobr-build = { path = "crates/pobr-build" }
-# Omit unused Unicode tables and redundant regex engines (OnePass/Backtrack) to reduce WASM size.
-regex = { version = "1.11", default-features = false, features = ["std", "perf-cache", "perf-dfa", "perf-inline", "perf-literal"] }
-# M6-B data-driven parser engine plain-phrase / literal prefilter index.
-aho-corasick = "1.1"
+crc32fast = "1"
+flate2 = "1"
+pobr-core = { path = "crates/core" }
+pobr-planner = { path = "crates/planner" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-thiserror = "2"
-# Host-only TypeScript contract generation; enabled only via opt-in `ts-rs` feature / dev-deps.
-ts-rs = { version = "=12.0.1", features = ["no-serde-warnings"] }
+wasm-bindgen = "0.2"
 
 [workspace.lints.cargo]
-unused_dependencies = "warn"
+unused_dependencies = "deny"
 
-# Reduce test link cost while retaining source locations in panic backtraces.
-# Use CARGO_PROFILE_DEV_DEBUG=2 for variable inspection, or CARGO_PROFILE_TEST_DEBUG=2 for tests.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [profile.dev]
 debug = "line-tables-only"
-# Reuse Cargo artifacts without retaining per-crate incremental object graphs.
-# The test profile inherits this; opt in with CARGO_INCREMENTAL=1 when needed.
-incremental = false
 
-# Optimize third-party dependencies in dev/test builds. Tests load the JSON game
-# data snapshot per test; with unoptimized serde_json and sha2 one load takes
-# about 3.4 s, with optimized dependencies about 0.65 s. Dependencies compile
-# once and stay cached, so workspace crates keep their fast unoptimized builds.
 [profile.dev.package."*"]
 opt-level = 3
 
-# Size-focused cross-crate optimization for the shipped WASM engine, independent of local tests.
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
 lto = true
 codegen-units = 1
+panic = "abort"
+strip = true
