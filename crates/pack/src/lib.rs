@@ -9,7 +9,7 @@ mod zip_read;
 pub use locale::compile_locale_pack;
 pub use ui_catalog::UiCatalog;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -191,6 +191,11 @@ fn compile_game_pack_inner(
         "facts/tables/MinionGemLevelScaling.json",
         "facts/tables/ComponentCharges.json",
         "facts/tables/Flasks.json",
+        "facts/tables/ItemClasses.json",
+        "facts/tables/SoulCoreTypes.json",
+        "facts/tables/SoulCores.json",
+        "facts/tables/SoulCoreStats.json",
+        "facts/tables/SoulCoreStatCategories.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -220,6 +225,7 @@ fn compile_game_pack_inner(
 
     let stats_table: TableDoc<StatRow> = serde_json::from_slice(&member_bytes[consumed[0]])
         .map_err(|e| format!("parse Stats.json: {e}"))?;
+    let base_inputs = domains::base_inputs(&member_bytes, &stats_table)?;
     let mut stat_by_row: BTreeMap<usize, (String, bool)> = BTreeMap::new();
     let mut stats = Vec::with_capacity(stats_table.rows.len());
     for row in stats_table.rows {
@@ -230,9 +236,6 @@ fn compile_game_pack_inner(
             is_local,
         });
     }
-
-    let referenced_implicit_mods: BTreeSet<usize> =
-        domains::collect_implicit_mod_rows(&member_bytes)?;
 
     let mods_table: TableDoc<ModRow> = serde_json::from_slice(&member_bytes[consumed[1]])
         .map_err(|e| format!("parse Mods.json: {e}"))?;
@@ -245,7 +248,7 @@ fn compile_game_pack_inner(
         }
         // Compile all Domain=1 item prefixes/suffixes plus all BaseItemTypes implicit mods.
         let is_item_affix = v.domain == 1 && matches!(v.generation_type, 1 | 2);
-        let is_base_implicit = referenced_implicit_mods.contains(&row.row);
+        let is_base_implicit = base_inputs.implicits.contains(&row.row);
         if !is_item_affix && !is_base_implicit {
             continue;
         }
@@ -569,6 +572,7 @@ fn compile_game_pack_inner(
         skill_sets,
         passives: compiled_domains.passives,
         base_items: compiled_domains.base_items,
+        socket_grants: base_inputs.augments,
         skill_levels: compiled_domains.skill_levels,
         monster_levels: compiled_domains.monster_levels,
         monster_varieties: compiled_domains.monster_varieties,
@@ -668,6 +672,8 @@ struct StatRow {
     id: String,
     #[serde(rename = "IsLocal")]
     is_local: Option<bool>,
+    #[serde(rename = "IsScalable", default)]
+    scalable: bool,
 }
 
 #[derive(Deserialize)]

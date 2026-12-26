@@ -1,6 +1,7 @@
 //! Minimal, bounds-checked PoB Build Code decoder (URL-safe Base64 + zlib + lean XML).
 //! Enforces pre-allocation compressed and decompressed caps; zero `quick-xml` or `base64` deps.
 
+mod augments;
 pub(crate) mod quests;
 
 use std::borrow::Cow;
@@ -75,7 +76,8 @@ struct ItemHeaderInfo {
     catalyst: String,
     catalyst_quality: f64,
     selected_variant: Option<u32>,
-    filled_sockets: usize,
+    runes: Vec<String>,
+    socket_class: Option<u16>,
     radius: u16,
 }
 
@@ -286,7 +288,7 @@ pub(crate) fn import_build_xml(
         let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
             continue;
         };
-        let (hdr, mut dslot) = (extract_item_header_info(raw), slot);
+        let (mut hdr, mut dslot) = (extract_item_header_info(raw), slot);
         let mut is_wand = false;
         let mut flask_base = None;
         if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
@@ -299,6 +301,7 @@ pub(crate) fn import_build_xml(
                         .log0(format!("slot_mismatch:{id}"), &br.id, "slot_mismatch");
                     continue;
                 }
+                hdr.socket_class = Some(br.item_class);
                 if br.id.contains("/Bows/") {
                     has_bow = true;
                 }
@@ -368,7 +371,7 @@ pub(crate) fn import_build_xml(
             }
         }
         if !matches!(slot, SlotKind::Jewel | SlotKind::Flask | SlotKind::Charm) {
-            total_socketed_runes += hdr.filled_sockets;
+            total_socketed_runes += hdr.runes.len();
         }
         if hdr.quality > 0.0 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff) {
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
@@ -787,7 +790,7 @@ impl<'a> ItemDecodeSink<'a> {
         &mut self,
         text: &str,
         (slot, prefix, reason_kind): (SlotKind, &str, &str),
-        hdr_filter: Option<&ItemHeaderInfo>,
+        item: Option<(&ItemHeaderInfo, usize)>,
         out_packets: &mut Vec<SourcePacket>,
     ) -> Result<(), String> {
         if text.is_empty() {
@@ -803,14 +806,17 @@ impl<'a> ItemDecodeSink<'a> {
             locale: LocaleCode::En,
             slot,
         };
-        for (li, line) in dec
-            .decode_block(text, LocaleCode::En, slot)?
-            .into_iter()
-            .enumerate()
+        let mut lines = dec.decode_block(text, LocaleCode::En, slot)?;
+        if let Some((hdr, n)) = item
+            && n > 0
+            && let Some(pack) = self.pack
         {
+            augments::normalize(&mut lines, n, hdr, self.bonded, pack);
+        }
+        for (li, line) in lines.into_iter().enumerate() {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
-                    if let Some(h) = hdr_filter {
+                    if let Some((h, _)) = item {
                         cand.slots
                             .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, h));
                     }
@@ -839,7 +845,7 @@ impl<'a> ItemDecodeSink<'a> {
         hdr: &ItemHeaderInfo,
         (anoint_dst, out_packets, radius_grants): ItemDecodeOutputs<'_>,
     ) -> Result<(), String> {
-        let (clean_mods, anoints) = parse_item_mods_and_anoints(raw_text, hdr, self.bonded);
+        let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr, self.bonded);
         for t in &anoints {
             if let Some(p) = self.pack
                 && let Some(n) = p
@@ -860,23 +866,19 @@ impl<'a> ItemDecodeSink<'a> {
             };
             self.unsupported.log0(format!("anoint:{t}"), t, r);
         }
-        if clean_mods.is_empty() {
+        if clean_mods.is_empty() && runes.is_empty() {
             return Ok(());
         }
         let item_dom = SourceDomain::Item {
             slot,
             is_local_section: false,
         };
-        let filtered_mods;
-        let mods_for_decoder = if let Some(pack) = self.pack {
+        let mut lines: Vec<_> = runes.iter().map(String::as_str).collect();
+        if let Some(pack) = self.pack {
             let (has_sl, main_sn, dec_ref) =
                 (self.has_skill_level, self.main_skill_name, self.decoder);
-            let (mut legacy_pct, mut legacies, mut uniq, mut rem) = (
-                0.0_f64,
-                Vec::<&[(String, i32)]>::new(),
-                BTreeSet::new(),
-                Vec::new(),
-            );
+            let (mut legacy_pct, mut legacies, mut uniq) =
+                (0.0_f64, Vec::<&[(String, i32)]>::new(), BTreeSet::new());
             let find_grant = |k: &str| {
                 pack.named_grants
                     .binary_search_by(|(g, _)| g.as_str().cmp(k))
@@ -891,7 +893,7 @@ impl<'a> ItemDecodeSink<'a> {
                     slots,
                 );
             };
-            for line in clean_mods.lines() {
+            for line in &clean_mods {
                 let t = line.trim();
                 if let Some(pct) = t
                     .strip_prefix("All Mage's Legacies have ")
@@ -939,10 +941,10 @@ impl<'a> ItemDecodeSink<'a> {
                                     .ends_with(&slug)
                         });
                         if !known_skill {
-                            rem.push(line);
+                            lines.push(line);
                         }
                     } else {
-                        rem.push(line);
+                        lines.push(line);
                     }
                 } else if matches!(
                     t,
@@ -970,7 +972,7 @@ impl<'a> ItemDecodeSink<'a> {
                         radius_grants.push((nid, hdr.radius, notable_only, s.stat_id, s.value));
                     }
                 } else {
-                    rem.push(line);
+                    lines.push(line);
                 }
             }
             if !legacies.is_empty() {
@@ -986,16 +988,9 @@ impl<'a> ItemDecodeSink<'a> {
                     .collect();
                 push_s("named_legacy", sl);
             }
-            filtered_mods = rem.join("\n");
-            filtered_mods.as_str()
         } else {
-            clean_mods.as_str()
-        };
-        let has_hdr = (matches!(
-            slot,
-            SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
-        ) && hdr.def.iter().any(|&v| v > 0.0))
-            || hdr.spirit > 0.0;
+            lines.extend(clean_mods.iter().map(String::as_str));
+        }
         let pfx = if is_squire {
             format!("import_squire_{item_id}")
         } else {
@@ -1003,9 +998,9 @@ impl<'a> ItemDecodeSink<'a> {
         };
         let out_start = out_packets.len();
         self.decode_lines(
-            mods_for_decoder,
+            &lines.join("\n"),
             (slot, pfx.as_str(), "item_line"),
-            has_hdr.then_some(hdr),
+            Some((hdr, runes.len())),
             out_packets,
         )?;
         if let Some(nid) = socket_node
@@ -1548,7 +1543,9 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
                     _ => 0,
                 };
             }
-            "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => info.filled_sockets += 1,
+            "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
+                info.runes.push(v.to_owned())
+            }
             _ => {}
         }
     }
@@ -1645,7 +1642,8 @@ fn parse_item_mods_and_anoints(
     raw_text: &str,
     hdr: &ItemHeaderInfo,
     enable_bonded_mods: bool,
-) -> (String, Vec<String>) {
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut runes = Vec::new();
     let (mut out, mut anoints, mut logical) = (Vec::new(), Vec::new(), Vec::<String>::new());
     let (mut seen_end, mut non_hdr, mut can_join) = (false, 0usize, false);
     for line in raw_text.lines().map(str::trim) {
@@ -1678,62 +1676,20 @@ fn parse_item_mods_and_anoints(
         }
         can_join = true;
     }
-    let (mut prefix_eff, mut suffix_eff) = (0.0_f64, 0.0_f64);
-    let mut is_affix_eff = Vec::with_capacity(logical.len());
+    let mut effects = [0.0, 0.0];
+    let mut mods = Vec::with_capacity(logical.len());
     for entry in &logical {
-        let (mut range, mut allowed) = (0.5_f64, true);
-        let line = strip_braced_tags(entry, |tag| {
-            if let Some(rv) = tag
-                .strip_prefix("range:")
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite())
-            {
-                range = rv;
-            } else if let Some(vstr) = tag.strip_prefix("variant:")
-                && let Some(sel) = hdr.selected_variant
-            {
-                allowed = vstr
-                    .split(',')
-                    .filter_map(|t| t.trim().parse::<u32>().ok())
-                    .any(|v| v == sel);
-            }
-        });
-        let exp = if allowed {
-            expand_pob_ranges(line, range)
-        } else {
-            String::new()
-        };
-        let eff = if let Some(pct) = exp.strip_suffix("% increased Effect of Prefixes") {
-            pct.trim().parse::<f64>().ok().map(|v| (v, true))
-        } else if let Some(pct) = exp.strip_suffix("% increased Effect of Suffixes") {
-            pct.trim().parse::<f64>().ok().map(|v| (v, false))
-        } else {
-            None
-        };
-        if let Some((v, is_pfx)) = eff {
-            if is_pfx {
-                prefix_eff += v;
-            } else {
-                suffix_eff += v;
-            }
-            is_affix_eff.push(true);
-        } else {
-            is_affix_eff.push(false);
-        }
-    }
-    for (entry, &skip_eff) in logical.iter().zip(&is_affix_eff) {
-        if skip_eff {
-            continue;
-        }
-        let (mut range, mut allowed, mut unscalable, mut tags_str, mut is_pfx, mut is_sfx) =
-            (0.5_f64, true, false, "", false, false);
+        let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
+        let (mut rune, mut affix) = (false, None);
         let mut line = strip_braced_tags(entry, |tag| {
-            if tag == "unscalable" {
+            if tag == "rune" {
+                rune = true;
+            } else if tag == "unscalable" {
                 unscalable = true;
             } else if tag == "prefix" {
-                is_pfx = true;
+                affix = Some(0);
             } else if tag == "suffix" {
-                is_sfx = true;
+                affix.get_or_insert(1);
             } else if let Some(rv) = tag
                 .strip_prefix("range:")
                 .and_then(|s| s.trim().parse::<f64>().ok())
@@ -1764,7 +1720,6 @@ fn parse_item_mods_and_anoints(
             || line == "Requires no charge to use"
             || line == "Cannot be used more than once per second"
             || line.ends_with(" to Maximum Quality")
-            || (line.starts_with("Can roll ") && line.ends_with(" modifiers"))
             || (line.starts_with("Passives in Radius of ")
                 && line.contains("can be Allocated without being connected"))
             || line
@@ -1780,14 +1735,19 @@ fn parse_item_mods_and_anoints(
             }
             continue;
         }
-        let mut s = expand_pob_ranges(line, range);
-        let affix_pct = if is_pfx {
-            prefix_eff
-        } else if is_sfx {
-            suffix_eff
-        } else {
-            0.0
-        };
+        let s = expand_pob_ranges(line, range);
+        if let Some((pct, kind)) = s.split_once("% increased Effect of ")
+            && let Some(i) = ["Prefixes", "Suffixes"].iter().position(|&k| k == kind)
+            && let Ok(v) = pct.trim().parse::<f64>()
+            && v.is_finite()
+        {
+            effects[i] += v;
+            continue;
+        }
+        mods.push((s, affix, unscalable, tags_str, rune));
+    }
+    for (mut s, affix, unscalable, tags_str, rune) in mods {
+        let affix_pct = affix.map_or(0.0, |i| effects[i]);
         if !unscalable && affix_pct != 0.0 {
             s = scale_line_numbers(&s, (100.0 + affix_pct) / 100.0, true, false);
         }
@@ -1798,16 +1758,20 @@ fn parse_item_mods_and_anoints(
             s = scale_line_numbers(&s, (100.0 + hdr.catalyst_quality) / 100.0, true, false);
         }
         if let Some(prefix) = s.strip_suffix(" per Socket filled") {
-            if hdr.filled_sockets == 0 {
+            if hdr.runes.is_empty() {
                 continue;
             }
-            s = scale_line_numbers(prefix.trim_end(), hdr.filled_sockets as f64, false, true);
+            s = scale_line_numbers(prefix.trim_end(), hdr.runes.len() as f64, false, true);
         }
         if !s.is_empty() {
-            out.push(s);
+            if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {
+                runes.push(s);
+            } else {
+                out.push(s);
+            }
         }
     }
-    (out.join("\n"), anoints)
+    (out, anoints, runes)
 }
 
 fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {

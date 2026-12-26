@@ -3949,3 +3949,47 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     assert!(boosted.metrics[&CombinedDps] > r.metrics[&CombinedDps]);
     approx(removed.metrics[&CombinedDps], r.metrics[&CombinedDps], 1e-6);
 }
+
+#[test]
+fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    for (rune, line, expected, supported) in [
+        ("Perfect Body Rune", "{rune}+90", 144., true),
+        ("Perfect Body Rune", "{rune}+144", 144., true),
+        ("Perfect Body Rune", "{rune}+105", 105., false),
+        ("Perfect Body Rune", "+90", 90., false),
+        ("Unknown Rune", "{rune}+90", 90., false),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="80"/><Items><Item id="1">
+Rarity: RARE
+Test
+Gold Gloves
+Rune: {rune}
+Implicits: 1
+{line} to maximum Life
++14 to maximum Life
+60% increased effect of Socketed Augment Items
+</Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        let b = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec))
+            .unwrap()
+            .build;
+        let life: Vec<_> = b
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .filter(|s| s.stat_id == "base_maximum_life")
+            .map(|s| s.value)
+            .collect();
+        assert_eq!(life, [expected, 14.]);
+        let r = Session::open_with_pack(b, pack.clone()).unwrap().eval(&[]);
+        assert_eq!(
+            r.complete, supported,
+            "{line} {:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+}

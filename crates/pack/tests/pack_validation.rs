@@ -107,6 +107,20 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
             "facts/tables/ComponentCharges.json",
             br#"{"rows":[]}"#.to_vec(),
         ),
+        ("facts/tables/ItemClasses.json", br#"{"rows":[]}"#.to_vec()),
+        (
+            "facts/tables/SoulCoreTypes.json",
+            br#"{"rows":[]}"#.to_vec(),
+        ),
+        ("facts/tables/SoulCores.json", br#"{"rows":[]}"#.to_vec()),
+        (
+            "facts/tables/SoulCoreStats.json",
+            br#"{"rows":[]}"#.to_vec(),
+        ),
+        (
+            "facts/tables/SoulCoreStatCategories.json",
+            br#"{"rows":[]}"#.to_vec(),
+        ),
         ("facts/tables/Flasks.json", br#"{"rows":[]}"#.to_vec()),
         ("facts/tables/WeaponTypes.json", br#"{"rows":[]}"#.to_vec()),
         ("facts/tables/ArmourTypes.json", br#"{"rows":[]}"#.to_vec()),

@@ -27,16 +27,8 @@ fn parse_member<T: for<'de> Deserialize<'de>>(
     serde_json::from_slice(bytes).map_err(|e| format!("parse {path}: {e}"))
 }
 
-pub(crate) fn collect_implicit_mod_rows(
-    members: &BTreeMap<&str, Vec<u8>>,
-) -> Result<BTreeSet<usize>, String> {
-    let base_doc: TableDoc<BaseItemRow> = parse_member(members, "facts/tables/BaseItemTypes.json")?;
-    let mut rows = BTreeSet::new();
-    for r in base_doc.rows {
-        rows.extend(r.values.implicit_mods);
-    }
-    Ok(rows)
-}
+mod augments;
+pub(crate) use augments::base_inputs;
 
 pub(crate) fn compile_domains(
     members: &BTreeMap<&str, Vec<u8>>,

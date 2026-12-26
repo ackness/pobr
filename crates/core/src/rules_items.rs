@@ -1380,6 +1380,13 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_requirements_%_to_convert_to_intelligence",
         "item_found_rarity_+%_when_on_low_life",
     ];
+    // Warping runes only unlock crafting tags. Their bonded grants bind separately.
+    for index in 1..=6 {
+        reg.register_single(
+            format!("warping_rune_add_item_tag_{index}"),
+            vec![EffectOp::NoCombatEffect],
+        )?;
+    }
     for &id in S0 {
         reg.register_single(id, vec![EffectOp::NoCombatEffect])?;
     }

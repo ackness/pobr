@@ -221,6 +221,7 @@ fn codex_minion_and_pack_validation_regressions() {
             granted_effects: vec![],
         }],
         minion_level_scaling: vec![(20, 20)],
+        socket_grants: Default::default(),
         named_grants: vec![],
         jewel_slots: vec![],
         gem_effects: vec![],

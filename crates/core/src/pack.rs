@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub use crate::pack_domains::{
@@ -106,6 +108,16 @@ impl SkillStatSetRecord {
     }
 }
 
+/// One socketable grant for the eligible item classes, before local item scaling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocketGrant {
+    pub category: String,
+    pub classes: Vec<u16>,
+    pub effect_stat: Option<String>,
+    pub stats: Vec<(String, i32, bool)>,
+    pub bonded: Vec<(String, i32, bool)>,
+}
+
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GamePack {
@@ -116,6 +128,8 @@ pub struct GamePack {
     pub skill_sets: Vec<SkillStatSetRecord>,
     pub passives: Vec<PassiveNodeRecord>,
     pub base_items: Vec<BaseItemRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub socket_grants: BTreeMap<String, Vec<SocketGrant>>,
     pub skill_levels: Vec<SkillLevelRecord>,
     pub monster_levels: Vec<MonsterLevelRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
