@@ -129,15 +129,9 @@ pub fn import_build_code(
         .into_iter()
         .flat_map(|n| n.children("Item"))
     {
-        let Some(id) = item.attr("id") else {
-            continue;
-        };
+        let Some(id) = item.attr("id") else { continue };
         let txt = item.text.trim();
-        let entry = if txt.is_empty() {
-            Err(false)
-        } else {
-            Ok(txt.to_owned())
-        };
+        let entry = (!txt.is_empty()).then(|| txt.to_owned()).ok_or(false);
         if let Some(slot) = items_by_id.get_mut(id) {
             if *slot != Err(true) {
                 log_item_err(&mut unsup, "item_def_dup", id, "duplicate_item_id");
@@ -148,7 +142,7 @@ pub fn import_build_code(
         }
     }
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"), false)?;
-    let (scenario, enable_bonded_mods, quest_lines) = parse_pob_config(&root)?;
+    let (scenario, enable_bonded_mods, quest_lines) = parse_pob_config(&root, &mut unsup)?;
     let mut build = BuildSpec {
         level: decoded.level,
         class_name: decoded.class_name.clone(),
@@ -197,8 +191,11 @@ pub fn import_build_code(
             build.passive_variant_overrides.push((n, e));
         } else {
             let l = vo.attr("nodeId").unwrap_or("missing_node_id");
-            let k = format!("variant_override:{l}");
-            unsup.log0(k, l, "invalid_variant_override");
+            unsup.log0(
+                format!("variant_override:{l}"),
+                l,
+                "invalid_variant_override",
+            );
         }
     }
 
@@ -214,18 +211,21 @@ pub fn import_build_code(
         unsupported: &mut build.import_unsupported,
     };
 
+    let get_raw = |id: &str, inst: String, u: &mut Vec<UnsupportedEntry>| match items_by_id.get(id)
+    {
+        Some(Ok(r)) => Some(r.as_str()),
+        Some(Err(true)) => None,
+        _ => {
+            u.log0(inst, format!("item_id:{id}"), "missing_item_ref");
+            None
+        }
+    };
     let mut total_socketed_runes = 0usize;
     for (slot, base_pat, id) in equipped_slots {
-        let raw = match items_by_id.get(&id) {
-            Some(Ok(r)) => r.as_str(),
-            Some(Err(true)) => continue,
-            _ => {
-                log_item_err(sink.unsupported, "slot_item", &id, "missing_item_ref");
-                continue;
-            }
+        let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
+            continue;
         };
-        let hdr = extract_item_header_info(raw);
-        let mut dslot = slot;
+        let (hdr, mut dslot) = (extract_item_header_info(raw), slot);
         if let Some(p) = pack {
             if let Some(br) = sink.resolve_base(p, raw, false, format!("slot_base:{id}")) {
                 if !base_matches_pat(br, base_pat) {
@@ -253,9 +253,11 @@ pub fn import_build_code(
                 build.equipped_bases.push((slot, br.id.clone()));
             }
         } else {
-            build.base_armour += hdr.def[0];
-            build.base_evasion += hdr.def[1];
-            build.base_es += hdr.def[2];
+            (build.base_armour, build.base_evasion, build.base_es) = (
+                build.base_armour + hdr.def[0],
+                build.base_evasion + hdr.def[1],
+                build.base_es + hdr.def[2],
+            );
             if hdr.def[3] > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
                 build.base_block_chance = build.base_block_chance.max(hdr.def[3]);
             }
@@ -312,13 +314,12 @@ pub fn import_build_code(
             continue;
         }
         seen_sockets.insert(nid, id.clone());
-        let raw = match items_by_id.get(&id) {
-            Some(Ok(r)) => r.as_str(),
-            Some(Err(true)) => continue,
-            _ => {
-                fj("item", format!("item_id:{id}"), "missing_item_ref");
-                continue;
-            }
+        let Some(raw) = get_raw(
+            &id,
+            format!("socket_jewel_item:{nid}:{id}"),
+            sink.unsupported,
+        ) else {
+            continue;
         };
         let hdr = extract_item_header_info(raw);
         if let Some(p) = pack
@@ -470,23 +471,23 @@ impl<'a> ItemDecodeSink<'a> {
     ) -> Result<(), String> {
         let (clean_mods, anoints) = parse_item_mods_and_anoints(raw_text, hdr, self.bonded);
         for t in &anoints {
-            let Some(p) = self.pack else {
-                self.unsupported
-                    .log0(format!("anoint:{t}"), t, "missing_game_pack");
-                continue;
-            };
-            let hit = p
-                .passives
-                .iter()
-                .find(|n| (n.is_notable || n.is_keystone) && n.name.eq_ignore_ascii_case(t));
-            if let Some(n) = hit {
+            if let Some(p) = self.pack
+                && let Some(n) = p
+                    .passives
+                    .iter()
+                    .find(|n| (n.is_notable || n.is_keystone) && n.name.eq_ignore_ascii_case(t))
+            {
                 if !anoint_dst.contains(&n.graph_id) {
                     anoint_dst.push(n.graph_id);
                 }
-            } else {
-                self.unsupported
-                    .log0(format!("anoint:{t}"), t, "unknown_anoint_notable");
+                continue;
             }
+            let r = if self.pack.is_some() {
+                "unknown_anoint_notable"
+            } else {
+                "missing_game_pack"
+            };
+            self.unsupported.log0(format!("anoint:{t}"), t, r);
         }
         if clean_mods.is_empty() {
             return Ok(());
@@ -606,29 +607,34 @@ fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
             .any(|(i, ks)| h.def[i] > 0.0 && ks.split('|').any(|k| s.contains(k)))
 }
 
-fn pob_slot_spec(name: &str, swap: bool) -> Option<(SlotKind, &'static str)> {
-    let (w1, w2) = (
-        "*|/Sceptres/|/Wands/|/Staves/",
-        "*|/Shields/|/Quivers/|/Foci/|/Focii/|/Sceptres/|/Wands/",
-    );
+fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
+    use SlotKind as S;
+    const W1: &str = "*|/Sceptres/|/Wands/|/Staves/";
+    const W2: &str = "*|/Shields/|/Quivers/|/Foci/|/Focii/|/Sceptres/|/Wands/";
     Some(match name {
-        "Weapon 1" if !swap => (SlotKind::WeaponMain, w1),
-        "Weapon 2" if !swap => (SlotKind::WeaponOff, w2),
-        "Weapon 1 Swap" if swap => (SlotKind::WeaponMain, w1),
-        "Weapon 2 Swap" if swap => (SlotKind::WeaponOff, w2),
-        "Body Armour" => (SlotKind::Armour, "/BodyArmours/"),
-        "Helmet" => (SlotKind::Armour, "/Helmets/"),
-        "Gloves" => (SlotKind::Armour, "/Gloves/"),
-        "Boots" => (SlotKind::Armour, "/Boots/"),
-        "Shield" => (SlotKind::Shield, "/Shields/"),
-        "Quiver" => (SlotKind::Quiver, "/Quivers/"),
-        "Amulet" => (SlotKind::Jewellery, "/Amulets/"),
-        "Ring 1" | "Ring 2" | "Ring 3" => (SlotKind::Jewellery, "/Rings/"),
-        "Belt" => (SlotKind::Jewellery, "/Belts/"),
-        "Arm 1" | "Arm 2" => (SlotKind::Jewellery, "/Incursion/Arm"),
-        "Leg 1" | "Leg 2" => (SlotKind::Jewellery, "/Incursion/Leg"),
-        s if s.starts_with("Flask") => (SlotKind::Flask, "/Flasks/!Charm"),
-        s if s.starts_with("Charm") => (SlotKind::Charm, "/Flasks/FourCharm"),
+        "Weapon 1" => (Some(0), S::WeaponMain, W1),
+        "Weapon 2" => (Some(0), S::WeaponOff, W2),
+        "Weapon 1 Swap" => (Some(1), S::WeaponMain, W1),
+        "Weapon 2 Swap" => (Some(1), S::WeaponOff, W2),
+        "Weapon 1 Set 3" => (Some(2), S::WeaponMain, W1),
+        "Weapon 2 Set 3" => (Some(2), S::WeaponOff, W2),
+        "Body Armour" => (None, S::Armour, "/BodyArmours/"),
+        "Helmet" => (None, S::Armour, "/Helmets/"),
+        "Gloves" => (None, S::Armour, "/Gloves/"),
+        "Boots" => (None, S::Armour, "/Boots/"),
+        "Shield" => (None, S::Shield, "/Shields/"),
+        "Quiver" => (None, S::Quiver, "/Quivers/"),
+        "Amulet" => (None, S::Jewellery, "/Amulets/"),
+        "Belt" => (None, S::Jewellery, "/Belts/"),
+        "Ring 1" | "Ring 2" | "Ring 3" => (None, S::Jewellery, "/Rings/"),
+        "Arm 1" | "Arm 2" => (None, S::Jewellery, "/Incursion/Arm"),
+        "Leg 1" | "Leg 2" => (None, S::Jewellery, "/Incursion/Leg"),
+        "Flask 1" | "Flask 2" | "Flask 3" | "Flask 4" | "Flask 5" => {
+            (None, S::Flask, "/Flasks/!Charm")
+        }
+        "Charm 1" | "Charm 2" | "Charm 3" | "Charm 4" | "Charm 5" | "Charm 6" => {
+            (None, S::Charm, "/Flasks/FourCharm")
+        }
         _ => return None,
     })
 }
@@ -659,59 +665,54 @@ fn parse_equipped_slots(
     let Some(set) = active_set else {
         return (Vec::new(), None, Vec::new());
     };
-    let raw_slots: Vec<(&str, String)> = set
-        .children("Slot")
-        .filter_map(|n| {
-            let (name, id) = (n.attr("name")?, n.attr("itemId")?);
-            (!id.is_empty() && id != "0").then(|| (name, id.to_owned()))
-        })
-        .collect();
-    let mut name_counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for (n, _) in &raw_slots {
-        if !n.starts_with("Jewel") {
-            *name_counts.entry(n).or_insert(0) += 1;
+    let (mut raw_slots, mut counts) = (Vec::new(), BTreeMap::<&str, usize>::new());
+    for n in set.children("Slot") {
+        let Some(id) = n.attr("itemId").filter(|i| !i.is_empty() && *i != "0") else {
+            continue;
+        };
+        let Some(name) = n.attr("name").filter(|s| !s.is_empty()) else {
+            log_item_err(unsup, "slot_noname", id, "missing_equip_slot_name");
+            continue;
+        };
+        if parse_slot_spec(name).is_some_and(|(ws, ..)| ws.is_some_and(|w| w != weapon_set)) {
+            continue;
         }
+        if !name.starts_with("Jewel ") {
+            *counts.entry(name).or_insert(0) += 1;
+        }
+        raw_slots.push((name, id.to_owned()));
     }
-    let is_dup = |n: &str| name_counts.get(n).is_some_and(|&c| c > 1);
-    for (&n, &c) in &name_counts {
+    for (&n, &c) in &counts {
         if c > 1 {
             unsup.log0(format!("slot_dup:{n}"), n, "duplicate_equip_slot");
         }
     }
-    let find_ring = |r| {
-        (!is_dup(r))
-            .then(|| raw_slots.iter().find(|(n, _)| *n == r))
-            .flatten()
-            .map(|(_, i)| i.clone())
-    };
-    let rings = find_ring("Ring 1").zip(find_ring("Ring 2"));
-    let swap = weapon_set == 1
-        && raw_slots
-            .iter()
-            .any(|(n, _)| *n == "Weapon 1 Swap" || *n == "Weapon 2 Swap");
-    const ALT_WP: &str =
-        "Weapon 1|Weapon 2|Weapon 1 Swap|Weapon 2 Swap|Weapon 1 Set 3|Weapon 2 Set 3";
-    let (mut slots, mut jewels) = (Vec::new(), Vec::new());
+    let (mut slots, mut jewels, mut r1, mut r2) = (Vec::new(), Vec::new(), None, None);
     for (n, id) in raw_slots {
-        if let Some(rest) = n.strip_prefix("Jewel") {
+        if let Some(rest) = n.strip_prefix("Jewel ") {
             jewels.push((rest.trim().parse::<u32>().ok(), id));
-        } else if is_dup(n) {
+        } else if counts.get(n).copied().unwrap_or(0) > 1 {
             continue;
-        } else if let Some((s, p)) = pob_slot_spec(n, swap) {
+        } else if let Some((_, s, p)) = parse_slot_spec(n) {
+            if n == "Ring 1" {
+                r1 = Some(id.clone());
+            } else if n == "Ring 2" {
+                r2 = Some(id.clone());
+            }
             slots.push((s, p, id));
-        } else if ALT_WP.split('|').all(|k| k != n) {
+        } else {
             unsup.log0(format!("slot_unk:{n}:{id}"), n, "unknown_equip_slot");
         }
     }
-    (slots, rings, jewels)
+    (slots, r1.zip(r2), jewels)
 }
 
 fn parse_attribute_overrides(
     spec: Option<&XmlNode<'_>>,
     out: &mut Vec<(u32, String)>,
-    unsupported: &mut Vec<UnsupportedEntry>,
+    u: &mut Vec<UnsupportedEntry>,
 ) {
-    let mut record = |u: &mut Vec<UnsupportedEntry>, tok: &str, label: &str| {
+    let mut rec = |u: &mut Vec<UnsupportedEntry>, tok: &str, label: &str| {
         if let Ok(gid) = tok.parse::<u32>() {
             out.push((gid, label.to_owned()));
         } else {
@@ -728,29 +729,29 @@ fn parse_attribute_overrides(
             .flat_map(|o| o.children("AttributeOverride"))
             .chain(s.children("AttributeOverride"))
     }) {
-        for (attr, label) in [
+        for (a, l) in [
             ("strNodes", "str"),
             ("dexNodes", "dex"),
             ("intNodes", "int"),
         ] {
-            for tok in node.attr(attr).unwrap_or("").split(',').map(str::trim) {
-                if !tok.is_empty() {
-                    record(unsupported, tok, label);
+            for t in node.attr(a).unwrap_or("").split(',').map(str::trim) {
+                if !t.is_empty() {
+                    rec(u, t, l);
                 }
             }
         }
         for o in node.children("other") {
             let (Some(dn), Some(id)) = (o.attr("dn"), o.attr("id")) else {
-                record(unsupported, "other", "");
+                rec(u, "other", "");
                 continue;
             };
             match dn {
-                "Defences" => record(unsupported, id, "defences"),
-                "Damage" => record(unsupported, id, "damage"),
-                "Cost Efficiency" => record(unsupported, id, "cost_efficiency"),
+                "Defences" => rec(u, id, "defences"),
+                "Damage" => rec(u, id, "damage"),
+                "Cost Efficiency" => rec(u, id, "cost_efficiency"),
                 _ => {
                     let s = format!("attribute_override:{dn}");
-                    unsupported.log0(
+                    u.log0(
                         "tree_attribute_overrides",
                         s,
                         "unknown_attribute_override_choice",
@@ -763,6 +764,7 @@ fn parse_attribute_overrides(
 
 fn parse_pob_config(
     root: &XmlNode<'_>,
+    unsup: &mut Vec<UnsupportedEntry>,
 ) -> Result<(crate::calc::ScenarioInput, bool, Vec<String>), String> {
     use {ConditionKey as C, ScenarioVar as V};
     let mut sc = crate::calc::ScenarioInput {
@@ -801,91 +803,135 @@ fn parse_pob_config(
         ("windDancerStacks", V::WindDancerStacks),
         ("multiplierNearbyEnemies", V::NearbyEnemies),
     ];
+    const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
+    const EXTRA_NUM: &str =
+        "resistancePenalty|multiplierNearbyRareOrUniqueEnemies|enemyCriticalWeaknessStacks";
+    const EXTRA_BOOL: &str = "enableBondedMods|conditionEnemyCriticalWeakness|conditionEnemyIgnited|conditionEnemyChilled|conditionEnemyShocked|conditionEnemyFrozen|conditionEnemyFireExposure|conditionEnemyColdExposure|conditionEnemyLightningExposure|usePowerCharges|useFrenzyCharges|useEnduranceCharges";
+    let in_l = |s: &str, n: &str| s.split('|').any(|k| k == n);
+    let is_num =
+        |n: &str| VARS.iter().any(|&(k, _)| k == n) || in_l(ENEMY_KEYS, n) || in_l(EXTRA_NUM, n);
+    let is_bool = |n: &str| CONDS.iter().any(|&(k, _)| k == n) || in_l(EXTRA_BOOL, n);
     let (mut ailments, mut cw_on, mut cw_stacks) = (0u8, false, None);
-    let (mut seen, mut dmg) = (0u16, [0.0_f64; 5]);
-    let parse_num = |n: &XmlNode<'_>| {
+    let (mut seen, mut dmg, mut poisoned) = (0u16, [0.0_f64; 5], BTreeSet::<String>::new());
+    let mark_dups = |tag: &str,
+                     f: &dyn Fn(&str) -> bool,
+                     p: &mut BTreeSet<String>,
+                     u: &mut Vec<UnsupportedEntry>| {
+        let mut c = BTreeMap::<&str, usize>::new();
+        cfg.children(tag)
+            .filter_map(|x| x.attr("name"))
+            .filter(|n| f(n))
+            .for_each(|n| *c.entry(n).or_insert(0) += 1);
+        for (n, k) in c {
+            if k > 1 && p.insert(n.to_owned()) {
+                u.log0(format!("config_dup:{n}"), n, "duplicate_config_input");
+            }
+        }
+    };
+    mark_dups(
+        "Input",
+        &|n| is_num(n) || is_bool(n) || n.starts_with("quest"),
+        &mut poisoned,
+        unsup,
+    );
+    let get_num = |n: &XmlNode<'_>, k: &str, u: &mut Vec<UnsupportedEntry>| {
         n.attr("number")
             .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
+            .filter(|v| v.is_finite() && (k != "enemyLevel" || (1.0..=100.0).contains(v)))
+            .or_else(|| {
+                u.log0(format!("config_num:{k}"), k, "invalid_config_input");
+                None
+            })
     };
     let mut apply_enemy = |name: &str, v: f64, ph: bool, s: &mut crate::calc::ScenarioInput| {
-        const KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage";
-        if let Some(b) = KEYS.split('|').position(|k| k == name) {
-            if !ph || (seen & (1u16 << b)) == 0 {
-                seen |= 1u16 << b;
-                match b {
-                    0 => s.enemy_armour = v.max(0.0),
-                    1..=4 => s.enemy_resists[b] = v,
-                    _ => dmg[b - 5] = v.max(0.0),
-                }
+        if let Some(b) = ENEMY_KEYS.split('|').position(|k| k == name)
+            && (!ph || (seen & (1u16 << b)) == 0)
+        {
+            seen |= 1u16 << b;
+            match b {
+                0 => s.enemy_armour = v.max(0.0),
+                1..=4 => s.enemy_resists[b] = v,
+                5..=9 => dmg[b - 5] = v.max(0.0),
+                10 => s.enemy_level = Some(v.round() as u16),
+                11 => s.enemy_evasion = Some(v.max(0.0)),
+                _ => s.enemy_distance = Some(v.max(0.0)),
             }
-            return;
-        }
-        match name {
-            "enemyLevel" if (!ph || s.enemy_level.is_none()) && (1.0..=100.0).contains(&v) => {
-                s.enemy_level = Some(v.round() as u16);
-            }
-            "enemyEvasion" if !ph || s.enemy_evasion.is_none() => {
-                s.enemy_evasion = Some(v.max(0.0))
-            }
-            "enemyDistance" if !ph || s.enemy_distance.is_none() => {
-                s.enemy_distance = Some(v.max(0.0))
-            }
-            _ => {}
         }
     };
     for node in cfg.children("Input") {
-        let Some(name) = node.attr("name") else {
+        let Some(name) = node.attr("name").filter(|&n| !poisoned.contains(n)) else {
             continue;
         };
-        let (is_true, num) = (node.attr("boolean") == Some("true"), parse_num(node));
-        if is_true && let Some(&(_, ck)) = CONDS.iter().find(|&&(k, _)| k == name) {
-            sc.conditions.insert(ck);
-            continue;
-        }
-        if let Some(v) = num {
+        if is_bool(name) {
+            let b = match node.attr("boolean") {
+                Some("true") => true,
+                Some("false") => false,
+                _ => {
+                    unsup.log0(format!("config_bool:{name}"), name, "invalid_config_input");
+                    poisoned.insert(name.to_owned());
+                    continue;
+                }
+            };
+            if b && let Some(&(_, ck)) = CONDS.iter().find(|&&(k, _)| k == name) {
+                sc.conditions.insert(ck);
+            } else if let Some(i) = EXTRA_BOOL.split('|').position(|k| k == name) {
+                match i {
+                    0 => bonded = b,
+                    1 => cw_on = b,
+                    2..=5 if b => {
+                        if i == 5 {
+                            sc.conditions.insert(C::EnemyFrozen);
+                        }
+                        ailments |= 1 << (i - 2);
+                    }
+                    6..=8 if b => sc.enemy_exposures[i - 5] = -20.0,
+                    9..=11 if b => {
+                        let v = [V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges][i - 9];
+                        sc.vars.insert(v, 3.0);
+                    }
+                    _ => {}
+                }
+            }
+        } else if is_num(name) {
+            let Some(v) = get_num(node, name, unsup) else {
+                poisoned.insert(name.to_owned());
+                continue;
+            };
             if let Some(&(_, sv)) = VARS.iter().find(|&&(k, _)| k == name) {
                 sc.vars.insert(sv, v);
-                continue;
+            } else if let Some(i) = EXTRA_NUM.split('|').position(|k| k == name) {
+                match i {
+                    0 => sc.base_resistance_penalty = v,
+                    1 if v >= 1.0 => _ = sc.conditions.insert(C::EnemyRareOrUnique),
+                    2 => cw_stacks = Some(v),
+                    _ => {}
+                }
+            } else {
+                apply_enemy(name, v, false, &mut sc);
             }
-            apply_enemy(name, v, false, &mut sc);
-        }
-        match name {
-            "resistancePenalty" if let Some(v) = num => sc.base_resistance_penalty = v,
-            "enableBondedMods" => bonded = is_true,
-            "multiplierNearbyRareOrUniqueEnemies" if num.is_some_and(|v| v >= 1.0) => {
-                sc.conditions.insert(C::EnemyRareOrUnique);
-            }
-            "conditionEnemyCriticalWeakness" => cw_on = is_true,
-            "enemyCriticalWeaknessStacks" => cw_stacks = num,
-            "conditionEnemyIgnited" if is_true => ailments |= 1,
-            "conditionEnemyChilled" if is_true => ailments |= 2,
-            "conditionEnemyShocked" if is_true => ailments |= 4,
-            "conditionEnemyFrozen" if is_true => {
-                sc.conditions.insert(C::EnemyFrozen);
-                ailments |= 8;
-            }
-            "conditionEnemyFireExposure" if is_true => sc.enemy_exposures[1] = -20.0,
-            "conditionEnemyColdExposure" if is_true => sc.enemy_exposures[2] = -20.0,
-            "conditionEnemyLightningExposure" if is_true => sc.enemy_exposures[3] = -20.0,
-            "usePowerCharges" if is_true => _ = sc.vars.insert(V::PowerCharges, 3.0),
-            "useFrenzyCharges" if is_true => _ = sc.vars.insert(V::FrenzyCharges, 3.0),
-            "useEnduranceCharges" if is_true => _ = sc.vars.insert(V::EnduranceCharges, 3.0),
-            _ if name.starts_with("quest")
-                && let Some(v) = node.attr("string") =>
-            {
-                quest_lines.extend(
-                    v.split("  ")
-                        .map(str::trim)
-                        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none"))
-                        .map(str::to_owned),
-                );
-            }
-            _ => {}
+        } else if name.starts_with("quest")
+            && let Some(v) = node.attr("string")
+        {
+            quest_lines.extend(
+                v.split("  ")
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none"))
+                    .map(str::to_owned),
+            );
         }
     }
+    mark_dups(
+        "Placeholder",
+        &|n| in_l(ENEMY_KEYS, n),
+        &mut poisoned,
+        unsup,
+    );
     for node in cfg.children("Placeholder") {
-        if let (Some(name), Some(v)) = (node.attr("name"), parse_num(node)) {
+        if let Some(name) = node
+            .attr("name")
+            .filter(|&n| !poisoned.contains(n) && in_l(ENEMY_KEYS, n))
+            && let Some(v) = get_num(node, name, unsup)
+        {
             apply_enemy(name, v, true, &mut sc);
         }
     }
@@ -1162,11 +1208,6 @@ fn parse_nn<T: std::str::FromStr>(
     })
 }
 
-fn parse_nz(n: &XmlNode<'_>, attr: &str, on_err: impl FnOnce(&str)) -> usize {
-    let min = std::num::NonZeroUsize::MIN;
-    parse_nn(n, attr, (min, min), on_err).get()
-}
-
 fn parse_skills(
     root: &XmlNode<'_>,
     active_item_set: Option<&XmlNode<'_>>,
@@ -1179,19 +1220,29 @@ fn parse_skills(
             .and_then(|n| n.attr(k))
             .or_else(|| items_node.and_then(|n| n.attr(k)))
     };
-    let (unsup, mut raw_ws) = (&mut build.import_unsupported, 0usize);
-    match (item_attr("weaponSet"), item_attr("useSecondWeaponSet")) {
-        (Some("1"), _) => {}
-        (Some("2"), _) => raw_ws = 1,
-        (Some("3"), _) => raw_ws = 2,
-        (Some(v), _) => unsup.log0("items:weaponSet", v, "invalid_weapon_set"),
-        (None, Some("true")) => raw_ws = 1,
-        (None, None | Some("false")) => {}
-        (None, Some(v)) => unsup.log0("items:useSecondWeaponSet", v, "invalid_weapon_set"),
-    }
-    let main_group_idx = root.unique_child("Build")?.map_or(1, |n| {
-        parse_nz(n, "mainSocketGroup", |s| {
-            unsup.log0("build:mainSocketGroup", s, "invalid_main_socket_group");
+    let unsup = &mut build.import_unsupported;
+    let raw_ws = match (item_attr("weaponSet"), item_attr("useSecondWeaponSet")) {
+        (Some("1"), _) | (None, None | Some("false")) => 0,
+        (Some("2"), _) | (None, Some("true")) => 1,
+        (Some("3"), _) => 2,
+        (Some(v), _) => {
+            unsup.log0("items:weaponSet", v, "invalid_weapon_set");
+            0
+        }
+        (None, Some(v)) => {
+            unsup.log0("items:useSecondWeaponSet", v, "invalid_weapon_set");
+            0
+        }
+    };
+    let main_grp = root.unique_child("Build")?.and_then(|n| {
+        n.non_nil("mainSocketGroup").map(|s| {
+            s.parse::<std::num::NonZeroUsize>().map_or_else(
+                |_| {
+                    unsup.log0("build:mainSocketGroup", s, "invalid_main_socket_group");
+                    0
+                },
+                std::num::NonZeroUsize::get,
+            )
         })
     });
     let Some(skill_set) = root.active_set(("Skills", "activeSkillSet", "SkillSet"), true)? else {
@@ -1207,6 +1258,7 @@ fn parse_skills(
     struct SkillGroup {
         sets: [bool; 3],
         chosen: Option<usize>,
+        oob_main: Option<usize>,
         supports: Vec<(String, Option<u16>)>,
         gems: Vec<ParsedGem>,
         missing: Vec<(String, &'static str)>,
@@ -1232,54 +1284,58 @@ fn parse_skills(
         } else {
             [false; 3]
         };
-        let main_idx = parse_nz(snode, "mainActiveSkill", |s| {
-            unsup.log0(format!("skill_main:{gi}"), s, "invalid_main_active_skill");
-        });
+        let (mut main_idx, mut oob_main) = (None, None);
         let (mut gems, mut supports, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+        if let Some(s) = snode.non_nil("mainActiveSkill") {
+            match s.parse::<std::num::NonZeroUsize>() {
+                Ok(v) => main_idx = Some(v.get()),
+                Err(_) => {
+                    missing.push((s.to_owned(), "invalid_main_active_skill"));
+                    oob_main = Some(0);
+                }
+            }
+        }
         for gnode in snode.children("Gem") {
             let sid = gnode.attr("skillId").unwrap_or_default().to_owned();
             let name = gnode.attr("nameSpec").unwrap_or_default().to_owned();
-            let lbl = if !sid.is_empty() {
-                sid.as_str()
-            } else if !name.is_empty() {
-                name.as_str()
-            } else {
-                "unnamed_gem"
-            };
+            let lbl = [sid.as_str(), name.as_str(), "unnamed_gem"]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .unwrap();
+            let mut miss = |w: &str, r| missing.push((w.to_owned(), r));
             match gnode.attr("enabled") {
                 None | Some("true") => {}
                 Some("false") => continue,
                 Some(_) => {
-                    missing.push((lbl.to_owned(), "invalid_gem_enabled"));
+                    miss(lbl, "invalid_gem_enabled");
                     continue;
                 }
             }
             let corrupt = parse_nn(gnode, "corruptLevel", (0i32, 0), |_| {
-                missing.push((lbl.to_owned(), "invalid_gem_corrupt_level"));
+                miss(lbl, "invalid_gem_corrupt_level")
             });
             let quality = parse_nn(gnode, "quality", (0u16, 0), |_| {
-                missing.push((lbl.to_owned(), "invalid_gem_quality"));
+                miss(lbl, "invalid_gem_quality")
             });
             let raw_lvl = gnode.attr("level");
             let level = raw_lvl.map_or(1u16, |s| match s.parse::<i32>() {
                 Ok(l) if l >= 1 => l.saturating_add(corrupt).clamp(0, i32::from(u16::MAX)) as u16,
                 _ => {
                     if s != "0" {
-                        let w = if sid.is_empty() { s } else { sid.as_str() };
-                        missing.push((w.to_owned(), "invalid_gem_level"));
+                        miss(if sid.is_empty() { s } else { &sid }, "invalid_gem_level");
                     }
                     0
                 }
             });
             if sid.is_empty() {
-                missing.push((lbl.to_owned(), "missing_gem_skill_id"));
+                miss(lbl, "missing_gem_skill_id");
             } else if is_sup(&sid) {
                 supports.push((sid, raw_lvl.map(|_| level)));
                 continue;
             }
             let minion = gnode.non_nil("skillMinion").map(|m| {
                 let sk = parse_nn(gnode, "skillMinionSkill", (1u8, 0), |_| {
-                    missing.push((m.to_owned(), "invalid_minion_skill_index"));
+                    miss(m, "invalid_minion_skill_index")
                 });
                 (m.to_owned(), sk)
             });
@@ -1287,7 +1343,7 @@ fn parse_skills(
                 gnode,
                 "statSetIndex",
                 (std::num::NonZeroU8::MIN, std::num::NonZeroU8::MAX),
-                |_| missing.push((sid.clone(), "invalid_skill_set_index")),
+                |_| miss(&sid, "invalid_skill_set_index"),
             )
             .get()
                 - 1;
@@ -1300,13 +1356,14 @@ fn parse_skills(
                 minion,
             });
         }
-        let mut chosen = (!gems.is_empty()).then(|| {
-            if main_idx <= gems.len() {
-                main_idx - 1
-            } else {
-                0
+        let mut chosen = match main_idx.filter(|_| oob_main.is_none()) {
+            Some(mi) if mi <= gems.len() => Some(mi - 1),
+            Some(mi) => {
+                oob_main = (!gems.is_empty() || mi > 1).then_some(mi);
+                None
             }
-        });
+            None => (oob_main.is_none() && !gems.is_empty()).then_some(0),
+        };
         if chosen.is_some_and(|i| gems[i].sid.starts_with("Meta")) {
             chosen = gems
                 .iter()
@@ -1316,6 +1373,7 @@ fn parse_skills(
         skills.push(SkillGroup {
             sets,
             chosen,
+            oob_main,
             supports,
             gems,
             missing,
@@ -1327,13 +1385,25 @@ fn parse_skills(
     }
     let has_skill = |g: &SkillGroup| {
         g.sets.iter().any(|&b| b)
-            && chosen_gem(g).is_some_and(|c| !c.name.is_empty() || !c.sid.is_empty())
+            && (g.oob_main.is_some()
+                || chosen_gem(g).is_some_and(|c| !c.name.is_empty() || !c.sid.is_empty()))
     };
-    let chosen_idx = main_group_idx
-        .checked_sub(1)
-        .filter(|&i| skills.get(i).is_some_and(has_skill))
-        .or_else(|| skills.iter().position(|g| has_skill(g) && g.sets[raw_ws]))
-        .or_else(|| skills.iter().position(has_skill));
+    let chosen_idx = match main_grp {
+        Some(0) => None,
+        Some(mg) if mg > skills.len() => {
+            unsup.log0(
+                "build:mainSocketGroup",
+                mg.to_string(),
+                "invalid_main_socket_group",
+            );
+            None
+        }
+        Some(mg) if has_skill(&skills[mg - 1]) => Some(mg - 1),
+        _ => skills
+            .iter()
+            .position(|g| has_skill(g) && g.sets[raw_ws])
+            .or_else(|| skills.iter().position(has_skill)),
+    };
     let eff_ws = chosen_idx
         .and_then(|i| (!skills[i].sets[raw_ws]).then(|| skills[i].sets.iter().position(|&b| b)))
         .flatten()
@@ -1347,11 +1417,15 @@ fn parse_skills(
             unsup.log0(format!("missing_gem:{i}:{mi}"), name, *r);
         }
         let (is_main_grp, mut grp_has_buff) = (Some(i) == chosen_idx, false);
+        if is_main_grp && grp.oob_main.is_some() {
+            continue;
+        }
         let main_sid = chosen_gem(grp).map_or("", |c| c.sid.as_str());
-        for gem in &grp.gems {
-            if is_main_grp && gem.sid == main_sid || gem.sid.is_empty() {
-                continue;
-            }
+        for gem in grp
+            .gems
+            .iter()
+            .filter(|g| !g.sid.is_empty() && !(is_main_grp && g.sid == main_sid))
+        {
             let Some(p) = pack else {
                 let k = format!("secondary_skill:{i}:{}", gem.sid);
                 unsup.log(k, &gem.sid, f64::from(gem.level), "missing_game_pack");
@@ -1371,15 +1445,12 @@ fn parse_skills(
                 unsup.log(k, &gem.sid, f64::from(gem.level), "unknown_secondary_skill");
                 continue;
             };
-            let has_t = |k| has_ci(&ss.skill_types, k);
-            let is_typed = has_t("Herald")
-                || has_t("AppliesCurse")
-                || has_t("Banner")
-                || (has_t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
-                || (has_t("Buff")
-                    && has_t("Persistent")
-                    && !has_t("CreatesMinion")
-                    && !has_t("Meta"));
+            let t = |k| has_ci(&ss.skill_types, k);
+            let is_typed = t("Herald")
+                || t("AppliesCurse")
+                || t("Banner")
+                || (t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
+                || (t("Buff") && t("Persistent") && !t("CreatesMinion") && !t("Meta"));
             let has_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))
                 || p.find_skill_level(&eff_id, 0, gem.level)
                     .is_some_and(|r| r.level_stats.iter().any(|(k, _)| is_buff_stat(k)));
@@ -1420,24 +1491,32 @@ fn parse_skills(
             }
         }
     }
-    let main_name = if let Some(g) = chosen_idx.map(|i| &skills[i])
-        && let Some(c) = chosen_gem(g)
-    {
-        if !c.sid.is_empty() {
-            build.skill_level = Some((c.sid.clone(), c.level));
-        }
-        (build.skill_quality, build.skill_set_index) = (c.quality, c.set_index);
-        build.active_minion = c.minion.clone().map(|(m, sk)| (m, c.level, sk));
-        for (s, l) in &g.supports {
-            build.linked_supports.push(s.clone());
-            if let Some(lv) = *l {
-                build.linked_support_levels.push((s.clone(), lv));
+    let mut main_name = String::new();
+    if let Some(ci) = chosen_idx {
+        let g = &skills[ci];
+        if let Some(oob) = g.oob_main {
+            if oob > 0 {
+                unsup.log0(
+                    format!("skill_main:{ci}"),
+                    oob.to_string(),
+                    "invalid_main_active_skill",
+                );
             }
+        } else if let Some(c) = chosen_gem(g) {
+            if !c.sid.is_empty() {
+                build.skill_level = Some((c.sid.clone(), c.level));
+            }
+            (build.skill_quality, build.skill_set_index) = (c.quality, c.set_index);
+            build.active_minion = c.minion.clone().map(|(m, sk)| (m, c.level, sk));
+            for (s, l) in &g.supports {
+                build.linked_supports.push(s.clone());
+                if let Some(lv) = *l {
+                    build.linked_support_levels.push((s.clone(), lv));
+                }
+            }
+            main_name.clone_from(&c.name);
         }
-        c.name.clone()
-    } else {
-        String::new()
-    };
+    }
     Ok((main_name, eff_ws))
 }
 
@@ -1481,38 +1560,43 @@ impl<'a> XmlNode<'a> {
             return Ok(None);
         };
         let kids: Vec<&Self> = o.children.iter().filter(|c| c.tag == inner).collect();
+        let sel = o.attr(attr);
         if kids.is_empty() {
-            return Ok(fb.then_some(o));
+            return match sel {
+                Some(id) => Err(format!("missing `<{inner} id=\"{id}\">` for `{attr}`")),
+                None => Ok(fb.then_some(o)),
+            };
         }
         let mut seen = BTreeSet::new();
         for id in kids.iter().filter_map(|c| c.attr("id")) {
             seen.insert(id)
                 .ok_or_else(|| format!("duplicate `<{inner} id=\"{id}\">`"))?;
         }
-        let id = o.attr(attr).unwrap_or("1");
-        kids.iter()
-            .copied()
-            .find(|c| c.attr("id") == Some(id))
-            .or_else(|| (o.attr(attr).is_none() && kids.len() == 1).then(|| kids[0]))
-            .map(Some)
-            .ok_or_else(|| format!("missing `<{inner} id=\"{id}\">` for `{attr}`"))
+        match sel {
+            Some(id) => kids
+                .into_iter()
+                .find(|c| c.attr("id") == Some(id))
+                .map(Some)
+                .ok_or_else(|| format!("missing `<{inner} id=\"{id}\">` for `{attr}`")),
+            None if kids.len() == 1 => Ok(Some(kids[0])),
+            None => Err(format!("ambiguous `<{inner}>` without `{attr}`")),
+        }
     }
     fn active_spec(&self) -> Result<Option<&Self>, String> {
         let Some(t) = self.unique_child("Tree")? else {
             return Ok(None);
         };
         let specs: Vec<&Self> = t.children("Spec").collect();
-        let Some(raw) = t.attr("activeSpec") else {
-            return (specs.len() <= 1)
-                .then(|| specs.first().copied())
-                .ok_or_else(|| "ambiguous `<Spec>` without `activeSpec`".into());
-        };
-        let idx = raw
-            .parse::<usize>()
-            .ok()
-            .filter(|&i| i >= 1 && i <= specs.len());
-        idx.map(|i| Some(specs[i - 1]))
-            .ok_or_else(|| format!("invalid `activeSpec=\"{raw}\"`"))
+        match t.attr("activeSpec") {
+            None if specs.len() <= 1 => Ok(specs.first().copied()),
+            None => Err("ambiguous `<Spec>` without `activeSpec`".into()),
+            Some(raw) => raw
+                .parse::<usize>()
+                .ok()
+                .filter(|&i| i >= 1 && i <= specs.len())
+                .map(|i| Some(specs[i - 1]))
+                .ok_or_else(|| format!("invalid `activeSpec=\"{raw}\"`")),
+        }
     }
 }
 
@@ -1524,12 +1608,27 @@ fn is_xml_char(v: u32) -> bool {
     matches!(v, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
+fn is_xml_name_start(c: char) -> bool {
+    const R: [u32; 24] = [
+        0xC0, 0xD6, 0xD8, 0xF6, 0xF8, 0x2FF, 0x370, 0x37D, 0x37F, 0x1FFF, 0x200C, 0x200D, 0x2070,
+        0x218F, 0x2C00, 0x2FEF, 0x3001, 0xD7FF, 0xF900, 0xFDCF, 0xFDF0, 0xFFFD, 0x10000, 0xEFFFF,
+    ];
+    let u = c as u32;
+    c.is_ascii_alphabetic()
+        || matches!(c, ':' | '_')
+        || R.as_chunks::<2>().0.iter().any(|&[a, b]| u >= a && u <= b)
+}
+
 fn take_xml_name(s: &str) -> Option<(&str, &str)> {
     let mut it = s.char_indices();
     let (_, f) = it.next()?;
-    (f.is_alphabetic() || matches!(f, '_' | ':')).then(|| {
+    is_xml_name_start(f).then(|| {
         let end = it
-            .find(|&(_, c)| !(c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.')))
+            .find(|&(_, c)| {
+                !(is_xml_name_start(c)
+                    || c.is_ascii_digit()
+                    || matches!(c, '-' | '.' | '\u{B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}'))
+            })
             .map_or(s.len(), |(i, _)| i);
         s.split_at(end)
     })
@@ -1612,9 +1711,9 @@ fn parse_xml<'a>(xml: &'a str) -> Result<XmlNode<'a>, String> {
         let (mut d, mut st) = (trim_xml_ws(&r[..end]), 0u8);
         while !d.is_empty() {
             let (k, v, after) = take_xml_attr(d)?;
-            let enc = v.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                && v.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+            let enc = v.eq_ignore_ascii_case("utf-8")
+                || ((v.eq_ignore_ascii_case("us-ascii") || v.eq_ignore_ascii_case("ascii"))
+                    && xml.is_ascii());
             st = match k {
                 "version" if st == 0 && matches!(v, "1.0" | "1.1") => 1,
                 "encoding" if st == 1 && enc => 2,

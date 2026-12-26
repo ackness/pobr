@@ -192,7 +192,7 @@ impl ClipboardDecoder {
         if matches.is_empty() {
             return unm();
         }
-        let narrow = |pred: fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
+        let narrow = |pred: &dyn Fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
             let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
             (!v.is_empty()).then_some(v)
         };
@@ -206,17 +206,16 @@ impl ClipboardDecoder {
         };
         let filtered = match slot {
             SlotKind::Unknown => matches,
-            s if s.is_weapon() => narrow(|c| c.any_local).unwrap_or(matches),
-            s if s.is_armour_or_shield() => narrow(is_local_armour)
-                .or_else(|| narrow(|c| !c.any_local))
+            s if s.is_weapon() => narrow(&|c| c.any_local).unwrap_or(matches),
+            s if s.is_armour_or_shield() => narrow(&is_local_armour)
+                .or_else(|| narrow(&|c| !c.any_local))
                 .unwrap_or(matches),
-            SlotKind::Charm => {
-                narrow(|c| c.stat_ids.iter().all(|i| i.contains("charm"))).unwrap_or(matches)
-            }
-            SlotKind::Flask => {
-                narrow(|c| c.stat_ids.iter().all(|i| !i.contains("charm"))).unwrap_or(matches)
-            }
-            _ => narrow(|c| !c.any_local).unwrap_or(matches),
+            SlotKind::Charm | SlotKind::Flask => narrow(&|c| {
+                let want = slot == SlotKind::Charm;
+                c.stat_ids.iter().all(|i| i.contains("charm") == want)
+            })
+            .unwrap_or(matches),
+            _ => narrow(&|c| !c.any_local).unwrap_or(matches),
         };
         if filtered.len() == 1 {
             return LineDecode::Resolved(filtered.into_iter().next().unwrap());

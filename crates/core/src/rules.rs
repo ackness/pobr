@@ -666,20 +666,24 @@ impl BindingRegistry {
     pub fn new() -> Self {
         Self::default()
     }
-
+    pub fn single_count(&self) -> usize {
+        self.single.len()
+    }
+    pub fn multi_count(&self) -> usize {
+        self.multi.len()
+    }
     pub fn register_single(
         &mut self,
         stat_id: impl Into<String>,
         ops: Vec<EffectOp>,
     ) -> Result<(), String> {
-        let key = stat_id.into();
-        (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{key}`"))?;
+        let k = stat_id.into();
+        (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{k}`"))?;
         self.single
-            .insert(key.clone(), ops)
+            .insert(k.clone(), ops)
             .is_none()
-            .ok_or_else(|| format!("duplicate single binding for `{key}`"))
+            .ok_or_else(|| format!("duplicate single binding for `{k}`"))
     }
-
     pub fn register_multi(
         &mut self,
         stat_ids: Vec<String>,
@@ -691,14 +695,6 @@ impl BindingRegistry {
             .insert(stat_ids.clone(), ops)
             .is_none()
             .ok_or_else(|| format!("duplicate multi binding for `{stat_ids:?}`"))
-    }
-
-    pub fn single_count(&self) -> usize {
-        self.single.len()
-    }
-
-    pub fn multi_count(&self) -> usize {
-        self.multi.len()
     }
 
     /// Binds a `SourcePacket`: matches coupled multi-slot tuples first (non-overlapping),
@@ -755,10 +751,12 @@ impl BindingRegistry {
                 emit(ops, slots);
             }
         }
-        for (i, slot) in packet.slots.iter().enumerate() {
-            if consumed[i] {
-                continue;
-            }
+        for (_, slot) in packet
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| !consumed[i])
+        {
             if let Some(ops) = self.single.get(&slot.stat_id) {
                 emit(ops, vec![slot.clone()]);
             } else {

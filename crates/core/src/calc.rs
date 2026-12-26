@@ -294,11 +294,7 @@ pub(crate) struct SettledWeapon {
     pub base_max: [f64; 5],
     pub local_aps: f64,
     pub base_crit_pct: f64,
-    pub local_crit_mult: f64,
-    pub local_accuracy: f64,
-    pub local_always_hit: bool,
-    pub local_bleed_chance: f64,
-    pub local_pen: [f64; 5],
+    pub lw: LocalWeaponMods,
     pub ignore_poison_cap: bool,
     pub base_poison_dps: f64,
 }
@@ -466,10 +462,12 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
     let mut active_skill_stats = BTreeMap::new();
     if let Some(ss) = &build.skill_set {
         let ign: BTreeSet<&str> = ss.ignored_stats.iter().map(String::as_str).collect();
-        for (k, v) in &ss.inherited_stats {
-            if !ign.contains(k.as_str()) {
-                active_skill_stats.insert(k.clone(), (*v, StatOrigin::Inherited));
-            }
+        for (k, v) in ss
+            .inherited_stats
+            .iter()
+            .filter(|(k, _)| !ign.contains(k.as_str()))
+        {
+            active_skill_stats.insert(k.clone(), (*v, StatOrigin::Inherited));
         }
         for (k, v) in &ss.authored_stats {
             active_skill_stats.insert(k.clone(), (*v, StatOrigin::Authored));
@@ -483,8 +481,8 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
     }
 }
 
-#[derive(Default)]
-struct LocalWeaponMods {
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocalWeaponMods {
     phys_pct: f64,
     aps_pct: f64,
     crit_pct: f64,
@@ -515,24 +513,22 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
 
     for (slot, pkt_flags, bound) in &resolved.effects {
         let has_weapon = slot.is_weapon() && build.weapons.iter().any(|w| w.slot == *slot);
-        let (to_player, to_minion, is_skill_src) = (
+        let (to_p, to_m, is_src) = (
             (pkt_flags & PKT_PLAYER) != 0,
             (pkt_flags & PKT_MINION) != 0,
             (pkt_flags & PKT_SKILL_SRC) != 0,
         );
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
-        let hit_p_ok = |t: TargetSel, req: TagMask, need_p_sel: bool| {
-            to_player
-                && (if need_p_sel {
-                    matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
-                } else {
-                    t != TargetSel::Minion
-                })
-                && !(build.deals_no_damage && (is_skill_src || t == TargetSel::SupportedSkill))
+        let hit_p_ok = |t: TargetSel, req: TagMask, need_p: bool| {
+            to_p && (if need_p {
+                matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
+            } else {
+                t != TargetSel::Minion
+            }) && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill))
                 && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
         };
         let mut check_hit = |ok: bool| {
-            if to_minion || !ok {
+            if to_m || !ok {
                 push_unexec(&mut unexecuted, bound);
             }
             ok
@@ -548,20 +544,16 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 expr,
                 tags,
             } => {
-                let (want_p, want_m) = match *t {
-                    TargetSel::Player | TargetSel::SupportedSkill => (to_player, to_minion),
-                    _ => (false, false),
-                };
                 let ok = match *t {
                     TargetSel::SelfItem => has_weapon && k.is_executed_on(*t, *m, *req),
                     TargetSel::Player | TargetSel::SupportedSkill => {
-                        (want_p || want_m)
-                            && (!want_p || k.is_executed_on(TargetSel::Player, *m, *req))
-                            && (!want_m || k.is_executed_on(TargetSel::Minion, *m, *req))
-                            && !(want_p
-                                && !want_m
+                        (to_p || to_m)
+                            && (!to_p || k.is_executed_on(TargetSel::Player, *m, *req))
+                            && (!to_m || k.is_executed_on(TargetSel::Minion, *m, *req))
+                            && !(to_p
+                                && !to_m
                                 && build.deals_no_damage
-                                && is_skill_src
+                                && is_src
                                 && matches!(k, ModKey::DamageMax))
                     }
                     other => k.is_executed_on(other, *m, *req),
@@ -613,10 +605,10 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                     };
                     let mut add_m = |dst| mods.add(dst, *k, e.clone());
                     if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
-                        if want_p {
+                        if to_p {
                             add_m(TargetSel::Player);
                         }
-                        if want_m {
+                        if to_m {
                             add_m(TargetSel::Minion);
                         }
                     } else {
@@ -720,11 +712,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 base_crit_pct: ((w.base_crit_pct + lw.crit_flat)
                     * (1.0 + lw.crit_pct / 100.0).max(0.0))
                 .max(0.0),
-                local_crit_mult: lw.crit_mult,
-                local_accuracy: lw.accuracy,
-                local_always_hit: lw.always_hit,
-                local_bleed_chance: lw.bleed_chance,
-                local_pen: lw.pen,
+                lw: lw.clone(),
                 ignore_poison_cap: w.ignore_poison_cap,
                 base_poison_dps: w.base_poison_dps,
             }
@@ -842,27 +830,28 @@ fn resolve_5elem_hit(
     let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
-    for entry in &actors.global_added_ranges {
-        if !skill_ctx.matches(entry.req, entry.exc) {
-            continue;
-        }
+    for e in actors
+        .global_added_ranges
+        .iter()
+        .filter(|e| skill_ctx.matches(e.req, e.exc))
+    {
         if let (Some(lo), Some(hi)) = (
-            eval_tags(entry.min, &entry.tags, snap),
-            eval_tags(entry.max, &entry.tags, snap),
+            eval_tags(e.min, &e.tags, snap),
+            eval_tags(e.max, &e.tags, snap),
         ) {
-            let idx = entry.element.idx();
-            base_min[idx] += lo;
-            base_max[idx] += hi;
+            let i = e.element.idx();
+            base_min[i] += lo;
+            base_max[i] += hi;
         }
     }
     for dt in DamageType::ALL {
         let dt_req = skill_ctx | TagMask::element_req(dt);
-        let flat = p.base(ModKey::Damage, dt_req);
-        let flat_max = p.base(ModKey::DamageMax, dt_req);
-        if flat > 0.0 || flat_max > 0.0 {
-            base_min[dt.idx()] += flat;
-            base_max[dt.idx()] += flat + flat_max;
-        }
+        let (flat, flat_max) = (
+            p.base(ModKey::Damage, dt_req),
+            p.base(ModKey::DamageMax, dt_req),
+        );
+        base_min[dt.idx()] += flat;
+        base_max[dt.idx()] += flat + flat_max;
     }
 
     let mut conv = hit::ConversionTable {
@@ -956,7 +945,7 @@ fn resolve_5elem_hit(
             } else {
                 hit::apply_penetration(
                     raw_res,
-                    p.eval(ModKey::Penetration, dt_ctx, 0.0) + hand.local_pen[i],
+                    p.eval(ModKey::Penetration, dt_ctx, 0.0) + hand.lw.pen[i],
                 )
             };
             scaled * (1.0 - res_eff / 100.0)
@@ -967,11 +956,11 @@ fn resolve_5elem_hit(
     let hit_chance = if is_spell {
         1.0
     } else {
-        let always = hand.local_always_hit || p.flag(FlagId::AlwaysHit, skill_ctx);
-        let dex_acc = if build.class_name.is_empty() && hand.local_accuracy == 0.0 {
+        let always = hand.lw.always_hit || p.flag(FlagId::AlwaysHit, skill_ctx);
+        let dex_acc = if build.class_name.is_empty() && hand.lw.accuracy == 0.0 {
             0.0
         } else {
-            6.0 * snap.dexterity.max(0.0) + hand.local_accuracy
+            6.0 * snap.dexterity.max(0.0) + hand.lw.accuracy
         };
         let total_acc = p.eval(
             ModKey::Accuracy,
@@ -982,7 +971,7 @@ fn resolve_5elem_hit(
     };
 
     let crit_mult =
-        (1.0 + p.eval(ModKey::CritMult, skill_ctx, 100.0 + hand.local_crit_mult) / 100.0).max(1.0);
+        (1.0 + p.eval(ModKey::CritMult, skill_ctx, 100.0 + hand.lw.crit_mult) / 100.0).max(1.0);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
     } else {
@@ -990,9 +979,7 @@ fn resolve_5elem_hit(
         let cw = snap
             .var(ScenarioVar::CriticalWeaknessStacks)
             .clamp(0.0, 10.0);
-        let (_, ci, cm, _) = p.agg(ModKey::CritChance, skill_ctx);
-        let scaled = base_c * (1.0 + ci / 100.0) * cm;
-        ((scaled + cw) / 100.0).clamp(0.0, 1.0)
+        ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0.0, 1.0)
     };
     let crit_factor = if build.scenario.apply_crit_average && pre_crit > 0.0 {
         1.0 + pre_crit * (crit_mult - 1.0)
@@ -1029,7 +1016,7 @@ fn stage3_hand_hits(
         slot: w.slot,
         hit: resolve_5elem_hit(build, actors, snap, w, is_spell, mult),
         local_aps: aps,
-        local_bleed_chance: w.local_bleed_chance,
+        local_bleed_chance: w.lw.bleed_chance,
         ignore_poison_cap: w.ignore_poison_cap,
         base_poison_dps: w.base_poison_dps,
     };
@@ -1046,7 +1033,10 @@ fn stage3_hand_hits(
             base_min: sp.base_min.unwrap_or(m),
             base_max: sp.base_max.unwrap_or(m),
             base_crit_pct: sp.base_crit_pct,
-            local_always_hit: true,
+            lw: LocalWeaponMods {
+                always_hit: true,
+                ..Default::default()
+            },
             ..Default::default()
         };
         vec![eval_hand(&sw, true, 1.0, sp.base_cast_rate)]

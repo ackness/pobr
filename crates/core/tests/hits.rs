@@ -1799,6 +1799,40 @@ fn codex_recheck_regressions() {
         r_tq20.metrics[&MetricId::CombinedAps]
     );
 
+    // Codex 0f0597eb #7: Non-defence local shield stats containing `armour_`
+    //                    (`local_apply_X_armour_break_on_hit`) must NOT inflate shield armour damage.
+    let sh_base = BuildSpec {
+        equipped_bases: vec![(
+            SlotKind::WeaponOff,
+            "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
+        )],
+        skill_level: Some(("ShieldWallPlayer".into(), 20)),
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    let r_sh0 = Session::open_with_pack(sh_base.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    let mut sh_brk = sh_base;
+    sh_brk.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("sh_arm_break".into()),
+        domain: SourceDomain::Item {
+            slot: SlotKind::WeaponOff,
+            is_local_section: true,
+        },
+        slots: vec![StatSlot {
+            stat_id: "local_apply_X_armour_break_on_hit".into(),
+            value: 100.0,
+            is_local: true,
+        }],
+        provenance: Provenance::default(),
+    });
+    let r_sh1 = Session::open_with_pack(sh_brk, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    approx(r_sh0.metrics[&MetricId::CombinedDps], 634.5);
+    approx(r_sh1.metrics[&MetricId::CombinedDps], 634.5);
+
     // Codex 15200e9c #6: Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
     //                    active `skill_level` must fail closed and NEVER boost DPS.
     let r_sup_active = Session::open_with_pack(

@@ -110,9 +110,10 @@ pub(super) fn evaluate_survival(
         (0..3).for_each(|i| defs[k][i] += v[i]);
     };
     if !build.resolved_slot_defences.is_empty() {
-        for (s, id, v) in &build.resolved_slot_defences {
-            accum(*s, id, *v);
-        }
+        build
+            .resolved_slot_defences
+            .iter()
+            .for_each(|(s, id, v)| accum(*s, id, *v));
     } else {
         for (s, id) in &build.equipped_bases {
             if let Some((_, _, v)) = build
@@ -125,8 +126,12 @@ pub(super) fn evaluate_survival(
         }
     }
     let [b, h, sh, f] = defs;
-    (snap.body_armour, snap.body_evasion) = (b[0], b[1]);
-    (snap.helmet_armour, snap.helmet_es) = (h[0], h[2]);
+    (
+        snap.body_armour,
+        snap.body_evasion,
+        snap.helmet_armour,
+        snap.helmet_es,
+    ) = (b[0], b[1], h[0], h[2]);
     (snap.shield_armour, snap.shield_evasion, snap.focus_es) = (sh[0], sh[1], f[2]);
 
     let none = TM::NONE;
@@ -154,7 +159,7 @@ pub(super) fn evaluate_survival(
     let (life_base, life_inc, life_more, _) = v1.agg(K::Life, none);
     let life_to_es_frac = (v1.eval(K::LifeToEsPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let total_base_life = (build.base_life + snap.strength.max(0.0) * 2.0 + life_base).max(0.0);
-    let conv_life = if !has_ci && life_to_es_frac > 0.0 {
+    let conv_life = if !has_ci {
         total_base_life * life_to_es_frac
     } else {
         0.0
@@ -168,7 +173,7 @@ pub(super) fn evaluate_survival(
 
     let slot_bonus = |sk, k, idx: usize, s: &StatSnapshot| {
         let v = mods.view(TargetSel::Player, s);
-        let sum = [
+        [
             (b[idx], TM::BODY_ARMOUR),
             (sh[idx], TM::SHIELD),
             (f[idx], TM::FOCUS),
@@ -176,29 +181,31 @@ pub(super) fn evaluate_survival(
         .into_iter()
         .filter(|&(base, _)| base > 0.0)
         .map(|(base, m)| base * v.eval(sk, m, 0.0) / 100.0)
-        .sum::<f64>();
-        sum * v.more(k, none)
+        .sum::<f64>()
+            * v.more(k, none)
     };
     let eff_base_es = build.base_es + conv_life;
     let v2 = mods.view(TargetSel::Player, &snap);
-    let raw_es = v2.eval(K::EnergyShield, none, eff_base_es)
-        + slot_bonus(K::SlotEsPct, K::EnergyShield, 2, &snap);
     let (max_es, eb_mana) = if has_eb {
         (0.0, (eff_base_es + v2.base(K::EnergyShield, none)).max(0.0))
     } else {
-        (raw_es.max(0.0), 0.0)
+        let raw = v2.eval(K::EnergyShield, none, eff_base_es)
+            + slot_bonus(K::SlotEsPct, K::EnergyShield, 2, &snap);
+        (raw.max(0.0), 0.0)
     };
     snap.max_es = max_es;
     let base_mana = build.base_mana + snap.intelligence.max(0.0) * 2.0 + eb_mana;
-    snap.max_mana = if has_bm {
+    let max_mana = if has_bm {
         0.0
     } else {
         mods.view(TargetSel::Player, &snap)
             .eval(K::Mana, none, base_mana)
     };
-    let max_mana = snap.max_mana;
-    let arm_b = slot_bonus(K::SlotArmourPct, K::Armour, 0, &snap);
-    let eva_b = slot_bonus(K::SlotEvasionPct, K::Evasion, 1, &snap);
+    snap.max_mana = max_mana;
+    let (arm_b, eva_b) = (
+        slot_bonus(K::SlotArmourPct, K::Armour, 0, &snap),
+        slot_bonus(K::SlotEvasionPct, K::Evasion, 1, &snap),
+    );
     let v_def = mods.view(TargetSel::Player, &snap);
     let (armour, evasion) = if has_ir {
         let ir = build.base_armour + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);
@@ -219,9 +226,8 @@ pub(super) fn evaluate_survival(
             return 100.0;
         }
         let ctx = TM::damage_ctx(dt);
-        let is_elem = dt != D::Chaos;
-        let mut r = v.eval(K::Resist, ctx, if is_elem { penalty } else { 0.0 });
-        if !is_elem && v.flag(F::ChaosResistDoubled, none) {
+        let mut r = v.eval(K::Resist, ctx, if dt != D::Chaos { penalty } else { 0.0 });
+        if dt == D::Chaos && v.flag(F::ChaosResistDoubled, none) {
             r *= 2.0;
         }
         r.min((75.0 + v.eval(K::MaxResist, ctx, 0.0)).clamp(0.0, 90.0))
@@ -250,20 +256,20 @@ pub(super) fn evaluate_survival(
     let chaos_pool = (max_life + es_chaos_cap + mom_pool).max(0.0);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
-    let elem_armour_mult = NON_PHYS.map(|dt| {
-        if armour_for_elem && dt != D::Chaos {
-            1.0
-        } else {
-            (v.eval(K::ArmourAppliesToElem, TM::damage_ctx(dt), 0.0) / 100.0).max(0.0)
-        }
+    let elem_armour = NON_PHYS.map(|dt| {
+        armour
+            * if armour_for_elem && dt != D::Chaos {
+                1.0
+            } else {
+                (v.eval(K::ArmourAppliesToElem, TM::damage_ctx(dt), 0.0) / 100.0).max(0.0)
+            }
     });
     let mitigated_max_hit = |pool: f64, i: usize| -> f64 {
-        let res_taken = (1.0 - resists[i] / 100.0).max(1e-9);
-        let eff_arm = armour * elem_armour_mult[i];
-        if eff_arm > 0.0 {
-            solve_armoured_max_hit(pool, eff_arm, 0.0, 0.0, dt_mult) / res_taken
+        let rt = (1.0 - resists[i] / 100.0).max(1e-9);
+        if elem_armour[i] > 0.0 {
+            solve_armoured_max_hit(pool, elem_armour[i], 0.0, 0.0, dt_mult) / rt
         } else {
-            pool / (res_taken * dt_mult)
+            pool / (rt * dt_mult)
         }
     };
     let elem_mit = |raw: f64, i: usize| {
@@ -271,9 +277,8 @@ pub(super) fn evaluate_survival(
             return 0.0;
         }
         let pr = raw * (1.0 - resists[i] / 100.0).max(0.0);
-        let ea = armour * elem_armour_mult[i];
-        let am = if ea > 0.0 {
-            1.0 - phys_dr_with_overwhelm(ea, pr, 0.0, 0.0)
+        let am = if elem_armour[i] > 0.0 {
+            1.0 - phys_dr_with_overwhelm(elem_armour[i], pr, 0.0, 0.0)
         } else {
             1.0
         };
@@ -325,11 +330,7 @@ pub(super) fn evaluate_survival(
         if hi.is_finite() {
             for _ in 0..50 {
                 let m = (lo + hi) * 0.5;
-                if drain_h(m) >= 1.0 {
-                    hi = m
-                } else {
-                    lo = m
-                };
+                *(if drain_h(m) >= 1.0 { &mut hi } else { &mut lo }) = m;
             }
         }
         hi
@@ -379,11 +380,12 @@ pub(super) fn evaluate_survival(
         .filter(|a| deflect_pct > 0.0 && evasion > 0.0 && a.is_finite() && *a >= 0.0)
         .map_or(1.0, |acc| {
             let r = evasion * deflect_pct / 100.0;
-            1.0 - if acc == 0.0 {
+            let p = if acc == 0.0 {
                 1.0
             } else {
                 (r / (r + 4.0 * acc)).clamp(0.0, 1.0)
-            } * deflect_red
+            };
+            1.0 - p * deflect_red
         });
     let ehp = build
         .scenario

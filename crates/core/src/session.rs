@@ -141,20 +141,18 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(build: BuildSpec) -> Result<Self, String> {
+    fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
         Ok(Self {
             registry: build_default_registry()?,
             build,
-            pack: None,
+            pack,
         })
     }
-
+    pub fn open(build: BuildSpec) -> Result<Self, String> {
+        Self::init(build, None)
+    }
     pub fn open_with_pack(build: BuildSpec, pack: Arc<GamePack>) -> Result<Self, String> {
-        Ok(Self {
-            registry: build_default_registry()?,
-            build,
-            pack: Some(pack),
-        })
+        Self::init(build, Some(pack))
     }
 
     fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
@@ -196,12 +194,13 @@ impl Session {
             extra.log0("build", "game_pack", "missing_game_pack");
         }
         extra.extend(b.import_unsupported.iter().cloned());
-        let mut out = if let Some(pack) = &self.pack {
-            let (effective, mut pack_unsupported) = resolve_build_with_pack(b, pack);
-            extra.append(&mut pack_unsupported);
-            evaluate_pipeline(&effective, &self.registry)
-        } else {
-            evaluate_pipeline(b, &self.registry)
+        let mut out = match &self.pack {
+            Some(pack) => {
+                let (eff, mut pu) = resolve_build_with_pack(b, pack);
+                extra.append(&mut pu);
+                evaluate_pipeline(&eff, &self.registry)
+            }
+            None => evaluate_pipeline(b, &self.registry),
         };
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
@@ -210,11 +209,9 @@ impl Session {
     pub fn build(&self) -> &BuildSpec {
         &self.build
     }
-
     pub fn pack(&self) -> Option<&Arc<GamePack>> {
         self.pack.as_ref()
     }
-
     pub fn apply_patch(&mut self, patch: &BuildPatch) {
         apply_patch_to_build(&mut self.build, patch);
     }

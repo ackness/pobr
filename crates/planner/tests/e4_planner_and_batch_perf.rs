@@ -890,6 +890,113 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
             let rp = pobr_planner::rank_passives(&sess, &[7218], MetricId::MaxLife, 5);
             assert!(!rp.baseline_complete && rp.ranked.is_empty());
         }
+
+        // Codex 0f0597eb #3: Pack-loaded orphan or invalid BuildSpec references must fail closed
+        //                    and never enter planner `ranked`.
+        for (b, expected_reason) in [
+            (
+                BuildSpec {
+                    linked_support_levels: vec![("Bogus".into(), 65535)],
+                    ..Default::default()
+                },
+                "unknown_linked_support",
+            ),
+            (
+                BuildSpec {
+                    active_buff_qualities: vec![("Bogus".into(), 65535)],
+                    ..Default::default()
+                },
+                "unknown_active_buff",
+            ),
+            (
+                BuildSpec {
+                    socketed_jewel_anoints: vec![(344, vec![9_999_999])],
+                    ..Default::default()
+                },
+                "unknown_passive_graph_id",
+            ),
+            (
+                BuildSpec {
+                    skill_set_index: 254,
+                    ..Default::default()
+                },
+                "orphan_skill_set_index",
+            ),
+            (
+                BuildSpec {
+                    skill_quality: 123,
+                    ..Default::default()
+                },
+                "orphan_skill_quality",
+            ),
+        ] {
+            let sess = Session::open_with_pack(b, Arc::clone(&pack)).unwrap();
+            let r = sess.eval(&[MetricId::MaxLife]);
+            assert!(!r.complete, "expected incomplete for {expected_reason}");
+            assert!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.reason == expected_reason),
+                "expected {expected_reason}, got {:?}",
+                r.coverage_gate.unsupported
+            );
+            let rp = pobr_planner::rank_passives(&sess, &[7218], MetricId::MaxLife, 5);
+            assert!(!rp.baseline_complete && rp.ranked.is_empty());
+        }
+
+        // Codex 0f0597eb bonus (a): 3-entry `passive_variant_overrides` with mixed values must
+        //                          emit `conflicting_variant_override` order-independently.
+        for ovs in [
+            vec![(168, 7218), (168, 7218), (168, 6287)],
+            vec![(168, 7218), (168, 6287), (168, 7218)],
+        ] {
+            let r = Session::open_with_pack(
+                BuildSpec {
+                    allocated_passives: vec![168],
+                    passive_variant_overrides: ovs,
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
+            assert!(!r.complete);
+            assert!((r.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
+            assert!((r.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
+            assert!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.reason == "conflicting_variant_override")
+            );
+        }
+
+        // Codex 0f0597eb bonus (b): Duplicate `socketed_jewel_anoints` sockets drop both order-independently.
+        for anoints in [
+            vec![(344, vec![7218]), (344, vec![6287])],
+            vec![(344, vec![6287]), (344, vec![7218])],
+        ] {
+            let r = Session::open_with_pack(
+                BuildSpec {
+                    allocated_passives: vec![344],
+                    socketed_jewel_anoints: anoints,
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
+            assert!(!r.complete);
+            assert!((r.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
+            assert!((r.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
+            assert!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.reason == "duplicate_jewel_socket")
+            );
+        }
     }
 }
 
