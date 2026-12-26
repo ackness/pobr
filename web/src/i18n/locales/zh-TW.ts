@@ -621,6 +621,15 @@ export const zhTW: TranslationDict = {
   "tree.planError": "評估失敗，請檢查引擎後重試。",
   "tree.bridge": "退回此點會斷開路徑。請在「退點」中查看整條分支。",
 
+  "tree.coverage": "珠寶範圍 · 已配置 / 總數",
+  "tree.coverageHint": "● 目前圓心 · ✓ 已配置孔位。點擊圓心預覽覆蓋範圍，僅統計位置，不推算種子效果。",
+  "tree.coverage.notable": "核心",
+  "tree.coverage.normal": "小點",
+  "tree.coverage.keystone": "關鍵",
+  "tree.center": "圓心",
+
+  "tree.tabJewels": "珠寶",
+
   "scenario.tabOptions": "條件與選項",
   "scenario.tabCustom": "自訂詞綴",
   "scenario.tabWhatIf": "假設對比",

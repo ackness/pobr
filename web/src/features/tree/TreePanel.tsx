@@ -17,6 +17,7 @@ import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
+import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
@@ -33,6 +34,7 @@ import {
 } from "../../engine/pobXmlMeta";
 import type { MetricId, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import { JewelCoverage } from "./JewelCoverage";
 import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
 import { Poe2ItemFrame } from "../items/Poe2ItemFrame";
 import {
@@ -75,6 +77,7 @@ export function TreePanel() {
     localizeAscendancy,
     translateName,
     translateMod,
+    displayPacks,
     vaultItems,
     jewelSocketItemIds,
     weaponSetNodes,
@@ -137,8 +140,8 @@ export function TreePanel() {
   const [powerLoading, setPowerLoading] = useState(false);
 
   const [preview, setPreview] = useState<TreePreview | null>(null);
-  const focusNode = (nodeId: number) =>
-    setCameraCmd((c) => ({ seq: c.seq + 1, kind: "focusNode", nodeId }));
+  const focusNode = (nodeId: number, radius?: number) =>
+    setCameraCmd((c) => ({ seq: c.seq + 1, kind: "focusNode", nodeId, radius }));
 
   const [selectedJewelSocket, setSelectedJewelSocket] = useState<number | null>(
     null,
@@ -349,6 +352,21 @@ export function TreePanel() {
     return s;
   }, [socketJewelMeta, build.socketed_jewels]);
 
+  const circles = useMemo(() => {
+    const result = new Map<number, JewelCircle>();
+    if (!catalog) return result;
+    for (const socket of allocatedJewelSockets) {
+      const jewel = socketJewelMeta.get(socket.id);
+      if (!jewel) continue;
+      const area = jewelCircle(socket, jewel.rawText, catalog.raw.passives, displayPacks);
+      if (area) result.set(socket.id, area);
+    }
+    return result;
+  }, [allocatedJewelSockets, socketJewelMeta, catalog, displayPacks]);
+  const selectedCircle = selectedJewelSocket == null ? undefined : circles.get(selectedJewelSocket);
+  const [comparison, setComparison] = useState<JewelCircle | null>(null);
+  useEffect(() => setComparison(null), [selectedCircle, sidebarTab]);
+
   // All jewel items available in Vault for 1-click quick swap
   const vaultJewels = useMemo(() => {
     return vaultItems.filter((item) => {
@@ -493,6 +511,8 @@ export function TreePanel() {
             weaponViewMode={weaponViewMode}
             exclusiveOnly={exclusiveOnly}
             filledJewelSockets={filledJewelSockets}
+            circles={circles}
+            comparison={comparison}
             attrBadges={attrBadges}
             className={activeClass?.name}
             activeAscId={activeAscId}
@@ -833,7 +853,7 @@ export function TreePanel() {
               [
                 ["route", "tree.tabRoute", RouteIcon],
                 ["power", "tree.tabPower", SparklesIcon],
-                ["attr", "tree.jewelSelect", GemIcon],
+                ["attr", "tree.tabJewels", GemIcon],
               ] as const
             ).map(([tab, key, Icon]) => (
               <button
@@ -842,8 +862,8 @@ export function TreePanel() {
                 onClick={() => setSidebarTab(tab)}
                 className={
                   sidebarTab === tab
-                    ? "flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                    : "flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
+                    ? "min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
+                    : "min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
                 }
               >
                 <Icon className="size-3.5 shrink-0" />
@@ -1157,7 +1177,9 @@ export function TreePanel() {
                               type="button"
                               onClick={() => {
                                 setSelectedJewelSocket(sock.id);
-                                focusNode(sock.id);
+                                setComparison(null);
+                                const area = circles.get(sock.id);
+                                focusNode(area?.center.id ?? sock.id, area?.radius);
                               }}
                               className={
                                 selectedJewelSocket === sock.id
@@ -1178,6 +1200,18 @@ export function TreePanel() {
                               id: selectedJewelSocket,
                             })}
                           </div>
+
+                          {selectedCircle ? (
+                            <JewelCoverage
+                              circle={selectedCircle}
+                              allocated={allocated}
+                              comparison={comparison}
+                              onFocus={(area) => {
+                                setComparison(area === selectedCircle ? null : area);
+                                focusNode(area.center.id, area.radius);
+                              }}
+                            />
+                          ) : null}
 
                           {/* Live Localized Jewel Card Preview */}
                           {selectedJewelMeta ? (

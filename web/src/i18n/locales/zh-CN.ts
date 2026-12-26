@@ -621,6 +621,15 @@ export const zhCN: TranslationDict = {
   "tree.planError": "评估失败，请检查引擎后重试。",
   "tree.bridge": "退回此点会断开路径。请在「退点」中查看整条分支。",
 
+  "tree.coverage": "珠宝范围 · 已分配 / 总数",
+  "tree.coverageHint": "● 当前圆心 · ✓ 已分配孔位。点击圆心预览覆盖范围，仅统计位置，不推算种子效果。",
+  "tree.coverage.notable": "核心",
+  "tree.coverage.normal": "小点",
+  "tree.coverage.keystone": "基石",
+  "tree.center": "圆心",
+
+  "tree.tabJewels": "珠宝",
+
   "scenario.tabOptions": "条件与选项",
   "scenario.tabCustom": "自定义词缀",
   "scenario.tabWhatIf": "假设对比",

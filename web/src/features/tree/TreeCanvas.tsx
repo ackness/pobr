@@ -10,6 +10,7 @@ import {
   isSameTreePlane,
   isVisibleTreeNode,
 } from "../../engine/passivePlanner";
+import type { JewelCircle } from "../../engine/jewelRadius";
 import type { TreePreview } from "./TreeOptimizer";
 import type { UiPassiveNode } from "../../engine/types";
 import {
@@ -24,6 +25,7 @@ export interface TreeCameraCommand {
   seq: number;
   kind: "fitBuild" | "reset" | "focusNode" | "focusAsc";
   nodeId?: number;
+  radius?: number;
 }
 
 export type TreeWeaponViewMode = "all" | "shared" | 1 | 2 | 3;
@@ -85,6 +87,8 @@ interface TreeCanvasProps {
   powerScores: ReadonlyMap<number, number>;
   topPowerRanks?: ReadonlyMap<number, number>;
   preview: TreePreview | null;
+  circles: ReadonlyMap<number, JewelCircle>;
+  comparison: JewelCircle | null;
   weaponSetNodes?: readonly [readonly number[], readonly number[], readonly number[]];
   weaponViewMode?: TreeWeaponViewMode;
   exclusiveOnly?: boolean;
@@ -127,6 +131,8 @@ export function TreeCanvas({
   powerScores,
   topPowerRanks,
   preview,
+  circles,
+  comparison,
   weaponSetNodes,
   weaponViewMode = "all",
   exclusiveOnly = false,
@@ -315,6 +321,9 @@ export function TreeCanvas({
       const node = passiveById.get(cameraCmd.nodeId);
       if (node) {
         const from = cameraRef.current;
+        const scale = cameraCmd.radius
+          ? Math.max(0.025, Math.min(0.35, (w - 48) / (2 * cameraCmd.radius), (h - 220) / (2 * cameraCmd.radius)))
+          : Math.max(from.scale, 0.2);
         const start = performance.now();
         const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         const move = (now: number) => {
@@ -323,7 +332,7 @@ export function TreeCanvas({
           cameraRef.current = {
             x: from.x + (node.x - from.x) * eased,
             y: from.y + (node.y - from.y) * eased,
-            scale: from.scale + (Math.max(from.scale, 0.2) - from.scale) * eased,
+            scale: from.scale + (scale - from.scale) * eased,
           };
           setDrawTick((tick) => tick + 1);
           if (t < 1) animation.current = requestAnimationFrame(move);
@@ -573,6 +582,25 @@ export function TreeCanvas({
         ctx.stroke();
       }
     }
+
+    const drawCircle = ({ center, radius, inner }: JewelCircle, hypothetical: boolean) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+      if (inner) {
+        ctx.moveTo(center.x + inner, center.y);
+        ctx.arc(center.x, center.y, inner, 0, Math.PI * 2, true);
+      }
+      ctx.fillStyle = hypothetical ? "rgba(255, 213, 115, .08)" : "rgba(167, 139, 250, .09)";
+      ctx.fill();
+      ctx.strokeStyle = hypothetical ? "#ffd573" : "#b9a2ff";
+      ctx.lineWidth = 1.7 / cam.scale;
+      if (hypothetical) ctx.setLineDash([8 / cam.scale, 5 / cam.scale]);
+      ctx.stroke();
+      ctx.restore();
+    };
+    for (const area of circles.values()) drawCircle(area, false);
+    if (comparison) drawCircle(comparison, true);
 
     // 2. Edges (main plane & active ascendancy plane only — ZERO spiderwebs!)
     const hoverPath = hoverPathRef.current;
@@ -945,6 +973,8 @@ export function TreeCanvas({
     topPowerRanks,
     plannedSet,
     refunded,
+    circles,
+    comparison,
     weaponView,
     filledJewelSockets,
     attrBadges,

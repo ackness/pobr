@@ -619,6 +619,15 @@ export const en = {
   "tree.planError": "Evaluation failed. Check the engine and retry.",
   "tree.bridge": "Removing this node disconnects the tree. Review the branch in Refund.",
 
+  "tree.coverage": "Jewel radius · allocated / total",
+  "tree.coverageHint": "● Current center · ✓ Allocated socket. Select a center to preview coverage. Counts include only geometry, without seed effects.",
+  "tree.coverage.notable": "Notable",
+  "tree.coverage.normal": "Small",
+  "tree.coverage.keystone": "Keystone",
+  "tree.center": "Center",
+
+  "tree.tabJewels": "Jewels",
+
   "scenario.tabOptions": "Conditions & Options",
   "scenario.tabCustom": "Custom Modifiers",
   "scenario.tabWhatIf": "What-If Simulator",
