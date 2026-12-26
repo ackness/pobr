@@ -166,6 +166,20 @@ pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
     }
 }
 
+pub(crate) fn attach_flask(
+    qualities: &mut BTreeMap<String, u16>,
+    packets: &mut [SourcePacket],
+    base: &str,
+    quality: u16,
+) {
+    if quality > 0 {
+        qualities.insert(base.to_owned(), quality);
+    }
+    for packet in packets {
+        packet.provenance.entity_id = base.to_owned();
+    }
+}
+
 pub(crate) trait PktLog {
     fn push_src(&mut self, id: String, domain: SourceDomain, slots: Vec<StatSlot>);
 }
@@ -221,6 +235,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.socketed_jewels.is_empty()
         || !build.socketed_jewel_anoints.is_empty()
         || !build.equipped_bases.is_empty()
+        || !build.flask_quality.is_empty()
         || build.skill_level.is_some()
         || build.skill_quality > 0
         || build.skill_set_index > 0
@@ -378,6 +393,16 @@ pub(crate) fn resolve_build_with_pack(
     ctx.out.packets.retain(|p| keep(&p.instance_id));
     ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
     resolve_ring_copies(ctx.out);
+    for id in ctx.out.flask_quality.keys() {
+        if !ctx
+            .out
+            .equipped_bases
+            .iter()
+            .any(|(slot, base)| matches!(slot, SlotKind::Flask | SlotKind::Charm) && base == id)
+        {
+            ctx.unsup.log0("flask_quality", id, "orphan_flask_quality");
+        }
+    }
     if !ctx.out.allocated_passives.is_empty()
         || !ctx.out.passive_attribute_choices.is_empty()
         || !ctx.out.passive_variant_overrides.is_empty()
@@ -1189,6 +1214,7 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_equipped_bases(&mut self) {
         let pack = self.pack;
         let mut seen_weapon_slots = BTreeSet::new();
+        let mut seen_flasks = BTreeSet::new();
 
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
             u.log0(format!("base:{i}:{b}"), b, r);
@@ -1228,6 +1254,16 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
 
+            if matches!(slot, SlotKind::Flask | SlotKind::Charm) {
+                if base.flask.is_none() {
+                    fail_base(self.unsup, idx, base_id, "missing_flask_properties");
+                    continue;
+                }
+                if !seen_flasks.insert(base_id.clone()) {
+                    fail_base(self.unsup, idx, base_id, "ambiguous_flask_base");
+                    continue;
+                }
+            }
             let mut def = base.armour.map_or([0.0; 4], |a| {
                 [a.armour, a.evasion, a.energy_shield, a.block].map(|v| f64::from(v.max(0)))
             });
@@ -1333,6 +1369,7 @@ impl<'a> ResolveCtx<'a> {
                     })
                     .collect();
                 let i = format!("implicit:{idx}:{slot:?}:{base_id}:{mod_id}");
+                let start = self.out.packets.len();
                 self.emit(
                     i,
                     SourceDomain::Item {
@@ -1342,6 +1379,11 @@ impl<'a> ResolveCtx<'a> {
                     slots,
                     None,
                 );
+                if base.flask.is_some()
+                    && let Some(pkt) = self.out.packets.get_mut(start)
+                {
+                    pkt.provenance.entity_id.clone_from(&base_id);
+                }
             }
         }
     }

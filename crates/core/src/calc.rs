@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 mod ailments;
+mod flasks;
 mod hit;
+pub use flasks::{CharmEvent, FlaskReport};
 mod minions;
 mod mod_store;
 mod survival;
@@ -86,6 +88,8 @@ pub struct TriggerSpec {
 #[serde(default)]
 pub struct ScenarioInput {
     pub conditions: BTreeSet<ConditionKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charm_event: Option<CharmEvent>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub is_panel_mode: bool,
     pub existing_chaos_dot_types: Vec<String>,
@@ -134,6 +138,7 @@ pub struct BuildSpec {
     pub socketed_jewels: Vec<(u32, Vec<SourcePacket>)>,
     pub socketed_jewel_anoints: Vec<(u32, Vec<u32>)>,
     pub import_unsupported: Vec<crate::rules::UnsupportedEntry>,
+    pub flask_quality: BTreeMap<String, u16>,
     pub weapon_quality: [f64; 2],
     pub dual_wield_mode: DualWieldMode,
     pub weapons: Vec<WeaponSpec>,
@@ -220,6 +225,7 @@ impl Default for BuildSpec {
             socketed_jewels: Vec::new(),
             socketed_jewel_anoints: Vec::new(),
             import_unsupported: Vec::new(),
+            flask_quality: BTreeMap::new(),
             weapon_quality: [0.0, 0.0],
             dual_wield_mode: DualWieldMode::Alternating,
             weapons: vec![WeaponSpec {
@@ -402,6 +408,7 @@ pub(crate) use survival::Survival;
 #[derive(Debug, Clone)]
 pub(crate) struct StageOutputs {
     pub resolved: ResolvedBuild,
+    pub flasks: Vec<FlaskReport>,
     pub actors: ActorInputs,
     pub snapshot: StatSnapshot,
     pub hits: HandHits,
@@ -413,8 +420,13 @@ pub(crate) struct StageOutputs {
     pub combined_dps: f64,
 }
 
-pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -> StageOutputs {
-    let mut resolved = stage1_resolve(build, registry);
+pub(crate) fn evaluate_pipeline(
+    build: &BuildSpec,
+    registry: &BindingRegistry,
+    pack: Option<&crate::GamePack>,
+) -> StageOutputs {
+    let mut flasks = flasks::equipped(build, pack);
+    let mut resolved = stage1_resolve(build, registry, &mut flasks);
     let actors = stage2_actor_inputs(build, &resolved);
     if !actors.unexecuted.is_empty() {
         let g = &mut resolved.coverage_gate;
@@ -471,7 +483,20 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
         0.0
     };
 
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    let flasks = flasks
+        .into_iter()
+        .filter_map(|f| {
+            f.settle(
+                player,
+                &survival,
+                build.scenario.charm_event,
+                &mut resolved.coverage_gate,
+            )
+        })
+        .collect();
     StageOutputs {
+        flasks,
         resolved,
         actors,
         snapshot: snap,
@@ -485,7 +510,11 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     }
 }
 
-fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuild {
+fn stage1_resolve(
+    build: &BuildSpec,
+    registry: &BindingRegistry,
+    flasks: &mut [flasks::Equipped],
+) -> ResolvedBuild {
     let (mut effects, mut plugins, mut gate, mut seen) = (
         Vec::new(),
         Vec::new(),
@@ -533,7 +562,12 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
                         PKT_SKILL_SRC,
                     )
             });
-        let (bound, pkt_gate) = registry.bind_packet(pkt);
+        let mut item = flasks
+            .iter_mut()
+            .find(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
+        let (bound, pkt_gate) = registry.bind_with_local(pkt, |stat| {
+            item.as_deref_mut().is_some_and(|f| f.bind(stat))
+        });
         gate.merge(pkt_gate);
         for eff in bound {
             if let EffectOp::Plugin { id, stage } = eff.op {

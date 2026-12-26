@@ -2231,7 +2231,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             K::FlaskInstantPct,
             M::Base,
             U::PercentPoints,
-            TM::FLASK,
+            TM::FLASK | TM::LIFE,
             Tag::Cond(C::OnLowLife, false),
         ),
         (

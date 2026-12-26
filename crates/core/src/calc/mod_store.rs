@@ -283,8 +283,11 @@ impl ModView<'_> {
         ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
     }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
+        self.mult_with_inc(key, ctx, 0.0)
+    }
+    pub(crate) fn mult_with_inc(self, key: ModKey, ctx: TagMask, extra: f64) -> f64 {
         let (_, inc, more, _) = self.agg(key, ctx);
-        (1.0 + inc / 100.0).max(0.0) * more.max(0.0)
+        (1.0 + (inc + extra) / 100.0).max(0.0) * more.max(0.0)
     }
     pub(crate) fn base(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).0

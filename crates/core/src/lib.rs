@@ -28,8 +28,8 @@ pub use build_code::{
 pub use build_document::{BuildDocument, BuildMeta};
 pub use build_export::export_build_code;
 pub use calc::{
-    BuildSpec, DualWieldMode, MinionSpec, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec,
-    SupportSpec, TriggerSpec, WeaponSpec,
+    BuildSpec, CharmEvent, DualWieldMode, FlaskReport, MinionSpec, SERVER_TICK_S, ScenarioInput,
+    SkillSetInput, SpellSpec, SupportSpec, TriggerSpec, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};

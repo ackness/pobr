@@ -3593,3 +3593,132 @@ Implicits: 0
     assert_eq!(b.import_unsupported[0].reason, "duplicate_config_input");
     assert_eq!(b.import_unsupported[1].reason, "unmatched_quest_reward");
 }
+
+#[test]
+fn local_flask_rolls_and_charm_events_follow_their_own_items() {
+    use pobr_core::CharmEvent;
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let xml = r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+      <Tree activeSpec="1"><Spec nodes=""/></Tree>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+First
+Ultimate Life Flask
+Quality: 20
+Implicits: 0
+20% increased Amount Recovered
+20% increased maximum Charges
+50% increased Recovery rate
+20% reduced Charges per use
+        </Item>
+        <Item id="2">
+Rarity: RARE
+Second
+Ultimate Mana Flask
+Implicits: 0
+10% increased Amount Recovered
+        </Item>
+        <Item id="3">
+Rarity: RARE
+Third
+Thawing Charm
+Implicits: 1
+Used when you become Frozen
+20% increased Duration
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Flask 1" itemId="1"/>
+          <Slot name="Flask 2" itemId="2"/>
+          <Slot name="Charm 1" itemId="3"/>
+        </ItemSet>
+      </Items></PathOfBuilding2>"#;
+    let mut b = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec))
+        .unwrap()
+        .build;
+    let eval = |b: &BuildSpec| {
+        Session::open_with_pack(b.clone(), pack.clone())
+            .unwrap()
+            .eval(&[MetricId::FlaskRecoveryMult])
+    };
+    let r = eval(&b);
+    assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+    assert_eq!(r.flasks.len(), 3);
+    let life = r.flasks.iter().find(|f| f.life > 0.0).unwrap();
+    approx(life.life, 920.0 * 1.2 * 1.2, 1e-6);
+    approx(life.duration_seconds, 2.0, 1e-6);
+    assert_eq!(
+        (life.max_charges, life.charges_used, life.uses_from_full),
+        (90, 8, 11)
+    );
+    let mana = r.flasks.iter().find(|f| f.mana > 0.0).unwrap();
+    approx(mana.mana, 341.0, 1e-6);
+    approx(mana.duration_seconds, 3.0, 1e-6);
+    approx(r.metrics[&MetricId::FlaskRecoveryMult], 100.0, 1e-6);
+    let charm = r.flasks.iter().find(|f| f.trigger.is_some()).unwrap();
+    approx(charm.duration_seconds, 3.6, 1e-6);
+    assert!(!charm.triggered);
+    b.scenario.charm_event = Some(CharmEvent::Freeze);
+    assert!(eval(&b).flasks.iter().any(|f| f.triggered));
+    b.scenario.charm_event = Some(CharmEvent::Ignite);
+    assert!(!eval(&b).flasks.iter().any(|f| f.triggered));
+    b.scenario.charm_event = Some(CharmEvent::Freeze);
+    let mut local = b
+        .packets
+        .iter()
+        .find(|p| p.provenance.entity_id == life.base_id)
+        .unwrap()
+        .clone();
+    local.instance_id = SourceInstanceId("extra".into());
+    local.slots = [
+        ("local_charges_added_+%", 20.),
+        ("local_flask_gain_X_charges_every_minute", 10.),
+        ("local_flask_recovers_instantly", 1.),
+    ]
+    .map(|(k, value)| StatSlot {
+        stat_id: k.into(),
+        value,
+        is_local: true,
+    })
+    .into();
+    b.packets.push(local);
+    b.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("disabled".into()),
+        domain: SourceDomain::Passive,
+        provenance: Provenance::default(),
+        slots: vec![StatSlot {
+            stat_id: "cannot_use_charms".into(),
+            value: 1.,
+            is_local: false,
+        }],
+    });
+    let updated = eval(&b);
+    assert!(updated.complete, "{:?}", updated.coverage_gate.unsupported);
+    for f in &updated.flasks {
+        if f.life > 0. {
+            assert_eq!(
+                (f.charges_per_minute, f.instant_pct, f.duration_seconds),
+                (12., 100., 0.)
+            );
+        } else {
+            assert_eq!((f.charges_per_minute, f.instant_pct), (0., 0.));
+        }
+        if f.trigger.is_some() {
+            assert_eq!(f.uses_from_full, 0);
+            assert!(!f.triggered);
+        }
+    }
+    b.equipped_bases
+        .push((SlotKind::Flask, life.base_id.clone()));
+    let duplicate = eval(&b);
+    assert!(duplicate.flasks.iter().all(|f| f.base_id != life.base_id));
+    assert!(
+        duplicate
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_max_charges_+%")
+    );
+}

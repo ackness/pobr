@@ -243,6 +243,8 @@ pub struct EvalReport {
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub trigger_rates: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flasks: Vec<crate::FlaskReport>,
 }
 
 /// Compact batch evaluation output for planners, `what-if`, `verify`, and `ablate`.
@@ -331,7 +333,7 @@ impl Session {
         if let Some(pack) = &self.pack {
             extra.extend(resolve_build_with_pack(build.to_mut(), pack));
         }
-        let mut out = evaluate_pipeline(build, self.registry);
+        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref());
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
     }
@@ -404,6 +406,7 @@ impl Session {
             coverage_gate: out.resolved.coverage_gate,
             active_skill_stats: out.resolved.active_skill_stats,
             trigger_rates: out.rates.trigger_rates,
+            flasks: out.flasks,
         }
     }
 
@@ -530,6 +533,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             if *index < build.equipped_bases.len() {
                 let base = build.equipped_bases.remove(*index);
                 if !build.equipped_bases.contains(&base) {
+                    build.flask_quality.remove(&base.1);
                     build
                         .item_armour_overrides
                         .retain(|(s, id, _)| (*s, id) != (base.0, &base.1));
@@ -577,7 +581,13 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                 .collect();
             match matches.as_slice() {
                 [] => build.equipped_bases.push((*slot, base_id.clone())),
-                [idx] => build.equipped_bases[*idx].1.clone_from(base_id),
+                [idx] => {
+                    let old = &mut build.equipped_bases[*idx].1;
+                    if old != base_id {
+                        build.flask_quality.remove(old);
+                        old.clone_from(base_id);
+                    }
+                }
                 _ => build.import_unsupported.log0(
                     format!("equip_base:{slot:?}:{base_id}"),
                     base_id,
@@ -585,7 +595,12 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                 ),
             }
         }
-        P::UnequipBase { slot } => build.equipped_bases.retain(|(s, _)| s != slot),
+        P::UnequipBase { slot } => build.equipped_bases.retain(|(s, id)| {
+            if s == slot {
+                build.flask_quality.remove(id);
+            }
+            s != slot
+        }),
     }
 }
 

@@ -288,6 +288,7 @@ pub(crate) fn import_build_xml(
         };
         let (hdr, mut dslot) = (extract_item_header_info(raw), slot);
         let mut is_wand = false;
+        let mut flask_base = None;
         if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
             corrupted_items += 1;
         }
@@ -320,6 +321,9 @@ pub(crate) fn import_build_xml(
                     .into_iter()
                     .find_map(|(k, s)| br.id.contains(k).then_some(s))
                     .unwrap_or(slot);
+                }
+                if matches!(slot, SlotKind::Flask | SlotKind::Charm) {
+                    flask_base = Some(br.id.as_str());
                 }
                 build.equipped_bases.push((slot, br.id.clone()));
                 if slot == SlotKind::Flask && active_flasks.contains(&id) {
@@ -379,6 +383,14 @@ pub(crate) fn import_build_xml(
                 &mut build.radius_jewel_grants,
             ),
         )?;
+        if let Some(base) = flask_base {
+            crate::resolve::attach_flask(
+                &mut build.flask_quality,
+                &mut build.packets[pkt_start..],
+                base,
+                hdr.quality as u16,
+            );
+        }
         let pkt_end = build.packets.len();
         if pkt_end > pkt_start {
             if let Some(rn @ (1 | 2)) = ring_num {

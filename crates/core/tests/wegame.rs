@@ -175,3 +175,23 @@ fn wegame_rejects_bad_format_and_oversized_payloads() {
         .is_err()
     );
 }
+
+#[test]
+fn wegame_keeps_flask_quality_without_mod_lines() {
+    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+        return;
+    };
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
+    "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask","properties":[
+      {"type":6,"values":[["+20%",1]]}
+    ]}],"skills":[],"talent_tree":{"hashes":[]}}"#;
+    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).unwrap();
+    let report = Session::open_with_pack(imp.build, pack).unwrap().eval(&[]);
+    assert_eq!(
+        report.flasks.len(),
+        1,
+        "{:?}",
+        report.coverage_gate.unsupported
+    );
+    assert!((report.flasks[0].life - 1104.0).abs() < 1e-6);
+}

@@ -996,6 +996,14 @@ impl BindingRegistry {
     /// Binds a `SourcePacket`: matches coupled multi-slot tuples first (non-overlapping),
     /// then single slots. Any unconsumed slot lands in `CoverageGate::unsupported`.
     pub fn bind_packet(&self, packet: &SourcePacket) -> (Vec<BoundEffect>, CoverageGate) {
+        self.bind_with_local(packet, |_| false)
+    }
+
+    pub(crate) fn bind_with_local(
+        &self,
+        packet: &SourcePacket,
+        mut bind: impl FnMut(&StatSlot) -> bool,
+    ) -> (Vec<BoundEffect>, CoverageGate) {
         let n = packet.slots.len();
         let mut consumed = vec![false; n];
         let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
@@ -1009,6 +1017,9 @@ impl BindingRegistry {
             if !slot.value.is_finite() {
                 consumed[idx] = true;
                 u.log0(id.0.clone(), &slot.stat_id, "non_finite_value");
+            } else if bind(slot) {
+                consumed[idx] = true;
+                gate.modeled_slots += 1;
             }
         }
         let mut emit = |ops: &[EffectOp], sv: Vec<StatSlot>| {

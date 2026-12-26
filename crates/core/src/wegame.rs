@@ -935,6 +935,7 @@ pub fn import_wegame_json(
         }
         let mods = collect_item_mod_strings(item);
         let mut item_anoints = Vec::new();
+        let start = build.packets.len();
         idx.decode_mod_lines(
             &mods,
             (
@@ -951,6 +952,16 @@ pub fn import_wegame_json(
             ),
             (&mut decoded_cnt, &mut unmatched_cnt),
         )?;
+        if matches!(slot, SlotKind::Flask | SlotKind::Charm)
+            && let Some(base) = br
+        {
+            crate::resolve::attach_flask(
+                &mut build.flask_quality,
+                &mut build.packets[start..],
+                &base.id,
+                prop_num(item, 6).unwrap_or_default() as u16,
+            );
+        }
         build.allocated_passives.extend(item_anoints);
     }
     if total_runes > 0 {
