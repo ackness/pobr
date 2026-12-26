@@ -56,7 +56,7 @@ pub(crate) struct StatSnapshot {
 }
 
 // A recent event proves a longer window. An explicit clock takes precedence.
-const RECENT: &[(ScenarioVar, ConditionKey)] = {
+pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     use {ConditionKey as C, ScenarioVar as V};
     &[
         (V::SecondsSinceCrit, C::CritRecently),
@@ -389,7 +389,7 @@ impl<'a> ModView<'a> {
         }
     }
 
-    fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
+    pub(super) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
         let key = (self.target, k);
         self.store
             .entries

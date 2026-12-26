@@ -358,6 +358,10 @@ pub enum ScenarioVar {
     SecondsSinceFrenzyChargeConsumed,
     SecondsSinceLifeFlaskUse,
     SecondsSinceManaFlaskUse,
+    SecondsSinceSpendingMaxMana,
+    SecondsSinceSupportedManaThreshold,
+    SecondsSinceReachingLowMana,
+    SecondsSinceMinionDeath,
     SecondsSinceRemnantPickup,
     SecondsSinceRunicInflux,
     SecondsSinceShieldWallPlaced,
@@ -547,6 +551,8 @@ pub enum FlagId {
     IgnoreArmourMovementPenalties,
     BloodMagic,
     MatchManaCostWithLife,
+    GrantArcaneSurge,
+    IgnoreInsufficientMana,
     ArchmageAttacks,
     MindOverMatter,
     LocalWeaponNoPhys,
@@ -1153,13 +1159,13 @@ impl BindingRegistry {
     /// Binds a `SourcePacket`: matches coupled multi-slot tuples first (non-overlapping),
     /// then single slots. Any unconsumed slot lands in `CoverageGate::unsupported`.
     pub fn bind_packet(&self, packet: &SourcePacket) -> (Vec<BoundEffect>, CoverageGate) {
-        self.bind_with_local(packet, &BTreeMap::new(), |_| false)
+        self.bind_with_local(packet, |_| false, |_| false)
     }
 
     pub(crate) fn bind_with_local(
         &self,
         packet: &SourcePacket,
-        vars: &BTreeMap<ScenarioVar, f64>,
+        has_input: impl Fn(&ScenarioVar) -> bool,
         mut bind: impl FnMut(&StatSlot) -> bool,
     ) -> (Vec<BoundEffect>, CoverageGate) {
         let n = packet.slots.len();
@@ -1223,7 +1229,7 @@ impl BindingRegistry {
             .filter(|&(i, _)| !consumed[i])
         {
             if let Some(key) = self.required.get(&slot.stat_id)
-                && !vars.contains_key(key)
+                && !has_input(key)
             {
                 let name = serde_json::to_value(key).expect("scenario vars are strings");
                 gate.unsupported.log(

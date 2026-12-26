@@ -746,6 +746,65 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
 }
 
 #[test]
+fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
+    use ScenarioVar::*;
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        base_mana: 1000.,
+        skill_level: Some(("CometPlayer".into(), 20)),
+        active_buffs: vec![("SiphonElementsPlayer".into(), 20)],
+        active_buff_supports: vec![(
+            "SiphonElementsPlayer".into(),
+            "SupportAtmosphericManaPlayer".into(),
+        )],
+        packets: vec![passive_pkt(
+            "surge",
+            &[
+                (
+                    "gain_arcane_surge_for_8_seconds_after_spending_100%_of_maximum_mana",
+                    100.,
+                ),
+                ("arcane_surge_effect_on_self_+%_per_10%_missing_mana", 20.),
+            ],
+        )],
+        ..Default::default()
+    };
+    b.scenario.vars.insert(MissingManaPct, 99.);
+    let run = |b| eval_pack(&pack, b, &[ManaRegen]);
+    for (time, regen, needed) in [(0., 62.4, 0.), (4., 62.4, 173.), (8., 40., 173.)] {
+        b.scenario.vars.extend([
+            (SecondsSinceSpendingMaxMana, time),
+            (SecondsSinceReachingLowMana, time),
+        ]);
+        let r = run(b.clone());
+        approx(r.metrics[&ManaRegen], regen);
+        approx(r.skill_use["mana_cost"], 173.);
+        approx(r.skill_use["mana_required_to_start"], needed);
+    }
+    b.linked_supports.push("SupportArcaneSurgePlayer".into());
+    b.scenario
+        .vars
+        .insert(SecondsSinceSupportedManaThreshold, 7.99);
+    let r = run(b.clone());
+    approx(r.metrics[&ManaRegen], 62.4);
+    approx(r.skill_use["linked_surge_mana_threshold"], 400.);
+    b.packets.push(passive_pkt(
+        "flask",
+        &[("gain_arcane_surge_on_mana_flask_use", 1.)],
+    ));
+    b.scenario
+        .conditions
+        .insert(ConditionKey::UsedManaFlaskRecently);
+    approx(run(b.clone()).metrics[&ManaRegen], 62.4);
+    b.scenario
+        .vars
+        .insert(SecondsSinceSupportedManaThreshold, 8.);
+    approx(run(b.clone()).metrics[&ManaRegen], 62.4);
+    b.scenario.vars.insert(SecondsSinceManaFlaskUse, 8.);
+    approx(run(b).metrics[&ManaRegen], 40.);
+}
+
+#[test]
 fn current_mana_and_high_mana_scale_their_own_spell_effects() {
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {

@@ -490,6 +490,26 @@ export const messages = {
   ],
   "var.purple_flames": ["Purple Flame stacks (0–10)", "紫焰层数（0–10）", "紫炎層數（0–10）"],
   "var.seconds_since_remnant_pickup": ["Since remnant pickup (s)", "距拾取残片（秒）", "距拾取痕跡（秒）"],
+  "var.seconds_since_spending_max_mana": [
+    "Seconds since spending 100% of max mana",
+    "距累计消耗 100% 魔力上限（秒）",
+    "距累計消耗 100% 最大魔力（秒）",
+  ],
+  "var.seconds_since_supported_mana_threshold": [
+    "Seconds since reaching the linked mana threshold",
+    "距辅助技能达到魔力消耗门槛（秒）",
+    "距輔助技能達到魔力消耗門檻（秒）",
+  ],
+  "var.seconds_since_reaching_low_mana": [
+    "Seconds since reaching Low Mana",
+    "距进入低魔状态（秒）",
+    "距進入低魔狀態（秒）",
+  ],
+  "var.seconds_since_minion_death": [
+    "Seconds since a minion died",
+    "距召唤生物死亡（秒）",
+    "距召喚物死亡（秒）",
+  ],
   "var.seconds_since_mana_flask_use": [
     "Since mana flask use (s)",
     "距上次使用魔力药剂（秒）",
@@ -1815,6 +1835,13 @@ export const messages = {
     "其他敵人的擴散擊中總秒傷",
   ],
   "local.opening_movement_speed_pct": ["Movement at the start of use", "起手时移动速度", "起手時移動速度"],
+  "local.surge_mana_threshold": ["Mana spent for Arcane Surge", "秘术增强所需魔力消耗", "秘能波動所需魔力消耗"],
+  "local.linked_surge_mana_threshold": [
+    "Linked Arcane Surge threshold",
+    "秘术增强辅助消耗门槛",
+    "秘能波動輔助消耗門檻",
+  ],
+  "local.mana_required_to_start": ["Minimum mana to start", "施放所需最低魔力", "施放所需最低魔力"],
   "local.mana_cost": ["Upfront mana cost", "预付魔力消耗", "預付魔力消耗"],
   "local.life_cost": ["Upfront life cost", "预付生命消耗", "預付生命消耗"],
   "local.ward_cost": ["Upfront Runic Ward cost", "预付符文结界消耗", "預付符文保護消耗"],

@@ -147,6 +147,20 @@ impl ModView<'_> {
                     .max(0.);
                 if resource == T::MANA {
                     value = (value * (1. - fraction)).floor();
+                    if upfront
+                        && value > 0.
+                        && self
+                            .entries(K::Flag(F::IgnoreInsufficientMana), ctx)
+                            .next()
+                            .is_some()
+                    {
+                        let needed = if self.flag(F::IgnoreInsufficientMana, ctx) {
+                            0.
+                        } else {
+                            value
+                        };
+                        out.insert("mana_required_to_start".into(), needed);
+                    }
                     let taken = self.base(K::SelfHitFromManaCost, ctx);
                     if upfront && taken > 0. {
                         out.insert(

@@ -246,6 +246,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("reservation_efficiency_+%_of_companion_skills", K::ReservationEfficiency, INC, TM::MINION),
         ("reservation_efficiency_+%_of_aura_skills", K::ReservationEfficiency, INC, TM::AURA),
         ("reservation_efficiency_+%_of_non_minion_skills", K::ReservationEfficiency, INC, TM::NONE),
+        ("gain_arcane_surge_for_8_seconds_after_spending_100%_of_maximum_mana", K::UseThreshold, PERCENT, TM::MANA),
         ("base_skill_cost_efficiency_+%", K::CostEfficiency, INC, TM::NONE),
         ("base_attack_skill_cost_efficiency_+%", K::CostEfficiency, INC, TM::ATTACK),
         ("base_life_cost_efficiency_+%", K::CostEfficiency, INC, TM::LIFE),
@@ -409,6 +410,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("arrow_speed_additive_modifiers_also_apply_to_bow_damage", F::ArrowSpeedToBowDamage),
         ("no_inherent_mana_regeneration", F::NoInherentManaRegen),
         ("spirit_does_not_exist", F::SpiritDoesNotExist),
+        ("base_should_have_arcane_surge_from_stat", F::GrantArcaneSurge),
         ("arcane_surge_mana_regen_modifier_on_you_applies_to_life_regen_instead", F::ArcaneSurgeToLifeRegen),
         ("keystone_add_mana_to_thresholds_instead_of_energy_shield", F::IndomitableWill),
         ("fully_broken_armour_and_sundered_armour_you_inflict_applies_to_all_damage", F::BrokenArmourAppliesToAll),
@@ -423,6 +425,24 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
     }
     register_conditions(reg)?;
+    // Current default Surge duration is eight seconds, including the old minion-death ID.
+    let surge = |event| {
+        mflag(
+            T::Player,
+            F::GrantArcaneSurge,
+            TM::NONE,
+            vec![Tag::Cond(C::Within(event, 8), false)],
+        )
+    };
+    reg.register_input(
+        "gain_arcane_surge_on_mana_flask_use",
+        V::SecondsSinceManaFlaskUse,
+        surge(V::SecondsSinceManaFlaskUse),
+    )?;
+    reg.register_single(
+        "gain_arcane_surge_for_4_seconds_on_minion_death",
+        vec![surge(V::SecondsSinceMinionDeath)],
+    )?;
     register_scaling(reg)?;
     register_groups(reg)?;
     register_grants(reg)
@@ -639,6 +659,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("physical_damage_+%_per_10_rage", K::Damage, TM::PHYS, V::Rage, 10.0, None),
         ("fire_damage_+%_per_rage", K::Damage, TM::FIRE, V::Rage, 1.0, None),
         ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),
+        ("arcane_surge_effect_on_self_+%_per_10%_missing_mana", K::BuffEffect, TM::ARCANE_SURGE, V::MissingManaPct, 10., None),
         ("mana_regeneration_rate_+%_per_10%_missing_mana", K::ManaRegen, TM::NONE, V::MissingManaPct, 10.0, None),
         ("damage_+%_per_different_warcry_used_recently", K::Damage, TM::NONE, V::DifferentWarcriesUsedRecently, 1.0, None),
         ("damage_+%_per_warcry_used_recently", K::Damage, TM::NONE, V::WarcriesUsedRecently, 1.0, None),

@@ -635,6 +635,14 @@ fn stage1_resolve(
         CoverageGate::default(),
         BTreeSet::new(),
     );
+    // Required event windows span at least four seconds. A positive recent flag
+    // proves the event, but an absent flag does not rule out an earlier use.
+    let known = |key: &ScenarioVar| {
+        build.scenario.vars.contains_key(key)
+            || mod_store::RECENT
+                .iter()
+                .any(|(v, c)| v == key && build.scenario.conditions.contains(c))
+    };
     let pkts = build
         .packets
         .iter()
@@ -679,7 +687,7 @@ fn stage1_resolve(
         let item = flasks
             .iter()
             .position(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
-        let (bound, pkt_gate) = registry.bind_with_local(pkt, &build.scenario.vars, |stat| {
+        let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
             if stat.stat_id == "minion_resummon_speed_+%" && pkt_flags == PKT_PLAYER {
                 let mut applied = false;
                 for group in buffs.iter_mut().filter_map(|b| b.pack.as_mut()) {
@@ -860,6 +868,12 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         };
                         kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
+                    ModKey::Flag(FlagId::IgnoreInsufficientMana)
+                        if *t == TargetSel::SupportedSkill =>
+                    {
+                        build.skill_costs.is_some()
+                    }
+                    ModKey::UseThreshold if *req == TagMask::MANA => slot_v(0) == 100.,
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
                     }

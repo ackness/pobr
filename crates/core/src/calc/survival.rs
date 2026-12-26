@@ -295,6 +295,16 @@ pub(super) fn evaluate_survival(
             .eval(K::Mana, none, base_mana)
     };
     snap.max_mana = max_mana;
+    let p = mods.view(TargetSel::Player, &snap);
+    let spent = p.base(K::UseThreshold, TM::MANA);
+    if p.flag(F::GrantArcaneSurge, none)
+        || (max_mana > 0.
+            && (p.flag(F::GrantArcaneSurge, TM::MANA)
+                || (spent > 0.
+                    && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.))))
+    {
+        snap.conditions.insert(ConditionKey::ArcaneSurge);
+    }
     let spirit = {
         let vs = mods.view(TargetSel::Player, &snap);
         if vs.flag(F::SpiritDoesNotExist, none) {
@@ -345,7 +355,9 @@ pub(super) fn evaluate_survival(
     if let Some(costs) = &build.skill_costs {
         let ctx = super::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
         let var = crate::ScenarioVar::SkillLifeCost;
-        snap.costs = mods.view(TargetSel::Player, &snap).costs(
+        let p = mods.view(TargetSel::Player, &snap);
+        let linked = p.base(K::UseThreshold, TM::ARCANE_SURGE);
+        snap.costs = p.costs(
             ctx,
             costs,
             build.skill_cost_multiplier,
@@ -353,6 +365,15 @@ pub(super) fn evaluate_survival(
             "active_skill",
             gate,
         );
+        for (name, threshold) in [
+            ("surge_mana_threshold", spent),
+            ("linked_surge_mana_threshold", linked),
+        ] {
+            if threshold > 0. && max_mana > 0. {
+                snap.costs
+                    .insert(name.into(), (max_mana * threshold / 100.).ceil());
+            }
+        }
         if let Some(&life) = snap.costs.get("life_cost") {
             snap.vars.insert(var, life);
         }
@@ -557,7 +578,7 @@ pub(super) fn evaluate_survival(
     let rage_degen_pct = v.eval(K::RageLifeDegenPct, none, 0.0).max(0.0);
     let cur_rage = snap.var(crate::rules::ScenarioVar::Rage).max(0.0);
     let as_mult = if snap.has_cond(ConditionKey::ArcaneSurge) {
-        1.0 + 0.20 * (1.0 + v.inc(K::BuffEffect, TM::ARCANE_SURGE) / 100.0).max(0.0)
+        1.0 + 0.20 * v.mult(K::BuffEffect, TM::ARCANE_SURGE)
     } else {
         1.0
     };

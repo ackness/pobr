@@ -11,32 +11,50 @@ use crate::rules_items::{
 use crate::types::DamageType as D;
 
 pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
-    for (id, target, unit, since) in [
-        (
-            "support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms",
-            T::BuffOwner,
-            U::Milliseconds,
-            V::SecondsSinceEnemyEnteredPresence,
-        ),
-        (
-            "intimidate_enemies_for_X_seconds_when_they_hit_you",
-            T::Player,
-            U::Flat,
-            V::SecondsSinceEnemyHitYou,
-        ),
-    ] {
+    #[rustfmt::skip]
+    let windows = [
+        ("support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms", T::BuffOwner, F::Intimidate, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
+        ("intimidate_enemies_for_X_seconds_when_they_hit_you", T::Player, F::Intimidate, U::Flat, TM::NONE, V::SecondsSinceEnemyHitYou),
+        ("support_atmospheric_mana_spells_usable_without_mana_cost_for_X_ms_on_reaching_low_mana", T::BuffOwner, F::IgnoreInsufficientMana, U::Milliseconds, TM::SPELL, V::SecondsSinceReachingLowMana),
+    ];
+    for (id, target, flag, unit, req, since) in windows {
         reg.register_single(
             id,
             vec![mt(
                 target,
-                K::Flag(F::Intimidate),
+                K::Flag(flag),
                 M::Flag,
                 unit,
-                TM::NONE,
+                req,
                 vec![Tag::During(since)],
             )],
         )?;
     }
+    reg.register_multi(
+        vec![
+            "support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold".into(),
+            "support_arcane_surge_base_duration_ms".into(),
+        ],
+        vec![
+            m(
+                T::SupportedSkill,
+                K::UseThreshold,
+                M::Base,
+                U::PercentPoints,
+                TM::ARCANE_SURGE,
+            ),
+            EffectOp::Mod {
+                target: T::SupportedSkill,
+                key: K::Flag(F::GrantArcaneSurge),
+                mode: M::Flag,
+                unit: U::Milliseconds,
+                req: TM::MANA,
+                exc: TM::NONE,
+                expr: crate::ValueExpr::Slot(1),
+                tags: vec![Tag::During(V::SecondsSinceSupportedManaThreshold)],
+            },
+        ],
+    )?;
     reg.register_single(
         "support_lineage_remnants_grant_cdr_buff_on_collection",
         vec![mt(
@@ -293,6 +311,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_rigwald_attack_speed_+%_in_weapon_set_two", T::SupportedSkill, K::Speed, M::Inc, TM::ATTACK, C::WeaponSetTwo),
         ("support_rigwald_damage_+%_final_in_weapon_set_two", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetTwo),
         ("active_skill_damage_+%_final_vs_immobilised_enemies", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyImmobilised),
+        ("skills_are_usable_without_mana_cost_while_surrounded", T::SupportedSkill, K::Flag(F::IgnoreInsufficientMana), M::Flag, TM::NONE, C::WhileSurrounded),
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", T::SupportedSkill, K::Damage, M::More, TM::MELEE | TM::PHYS, C::EnemyBleeding),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
         ("shield_wall_damage_+%_final_when_slammed", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::ShieldWallSlammed),
