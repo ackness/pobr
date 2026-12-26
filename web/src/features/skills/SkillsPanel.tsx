@@ -649,6 +649,7 @@ export function SkillsPanel() {
                     >
                       <button
                         type="button"
+                        disabled={!grp.enabled}
                         onClick={() => selectSkillGroup(grp.id)}
                         title={
                           isMainCalc
@@ -888,6 +889,7 @@ export function SkillsPanel() {
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={!inspectedGroup.enabled}
                         onClick={() => selectSkillGroup(inspectedGroup.id)}
                       >
                         <StarIcon className="size-3" />

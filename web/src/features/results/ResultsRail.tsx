@@ -54,13 +54,14 @@ function SkillControls() {
               onChange={(e) => selectSkillGroup(e.target.value)}
               className="w-full h-7 rounded-app-sm border border-border bg-bg/70 px-1.5 text-xs font-medium text-fg focus:border-primary truncate cursor-pointer"
             >
+              {!activeSkillGroupId && <option value="">{t("overview.diagNoSkill")}</option>}
               {skillGroups.map((g) => {
                 const mainGem = enabledActiveGem(g, catalog) ?? g.gems[0];
                 const name = mainGem?.skillId
                   ? localizeSkill(mainGem.skillId)
                   : mainGem?.nameSpec || g.label || g.id;
                 return (
-                  <option key={g.id} value={g.id}>
+                  <option key={g.id} value={g.id} disabled={!g.enabled}>
                     {name}
                   </option>
                 );

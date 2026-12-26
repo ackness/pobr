@@ -199,20 +199,19 @@ export function groupFields(
 
 export function applySkillGroupToBuild(
   prev: BuildSpec,
-  group: ParsedSkillGroup,
+  group: ParsedSkillGroup | undefined,
   catalog: CatalogIndex | null,
 ): BuildSpec {
-  const next = cloneBuildSpec(prev);
-  const gem = enabledActiveGem(group, catalog);
-  if (!gem) {
-    return Object.assign(next, linkedSupports(group), {
-      skill_level: null, skill_set_index: 0, skill_quality: 0, active_minion: null,
-    });
+  const gem = group && enabledActiveGem(group, catalog);
+  if (!group || !gem) {
+    return {
+      ...prev, skill_level: null, skill_set_index: 0, skill_quality: 0, active_minion: null,
+      linked_supports: [], linked_support_levels: [],
+    };
   }
-  const fields = groupFields(next, group, gem);
-  Object.assign(next, fields);
-  if (!fields.has_squire && prev.has_squire === undefined) delete next.has_squire;
-  if (fields.active_minion === undefined) delete next.active_minion;
+  const next: BuildSpec = { ...prev, ...groupFields(prev, group, gem) };
+  if (!next.has_squire && prev.has_squire === undefined) delete next.has_squire;
+  if (next.active_minion === undefined) delete next.active_minion;
   return next;
 }
 
@@ -221,7 +220,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
     (groupId: string) => {
       updateStage((stage) => {
         const grp = (stage.skillGroups ?? []).find((g) => g.id === groupId);
-        if (!grp) return stage;
+        if (!grp?.enabled || !enabledActiveGem(grp, catalog)) return stage;
         return {
           ...stage,
           activeSkillGroupId: grp.id,
@@ -265,63 +264,42 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
     [catalog, updateStage],
   );
 
-  const removeSkillGroup = useCallback(
-    (groupId: string) => {
-      updateStage((stage) => {
-        const removed = (stage.skillGroups ?? []).find((g) => g.id === groupId);
-        const rem = (stage.skillGroups ?? []).filter((g) => g.id !== groupId);
-        const nextActive =
-          stage.activeSkillGroupId === groupId
-            ? (rem[0]?.id ?? null)
-            : stage.activeSkillGroupId;
-        const activeGrp = rem.find((g) => g.id === nextActive);
-        let nextBuild = syncGroupBuffsToBuild(stage.build, removed, null, rem, catalog);
-        if (stage.activeSkillGroupId === groupId && activeGrp) {
-          nextBuild = applySkillGroupToBuild(nextBuild, activeGrp, catalog);
-        }
-        return {
-          ...stage,
-          skillGroups: rem,
-          activeSkillGroupId: nextActive,
-          build: nextBuild,
-        };
-      });
-    },
-    [catalog, updateStage],
-  );
-
   const editGroup = useCallback(
-    (
-      groupId: string,
-      updater: (group: ParsedSkillGroup) => ParsedSkillGroup,
-      syncActive: boolean,
-    ) => {
+    (id: string, update: (group: ParsedSkillGroup) => ParsedSkillGroup | null) => {
       updateStage((stage) => {
         const groups = stage.skillGroups ?? [];
-        const old = groups.find((g) => g.id === groupId);
+        const old = groups.find((g) => g.id === id);
         if (!old) return stage;
-        const updated = updater(old);
-        const skillGroups = groups.map((g) => (g === old ? updated : g));
-        const build = syncGroupBuffsToBuild(stage.build, old, updated, skillGroups, catalog);
+        const next = update(old);
+        const skillGroups = next
+          ? groups.map((g) => g === old ? next : g)
+          : groups.filter((g) => g !== old);
+        let build = syncGroupBuffsToBuild(stage.build, old, next, skillGroups, catalog);
+        const hasSquire = (g: ParsedSkillGroup) => g.enabled &&
+          g.gems.some((gem) => gem.enabled && gem.skillId === "SquireCompanionPlayer");
+        if (hasSquire(old) && !skillGroups.some(hasSquire) && !build.squire_weapons?.length) {
+          build = { ...build, has_squire: false };
+        }
+        if (stage.activeSkillGroupId !== id && (stage.activeSkillGroupId || build.skill_level))
+          return { ...stage, skillGroups, build };
+
+        const available = (g: ParsedSkillGroup) => g.enabled &&
+          g.sets?.[(stage.activeWeaponSet ?? 1) - 1] !== false && enabledActiveGem(g, catalog);
+        const active = next && available(next) ? next : skillGroups.find(available);
+        if (build.active_minion && old.gems.some((g) => g.skillMinion === build.active_minion?.[0]))
+          build = { ...build, active_minion: null };
         return {
-          ...stage,
-          skillGroups,
-          build:
-            syncActive && stage.activeSkillGroupId === groupId
-              ? applySkillGroupToBuild(build, updated, catalog)
-              : build,
+          ...stage, skillGroups,
+          activeSkillGroupId: active?.id ?? null,
+          build: applySkillGroupToBuild(build, active, catalog),
         };
       });
     },
     [catalog, updateStage],
   );
+  const removeSkillGroup = useCallback((id: string) => editGroup(id, () => null), [editGroup]);
   const toggleSkillGroupEnabled = useCallback(
-    (id: string) => editGroup(id, (g) => ({ ...g, enabled: !g.enabled }), false),
-    [editGroup],
-  );
-  const updateSkillGroup = useCallback(
-    (id: string, updater: (g: ParsedSkillGroup) => ParsedSkillGroup) =>
-      editGroup(id, updater, true),
+    (id: string) => editGroup(id, (g) => ({ ...g, enabled: !g.enabled })),
     [editGroup],
   );
   // A Full DPS selection changes metadata only, even for the current group.
@@ -342,6 +320,6 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
     addSkillGroup,
     removeSkillGroup,
     toggleSkillGroupEnabled,
-    updateSkillGroup,
+    updateSkillGroup: editGroup,
   };
 }

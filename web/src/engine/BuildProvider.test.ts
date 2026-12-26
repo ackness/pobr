@@ -278,6 +278,22 @@ for (const [format, code, first, second, packet] of [
         expect(ctx.build.active_buff_qualities).not.toContainEqual(["Second", 17]);
         expect(ctx.build.life_reserved_groups).toEqual([]);
 
+        await act(async () => ctx.undo());
+        await act(async () => ctx.toggleSkillGroupEnabled(secondGroup));
+        const firstGroup = ctx.activeSkillGroupId!;
+        await act(async () => ctx.removeSkillGroup(firstGroup));
+        expect(ctx.activeSkillGroupId).toBeNull();
+        expect(ctx.build.skill_level).toBeNull();
+        await act(async () => ctx.toggleSkillGroupEnabled(secondGroup));
+        expect(ctx.build.skill_level).toEqual(["Second", 20]);
+        await act(async () => ctx.removeSkillGroup(secondGroup));
+        expect(ctx.build).toMatchObject({
+          skill_level: null, skill_quality: 0, skill_set_index: 0, active_minion: null,
+          linked_supports: [], linked_support_levels: [], life_reserved_groups: [],
+        });
+        await act(async () => ctx.undo());
+        expect(ctx.build.linked_supports).toEqual(["SupportTest"]);
+
         const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
         const before = ctx.activeBuildId;
         await act(async () => { await ctx.importBuildCode(new File([native], "Saved.json"), "new"); });
