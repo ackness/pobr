@@ -156,6 +156,62 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
 }
 
 #[test]
+fn companion_groups_keep_links_and_melee_windows_separate() {
+    use pobr_core::{ConditionKey::PackCommanded, ScenarioVar as V, SlotKind};
+    let Some(pack) = load_pack() else { return };
+    let wolf = "WerewolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![(wolf.into(), 20), ("WolfPackPlayer".into(), 20)],
+        active_buff_qualities: vec![(wolf.into(), 20)],
+        active_buff_supports: vec![(wolf.into(), "SupportElementalArmyPlayer".into())],
+        packets: vec![
+            common::item_pkt(
+                "helm",
+                SlotKind::Armour,
+                &[("you_have_packleader_buff", 1., false)],
+            ),
+            passive_pkt(
+                "res",
+                &[
+                    ("minion_elemental_resistance_%", 30.),
+                    ("minion_resummon_speed_+%", 25.),
+                ],
+            ),
+        ],
+        ..Default::default()
+    };
+    for (recent, prior, command, n, mult) in [
+        (0., 0., false, 0., 100.),
+        (0., 1., false, 0., 106.),
+        (0., 1., true, 5., 106.),
+        (1., 4., false, 5., 130.),
+        (6., 0., false, 5., 130.),
+    ] {
+        b.scenario.conditions = command.then_some(PackCommanded).into_iter().collect();
+        b.scenario.vars = [
+            (V::MeleeAttacksUsedRecently, recent),
+            (V::PriorMeleeAttacks, prior),
+        ]
+        .into();
+        let r = eval_pack(&pack, b.clone(), &[MetricId::MinionDps]);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        let row = &r.buff_stats[wolf];
+        approx(row["pack_attackers"], n);
+        approx(row["pack_damage_mult"], mult);
+        approx(row["pack_summon_span"], 0.4);
+        approx(row["pack_first_revive"], 6.4);
+        // Two resistance rows. Cap each element before averaging.
+        approx(row["minion_elem_resist"], (30. + 75. + 60.) / 3.);
+        approx(r.buff_stats["WolfPackPlayer"]["minion_elem_resist"], 30.);
+    }
+    b.skill_level = Some((wolf.into(), 20));
+    b.active_minion = Some(("SkeletonArcherPlayerSummoned".into(), 20, 1));
+    let r = eval_pack(&pack, b, &[MetricId::MinionDps]);
+    assert!(!r.complete);
+    approx(r.metrics[&MetricId::MinionDps], 0.);
+}
+
+#[test]
 fn codex_minion_and_pack_validation_regressions() {
     use pobr_core::pack::{
         GamePack, MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta,
@@ -398,30 +454,6 @@ fn codex_minion_and_pack_validation_regressions() {
         u.stat_id == "active_skill_base_physical_damage_%_to_convert_to_fire"
             && u.reason == "unexecuted_mod_key"
     }));
-
-    // The variety has two distinct resistance rows. Cap each element before averaging.
-    let wolf = pack
-        .primary_skill_set("WerewolfPackPlayer")
-        .unwrap()
-        .pack_member
-        .as_ref()
-        .unwrap();
-    let r = eval_pack(
-        &pack,
-        BuildSpec {
-            active_minion: Some((wolf.clone(), 20, 1)),
-            packets: vec![passive_pkt(
-                "res",
-                &[("minion_elemental_resistance_%", 60.)],
-            )],
-            ..Default::default()
-        },
-        &[MetricId::MinionElemResist],
-    );
-    approx(
-        r.metrics[&MetricId::MinionElemResist],
-        (30. + 75. + 60.) / 3.,
-    );
 
     // Codex 373c3d0a #7: Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
     for mid in ["Missing", "", "Raised"] {

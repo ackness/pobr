@@ -325,6 +325,7 @@ export const CONDITION_KEYS = [
   "shield_wall_slammed",
   "has_ally_in_presence",
   "companion_in_presence",
+  "pack_commanded",
   "enemy_marked",
   "enemy_immobilised",
   "enemy_frozen",

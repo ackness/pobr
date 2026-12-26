@@ -243,6 +243,8 @@ impl GamePack {
                 .then(a.set_index.cmp(&b.set_index))
                 .then(a.level.cmp(&b.level))
         });
+        self.minion_level_scaling.sort_by_key(|v| v.0);
+        self.monster_levels.sort_by_key(|m| m.level);
         self.passives.sort_by_key(|n| n.graph_id);
         self.base_items.sort_by(|a, b| a.id.cmp(&b.id));
         self.mods.sort_by(|a, b| a.id.cmp(&b.id));

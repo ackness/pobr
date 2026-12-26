@@ -22,6 +22,7 @@ export function isBuffLikeSkill(skillId: string, catalog: CatalogIndex | null): 
   const entry = catalog?.skillById.get(eff);
   if (!entry || entry.is_support) return false;
   const types = entry.types ?? [];
+  if (types.includes("CreatesPackCompanion")) return true;
   if (types.includes("Meta") || types.includes("CreatesMinion")) return false;
   return (
     types.includes("Herald") ||
@@ -253,11 +254,12 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
       updateStage((stage) => {
         const nextGroups = [...(stage.skillGroups ?? []), grp];
         const shouldActivate = !stage.activeSkillGroupId || !stage.build.skill_level;
+        const build = syncGroupBuffsToBuild(stage.build, null, grp, nextGroups, catalog);
         return {
           ...stage,
           skillGroups: nextGroups,
           activeSkillGroupId: shouldActivate ? grp.id : stage.activeSkillGroupId,
-          build: shouldActivate ? applySkillGroupToBuild(stage.build, grp, catalog) : stage.build,
+          build: shouldActivate ? applySkillGroupToBuild(build, grp, catalog) : build,
         };
       });
     },

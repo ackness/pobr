@@ -52,6 +52,46 @@ impl Default for MinionSpec {
     }
 }
 
+impl MinionSpec {
+    pub(crate) fn from_variety(
+        var: &crate::MonsterVarietyRecord,
+        level: &crate::MonsterLevelRecord,
+    ) -> Self {
+        Self {
+            base_life: f64::from(level.ally_life.max(0)) * (f64::from(var.life_mult.max(0)) / 100.),
+            native_resists: var.resists,
+            base_aps: crate::resolve::rate_from_ms(var.attack_speed_ms),
+            base_crit_pct: f64::from(var.attack_crit_bp) / 100.,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn max_life(&self, mv: super::ModView<'_>, ctx: TagMask) -> f64 {
+        let strength = mv.eval(ModKey::Strength, ctx, 0.).max(0.);
+        mv.eval(ModKey::Life, ctx, self.base_life.max(0.) + strength * 2.)
+            .max(0.)
+    }
+
+    fn resist(&self, mv: super::ModView<'_>, actor: TagMask, dt: DamageType) -> f64 {
+        let elem = if dt == DamageType::Chaos {
+            0.
+        } else {
+            self.base_elem_resist
+        };
+        let base = f64::from(self.native_resists[dt.idx() - 1]) + elem;
+        mv.eval(ModKey::Resist, actor | TagMask::damage_ctx(dt), base)
+            .min(75.)
+    }
+
+    pub(crate) fn elemental_resistance(&self, mv: super::ModView<'_>, actor: TagMask) -> f64 {
+        DamageType::ALL[1..4]
+            .iter()
+            .map(|&d| self.resist(mv, actor, d))
+            .sum::<f64>()
+            / 3.
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MinionSummary {
     pub dps: f64,
@@ -68,6 +108,7 @@ pub(super) fn evaluate_minion(
     build: &BuildSpec,
     actors: &ActorInputs,
     snap: &StatSnapshot,
+    order: Option<crate::plugins::companions::PackOrder>,
 ) -> MinionSummary {
     let Some(m) = &build.minion else {
         return MinionSummary::default();
@@ -92,21 +133,17 @@ pub(super) fn evaluate_minion(
         || crate::resolve::has_ci(&m.skill_types, "Companion")
         || crate::resolve::has_ci(&build.active_skill_types, "CreatesCompanion")
         || (build.active_minion.is_none() && m.skill_types.is_empty());
+    let pack = crate::resolve::has_ci(&build.active_skill_types, "CreatesPackCompanion");
+    if companion && !pack && order.is_some() {
+        return MinionSummary::default();
+    }
     let actor = if companion {
         TagMask::MINION | TagMask::COMPANION
     } else {
         TagMask::MINION
     };
     let base_ctx = actor | style;
-    let init_mv = actors.mods.view(TargetSel::Minion, snap);
-    let bonus_str = init_mv.eval(ModKey::Strength, base_ctx, 0.0).max(0.0);
-    let max_life = init_mv
-        .eval(
-            ModKey::Life,
-            base_ctx,
-            m.base_life.max(0.0) + bonus_str * 2.0,
-        )
-        .max(0.0);
+    let max_life = m.max_life(actors.mods.view(TargetSel::Minion, snap), base_ctx);
     let mut msnap = snap.clone();
     msnap.minion_max_life = max_life;
     let (mv, ev) = (
@@ -200,7 +237,10 @@ pub(super) fn evaluate_minion(
         {
             continue;
         }
-        let pre_mit = base * mv.mult(ModKey::Damage, ctx) * crit_factor;
+        let pre_mit = base
+            * mv.mult(ModKey::Damage, ctx)
+            * crit_factor
+            * order.filter(|_| pack).map_or(1., |o| o.damage);
         let mit = if no_mit {
             1.0
         } else if dt == DamageType::Physical {
@@ -238,16 +278,9 @@ pub(super) fn evaluate_minion(
         let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
         aps = aps.min(1.0 / eff_cd);
     }
-    let resist = |dt: DamageType| {
-        let base = f64::from(m.native_resists[dt.idx() - 1])
-            + if dt == DamageType::Chaos {
-                0.
-            } else {
-                m.base_elem_resist
-            };
-        mv.eval(ModKey::Resist, actor | TagMask::damage_ctx(dt), base)
-            .min(75.)
-    };
+    if pack && order.is_some_and(|o| !o.attacks) {
+        aps = 0.;
+    }
     let life_regen = (mv.eval(ModKey::LifeRegen, actor, 0.)
         + max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.)
         .max(0.);
@@ -257,13 +290,8 @@ pub(super) fn evaluate_minion(
         dps: avg_hit * aps,
         max_life,
         aps,
-        elem_resist: DamageType::ALL[1..4]
-            .iter()
-            .copied()
-            .map(resist)
-            .sum::<f64>()
-            / 3.,
-        chaos_resist: resist(DamageType::Chaos),
+        elem_resist: m.elemental_resistance(mv, actor),
+        chaos_resist: m.resist(mv, actor, DamageType::Chaos),
         life_regen,
         glory_gen_mult,
         rage_regen,

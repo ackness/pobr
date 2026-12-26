@@ -19,6 +19,7 @@ mod survival;
 pub use minions::MinionSpec;
 pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
 
+use crate::plugins::companions::{PACKLEADER, PackOrder};
 use crate::plugins::{Action, PostHitInput, SkillUse, run_post_hit_plugin};
 use crate::resolve::UnsupLog;
 use crate::rules::{
@@ -306,6 +307,7 @@ pub(crate) struct ResolvedBuild {
     pub effects: Vec<(SlotKind, u8, BoundEffect)>,
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
+    pub pack_order: Option<PackOrder>,
     charge_types: TagMask,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
@@ -430,7 +432,7 @@ pub(crate) fn evaluate_pipeline(
     mut buffs: Vec<buffs::BuffInput>,
 ) -> StageOutputs {
     let mut flasks = flasks::equipped(build, pack);
-    let mut resolved = stage1_resolve(build, registry, &mut flasks, &mut buffs);
+    let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
     let actors = stage2_actor_inputs(build, &resolved);
     if !actors.unexecuted.is_empty() {
         let g = &mut resolved.coverage_gate;
@@ -446,6 +448,12 @@ pub(crate) fn evaluate_pipeline(
             &mut snap,
             &mut survival,
             &mut resolved.coverage_gate,
+            resolved.pack_order,
+            build.active_minion.is_some()
+                && build
+                    .skill_level
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &buff.id),
         );
         buff_stats.insert(buff.id, row);
     }
@@ -460,7 +468,7 @@ pub(crate) fn evaluate_pipeline(
     let hits = stage3_hand_hits(build, &resolved, &actors, &snap, &usage, ctx);
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
-    let minion = minions::evaluate_minion(build, &actors, &snap);
+    let minion = minions::evaluate_minion(build, &actors, &snap, resolved.pack_order);
     let hit_dps = if let Some(rate) = build.hit_rate_override {
         hits.hands.iter().map(|h| h.hit.avg_hit).sum::<f64>() * rate
     } else {
@@ -526,10 +534,12 @@ pub(crate) fn evaluate_pipeline(
 fn stage1_resolve(
     build: &BuildSpec,
     registry: &BindingRegistry,
+    pack: Option<&crate::GamePack>,
     flasks: &mut [flasks::Equipped],
     buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
     let mut action = None;
+    let mut pack_order = None;
     let (mut effects, mut post_hit, mut gate, mut seen) = (
         Vec::new(),
         Vec::new(),
@@ -581,6 +591,25 @@ fn stage1_resolve(
             .iter()
             .position(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
         let (bound, pkt_gate) = registry.bind_with_local(pkt, &build.scenario.vars, |stat| {
+            if stat.stat_id == "minion_resummon_speed_+%" && pkt_flags == PKT_PLAYER {
+                let mut applied = false;
+                for group in buffs.iter_mut().filter_map(|b| b.pack.as_mut()) {
+                    group.revival_speed += stat.value;
+                    applied = true;
+                }
+                return applied;
+            }
+            if stat.stat_id == PACKLEADER
+                && stat.value == 1.
+                && slot == SlotKind::Armour
+                && pkt_flags == PKT_PLAYER
+                && pack_order.is_none()
+                && buffs.iter().any(|b| b.pack.is_some())
+                && let Some(order) = pack.and_then(|p| PackOrder::from_item(p, &build.scenario))
+            {
+                pack_order = Some(order);
+                return true;
+            }
             pkt_flags & PKT_PLAYER != 0
                 && (item.is_some_and(|i| flasks[i].bind(stat))
                     || flasks::bind_use(flasks, stat)
@@ -636,6 +665,7 @@ fn stage1_resolve(
         effects,
         post_hit,
         action,
+        pack_order,
         charge_types: action.map_or(TagMask::NONE, Action::charges)
             | if buffs.iter().any(|b| b.barrage_per_charge.is_some()) {
                 TagMask::FRENZY

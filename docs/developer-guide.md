@@ -50,6 +50,8 @@ The Worker accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/ap
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 
+Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
+
 Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
 
 ### Plan passive paths and refunds

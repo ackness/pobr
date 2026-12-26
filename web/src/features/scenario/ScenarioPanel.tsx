@@ -74,6 +74,7 @@ const COMBAT_CONDS: readonly ConditionKey[] = [
   "shield_wall_slammed",
   "has_ally_in_presence",
   "companion_in_presence",
+  "pack_commanded",
 ];
 
 const ENEMY_CONDS: readonly ConditionKey[] = [
@@ -99,6 +100,8 @@ const SCENARIO_VARS: readonly string[] = [
   "power_charges",
   "frenzy_charges",
   "metres_moved_during_skill",
+  "melee_attacks_used_recently",
+  "prior_melee_attacks",
   "normal_kills_during_skill",
   "magic_kills_during_skill",
   "rare_or_unique_kills_during_skill",

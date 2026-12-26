@@ -8,6 +8,7 @@ use crate::resolve::global_slot;
 use crate::rules::PluginId;
 use crate::{GamePack, StatSlot};
 mod actions;
+pub(crate) mod companions;
 pub(crate) use actions::{Action, SkillUse, register_actions};
 
 /// Without a clock, use the least mitigation independently for each threat.

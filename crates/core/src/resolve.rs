@@ -148,7 +148,7 @@ const MAIN_HAND_UNARMED_STATS: [&str; 10] = [
     "main_hand_weapon_maximum_chaos_damage",
 ];
 
-fn rate_from_ms(ms: impl Into<f64>) -> f64 {
+pub(crate) fn rate_from_ms(ms: impl Into<f64>) -> f64 {
     let m = ms.into();
     if m > 0.0 { 1000.0 / m } else { 1.0 }
 }
@@ -335,7 +335,28 @@ fn collect_skill_slots(
         .collect()
 }
 
-fn find_minion_variety<'a>(
+pub(crate) fn minion_level(
+    pack: &GamePack,
+    gem: u16,
+    bonus: i32,
+) -> Result<&MonsterLevelRecord, (u16, &'static str)> {
+    let levels = &pack.minion_level_scaling;
+    let err = (gem, "unknown_minion_level_scaling");
+    let lookup = |n| levels.binary_search_by_key(&n, |r| r.0).map_err(|_| err);
+    lookup(gem)?;
+    let lo = levels.first().ok_or(err)?.0;
+    let hi = levels.last().ok_or(err)?.0;
+    let effective = i32::from(gem)
+        .saturating_add(bonus)
+        .clamp(i32::from(lo), i32::from(hi));
+    let level = levels[lookup(effective as u16)?].1.clamp(1, 100);
+    pack.monster_levels
+        .binary_search_by_key(&level, |m| m.level)
+        .map(|i| &pack.monster_levels[i])
+        .map_err(|_| (level, "unknown_minion_level"))
+}
+
+pub(crate) fn find_minion_variety<'a>(
     pack: &'a GamePack,
     minion_id: &str,
 ) -> Result<&'a crate::pack::MonsterVarietyRecord, &'static str> {
@@ -425,6 +446,21 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.out.active_skill_types = set.skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
+        if set.pack_member.is_some() {
+            if ctx.out.minion.take().is_some() {
+                ctx.unsup.log0("minion", eid, "unverified_pack_member");
+            }
+            // Let the selected member own its links, otherwise settle them on the pack.
+            ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
+            if ctx.out.active_minion.is_none() {
+                ctx.out
+                    .linked_support_levels
+                    .retain(|(id, level)| *level != 1 || !ctx.out.linked_supports.contains(id));
+                ctx.out
+                    .active_buff_supports
+                    .extend(ctx.out.linked_supports.drain(..).map(|s| (eid.clone(), s)));
+            }
+        }
         if has_ci(&set.skill_types, "Shapeshift") {
             ctx.out
                 .scenario
@@ -1788,6 +1824,16 @@ impl<'a> ResolveCtx<'a> {
             {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
+            let q = i32::from(out.skill_quality).saturating_add(bonus_q).max(0);
+            if set.pack_member.is_some() {
+                // A selected pack uses the same group projection as a background pack.
+                out.active_buffs.retain(|(id, _)| id != eid);
+                out.active_buff_qualities.retain(|(id, _)| id != eid);
+                out.active_buffs.push((eid.to_owned(), rec.level));
+                out.active_buff_qualities
+                    .push((eid.to_owned(), q.min(i32::from(u16::MAX)) as u16));
+                return;
+            }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
             // Periodic-hit skills (Twister, Ball Lightning, Tornado, Firestorm, Solar Orb, etc.)
             // report hit DPS at `1000 / hit_interval_ms` while preserving attack/cast Speed.
@@ -1870,8 +1916,7 @@ impl<'a> ResolveCtx<'a> {
                     ));
                 }
             }
-            let q = i64::from(i32::from(out.skill_quality).saturating_add(bonus_q).max(0));
-            for (id, value) in set.quality(q) {
+            for (id, value) in set.quality(i64::from(q)) {
                 // A tuple has one input per field, including quality on that field.
                 if let Some(slot) = slots.iter_mut().find(|s| s.stat_id == id)
                     && self.registry.coupled(id)
@@ -1905,26 +1950,18 @@ impl<'a> ResolveCtx<'a> {
             Ok(v) => v,
             Err(reason) => return fail(f64::from(gem_lvl), reason),
         };
-        let scale_tbl = &pack.minion_level_scaling;
-        let lo = i32::from(scale_tbl.first().map_or(1, |r| r.0));
-        let hi = i32::from(scale_tbl.last().map_or(40, |r| r.0));
-        let eff_gem = (i32::from(gem_lvl) + skill_bonus_levels).clamp(lo, hi) as u16;
-        let Some(&(_, raw_ml)) = scale_tbl
-            .iter()
-            .any(|&(g, _)| g == gem_lvl)
-            .then(|| scale_tbl.iter().find(|&&(g, _)| g == eff_gem))
-            .flatten()
-        else {
-            return fail(f64::from(gem_lvl), "unknown_minion_level_scaling");
+        if let Some((id, _)) = &self.out.skill_level
+            && let Some(member) = pack
+                .primary_skill_set(id)
+                .and_then(|s| s.pack_member.as_ref())
+            && member != &var.id
+        {
+            return fail(f64::from(gem_lvl), "mismatched_pack_member");
+        }
+        let ml = match minion_level(pack, gem_lvl, skill_bonus_levels) {
+            Ok(level) => level,
+            Err((level, reason)) => return fail(f64::from(level), reason),
         };
-        let mon_lvl = raw_ml.clamp(1, 100);
-        let Ok(ml_idx) = pack
-            .monster_levels
-            .binary_search_by_key(&mon_lvl, |m| m.level)
-        else {
-            return fail(f64::from(mon_lvl), "unknown_minion_level");
-        };
-        let ml = &pack.monster_levels[ml_idx];
         let Some((ge_lv, ge_set)) = (match skill_idx
             .checked_sub(1)
             .and_then(|i| var.granted_effects.get(usize::from(i)))
@@ -1964,11 +2001,9 @@ impl<'a> ResolveCtx<'a> {
             .map_or(3.11, |m| m.minion_damage.max(0.01));
         let mut spec = crate::calc::MinionSpec {
             cooldown_ms: ge_lv.and_then(|l| (l.cooldown_ms > 0).then(|| f64::from(l.cooldown_ms))),
-            base_life: f64::from(ml.ally_life.max(0)) * (f64::from(var.life_mult.max(0)) / 100.0),
-            native_resists: var.resists,
             skill_types,
             deals_no_damage,
-            ..Default::default()
+            ..crate::MinionSpec::from_variety(var, ml)
         };
         let spell_dmgs = ge_lv.map(|lv| {
             let (mn, mx) = spell_base_ranges(lv, None);
@@ -1984,14 +2019,12 @@ impl<'a> ResolveCtx<'a> {
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
             spec.is_spell = true;
         } else {
-            let atk_s = 1.0 / rate_from_ms(var.attack_speed_ms);
+            let atk_s = 1.0 / spec.base_aps;
             let bm = ge_lv
                 .and_then(|lv| lv.base_multiplier)
                 .map_or(1.0, |b| (1.0 + f64::from(b) / 10_000.0).max(0.0));
             spec.base_damage =
                 ml.minion_damage.floor() * (f64::from(var.damage_mult.max(0)) / 100.0) * atk_s * bm;
-            spec.base_aps = 1.0 / atk_s;
-            spec.base_crit_pct = f64::from(var.attack_crit_bp) / 100.0;
             spec.damage_type = Some(D::Physical);
         }
         self.out.minion = Some(spec);
@@ -2222,7 +2255,13 @@ impl<'a> ResolveCtx<'a> {
             let mut bonus = BuffBonus::neutral();
             let count = sups.len();
             let sets: Vec<_> = sups.values().copied().collect();
-            let (eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
+            let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
+            if buff.pack_member.is_some() {
+                let (minion, _) = eval_actor_rpn(&buff.minion_skill_types, &sets, true);
+                for (active, child) in eligible.iter_mut().zip(minion) {
+                    *active |= child;
+                }
+            }
             let child = match buff.additional_granted_effects.as_slice() {
                 [id] => pack.primary_skill_set(id).filter(|s| !s.is_support),
                 _ => None,
@@ -2507,6 +2546,28 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if ss.pack_member.is_some() {
+                let key = "active_skill_minion_life_+%_final";
+                if let Some(value) = all_stats.remove(key) {
+                    let slot = global_slot(key, value);
+                    if self.out.active_minion.is_some()
+                        && self
+                            .out
+                            .skill_level
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == &eff)
+                    {
+                        self.emit_skill(
+                            format!("summon:{eff}"),
+                            ss,
+                            vec![slot],
+                            Some(PKT_MINION | PKT_SKILL_SRC),
+                        );
+                    } else if !local.bind(&slot, ss, self.registry, pack, false) {
+                        all_stats.insert(key, value);
+                    }
+                }
+            }
             local.curse_inc = curse_effect + bonus.curse;
             if let Some(input) = BuffInput::new(ss, lv_rec, &mut all_stats, local, pack) {
                 buffs.push(input);

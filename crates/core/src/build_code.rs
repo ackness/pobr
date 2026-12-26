@@ -2106,10 +2106,15 @@ fn parse_skills(
                 .push((first_gem.skill_id.clone(), first_gem.level, others));
         }
         let main_sid = chosen_gem(grp).map_or("", |c| c.skill_id.as_str());
+        // A persistent pack stays enabled when another group becomes the main skill.
+        let skip_main = is_main_grp
+            && !pack
+                .and_then(|p| p.primary_skill_set(main_sid))
+                .is_some_and(|s| s.pack_member.is_some());
         for gem in grp
             .gems
             .iter()
-            .filter(|g| !g.skill_id.is_empty() && !(is_main_grp && g.skill_id == main_sid))
+            .filter(|g| !g.skill_id.is_empty() && !(skip_main && g.skill_id == main_sid))
         {
             if gem.skill_id == "SquireCompanionPlayer" {
                 build.has_squire = true;
@@ -2148,7 +2153,8 @@ fn parse_skills(
                 && ss.constant("empower_barrage_base_number_of_barrage_repeats") > 0.;
             let is_demon_form =
                 in_demon_form && ss.has_stat(level, |k| k == crate::resolve::DEMON_DAMAGE);
-            let is_typed = t("Herald")
+            let is_typed = t("CreatesPackCompanion")
+                || t("Herald")
                 || t("AppliesCurse")
                 || t("Banner")
                 || is_barrage_buff
@@ -2188,7 +2194,7 @@ fn parse_skills(
             }
             build.active_buffs.push((eff_id, gem.level));
         }
-        if !is_main_grp && let Some(p) = pack {
+        if !skip_main && let Some(p) = pack {
             for (si, (sup, _)) in grp.supports.iter().enumerate() {
                 if p.primary_skill_set(sup).is_none() {
                     unsup.log0(

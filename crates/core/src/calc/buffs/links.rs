@@ -1,0 +1,162 @@
+//! Route a support to its own persistent skill or the member that skill creates.
+use super::{
+    BARRAGE_PER_CHARGE, CompanionPack, LocalBonuses, SLOW, can_cast, has_ci, skill_elem_mask,
+    skill_types_to_mask,
+};
+use crate::calc::mod_store::ModEntry;
+use crate::{
+    AggMode as M, BindingRegistry, EffectOp, GamePack, ModKey as K, ModTag, SkillStatSetRecord,
+    StatSlot, TagMask, TargetSel as T, ValueExpr,
+};
+
+impl LocalBonuses {
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn bind(
+        &mut self,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+        distance_known: bool,
+    ) -> bool {
+        let has = |ty: &str| has_ci(&set.skill_types, ty);
+        let id = slot.stat_id.as_str();
+        let v = slot.value;
+        match id {
+            "support_glory_required_+%_final"
+                if has("Banner") && set.constant("active_skill_requires_X_glory") > 0. =>
+            {
+                *self.glory.get_or_insert(1.0) *= (1. + v / 100.).max(0.);
+            }
+            "support_last_gasp_duration_ms" if set.pack_member.is_some() && v > 0. => {
+                self.death_delay = v / 1000.
+            }
+            "support_double_number_of_cooldown_uses" if has("Cooldown") && v == 1. => {
+                self.double_uses = true
+            }
+            "remnant_effect_+%" if has("GeneratesRemnants") => self.remnant_effect += v,
+            "remnant_delay_X_ms" if has("GeneratesRemnants") && v > 0. => {
+                self.remnant_delay += v / 1000.
+            }
+            // Do not pay a redirected pickup to the player. Ally availability is unresolved.
+            "remnants_affect_allies_in_presence_instead" if has("GeneratesRemnants") && v == 1. => {
+                self.shared = true;
+                return false;
+            }
+            "cannot_inflict_elemental_ailments" if has("Hit") && v == 1. => {
+                self.no_elemental_ailments = true
+            }
+            _ => {
+                let Some(ops) = registry.single_ops(id) else {
+                    return false;
+                };
+                // Some native stats produce coupled bonuses. Only commit a complete set.
+                let map = |op| local_mod(op, set, pack, v, distance_known);
+                let Some(entries) = ops.iter().map(map).collect::<Option<Vec<_>>>() else {
+                    return false;
+                };
+                for (target, key, entry) in entries {
+                    self.mods.add(target, key, entry);
+                }
+            }
+        }
+        self.count += 1;
+        true
+    }
+}
+
+fn local_mod(
+    op: &EffectOp,
+    set: &SkillStatSetRecord,
+    pack: &GamePack,
+    roll: f64,
+    distance_known: bool,
+) -> Option<(T, K, ModEntry)> {
+    let EffectOp::Mod {
+        target,
+        key,
+        mode,
+        unit,
+        req,
+        exc,
+        expr,
+        tags,
+    } = op
+    else {
+        return None;
+    };
+    let value = match expr {
+        ValueExpr::Slot(0) => roll,
+        ValueExpr::Const(c) if roll == 1. => *c,
+        _ => return None,
+    };
+    if !distance_known
+        && tags
+            .iter()
+            .any(|t| matches!(t, ModTag::DistanceRamp { .. }))
+    {
+        return None;
+    }
+    let dst = if set.pack_member.is_some() && matches!(target, T::Minion | T::SupportedSkill) {
+        let ctx = CompanionPack::ATTACK;
+        match (key, mode) {
+            (K::Life | K::Damage | K::DamageTaken | K::Speed, M::Inc | M::More)
+                if ctx.matches(*req, *exc) => {}
+            (K::Resist, M::Base)
+                if [TagMask::FIRE, TagMask::COLD, TagMask::LIGHTNING]
+                    .into_iter()
+                    .any(|element| (ctx | TagMask::ELEM | element).matches(*req, *exc)) => {}
+            _ => return None,
+        }
+        T::Minion
+    } else if matches!(target, T::Player | T::SupportedSkill) {
+        let has = |ty: &str| has_ci(&set.skill_types, ty);
+        let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
+        let applies = (match (key, mode) {
+            (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
+            (K::SkillDuration, M::Inc | M::More) => has("Duration"),
+            (K::CooldownRecovery, M::Inc | M::More) => {
+                has("Cooldown") || has("AffectedByCooldownRate")
+            }
+            (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
+            (K::Speed, M::Inc | M::More) => can_cast(set),
+            (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
+                set.constant(BARRAGE_PER_CHARGE) > 0.
+            }
+            (K::SlowPotency, M::Inc) => {
+                has("AppliesCurse")
+                    && pack
+                        .skill_level_slice(&set.effect_id, 0)
+                        .first()
+                        .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
+            }
+            (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
+            | (K::RemnantPickupRange, M::Inc | M::More) => has("GeneratesRemnants"),
+            (K::OnHitChance, M::Base)
+            | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
+            (K::Damage, M::More) => {
+                has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
+            }
+            _ => false,
+        }) && (ctx | TagMask::KNOCKBACK | TagMask::BLIND | TagMask::MAIM)
+            .matches(*req, *exc);
+        if !applies {
+            return None;
+        }
+        T::Player
+    } else {
+        return None;
+    };
+    let entry = ModEntry {
+        skill_only: true,
+        mode: *mode,
+        val: unit.normalize(value),
+        req: *req,
+        exc: *exc,
+        tags: tags.clone(),
+    };
+    Some((dst, *key, entry))
+}

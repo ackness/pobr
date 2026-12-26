@@ -1,12 +1,10 @@
 //! Settle linked support modifiers in the context of their owning skill.
 use std::collections::BTreeMap;
 
-use super::{
-    ModStore, StatSnapshot, mod_store::ModEntry, skill_elem_mask, skill_types_to_mask,
-    survival::Survival,
-};
+use super::{ModStore, StatSnapshot, skill_elem_mask, skill_types_to_mask, survival::Survival};
+use crate::StatSlot;
+use crate::plugins::companions::CompanionPack;
 use crate::resolve::has_ci;
-use crate::{AggMode as M, BindingRegistry, EffectOp, ModTag, StatSlot, ValueExpr};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
 
 const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
@@ -30,6 +28,7 @@ pub(crate) struct LocalBonuses {
     no_elemental_ailments: bool,
     cooldown: f64,
     double_uses: bool,
+    death_delay: f64,
     glory: Option<f64>,
     remnant_effect: f64,
     pickup: f64,
@@ -38,124 +37,11 @@ pub(crate) struct LocalBonuses {
     shared: bool,
 }
 
-impl LocalBonuses {
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-
-    pub fn bind(
-        &mut self,
-        slot: &StatSlot,
-        set: &SkillStatSetRecord,
-        registry: &BindingRegistry,
-        pack: &GamePack,
-        distance_known: bool,
-    ) -> bool {
-        let has = |ty: &str| has_ci(&set.skill_types, ty);
-        let id = slot.stat_id.as_str();
-        let v = slot.value;
-        match id {
-            "support_glory_required_+%_final"
-                if has("Banner")
-                    && set
-                        .constant_stats
-                        .iter()
-                        .any(|(id, v)| id == "active_skill_requires_X_glory" && *v > 0.) =>
-            {
-                *self.glory.get_or_insert(1.0) *= (1. + v / 100.).max(0.);
-            }
-            "support_double_number_of_cooldown_uses" if has("Cooldown") && v == 1. => {
-                self.double_uses = true
-            }
-            "remnant_effect_+%" if has("GeneratesRemnants") => self.remnant_effect += v,
-            "remnant_delay_X_ms" if has("GeneratesRemnants") && v > 0. => {
-                self.remnant_delay += v / 1000.
-            }
-            // Do not pay a redirected pickup to the player. Ally availability is unresolved.
-            "remnants_affect_allies_in_presence_instead" if has("GeneratesRemnants") && v == 1. => {
-                self.shared = true;
-                return false;
-            }
-            "cannot_inflict_elemental_ailments" if has("Hit") && v == 1. => {
-                self.no_elemental_ailments = true
-            }
-            _ => {
-                let Some(
-                    [
-                        EffectOp::Mod {
-                            target: TargetSel::SupportedSkill | TargetSel::Player,
-                            key,
-                            mode,
-                            unit,
-                            req,
-                            exc,
-                            expr: ValueExpr::Slot(0),
-                            tags,
-                        },
-                    ],
-                ) = registry.single_ops(id)
-                else {
-                    return false;
-                };
-                let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
-                let applies = match (key, mode) {
-                    (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
-                    (K::SkillDuration, M::Inc | M::More) => has("Duration"),
-                    (K::CooldownRecovery, M::Inc | M::More) => {
-                        has("Cooldown") || has("AffectedByCooldownRate")
-                    }
-                    (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
-                    (K::Speed, M::Inc | M::More) => can_cast(set),
-                    (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
-                        set.constant(BARRAGE_PER_CHARGE) > 0.
-                    }
-                    (K::SlowPotency, M::Inc) => {
-                        has("AppliesCurse")
-                            && pack
-                                .skill_level_slice(&set.effect_id, 0)
-                                .first()
-                                .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
-                    }
-                    (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
-                    | (K::RemnantPickupRange, M::Inc | M::More) => has("GeneratesRemnants"),
-                    (K::OnHitChance, M::Base)
-                    | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
-                    (K::Damage, M::More) => {
-                        has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
-                    }
-                    _ => false,
-                };
-                if !applies
-                    || !(ctx | TagMask::KNOCKBACK | TagMask::BLIND | TagMask::MAIM)
-                        .matches(*req, *exc)
-                    || (!distance_known
-                        && tags
-                            .iter()
-                            .any(|t| matches!(t, ModTag::DistanceRamp { .. })))
-                {
-                    return false;
-                }
-                self.mods.add(
-                    TargetSel::Player,
-                    *key,
-                    ModEntry {
-                        skill_only: true,
-                        mode: *mode,
-                        val: unit.normalize(v),
-                        req: *req,
-                        exc: *exc,
-                        tags: tags.clone(),
-                    },
-                );
-            }
-        }
-        self.count += 1;
-        true
-    }
-}
+mod links;
 
 pub(crate) struct BuffInput {
     pub(super) id: String,
+    pub(super) pack: Option<CompanionPack>,
     tags: TagMask,
     local: LocalBonuses,
     pub(super) barrage_per_charge: Option<f64>,
@@ -189,6 +75,7 @@ impl BuffInput {
         mut local: LocalBonuses,
         pack: &GamePack,
     ) -> Option<Self> {
+        let companions = CompanionPack::from_grant(set, stats, level.level, pack);
         let remnants = has_ci(&set.skill_types, "GeneratesRemnants");
         let mut take = |id: &str| {
             if remnants {
@@ -248,7 +135,8 @@ impl BuffInput {
         let delay = stat("curse_delay_duration_ms");
         let cast_ms =
             (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
-        if demon_loss_per_minute.is_none()
+        if companions.is_none()
+            && demon_loss_per_minute.is_none()
             && barrage_per_charge.is_none()
             && !remnants
             && local.count == 0
@@ -261,6 +149,7 @@ impl BuffInput {
         }
         Some(Self {
             id: set.effect_id.clone(),
+            pack: companions,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             local,
             barrage_per_charge,
@@ -324,6 +213,8 @@ impl BuffInput {
         snap: &mut StatSnapshot,
         survival: &mut Survival,
         gate: &mut crate::CoverageGate,
+        order: Option<crate::plugins::companions::PackOrder>,
+        primary: bool,
     ) -> BTreeMap<String, f64> {
         let tags = self.tags;
         let l = &self.local;
@@ -331,6 +222,46 @@ impl BuffInput {
         let mut put = |name: &str, value| {
             row.insert(name.to_owned(), value);
         };
+        if let Some(group) = &self.pack {
+            let view = mods.view(TargetSel::Minion, snap);
+            let mv = if primary {
+                view
+            } else {
+                view.for_skill(&l.mods)
+            };
+            let ctx = CompanionPack::ATTACK;
+            let attacking = order.is_none_or(|o| o.attacks);
+            let bonus = order.map_or(1., |o| o.damage);
+            put("pack_size", group.size);
+            put("pack_summon_span", group.span);
+            put("pack_attackers", if attacking { group.size } else { 0. });
+            put("pack_damage_mult", 100. * bonus * mv.mult(K::Damage, ctx));
+            put(
+                "pack_damage_taken_mult",
+                100. * mv.mult(K::DamageTaken, ctx),
+            );
+            put("minion_max_life", group.member.max_life(mv, ctx));
+            put(
+                "minion_elem_resist",
+                group.member.elemental_resistance(mv, ctx),
+            );
+            put(
+                "minion_aps",
+                if attacking {
+                    group.member.base_aps * mv.mult(K::Speed, ctx)
+                } else {
+                    0.
+                },
+            );
+            if group.revival_speed > -100. {
+                // One death with an idle revival timer. Subsequent deaths share that timer.
+                put(
+                    "pack_first_revive",
+                    l.death_delay + 8. / (1. + group.revival_speed / 100.),
+                );
+            }
+            gate.modeled_slots += 3;
+        }
         if let Some(per_minute) = self.demon_loss_per_minute {
             let stacks = snap
                 .vars
