@@ -113,6 +113,9 @@ export function computeReachablePaths(
   const result = new Map<number, number[]>();
 
   const runBfs = (seeds: number[], planeAsc: string | null) => {
+    // Only nodes actually connected to the class/ascendancy start may act as 0-cost anchors;
+    // disconnected allocated notables (e.g. Amulet Anoints) NEVER reset distance or truncate paths.
+    const seedSet = new Set<number>(seeds);
     const parent = new Map<number, number | null>();
     const dist = new Map<number, number>();
     const queue: number[] = [];
@@ -141,7 +144,7 @@ export function computeReachablePaths(
         if (!next || !isSameTreePlane(cur, next, activeAscId)) continue;
         if (next.kind === "class_start") continue;
 
-        const nextDist = allocated.has(nextId) ? 0 : curDist + 1;
+        const nextDist = seedSet.has(nextId) ? 0 : curDist + 1;
         if (nextDist > maxDistance) continue;
         parent.set(nextId, curId);
         dist.set(nextId, nextDist);
@@ -153,7 +156,7 @@ export function computeReachablePaths(
           while (
             trace !== null &&
             trace !== undefined &&
-            !allocated.has(trace)
+            !seedSet.has(trace)
           ) {
             const tn = passiveById.get(trace);
             if (!tn || tn.kind === "class_start" || tn.kind === "ascendancy_start") {
@@ -182,49 +185,42 @@ export function computeReachablePaths(
     if (n && !n.asc) mainAlloc.add(id);
   }
   const mainSeeds: number[] = [];
-  if (mainAlloc.size > 0) {
-    const startOk =
-      startNode !== undefined &&
-      (mainAlloc.has(startNode) ||
-        passiveById.get(startNode)?.out?.some((o) => mainAlloc.has(o)));
-    if (startOk && startNode !== undefined) {
-      const seen = new Set<number>([startNode]);
-      const q: number[] = [startNode];
+  if (startNode !== undefined) {
+    // When class start is known, NEVER fall back to an isolated component (e.g. solo Amulet Anoint).
+    const seen = new Set<number>([startNode]);
+    const q: number[] = [startNode];
+    for (let i = 0; i < q.length; i++) {
+      const cur = q[i]!;
+      mainSeeds.push(cur);
+      for (const nextId of passiveById.get(cur)?.out ?? []) {
+        if (!seen.has(nextId) && mainAlloc.has(nextId)) {
+          seen.add(nextId);
+          q.push(nextId);
+        }
+      }
+    }
+  } else if (mainAlloc.size > 0) {
+    // Fallback ONLY when startNode is genuinely unknown: pick the largest connected component
+    const visited = new Set<number>();
+    let bestComp: number[] = [];
+    for (const seed of mainAlloc) {
+      if (visited.has(seed)) continue;
+      const comp: number[] = [];
+      const q = [seed];
+      visited.add(seed);
       for (let i = 0; i < q.length; i++) {
         const cur = q[i]!;
-        if (mainAlloc.has(cur) || cur === startNode) mainSeeds.push(cur);
+        comp.push(cur);
         for (const nextId of passiveById.get(cur)?.out ?? []) {
-          if (!seen.has(nextId) && mainAlloc.has(nextId)) {
-            seen.add(nextId);
+          if (!visited.has(nextId) && mainAlloc.has(nextId)) {
+            visited.add(nextId);
             q.push(nextId);
           }
         }
       }
-    } else {
-      // Fallback when startNode is unknown/disconnected: pick the largest connected component
-      const visited = new Set<number>();
-      let bestComp: number[] = [];
-      for (const seed of mainAlloc) {
-        if (visited.has(seed)) continue;
-        const comp: number[] = [];
-        const q = [seed];
-        visited.add(seed);
-        for (let i = 0; i < q.length; i++) {
-          const cur = q[i]!;
-          comp.push(cur);
-          for (const nextId of passiveById.get(cur)?.out ?? []) {
-            if (!visited.has(nextId) && mainAlloc.has(nextId)) {
-              visited.add(nextId);
-              q.push(nextId);
-            }
-          }
-        }
-        if (comp.length > bestComp.length) bestComp = comp;
-      }
-      mainSeeds.push(...bestComp);
+      if (comp.length > bestComp.length) bestComp = comp;
     }
-  } else if (startNode !== undefined) {
-    mainSeeds.push(startNode);
+    mainSeeds.push(...bestComp);
   }
   if (mainSeeds.length > 0) runBfs(mainSeeds, null);
 

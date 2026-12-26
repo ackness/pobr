@@ -509,8 +509,15 @@ pub enum ModKey {
 
 impl ModKey {
     pub const fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
-        if matches!(self, Self::Unmodeled)
-            || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
+        if matches!(
+            self,
+            Self::Unmodeled
+                | Self::ResourceGen
+                | Self::CurseEffectOnSelf
+                | Self::LifeOnKillPct
+                | Self::ManaOnKillPct
+                | Self::BlindEffect
+        ) || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
             || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
             || (matches!(mode, AggMode::Override)
@@ -518,7 +525,16 @@ impl ModKey {
                     self,
                     Self::CrossbowBolts | Self::EnergyShield | Self::BaseCritChance
                 ))
-            || (matches!(self, Self::BuffEffect) && !matches!(mode, AggMode::Inc | AggMode::More))
+            || (matches!(self, Self::BuffEffect)
+                && (!matches!(mode, AggMode::Inc | AggMode::More)
+                    || (req.0
+                        & (TagMask::RAGE.0
+                            | TagMask::ARCANE_SURGE.0
+                            | TagMask::AURA.0
+                            | TagMask::CURSE.0))
+                        == 0))
+            || (matches!(self, Self::FlaskRecovery | Self::CharmUtility)
+                && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::AilmentDuration)
                 && (req.0
@@ -546,7 +562,6 @@ impl ModKey {
                         | Self::AreaOfEffect
                         | Self::SkillDuration
                         | Self::MovementSpeed
-                        | Self::ResourceGen
                         | Self::ReservationEfficiency
                         | Self::AilmentChance
                         | Self::AilmentEffect
@@ -573,7 +588,6 @@ impl ModKey {
                         | Self::AreaOfEffect
                         | Self::SkillDuration
                         | Self::MovementSpeed
-                        | Self::ResourceGen
                         | Self::ReservationEfficiency
                         | Self::AilmentChance
                         | Self::AilmentEffect

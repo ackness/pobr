@@ -1627,6 +1627,11 @@ export function BuildProvider({
               ([id]) => id !== effectId,
             );
           }
+          if (next.active_buff_supports) {
+            next.active_buff_supports = next.active_buff_supports.filter(
+              ([id]) => id !== effectId,
+            );
+          }
         } else {
           list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
         }
@@ -1757,15 +1762,31 @@ function syncActiveWeaponSetHand(
   if (paperSlot === "weapon1") {
     entry.weapon1 = itemId;
     delete entry.w1Base;
+    delete entry.w1Quality;
     delete entry.w1ArmourOverride;
     delete entry.w1Packets;
   } else {
     entry.weapon2 = itemId;
     delete entry.w2Base;
+    delete entry.w2Quality;
     delete entry.w2ArmourOverride;
     delete entry.w2Packets;
   }
   return next;
+}
+
+function setHandWeaponQuality(
+  build: BuildSpec,
+  paperSlot: PaperSlotId,
+  quality: number,
+): BuildSpec {
+  if (paperSlot !== "weapon1" && paperSlot !== "weapon2") return build;
+  const q: [number, number] = [
+    build.weapon_quality?.[0] ?? 0,
+    build.weapon_quality?.[1] ?? 0,
+  ];
+  q[paperSlot === "weapon1" ? 0 : 1] = Math.max(0, Math.min(30, quality || 0));
+  return { ...build, weapon_quality: q };
 }
 
   const equipPaperSlotBase = useCallback(
@@ -1789,12 +1810,13 @@ function syncActiveWeaponSetHand(
           null,
           prevItemId,
         );
+        const withBase = setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById);
         return {
           ...stage,
           slotItemIds: nextSlots,
           slotItemTexts: nextTexts,
           weaponSetSlotIds: syncActiveWeaponSetHand(stage, paperSlot, undefined),
-          build: setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById),
+          build: setHandWeaponQuality(withBase, paperSlot, 0),
         };
       });
     },
@@ -1809,17 +1831,18 @@ function syncActiveWeaponSetHand(
         delete nextSlots[paperSlot];
         const nextTexts = { ...(stage.slotItemTexts ?? {}) };
         delete nextTexts[paperSlot];
+        const cleared = clearPaperSlotBase(
+          stage.build,
+          paperSlot,
+          catalog?.baseById,
+          prevItemId,
+        );
         return {
           ...stage,
           slotItemIds: nextSlots,
           slotItemTexts: nextTexts,
           weaponSetSlotIds: syncActiveWeaponSetHand(stage, paperSlot, undefined),
-          build: clearPaperSlotBase(
-            stage.build,
-            paperSlot,
-            catalog?.baseById,
-            prevItemId,
-          ),
+          build: setHandWeaponQuality(cleared, paperSlot, 0),
         };
       });
     },
@@ -1877,6 +1900,7 @@ function syncActiveWeaponSetHand(
               }
             : null;
         next = setPaperSlotPacket(next, paperSlot, packet, prevItemId);
+        next = setHandWeaponQuality(next, paperSlot, parsedMeta.quality ?? 0);
 
         // Preserve previously equipped item in Vault cleanly (clearing its assignedSlot) and avoid duplicates!
         const existingVault = stage.vaultItems ?? [];
@@ -1994,6 +2018,8 @@ function syncActiveWeaponSetHand(
         weapon2: outW2,
         w1Base: b1 ? [b1.slot, b1.baseId] : undefined,
         w2Base: b2 ? [b2.slot, b2.baseId] : undefined,
+        w1Quality: stage.build.weapon_quality?.[0] ?? 0,
+        w2Quality: stage.build.weapon_quality?.[1] ?? 0,
         w1ArmourOverride: findArmourOverride(b1),
         w2ArmourOverride: findArmourOverride(b2),
         w1Packets: collectHandPackets("weapon1", outW1),
@@ -2050,6 +2076,7 @@ function syncActiveWeaponSetHand(
         hand: "weapon1" | "weapon2",
         itemId: string | undefined,
         stashedBase: [SlotKind, string] | undefined,
+        stashedQuality: number | undefined,
         stashedArmourOverride:
           | [SlotKind, string, [number, number, number, number]]
           | undefined,
@@ -2058,17 +2085,19 @@ function syncActiveWeaponSetHand(
         itemId?: string;
         slot?: SlotKind;
         baseId: string | null;
+        quality: number;
         armourOverride?: [SlotKind, string, [number, number, number, number]];
         rawText?: string;
         packets: SourcePacket[];
       }> => {
-        if (!itemId && !stashedBase) return { baseId: null, packets: [] };
+        if (!itemId && !stashedBase) return { baseId: null, quality: 0, packets: [] };
         const item = itemId ? vaultById.get(itemId) : undefined;
         if (stashedBase || (stashedPackets && stashedPackets.length > 0)) {
           return {
             itemId,
             slot: stashedBase?.[0],
             baseId: stashedBase?.[1] ?? null,
+            quality: stashedQuality ?? item?.quality ?? 0,
             armourOverride: stashedArmourOverride
               ? [
                   stashedArmourOverride[0],
@@ -2087,7 +2116,7 @@ function syncActiveWeaponSetHand(
               : [],
           };
         }
-        if (!item) return { baseId: null, packets: [] };
+        if (!item) return { baseId: null, quality: 0, packets: [] };
         const low = item.baseName.trim().toLowerCase();
         const baseHit = catalog?.raw.bases.find(
           (b) =>
@@ -2132,6 +2161,7 @@ function syncActiveWeaponSetHand(
           itemId,
           slot: equipSlot,
           baseId,
+          quality: item.quality ?? 0,
           armourOverride,
           rawText: item.rawText,
           packets:
@@ -2161,6 +2191,7 @@ function syncActiveWeaponSetHand(
           "weapon1",
           incoming.weapon1,
           incoming.w1Base,
+          incoming.w1Quality,
           incoming.w1ArmourOverride,
           incoming.w1Packets,
         ),
@@ -2168,6 +2199,7 @@ function syncActiveWeaponSetHand(
           "weapon2",
           incoming.weapon2,
           incoming.w2Base,
+          incoming.w2Quality,
           incoming.w2ArmourOverride,
           incoming.w2Packets,
         ),
@@ -2222,6 +2254,7 @@ function syncActiveWeaponSetHand(
             else delete nextSlotTexts[hand];
           }
         }
+        nextBuild.weapon_quality = [h1.quality, h2.quality];
 
         const sc = { ...(nextBuild.scenario ?? {}) };
         const conds: NonNullable<typeof sc.conditions> = (

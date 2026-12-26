@@ -184,6 +184,16 @@ describe("passivePlanner filtering and multi-point optimization", () => {
     // Disconnected anoint 500 MUST NOT allow pathing to 501 or 502!
     expect(paths.has(501)).toBe(false);
     expect(paths.has(502)).toBe(false);
+
+    // Codex P1 #8a: Solo isolated anoint with known startNode NEVER falls back to the anoint component!
+    const soloAnointPaths = computeReachablePaths(graph, new Set([500]), "", 1, 1);
+    expect([...soloAnointPaths.keys()]).toEqual([10]);
+    expect(soloAnointPaths.has(501)).toBe(false);
+
+    // Codex P1 #8b: Reaching an isolated anoint (node 21) along a path MUST NOT reset distance to 0
+    // or truncate the travel prefix [10, 20] needed to connect to node 22!
+    const bridgeAnointPaths = computeReachablePaths(graph, new Set([1, 21]), "", 1, 6);
+    expect(bridgeAnointPaths.get(22)).toEqual([10, 20, 21, 22]);
     // Normal connected nodes still reachable
     expect(paths.has(11)).toBe(true);
     expect(paths.has(30)).toBe(true);

@@ -2363,4 +2363,144 @@ Implicits: 0
         r_base.metrics[&MetricId::LifeRegen],
         r_sup.metrics[&MetricId::LifeRegen]
     );
+
+    // Codex Wave-2 P1 #1: Unknown damage qualifiers (`body_armour_grants_thorns_damage_+%`, `hazard_damage_+%`)
+    // MUST NOT fall through to global player damage.
+    for pid in [20195_u32, 11015] {
+        let rep = Session::open_with_pack(
+            BuildSpec {
+                allocated_passives: vec![pid],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        approx(rep.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+        assert!(!rep.complete, "passive {pid} must fail closed");
+    }
+
+    // Codex Wave-2 P1 #2: Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
+    // MUST NOT bind to ConditionKey::Always.
+    let r_blind = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![4467],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    approx(r_blind.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+    assert!(!r_blind.complete);
+    let r_gem = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![32976],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[
+        MetricId::MaxLife,
+        MetricId::MaxMana,
+        MetricId::MovementSpeed,
+    ]);
+    approx(r_gem.metrics[&MetricId::MaxLife], 1000.0, 1e-6);
+    approx(r_gem.metrics[&MetricId::MaxMana], 300.0, 1e-6);
+    approx(r_gem.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
+    assert!(!r_gem.complete);
+
+    // Codex Wave-2 P1 #3: Unconsumed `ResourceGen` passives must fail closed.
+    for pid in [21453_u32, 5663, 59596] {
+        let rep = Session::open_with_pack(
+            BuildSpec {
+                allocated_passives: vec![pid],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        assert!(
+            !rep.complete,
+            "unconsumed ResourceGen passive {pid} must be incomplete"
+        );
+    }
+
+    // Codex Wave-2 P1 #4: `remnant_effect_+%` & `parried_magnitude_+%` MUST NOT pollute Rage.
+    for pid in [21121_u32, 20414] {
+        let mut b = BuildSpec {
+            allocated_passives: vec![pid],
+            ..Default::default()
+        };
+        b.scenario.vars.insert(pobr_core::ScenarioVar::Rage, 30.0);
+        let rep = Session::open_with_pack(b, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        approx(rep.metrics[&MetricId::CombinedDps], 292.5, 1e-6);
+        assert!(
+            !rep.complete,
+            "non-rage BuffEffect passive {pid} must fail closed"
+        );
+    }
+
+    // Codex Wave-2 P1 #5: Squire equipment packets MUST NOT add Life to non-Squire minions.
+    let mut b_sq_conflict = BuildSpec {
+        has_squire: true,
+        active_minion: Some((
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
+            20,
+            1,
+        )),
+        ..Default::default()
+    };
+    let r_sk_base = Session::open_with_pack(b_sq_conflict.clone(), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionMaxLife]);
+    b_sq_conflict.packets.push(pobr_core::SourcePacket {
+        instance_id: pobr_core::SourceInstanceId("import_squire_3_0".into()),
+        domain: pobr_core::SourceDomain::Item {
+            slot: pobr_core::SlotKind::Armour,
+            is_local_section: false,
+        },
+        slots: vec![pobr_core::StatSlot {
+            stat_id: "base_maximum_life".into(),
+            value: 100.0,
+            is_local: false,
+        }],
+        provenance: pobr_core::Provenance::default(),
+    });
+    let r_sk_with_sq = Session::open_with_pack(b_sq_conflict, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MinionMaxLife]);
+    approx(
+        r_sk_with_sq.metrics[&MetricId::MinionMaxLife],
+        r_sk_base.metrics[&MetricId::MinionMaxLife],
+        1e-6,
+    );
+    assert!(!r_sk_with_sq.complete);
+
+    // Codex Wave-2 P1 #6: Orphan `active_buff_supports` MUST NOT emit Vitality II life regen.
+    let r_orphan_bs = Session::open_with_pack(
+        BuildSpec {
+            active_buff_supports: vec![(
+                "HeraldOfAshPlayer".into(),
+                "SupportVitalityPlayerTwo".into(),
+            )],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::LifeRegen]);
+    approx(r_orphan_bs.metrics[&MetricId::LifeRegen], 0.0, 1e-6);
+    assert!(!r_orphan_bs.complete);
+    assert!(
+        r_orphan_bs
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "orphan_buff_support")
+    );
 }

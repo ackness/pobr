@@ -471,7 +471,10 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
                 || pkt.instance_id.0.starts_with("import_squire_")
                 || pkt.instance_id.0.starts_with("ui_slot:squire_")
             {
-                PKT_MINION
+                b(
+                    build.minion.as_ref().is_some_and(|m| m.is_squire),
+                    PKT_MINION,
+                )
             } else {
                 PKT_PLAYER
                     | b(

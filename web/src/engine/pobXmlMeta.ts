@@ -94,9 +94,11 @@ export interface ParsedItemMeta {
 export interface WeaponSetHandSlots {
   weapon1?: string;
   weapon2?: string;
-  /** Stashed lossless engine bases, defence overrides & packets captured when switching away. */
+  /** Stashed lossless engine bases, quality, defence overrides & packets captured when switching away. */
   w1Base?: [SlotKind, string];
   w2Base?: [SlotKind, string];
+  w1Quality?: number;
+  w2Quality?: number;
   w1ArmourOverride?: [SlotKind, string, [number, number, number, number]];
   w2ArmourOverride?: [SlotKind, string, [number, number, number, number]];
   w1Packets?: SourcePacket[];

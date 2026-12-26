@@ -25,6 +25,8 @@ pub struct MinionSpec {
     pub deals_no_damage: bool,
     /// True for a background companion (e.g. secondary Summon Squire) that should not absorb main-skill supports.
     pub is_secondary: bool,
+    /// True ONLY when this minion actor is the Knight's Squire companion (gates `import_squire_*` / `ui_slot:squire_*`).
+    pub is_squire: bool,
 }
 
 impl Default for MinionSpec {
@@ -42,6 +44,7 @@ impl Default for MinionSpec {
             skill_types: Vec::new(),
             deals_no_damage: false,
             is_secondary: false,
+            is_squire: false,
         }
     }
 }

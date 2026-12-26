@@ -1425,6 +1425,7 @@ impl<'a> ResolveCtx<'a> {
                 "Companion".into(),
             ],
             is_secondary: !is_main,
+            is_squire: true,
             ..Default::default()
         });
     }
@@ -1572,8 +1573,30 @@ impl<'a> ResolveCtx<'a> {
         {
             return;
         }
+        let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
+        let active_buff_ids: BTreeSet<&str> = self
+            .out
+            .active_buffs
+            .iter()
+            .map(|(e, _)| e.as_str())
+            .collect();
         let mut buff_sup_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (bf, sup) in &self.out.active_buff_supports {
+            if pack.primary_skill_set(sup).is_none() {
+                let k = format!("buff_support:{bf}:{sup}");
+                self.unsup.log0(k, sup, "unknown_buff_support");
+                continue;
+            }
+            if !active_buff_ids.contains(bf.as_str()) {
+                let k = format!("buff_support:{bf}:{sup}");
+                let r = if pack.primary_skill_set(bf).is_none() {
+                    "unknown_active_buff"
+                } else {
+                    "orphan_buff_support"
+                };
+                self.unsup.log0(k, bf, r);
+                continue;
+            }
             buff_sup_map
                 .entry(bf.clone())
                 .or_default()
@@ -1583,9 +1606,13 @@ impl<'a> ResolveCtx<'a> {
         let mut emitted_buff_sups = BTreeSet::<String>::new();
         let mut extra_curse_eff = 0.0_f64;
         for (bf, sups) in &buff_sup_map {
-            let is_curse_bf = pack
-                .primary_skill_set(bf)
-                .is_some_and(|s| has_ci(&s.skill_types, "AppliesCurse"));
+            let Some(bf_set) = pack.primary_skill_set(bf) else {
+                continue;
+            };
+            if has_ci(&bf_set.skill_types, "Banner") && !banner_planted {
+                continue;
+            }
+            let is_curse_bf = has_ci(&bf_set.skill_types, "AppliesCurse");
             for sup in sups {
                 let Some(sset) = pack.primary_skill_set(sup) else {
                     continue;
@@ -1640,7 +1667,6 @@ impl<'a> ResolveCtx<'a> {
                     .log(k, id, f64::from(*q), "conflicting_duplicate_buff");
             }
         }
-        let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let valour = self
             .out
             .scenario
