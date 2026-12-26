@@ -1,6 +1,6 @@
 import type { useBuild } from "./BuildProvider";
 import type { CatalogIndex, LocaleNameMaps } from "./catalog";
-import { detectModLocale, type ParsedItemMeta } from "./pobXmlMeta";
+import { detectModLocale, parseRawItemText, type ParsedItemMeta } from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -15,7 +15,14 @@ import {
   type DecodedEquipment,
   type PaperSlotId,
 } from "./presets";
-import type { SimulationPatch, BuildSpec, EvalReport, MetricId } from "./types";
+import type {
+  BuildSpec,
+  EvalReport,
+  LineDecode,
+  MetricId,
+  SimulationPatch,
+  UiBaseItem,
+} from "./types";
 import type { Locale } from "../i18n/types";
 
 const resistances = ["fire_res", "cold_res", "lightning_res", "chaos_res"] as const;
@@ -38,21 +45,61 @@ export interface Impact {
   after: Snapshot;
 }
 
+// Unlike PoB text, a game clipboard has separators and no Implicits count.
+const clipboardRarity: Record<string, string> = {
+  普通: "NORMAL",
+  魔法: "MAGIC",
+  稀有: "RARE",
+  传奇: "UNIQUE",
+  傳奇: "UNIQUE",
+  独特: "UNIQUE",
+  獨特: "UNIQUE",
+  遗物: "RELIC",
+  遺物: "RELIC",
+};
+const clipboardField =
+  /^(?:Item Class|Rarity|Quality(?: \([^)]+\))?|Armour|Evasion Rating|Energy Shield|Block Chance|Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|Weapon Range|Requirements|Level|Str|Dex|Int|Sockets|Item Level|物品类别|物品種類|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|需求|等[级級]|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
+
+export function parseEquipmentText(id: string, rawText: string) {
+  const text = rawText
+    .replace(
+      /^稀\s*有\s*度\s*[:：](.*)$/m,
+      (_, rarity: string) => `Rarity: ${clipboardRarity[rarity.replace(/\s/g, "")] ?? rarity}`,
+    )
+    .replace(/^品[质質]\s*[:：]/m, "Quality:");
+  const item = parseRawItemText(id, text);
+  item.rawText = rawText;
+  if (/^\s*Implicits:\s*\d+/im.test(text)) return item;
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !clipboardField.test(l));
+  item.title = lines.shift() ?? item.title;
+  const named =
+    item.rarity === "RARE" ||
+    item.rarity === "UNIQUE" ||
+    (item.rarity === "MAGIC" && lines[1]?.startsWith("--------"));
+  item.baseName =
+    named && lines[0] && !lines[0].startsWith("--------") ? lines.shift()! : item.title;
+  item.explicits = lines.filter((l) => !l.startsWith("--------"));
+  return item;
+}
+
 export function findItemBase(
   item: ParsedItemMeta,
   catalog: CatalogIndex | null,
-  names: LocaleNameMaps,
+  names: LocaleNameMaps | ((id: string) => string),
 ) {
   const name = item.baseName.trim().toLowerCase();
   let best;
   let length = 0;
   for (const base of catalog?.raw.bases ?? []) {
     if (base.id.includes("Gamble")) continue;
-    for (const label of [
-      base.name,
-      names["zh-CN"].base_items?.[base.id],
-      names["zh-TW"].base_items?.[base.id],
-    ]) {
+    const localized =
+      typeof names === "function"
+        ? [names(base.id)]
+        : [names["zh-CN"].base_items?.[base.id], names["zh-TW"].base_items?.[base.id]];
+    for (const label of [base.name, ...localized]) {
       if (!label) continue;
       const key = label.toLowerCase();
       if (key === name) return base;
@@ -67,6 +114,23 @@ export function findItemBase(
     }
   }
   return best;
+}
+
+export function fitsSlot(slot: PaperSlotId, base: UiBaseItem) {
+  return PAPER_SLOT_MAP.get(slot)!.allowedGroups.includes(base.slot_group);
+}
+
+export function replacementSlots(engine: Engine, base: UiBaseItem, selected: PaperSlotId) {
+  const occupied = occupiedSlots(engine);
+  const compatible = PAPER_SLOTS.filter(({ id }) => fitsSlot(id, base));
+  const squire = isSquireSlot(selected) && compatible.some(({ id }) => isSquireSlot(id));
+  return compatible
+    .filter(
+      (slot) =>
+        isSquireSlot(slot.id) === squire &&
+        (slot.section !== "extra" || occupied.includes(slot) || slot.id === selected),
+    )
+    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
 }
 
 function normalizeRollRanges(line: string): string {
@@ -94,30 +158,46 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
     .filter((l) => l && !/^(?:Bonded:|羁绊[:：]|羈絆[:：]|Grants Skill:|Allocates )/i.test(l));
 }
 
+export function resolveEquipmentLines(
+  item: ParsedItemMeta,
+  lines: LineDecode[],
+  picked: Record<number, number> = {},
+) {
+  const resolved = lines.flatMap((line, i) => {
+    const choice =
+      line.status === "resolved"
+        ? line
+        : line.status === "ambiguous" && i in picked
+          ? line.candidates[picked[i]]
+          : undefined;
+    return choice?.slots.length ? [choice.slots] : [];
+  });
+  const total = Math.max(lines.length, item.implicits.length + item.explicits.length);
+  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+}
+
 export async function decodeEquipment(
   engine: Pick<ReturnType<typeof useBuild>, "catalog" | "decodeItemText" | "build">,
   slot: PaperSlotId,
   item: ParsedItemMeta,
   baseId: string | null,
   language: Locale,
+  signal?: AbortSignal,
 ) {
   const kind = baseId
     ? engineSlotForBase(slot, baseId, engine.catalog?.baseById)
     : PAPER_SLOT_MAP.get(slot)!.engineSlot;
   const text = equipmentLines(item, !!baseId && !engine.build.skip_base_implicits).join("\n");
-  const locale = detectModLocale(text, language);
-  const decoded = text ? await engine.decodeItemText(text, locale, kind) : [];
-  const slots = decoded.flatMap((d) => (d.status === "resolved" ? d.slots : []));
+  const locale = detectModLocale(text, detectModLocale(item.rawText, language));
+  const lines = text ? await engine.decodeItemText(text, locale, kind, signal) : [];
+  signal?.throwIfAborted();
   return {
     baseId,
     rawText: item.rawText,
-    slots,
+    lines,
     locale,
     quality: item.quality ?? 0,
-    omitted:
-      item.implicits.length +
-      item.explicits.length -
-      decoded.filter((d) => d.status === "resolved").length,
+    ...resolveEquipmentLines(item, lines),
   };
 }
 
@@ -144,6 +224,8 @@ export function equipmentProbe(engine: Engine, { slot, item }: Change) {
   const { build, catalog, slotItemIds } = engine;
   const previous = slotItemIds[slot];
   const bases = catalog?.baseById;
+  const base = item?.baseId && bases?.get(item.baseId);
+  if (base && !fitsSlot(slot, base)) throw new RangeError("Incompatible equipment slot");
   const old = assignBasesToPaperSlots(build.equipped_bases, bases, engine).get(slot);
   const spec = item
     ? replaceSlotItem(build, slot, bases, previous, item, engine)

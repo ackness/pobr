@@ -533,6 +533,8 @@ export const en = {
   "items.pasteAmbiguous": "{count} ambiguous",
   "items.pasteUnmatched": "{count} unmatched",
   "items.pasteDetectedBase": "Matched Base: {name}",
+  "items.unknownBase": "Base not recognized. Paste the full item text, including its base type.",
+  "items.noSlot": "This item can’t be equipped here.",
   "items.weaponSet": "Weapon Set",
   "items.weaponQuality": "Weapon Quality %",
   "items.plannerTitle": "Slot Base Planner",

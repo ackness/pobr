@@ -9,6 +9,7 @@ import {
   decodeEquipment,
   evaluateEquipment,
   findItemBase,
+  fitsSlot,
   type Impact,
 } from "../../engine/equipment";
 import type { ItemRarity, ParsedItemMeta } from "../../engine/pobXmlMeta";
@@ -16,6 +17,7 @@ import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { ImpactSummary } from "./EquipmentImpact";
+import { useEquipItem } from "./ItemDecode";
 
 const RARITY_CARD_BORDER: Record<ItemRarity, string> = {
   NORMAL: "border-[var(--rarity-normal)]/35 hover:border-[var(--rarity-normal)]/65",
@@ -47,13 +49,14 @@ export function ItemVault({
     translateName,
     translateMod,
     vaultItems,
-    applyDecodedSlotItem,
+    decodeItemText,
     deleteVaultItem,
     notify,
     build,
   } = engine;
   const { t, locale } = useI18n();
   const equipped = equippedItems(engine);
+  const equipItem = useEquipItem();
   const manifest = useArtManifest();
   const [vaultSearch, setVaultSearch] = useState("");
   const [tryOnResult, setTryOnResult] = useState<{
@@ -67,7 +70,7 @@ export function ItemVault({
     setTryOnResult(undefined);
     setTryOnLoadingId(undefined);
     return () => running.current?.abort();
-  }, [build, selectedSlot]);
+  }, [build, selectedSlot, catalog, localeNames, locale, decodeItemText, vaultItems]);
   // Filter vault items (matches both English original & localized names)
   const filteredVault = useMemo(() => {
     const q = vaultSearch.trim().toLowerCase();
@@ -89,44 +92,30 @@ export function ItemVault({
     }
     const target = item.assignedSlot ?? selectedSlot;
     const base = findItemBase(item, catalog, localeNames);
-    if (base && !PAPER_SLOT_MAP.get(target)!.allowedGroups.includes(base.slot_group)) {
-      notify(t("trade.skipped", { count: 1 }), "warning");
+    if (base && !fitsSlot(target, base)) {
+      notify(t("items.noSlot"), "warning");
       return;
     }
+    running.current?.abort();
     const controller = new AbortController();
     running.current = controller;
+    const { signal } = controller;
     setTryOnLoadingId(item.id);
     try {
-      const decoded = await decodeEquipment(engine, target, item, base?.id ?? null, locale);
-      if (controller.signal.aborted) return;
+      const decoded = await decodeEquipment(engine, target, item, base?.id ?? null, locale, signal);
+      if (signal.aborted) return;
       if (equip) {
-        applyDecodedSlotItem(
-          target,
-          decoded.baseId,
-          item.rawText,
-          decoded.slots,
-          decoded.locale,
-          item.id,
-          decoded.omitted,
-        );
+        if (!equipItem(target, decoded, item.id)) return;
         select(target);
         handleHoverVaultItem(null);
-        notify(
-          t("items.pasteApply", { slot: t(PAPER_SLOT_MAP.get(target)!.labelKey) }),
-          "positive",
-        );
       } else {
-        const [impact] = await evaluateEquipment(
-          engine,
-          [{ slot: target, item: decoded }],
-          controller.signal,
-        );
-        setTryOnResult({ itemId: item.id, impact, omitted: decoded.omitted });
+        const [impact] = await evaluateEquipment(engine, [{ slot: target, item: decoded }], signal);
+        if (!signal.aborted) setTryOnResult({ itemId: item.id, impact, omitted: decoded.omitted });
       }
     } catch {
-      if (!controller.signal.aborted) notify(t("results.errorTitle"), "negative");
+      if (!signal.aborted) notify(t("results.errorTitle"), "negative");
     } finally {
-      if (!controller.signal.aborted) setTryOnLoadingId(undefined);
+      if (!signal.aborted) setTryOnLoadingId(undefined);
     }
   };
   return (

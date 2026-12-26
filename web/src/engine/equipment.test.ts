@@ -6,8 +6,11 @@ import {
   evaluateEquipment,
   findItemBase,
   occupiedSlots,
+  parseEquipmentText,
+  replacementSlots,
+  resolveEquipmentLines,
 } from "./equipment";
-import { assignBasesToPaperSlots, createBlankBuild, replaceSlotItem } from "./presets";
+import { assignBasesToPaperSlots, createBlankBuild, replaceSlotItem, type PaperSlotId } from "./presets";
 import type { SimulationPatch, BuildSpec, SourcePacket } from "./types";
 import { uniqueDrafts } from "./uniqueDrafts";
 import { parseTradeItems } from "./trade";
@@ -37,6 +40,49 @@ const ring = "Metadata/Items/Rings/FourRing1";
 const ring2 = "Metadata/Items/Rings/FourRing2";
 
 describe("equipment comparison", () => {
+  test("a pasted ring previews both positions and keeps only unresolved lines in coverage", async () => {
+    const base = { name: "Iron Ring", id: ring, slot_group: "ring" };
+    const slots = [{ stat_id: "life", value: 20, is_local: false }];
+    const ctx = {
+      ...engine(createBlankBuild()),
+      catalog: { baseById: new Map([[ring, base]]) },
+      decodeItemText: async (text: string, locale: string, kind: string) => {
+        expect([text, locale, kind]).toEqual(["Life\nUnknown", "en", "jewellery"]);
+        return [{ status: "ambiguous", candidates: [{ slots }] }, { status: "unmatched" }];
+      },
+      evalBatch: async (patches: SimulationPatch[][]) => {
+        expect(patches).toHaveLength(3);
+        return { metric_ids: ["max_life"], values: [50, 70, 60], complete: [true, true, true] };
+      },
+    };
+    const positions = (selected: PaperSlotId) =>
+      replacementSlots(ctx, base, selected).map((s) => s.id);
+    expect(positions("weapon1")).toEqual(["ring1", "ring2"]);
+    expect(positions("ring2")).toEqual(["ring2", "ring1"]);
+    const raw =
+      "Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\nItem Level: 80\n--------\nLife\nUnknown";
+    const parsed = parseEquipmentText("paste", raw);
+    expect(parsed.baseName).toBe(base.name);
+    const decoded = await decodeEquipment(ctx, "ring1", parsed, ring, "en");
+    expect(decoded.omitted).toBe(2);
+    const item = { ...decoded, ...resolveEquipmentLines(parsed, decoded.lines, { 0: 0 }) };
+    expect(() => equipmentProbe(ctx, { slot: "weapon1", item })).toThrow(RangeError);
+    const rows = await evaluateEquipment(
+      ctx,
+      positions("weapon1").map((slot) => ({ slot, item })),
+    );
+    expect(rows.map(({ after }) => [after.metrics.max_life, after.complete])).toEqual([
+      [70, false],
+      [60, false],
+    ]);
+    const { spec } = equipmentProbe(ctx, { slot: "ring2", item });
+    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw } });
+    expect(spec.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_slot:ring2", value: 1 });
+    const controller = new AbortController();
+    const late = decodeEquipment(ctx, "ring2", parsed, ring, "en", controller.signal);
+    controller.abort();
+    await expect(late).rejects.toThrow();
+  });
   test("replacing a white flask keeps its own quality and clears the old base", () => {
     const old = "Metadata/Items/Flasks/FourFlaskLife1";
     const baseId = "Metadata/Items/Flasks/FourFlaskLife9";
@@ -239,13 +285,17 @@ describe("trade item import", () => {
   test("resolves bases across locales and forwards signed Chinese resistances to the decoder", async () => {
     const [{ item }] = parseTradeItems(JSON.stringify(source));
     const base = { name: "Iron Ring", id: ring, slot_group: "ring" };
-    expect(
-      findItemBase(
-        item,
-        { raw: { bases: [base] } },
-        { en: {}, "zh-CN": { base_items: { [ring]: "铁戒指" } }, "zh-TW": {} },
-      ),
-    ).toEqual(base);
+    const names = {
+      en: {},
+      "zh-CN": { base_items: { [ring]: "铁戒指" } },
+      "zh-TW": { base_items: { [ring]: "鐵戒指" } },
+    };
+    for (const candidate of [
+      item,
+      parseEquipmentText("cn", "物品类别: 戒指\n稀 有 度: 魔法\n强壮的铁戒指\n--------\n力量 +5"),
+      parseEquipmentText("tw", "物品種類: 戒指\n稀有度：稀有\n測試\n鐵戒指\n--------\n力量 +5"),
+    ])
+      expect(findItemBase(candidate, { raw: { bases: [base] } }, names)).toEqual(base);
     const ctx = {
       catalog: null,
       build: { ...createBlankBuild(), skip_base_implicits: true },
