@@ -442,7 +442,8 @@ pub(crate) fn evaluate_pipeline(
         g.modeled_slots = g.modeled_slots.saturating_sub(actors.unexecuted.len());
         g.unsupported.extend(actors.unexecuted.iter().cloned());
     }
-    let (survival, snap) = survival::evaluate_survival(build, &actors);
+    let (survival, snap, flasks) =
+        survival::evaluate_survival(build, &actors, flasks, &mut resolved.coverage_gate);
     let hits = stage3_hand_hits(build, &resolved, &actors, &snap);
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
@@ -492,18 +493,6 @@ pub(crate) fn evaluate_pipeline(
         0.0
     };
 
-    let player = actors.mods.view(TargetSel::Player, &snap);
-    let flasks = flasks
-        .into_iter()
-        .filter_map(|f| {
-            f.settle(
-                player,
-                &survival,
-                build.scenario.charm_event,
-                &mut resolved.coverage_gate,
-            )
-        })
-        .collect();
     StageOutputs {
         buff_stats: BTreeMap::new(),
         flasks,
@@ -572,11 +561,12 @@ fn stage1_resolve(
                         PKT_SKILL_SRC,
                     )
             });
-        let mut item = flasks
-            .iter_mut()
-            .find(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
+        let item = flasks
+            .iter()
+            .position(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
         let (bound, pkt_gate) = registry.bind_with_local(pkt, |stat| {
-            item.as_deref_mut().is_some_and(|f| f.bind(stat))
+            pkt_flags & PKT_PLAYER != 0
+                && (item.is_some_and(|i| flasks[i].bind(stat)) || flasks::bind_use(flasks, stat))
         });
         gate.merge(pkt_gate);
         for eff in bound {
@@ -1072,6 +1062,7 @@ fn resolve_5elem_hit(
         gain_as_cold_instead: p.flag(FlagId::GainAllAsColdInstead, skill_ctx),
         ..Default::default()
     };
+    conv.gain_all_as[DamageType::Physical.idx()] = snap.bloodwell_gain_pct;
     for c in &actors.conversions {
         let Some(pct) = skill_ctx
             .matches(c.req, c.exc)

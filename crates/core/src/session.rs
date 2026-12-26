@@ -723,11 +723,17 @@ fn project_metric(
         MetricId::MaxWard => out.survival.max_ward,
         MetricId::ThornsDamage => out.survival.thorns_damage,
         MetricId::ReservationEfficiency => out.survival.reservation_efficiency,
-        MetricId::FlaskRecoveryMult => out.survival.flask_recovery_mult,
-        MetricId::FlaskManaRecoveryMult => out.survival.flask_mana_recovery_mult,
-        MetricId::FlaskLifeRecoveryRateMult => out.survival.flask_life_recovery_rate_mult,
-        MetricId::FlaskManaRecoveryRateMult => out.survival.flask_mana_recovery_rate_mult,
-        MetricId::FlaskEsRecoveryMult => out.survival.flask_es_recovery_mult,
+        MetricId::FlaskRecoveryMult => player.flask_recovery(life_flask) * 100.,
+        MetricId::FlaskManaRecoveryMult => player.flask_recovery(mana_flask) * 100.,
+        MetricId::FlaskLifeRecoveryRateMult => mult(K::FlaskRecoveryRate, life_flask),
+        MetricId::FlaskManaRecoveryRateMult => mult(K::FlaskRecoveryRate, mana_flask),
+        MetricId::FlaskEsRecoveryMult => {
+            if player.flag(crate::FlagId::LifeFlaskRecoversEs, T::NONE) {
+                player.flask_recovery(life_flask) * 100.
+            } else {
+                0.
+            }
+        }
         MetricId::FlaskChargesPerMin => player.eval(K::ChargesPerMinute, T::FLASK, 0.0).max(0.0),
         MetricId::LifeFlaskChargesPerMin => {
             player.eval(K::ChargesPerMinute, life_flask, 0.0).max(0.0)

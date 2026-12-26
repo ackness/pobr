@@ -3510,16 +3510,8 @@ Used when you become Frozen
     })
     .into();
     b.packets.push(local);
-    b.packets.push(SourcePacket {
-        instance_id: SourceInstanceId("disabled".into()),
-        domain: SourceDomain::Passive,
-        provenance: Provenance::default(),
-        slots: vec![StatSlot {
-            stat_id: "cannot_use_charms".into(),
-            value: 1.,
-            is_local: false,
-        }],
-    });
+    b.packets
+        .push(passive_pkt("disabled", &[("cannot_use_charms", 1.)]));
     let updated = eval(&b);
     assert!(updated.complete, "{:?}", updated.coverage_gate.unsupported);
     for f in &updated.flasks {
@@ -3536,6 +3528,34 @@ Used when you become Frozen
             assert!(!f.triggered);
         }
     }
+    let mut use_flask = b.clone();
+    use_flask.packets.push(passive_pkt(
+        "on_use",
+        &[
+            ("flasks_%_chance_to_not_consume_charges", 20.),
+            ("mana_recovery_from_flasks_also_recovers_life_%", 10.),
+            (
+                "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+                100.,
+            ),
+        ],
+    ));
+    for (time, guard) in [(0., 341.), (4., 0.)] {
+        use_flask
+            .scenario
+            .vars
+            .insert(pobr_core::ScenarioVar::SecondsSinceManaFlaskUse, time);
+        let r = eval_pack(&pack, use_flask.clone(), &[MetricId::GuardPool]);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
+        approx(f.life, 34.1, 1e-6);
+        approx(
+            f.on_use["expected_uses_from_full"],
+            f64::from(f.uses_from_full) * 1.25,
+            1e-6,
+        );
+        approx(r.metrics[&MetricId::GuardPool], guard, 1e-6);
+    }
     b.equipped_bases
         .push((SlotKind::Flask, life.base_id.clone()));
     let duplicate = eval(&b);
@@ -3547,6 +3567,54 @@ Used when you become Frozen
             .iter()
             .any(|u| u.stat_id == "local_max_charges_+%")
     );
+}
+
+#[test]
+fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
+    use pobr_core::ScenarioVar::{SecondsSinceManaFlaskUse, SkillLifeCost};
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let id = "Metadata/Items/Flasks/FourFlaskManaUnique1";
+    let mut item = passive_pkt(
+        "bloodwell",
+        &[
+            (
+                "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds",
+                8.,
+            ),
+            (
+                "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs",
+                3.,
+            ),
+            ("unique_local_flask_recovers_no_mana", 1.),
+            ("local_max_charges_+%", 200.),
+        ],
+    );
+    item.domain = SourceDomain::Item {
+        slot: SlotKind::Flask,
+        is_local_section: true,
+    };
+    item.provenance.entity_id = id.into();
+    let mut b = BuildSpec {
+        equipped_bases: vec![(SlotKind::Flask, id.into())],
+        packets: vec![item],
+        ..Default::default()
+    };
+    b.scenario.vars.insert(SkillLifeCost, 59.);
+    for (time, bonus) in [(None, 1.), (Some(0.), 1.15), (Some(8.), 1.)] {
+        if let Some(t) = time {
+            b.scenario.vars.insert(SecondsSinceManaFlaskUse, t);
+        }
+        let r = eval_pack(&pack, b.clone(), &[MetricId::CombinedDps]);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        let f = &r.flasks[0];
+        assert_eq!(
+            (f.charges_used, f.mana, f.on_use["charges_from_skill"]),
+            (150, 0., 15.)
+        );
+        approx(r.metrics[&MetricId::CombinedDps], 225. * bonus, 1e-6);
+    }
 }
 
 #[test]

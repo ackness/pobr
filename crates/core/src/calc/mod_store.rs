@@ -50,6 +50,7 @@ pub(crate) struct StatSnapshot {
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub enemy_distance: Option<f64>,
     pub intimidate_pct: f64,
+    pub bloodwell_gain_pct: f64,
 }
 
 impl StatSnapshot {
@@ -129,6 +130,12 @@ impl StatSnapshot {
         }
     }
 
+    pub(crate) fn within(&self, clock: ScenarioVar, seconds: f64) -> bool {
+        self.vars
+            .get(&clock)
+            .is_some_and(|t| (0.0..seconds).contains(t))
+    }
+
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         match cond {
             ConditionKey::DualWielding => self.dual_wielding,
@@ -189,7 +196,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 val = cap.map_or(raw, |c| raw.min(c));
             }
             ModTag::During(since) => {
-                if !(0.0..val).contains(snap.vars.get(&since)?) {
+                if !snap.within(since, val) {
                     return None;
                 }
             }

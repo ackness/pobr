@@ -5,7 +5,7 @@ use crate::rules::{ConditionKey, FlagId, ModKey, TagMask, TargetSel};
 use crate::types::{DamageType, SlotKind};
 
 use super::mod_store::StatSnapshot;
-use super::{ActorInputs, BuildSpec};
+use super::{ActorInputs, BuildSpec, FlaskReport, flasks};
 
 const INHERENT_MANA_REGEN_FRAC_PS: f64 = 0.04;
 const INHERENT_BLOCK_CHANCE_MAX: f64 = 50.0;
@@ -44,11 +44,6 @@ pub(crate) struct Survival {
     pub max_ward: f64,
     pub thorns_damage: f64,
     pub reservation_efficiency: f64,
-    pub flask_recovery_mult: f64,
-    pub flask_mana_recovery_mult: f64,
-    pub flask_life_recovery_rate_mult: f64,
-    pub flask_mana_recovery_rate_mult: f64,
-    pub flask_es_recovery_mult: f64,
     pub flask_instant_pct: f64,
     pub flask_charge_on_kill_chance: f64,
     pub charm_utility_mult: f64,
@@ -145,7 +140,9 @@ fn class_base_attributes(class_name: &str) -> (f64, f64, f64) {
 pub(super) fn evaluate_survival(
     build: &BuildSpec,
     actors: &ActorInputs,
-) -> (Survival, StatSnapshot) {
+    items: Vec<flasks::Equipped<'_>>,
+    gate: &mut crate::CoverageGate,
+) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
     let mods = &actors.mods;
     let mut snap = StatSnapshot::from_build(build);
@@ -355,6 +352,12 @@ pub(super) fn evaluate_survival(
     if snap.has_cond(ConditionKey::EnemyIntimidated) || p.flag(F::Intimidate, none) {
         snap.intimidate_pct = 10. * p.mult(K::IntimidateEffect, none);
     }
+    let mut uses = flasks::Uses::default();
+    let v = mods.view(TargetSel::Player, &snap);
+    for item in items {
+        item.settle(v, &snap, build.scenario.charm_event, gate, &mut uses);
+    }
+    snap.bloodwell_gain_pct = uses.bloodwell;
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];
     let penalty = build.scenario.base_resistance_penalty;
@@ -392,11 +395,11 @@ pub(super) fn evaluate_survival(
     };
     let es_bypass = (v.eval(K::EsBypassPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let eff_es = max_es * (1.0 - es_bypass);
-    let guard_pool = v.eval(K::GuardPool, none, 0.0).max(0.0);
+    let guard_pool = v.eval(K::GuardPool, none, 0.0).max(uses.guard);
     let active_guard = if snap.has_cond(ConditionKey::GuardActive) {
         guard_pool
     } else {
-        0.0
+        uses.guard
     };
     let full_pool = (max_life + eff_es + mom_pool + active_guard).max(0.0);
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
@@ -661,24 +664,6 @@ pub(super) fn evaluate_survival(
     let max_ward = vu.eval(K::Ward, none, body_ward).max(0.0);
     let thorns_damage = vu.eval(K::Thorns, TM::THORNS, 0.0).max(0.0);
     let reservation_efficiency = 100.0 * vu.mult(K::ReservationEfficiency, none);
-    let mana_reg_to_flask = if vu.flag(F::ManaRegenToManaFlask, none) {
-        vu.inc(K::ManaRegen, none).max(0.0)
-    } else {
-        0.0
-    };
-    let flask_recovery_mult = (100.0 + vu.inc(K::FlaskRecovery, TM::FLASK | TM::LIFE)).max(0.0)
-        * vu.more(K::FlaskRecovery, TM::FLASK | TM::LIFE);
-    let flask_mana_recovery_mult = if vu.flag(F::FlaskNoManaRecovery, none) {
-        0.0
-    } else {
-        (100.0 + vu.inc(K::FlaskRecovery, TM::FLASK | TM::MANA) + mana_reg_to_flask).max(0.0)
-            * vu.more(K::FlaskRecovery, TM::FLASK | TM::MANA)
-    };
-    let flask_es_recovery_mult = if vu.flag(F::LifeFlaskRecoversEs, none) {
-        flask_recovery_mult
-    } else {
-        0.0
-    };
     let flask_instant_pct = vu
         .eval(K::FlaskInstantPct, TM::FLASK, 0.0)
         .clamp(0.0, 100.0);
@@ -779,13 +764,6 @@ pub(super) fn evaluate_survival(
             max_ward,
             thorns_damage,
             reservation_efficiency,
-            flask_recovery_mult,
-            flask_mana_recovery_mult,
-            flask_life_recovery_rate_mult: 100.0
-                * vu.mult(K::FlaskRecoveryRate, TM::FLASK | TM::LIFE),
-            flask_mana_recovery_rate_mult: 100.0
-                * vu.mult(K::FlaskRecoveryRate, TM::FLASK | TM::MANA),
-            flask_es_recovery_mult,
             flask_instant_pct,
             flask_charge_on_kill_chance,
             charm_utility_mult,
@@ -822,5 +800,6 @@ pub(super) fn evaluate_survival(
             enemy_unlucky_damage_chance,
         },
         snap,
+        uses.reports,
     )
 }

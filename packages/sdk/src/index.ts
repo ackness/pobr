@@ -196,6 +196,7 @@ export interface FlaskReport {
   instant_pct: number;
   trigger: CharmEvent | null;
   triggered: boolean;
+  on_use?: Record<string, number>;
 }
 
 export interface EvalReport {

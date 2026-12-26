@@ -40,9 +40,10 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
 
   return <>
     {section(t("local.flasks"), (report.flasks ?? []).map(
-      ({ base_index, base_id, trigger, triggered, life, mana, instant_pct, ...stats }) => [
+      ({ base_index, base_id, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [
         `${base_index}:${base_id}`, localizeBase(base_id), {
           ...stats,
+          ...on_use,
           ...(life ? { life } : {}),
           ...(mana ? { mana } : {}),
           ...(instant_pct ? { instant_pct } : {}),

@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{BuildSpec, Survival, mod_store::ModView};
+use super::{BuildSpec, StatSnapshot, mod_store::ModView};
 use crate::resolve::UnsupLog;
 use crate::{
-    CoverageGate, FlagId, FlaskProps, GamePack, ModKey as K, SlotKind, StatSlot, TagMask as T,
+    ConditionKey, CoverageGate, FlagId, FlaskProps, GamePack, ModKey as K, ScenarioVar as V,
+    SlotKind, StatSlot, TagMask as T,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +65,27 @@ pub struct FlaskReport {
     pub instant_pct: f64,
     pub trigger: Option<CharmEvent>,
     pub triggered: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub on_use: BTreeMap<String, f64>,
+}
+
+#[derive(Default)]
+pub(super) struct Uses {
+    pub reports: Vec<FlaskReport>,
+    pub guard: f64,
+    pub bloodwell: f64,
+}
+
+impl ModView<'_> {
+    pub(crate) fn flask_recovery(self, tags: T) -> f64 {
+        let mana = tags == T::FLASK | T::MANA;
+        let regen = if mana && self.flag(FlagId::ManaRegenToManaFlask, T::NONE) {
+            self.inc(K::ManaRegen, T::NONE).max(0.)
+        } else {
+            0.
+        };
+        self.mult_with_inc(K::FlaskRecovery, tags, regen)
+    }
 }
 
 #[derive(Default)]
@@ -71,7 +93,16 @@ struct Rolls {
     count: usize,
     capacity: f64,
     cost: f64,
-    consumes_all: bool,
+    bloodwell_seconds: f64,
+    charges_per_life_pct: f64,
+    mana_overflow: bool,
+    low_bonus: f64,
+    life_cost: f64,
+    mana_cost: f64,
+    no_mana: bool,
+    guard: f64,
+    transfer: f64,
+    retain: f64,
     gain: f64,
     generated: f64,
     duration: f64,
@@ -122,18 +153,67 @@ pub(super) fn equipped<'a>(build: &'a BuildSpec, pack: Option<&GamePack>) -> Vec
     unique
 }
 
+// These effects need an actual recovery amount or use count, unlike character multipliers.
+pub(super) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> bool {
+    if !slot.stat_id.contains("flask") || slot.value < 0. {
+        return false;
+    }
+    let mut used = false;
+    for item in items.iter_mut().filter(|f| f.slot == SlotKind::Flask) {
+        let r = &mut item.rolls;
+        let dst = match (slot.stat_id.as_str(), item.base.life > 0) {
+            ("using_mana_flask_grants_%_recovery_amount_as_guard_for_4s", false)
+            | ("gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use", true) => {
+                &mut r.guard
+            }
+            ("life_recovery_from_flasks_also_recovers_mana_%", true)
+            | ("mana_recovery_from_flasks_also_recovers_life_%", false) => &mut r.transfer,
+            ("flasks_%_chance_to_not_consume_charges", _) if r.retain + slot.value < 100. => {
+                &mut r.retain
+            }
+            _ => continue,
+        };
+        *dst += slot.value;
+        used = true;
+    }
+    used
+}
+
 impl Equipped<'_> {
     pub(super) fn bind(&mut self, slot: &StatSlot) -> bool {
         let r = &mut self.rolls;
         let v = slot.value;
         let charm = self.slot == SlotKind::Charm;
         match slot.stat_id.as_str() {
-            // The charge cost is known, but Bloodwell's combat effect is still unsupported.
             "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds"
-                if !charm && v > 0.0 =>
+                if self.base.mana > 0 && v > 0. =>
             {
-                r.consumes_all = true;
-                return false;
+                r.bloodwell_seconds = v
+            }
+            "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs"
+                if self.base.mana > 0 && v > 0. =>
+            {
+                r.charges_per_life_pct += v
+            }
+            "local_unique_flask_mana_flask_recovery_can_overcap_mana_during_flask_effect"
+                if self.base.mana > 0 && v == 1. =>
+            {
+                r.mana_overflow = true
+            }
+            "unique_local_flask_recovers_no_mana" if self.base.mana > 0 && v == 1. => {
+                r.no_mana = true
+            }
+            "local_flask_removes_%_of_life_recovery_from_mana_on_use" if self.base.life > 0 => {
+                r.mana_cost += v
+            }
+            "local_flask_removes_%_of_mana_recovery_from_life_on_use" if self.base.mana > 0 => {
+                r.life_cost += v
+            }
+            "local_flask_amount_to_recover_+%_when_on_low_life" if self.base.life > 0 => {
+                r.low_bonus += v
+            }
+            "local_flask_amount_to_recover_+%_when_on_low_mana" if self.base.mana > 0 => {
+                r.low_bonus += v
             }
             "local_max_charges_+%" => r.capacity += v,
             "local_charges_used_+%" => r.cost += v,
@@ -162,20 +242,29 @@ impl Equipped<'_> {
     pub(super) fn settle(
         self,
         p: ModView<'_>,
-        s: &Survival,
+        snap: &StatSnapshot,
         event: Option<CharmEvent>,
         gate: &mut CoverageGate,
-    ) -> Option<FlaskReport> {
+        uses: &mut Uses,
+    ) {
         let base = self.base;
         let r = self.rolls;
         let charm = self.slot == SlotKind::Charm;
-        let (tags, rate) = if charm {
-            (T::CHARM, 100.0)
-        } else if base.life > 0 {
-            (T::FLASK | T::LIFE, s.flask_life_recovery_rate_mult)
+        let (tags, low, clock) = if base.life > 0 {
+            (
+                T::FLASK | T::LIFE,
+                ConditionKey::OnLowLife,
+                V::SecondsSinceLifeFlaskUse,
+            )
         } else {
-            (T::FLASK | T::MANA, s.flask_mana_recovery_rate_mult)
+            (
+                T::FLASK | T::MANA,
+                ConditionKey::OnLowMana,
+                V::SecondsSinceManaFlaskUse,
+            )
         };
+        let tags = if charm { T::CHARM } else { tags };
+        let rate = p.mult(K::FlaskRecoveryRate, tags);
         let factor = |pct: f64| (1.0 + pct / 100.0).max(0.0);
         let quality = factor(f64::from(self.quality));
         // Local and character charge costs are rounded at their own stages.
@@ -188,7 +277,7 @@ impl Equipped<'_> {
         };
         let max_charges = charges(f64::from(base.max_charges) * factor(r.capacity));
         let local = charges(f64::from(base.charges_used) * factor(r.cost));
-        let charges_used = if r.consumes_all {
+        let charges_used = if r.bloodwell_seconds > 0. {
             max_charges
         } else {
             charges(f64::from(local) * p.mult(K::ChargesUsed, tags))
@@ -208,12 +297,23 @@ impl Equipped<'_> {
             time / factor(r.rate)
         };
         let duration = p.mult(K::ItemDuration, tags);
-        let seconds = (local_time * 10.0).round() / 10.0 * duration * 100.0 / rate;
+        let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
         let instant_pct = (r.instant + p.base(K::FlaskInstantPct, tags)).clamp(0.0, 100.0);
         let instant = instant_pct / 100.0;
         let amount = quality * factor(r.recovery) * (instant + (1.0 - instant) * duration);
-        let life = f64::from(base.life) * amount * s.flask_recovery_mult / 100.0;
-        let mana = f64::from(base.mana) * amount * s.flask_mana_recovery_mult / 100.0;
+        let amount = amount
+            * p.flask_recovery(tags)
+            * if snap.has_cond(low) {
+                factor(r.low_bonus)
+            } else {
+                1.
+            };
+        let life = f64::from(base.life) * amount;
+        let mana = if r.no_mana {
+            0.
+        } else {
+            f64::from(base.mana) * amount
+        };
         if charges_used == 0
             || max_charges == 0
             || !seconds.is_finite()
@@ -228,9 +328,60 @@ impl Equipped<'_> {
                 "invalid_flask_parameters",
             );
             gate.modeled_slots = gate.modeled_slots.saturating_sub(r.count);
-            return None;
+            return;
         }
-        Some(FlaskReport {
+        let mut on_use = BTreeMap::new();
+        let mut put = |name: &str, value| {
+            on_use.insert(name.to_owned(), value);
+        };
+        let mut extra = 0.;
+        if !charm && uses_from_full > 0 {
+            let recovery = (life + mana) / 100.;
+            extra = recovery * r.transfer.max(0.);
+            let guard = recovery * r.guard.max(0.);
+            if guard > 0. {
+                put("guard_4s", guard);
+                if snap.within(clock, 4.) {
+                    uses.guard = uses.guard.max(guard);
+                }
+            }
+            if r.mana_overflow {
+                let current = snap.max_mana * (1. - snap.var(V::MissingManaPct) / 100.);
+                put(
+                    "overflow_mana",
+                    ((current + mana) - snap.max_mana).clamp(0., snap.max_mana.max(0.) * 0.5),
+                );
+            }
+            if r.bloodwell_seconds > 0. {
+                let bonus = f64::from(charges_used / 10);
+                put("bloodwell_gain_pct", bonus);
+                if snap.within(clock, r.bloodwell_seconds) {
+                    uses.bloodwell = uses.bloodwell.max(bonus);
+                }
+            }
+            if r.charges_per_life_pct > 0. && snap.max_life > 0. {
+                let pct = (100. * snap.var(V::SkillLifeCost) / snap.max_life).floor();
+                put(
+                    "charges_from_skill",
+                    (pct * gain * r.charges_per_life_pct).clamp(0., f64::from(max_charges)),
+                );
+            }
+            if r.retain > 0. {
+                put(
+                    "expected_uses_from_full",
+                    f64::from(uses_from_full) / (1. - r.retain / 100.),
+                );
+            }
+            for (name, value) in [
+                ("life_removed", recovery * r.life_cost),
+                ("mana_removed", recovery * r.mana_cost),
+            ] {
+                if value > 0. {
+                    put(name, value);
+                }
+            }
+        }
+        uses.reports.push(FlaskReport {
             base_index: self.index,
             base_id: self.id.to_owned(),
             max_charges,
@@ -238,12 +389,19 @@ impl Equipped<'_> {
             uses_from_full,
             charge_gain_mult: gain * 100.0,
             charges_per_minute,
-            life,
-            mana,
+            on_use,
+            life: life + if base.mana > 0 { extra } else { 0. },
+            mana: mana + if base.life > 0 { extra } else { 0. },
             instant_pct,
-            duration_seconds: if instant_pct == 100.0 { 0.0 } else { seconds },
+            duration_seconds: if r.bloodwell_seconds > 0. {
+                r.bloodwell_seconds
+            } else if instant_pct == 100.0 {
+                0.0
+            } else {
+                seconds
+            },
             trigger: r.trigger,
             triggered: uses_from_full > 0 && event.is_some() && event == r.trigger,
-        })
+        });
     }
 }

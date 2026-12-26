@@ -28,7 +28,7 @@ For a trial change, stage an operation in **Config** and select **Simulate What-
 
 ## Inspect damage and sources
 
-**Calcs → Metrics** shows each flask or charm starting at full charges. Select a single charm event in **Config** to see which equipped charms can trigger. This preview does not assume continuous uptime or apply a permanent damage bonus. Duplicate bases with indistinguishable modifiers appear in the coverage report.
+**Calcs → Metrics** shows each flask or charm starting at full charges. In **Config**, choose a charm event or enter seconds since a flask use. Leave the time blank to preview a full-charge use without activating Guard or Bloodwell. Enter 0 for the instant of use. Charges gained from a skill assume an empty flask and the specified upfront life cost. Expected uses include the chance to conserve charges. Duplicate bases with indistinguishable modifiers appear in the coverage report.
 
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
