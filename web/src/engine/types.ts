@@ -362,7 +362,10 @@ export const COMBAT_CONDS = [
 ] as const;
 
 export const ENEMY_CONDS = [
+  "enemy_magic",
+  "enemy_rare",
   "enemy_rare_or_unique",
+  "enemy_in_banner",
   "enemy_cursed",
   "enemy_marked",
   "enemy_bleeding",

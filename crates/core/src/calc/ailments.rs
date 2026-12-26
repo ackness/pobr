@@ -124,7 +124,7 @@ pub(super) fn compute_ailments_dot(
                 .copied()
                 .fold(f64::INFINITY, f64::min);
         }
-        (1.0 - r.clamp(-200.0, 90.0) / 100.0).max(0.0)
+        (1.0 - (r + snap.exposures[dt.idx()]).clamp(-200.0, 90.0) / 100.0).max(0.0)
     };
     let [fire_res, phys_res, chaos_res] =
         [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(res_m);

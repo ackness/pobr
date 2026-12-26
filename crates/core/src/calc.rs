@@ -30,6 +30,7 @@ use crate::rules::{
 use crate::types::{DamageType, SlotKind, SourceDomain, SourcePacket, StatOrigin};
 
 pub(crate) const ACTION_MOVEMENT: &str = "movement_speed_+%_final_while_performing_action";
+pub(crate) const EXPOSURE: f64 = 30.;
 pub const SERVER_TICK_S: f64 = 0.033;
 
 /// Generic spell hit baseline resolved from `GamePack.skill_levels` (`cast_time_ms` + `level_stats`).
@@ -501,6 +502,14 @@ pub(crate) fn evaluate_pipeline(
         buff_stats.insert(buff.id, row);
     }
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let mut skill_use = std::mem::take(&mut snap.costs);
+    snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
+        ctx,
+        build.scenario.enemy_exposures,
+        |name, v| {
+            skill_use.insert(name.into(), v);
+        },
+    );
     let rage_left = snap.check_requirements(&actors.mods);
     let usage = SkillUse::new(
         resolved.action,
@@ -515,8 +524,7 @@ pub(crate) fn evaluate_pipeline(
     let hit_dps = rates.damage_per_second(build, hits.hands.iter().map(|h| h.hit.avg_hit))
         * hits.shotgun_mult;
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
-    let mut skill_use = usage.report(rates.combined_aps, rage_left);
-    skill_use.append(&mut snap.costs);
+    skill_use.extend(usage.report(rates.combined_aps, rage_left));
     if let Some(interval) = rates.cooldown.seconds {
         skill_use.insert("interval_seconds".into(), interval);
     }
@@ -1472,20 +1480,6 @@ fn resolve_5elem_hit(
                 dt,
                 DamageType::Fire | DamageType::Cold | DamageType::Lightning
             );
-            let exp_mult = (1.0 + p.inc(ModKey::ExposureEffect, dt_ctx) / 100.0).max(0.0);
-            let raw_exp = if is_elem
-                && build.scenario.enemy_exposures[i] == 0.0
-                && p.flag(FlagId::ExposureOnHit, dt_ctx)
-            {
-                -20.0
-            } else {
-                build.scenario.enemy_exposures[i]
-            };
-            let eff_exp = if raw_exp < 0.0 {
-                (raw_exp - p.base(ModKey::ExposureEffect, dt_ctx)) * exp_mult
-            } else {
-                raw_exp * exp_mult
-            };
             let base_er = if dt == DamageType::Lightning
                 && p.flag(FlagId::EnemyLightningResEqualsYours, dt_ctx)
             {
@@ -1495,7 +1489,7 @@ fn resolve_5elem_hit(
             } else {
                 build.scenario.enemy_resists[i]
             };
-            let raw_res = base_er + e.base(ModKey::EnemyResist, dt_ctx) + eff_exp;
+            let raw_res = base_er + e.base(ModKey::EnemyResist, dt_ctx) + snap.exposures[i];
             let mut res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
                 (-raw_res).clamp(-200.0, 90.0)
             } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {

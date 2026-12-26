@@ -1456,7 +1456,7 @@ fn parse_pob_config(
                         }
                         ailments |= 1 << (i - 2);
                     }
-                    6..=8 if b => sc.enemy_exposures[i - 5] = -20.0,
+                    6..=8 if b => sc.enemy_exposures[i - 5] = -crate::calc::EXPOSURE,
                     9..=11 if b => {
                         let ci = i - 9;
                         let v = V::CHARGES[ci];
@@ -2133,11 +2133,11 @@ fn parse_skills(
                 .push((first_gem.skill_id.clone(), first_gem.level, others));
         }
         let main_sid = chosen_gem(grp).map_or("", |c| c.skill_id.as_str());
-        // A persistent pack stays enabled when another group becomes the main skill.
+        // Keep independently projected groups enabled when the selected skill changes.
         let skip_main = is_main_grp
             && !pack
                 .and_then(|p| p.primary_skill_set(main_sid))
-                .is_some_and(|s| s.pack_member.is_some());
+                .is_some_and(crate::SkillStatSetRecord::projects_buff);
         for gem in grp
             .gems
             .iter()
@@ -2154,15 +2154,7 @@ fn parse_skills(
                 unsup.log(k, &gem.skill_id, f64::from(gem.level), "missing_game_pack");
                 continue;
             };
-            let eff_id = gem
-                .skill_id
-                .strip_suffix("ReservationPlayer")
-                .map(|s| format!("{s}Player"))
-                .filter(|c| {
-                    p.primary_skill_set(c)
-                        .is_some_and(|s| has_ci(&s.skill_types, "Banner"))
-                })
-                .unwrap_or_else(|| gem.skill_id.clone());
+            let eff_id = gem.skill_id.clone();
             let Some(ss) = p.primary_skill_set(&eff_id) else {
                 let k = format!("secondary_skill:{i}:{}", gem.skill_id);
                 unsup.log(

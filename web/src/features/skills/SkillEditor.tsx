@@ -13,7 +13,6 @@ import { formatMetricValue } from "../../engine/format";
 import type { ParsedGemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import {
   applySkillGroupToBuild,
-  canonicalBuffEffectId,
   isBuffLikeSkill,
 } from "../../engine/skillGroups";
 import type { BuildSpec, MetricId, UiSkillEntry } from "../../engine/types";
@@ -90,14 +89,13 @@ function inspectGroup(
   if (!group && entry) targets.push(entry);
   for (const { skillId, enabled } of active) {
     if (!skillId) continue;
-    const canonical = canonicalBuffEffectId(skillId, catalog);
     const direct = catalog?.skillById.get(skillId);
     if (direct) targets.push(direct);
-    if (canonical !== skillId) {
-      const effect = catalog?.skillById.get(canonical);
+    for (const id of direct?.additional_granted_effects ?? []) {
+      const effect = catalog?.skillById.get(id);
       if (effect) targets.push(effect);
     }
-    if (enabled && isBuffLikeSkill(skillId, catalog)) buffs.add(canonical);
+    if (enabled && isBuffLikeSkill(skillId, catalog)) buffs.add(skillId);
   }
   const compatible =
     catalog?.supportSkills.filter(
@@ -227,9 +225,7 @@ export function SkillEditor({
       <div className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
         {rows.map((gem) => {
           const { skillId, index, isSupport } = gem;
-          const info =
-            catalog?.skillById.get(skillId) ??
-            catalog?.skillById.get(canonicalBuffEffectId(skillId, catalog));
+          const info = catalog?.skillById.get(skillId);
           const name = skillId ? localizeSkill(skillId) : gem.nameSpec;
           const key = isSupport ? skillId : index;
           const detail = isSupport

@@ -398,6 +398,9 @@ impl BuffInput {
             put("prevent_elemental_ailments", 1.0);
         }
         p.glory(tags, &mut put);
+        let exposures = (l.mods.contains(K::ExposureDuration)
+            || l.mods.contains(K::BannerExposure))
+        .then(|| p.exposures(tags, [0.; 5], &mut put));
         let stages = snap
             .var(crate::ScenarioVar::WindDancerStacks)
             .floor()
@@ -532,6 +535,9 @@ impl BuffInput {
                 put("purple_flame_gain_pct", gain);
                 snap.gain_all_as[crate::DamageType::Chaos.idx()] += gain;
             }
+        }
+        if let Some(exposures) = exposures {
+            snap.exposures = exposures;
         }
         snap.charged_repeats += charged_repeats;
         gate.modeled_slots += l.count;

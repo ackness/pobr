@@ -6,20 +6,9 @@ import type { BuildSpec, SimulationPatch } from "./types";
 import { createEntryId } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 
-/** Maps PoB2 reservation skill IDs (e.g. `WarBannerReservationPlayer`) to canonical buff IDs (`WarBannerPlayer`). */
-export function canonicalBuffEffectId(skillId: string, catalog: CatalogIndex | null): string {
-  if (skillId.endsWith("ReservationPlayer")) {
-    const candidate = `${skillId.slice(0, -"ReservationPlayer".length)}Player`;
-    const entry = catalog?.skillById.get(candidate);
-    if (entry?.types?.includes("Banner")) return candidate;
-  }
-  return skillId;
-}
-
 /** Returns true when a skill acts as a persistent buff, aura, herald, banner, or curse in `active_buffs`. */
 export function isBuffLikeSkill(skillId: string, catalog: CatalogIndex | null): boolean {
-  const eff = canonicalBuffEffectId(skillId, catalog);
-  const entry = catalog?.skillById.get(eff);
+  const entry = catalog?.skillById.get(skillId);
   if (!entry || entry.is_support) return false;
   const types = entry.types ?? [];
   if (types.includes("CreatesPackCompanion")) return true;
@@ -51,11 +40,9 @@ function extractGroupBuffs(
       supports.push(g.skillId);
       continue;
     }
-    if (!isBuffLikeSkill(g.skillId, catalog)) continue;
-    const eff = canonicalBuffEffectId(g.skillId, catalog);
-    if (seen.has(eff)) continue;
-    seen.add(eff);
-    buffs.push({ id: eff, level: g.level, quality: g.quality });
+    if (!isBuffLikeSkill(g.skillId, catalog) || seen.has(g.skillId)) continue;
+    seen.add(g.skillId);
+    buffs.push({ id: g.skillId, level: g.level, quality: g.quality });
   }
   return { buffs, supports };
 }

@@ -21,7 +21,7 @@ import { useEquipment } from "./useEquipment";
 import { useSkillGroups } from "./skillGroups";
 import { importStage } from "./importBuild";
 import { detectEnemyTier, useBuildEdits } from "./buildEdits";
-export { canonicalBuffEffectId, isBuffLikeSkill, applySkillGroupToBuild } from "./skillGroups";
+export { isBuffLikeSkill, applySkillGroupToBuild } from "./skillGroups";
 export { ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./buildEdits";
 
 export const WORKBENCH_ROUTES = [

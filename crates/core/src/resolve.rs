@@ -113,17 +113,6 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
     "movement_speed_while_performing_action_locked_duration_%"
 );
-const BUFF_SUP_PLAYER_MAP: &str = concat!(
-    "support_clarity_mana_regeneration_rate_+%:mana_regeneration_rate_+%|",
-    "support_vitality_life_regeneration_rate_per_minute_%:life_regeneration_rate_per_minute_%|",
-    "support_cannibalism_recover_%_maximum_life_on_kill:recover_%_maximum_life_on_kill|",
-    "support_tempered_valour_%_armour_to_apply_to_elemental_damage:armour_%_applies_to_fire_cold_lightning_damage|",
-    "support_tempered_valour_deflection_rating_%_of_evasion_rating:base_deflection_rating_%_of_evasion_rating|",
-    "support_precision_accuracy_rating_+%:accuracy_rating_+%|",
-    "support_herbalism_life_recovery_+%_from_life_flasks:flask_life_to_recover_+%|",
-    "support_thorns_spirit_cost_thorns_damage_+%:thorns_damage_+%"
-);
-
 const OFF_HAND_SHIELD_STATS: [&str; 6] = [
     "off_hand_weapon_minimum_physical_damage",
     "off_hand_weapon_maximum_physical_damage",
@@ -444,13 +433,13 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.out.active_skill_types = set.skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
-        if set.pack_member.is_some() {
-            if ctx.out.minion.take().is_some() {
+        if set.projects_buff() {
+            if set.pack_member.is_some() && ctx.out.minion.take().is_some() {
                 ctx.unsup.log0("minion", eid, "unverified_pack_member");
             }
-            // Let the selected member own its links, otherwise settle them on the pack.
+            // Keep one owner for links, even when the group is also selected for inspection.
             ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
-            if ctx.out.active_minion.is_none() {
+            if set.pack_member.is_none() || ctx.out.active_minion.is_none() {
                 ctx.out
                     .linked_support_levels
                     .retain(|(id, level)| *level != 1 || !ctx.out.linked_supports.contains(id));
@@ -1771,8 +1760,7 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let q = i32::from(out.skill_quality).saturating_add(bonus_q).max(0);
-            if set.pack_member.is_some() {
-                // A selected pack uses the same group projection as a background pack.
+            if set.projects_buff() {
                 out.active_buffs.retain(|(id, _)| id != eid);
                 out.active_buff_qualities.retain(|(id, _)| id != eid);
                 out.active_buffs.push((eid.to_owned(), rec.level));
@@ -2195,9 +2183,9 @@ impl<'a> ResolveCtx<'a> {
         }
 
         let mut bonuses = BTreeMap::new();
-        let mut global_supports = BTreeSet::new();
+        let persistent = BTreeSet::from(["Persistent", "Buff"]);
         for (bf, sups) in links {
-            let Some(buff) = pack.primary_skill_set(bf) else {
+            let Some((owner, buff)) = pack.buff_set(bf) else {
                 continue;
             };
             let has = |ty: &str| has_ci(&buff.skill_types, ty);
@@ -2205,9 +2193,15 @@ impl<'a> ResolveCtx<'a> {
             let count = sups.len();
             let sets: Vec<_> = sups.values().copied().collect();
             let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
-            if buff.pack_member.is_some() {
-                let (minion, _) = eval_actor_rpn(&buff.minion_skill_types, &sets, true);
-                for (active, child) in eligible.iter_mut().zip(minion) {
+            let minion = buff.pack_member.is_some();
+            if minion || owner.effect_id != buff.effect_id {
+                let types = if minion {
+                    &buff.minion_skill_types
+                } else {
+                    &owner.skill_types
+                };
+                let (other, _) = eval_actor_rpn(types, &sets, minion);
+                for (active, child) in eligible.iter_mut().zip(other) {
                     *active |= child;
                 }
             }
@@ -2239,22 +2233,17 @@ impl<'a> ResolveCtx<'a> {
                     if v == 0.0 {
                         continue;
                     }
-                    if let Some((_, dst)) = BUFF_SUP_PLAYER_MAP
-                        .split('|')
-                        .filter_map(|s| s.split_once(':'))
-                        .find(|&(key, _)| key == id)
-                    {
-                        player.push(global_slot(dst, v));
-                        continue;
-                    }
                     match id {
-                        _ if eligible && self.registry.grants_player_buff(id) => {
-                            if global_supports.insert(sup) {
-                                player.push(slot);
-                            } else {
-                                self.unsup
-                                    .log(instance.clone(), id, v, "duplicate_global_support");
-                            }
+                        // Explicit active_buffs can be sustained by another gem in the group.
+                        _ if self.registry.grants_player_buff(id)
+                            && (eligible
+                                || eval_skill_type_rpn(
+                                    &persistent,
+                                    &set.allowed_skill_types,
+                                    false,
+                                )) =>
+                        {
+                            player.push(slot);
                         }
                         "curse_effect_+%" if has("AppliesCurse") => bonus.curse += v,
                         "aura_effect_+%" if has("Aura") || has("Banner") => bonus.aura += v,
@@ -2319,6 +2308,7 @@ impl<'a> ResolveCtx<'a> {
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut bonuses = self.buff_bonuses();
+        let mut global_supports = BTreeSet::new();
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
             BTreeMap::new(),
@@ -2384,12 +2374,22 @@ impl<'a> ResolveCtx<'a> {
                 }
                 continue;
             }
-            let Some(ss) = pack.primary_skill_set(&eff) else {
+            let Some((_, ss)) = pack.buff_set(&eff) else {
                 let s = format!("active_buff:{eff}");
                 u.log(inst, s, f64::from(lvl), "unknown_active_buff");
                 continue;
             };
-            let Some(lv_rec) = pack.find_skill_level(&eff, 0, lvl) else {
+            if ss.effect_id != eff
+                && self
+                    .out
+                    .active_buffs
+                    .iter()
+                    .any(|(id, _)| id == &ss.effect_id)
+            {
+                u.log0(inst, &eff, "duplicate_granted_buff");
+                continue;
+            }
+            let Some(lv_rec) = pack.find_skill_level(&ss.effect_id, 0, lvl) else {
                 u.log(inst.clone(), inst, f64::from(lvl), "unknown_skill_level");
                 continue;
             };
@@ -2463,7 +2463,12 @@ impl<'a> ResolveCtx<'a> {
             );
             // Only a valid, active parent can grant character-wide modifiers.
             for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
-                self.emit_skill(id, support, player, Some(PKT_PLAYER));
+                if global_supports.insert(&support.effect_id) {
+                    self.emit_skill(id, support, player, Some(PKT_PLAYER));
+                } else {
+                    self.unsup
+                        .log0(id, &support.effect_id, "duplicate_global_support");
+                }
             }
             if let Some((set, local)) = bonus.granted
                 && !local.is_empty()

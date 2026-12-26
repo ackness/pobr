@@ -261,10 +261,7 @@ pub(super) fn evaluate_minion(
             } else {
                 build.scenario.enemy_resists[dt.idx()]
             };
-            let r = (base_er
-                + ev.base(ModKey::EnemyResist, ctx)
-                + build.scenario.enemy_exposures[dt.idx()]
-                - pen)
+            let r = (base_er + ev.base(ModKey::EnemyResist, ctx) + snap.exposures[dt.idx()] - pen)
                 .clamp(-200.0, 90.0);
             (1.0 - r / 100.0).max(0.0)
         };

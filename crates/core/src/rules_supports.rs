@@ -12,6 +12,17 @@ use crate::types::DamageType as D;
 
 pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
+    reg_all(reg, T::BuffOwner, &[
+        ("support_clarity_mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE),
+        ("support_vitality_life_regeneration_rate_per_minute_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
+        ("support_cannibalism_recover_%_maximum_life_on_kill", K::LifeOnKillPct, PERCENT, TM::LIFE),
+        ("support_precision_accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
+        ("support_thorns_spirit_cost_thorns_damage_+%", K::Thorns, INC, TM::THORNS),
+        ("support_tempered_valour_%_armour_to_apply_to_elemental_damage", K::ArmourAppliesToElem, PERCENT, TM::ELEM),
+        ("support_tempered_valour_deflection_rating_%_of_evasion_rating", K::DeflectionFromEvasion, PERCENT, TM::NONE),
+        ("support_herbalism_life_recovery_+%_from_life_flasks", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE),
+    ])?;
+    #[rustfmt::skip]
     let windows = [
         ("support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms", T::BuffOwner, F::Intimidate, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
         ("intimidate_enemies_for_X_seconds_when_they_hit_you", T::Player, F::Intimidate, U::Flat, TM::NONE, V::SecondsSinceEnemyHitYou),
@@ -365,6 +376,28 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             ],
         )?;
     }
+    #[rustfmt::skip]
+    reg_all(reg, T::SupportedSkill, &[
+        ("inflict_exposure_for_x_ms_on_ignite", K::ExposureDuration, MILLISECONDS, TM::IGNITE),
+        ("inflict_exposure_for_x_ms_on_shock", K::ExposureDuration, MILLISECONDS, TM::SHOCK),
+        ("support_apply_exposure_for_X_ms_on_freeze", K::ExposureDuration, MILLISECONDS, TM::FREEZE),
+        ("all_exposure_on_hit_for_duration_ms", K::ExposureDuration, MILLISECONDS, TM::WARCRY),
+    ])?;
+    reg.register_single(
+        "support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour",
+        vec![mt(
+            T::SupportedSkill,
+            K::BannerExposure,
+            M::Base,
+            U::PercentPoints,
+            TM::BANNER,
+            vec![Tag::PerStat {
+                stat: SR::Armour,
+                div: 1000.,
+                cap: Some(50.),
+            }],
+        )],
+    )?;
     register_scaling(reg)?;
     register_gains(reg)?;
     reg.register_single(

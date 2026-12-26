@@ -206,6 +206,66 @@ impl ModView<'_> {
         ((adjusted / efficiency).round() + flat).max(0.)
     }
 
+    /// Resolve each inflicter with its own links before comparing debuffs on the target.
+    pub(super) fn exposures(
+        self,
+        ctx: T,
+        mut values: [f64; 5],
+        mut put: impl FnMut(&str, f64),
+    ) -> [f64; 5] {
+        use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V};
+        let mut granted = 0.0_f64;
+        #[rustfmt::skip]
+        let triggers = [
+            (T::IGNITE, V::SecondsSinceSupportedIgnite, "exposure_on_ignite_seconds"),
+            (T::SHOCK, V::SecondsSinceSupportedShock, "exposure_on_shock_seconds"),
+            (T::FREEZE, V::SecondsSinceSupportedFreeze, "exposure_on_freeze_seconds"),
+            (T::WARCRY, V::SecondsSinceWarcryHit, "exposure_on_warcry_hit_seconds"),
+        ];
+        for (tag, clock, label) in triggers {
+            let time = self.base(K::ExposureDuration, tag);
+            if time > 0. {
+                put(label, time);
+                if self.snap.within(clock, time) {
+                    granted = super::EXPOSURE;
+                }
+            }
+        }
+        let banner = self.base(K::BannerExposure, ctx);
+        if banner > 0. {
+            put("banner_exposure_pct", banner);
+            if self.snap.has_cond(C::BannerPlanted) && self.snap.has_cond(C::EnemyInBanner) {
+                granted = granted.max(banner);
+            }
+        }
+        let rarity = if self.snap.has_cond(C::EnemyUnique) {
+            0.5
+        } else if self.snap.has_cond(C::EnemyRare) {
+            0.7
+        } else if self.snap.has_cond(C::EnemyMagic) {
+            0.85
+        } else {
+            1.
+        };
+        for element in [D::Fire, D::Cold, D::Lightning] {
+            let i = element.idx();
+            let tags = ctx | T::damage_ctx(element);
+            if granted > 0. {
+                values[i] = values[i].min(-granted);
+            } else if values[i] == 0. && self.flag(F::ExposureOnHit, tags) {
+                values[i] = -20.;
+            }
+            if values[i] < 0. {
+                let (extra, inc, _, _) = self.agg(K::ExposureEffect, tags);
+                values[i] = (values[i] - extra) * (1. + inc / 100.).max(0.) * rarity;
+            }
+            if self.snap.exposures[i] < 0. {
+                values[i] = values[i].min(self.snap.exposures[i]);
+            }
+        }
+        values
+    }
+
     /// One eligible event for this skill only. No sustained hit or kill rate is assumed.
     pub(super) fn glory(self, ctx: T, mut put: impl FnMut(&str, f64)) {
         use crate::rules::Glory as G;

@@ -50,6 +50,7 @@ pub(crate) struct StatSnapshot {
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub costs: BTreeMap<String, f64>,
     pub enemy_distance: Option<f64>,
+    pub exposures: [f64; 5],
     pub intimidate_pct: f64,
     pub gain_all_as: [f64; 5],
     pub charged_repeats: f64,
@@ -237,7 +238,7 @@ impl StatSnapshot {
                     || has(C::EnemyFrozen)
                     || has(C::EnemyElectrocuted)
             }
-            C::EnemyRareOrUnique => has(cond) || has(C::EnemyUnique),
+            C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
             C::WhileMoving => has(cond) || has(C::Sprinting),
             C::WhileLeeching => has(cond) || has(C::WhileManaLeeching),
             C::DualWielding => self.dual_wielding,

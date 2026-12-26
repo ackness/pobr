@@ -145,6 +145,8 @@ fn local_mod(
                 .skill_level_slice(&set.effect_id, 0)
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost),
+            (K::BannerExposure, M::Base) => has("Banner"),
+            (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
             (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
@@ -179,6 +181,9 @@ fn local_mod(
             }
             _ => false,
         }) && (ctx
+            | TagMask::IGNITE
+            | TagMask::FREEZE
+            | TagMask::SHOCK
             | TagMask::KNOCKBACK
             | TagMask::BLIND
             | TagMask::MAIM

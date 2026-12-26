@@ -628,6 +628,59 @@ fn glory_tracks_each_skill_without_boosting_auras_from_obsolete_valour() {
 }
 
 #[test]
+fn strongest_active_exposure_applies_to_the_enemy_once() {
+    let Some(pack) = load_pack() else { return };
+    let banner = "WarBannerReservationPlayer";
+    let herald = "HeraldOfAshPlayer";
+    let mut b = BuildSpec {
+        base_armour: 10_999.,
+        spell_base: Some(SpellSpec {
+            base_fire: 100.,
+            base_cast_rate: 1.,
+            ..Default::default()
+        }),
+        minion: Some(pobr_core::MinionSpec {
+            base_damage: 100.,
+            base_aps: 1.,
+            base_crit_pct: 0.,
+            damage_type: Some(pobr_core::DamageType::Cold),
+            ..Default::default()
+        }),
+        active_buffs: vec![(banner.into(), 20), (herald.into(), 20)],
+        active_buff_supports: vec![
+            (banner.into(), "SupportRefractionPlayerThree".into()),
+            (herald.into(), "SupportFireExposurePlayer".into()),
+            (herald.into(), "SupportPotentExposurePlayer".into()),
+        ],
+        ..Default::default()
+    };
+    b.scenario.enemy_resists[1..3].fill(50.);
+    b.scenario.enemy_ailment_threshold = Some(1.);
+    b.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, MinionDps, IgniteDps]);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 50.);
+    b.scenario.conditions.insert(ConditionKey::EnemyInBanner);
+    for (t, hit) in [(7.99, 89.), (8., 70.)] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceSupportedIgnite, t);
+        let r = run(b.clone());
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&MinionDps], hit);
+        approx(r.metrics[&IgniteDps], hit * 0.2);
+        approx(r.buff_stats["WarBannerPlayer"]["banner_exposure_pct"], 20.);
+    }
+    b.base_armour = 30_000.;
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 100.);
+    use ConditionKey::{EnemyMagic, EnemyRare, EnemyUnique};
+    for (rarity, hit) in [(EnemyMagic, 92.5), (EnemyRare, 85.), (EnemyUnique, 75.)] {
+        b.scenario.conditions.insert(rarity);
+        approx(run(b.clone()).metrics[&MainHandAvgHit], hit);
+        b.scenario.conditions.remove(&rarity);
+    }
+}
+
+#[test]
 fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {

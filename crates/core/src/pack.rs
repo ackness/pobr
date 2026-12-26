@@ -120,6 +120,10 @@ impl SkillLevelRecord {
 }
 
 impl SkillStatSetRecord {
+    pub(crate) fn projects_buff(&self) -> bool {
+        self.pack_member.is_some() || self.skill_types.iter().any(|t| t == "Banner")
+    }
+
     pub(crate) fn has_stat(
         &self,
         level: Option<&SkillLevelRecord>,
@@ -307,6 +311,22 @@ impl GamePack {
             .partition_point(|s| s.effect_id.as_str() < id);
         let rest = &self.skill_sets[start..];
         &rest[..rest.partition_point(|s| s.effect_id == id)]
+    }
+
+    /// Reservation and placement belong to one gem. Keep the reservation ID on the build.
+    pub(crate) fn buff_set(
+        &self,
+        effect_id: &str,
+    ) -> Option<(&SkillStatSetRecord, &SkillStatSetRecord)> {
+        let owner = self.primary_skill_set(effect_id)?;
+        if owner.skill_types.iter().any(|t| t == "Banner")
+            && let [grant] = owner.additional_granted_effects.as_slice()
+            && let Some(set) = self.primary_skill_set(grant)
+            && set.skill_types.iter().any(|t| t == "Banner")
+        {
+            return Some((owner, set));
+        }
+        Some((owner, owner))
     }
 
     pub fn primary_skill_set(&self, effect_id: &str) -> Option<&SkillStatSetRecord> {
