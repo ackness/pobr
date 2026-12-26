@@ -315,17 +315,16 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("chance_for_extra_damage_roll_%", K::ExtraDamageRollChance, M::Base, U::PercentPoints, TM::NONE),
         ("chance_for_extra_damage_roll_with_lightning_damage_%", K::ExtraDamageRollChance, M::Base, U::PercentPoints, TM::LIGHTNING),
         ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::IgnoreEnemyRes), M::Flag, U::Flat, TM::CHAOS),
-        ("attack_damage_+%_while_ally_in_presence", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK),
-        ("damage_+%_while_in_presence_of_companion", K::Damage, M::Inc, U::PercentPoints, TM::NONE),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Minion, &[
-        ("companion_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::MINION),
-        ("companion_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MINION),
-        ("companion_maximum_life_+%", K::Life, M::Inc, U::PercentPoints, TM::MINION),
-        ("companion_movement_speed_%", K::Speed, M::Inc, U::PercentPoints, TM::MINION | TM::MOVE),
-        ("companion_elemental_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::MINION | TM::ELEM),
-        ("companion_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::MINION),
+        ("companion_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::COMPANION),
+        ("companion_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::COMPANION | TM::ATTACK),
+        ("companion_maximum_life_+%", K::Life, M::Inc, U::PercentPoints, TM::COMPANION),
+        ("companion_movement_speed_%", K::Speed, M::Inc, U::PercentPoints, TM::COMPANION | TM::MOVE),
+        ("companion_elemental_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::COMPANION | TM::ELEM),
+        ("companion_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::COMPANION),
+        ("companion_chaos_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::COMPANION | TM::CHAOS),
         ("minion_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MINION | TM::ATTACK),
         ("minion_command_skill_cooldown_speed_+%", K::CooldownRecovery, M::Inc, U::PercentPoints, TM::MINION),
         ("minion_chaos_resistance_%", K::Resist, M::Base, U::PercentPoints, TM::MINION | TM::CHAOS),
@@ -340,6 +339,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     #[rustfmt::skip]
     let flags = [
         ("has_alternating_damage_taken_+%_final", F::RunicInflux),
+        ("companion_damage_increases_and_reductions_also_affects_you", F::CompanionDamageToPlayer),
         ("additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate", F::ManaRegenToEsRecharge),
         ("keystone_chaos_inoculation", F::ChaosInoculation),
         ("keystone_eldritch_battery", F::EldritchBattery),
@@ -434,7 +434,9 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("evasion_rating_+_when_on_low_life", K::Evasion, M::Base, U::Flat, TM::NONE, C::OnLowLife),
         ("ailment_chance_+%_vs_rare_or_unique_enemy", K::AilmentChance, M::Inc, U::PercentPoints, TM::AILMENT, C::EnemyRareOrUnique),
         ("while_curse_is_50%_expired_curse_effect_+%", K::BuffEffect, M::Inc, U::PercentPoints, TM::CURSE, C::EnemyCursed),
-        ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::LIFE, C::HasAllyInPresence),
+        ("attack_damage_+%_while_ally_in_presence", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK, C::HasAllyInPresence),
+        ("damage_+%_while_in_presence_of_companion", K::Damage, M::Inc, U::PercentPoints, TM::NONE, C::CompanionInPresence),
+        ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::LIFE, C::CompanionInPresence),
     ];
     for (id, key, mode, unit, req, cond) in rows {
         reg.register_single(id, vec![mc(T::Player, key, mode, unit, req, cond)])?;
@@ -727,7 +729,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("armour_evasion_+%_while_leeching", &defences[..2], M::Inc, TM::NONE, Some(Tag::Cond(C::WhileLeeching, false))),
         ("armour_and_evasion_on_low_life_+%", &defences[..2], M::Inc, TM::NONE, Some(Tag::Cond(C::OnLowLife, false))),
         ("charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges", &defences, M::More, TM::NONE, Some(positive(V::EnduranceCharges))),
-        ("global_armour_evasion_energy_shield_while_in_presence_of_companion_+%", &defences, M::Inc, TM::NONE, Some(Tag::Cond(C::HasAllyInPresence, false))),
+        ("global_armour_evasion_energy_shield_while_in_presence_of_companion_+%", &defences, M::Inc, TM::NONE, Some(Tag::Cond(C::CompanionInPresence, false))),
     ];
     for (id, keys, mode, req, tag) in groups {
         let ops = keys

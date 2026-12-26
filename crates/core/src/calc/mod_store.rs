@@ -172,6 +172,10 @@ impl StatSnapshot {
 
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         match cond {
+            ConditionKey::HasAllyInPresence => {
+                self.conditions.contains(&cond)
+                    || self.conditions.contains(&ConditionKey::CompanionInPresence)
+            }
             ConditionKey::DualWielding => self.dual_wielding,
             ConditionKey::OnLowLife => {
                 self.always_low_life || self.conditions.contains(&ConditionKey::OnLowLife)
@@ -343,6 +347,19 @@ impl<'a> ModView<'a> {
             }
         }
         grouped.values().for_each(|&g| more *= 1.0 + g / 100.0);
+        if self.target == TargetSel::Player
+            && k == ModKey::Damage
+            && self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE)
+        {
+            // Only global increases/reductions to companion damage transfer.
+            inc += self
+                .store
+                .view(TargetSel::Minion, self.snap)
+                .entries(k, TagMask::COMPANION)
+                .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req == TagMask::COMPANION)
+                .filter_map(|e| eval_tags(e.val, &e.tags, self.snap))
+                .sum::<f64>();
+        }
         if self.target == TargetSel::Enemy {
             match k {
                 ModKey::Damage => inc -= self.snap.intimidate_pct,

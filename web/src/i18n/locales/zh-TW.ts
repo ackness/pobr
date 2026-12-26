@@ -170,6 +170,8 @@ export const zhTW: TranslationDict = {
   "cond.have_momentum": "擁有動量",
   "cond.has_ice_bite": "擁有霜咬",
   "cond.buff_lifetap": "活栓生效",
+  "cond.has_ally_in_presence": "友方在你的存在範圍內",
+  "cond.companion_in_presence": "盟友在你的存在範圍內",
   "cond.shield_wall_slammed": "盾牆被猛擊引爆",
   "cond.enemy_marked": "敵人被印記",
   "cond.enemy_immobilised": "敵人被定身",

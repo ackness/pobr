@@ -323,6 +323,8 @@ export const CONDITION_KEYS = [
   "has_ice_bite",
   "buff_lifetap",
   "shield_wall_slammed",
+  "has_ally_in_presence",
+  "companion_in_presence",
   "enemy_marked",
   "enemy_immobilised",
   "enemy_frozen",

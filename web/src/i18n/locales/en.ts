@@ -168,6 +168,8 @@ export const en = {
   "cond.have_momentum": "Have Momentum",
   "cond.has_ice_bite": "Has Ice Bite",
   "cond.buff_lifetap": "Lifetap Active",
+  "cond.has_ally_in_presence": "Ally in your Presence",
+  "cond.companion_in_presence": "Companion in your Presence",
   "cond.shield_wall_slammed": "Shield Wall Slammed",
   "cond.enemy_marked": "Enemy Marked",
   "cond.enemy_immobilised": "Enemy Immobilised",

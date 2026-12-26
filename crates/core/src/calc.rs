@@ -749,6 +749,10 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                             }
                         ) && (!is_src || e.instance_id == bound.instance_id)
                     }),
+                    ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
+                        build.minion.is_some()
+                            && init_snap.has_cond(ConditionKey::HasAllyInPresence)
+                    }
                     ModKey::WallLength => matches!(resolved.action, Some(Action::Wall(_))),
                     _ => true,
                 };

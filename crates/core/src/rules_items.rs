@@ -714,6 +714,9 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     reg.register_single("allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently", vec![
         mc(T::AlliesInPresence, K::RageOnHit, M::Base, U::PerMinute, TM::NONE, C::HasRage),
     ])?;
+    reg.register_single("allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%", vec![
+        mt(T::AlliesInPresence, K::LifeRegen, M::Base, U::PerMinute, TM::NONE, vec![Tag::PercentStat { stat: SR::MaxLife, cap: None }]),
+    ])?;
     reg.register_single("you_and_allies_in_presence_chaos_damage_resistance_%", vec![
         m(T::Player, K::Resist, M::Base, U::PercentPoints, TM::CHAOS),
         m(T::AlliesInPresence, K::Resist, M::Base, U::PercentPoints, TM::CHAOS),

@@ -54,7 +54,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             ("minion_elemental_resistance_%", 80.0),
         ],
     ));
-    let scaled_rep = eval_build(scaled_build, metrics);
+    let scaled_rep = eval_build(scaled_build.clone(), metrics);
     assert!(scaled_rep.complete);
     // Player DPS and Life must remain completely unchanged.
     approx(
@@ -69,6 +69,50 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     approx(scaled_rep.metrics[&MetricId::MinionMaxLife], 2800.0);
     approx(scaled_rep.metrics[&MetricId::MinionAps], 1.8);
     approx(scaled_rep.metrics[&MetricId::MinionElemResist], 75.0);
+
+    use pobr_core::ConditionKey::{CompanionInPresence, HasAllyInPresence};
+    scaled_build.minion.as_mut().unwrap().skill_types = vec!["Attack".into()];
+    scaled_build.weapons = vec![pobr_core::WeaponSpec {
+        slot: pobr_core::SlotKind::WeaponMain,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.,
+        ..Default::default()
+    }];
+    scaled_build.packets.push(passive_pkt(
+        "presence",
+        &[
+            ("damage_+%_while_in_presence_of_companion", 10.),
+            ("attack_damage_+%_while_ally_in_presence", 20.),
+            (
+                "companion_damage_increases_and_reductions_also_affects_you",
+                1.,
+            ),
+            ("allies_in_presence_life_regeneration_rate_per_minute", 600.),
+            (
+                "allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%",
+                60.,
+            ),
+        ],
+    ));
+    for (cond, hit, regen) in [
+        (None, 150., 0.),
+        (Some(HasAllyInPresence), 170., 20.),
+        (Some(CompanionInPresence), 180., 20.),
+    ] {
+        scaled_build.scenario.conditions = cond.into_iter().collect();
+        let r = eval_build(
+            scaled_build.clone(),
+            &[
+                MetricId::MainHandAvgHit,
+                MetricId::MinionDps,
+                MetricId::MinionLifeRegen,
+            ],
+        );
+        approx(r.metrics[&MetricId::MainHandAvgHit], hit);
+        approx(r.metrics[&MetricId::MinionDps], 297.);
+        approx(r.metrics[&MetricId::MinionLifeRegen], regen);
+    }
 }
 
 #[test]

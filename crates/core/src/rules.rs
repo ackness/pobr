@@ -103,6 +103,7 @@ impl TagMask {
     pub const NON_DAMAGING_AILMENT: Self = Self(1 << 76);
     pub const MAIM: Self = Self(1 << 77);
     pub const KNOCKBACK: Self = Self(1 << 78);
+    pub const COMPANION: Self = Self(1 << 79);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -270,6 +271,7 @@ pub enum ConditionKey {
     EnemyChilled,
     EnemyHighAlert,
     HasAllyInPresence,
+    CompanionInPresence,
     Channelling,
     TotemActive,
     ArchonActive,
@@ -539,6 +541,7 @@ pub enum FlagId {
     CannotFreeze,
     NoExtraCritDamageTaken,
     RunicInflux,
+    CompanionDamageToPlayer,
     ManaRegenToEsRecharge,
     ConsecratedGround,
     AlwaysLowLife,
@@ -797,6 +800,7 @@ impl ModKey {
                 Self::Damage
                     | Self::Speed
                     | Self::Life
+                    | Self::LifeRegen
                     | Self::LifeRegenPct
                     | Self::Strength
                     | Self::CritChance

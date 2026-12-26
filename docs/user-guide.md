@@ -28,6 +28,8 @@ In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook 
 
 In **Config**, leave elapsed time blank when the event has not occurred. Enter `0` for an event now. Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.
 
+Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. Flat regeneration granted to an ally requires a selected minion and a presence condition.
+
 For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**. **JSON → Export .json** downloads the editor buffer as written; select **Revert** first if you want to export the currently applied `BuildSpec`.
 
 ## Inspect damage and sources

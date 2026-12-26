@@ -84,7 +84,17 @@ pub(super) fn evaluate_minion(
     } else {
         TagMask::ATTACK | TagMask::MELEE
     };
-    let base_ctx = TagMask::MINION | style;
+    // A manually supplied untyped actor is the combined minion/companion preview.
+    let companion = m.is_squire
+        || crate::resolve::has_ci(&m.skill_types, "Companion")
+        || crate::resolve::has_ci(&build.active_skill_types, "CreatesCompanion")
+        || (build.active_minion.is_none() && m.skill_types.is_empty());
+    let actor = if companion {
+        TagMask::MINION | TagMask::COMPANION
+    } else {
+        TagMask::MINION
+    };
+    let base_ctx = actor | style;
     let init_mv = actors.mods.view(TargetSel::Minion, snap);
     let bonus_str = init_mv.eval(ModKey::Strength, base_ctx, 0.0).max(0.0);
     let max_life = init_mv
@@ -100,8 +110,7 @@ pub(super) fn evaluate_minion(
         actors.mods.view(TargetSel::Minion, &msnap),
         actors.mods.view(TargetSel::Enemy, &msnap),
     );
-    let use_squire_w = !actors.settled_squire_weapons.is_empty()
-        && crate::resolve::has_ci(&m.skill_types, "Companion");
+    let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
     let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
         let n = actors.settled_squire_weapons.len() as f64;
         let (mut dmgs, mut aps_sum, mut crit_sum, mut pen, mut cm) =
@@ -226,10 +235,11 @@ pub(super) fn evaluate_minion(
         let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
         aps = aps.min(1.0 / eff_cd);
     }
-    let fire_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Fire);
-    let chaos_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Chaos);
-    let life_regen =
-        (max_life * (mv.eval(ModKey::LifeRegenPct, TagMask::MINION, 0.0) / 100.0)).max(0.0);
+    let fire_ctx = actor | TagMask::damage_ctx(DamageType::Fire);
+    let chaos_ctx = actor | TagMask::damage_ctx(DamageType::Chaos);
+    let life_regen = (mv.eval(ModKey::LifeRegen, actor, 0.)
+        + max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.)
+        .max(0.);
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
     let rage_regen = mv.eval(ModKey::RageOnHit, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
