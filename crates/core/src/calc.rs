@@ -747,6 +747,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Channel" => TM::CHANNEL,
             "Triggered" => TM::TRIGGERED,
             "Slam" => TM::SLAM,
+            "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
@@ -1076,6 +1077,21 @@ fn stage3_hand_hits(
     }
 }
 
+fn skill_elem_mask(types: &[String]) -> TagMask {
+    use TagMask as TM;
+    types.iter().fold(TM::NONE, |m, st| {
+        m | match st.as_str() {
+            "Physical" => TM::PHYS,
+            "Fire" => TM::FIRE | TM::ELEM,
+            "Cold" => TM::COLD | TM::ELEM,
+            "Lightning" => TM::LIGHTNING | TM::ELEM,
+            "RandomElement" => TM::ELEM,
+            "Chaos" => TM::CHAOS,
+            _ => TM::NONE,
+        }
+    })
+}
+
 fn stage4_rates(
     build: &BuildSpec,
     actors: &ActorInputs,
@@ -1084,7 +1100,8 @@ fn stage4_rates(
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
-    let (_, mut global_aps_inc, aps_more, _) = p.agg(ModKey::Speed, skill_ctx);
+    let speed_ctx = skill_ctx | skill_elem_mask(&build.active_skill_types);
+    let (_, mut global_aps_inc, aps_more, _) = p.agg(ModKey::Speed, speed_ctx);
     if build.spell_base.is_some() && snap.has_cond(ConditionKey::ArcaneSurge) {
         let as_eff = (1.0 + p.inc(ModKey::BuffEffect, TagMask::ARCANE_SURGE) / 100.0).max(0.0);
         global_aps_inc += 15.0 * as_eff;

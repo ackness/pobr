@@ -42,6 +42,7 @@ impl TagMask {
     pub const CHARM: Self = Self(1 << 19);
     pub const THORNS: Self = Self(1 << 20);
     pub const SLAM: Self = Self(1 << 21);
+    pub const SHIELD_SKILL: Self = Self(1 << 22);
     pub const SHAPESHIFT: Self = Self(1 << 23);
     // Weapon & armour slot qualifiers (bits 24..37)
     pub const BOW: Self = Self(1 << 24);

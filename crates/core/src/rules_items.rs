@@ -600,7 +600,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_poison_effect_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::POISON),
         ("critical_hit_damaging_ailment_effect_+%", K::CritAilmentEffect, M::Inc, U::PercentPoints, TM::NONE),
         ("spell_elemental_ailment_magnitude_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::SPELL),
-        ("spell_impale_magnitude_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::SPELL),
+        ("spell_impale_magnitude_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::SPELL),
         ("base_all_ailment_duration_+%", K::AilmentDuration, M::Inc, U::PercentPoints, TM::AILMENT),
         ("damaging_ailment_duration_+%", K::AilmentDuration, M::Inc, U::PercentPoints, TM::DAMAGING_AILMENT),
         ("base_bleed_duration_+%", K::AilmentDuration, M::Inc, U::PercentPoints, TM::BLEED),

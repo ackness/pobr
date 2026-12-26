@@ -997,6 +997,171 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                     .any(|u| u.reason == "duplicate_jewel_socket")
             );
         }
+
+        // Codex 0b04b91c #1: Holding a shield (`TM::SHIELD`) vs ShieldSkill (`TM::SHIELD_SKILL`).
+        //                    `Melee1HMacePlayer` + shield gets `6689` (+10%) and NOT `10500` Mighty Tower (0%);
+        //                    `ShieldWallPlayer` DOES get `10500` Mighty Tower.
+        let mace_sh = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("Melee1HMacePlayer".into(), 20)),
+                equipped_bases: vec![
+                    (
+                        SlotKind::WeaponMain,
+                        "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace1"
+                            .into(),
+                    ),
+                    (
+                        SlotKind::WeaponOff,
+                        "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
+                    ),
+                ],
+                skip_base_implicits: true,
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let rp_sh = pobr_planner::rank_passives(&mace_sh, &[10500, 6689], MetricId::CombinedDps, 5);
+        assert!(rp_sh.baseline_complete && rp_sh.incomplete.is_empty());
+        assert_eq!(rp_sh.ranked.len(), 2);
+        assert_eq!(rp_sh.ranked[0].id, "6689");
+        assert!((rp_sh.ranked[0].pct_change - 10.0).abs() < 1e-4);
+        assert_eq!(rp_sh.ranked[1].id, "10500");
+        assert!(rp_sh.ranked[1].delta.abs() < 1e-9);
+
+        let sw_base = BuildSpec {
+            skill_level: Some(("ShieldWallPlayer".into(), 20)),
+            equipped_bases: vec![(
+                SlotKind::WeaponOff,
+                "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
+            )],
+            skip_base_implicits: true,
+            ..Default::default()
+        };
+        let r_sw0 = Session::open_with_pack(sw_base.clone(), Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        let mut sw_mt = sw_base;
+        sw_mt.allocated_passives.push(10500);
+        let r_sw1 = Session::open_with_pack(sw_mt, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(
+            r_sw1.metrics[&MetricId::CombinedDps] > r_sw0.metrics[&MetricId::CombinedDps] * 1.35
+        );
+
+        // Codex 0b04b91c #2: `EquipBase` targets exact Armour sub-slot order-independently and
+        //                    fails closed when multiple items match the same sub-slot (e.g. 2 rings).
+        let body15 = "Metadata/Items/Armours/BodyArmours/FourBodyStr15".to_string();
+        let body10 = "Metadata/Items/Armours/BodyArmours/FourBodyStr10".to_string();
+        let helm2 = "Metadata/Items/Armours/Helmets/FourHelmetStr2".to_string();
+        let helm11 = "Metadata/Items/Armours/Helmets/FourHelmetStr11".to_string();
+        for init in [
+            vec![
+                (SlotKind::Armour, body15.clone()),
+                (SlotKind::Armour, helm2.clone()),
+            ],
+            vec![
+                (SlotKind::Armour, helm2.clone()),
+                (SlotKind::Armour, body15.clone()),
+            ],
+        ] {
+            let s = Session::open_with_pack(
+                BuildSpec {
+                    equipped_bases: init,
+                    skip_base_implicits: true,
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap();
+            let rb = pobr_planner::rank_base_items(
+                &s,
+                SlotKind::Armour,
+                &[body10.clone(), helm11.clone()],
+                MetricId::Armour,
+                5,
+            );
+            assert!(rb.baseline_complete && rb.incomplete.is_empty());
+            assert!((rb.baseline - 650.0).abs() < 1e-6);
+            assert_eq!(rb.ranked[0].id, helm11);
+            assert!((rb.ranked[0].after - 876.0).abs() < 1e-6);
+            assert_eq!(rb.ranked[1].id, body10);
+            assert!((rb.ranked[1].after - 470.0).abs() < 1e-6);
+        }
+        let two_rings = Session::open_with_pack(
+            BuildSpec {
+                equipped_bases: vec![
+                    (SlotKind::Jewellery, "Metadata/Items/Rings/Ring1".into()),
+                    (SlotKind::Jewellery, "Metadata/Items/Rings/Ring2".into()),
+                ],
+                skip_base_implicits: true,
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let rb_ambig = pobr_planner::rank_base_items(
+            &two_rings,
+            SlotKind::Jewellery,
+            &["Metadata/Items/Rings/Ring3".into()],
+            MetricId::MaxLife,
+            5,
+        );
+        assert!(rb_ambig.ranked.is_empty() && rb_ambig.incomplete.len() == 1);
+
+        // Codex 0b04b91c #3: Elemental & Lightning skill speed apply to `LightningBoltPlayer`
+        //                    in `stage4_rates` without polluting per-element damage isolation.
+        let lb_spd = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let rp_spd = pobr_planner::rank_passives(&lb_spd, &[3544, 13738], MetricId::CombinedDps, 5);
+        assert!(rp_spd.baseline_complete && rp_spd.incomplete.is_empty());
+        assert_eq!(rp_spd.ranked[0].id, "13738");
+        assert!((rp_spd.ranked[0].after - 422.94).abs() < 1e-4);
+        assert_eq!(rp_spd.ranked[1].id, "3544");
+        assert!((rp_spd.ranked[1].after - 402.5).abs() < 1e-4);
+        let r_both_spd = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                allocated_passives: vec![5088, 13576],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+        assert!(r_both_spd.complete);
+        assert!((r_both_spd.metrics[&MetricId::CombinedDps] - 371.0).abs() < 1e-4);
+
+        // Codex 0b04b91c #4: Electrocute Buildup (`5564`) must fail closed (`Unmodeled`) and
+        //                    NEVER inflate ShockEffect like genuine Shock Effect (`1953`).
+        let lb_shk = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("LightningBoltPlayer".into(), 20)),
+                scenario: ScenarioInput {
+                    enemy_ailment_threshold: Some(1000.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let rp_shk = pobr_planner::rank_passives(&lb_shk, &[5564, 1953], MetricId::ShockEffect, 5);
+        assert!(rp_shk.baseline_complete);
+        assert!((rp_shk.baseline - 0.20).abs() < 1e-6);
+        assert_eq!(rp_shk.ranked.len(), 1);
+        assert_eq!(rp_shk.ranked[0].id, "1953");
+        assert!((rp_shk.ranked[0].after - 0.23).abs() < 1e-6);
+        assert_eq!(rp_shk.incomplete.len(), 1);
+        assert_eq!(rp_shk.incomplete[0].id, "5564");
+        assert!((rp_shk.incomplete[0].after - 0.20).abs() < 1e-6);
     }
 }
 

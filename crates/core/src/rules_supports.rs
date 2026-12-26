@@ -154,7 +154,7 @@ pub(crate) fn register_conversion_and_support_families(
         ("active_skill_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::Unmodeled, M::More, U::PercentPoints, TM::NONE),
         ("active_skill_pins_as_though_dealt_damage_+%_final", T::SupportedSkill, K::Unmodeled, M::More, U::PercentPoints, TM::NONE),
         ("active_skill_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
-        ("active_skill_electrocutes_as_though_dealt_damage_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::SHOCK),
+        ("active_skill_electrocutes_as_though_dealt_damage_+%_final", T::SupportedSkill, K::Unmodeled, M::More, U::PercentPoints, TM::SHOCK),
         ("number_of_additional_projectiles", T::Player, K::Unmodeled, M::Base, U::Flat, TM::NONE),
         ("number_of_chains", T::Player, K::Unmodeled, M::Base, U::Flat, TM::NONE),
         ("base_skill_effect_duration", T::SupportedSkill, K::Unmodeled, M::Base, U::Milliseconds, TM::NONE),

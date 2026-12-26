@@ -289,6 +289,32 @@ impl Session {
     }
 }
 
+fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'static str> {
+    use crate::types::SlotKind as S;
+    let pats: &[&str] = match slot {
+        S::Armour => &[
+            "/BodyArmours/",
+            "/Helmets/",
+            "/Gloves/",
+            "/Boots/",
+            "/Foci/",
+            "/Focii/",
+        ],
+        S::Jewellery => &[
+            "/Amulets/",
+            "/Belts/",
+            "/Rings/",
+            "/Incursion/Arm",
+            "/Incursion/Leg",
+        ],
+        _ => return None,
+    };
+    pats.iter()
+        .copied()
+        .find(|p| base_id.contains(p))
+        .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
+}
+
 fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     use BuildPatch as P;
     match patch {
@@ -313,10 +339,24 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
         }
         P::DeallocatePassive { graph_id } => build.allocated_passives.retain(|id| id != graph_id),
         P::EquipBase { slot, base_id } => {
-            if let Some(ex) = build.equipped_bases.iter_mut().find(|(s, _)| s == slot) {
-                ex.1.clone_from(base_id);
-            } else {
-                build.equipped_bases.push((*slot, base_id.clone()));
+            let sub = equip_base_subslot(*slot, base_id);
+            let matches: Vec<usize> = build
+                .equipped_bases
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (s, id))| {
+                    (*s == *slot && (sub.is_none() || equip_base_subslot(*s, id) == sub))
+                        .then_some(i)
+                })
+                .collect();
+            match matches.as_slice() {
+                [] => build.equipped_bases.push((*slot, base_id.clone())),
+                [idx] => build.equipped_bases[*idx].1.clone_from(base_id),
+                _ => build.import_unsupported.log0(
+                    format!("equip_base:{slot:?}:{base_id}"),
+                    base_id,
+                    "ambiguous_equip_base_slot",
+                ),
             }
         }
         P::UnequipBase { slot } => build.equipped_bases.retain(|(s, _)| s != slot),
