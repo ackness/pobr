@@ -1,16 +1,12 @@
 //! Tests for independent Minion / Companion actor evaluation (`TargetSel::Minion`).
 
-mod common;
-use common::{eval_pack, load_pack, nonlocal_pkt, passive_pkt};
-use pobr_core::{
-    BuildSpec, MetricId, MinionSpec, ScenarioInput, Session, SourceDomain, SupportSpec,
-};
+pub mod common;
+use common::{eval_build, eval_pack, load_pack, nonlocal_pkt, passive_pkt};
+use pobr_core::{BuildSpec, MetricId, MinionSpec, ScenarioInput, SourceDomain, SupportSpec};
 
+#[track_caller]
 fn approx(actual: f64, expected: f64) {
-    assert!(
-        (actual - expected).abs() <= 1e-6,
-        "expected {expected}, got {actual}"
-    );
+    common::approx_eps(actual, expected, 1e-6);
 }
 
 #[test]
@@ -39,7 +35,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         MetricId::MinionAps,
         MetricId::MinionElemResist,
     ];
-    let base_rep = Session::open(base_build.clone()).unwrap().eval(metrics);
+    let base_rep = eval_build(base_build.clone(), metrics);
     assert!(base_rep.complete);
     // Base minion: 100 * (1 + 0.10 * 1.0) * 1.5 = 165.0 DPS; Life = 2000; Res = 20.
     approx(base_rep.metrics[&MetricId::MinionDps], 165.0);
@@ -58,7 +54,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             ("minion_elemental_resistance_%", 80.0),
         ],
     ));
-    let scaled_rep = Session::open(scaled_build).unwrap().eval(metrics);
+    let scaled_rep = eval_build(scaled_build, metrics);
     assert!(scaled_rep.complete);
     // Player DPS and Life must remain completely unchanged.
     approx(
@@ -141,9 +137,7 @@ fn codex_minion_and_pack_validation_regressions() {
         packets: vec![passive_pkt("mas", &[("minion_attack_speed_+%", 50.0)])],
         ..Default::default()
     };
-    let r_sm = Session::open(spell_minion)
-        .unwrap()
-        .eval(&[MetricId::MinionAps]);
+    let r_sm = eval_build(spell_minion, &[MetricId::MinionAps]);
     assert!(r_sm.complete);
     approx(r_sm.metrics[&MetricId::MinionAps], 1.0);
 
@@ -152,9 +146,7 @@ fn codex_minion_and_pack_validation_regressions() {
         active_minion: Some(("NonExistentMinion".into(), 20, 1)),
         ..Default::default()
     };
-    let r_pl = Session::open(packless)
-        .unwrap()
-        .eval(&[MetricId::MinionDps]);
+    let r_pl = eval_build(packless, &[MetricId::MinionDps]);
     assert!(!r_pl.complete);
     assert!(
         r_pl.coverage_gate

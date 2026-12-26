@@ -5,33 +5,11 @@ use std::env;
 use std::fs;
 use std::sync::Arc;
 
+pub mod common;
+use common::{approx_eps as approx, eval_build, passive_pkt as pkt};
 use pobr_core::{
-    BuildSpec, GamePack, MetricId, Provenance, ScenarioInput, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, StatSlot, WeaponSpec, decode_build_code,
+    BuildSpec, GamePack, MetricId, ScenarioInput, Session, SlotKind, WeaponSpec, decode_build_code,
 };
-
-fn pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
-    SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Passive,
-        slots: stats
-            .iter()
-            .map(|(s, v)| StatSlot {
-                stat_id: (*s).into(),
-                value: *v,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    }
-}
-
-fn approx(actual: f64, expected: f64, eps: f64) {
-    assert!(
-        (actual - expected).abs() <= eps,
-        "expected {expected} ± {eps}, got {actual}"
-    );
-}
 
 #[test]
 fn pob2_golden_crit_multiplier_and_static_average() {
@@ -53,11 +31,14 @@ fn pob2_golden_crit_multiplier_and_static_average() {
         },
         ..Default::default()
     };
-    let rep = Session::open(build).unwrap().eval(&[
-        MetricId::CritChance,
-        MetricId::CritMult,
-        MetricId::MainHandAvgHit,
-    ]);
+    let rep = eval_build(
+        build,
+        &[
+            MetricId::CritChance,
+            MetricId::CritMult,
+            MetricId::MainHandAvgHit,
+        ],
+    );
     assert!(rep.complete);
     approx(rep.metrics[&MetricId::CritChance], 0.10, 1e-9);
     approx(rep.metrics[&MetricId::CritMult], 2.25, 1e-9);
@@ -81,9 +62,7 @@ fn pob2_golden_crit_multiplier_and_static_average() {
         },
         ..Default::default()
     };
-    let rep0 = Session::open(zero_crit)
-        .unwrap()
-        .eval(&[MetricId::CritChance, MetricId::MainHandAvgHit]);
+    let rep0 = eval_build(zero_crit, &[MetricId::CritChance, MetricId::MainHandAvgHit]);
     assert!(rep0.complete);
     approx(rep0.metrics[&MetricId::CritChance], 0.0, 1e-9);
     approx(rep0.metrics[&MetricId::MainHandAvgHit], 1.0, 1e-9);
@@ -101,11 +80,14 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
         },
         ..Default::default()
     };
-    let r = Session::open(base).unwrap().eval(&[
-        MetricId::PhysMaxHit,
-        MetricId::FireMaxHit,
-        MetricId::ChaosMaxHit,
-    ]);
+    let r = eval_build(
+        base,
+        &[
+            MetricId::PhysMaxHit,
+            MetricId::FireMaxHit,
+            MetricId::ChaosMaxHit,
+        ],
+    );
     assert!(r.complete);
     approx(r.metrics[&MetricId::PhysMaxHit], 60.0, 1e-6);
     approx(r.metrics[&MetricId::FireMaxHit], 37.5, 1e-6);
@@ -130,13 +112,16 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
         },
         ..Default::default()
     };
-    let rc = Session::open(capped).unwrap().eval(&[
-        MetricId::FireRes,
-        MetricId::ChaosRes,
-        MetricId::PhysMaxHit,
-        MetricId::FireMaxHit,
-        MetricId::ChaosMaxHit,
-    ]);
+    let rc = eval_build(
+        capped,
+        &[
+            MetricId::FireRes,
+            MetricId::ChaosRes,
+            MetricId::PhysMaxHit,
+            MetricId::FireMaxHit,
+            MetricId::ChaosMaxHit,
+        ],
+    );
     assert!(rc.complete);
     approx(rc.metrics[&MetricId::FireRes], 75.0, 1e-9);
     approx(rc.metrics[&MetricId::ChaosRes], 75.0, 1e-9);
@@ -157,9 +142,7 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
         },
         ..Default::default()
     };
-    let r = Session::open(armoured)
-        .unwrap()
-        .eval(&[MetricId::PhysMaxHit, MetricId::FireMaxHit]);
+    let r = eval_build(armoured, &[MetricId::PhysMaxHit, MetricId::FireMaxHit]);
     assert!(r.complete);
     approx(r.metrics[&MetricId::PhysMaxHit], 1618.0339887, 1e-3);
     approx(r.metrics[&MetricId::FireMaxHit], 625.0, 1e-6);
@@ -175,9 +158,7 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
         },
         ..Default::default()
     };
-    let re = Session::open(elem_armour)
-        .unwrap()
-        .eval(&[MetricId::PhysMaxHit, MetricId::FireMaxHit]);
+    let re = eval_build(elem_armour, &[MetricId::PhysMaxHit, MetricId::FireMaxHit]);
     assert!(re.complete);
     approx(re.metrics[&MetricId::PhysMaxHit], 1000.0, 1e-6);
     approx(re.metrics[&MetricId::FireMaxHit], 1618.0339887, 1e-3);
@@ -192,7 +173,7 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
         },
         ..Default::default()
     };
-    let ro = Session::open(ovw).unwrap().eval(&[MetricId::PhysMaxHit]);
+    let ro = eval_build(ovw, &[MetricId::PhysMaxHit]);
     assert!(ro.complete);
     approx(ro.metrics[&MetricId::PhysMaxHit], 4000.0, 1e-6);
 }
@@ -225,12 +206,15 @@ fn pob2_golden_defence_es_pool_max_res_and_stacked_damage_taken() {
         },
         ..Default::default()
     };
-    let r = Session::open(build).unwrap().eval(&[
-        MetricId::FireRes,
-        MetricId::PhysMaxHit,
-        MetricId::FireMaxHit,
-        MetricId::ChaosMaxHit,
-    ]);
+    let r = eval_build(
+        build,
+        &[
+            MetricId::FireRes,
+            MetricId::PhysMaxHit,
+            MetricId::FireMaxHit,
+            MetricId::ChaosMaxHit,
+        ],
+    );
     assert!(r.complete);
     approx(r.metrics[&MetricId::FireRes], 90.0, 1e-9);
     approx(r.metrics[&MetricId::PhysMaxHit], 600.0, 1e-6);
@@ -286,11 +270,10 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
         )],
         ..Default::default()
     };
-    let ra = Session::open(attr_build).unwrap().eval(&[
-        MetricId::MaxLife,
-        MetricId::MaxMana,
-        MetricId::CombinedAps,
-    ]);
+    let ra = eval_build(
+        attr_build,
+        &[MetricId::MaxLife, MetricId::MaxMana, MetricId::CombinedAps],
+    );
     assert!(ra.complete);
     approx(ra.metrics[&MetricId::MaxLife], 600.0, 1e-9);
     approx(ra.metrics[&MetricId::MaxMana], 260.0, 1e-9);
@@ -315,9 +298,7 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
         )],
         ..Default::default()
     };
-    let r_atk = Session::open(spell_with_attack_elem)
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let r_atk = eval_build(spell_with_attack_elem, &[MetricId::CombinedDps]);
     assert!(r_atk.complete);
     approx(r_atk.metrics[&MetricId::CombinedDps], 100.0, 1e-9);
 
@@ -327,9 +308,7 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
         packets: vec![pkt("gen_elem", &[("elemental_damage_+%", 50.0)])],
         ..Default::default()
     };
-    let r_gen = Session::open(spell_with_generic_elem)
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let r_gen = eval_build(spell_with_generic_elem, &[MetricId::CombinedDps]);
     assert!(r_gen.complete);
     approx(r_gen.metrics[&MetricId::CombinedDps], 150.0, 1e-9);
 
@@ -338,9 +317,7 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
         packets: vec![pkt("flk", &[("local_max_charges_+%", 20.0)])],
         ..Default::default()
     };
-    let r_flk = Session::open(flask_build)
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let r_flk = eval_build(flask_build, &[MetricId::CombinedDps]);
     assert!(!r_flk.complete);
     assert_eq!(r_flk.coverage_gate.unsupported.len(), 1);
 }
@@ -371,9 +348,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         },
         ..Default::default()
     };
-    let rc = Session::open(conv_build)
-        .unwrap()
-        .eval(&[MetricId::MainHandAvgHit]);
+    let rc = eval_build(conv_build, &[MetricId::MainHandAvgHit]);
     assert!(rc.complete);
     approx(rc.metrics[&MetricId::MainHandAvgHit], 100.0, 1e-9);
 
@@ -395,9 +370,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         },
         ..Default::default()
     };
-    let rp = Session::open(pen_build)
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rp = eval_build(pen_build, &[MetricId::CombinedDps]);
     assert!(rp.complete);
     approx(rp.metrics[&MetricId::CombinedDps], 70.0, 1e-9);
 
@@ -419,9 +392,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         },
         ..Default::default()
     };
-    let rr = Session::open(regen_build)
-        .unwrap()
-        .eval(&[MetricId::LifeRegen, MetricId::EvadeChance]);
+    let rr = eval_build(regen_build, &[MetricId::LifeRegen, MetricId::EvadeChance]);
     assert!(rr.complete);
     approx(rr.metrics[&MetricId::LifeRegen], 30.0, 1e-6);
     approx(rr.metrics[&MetricId::EvadeChance], 29.1697371653, 1e-6);

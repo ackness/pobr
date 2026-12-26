@@ -1,6 +1,6 @@
-//! Immutable pack shared within each integration-test binary.
+//! Shared fixtures and one-shot evaluation for integration tests.
 use pobr_core::{
-    BuildSpec, EvalReport, GamePack, MetricId, Session, SourceDomain, SourceInstanceId,
+    BuildSpec, EvalReport, GamePack, MetricId, Session, SlotKind, SourceDomain, SourceInstanceId,
     SourcePacket, StatSlot,
 };
 use std::sync::{Arc, LazyLock};
@@ -37,6 +37,46 @@ pub fn nonlocal_pkt(id: &str, domain: SourceDomain, stats: &[(&str, f64)]) -> So
                 stat_id: stat_id.into(),
                 value,
                 is_local: false,
+            })
+            .collect(),
+        provenance: Default::default(),
+    }
+}
+
+#[track_caller]
+pub fn eval_build(build: BuildSpec, metrics: &[MetricId]) -> EvalReport {
+    Session::open(build).unwrap().eval(metrics)
+}
+
+#[track_caller]
+pub fn approx_eps(actual: f64, expected: f64, eps: f64) {
+    assert!(
+        (actual - expected).abs() <= eps,
+        "expected {expected} ± {eps}, got {actual}"
+    );
+}
+
+#[track_caller]
+pub fn approx_strict(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() < 1e-6,
+        "expected {expected}, got {actual}"
+    );
+}
+
+pub fn item_pkt(id: &str, slot: SlotKind, stats: &[(&str, f64, bool)]) -> SourcePacket {
+    SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Item {
+            slot,
+            is_local_section: false,
+        },
+        slots: stats
+            .iter()
+            .map(|&(s, v, l)| StatSlot {
+                stat_id: s.into(),
+                value: v,
+                is_local: l,
             })
             .collect(),
         provenance: Default::default(),

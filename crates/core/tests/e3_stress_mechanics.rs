@@ -1,14 +1,12 @@
 //! E3 verification: all 9 Codex stress mechanics + eval_batch isolation & coverage honesty.
 
+pub mod common;
+use common::{approx_strict as approx, eval_build, item_pkt};
 use pobr_core::{
-    BuildPatch, BuildSpec, ConditionKey, DualWieldMode, MetricId, Provenance, ScenarioInput,
-    ScenarioVar, Session, SkillSetInput, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
-    StatOrigin, StatSlot, TriggerSpec, WeaponSpec,
+    BuildPatch, BuildSpec, ConditionKey, DualWieldMode, MetricId, ScenarioInput, ScenarioVar,
+    Session, SkillSetInput, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatOrigin,
+    TriggerSpec, WeaponSpec,
 };
-
-fn approx(a: f64, b: f64) {
-    assert!((a - b).abs() < 1e-6, "expected {b}, got {a}");
-}
 
 fn weapon(slot: SlotKind, dmg: f64, aps: f64, poison_dps: f64, ignore_cap: bool) -> WeaponSpec {
     WeaponSpec {
@@ -22,42 +20,15 @@ fn weapon(slot: SlotKind, dmg: f64, aps: f64, poison_dps: f64, ignore_cap: bool)
     }
 }
 
-fn item_packet(id: &str, slot: SlotKind, slots: &[(&str, f64, bool)]) -> SourcePacket {
-    SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Item {
-            slot,
-            is_local_section: false,
-        },
-        slots: slots
-            .iter()
-            .map(|&(s, v, l)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: l,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    }
-}
-
 fn skill_packet(id: &str, effect: &str, slots: &[(&str, f64)]) -> SourcePacket {
-    SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Skill {
+    common::nonlocal_pkt(
+        id,
+        SourceDomain::Skill {
             effect_id: effect.into(),
             set_id: effect.into(),
         },
-        slots: slots
-            .iter()
-            .map(|&(s, v)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    }
+        slots,
+    )
 }
 
 #[test]
@@ -69,12 +40,12 @@ fn e3_case1_local_vs_global_attack_speed_and_hand_isolation() {
             weapon(SlotKind::WeaponOff, 100.0, 1.0, 0.0, false),
         ],
         packets: vec![
-            item_packet(
+            item_pkt(
                 "mh",
                 SlotKind::WeaponMain,
                 &[("local_attack_speed_+%", 20.0, true)],
             ),
-            item_packet(
+            item_pkt(
                 "ring1",
                 SlotKind::Jewellery,
                 &[("attack_speed_+%", 10.0, false)],
@@ -82,7 +53,7 @@ fn e3_case1_local_vs_global_attack_speed_and_hand_isolation() {
         ],
         ..Default::default()
     };
-    let rep = Session::open(build).unwrap().eval(&[MetricId::CombinedAps]);
+    let rep = eval_build(build, &[MetricId::CombinedAps]);
     // MH = 1.2 * 1.1 = 1.32, OH = 1.0 * 1.1 = 1.10 -> simultaneous mean = 1.21
     approx(rep.metrics[&MetricId::CombinedAps], 1.21);
     assert!(rep.complete);
@@ -94,87 +65,81 @@ fn e3_case2_dual_wield_alternating_vs_simultaneous_cadence() {
         weapon(SlotKind::WeaponMain, 100.0, 1.0, 0.0, false),
         weapon(SlotKind::WeaponOff, 100.0, 3.0, 0.0, false),
     ];
-    let alt = Session::open(BuildSpec {
-        dual_wield_mode: DualWieldMode::Alternating,
-        weapons: weapons.clone(),
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[
-        MetricId::MainHandAps,
-        MetricId::OffHandAps,
-        MetricId::CombinedAps,
-    ]);
+    let alt = eval_build(
+        BuildSpec {
+            dual_wield_mode: DualWieldMode::Alternating,
+            weapons: weapons.clone(),
+            ..Default::default()
+        },
+        &[
+            MetricId::MainHandAps,
+            MetricId::OffHandAps,
+            MetricId::CombinedAps,
+        ],
+    );
     approx(alt.metrics[&MetricId::MainHandAps], 0.75);
     approx(alt.metrics[&MetricId::OffHandAps], 0.75);
     approx(alt.metrics[&MetricId::CombinedAps], 1.50);
 
-    let sim = Session::open(BuildSpec {
-        dual_wield_mode: DualWieldMode::Simultaneous,
-        weapons,
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::CombinedAps]);
+    let sim = eval_build(
+        BuildSpec {
+            dual_wield_mode: DualWieldMode::Simultaneous,
+            weapons,
+            ..Default::default()
+        },
+        &[MetricId::CombinedAps],
+    );
     approx(sim.metrics[&MetricId::CombinedAps], 2.00);
 }
 
 #[test]
 fn e3_case3_dual_wield_poison_cap_competition() {
-    let capped = Session::open(BuildSpec {
-        weapons: vec![
-            weapon(SlotKind::WeaponMain, 0.0, 1.0, 100.0, false),
-            weapon(SlotKind::WeaponOff, 0.0, 1.0, 40.0, false),
-        ],
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::PoisonDps]);
-    approx(capped.metrics[&MetricId::PoisonDps], 100.0);
-
-    let uncapped = Session::open(BuildSpec {
-        weapons: vec![
-            weapon(SlotKind::WeaponMain, 0.0, 1.0, 100.0, false),
-            weapon(SlotKind::WeaponOff, 0.0, 1.0, 40.0, true),
-        ],
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::PoisonDps]);
-    approx(uncapped.metrics[&MetricId::PoisonDps], 140.0);
+    for (ignore_cap, expected) in [(false, 100.0), (true, 140.0)] {
+        let build = BuildSpec {
+            weapons: vec![
+                weapon(SlotKind::WeaponMain, 0.0, 1.0, 100.0, false),
+                weapon(SlotKind::WeaponOff, 0.0, 1.0, 40.0, ignore_cap),
+            ],
+            ..Default::default()
+        };
+        let report = eval_build(build, &[MetricId::PoisonDps]);
+        approx(report.metrics[&MetricId::PoisonDps], expected);
+    }
 }
 
 #[test]
 fn e3_case4_server_tick_cooldown_quantization_and_shared_competition() {
-    let single = Session::open(BuildSpec {
-        triggers: vec![TriggerSpec {
-            skill_id: "spark".into(),
-            cooldown_s: 0.10, // 4 ticks = 0.132s -> 7.5757.../s
-            source_trigger_rate: 20.0,
-        }],
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::TotalTriggerRate]);
+    let single = eval_build(
+        BuildSpec {
+            triggers: vec![TriggerSpec {
+                skill_id: "spark".into(),
+                cooldown_s: 0.10, // 4 ticks = 0.132s -> 7.5757.../s
+                source_trigger_rate: 20.0,
+            }],
+            ..Default::default()
+        },
+        &[MetricId::TotalTriggerRate],
+    );
     approx(single.metrics[&MetricId::TotalTriggerRate], 1.0 / 0.132);
 
-    let shared = Session::open(BuildSpec {
-        triggers: vec![
-            TriggerSpec {
-                skill_id: "spark".into(),
-                cooldown_s: 0.10,
-                source_trigger_rate: 10.0,
-            },
-            TriggerSpec {
-                skill_id: "arc".into(),
-                cooldown_s: 0.10,
-                source_trigger_rate: 10.0,
-            },
-        ],
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::TotalTriggerRate]);
+    let shared = eval_build(
+        BuildSpec {
+            triggers: vec![
+                TriggerSpec {
+                    skill_id: "spark".into(),
+                    cooldown_s: 0.10,
+                    source_trigger_rate: 10.0,
+                },
+                TriggerSpec {
+                    skill_id: "arc".into(),
+                    cooldown_s: 0.10,
+                    source_trigger_rate: 10.0,
+                },
+            ],
+            ..Default::default()
+        },
+        &[MetricId::TotalTriggerRate],
+    );
     approx(shared.metrics[&MetricId::TotalTriggerRate], 10.0);
     approx(shared.trigger_rates["spark"], 5.0);
     approx(shared.trigger_rates["arc"], 5.0);
@@ -182,32 +147,21 @@ fn e3_case4_server_tick_cooldown_quantization_and_shared_competition() {
 
 #[test]
 fn e3_case5_chaos_double_es_loss_and_exemption() {
-    let def = Session::open(BuildSpec {
-        base_es: 100.0,
-        scenario: ScenarioInput {
-            incoming_chaos_hit: 100.0,
+    use MetricId::{ChaosEsAbsorbed, ChaosLifeTaken};
+    for (exempt, absorbed, taken) in [(false, 50.0, 50.0), (true, 100.0, 0.0)] {
+        let build = BuildSpec {
+            base_es: 100.0,
+            scenario: ScenarioInput {
+                incoming_chaos_hit: 100.0,
+                chaos_no_double_es_loss: exempt,
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::ChaosEsAbsorbed, MetricId::ChaosLifeTaken]);
-    approx(def.metrics[&MetricId::ChaosEsAbsorbed], 50.0);
-    approx(def.metrics[&MetricId::ChaosLifeTaken], 50.0);
-
-    let exempt = Session::open(BuildSpec {
-        base_es: 100.0,
-        scenario: ScenarioInput {
-            incoming_chaos_hit: 100.0,
-            chaos_no_double_es_loss: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[MetricId::ChaosEsAbsorbed, MetricId::ChaosLifeTaken]);
-    approx(exempt.metrics[&MetricId::ChaosEsAbsorbed], 100.0);
-    approx(exempt.metrics[&MetricId::ChaosLifeTaken], 0.0);
+        };
+        let report = eval_build(build, &[ChaosEsAbsorbed, ChaosLifeTaken]);
+        approx(report.metrics[&ChaosEsAbsorbed], absorbed);
+        approx(report.metrics[&ChaosLifeTaken], taken);
+    }
 }
 
 #[test]
@@ -306,44 +260,48 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
         ..Default::default()
     };
 
-    let zero = Session::open(base.clone())
-        .unwrap()
-        .eval(&[MetricId::ProjectileCount, MetricId::CombinedDps]);
+    let zero = eval_build(
+        base.clone(),
+        &[MetricId::ProjectileCount, MetricId::CombinedDps],
+    );
     approx(zero.metrics[&MetricId::ProjectileCount], 0.0);
     approx(zero.metrics[&MetricId::CombinedDps], 0.0);
 
-    let with_dot = Session::open(BuildSpec {
-        scenario: ScenarioInput {
-            existing_chaos_dot_types: vec!["contagion".into(), "contagion".into()],
-            ..Default::default()
+    let with_dot = eval_build(
+        BuildSpec {
+            scenario: ScenarioInput {
+                existing_chaos_dot_types: vec!["contagion".into(), "contagion".into()],
+                ..Default::default()
+            },
+            ..base.clone()
         },
-        ..base.clone()
-    })
-    .unwrap()
-    .eval(&[MetricId::ProjectileCount]);
+        &[MetricId::ProjectileCount],
+    );
     approx(with_dot.metrics[&MetricId::ProjectileCount], 2.0);
 
-    let no_poison = Session::open(BuildSpec {
-        scenario: ScenarioInput {
-            existing_chaos_dot_types: vec!["contagion".into()],
-            explicit_enemy_poisoned: Some(false),
-            ..Default::default()
+    let no_poison = eval_build(
+        BuildSpec {
+            scenario: ScenarioInput {
+                existing_chaos_dot_types: vec!["contagion".into()],
+                explicit_enemy_poisoned: Some(false),
+                ..Default::default()
+            },
+            ..base.clone()
         },
-        ..base.clone()
-    })
-    .unwrap()
-    .eval(&[MetricId::ProjectileCount]);
+        &[MetricId::ProjectileCount],
+    );
     approx(no_poison.metrics[&MetricId::ProjectileCount], 1.0);
 
-    let panel = Session::open(BuildSpec {
-        scenario: ScenarioInput {
-            is_panel_mode: true,
-            ..Default::default()
+    let panel = eval_build(
+        BuildSpec {
+            scenario: ScenarioInput {
+                is_panel_mode: true,
+                ..Default::default()
+            },
+            ..base
         },
-        ..base
-    })
-    .unwrap()
-    .eval(&[MetricId::ProjectileCount]);
+        &[MetricId::ProjectileCount],
+    );
     approx(panel.metrics[&MetricId::ProjectileCount], 1.0);
 }
 
@@ -352,7 +310,7 @@ fn e3_case8_rally_cross_actor_snapshot_reads_settled_main_hand_only() {
     let build = BuildSpec {
         weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 1.0, 0.0, false)],
         packets: vec![
-            item_packet(
+            item_pkt(
                 "mh",
                 SlotKind::WeaponMain,
                 &[("local_physical_damage_+%", 50.0, true)],
@@ -368,11 +326,14 @@ fn e3_case8_rally_cross_actor_snapshot_reads_settled_main_hand_only() {
         ],
         ..Default::default()
     };
-    let rep = Session::open(build).unwrap().eval(&[
-        MetricId::MainHandAvgHit,
-        MetricId::AllyInPresenceBonusDamage,
-        MetricId::AllyOutOfPresenceBonusDamage,
-    ]);
+    let rep = eval_build(
+        build,
+        &[
+            MetricId::MainHandAvgHit,
+            MetricId::AllyInPresenceBonusDamage,
+            MetricId::AllyOutOfPresenceBonusDamage,
+        ],
+    );
     approx(rep.metrics[&MetricId::MainHandAvgHit], 150.0);
     approx(rep.metrics[&MetricId::AllyInPresenceBonusDamage], 30.0);
     approx(rep.metrics[&MetricId::AllyOutOfPresenceBonusDamage], 0.0);
@@ -397,7 +358,7 @@ fn e3_case9_blood_nova_subset_ignored_filters_inherited_but_preserves_authored()
         }),
         ..Default::default()
     };
-    let rep = Session::open(build).unwrap().eval(&[MetricId::CombinedDps]);
+    let rep = eval_build(build, &[MetricId::CombinedDps]);
     assert_eq!(
         rep.active_skill_stats
             .get("active_skill_base_radius_+_metres"),
@@ -420,14 +381,10 @@ fn e3_eval_batch_propagates_incomplete_gate_without_polluting_neighbors() {
         .eval_batch(
             &[
                 vec![BuildPatch::AddPacket {
-                    packet: item_packet(
-                        "clean",
-                        SlotKind::Jewellery,
-                        &[("damage_+%", 50.0, false)],
-                    ),
+                    packet: item_pkt("clean", SlotKind::Jewellery, &[("damage_+%", 50.0, false)]),
                 }],
                 vec![BuildPatch::AddPacket {
-                    packet: item_packet(
+                    packet: item_pkt(
                         "dirty",
                         SlotKind::Jewellery,
                         &[
@@ -437,11 +394,7 @@ fn e3_eval_batch_propagates_incomplete_gate_without_polluting_neighbors() {
                     ),
                 }],
                 vec![BuildPatch::AddPacket {
-                    packet: item_packet(
-                        "clean2",
-                        SlotKind::Jewellery,
-                        &[("damage_+%", 20.0, false)],
-                    ),
+                    packet: item_pkt("clean2", SlotKind::Jewellery, &[("damage_+%", 20.0, false)]),
                 }],
             ],
             &[MetricId::CombinedDps],
@@ -457,7 +410,7 @@ fn e3_eval_batch_propagates_incomplete_gate_without_polluting_neighbors() {
 fn skill_batches_project_hits_separately_and_keep_source_slots_on_the_baseline() {
     let session = Session::open(BuildSpec {
         weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 1.0, 40.0, false)],
-        packets: vec![item_packet(
+        packets: vec![item_pkt(
             "ring",
             SlotKind::Jewellery,
             &[("base_maximum_life", 50.0, false)],

@@ -1,8 +1,8 @@
 //! Regression tests for PoB2 import isolation, passive attachments, skill level bounds,
 //! clipboard crit scaling, and PoE2 defence Keystones (CI / EB / IR / MoM).
 
-mod common;
-use common::{eval_pack, nonlocal_pkt, passive_pkt};
+pub mod common;
+use common::{approx_eps as approx, eval_build, eval_pack, nonlocal_pkt, passive_pkt};
 use std::sync::Arc;
 
 use pobr_core::{
@@ -50,10 +50,6 @@ fn item_stat(build: &BuildSpec, source_prefix: &str, stat_id: &str) -> f64 {
         .sum()
 }
 
-fn approx(a: f64, b: f64, tol: f64) {
-    assert!((a - b).abs() <= tol, "expected {b} ± {tol}, got {a}");
-}
-
 #[test]
 fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
     // Flag value 0 must NOT activate Chaos Inoculation.
@@ -62,7 +58,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("z", &[("keystone_chaos_inoculation", 0.0)])],
         ..BuildSpec::default()
     };
-    let r0 = Session::open(ci_zero).unwrap().eval(&[MetricId::MaxLife]);
+    let r0 = eval_build(ci_zero, &[MetricId::MaxLife]);
     approx(r0.metrics[&MetricId::MaxLife], 500.0, 1e-6);
 
     // CI active: MaxLife = 1, ChaosRes = 100, chaos hit deals 0 ES/life loss.
@@ -76,12 +72,15 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         },
         ..BuildSpec::default()
     };
-    let r_ci = Session::open(ci).unwrap().eval(&[
-        MetricId::MaxLife,
-        MetricId::ChaosRes,
-        MetricId::ChaosEsAbsorbed,
-        MetricId::ChaosLifeTaken,
-    ]);
+    let r_ci = eval_build(
+        ci,
+        &[
+            MetricId::MaxLife,
+            MetricId::ChaosRes,
+            MetricId::ChaosEsAbsorbed,
+            MetricId::ChaosLifeTaken,
+        ],
+    );
     approx(r_ci.metrics[&MetricId::MaxLife], 1.0, 1e-6);
     approx(r_ci.metrics[&MetricId::ChaosRes], 100.0, 1e-6);
     approx(r_ci.metrics[&MetricId::ChaosEsAbsorbed], 0.0, 1e-6);
@@ -109,14 +108,17 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         },
         ..BuildSpec::default()
     };
-    let rc = Session::open(conv).unwrap().eval(&[
-        MetricId::MaxEs,
-        MetricId::MaxMana,
-        MetricId::Armour,
-        MetricId::Evasion,
-        MetricId::ManaRegen,
-        MetricId::ChaosLifeTaken,
-    ]);
+    let rc = eval_build(
+        conv,
+        &[
+            MetricId::MaxEs,
+            MetricId::MaxMana,
+            MetricId::Armour,
+            MetricId::Evasion,
+            MetricId::ManaRegen,
+            MetricId::ChaosLifeTaken,
+        ],
+    );
     approx(rc.metrics[&MetricId::MaxEs], 0.0, 1e-6);
     approx(rc.metrics[&MetricId::MaxMana], 460.0, 1e-6);
     approx(rc.metrics[&MetricId::Armour], 160.0, 1e-6);
@@ -194,9 +196,7 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
         )],
         ..BuildSpec::default()
     };
-    let r = Session::open(conv)
-        .unwrap()
-        .eval(&[MetricId::MaxLife, MetricId::MaxEs]);
+    let r = eval_build(conv, &[MetricId::MaxLife, MetricId::MaxEs]);
     assert!(r.complete);
     approx(r.metrics[&MetricId::MaxLife], 1140.0, 1e-6);
     approx(r.metrics[&MetricId::MaxEs], 75.0, 1e-6);
@@ -263,9 +263,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         .scenario
         .vars
         .insert(ScenarioVar::CriticalWeaknessStacks, 15.0); // clamps to 10
-    let r_cw = Session::open(cw_build)
-        .unwrap()
-        .eval(&[MetricId::CritChance]);
+    let r_cw = eval_build(cw_build, &[MetricId::CritChance]);
     assert!(r_cw.complete);
     // (5% * 2.0) + 10% = 20% = 0.20 (NOT (5% + 10%) * 2.0 = 30%).
     approx(r_cw.metrics[&MetricId::CritChance], 0.20, 1e-9);
@@ -289,9 +287,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         .scenario
         .conditions
         .insert(ConditionKey::ArcaneSurge);
-    let r_as = Session::open(as_build)
-        .unwrap()
-        .eval(&[MetricId::CombinedAps, MetricId::ManaRegen]);
+    let r_as = eval_build(as_build, &[MetricId::CombinedAps, MetricId::ManaRegen]);
     assert!(r_as.complete);
     // 1.0 * (1 + 0.15 * 2.0) = 1.30 cast/s; 40/s * (1 + 0.20 * 2.0) = 56/s mana regen.
     approx(r_as.metrics[&MetricId::CombinedAps], 1.30, 1e-9);
@@ -310,16 +306,15 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         )],
         ..BuildSpec::default()
     };
-    let r_w0 = Session::open(w_build.clone())
-        .unwrap()
-        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    let r_w0 = eval_build(
+        w_build.clone(),
+        &[MetricId::MainHandAvgHit, MetricId::PoisonDps],
+    );
     w_build
         .scenario
         .vars
         .insert(ScenarioVar::WitheredStacks, 10.0);
-    let r_w10 = Session::open(w_build)
-        .unwrap()
-        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    let r_w10 = eval_build(w_build, &[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
     assert!(r_w0.complete && r_w10.complete);
     approx(
         r_w10.metrics[&MetricId::MainHandAvgHit],
@@ -793,9 +788,7 @@ Grants +999 Imaginary Unicorn Power
         "expected missing_clipboard_decoder, got {:?}",
         imp_d.build.import_unsupported
     );
-    let rep_d = Session::open(imp_d.build)
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_d = eval_build(imp_d.build, &[MetricId::MaxLife]);
     assert!(!rep_d.complete);
 
     // Codex 373c3d0a #4: Unknown equipped base item (`Imaginary Crossbow`) and unknown `Allocates`
@@ -2028,11 +2021,14 @@ Implicits: 0
         )],
         ..Default::default()
     };
-    let r_ch_off = Session::open(b_charm.clone()).unwrap().eval(&[
-        MetricId::Armour,
-        MetricId::MovementSpeed,
-        MetricId::FlaskEsRecoveryMult,
-    ]);
+    let r_ch_off = eval_build(
+        b_charm.clone(),
+        &[
+            MetricId::Armour,
+            MetricId::MovementSpeed,
+            MetricId::FlaskEsRecoveryMult,
+        ],
+    );
     assert!(r_ch_off.complete);
     approx(r_ch_off.metrics[&MetricId::Armour], 1000.0, 1e-6);
     approx(r_ch_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
@@ -2046,9 +2042,7 @@ Implicits: 0
         .scenario
         .conditions
         .insert(ConditionKey::CharmActive);
-    let r_ch_on = Session::open(b_charm_on)
-        .unwrap()
-        .eval(&[MetricId::Armour, MetricId::MovementSpeed]);
+    let r_ch_on = eval_build(b_charm_on, &[MetricId::Armour, MetricId::MovementSpeed]);
     assert!(r_ch_on.complete);
     approx(r_ch_on.metrics[&MetricId::Armour], 2000.0, 1e-6);
     approx(r_ch_on.metrics[&MetricId::MovementSpeed], 110.0, 1e-6);

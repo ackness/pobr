@@ -2,17 +2,10 @@
 //! block chance & PoE2 50% inherent cap, life/mana regen, explicit-scenario EHP, and honesty
 //! about absent inputs.
 
-mod common;
-use common::{eval_pack, load_pack, passive_pkt};
+pub mod common;
+use common::{approx_eps as approx, eval_build, eval_pack, load_pack, passive_pkt};
 
-use pobr_core::{BuildSpec, ConditionKey, MetricId, ScenarioInput, Session};
-
-fn approx(actual: f64, expected: f64, eps: f64) {
-    assert!(
-        (actual - expected).abs() <= eps,
-        "expected {expected} ± {eps}, got {actual}"
-    );
-}
+use pobr_core::{BuildSpec, ConditionKey, MetricId, ScenarioInput};
 
 #[test]
 fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
@@ -21,9 +14,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         base_evasion: 5000.0,
         ..Default::default()
     };
-    let rep = Session::open(no_acc.clone())
-        .unwrap()
-        .eval(&[MetricId::EvadeChance]);
+    let rep = eval_build(no_acc.clone(), &[MetricId::EvadeChance]);
     assert!(!rep.complete);
     assert!(
         rep.coverage_gate
@@ -33,7 +24,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
     );
 
     // Unrelated metric on the same build stays complete.
-    let rep_life = Session::open(no_acc).unwrap().eval(&[MetricId::MaxLife]);
+    let rep_life = eval_build(no_acc, &[MetricId::MaxLife]);
     assert!(rep_life.complete);
 
     // Zero evasion with no accuracy is honestly 0% evade (always hit).
@@ -41,9 +32,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         base_evasion: 0.0,
         ..Default::default()
     };
-    let rep_zero = Session::open(zero_eva)
-        .unwrap()
-        .eval(&[MetricId::EvadeChance]);
+    let rep_zero = eval_build(zero_eva, &[MetricId::EvadeChance]);
     assert!(rep_zero.complete);
     approx(rep_zero.metrics[&MetricId::EvadeChance], 0.0, 1e-9);
 
@@ -57,9 +46,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         },
         ..Default::default()
     };
-    let rep_acc = Session::open(with_acc)
-        .unwrap()
-        .eval(&[MetricId::EvadeChance]);
+    let rep_acc = eval_build(with_acc, &[MetricId::EvadeChance]);
     assert!(rep_acc.complete);
     approx(
         rep_acc.metrics[&MetricId::EvadeChance],
@@ -76,9 +63,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         },
         ..Default::default()
     };
-    let rep_cap = Session::open(cap_acc)
-        .unwrap()
-        .eval(&[MetricId::EvadeChance]);
+    let rep_cap = eval_build(cap_acc, &[MetricId::EvadeChance]);
     assert!(rep_cap.complete);
     approx(rep_cap.metrics[&MetricId::EvadeChance], 95.0, 1e-9);
 }
@@ -136,7 +121,7 @@ fn physical_overwhelm_floors_effective_pdr_at_zero() {
             },
             ..Default::default()
         };
-        let r = Session::open(build).unwrap().eval(&[MetricId::PhysMaxHit]);
+        let r = eval_build(build, &[MetricId::PhysMaxHit]);
         assert!(r.complete);
         r.metrics[&MetricId::PhysMaxHit]
     };
@@ -171,9 +156,7 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
         )],
         ..Default::default()
     };
-    let r = Session::open(base_build.clone())
-        .unwrap()
-        .eval(&[MetricId::BlockChance]);
+    let r = eval_build(base_build.clone(), &[MetricId::BlockChance]);
     assert!(r.complete);
     approx(r.metrics[&MetricId::BlockChance], 36.0, 1e-9);
 
@@ -182,7 +165,7 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
     surr.scenario
         .conditions
         .insert(ConditionKey::WhileSurrounded);
-    let rs = Session::open(surr).unwrap().eval(&[MetricId::BlockChance]);
+    let rs = eval_build(surr, &[MetricId::BlockChance]);
     assert!(rs.complete);
     approx(rs.metrics[&MetricId::BlockChance], 50.0, 1e-9);
 }
@@ -205,9 +188,7 @@ fn life_and_mana_regen_scaling() {
         )],
         ..Default::default()
     };
-    let r = Session::open(build)
-        .unwrap()
-        .eval(&[MetricId::LifeRegen, MetricId::ManaRegen]);
+    let r = eval_build(build, &[MetricId::LifeRegen, MetricId::ManaRegen]);
     assert!(r.complete);
     approx(r.metrics[&MetricId::LifeRegen], 45.0, 1e-6);
     approx(r.metrics[&MetricId::ManaRegen], 50.0, 1e-6);
@@ -233,12 +214,10 @@ fn recovery_needs_a_life_state_and_separates_rate_from_instant_events() {
         ..Default::default()
     };
     let run = |b: &BuildSpec| {
-        Session::open(b.clone()).unwrap().eval(&[
-            LifeRegen,
-            LifeBeforeHit,
-            PhysMaxHit,
-            LifeOnReachingLowLife,
-        ])
+        eval_build(
+            b.clone(),
+            &[LifeRegen, LifeBeforeHit, PhysMaxHit, LifeOnReachingLowLife],
+        )
     };
     assert_eq!(run(&b).coverage_gate.unsupported.len(), 2);
     for (pct, age, regen, life, recovered) in [
@@ -313,9 +292,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
             (LifeRegen, 50.),
             (CurseEffectOnSelf, 50.),
         ];
-        let r = Session::open(b.clone())
-            .unwrap()
-            .eval(&expected.map(|(k, _)| k));
+        let r = eval_build(b.clone(), &expected.map(|(k, _)| k));
         assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
         for (m, v) in expected {
             approx(r.metrics[&m], v, 1e-6);
@@ -335,9 +312,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let r_miss = Session::open(no_hit.clone())
-        .unwrap()
-        .eval(&[MetricId::Ehp, MetricId::WorstMaxHit]);
+    let r_miss = eval_build(no_hit.clone(), &[MetricId::Ehp, MetricId::WorstMaxHit]);
     assert!(!r_miss.complete);
     assert!(
         r_miss
@@ -359,7 +334,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let r_ea = Session::open(eva_no_acc).unwrap().eval(&[MetricId::Ehp]);
+    let r_ea = eval_build(eva_no_acc, &[MetricId::Ehp]);
     assert!(!r_ea.complete);
     assert!(
         r_ea.coverage_gate
@@ -385,7 +360,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rp = Session::open(phys_ehp).unwrap().eval(&[MetricId::Ehp]);
+    let rp = eval_build(phys_ehp, &[MetricId::Ehp]);
     assert!(rp.complete);
     approx(rp.metrics[&MetricId::Ehp], 2000.0 / 0.42, 1e-6);
 
@@ -401,7 +376,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rm = Session::open(mixed_ehp).unwrap().eval(&[MetricId::Ehp]);
+    let rm = eval_build(mixed_ehp, &[MetricId::Ehp]);
     assert!(rm.complete);
     approx(rm.metrics[&MetricId::Ehp], 1150.0, 1e-6);
 
@@ -414,7 +389,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rb = Session::open(bad).unwrap().eval(&[MetricId::Ehp]);
+    let rb = eval_build(bad, &[MetricId::Ehp]);
     assert!(!rb.complete);
     assert!(
         rb.coverage_gate
@@ -436,24 +411,25 @@ fn flask_recovery_rate_is_independent_of_amount_and_resource() {
         FlaskLifeRecoveryRateMult, FlaskManaRecoveryMult, FlaskManaRecoveryRateMult,
         FlaskRecoveryMult,
     };
-    let r = Session::open(BuildSpec {
-        packets: vec![passive_pkt(
-            "rates",
-            &[
-                ("flask_mana_recovery_rate_+%", 20.0),
-                ("flask_recovery_speed_+%", 10.0),
-                ("flask_life_to_recover_+%", 35.0),
-            ],
-        )],
-        ..Default::default()
-    })
-    .unwrap()
-    .eval(&[
-        FlaskRecoveryMult,
-        FlaskManaRecoveryMult,
-        FlaskLifeRecoveryRateMult,
-        FlaskManaRecoveryRateMult,
-    ]);
+    let r = eval_build(
+        BuildSpec {
+            packets: vec![passive_pkt(
+                "rates",
+                &[
+                    ("flask_mana_recovery_rate_+%", 20.0),
+                    ("flask_recovery_speed_+%", 10.0),
+                    ("flask_life_to_recover_+%", 35.0),
+                ],
+            )],
+            ..Default::default()
+        },
+        &[
+            FlaskRecoveryMult,
+            FlaskManaRecoveryMult,
+            FlaskLifeRecoveryRateMult,
+            FlaskManaRecoveryRateMult,
+        ],
+    );
     assert!(r.complete);
     approx(r.metrics[&FlaskRecoveryMult], 135.0, 1e-9);
     approx(r.metrics[&FlaskManaRecoveryMult], 100.0, 1e-9);

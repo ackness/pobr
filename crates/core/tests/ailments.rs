@@ -2,9 +2,10 @@
 //! Covers PoE2 threshold-derived Ignite/Shock chance, scoped `faster_burn_%`,
 //! intrinsic Bleed/Poison chance gating, and enemy resistances.
 
+pub mod common;
+use common::eval_build;
 use pobr_core::{
-    BuildSpec, MetricId, Provenance, ScenarioInput, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, MetricId, ScenarioInput, SlotKind, SourceDomain, SourcePacket, SpellSpec, WeaponSpec,
 };
 
 const ALL_METRICS: &[MetricId] = &[
@@ -19,15 +20,13 @@ const ALL_METRICS: &[MetricId] = &[
     MetricId::ShockChance,
 ];
 
+#[track_caller]
 fn approx(actual: f64, expected: f64) {
-    assert!(
-        (actual - expected).abs() <= 1e-6,
-        "expected {expected}, got {actual}"
-    );
+    common::approx_eps(actual, expected, 1e-6);
 }
 
 fn eval_all(build: BuildSpec) -> std::collections::BTreeMap<MetricId, f64> {
-    let rep = Session::open(build).unwrap().eval(ALL_METRICS);
+    let rep = eval_build(build, ALL_METRICS);
     assert!(
         rep.complete,
         "unexpected incomplete gate: {:?}",
@@ -37,22 +36,14 @@ fn eval_all(build: BuildSpec) -> std::collections::BTreeMap<MetricId, f64> {
 }
 
 fn item_packet(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
-    SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Item {
+    common::nonlocal_pkt(
+        id,
+        SourceDomain::Item {
             slot: SlotKind::Jewellery,
             is_local_section: false,
         },
-        slots: stats
-            .iter()
-            .map(|&(stat_id, value)| StatSlot {
-                stat_id: stat_id.into(),
-                value,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    }
+        stats,
+    )
 }
 
 fn spell_build(
