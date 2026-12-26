@@ -50,7 +50,7 @@ pub(crate) struct StatSnapshot {
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub enemy_distance: Option<f64>,
     pub intimidate_pct: f64,
-    pub bloodwell_gain_pct: f64,
+    pub gain_all_as: [f64; 5],
 }
 
 impl StatSnapshot {

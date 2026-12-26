@@ -3662,11 +3662,11 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     ]
     .map(|(id, s)| (id.into(), s.into()))
     .into();
-    for (age, mult) in [(0., 1.2), (4.99, 1.2), (5., 1.6), (8., 0.)] {
+    for (age, mult) in [(0., 0.), (4.99, 0.), (5., 1.6), (8., 1.6)] {
         delayed
             .scenario
             .vars
-            .insert(pobr_core::ScenarioVar::SecondsSinceRemnantSpawn, age);
+            .insert(pobr_core::ScenarioVar::SecondsSinceRemnantPickup, age);
         let r = session(&delayed).eval(metrics);
         assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
         approx(r.metrics[&ManaRemnantGain], 281. * mult, 1e-6);
@@ -3674,6 +3674,26 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         approx(r.buff_stats[curse]["slow_magnitude_pct"], 79., 1e-6);
         approx(r.buff_stats[curse]["slower_expiry_pct"], 30., 1e-6);
         assert_eq!(r.metrics[&CombinedDps], base.metrics[&CombinedDps]);
+    }
+    let into = "IntoTheBreachPlayer";
+    let mut flames = BuildSpec {
+        active_buffs: vec![(into.into(), 20)],
+        packets: vec![passive_pkt(
+            "colour",
+            &[("can_only_spawn_purple_flame_of_chayula_remnants", 1.)],
+        )],
+        ..Default::default()
+    };
+    for (time, count, bonus) in [(0., 0., 0.), (7.99, 2., 20.), (8., 2., 0.), (0., 15., 100.)] {
+        use pobr_core::ScenarioVar::{PurpleFlames, SecondsSinceRemnantPickup};
+        flames
+            .scenario
+            .vars
+            .extend([(SecondsSinceRemnantPickup, time), (PurpleFlames, count)]);
+        let r = session(&flames).eval(metrics);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        assert!(!r.buff_stats[into].contains_key("red_flame_life"));
+        approx(r.metrics[&CombinedDps], 225. * (1. + bonus / 100.), 1e-6);
     }
     let mut solo = b.clone();
     solo.linked_supports

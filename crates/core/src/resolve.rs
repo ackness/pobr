@@ -44,8 +44,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
     "skill_base_rage_effect_+%_to_apply|ceaseless_rage_base_rage_regeneration_per_minute|",
     "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply|",
-    "breach_flame_chaos_addition_%|breach_flame_life_leech_%|breach_flame_mana_leech_%|",
-    "skill_time_of_need_gain_x_life|ward_remnants_gain_per_globe|mana_remnants_mana_gain_per_globe|",
+    "skill_time_of_need_gain_x_life|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
     "active_skill_chill_effect_+%_final|active_skill_hit_damage_freeze_multiplier_+%_final|",
     "skill_leylines_damage_+%_final|skill_igneous_shield_grants_block_chance_+%|",
@@ -2243,11 +2242,7 @@ impl<'a> ResolveCtx<'a> {
     }
 
     // Resolve each link once. A support may affect its own buff and emit player stats.
-    fn buff_bonuses(
-        &mut self,
-        banner_planted: bool,
-        remnant_age_ms: f64,
-    ) -> BTreeMap<String, BuffBonus<'a>> {
+    fn buff_bonuses(&mut self, banner_planted: bool) -> BTreeMap<String, BuffBonus<'a>> {
         let pack = self.pack;
         let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
         for (bf, sup) in &self.out.active_buff_supports {
@@ -2293,7 +2288,7 @@ impl<'a> ResolveCtx<'a> {
                 let level = pack
                     .find_skill_level(sup, 0, 1)
                     .or_else(|| pack.skill_level_slice(sup, 0).first());
-                let mut slots = collect_skill_slots(
+                let slots = collect_skill_slots(
                     set,
                     level.map_or(&[][..], |r| r.level_stats.as_slice()),
                     false,
@@ -2301,9 +2296,6 @@ impl<'a> ResolveCtx<'a> {
                 if slots.is_empty() {
                     self.unsup.log0(instance, sup, "empty_support_effect");
                     continue;
-                }
-                if eligible && has("GeneratesRemnants") {
-                    bonus.local.bind_delay(&mut slots, remnant_age_ms);
                 }
                 let mut player = Vec::new();
                 for slot in slots {
@@ -2391,16 +2383,7 @@ impl<'a> ResolveCtx<'a> {
             return;
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let remnant_age_ms = self
-            .out
-            .scenario
-            .vars
-            .get(&V::SecondsSinceRemnantSpawn)
-            .copied()
-            .unwrap_or_default()
-            .max(0.)
-            * 1000.;
-        let mut bonuses = self.buff_bonuses(banner_planted, remnant_age_ms);
+        let mut bonuses = self.buff_bonuses(banner_planted);
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
             BTreeMap::new(),
@@ -2453,15 +2436,6 @@ impl<'a> ResolveCtx<'a> {
         };
 
         let has_ci_buff = packet_sum(&self.out.packets, "keystone_chaos_inoculation") > 0.0;
-        let only_red_blue_flames = packet_sum(
-            &self.out.packets,
-            "can_only_spawn_red_flame_of_chayula_remnants",
-        ) > 0.0
-            || packet_sum(
-                &self.out.packets,
-                "can_only_spawn_blue_flame_of_chayula_remnants",
-            ) > 0.0;
-        let base_remnant_eff = packet_sum(&self.out.packets, "remnant_effect_+%");
         let demon_no_cap = packet_sum(&self.out.packets, "demon_form_has_no_max_stacks") > 0.0;
         let demon_cap = packet_sum(&self.out.packets, "max_demon_form_stacks");
 
@@ -2577,8 +2551,8 @@ impl<'a> ResolveCtx<'a> {
                 && !local.is_empty()
             {
                 if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
-                    let stats = buff_stats(set, level, q);
-                    if let Some(input) = BuffInput::new(set, level, &stats, local, pack) {
+                    let mut stats = buff_stats(set, level, q);
+                    if let Some(input) = BuffInput::new(set, level, &mut stats, local, pack) {
                         buffs.push(input);
                     }
                 } else {
@@ -2593,18 +2567,7 @@ impl<'a> ResolveCtx<'a> {
             let mut all_stats = buff_stats(ss, lv_rec, q);
             let mut local = bonus.local;
             local.curse_inc = curse_effect + bonus.curse;
-            if has_ci(&ss.skill_types, "GeneratesRemnants") {
-                local.expired = all_stats
-                    .get("base_remnant_duration_ms")
-                    .is_some_and(|&duration| duration > 0. && remnant_age_ms >= duration);
-                local.remnant_effect += all_stats.remove("remnant_effect_+%").unwrap_or_default();
-                local.pickup += all_stats
-                    .remove("remnant_pickup_range_+%")
-                    .unwrap_or_default();
-            }
-            let buff_rem_eff = local.remnant_effect;
-            let expired = local.expired;
-            if let Some(input) = BuffInput::new(ss, lv_rec, &all_stats, local, pack) {
+            if let Some(input) = BuffInput::new(ss, lv_rec, &mut all_stats, local, pack) {
                 buffs.push(input);
             }
             let u = &mut *self.unsup;
@@ -2693,22 +2656,6 @@ impl<'a> ResolveCtx<'a> {
                     let eff_val =
                         if sid == "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" {
                             val * (1.0 + bonus.charges / 100.0)
-                        } else if sid == "breach_flame_chaos_addition_%" {
-                            if only_red_blue_flames || expired {
-                                0.0
-                            } else {
-                                let stacks = self
-                                    .out
-                                    .scenario
-                                    .vars
-                                    .get(&V::PurpleFlames)
-                                    .copied()
-                                    .unwrap_or(10.0)
-                                    .clamp(0.0, 10.0);
-                                let rem_mult =
-                                    (1.0 + (base_remnant_eff + buff_rem_eff) / 100.0).max(0.0);
-                                (val * rem_mult).floor() * stacks
-                            }
                         } else {
                             val
                         };

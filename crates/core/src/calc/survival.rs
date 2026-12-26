@@ -357,7 +357,7 @@ pub(super) fn evaluate_survival(
     for item in items {
         item.settle(v, &snap, build.scenario.charm_event, gate, &mut uses);
     }
-    snap.bloodwell_gain_pct = uses.bloodwell;
+    snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];
     let penalty = build.scenario.base_resistance_penalty;

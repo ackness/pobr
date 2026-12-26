@@ -1,7 +1,10 @@
 //! Settle linked support modifiers in the context of their owning skill.
 use std::collections::BTreeMap;
 
-use super::{ModStore, StageOutputs, mod_store::ModEntry, skill_elem_mask, skill_types_to_mask};
+use super::{
+    ModStore, StatSnapshot, mod_store::ModEntry, skill_elem_mask, skill_types_to_mask,
+    survival::Survival,
+};
 use crate::resolve::has_ci;
 use crate::{AggMode as M, BindingRegistry, EffectOp, ModTag, StatSlot, ValueExpr};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
@@ -27,34 +30,16 @@ pub(crate) struct LocalBonuses {
     cooldown: f64,
     double_uses: bool,
     glory: Option<f64>,
-    pub remnant_effect: f64,
-    pub pickup: f64,
+    remnant_effect: f64,
+    pickup: f64,
     pub curse_inc: f64,
-    pub expired: bool,
+    remnant_delay: f64,
+    shared: bool,
 }
 
 impl LocalBonuses {
     pub fn is_empty(&self) -> bool {
         self.count == 0
-    }
-
-    /// A delayed potency roll affects only the remnants from this link.
-    pub fn bind_delay(&mut self, slots: &mut Vec<StatSlot>, age_ms: f64) {
-        let find = |id| slots.iter().find(|s| s.stat_id == id).map(|s| s.value);
-        if let (Some(delay), Some(value)) = (find("remnant_delay_X_ms"), find("remnant_effect_+%"))
-            && delay > 0.
-        {
-            if age_ms >= delay {
-                self.remnant_effect += value;
-            }
-            self.count += 2;
-            slots.retain(|s| {
-                !matches!(
-                    s.stat_id.as_str(),
-                    "remnant_delay_X_ms" | "remnant_effect_+%"
-                )
-            });
-        }
     }
 
     pub fn bind(
@@ -82,6 +67,14 @@ impl LocalBonuses {
                 self.double_uses = true
             }
             "remnant_effect_+%" if has("GeneratesRemnants") => self.remnant_effect += v,
+            "remnant_delay_X_ms" if has("GeneratesRemnants") && v > 0. => {
+                self.remnant_delay += v / 1000.
+            }
+            // Do not pay a redirected pickup to the player. Ally availability is unresolved.
+            "remnants_affect_allies_in_presence_instead" if has("GeneratesRemnants") && v == 1. => {
+                self.shared = true;
+                return false;
+            }
             "cannot_inflict_elemental_ailments" if has("Hit") && v == 1. => {
                 self.no_elemental_ailments = true
             }
@@ -155,7 +148,7 @@ impl LocalBonuses {
 }
 
 pub(crate) struct BuffInput {
-    id: String,
+    pub(super) id: String,
     tags: TagMask,
     local: LocalBonuses,
     radius: Option<f64>,
@@ -166,7 +159,9 @@ pub(crate) struct BuffInput {
     interval: Option<f64>,
     delay: Option<f64>,
     remnants: bool,
-    mana: Option<f64>,
+    recovery: [f64; 3],
+    flames: [f64; 3],
+    only_flame: Option<usize>,
     cast_ms: Option<f64>,
     slow: Option<f64>,
     slower_expiry: Option<f64>,
@@ -176,10 +171,32 @@ impl BuffInput {
     pub fn new(
         set: &SkillStatSetRecord,
         level: &SkillLevelRecord,
-        stats: &BTreeMap<&str, f64>,
+        stats: &mut BTreeMap<&str, f64>,
         mut local: LocalBonuses,
         pack: &GamePack,
     ) -> Option<Self> {
+        let remnants = has_ci(&set.skill_types, "GeneratesRemnants");
+        let mut take = |id: &str| {
+            if remnants {
+                stats.remove(id).unwrap_or_default()
+            } else {
+                0.
+            }
+        };
+        local.remnant_effect += take("remnant_effect_+%");
+        local.pickup += take("remnant_pickup_range_+%");
+        let recovery = [
+            "life_remnants_gain_per_globe",
+            "mana_remnants_mana_gain_per_globe",
+            "ward_remnants_gain_per_globe",
+        ]
+        .map(&mut take);
+        let flames = [
+            "breach_flame_life_leech_%",
+            "breach_flame_mana_leech_%",
+            "breach_flame_chaos_addition_%",
+        ]
+        .map(take);
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -202,7 +219,6 @@ impl BuffInput {
             .copied()
             .unwrap_or_default();
         let delay = stat("curse_delay_duration_ms");
-        let remnants = has_ci(&set.skill_types, "GeneratesRemnants");
         let cast_ms =
             (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
         if !remnants
@@ -226,7 +242,9 @@ impl BuffInput {
             interval,
             delay,
             remnants,
-            mana: stat("mana_remnants_mana_gain_per_globe"),
+            recovery,
+            flames,
+            only_flame: None,
             cast_ms,
             slow: stats.get(SLOW).map(|v| -*v),
             slower_expiry: stats
@@ -235,20 +253,38 @@ impl BuffInput {
         })
     }
 
-    pub fn settle(self, out: &mut StageOutputs) {
-        let p = out
-            .actors
-            .mods
-            .view(TargetSel::Player, &out.snapshot)
+    pub(super) fn bind_flame(&mut self, slot: &StatSlot) -> bool {
+        if self.flames[2] == 0. || slot.value != 1. || self.only_flame.is_some() {
+            return false;
+        }
+        self.only_flame = [
+            "can_only_spawn_red_flame_of_chayula_remnants",
+            "can_only_spawn_blue_flame_of_chayula_remnants",
+            "can_only_spawn_purple_flame_of_chayula_remnants",
+        ]
+        .iter()
+        .position(|&id| id == slot.stat_id);
+        self.only_flame.is_some()
+    }
+
+    pub(super) fn settle(
+        &self,
+        mods: &ModStore,
+        snap: &mut StatSnapshot,
+        survival: &mut Survival,
+        gate: &mut crate::CoverageGate,
+    ) -> BTreeMap<String, f64> {
+        let p = mods
+            .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
         let tags = self.tags;
         let l = &self.local;
-        let row = out.buff_stats.entry(self.id).or_default();
+        let mut row = BTreeMap::new();
         let mut put = |name: &str, value| {
             row.insert(name.to_owned(), value);
         };
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
-            let hit = l.mods.view(TargetSel::Player, &out.snapshot);
+            let hit = l.mods.view(TargetSel::Player, snap);
             put(
                 "supported_elemental_hit_mult",
                 100.0 * hit.mult(K::Damage, tags),
@@ -279,8 +315,7 @@ impl BuffInput {
             put("required_glory", glory * l.glory.unwrap_or(1.0));
         }
         if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
-            let stages = out
-                .snapshot
+            let stages = snap
                 .var(crate::ScenarioVar::WindDancerStacks)
                 .floor()
                 .max(0.0);
@@ -323,11 +358,7 @@ impl BuffInput {
             }
         }
         if self.remnants {
-            let effect = if l.expired {
-                0.
-            } else {
-                p.mult_with_inc(K::RemnantEffect, tags, l.remnant_effect)
-            };
+            let effect = p.mult_with_inc(K::RemnantEffect, tags, l.remnant_effect);
             put(
                 "remnant_pickup_range_mult",
                 100.0 * p.mult_with_inc(K::RemnantPickupRange, tags, l.pickup),
@@ -342,12 +373,52 @@ impl BuffInput {
                 p.base(K::DuplicateRemnantPickupChance, tags)
                     .clamp(0.0, 100.0),
             );
-            if let Some(mana) = self.mana {
-                put("mana_per_remnant", mana * effect);
-                out.survival.mana_remnant_gain +=
-                    mana * (effect - out.survival.remnant_effect_mult / 100.0);
+            // The whole effect is delayed *after* pickup, including the base amount.
+            let elapsed = snap
+                .vars
+                .get(&crate::ScenarioVar::SecondsSinceRemnantPickup)
+                .map(|t| t - l.remnant_delay);
+            if l.remnant_delay > 0. {
+                put(
+                    "remnant_wait_seconds",
+                    (-elapsed.unwrap_or(-l.remnant_delay)).max(0.),
+                );
+            }
+            let ready = !l.shared && elapsed.map_or(l.remnant_delay == 0., |t| t >= 0.);
+            let amount = if ready { effect } else { 0. };
+            for (resource, base) in ["life_per_remnant", "mana_per_remnant", "ward_per_remnant"]
+                .into_iter()
+                .zip(self.recovery)
+            {
+                if base > 0. {
+                    put(resource, base * amount);
+                }
+            }
+            survival.mana_remnant_gain += self.recovery[1] * amount;
+            let flame = |i| self.only_flame.is_none_or(|colour| colour == i) && self.flames[i] > 0.;
+            for (i, key, pool) in [
+                (0, "red_flame_life", snap.max_life),
+                (1, "blue_flame_mana", snap.max_mana),
+            ] {
+                if flame(i) {
+                    put(key, pool * self.flames[i] * amount / 100.);
+                }
+            }
+            if flame(2) {
+                let stacks = snap
+                    .var(crate::ScenarioVar::PurpleFlames)
+                    .floor()
+                    .clamp(0., 10.);
+                let gain = if elapsed.is_some_and(|t| t >= 8.) {
+                    0.
+                } else {
+                    (self.flames[2] * amount).floor() * stacks
+                };
+                put("purple_flame_gain_pct", gain);
+                snap.gain_all_as[crate::DamageType::Chaos.idx()] += gain;
             }
         }
-        out.resolved.coverage_gate.modeled_slots += l.count;
+        gate.modeled_slots += l.count;
+        row
     }
 }

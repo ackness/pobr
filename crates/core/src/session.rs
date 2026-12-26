@@ -343,10 +343,7 @@ impl Session {
                 &mut buffs,
             ));
         }
-        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref());
-        for buff in buffs {
-            buff.settle(&mut out);
-        }
+        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), buffs);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
     }

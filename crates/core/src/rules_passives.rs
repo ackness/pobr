@@ -251,8 +251,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_base_rage_effect_+%_to_apply", K::BuffEffect, M::Inc, U::PercentPoints, TM::RAGE),
         ("ceaseless_rage_base_rage_regeneration_per_minute", K::RageOnHit, M::Base, U::PerMinute, TM::NONE),
         ("skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply", K::RageLifeDegenPct, M::Base, U::PerMinute, TM::NONE),
-        ("breach_flame_life_leech_%", K::LifeLeechAmount, M::Base, U::PercentPoints, TM::LIFE),
-        ("breach_flame_mana_leech_%", K::LifeLeechAmount, M::Base, U::PercentPoints, TM::MANA),
         ("skill_igneous_shield_grants_block_chance_+%", K::BlockChance, M::Inc, U::PercentPoints, TM::NONE),
         ("herald_of_blood_bleeding_effect_granted_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::BLEED),
         ("skill_grants_%_of_physical_hit_damage_you_deal_causes_additional_blood_loss", K::AilmentEffect, M::Inc, U::PercentPoints, TM::BLEED),
@@ -278,7 +276,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("defend_with_%_of_armour_against_critical_hits", K::CritDamageReduction, M::Base, U::PercentPoints, TM::NONE),
         ("attacks_chance_to_maim_on_hit_%", K::SlowPotency, M::Base, U::PercentPoints, TM::ATTACK),
         ("skill_time_of_need_gain_x_life", K::LifeRegen, M::Base, U::Flat, TM::NONE),
-        ("ward_remnants_gain_per_globe", K::Ward, M::Base, U::Flat, TM::NONE),
         ("mana_remnants_mana_gain_per_globe", K::ManaRemnantGain, M::Base, U::Flat, TM::MANA),
         ("skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently", K::EsRegenFromEvasion, M::Base, U::PerMinute, TM::ES),
         ("enemies_in_presence_lightning_resist_equal_to_yours", K::Flag(F::EnemyLightningResEqualsYours), M::Flag, U::Flat, TM::LIGHTNING),
@@ -733,10 +730,6 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
 
 fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     let gain = |to, tags| crate::rules_damage::gain(T::Player, TM::NONE, None, to, tags);
-    reg.register_single(
-        "breach_flame_chaos_addition_%",
-        vec![gain(D::Chaos, vec![])],
-    )?;
     for div in [1, 2] {
         reg.register_single(
             format!("non_skill_all_damage_%_to_gain_as_fire_+_per_{div}%_attack_block_chance"),

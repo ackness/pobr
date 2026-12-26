@@ -433,17 +433,28 @@ pub(crate) fn evaluate_pipeline(
     build: &BuildSpec,
     registry: &BindingRegistry,
     pack: Option<&crate::GamePack>,
+    mut buffs: Vec<buffs::BuffInput>,
 ) -> StageOutputs {
     let mut flasks = flasks::equipped(build, pack);
-    let mut resolved = stage1_resolve(build, registry, &mut flasks);
+    let mut resolved = stage1_resolve(build, registry, &mut flasks, &mut buffs);
     let actors = stage2_actor_inputs(build, &resolved);
     if !actors.unexecuted.is_empty() {
         let g = &mut resolved.coverage_gate;
         g.modeled_slots = g.modeled_slots.saturating_sub(actors.unexecuted.len());
         g.unsupported.extend(actors.unexecuted.iter().cloned());
     }
-    let (survival, snap, flasks) =
+    let (mut survival, mut snap, flasks) =
         survival::evaluate_survival(build, &actors, flasks, &mut resolved.coverage_gate);
+    let mut buff_stats = BTreeMap::new();
+    for buff in buffs {
+        let row = buff.settle(
+            &actors.mods,
+            &mut snap,
+            &mut survival,
+            &mut resolved.coverage_gate,
+        );
+        buff_stats.insert(buff.id, row);
+    }
     let hits = stage3_hand_hits(build, &resolved, &actors, &snap);
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
@@ -494,7 +505,7 @@ pub(crate) fn evaluate_pipeline(
     };
 
     StageOutputs {
-        buff_stats: BTreeMap::new(),
+        buff_stats,
         flasks,
         resolved,
         actors,
@@ -513,6 +524,7 @@ fn stage1_resolve(
     build: &BuildSpec,
     registry: &BindingRegistry,
     flasks: &mut [flasks::Equipped],
+    buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
     let (mut effects, mut plugins, mut gate, mut seen) = (
         Vec::new(),
@@ -566,7 +578,10 @@ fn stage1_resolve(
             .position(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
         let (bound, pkt_gate) = registry.bind_with_local(pkt, |stat| {
             pkt_flags & PKT_PLAYER != 0
-                && (item.is_some_and(|i| flasks[i].bind(stat)) || flasks::bind_use(flasks, stat))
+                && (item.is_some_and(|i| flasks[i].bind(stat))
+                    || flasks::bind_use(flasks, stat)
+                    || (stat.stat_id.starts_with("can_only_spawn_")
+                        && buffs.iter_mut().any(|b| b.bind_flame(stat))))
         });
         gate.merge(pkt_gate);
         for eff in bound {
@@ -1060,9 +1075,9 @@ fn resolve_5elem_hit(
 
     let mut conv = hit::ConversionTable {
         gain_as_cold_instead: p.flag(FlagId::GainAllAsColdInstead, skill_ctx),
+        gain_all_as: snap.gain_all_as,
         ..Default::default()
     };
-    conv.gain_all_as[DamageType::Physical.idx()] = snap.bloodwell_gain_pct;
     for c in &actors.conversions {
         let Some(pct) = skill_ctx
             .matches(c.req, c.exc)

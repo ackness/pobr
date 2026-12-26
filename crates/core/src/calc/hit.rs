@@ -201,7 +201,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let h1 = &evaluate_pipeline(&b1, &reg, None).hits.hands[0].hit;
+        let h1 = &evaluate_pipeline(&b1, &reg, None, vec![]).hits.hands[0].hit;
         approx(h1.damaging_hit[0], 90.0);
         approx(h1.damaging_hit[1], 90.0);
         assert!(h1.avg_hit < h1.damaging_hit.iter().sum::<f64>());
@@ -213,7 +213,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let h2 = &evaluate_pipeline(&b2, &reg, None).hits.hands[0].hit;
+        let h2 = &evaluate_pipeline(&b2, &reg, None, vec![]).hits.hands[0].hit;
         approx(h2.damaging_hit[0], 100.0);
         approx(h2.crit_chance, 0.5);
         approx(h2.crit_mult, 2.0);
