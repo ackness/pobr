@@ -4,6 +4,8 @@ export const zhCN: TranslationDict = {
   "app.title": "PoBR",
   "app.subtitle": "PoE2 构筑工作台",
   "app.skipToMain": "跳至主要内容",
+  "app.panelError": "无法打开“{panel}”。请刷新页面或切换到其他分区。",
+  "app.reload": "刷新页面",
 
   /* Navigation */
   "nav.overview": "概览",

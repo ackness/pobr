@@ -2,6 +2,8 @@ export const en = {
   "app.title": "PoBR",
   "app.subtitle": "PoE2 Build Workbench",
   "app.skipToMain": "Skip to workspace",
+  "app.panelError": "Couldn't open {panel}. Reload the page or choose another section.",
+  "app.reload": "Reload page",
 
   /* Navigation */
   "nav.overview": "Overview",
