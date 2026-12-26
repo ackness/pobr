@@ -18,7 +18,7 @@ import { Button } from "../../components/ui/Button";
 import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue } from "../../engine/format";
 import { PAPER_SLOT_MAP, cloneBuildSpec } from "../../engine/presets";
-import type { BuildPatch } from "../../engine/types";
+import type { BuildPatch, MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
@@ -130,7 +130,7 @@ export function OverviewPanel() {
     const standalonePackets: typeof build.packets = [];
 
     for (const pkt of build.packets ?? []) {
-      const m = pkt.instance_id.match(/^import_item_(\d+)_/);
+      const m = pkt.instance_id.match(/^import_(?:item|named_legacy|squire)_(\d+)_/);
       if (m) {
         const id = m[1]!;
         const list = importedGroups.get(id);
@@ -430,6 +430,16 @@ export function OverviewPanel() {
   const showBuildGuide = checklistItems.some((c) => !c.done);
 
   const maxGroupDps = Math.max(1, ...Object.values(groupDps));
+  const useMinionHero =
+    (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0;
+  const heroMetric: MetricId = useMinionHero ? "minion_dps" : "combined_dps";
+  const heroVal = metrics[heroMetric];
+  const heroBase = baseline?.metrics[heroMetric];
+  const shownStageName = /^Stage\s+(\d+)$/i.test(activeStageName)
+    ? t("library.stageIndex", {
+        index: Number(activeStageName.match(/\d+/)?.[0] ?? 1),
+      })
+    : activeStageName;
 
   return (
     <div className="space-y-6">
@@ -438,9 +448,9 @@ export function OverviewPanel() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-fg">
-              {activeBuildName}
+              {translateName(activeBuildName)}
             </h1>
-            <Badge variant="outline">{activeStageName}</Badge>
+            <Badge variant="outline">{shownStageName}</Badge>
             <Badge variant="primary">
               {t(`enemyTier.${enemyTier}` as TranslationKey)}
             </Badge>
@@ -508,16 +518,15 @@ export function OverviewPanel() {
         {(
           [
             {
-              label: t("metric.combined_dps"),
-              val: formatMetricValue("combined_dps", metrics.combined_dps),
+              label: t(`metric.${heroMetric}` as TranslationKey),
+              val: formatMetricValue(heroMetric, heroVal),
               sub: mainSkillId ? localizeSkill(mainSkillId) : "—",
               accent: "text-primary",
               delta:
-                baseline?.metrics.combined_dps !== undefined &&
-                metrics.combined_dps !== undefined
-                  ? metrics.combined_dps - baseline.metrics.combined_dps
+                heroBase !== undefined && heroVal !== undefined
+                  ? heroVal - heroBase
                   : undefined,
-              metric: "combined_dps",
+              metric: heroMetric,
             },
             {
               label: t("metric.ehp"),
@@ -672,7 +681,23 @@ export function OverviewPanel() {
               </div>
             ) : (
               <div className="space-y-1.5">
-                {skillGroups.slice(0, 8).map((grp) => {
+                {[...skillGroups]
+                  .sort((a, b) => {
+                    const da =
+                      a.id === activeSkillGroupId
+                        ? (metrics.combined_dps ?? groupDps[a.id] ?? 0)
+                        : (groupDps[a.id] ?? 0);
+                    const db =
+                      b.id === activeSkillGroupId
+                        ? (metrics.combined_dps ?? groupDps[b.id] ?? 0)
+                        : (groupDps[b.id] ?? 0);
+                    if (Math.abs(db - da) > 0.5) return db - da;
+                    if (a.id === activeSkillGroupId) return -1;
+                    if (b.id === activeSkillGroupId) return 1;
+                    return 0;
+                  })
+                  .slice(0, 8)
+                  .map((grp) => {
                   const mainGem =
                     grp.gems.find((g) => !g.isSupport && g.skillId) ?? grp.gems[0];
                   const active = grp.id === activeSkillGroupId;

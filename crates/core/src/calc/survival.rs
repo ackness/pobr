@@ -31,6 +31,16 @@ pub(crate) struct Survival {
     pub ehp: Option<f64>,
     pub chaos_es_absorbed: f64,
     pub chaos_life_taken: f64,
+    pub spirit: f64,
+    pub movement_speed: f64,
+    pub es_recharge_delay: f64,
+    pub stun_threshold: f64,
+    pub ailment_threshold: f64,
+    pub max_rage: f64,
+    pub crit_damage_reduction: f64,
+    pub life_recoup: f64,
+    pub mana_recoup: f64,
+    pub life_leech_amount: f64,
 }
 
 fn phys_dr_with_overwhelm(armour: f64, hit: f64, base_pdr_pct: f64, ovw_pct: f64) -> f64 {
@@ -139,12 +149,13 @@ pub(super) fn evaluate_survival(
         .view(TargetSel::Player, &snap)
         .base(K::SurroundedOffset, none);
     let v0 = mods.view(TargetSel::Player, &snap);
-    let [has_ci, has_eb, has_ir, has_bm, has_mom] = [
+    let [has_ci, has_eb, has_ir, has_bm, has_mom, has_gb] = [
         F::ChaosInoculation,
         F::EldritchBattery,
         F::IronReflexes,
         F::BloodMagic,
         F::MindOverMatter,
+        F::GiantsBlood,
     ]
     .map(|f| v0.flag(f, none));
     let (cls_str, cls_dex, cls_int) = class_base_attributes(&build.class_name);
@@ -158,7 +169,9 @@ pub(super) fn evaluate_survival(
     let v1 = mods.view(TargetSel::Player, &snap);
     let (life_base, life_inc, life_more, _) = v1.agg(K::Life, none);
     let life_to_es_frac = (v1.eval(K::LifeToEsPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
-    let total_base_life = (build.base_life + snap.strength.max(0.0) * 2.0 + life_base).max(0.0);
+    let life_per_str = if has_gb { 1.0 } else { 2.0 };
+    let total_base_life =
+        (build.base_life + snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
     let conv_life = if !has_ci {
         total_base_life * life_to_es_frac
     } else {
@@ -402,6 +415,21 @@ pub(super) fn evaluate_survival(
             })
         });
 
+    let vu = mods.view(TargetSel::Player, &snap);
+    let spirit = vu.eval(K::Spirit, none, 0.0).max(0.0);
+    let movement_speed = (100.0 + vu.inc(K::Speed, TM::MOVE) + vu.inc(K::MovementSpeed, none))
+        .max(0.0)
+        * vu.more(K::MovementSpeed, none);
+    let es_delay_speed = (1.0 - vu.inc(K::EsRechargeDelay, none) / 100.0).max(0.1);
+    let es_recharge_delay = 4.0 / es_delay_speed;
+    let stun_threshold = vu.eval(K::StunThreshold, none, max_life).max(0.0);
+    let ailment_threshold = vu.eval(K::AilmentThreshold, none, max_life).max(0.0);
+    let max_rage = vu.eval(K::MaxRage, none, 30.0).max(0.0);
+    let crit_damage_reduction = vu.eval(K::CritDamageReduction, none, 0.0).clamp(0.0, 100.0);
+    let life_recoup = vu.eval(K::LifeRecoup, TM::PHYS, 0.0).max(0.0);
+    let mana_recoup = vu.eval(K::ManaRecoup, none, 0.0).max(0.0);
+    let life_leech_amount = 100.0 * vu.mult(K::LifeLeechAmount, TM::LIFE);
+
     (
         Survival {
             max_life,
@@ -419,6 +447,16 @@ pub(super) fn evaluate_survival(
             ehp,
             chaos_es_absorbed,
             chaos_life_taken,
+            spirit,
+            movement_speed,
+            es_recharge_delay,
+            stun_threshold,
+            ailment_threshold,
+            max_rage,
+            crit_damage_reduction,
+            life_recoup,
+            mana_recoup,
+            life_leech_amount,
         },
         snap,
     )

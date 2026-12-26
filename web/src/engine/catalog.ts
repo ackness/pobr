@@ -20,6 +20,47 @@ export interface DisplayLocalePack {
   monsters: Record<string, string>;
   support_texts: Record<string, string>;
   templates: Record<string, string>;
+  rare_words?: Record<string, string>;
+}
+
+/** Tuple `[tier, min1, max1, min2, max2, ilvl]` for interactive PoE2 mod crafting. */
+export type CraftTierTuple = [
+  number,
+  number,
+  number,
+  number | null,
+  number | null,
+  number,
+];
+
+export interface CraftModEntry {
+  id: string;
+  side: "P" | "S";
+  slots: string[];
+  tags: string[];
+  en: string;
+  cn: string;
+  tw: string;
+  neg: boolean;
+  pm: boolean;
+  div?: number;
+  tiers: CraftTierTuple[];
+}
+
+export interface SocketableEffectBucket {
+  en: string[];
+  cn: string[];
+  tw: string[];
+}
+
+export interface SocketableItem {
+  id: string;
+  name: string;
+  cn: string;
+  tw: string;
+  kind: "rune" | "soulcore";
+  reqLv: number;
+  effects: Record<string, SocketableEffectBucket>;
 }
 
 /** Tuple `[side, tier, total, min, max, ilvl, tags]` compiled from `crafting/Mods.json`. */
@@ -77,6 +118,10 @@ let displayPacksPromise: Promise<DisplayLocaleMaps> | null = null;
 const cachedDisplayPacks: DisplayLocaleMaps = { "zh-CN": null, "zh-TW": null };
 let affixTiersPromise: Promise<AffixTierIndex | null> | null = null;
 let cachedAffixTiers: AffixTierIndex | null = null;
+let craftModsPromise: Promise<CraftModEntry[]> | null = null;
+let cachedCraftMods: CraftModEntry[] | null = null;
+let socketablesPromise: Promise<SocketableItem[]> | null = null;
+let cachedSocketables: SocketableItem[] | null = null;
 
 export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
   const passiveById = new Map<number, UiPassiveNode>();
@@ -194,6 +239,101 @@ export function loadAffixTiers(): Promise<AffixTierIndex | null> {
   return affixTiersPromise;
 }
 
+export function loadCraftMods(): Promise<CraftModEntry[]> {
+  if (cachedCraftMods) return Promise.resolve(cachedCraftMods);
+  if (craftModsPromise) return craftModsPromise;
+  if (typeof fetch !== "function" || typeof window === "undefined") {
+    return Promise.resolve([]);
+  }
+  craftModsPromise = fetch("/data/craft-mods.json")
+    .then(async (res) => {
+      if (!res.ok) return [];
+      const data = (await res.json()) as { mods?: CraftModEntry[] };
+      cachedCraftMods = data.mods ?? [];
+      return cachedCraftMods;
+    })
+    .catch(() => []);
+  return craftModsPromise;
+}
+
+export function loadSocketables(): Promise<SocketableItem[]> {
+  if (cachedSocketables) return Promise.resolve(cachedSocketables);
+  if (socketablesPromise) return socketablesPromise;
+  if (typeof fetch !== "function" || typeof window === "undefined") {
+    return Promise.resolve([]);
+  }
+  socketablesPromise = fetch("/data/socketables.json")
+    .then(async (res) => {
+      if (!res.ok) return [];
+      const data = (await res.json()) as { items?: SocketableItem[] };
+      cachedSocketables = data.items ?? [];
+      return cachedSocketables;
+    })
+    .catch(() => []);
+  return socketablesPromise;
+}
+
+/** Scales a raw PoE2 craft mod roll according to `neg`, `pm` (/60), and `div` (/100 for permyriad). */
+export function scaleCraftStatValue(mod: CraftModEntry, raw: number): number {
+  let val = mod.neg ? -raw : raw;
+  if (mod.div) val = Math.round((val / mod.div) * 10) / 10;
+  else if (mod.pm) val = Math.round((val / 60) * 10) / 10;
+  else val = Math.round(val);
+  return val;
+}
+
+/** Formats a craftable PoE2 mod at a chosen tier & roll ratio (`0..1`) into clipboard/display text. */
+export function formatCraftModLine(
+  mod: CraftModEntry,
+  tier: CraftTierTuple,
+  rollRatio: number,
+  locale: Locale,
+): string {
+  const r = Math.max(0, Math.min(1, rollRatio));
+  const lerp = (lo: number, hi: number) =>
+    scaleCraftStatValue(mod, lo + (hi - lo) * r);
+  const v0 = lerp(tier[1], tier[2]);
+  const vals =
+    tier[3] !== null && tier[4] !== null
+      ? [v0, lerp(tier[3], tier[4])]
+      : [v0];
+  const tpl = locale === "zh-CN" ? mod.cn : locale === "zh-TW" ? mod.tw : mod.en;
+  return tpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (m, idxStr: string, fmt?: string) => {
+    const num = vals[Number(idxStr)];
+    if (num === undefined) return m;
+    const str = String(num);
+    if (fmt?.includes("+") && !str.startsWith("+") && !str.startsWith("-")) {
+      return `+${str}`;
+    }
+    return str;
+  });
+}
+
+/** Picks the best matching Rune / Soul Core effect bucket for a given PaperDoll slot. */
+export function pickSocketableEffect(
+  item: SocketableItem,
+  slotId: string,
+): SocketableEffectBucket | null {
+  const clean = slotId.replace(/^squire_/, "");
+  const order: string[] =
+    clean === "weapon1"
+      ? ["weapon", "caster", "all"]
+      : clean === "weapon2"
+        ? ["shield", "focus", "weapon", "caster", "armour", "all"]
+        : clean === "helmet" ||
+            clean === "bodyarmour" ||
+            clean === "gloves" ||
+            clean === "boots"
+          ? [clean, "armour", "all"]
+          : ["all", "armour", "weapon"];
+  for (const key of order) {
+    const hit = item.effects[key];
+    if (hit && hit.en.length > 0) return hit;
+  }
+  const first = Object.values(item.effects)[0];
+  return first && first.en.length > 0 ? first : null;
+}
+
 function localeFallbackOrder(locale: Locale): Locale[] {
   if (locale === "zh-CN") return ["zh-CN", "zh-TW", "en"];
   if (locale === "zh-TW") return ["zh-TW", "en"];
@@ -282,7 +422,7 @@ function activeDisplayPack(
   return null;
 }
 
-/** Translates an English game entity title (Unique name, Rune, Base name, Skill name) cleanly. */
+/** Translates an English game entity title (Unique name, 2-word Rare name, Rune, Base, Skill) cleanly. */
 export function translateDisplayName(
   text: string,
   locale: Locale,
@@ -292,7 +432,16 @@ export function translateDisplayName(
   const pack = activeDisplayPack(locale, packs);
   if (!pack) return text;
   const clean = text.trim();
-  return pack.entries[clean] ?? text;
+  if (pack.entries[clean]) return pack.entries[clean]!;
+  // Translate 2-word English Rare item names via official `rare_words.json` (e.g. `Sol Breaker` -> `日象 坏甲者`)
+  const rw = pack.rare_words;
+  if (rw && /^[A-Z][a-z']+\s+[A-Z][a-z']+$/.test(clean)) {
+    const [w1, w2] = clean.split(/\s+/);
+    const t1 = w1 ? rw[w1] : undefined;
+    const t2 = w2 ? rw[w2] : undefined;
+    if (t1 && t2) return `${t1} ${t2}`;
+  }
+  return text;
 }
 
 export function localizeMinionName(

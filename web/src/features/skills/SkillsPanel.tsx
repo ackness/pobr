@@ -19,7 +19,59 @@ import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { cloneBuildSpec } from "../../engine/presets";
 import type { UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import type { TranslationKey } from "../../i18n/locales/en";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
+
+const SKILL_TAG_LABELS: Record<string, [string, string, string]> = {
+  Attack: ["Attack", "攻击", "攻擊"],
+  Spell: ["Spell", "法术", "法術"],
+  Melee: ["Melee", "近战", "近戰"],
+  Projectile: ["Projectile", "投射物", "投射物"],
+  Area: ["AoE", "范围", "範圍"],
+  Hit: ["Hit", "击中", "擊中"],
+  Physical: ["Physical", "物理", "物理"],
+  Fire: ["Fire", "火焰", "火焰"],
+  Cold: ["Cold", "冰霜", "冰霜"],
+  Lightning: ["Lightning", "闪电", "閃電"],
+  Chaos: ["Chaos", "混沌", "混沌"],
+  Minion: ["Minion", "召唤", "召喚"],
+  Duration: ["Duration", "持续", "持續"],
+  Channel: ["Channelling", "引导", "引導"],
+  Aura: ["Aura", "光环", "光環"],
+  Curse: ["Curse", "诅咒", "詛咒"],
+  Mark: ["Mark", "印记", "印記"],
+  Warcry: ["Warcry", "战吼", "戰吼"],
+  Banner: ["Banner", "战旗", "戰旗"],
+  Slam: ["Slam", "猛击", "猛擊"],
+  Totem: ["Totem", "图腾", "圖騰"],
+  Trap: ["Trap", "陷阱", "陷阱"],
+  Grenade: ["Grenade", "榴弹", "榴彈"],
+  Bow: ["Bow", "弓", "弓"],
+  Crossbow: ["Crossbow", "弩", "弩"],
+  Triggered: ["Triggered", "触发", "觸發"],
+  Persistent: ["Persistent", "常驻", "常駐"],
+  Buff: ["Buff", "增益", "增益"],
+  Shapeshift: ["Shapeshift", "变形", "變形"],
+  ShieldSkill: ["Shield", "盾牌", "盾牌"],
+};
+
+const SLOT_LABEL_KEYS: Record<string, TranslationKey> = {
+  "Weapon 1": "paper.weapon1",
+  "Weapon 2": "paper.weapon2",
+  "Weapon 1 Swap": "paper.weapon1",
+  "Weapon 2 Swap": "paper.weapon2",
+  "Weapon 1 Set 3": "paper.weapon1",
+  "Weapon 2 Set 3": "paper.weapon2",
+  Helmet: "paper.helmet",
+  "Body Armour": "paper.bodyarmour",
+  Gloves: "paper.gloves",
+  Boots: "paper.boots",
+  Amulet: "paper.amulet",
+  "Ring 1": "paper.ring1",
+  "Ring 2": "paper.ring2",
+  "Ring 3": "paper.ring3",
+  Belt: "paper.belt",
+};
 
 interface RankedSupportRow {
   id: string;
@@ -205,7 +257,12 @@ export function SkillsPanel() {
   /** Evaluates top compatible real GamePack v3 support gems against the active skill. */
   const handleRankRealSupports = async () => {
     if (!activeSkillId || !catalog) return;
-    const baseDps = evalReport?.metrics.combined_dps ?? 0;
+    const useMinion =
+      (evalReport?.metrics.combined_dps ?? 0) < 1 &&
+      (evalReport?.metrics.minion_dps ?? 0) > 0;
+    const baseDps = useMinion
+      ? (evalReport?.metrics.minion_dps ?? 0)
+      : (evalReport?.metrics.combined_dps ?? 0);
     const baseUnsup = evalReport?.coverage_gate.unsupported.length ?? 0;
     const pool = catalog.supportSkills
       .filter(
@@ -224,7 +281,9 @@ export function SkillsPanel() {
         spec.linked_supports = [...(spec.linked_supports ?? []), sup.id];
         try {
           const rep = await evalSpec(spec);
-          const afterDps = rep.metrics.combined_dps ?? baseDps;
+          const afterDps = useMinion
+            ? (rep.metrics.minion_dps ?? baseDps)
+            : (rep.metrics.combined_dps ?? baseDps);
           const delta = afterDps - baseDps;
           const pct = baseDps > 0 ? (delta / baseDps) * 100 : 0;
           const addedUnsupported = Math.max(
@@ -437,7 +496,11 @@ export function SkillsPanel() {
                             Lv.{mainGem?.level ?? 20} · {supCount}{" "}
                             {locale === "zh-TW" ? "輔" : locale === "en" ? "sup" : "辅"}
                             {grp.slot
-                              ? ` · ${t("skills.grantedBy", { slot: grp.slot })}`
+                              ? ` · ${t("skills.grantedBy", {
+                                  slot: SLOT_LABEL_KEYS[grp.slot]
+                                    ? t(SLOT_LABEL_KEYS[grp.slot]!)
+                                    : grp.slot,
+                                })}`
                               : ""}
                           </div>
                         </div>
@@ -632,7 +695,18 @@ export function SkillsPanel() {
                   </div>
                   {activeSkillEntry?.types ? (
                     <div className="text-[11px] text-muted mt-0.5 truncate">
-                      {activeSkillEntry.types.slice(0, 8).join(" · ")}
+                      {activeSkillEntry.types
+                        .filter((tp) => tp in SKILL_TAG_LABELS)
+                        .slice(0, 8)
+                        .map((tp) => {
+                          const entry = SKILL_TAG_LABELS[tp]!;
+                          return locale === "zh-CN"
+                            ? entry[1]
+                            : locale === "zh-TW"
+                              ? entry[2]
+                              : entry[0];
+                        })
+                        .join(" · ")}
                     </div>
                   ) : null}
                 </div>

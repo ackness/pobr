@@ -302,7 +302,14 @@ pub(crate) struct SettledWeapon {
 #[derive(Debug, Clone)]
 pub(crate) struct HandHits {
     pub hands: Vec<HandHit>,
-    pub projectile_count: u32,
+    pub projectile_count: f64,
+    pub area_of_effect: f64,
+    pub skill_duration: f64,
+    pub mana_cost_efficiency: f64,
+    pub stun_buildup: f64,
+    pub freeze_buildup: f64,
+    pub armour_break_amount: f64,
+    pub slow_potency: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -373,7 +380,7 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
         [mh, oh] => (mh.hit.avg_hit + oh.hit.avg_hit) * rates.combined_aps,
         [h, ..] => h.hit.avg_hit * rates.combined_aps,
     };
-    let mut raw_dps = hit_dps * f64::from(hits.projectile_count)
+    let mut raw_dps = hit_dps * hits.projectile_count
         + ailments.ignite_dps
         + ailments.bleed_dps
         + ailments.poison_dps
@@ -914,10 +921,11 @@ fn resolve_5elem_hit(
         (post_min[4], post_max[4]) = (0.0, 0.0);
     }
 
+    let max_rage = p.eval(ModKey::MaxRage, TagMask::NONE, 30.0).max(0.0);
     let rage_more = if is_spell {
         1.0
     } else {
-        1.0 + snap.var(ScenarioVar::Rage).clamp(0.0, 100.0) / 100.0
+        1.0 + snap.var(ScenarioVar::Rage).clamp(0.0, max_rage) / 100.0
     };
     let proj_speed_dmg_inc = if (skill_ctx.matches(TagMask::PROJECTILE, TagMask::NONE)
         && p.flag(FlagId::ProjSpeedToDamage, skill_ctx))
@@ -1023,10 +1031,29 @@ fn stage3_hand_hits(
     actors: &ActorInputs,
     snap: &StatSnapshot,
 ) -> HandHits {
+    let p = actors.mods.view(TargetSel::Player, snap);
+    let default_ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let area_of_effect = 100.0 * p.mult(ModKey::AreaOfEffect, default_ctx);
+    let skill_duration = 100.0 * p.mult(ModKey::SkillDuration, default_ctx);
+    let mana_cost_efficiency = 100.0 * p.mult(ModKey::ManaCostEfficiency, default_ctx);
+    let stun_buildup = 100.0 * p.mult(ModKey::StunBuildup, default_ctx);
+    let freeze_buildup = 100.0
+        * p.mult(ModKey::FreezeBuildup, default_ctx)
+        * p.mult(ModKey::AilmentEffect, default_ctx | TagMask::FREEZE);
+    let armour_break_amount = 100.0 * p.mult(ModKey::ArmourBreakAmount, default_ctx);
+    let slow_potency = 100.0 * p.mult(ModKey::SlowPotency, default_ctx);
+
     if build.deals_no_damage {
         return HandHits {
             hands: Vec::new(),
-            projectile_count: 1,
+            projectile_count: 1.0,
+            area_of_effect,
+            skill_duration,
+            mana_cost_efficiency,
+            stun_buildup,
+            freeze_buildup,
+            armour_break_amount,
+            slow_potency,
         };
     }
 
@@ -1083,17 +1110,31 @@ fn stage3_hand_hits(
         explicit_enemy_poisoned: build.scenario.explicit_enemy_poisoned,
         skill_can_poison: build.skill_can_poison,
     };
-    let projectile_count = resolved
-        .plugins
-        .iter()
-        .filter(|&&(s, _)| s == StageId::PostHit)
-        .filter_map(|&(_, id)| run_post_hit_plugin(id, &post_hit_in).projectile_count_override)
-        .next_back()
-        .unwrap_or(1);
+    let base_proj = f64::from(
+        resolved
+            .plugins
+            .iter()
+            .filter(|&&(s, _)| s == StageId::PostHit)
+            .filter_map(|&(_, id)| run_post_hit_plugin(id, &post_hit_in).projectile_count_override)
+            .next_back()
+            .unwrap_or(1),
+    );
+    let extra_proj = p
+        .eval(ModKey::ExtraProjectileChance, default_ctx, 0.0)
+        .max(0.0)
+        / 100.0;
+    let projectile_count = base_proj + extra_proj;
 
     HandHits {
         hands,
         projectile_count,
+        area_of_effect,
+        skill_duration,
+        mana_cost_efficiency,
+        stun_buildup,
+        freeze_buildup,
+        armour_break_amount,
+        slow_potency,
     }
 }
 

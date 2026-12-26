@@ -22,6 +22,7 @@ export function BuildPage() {
     catalog,
     localizeAscendancy,
     localizeSkill,
+    translateName,
     builds,
     activeBuildId,
     activeBuildName,
@@ -41,6 +42,7 @@ export function BuildPage() {
     renameBuild,
     deleteBuild,
     selectStage,
+    createStage,
     duplicateStage,
     renameStage,
     deleteStage,
@@ -60,6 +62,11 @@ export function BuildPage() {
   const [editingStageName, setEditingStageName] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const displayBuildName = (name: string) => translateName(name);
+  const displayStageName = (name: string) =>
+    /^Stage\s+(\d+)$/i.test(name)
+      ? t("library.stageIndex", { index: Number(name.match(/\d+/)?.[0] ?? 1) })
+      : name;
   const classes = catalog?.raw.classes ?? [];
   const activeClassObj = useMemo(
     () =>
@@ -176,7 +183,9 @@ export function BuildPage() {
                       : "px-2 py-0.5 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer"
                   }
                 >
-                  {t("library.importModeReplace", { stage: activeStageName })}
+                  {t("library.importModeReplace", {
+                    stage: displayStageName(activeStageName),
+                  })}
                 </button>
               </div>
             </div>
@@ -240,19 +249,29 @@ export function BuildPage() {
                 </h2>
                 <p className="text-xs text-muted mt-0.5">
                   {t("library.editingStage", {
-                    build: activeBuildName,
-                    stage: activeStageName,
+                    build: displayBuildName(activeBuildName),
+                    stage: displayStageName(activeStageName),
                   })}
                 </p>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => duplicateStage()}
-              >
-                <CopyIcon className="size-3.5" aria-hidden="true" />
-                {t("library.duplicateStage")}
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => createStage()}
+                >
+                  <PlusIcon className="size-3.5" aria-hidden="true" />
+                  {t("library.newStage")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => duplicateStage()}
+                >
+                  <CopyIcon className="size-3.5" aria-hidden="true" />
+                  {t("library.duplicateStage")}
+                </Button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -272,7 +291,7 @@ export function BuildPage() {
                       onClick={() => selectStage(st.id)}
                       className="cursor-pointer"
                     >
-                      {st.name}
+                      {displayStageName(st.name)}
                     </button>
                     {active ? (
                       <button
@@ -488,7 +507,7 @@ export function BuildPage() {
                         >
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-semibold text-fg truncate">
-                              {entry.name}
+                              {displayBuildName(entry.name)}
                             </span>
                             {isActive ? (
                               <Badge variant="primary">
@@ -500,7 +519,7 @@ export function BuildPage() {
                             {cls ? `${localizeAscendancy(cls, cls)} · ` : ""}
                             Lv.{curStage.build.level}
                             {skillId ? ` · ${localizeSkill(skillId)}` : ""}
-                            {` · ${entry.stages.length} ${t("library.stagesHeading")}`}
+                            {` · ${t("library.stagesCount", { count: entry.stages.length })}`}
                           </div>
                         </button>
                       )}

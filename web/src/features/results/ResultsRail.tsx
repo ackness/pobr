@@ -126,7 +126,7 @@ function RailSection({
 }
 
 export function ResultsRail() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const manifest = useArtManifest();
   const {
     hasContent,
@@ -210,12 +210,15 @@ export function ResultsRail() {
     );
   }
 
-  const dpsVal = metrics.combined_dps;
-  const baseDps = baseline?.metrics.combined_dps;
+  const useMinionHero =
+    (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0;
+  const heroMetric: MetricId = useMinionHero ? "minion_dps" : "combined_dps";
+  const dpsVal = metrics[heroMetric];
+  const baseDps = baseline?.metrics[heroMetric];
   const dpsDelta =
     baseDps !== undefined && dpsVal !== undefined
       ? dpsVal - baseDps
-      : recentDeltas.combined_dps;
+      : recentDeltas[heroMetric];
   const dpsPct =
     baseDps && baseDps > 0 && dpsVal !== undefined
       ? ((dpsVal - baseDps) / baseDps) * 100
@@ -344,7 +347,7 @@ export function ResultsRail() {
         {/* Hero DPS Block (hairline style, antique gold number) */}
         <div className="border-t border-border pt-3">
           <div className="flex items-center justify-between text-[11px] text-muted">
-            <span>{t("metric.combined_dps")}</span>
+            <span>{t(`metric.${heroMetric}` as TranslationKey)}</span>
             {evalLoading ? (
               <span className="text-primary">{t("results.evaluating")}</span>
             ) : evalReport ? (
@@ -363,7 +366,7 @@ export function ResultsRail() {
           </div>
           <div className="mt-1 flex items-baseline justify-between gap-2">
             <div className="text-[1.65rem] font-bold leading-none tracking-tight text-primary tabular-nums">
-              {formatMetricValue("combined_dps", dpsVal)}
+              {formatMetricValue(heroMetric, dpsVal)}
             </div>
             {dpsDelta !== undefined && Math.abs(dpsDelta) > 1e-3 ? (
               <span
@@ -373,7 +376,7 @@ export function ResultsRail() {
                     : "text-xs font-semibold text-negative tabular-nums"
                 }
               >
-                {formatDelta(dpsDelta, "combined_dps")}
+                {formatDelta(dpsDelta, heroMetric)}
                 {dpsPct !== undefined
                   ? ` (${dpsPct > 0 ? "+" : ""}${dpsPct.toFixed(1)}%)`
                   : ""}
@@ -434,10 +437,15 @@ export function ResultsRail() {
           <div className="grid grid-cols-4 gap-1.5 text-center">
             {(
               [
-                ["fire_res", "火", "var(--color-fire)", 75],
-                ["cold_res", "冰", "var(--color-cold)", 75],
-                ["lightning_res", "电", "var(--color-lightning)", 75],
-                ["chaos_res", "混", "var(--color-chaos)", 0],
+                ["fire_res", locale === "en" ? "F" : "火", "var(--color-fire)", 75],
+                ["cold_res", locale === "en" ? "C" : "冰", "var(--color-cold)", 75],
+                [
+                  "lightning_res",
+                  locale === "en" ? "L" : locale === "zh-TW" ? "電" : "电",
+                  "var(--color-lightning)",
+                  75,
+                ],
+                ["chaos_res", locale === "en" ? "Ch" : "混", "var(--color-chaos)", 0],
               ] as const
             ).map(([m, short, cssVar, cap]) => {
               const val = metrics[m];
@@ -517,6 +525,8 @@ export function ResultsRail() {
               "evasion",
               "evade_chance",
               "block_chance",
+              "spirit",
+              "movement_speed",
               "life_regen",
               "mana_regen",
               "phys_max_hit",

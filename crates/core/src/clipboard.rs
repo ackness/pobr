@@ -256,6 +256,26 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
     if candidates.iter().any(|c| c.slots.len() != 1) {
         return None;
     }
+    // Exact semantic synonym pairs with identical CSD wording in PoE2 1.0.1.2.2
+    const EXACT_SYNONYMS: &[(&str, &str)] = &[
+        (
+            "recover_%_maximum_mana_on_kill",
+            "maximum_mana_%_gained_on_kill",
+        ),
+        (
+            "local_flask_recovers_instantly",
+            "local_flask_recovery_amount_%_to_recover_instantly",
+        ),
+    ];
+    for &(preferred, alias) in EXACT_SYNONYMS {
+        if candidates
+            .iter()
+            .all(|c| c.stat_ids[0] == preferred || c.stat_ids[0] == alias)
+            && let Some(hit) = candidates.iter().find(|c| c.stat_ids[0] == preferred)
+        {
+            return Some(hit.clone());
+        }
+    }
     let (stem, val, local) = (
         canonical_stem(&first.stat_ids[0]),
         first.slots[0].value,

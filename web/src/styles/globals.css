@@ -624,11 +624,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 3.4rem;
-  padding: 0.45rem 2.25rem;
+  min-height: 3.5rem;
+  padding: 0.45rem 2.75rem;
   overflow: hidden;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--rarity-c) 24%, #141311), color-mix(in srgb, var(--rarity-c) 8%, #0b0c0e));
-  border-bottom: 1px solid color-mix(in srgb, var(--rarity-c) 45%, #23201b);
+  background: #0a0b0d;
+  border-bottom: 1px solid color-mix(in srgb, var(--rarity-c) 38%, #1f1c17);
 }
 .poe2-header-slices {
   position: absolute;
@@ -641,7 +641,7 @@
   position: relative;
   z-index: 2;
   text-align: center;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.96), 0 0 12px rgba(0, 0, 0, 0.88);
 }
 .poe2-sep {
   height: 1px;

@@ -50,6 +50,7 @@ export function ComparePanel() {
     evalSpec,
     localizePassive,
     localizeBase,
+    translateName,
     setActiveRoute,
   } = useBuild();
 
@@ -66,9 +67,14 @@ export function ComparePanel() {
     for (const b of builds) {
       for (const s of b.stages) {
         if (b.id === activeBuildId && s.id === activeStageId) continue;
+        const stageName = /^Stage\s+(\d+)$/i.test(s.name)
+          ? t("library.stageIndex", {
+              index: Number(s.name.match(/\d+/)?.[0] ?? 1),
+            })
+          : s.name;
         out.push({
           id: `${b.id}:${s.id}`,
-          label: `${b.name} / ${s.name}`,
+          label: `${translateName(b.name)} / ${stageName}`,
           build: s.build,
         });
       }

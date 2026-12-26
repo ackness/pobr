@@ -643,10 +643,25 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 provenance: Provenance::default(),
             },
         };
+        let prolonged_sup = SupportSpec {
+            id: "ProlongedDurationSupportPlayerThree".into(),
+            packet: SourcePacket {
+                instance_id: SourceInstanceId("sup:prolonged".into()),
+                domain: SourceDomain::Skill {
+                    effect_id: "ProlongedDurationSupportPlayerThree".into(),
+                    set_id: "ProlongedDurationSupportPlayerThree".into(),
+                },
+                slots: vec![StatSlot {
+                    stat_id: "base_skill_effect_duration".into(),
+                    value: 1000.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            },
+        };
         let rpn_base = BuildSpec {
             skill_level: Some(("LightningBoltPlayer".into(), 20)),
-            linked_supports: vec!["ProlongedDurationSupportPlayerThree".into()],
-            supports: vec![innervate_sup],
+            supports: vec![prolonged_sup, innervate_sup],
             ..Default::default()
         };
         let rpn_sess = Session::open_with_pack(rpn_base.clone(), Arc::clone(&pack)).unwrap();

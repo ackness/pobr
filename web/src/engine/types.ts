@@ -42,6 +42,23 @@ export const METRIC_IDS = [
   "minion_max_life",
   "minion_aps",
   "minion_elem_resist",
+  "spirit",
+  "movement_speed",
+  "area_of_effect",
+  "skill_duration",
+  "mana_cost_efficiency",
+  "es_recharge_delay",
+  "stun_threshold",
+  "ailment_threshold",
+  "max_rage",
+  "crit_damage_reduction",
+  "life_recoup",
+  "mana_recoup",
+  "life_leech_amount",
+  "stun_buildup",
+  "freeze_buildup",
+  "armour_break_amount",
+  "slow_potency",
 ] as const;
 
 export type MetricId =
@@ -80,12 +97,32 @@ export const DEFENCE_METRICS: readonly MetricId[] = [
   "block_chance",
   "life_regen",
   "mana_regen",
+  "es_recharge_delay",
+  "stun_threshold",
+  "ailment_threshold",
+  "crit_damage_reduction",
+  "life_recoup",
+  "mana_recoup",
   "phys_max_hit",
   "fire_max_hit",
   "cold_max_hit",
   "lightning_max_hit",
   "chaos_max_hit",
   "worst_max_hit",
+];
+
+export const UTILITY_METRICS: readonly MetricId[] = [
+  "spirit",
+  "movement_speed",
+  "max_rage",
+  "area_of_effect",
+  "skill_duration",
+  "mana_cost_efficiency",
+  "life_leech_amount",
+  "stun_buildup",
+  "freeze_buildup",
+  "armour_break_amount",
+  "slow_potency",
 ];
 
 export const MINION_METRICS: readonly MetricId[] = [

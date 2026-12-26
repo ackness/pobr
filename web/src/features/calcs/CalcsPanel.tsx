@@ -8,40 +8,126 @@ import { Badge } from "../../components/ui/Badge";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
+import { PAPER_SLOT_MAP } from "../../engine/presets";
 import {
   COMBAT_METRICS,
   DEFENCE_METRICS,
   MINION_METRICS,
   PRIMARY_METRICS,
+  UTILITY_METRICS,
   type MetricId,
+  type UnsupportedEntry,
 } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 
 type CalcsTab = "metrics" | "coverage" | "json";
+type CoverageFilter = "all" | "combat" | "flask" | "buff" | "parse";
+
+function categorizeUnsupported(u: UnsupportedEntry): Exclude<CoverageFilter, "all"> {
+  if (
+    u.reason === "unmodeled_buff_support" ||
+    u.reason === "unmodeled_buff_stat" ||
+    u.reason === "unmodeled_curse_stat" ||
+    u.reason === "conflicting_duplicate_buff"
+  ) {
+    return "buff";
+  }
+  if (u.reason === "unmatched_item_line" || u.reason === "ambiguous_item_line") {
+    return "parse";
+  }
+  const s = u.stat_id.toLowerCase();
+  if (s.includes("flask") || s.includes("charm")) {
+    return "flask";
+  }
+  return "combat";
+}
+
+const REASON_LABELS: Record<string, [string, string, string]> = {
+  unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
+  unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
+  unmodeled_buff_support: ["Buff support", "常驻增益辅助", "常駐增益輔助"],
+  unmodeled_buff_stat: ["Buff mechanic", "常驻增益机制", "常駐增益機制"],
+  unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
+  unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
+  ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],
+};
 
 export function CalcsPanel() {
-  const { t } = useI18n();
-  const { evalReport } = useBuild();
+  const { t, locale } = useI18n();
+  const {
+    evalReport,
+    vaultItems,
+    translateName,
+    localizeSkill,
+    localizePassive,
+  } = useBuild();
   const [tab, setTab] = useState<CalcsTab>("metrics");
   const [search, setSearch] = useState("");
+  const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
+
+  const vaultById = useMemo(
+    () => new Map(vaultItems.map((it) => [it.id, it])),
+    [vaultItems],
+  );
+
+  const formatSourceLabel = (instanceId: string): string => {
+    const itemMatch = instanceId.match(
+      /^import_(?:item|named_legacy|squire)_(\d+)_/,
+    );
+    if (itemMatch) {
+      const meta = vaultById.get(itemMatch[1]!);
+      if (meta) {
+        const slotLbl = meta.assignedSlot
+          ? t(PAPER_SLOT_MAP.get(meta.assignedSlot)!.labelKey)
+          : "";
+        const title = translateName(meta.title);
+        return slotLbl ? `${slotLbl} · ${title}` : title;
+      }
+    }
+    if (instanceId.startsWith("ui_slot:")) {
+      const slotKey = instanceId.slice("ui_slot:".length);
+      const slotMeta = PAPER_SLOT_MAP.get(slotKey as never);
+      return slotMeta ? t(slotMeta.labelKey) : instanceId;
+    }
+    const supMatch = instanceId.match(/^(?:linked_support:\d+|sup):(.+)$/);
+    if (supMatch) return localizeSkill(supMatch[1]!);
+    const skillMatch = instanceId.match(/^(?:active_skill|active_buff):(.+)$/);
+    if (skillMatch) return localizeSkill(skillMatch[1]!);
+    const passiveMatch = instanceId.match(/^passive:(\d+)/);
+    if (passiveMatch) return localizePassive(Number(passiveMatch[1]!));
+    return instanceId;
+  };
 
   const metrics = evalReport?.metrics ?? {};
   const gate = evalReport?.coverage_gate;
   const activeStats = evalReport?.active_skill_stats ?? {};
   const q = search.trim().toLowerCase();
 
+  const covCounts = useMemo(() => {
+    const counts = { all: 0, combat: 0, flask: 0, buff: 0, parse: 0 };
+    for (const u of gate?.unsupported ?? []) {
+      counts.all += 1;
+      counts[categorizeUnsupported(u)] += 1;
+    }
+    return counts;
+  }, [gate]);
+
   const filteredUnsupported = useMemo(() => {
     const list = gate?.unsupported ?? [];
-    if (!q) return list;
-    return list.filter(
-      (u) =>
+    return list.filter((u) => {
+      if (covFilter !== "all" && categorizeUnsupported(u) !== covFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         u.stat_id.toLowerCase().includes(q) ||
         u.instance_id.toLowerCase().includes(q) ||
-        u.reason.toLowerCase().includes(q),
-    );
-  }, [gate, q]);
+        u.reason.toLowerCase().includes(q)
+      );
+    });
+  }, [gate, covFilter, q]);
 
   const filteredSkillStats = useMemo(() => {
     const entries = Object.entries(activeStats);
@@ -59,6 +145,7 @@ export function CalcsPanel() {
     { title: t("results.primaryMetrics"), keys: PRIMARY_METRICS },
     { title: t("calcs.sectionOffence"), keys: COMBAT_METRICS },
     { title: t("calcs.sectionDefence"), keys: DEFENCE_METRICS },
+    { title: t("calcs.sectionUtility"), keys: UTILITY_METRICS },
     { title: t("calcs.sectionMinion"), keys: MINION_METRICS },
   ];
 
@@ -224,6 +311,32 @@ export function CalcsPanel() {
             </div>
           </div>
 
+          {/* Semantic Category Filter Chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["all", "calcs.filterAll"],
+                ["combat", "calcs.filterCombat"],
+                ["flask", "calcs.filterFlaskCharm"],
+                ["buff", "calcs.filterBuffs"],
+                ["parse", "calcs.filterParse"],
+              ] as const
+            ).map(([cat, key]) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCovFilter(cat)}
+                className={
+                  covFilter === cat
+                    ? "px-2.5 py-1 rounded-app-sm border border-primary bg-accent text-accent-fg text-xs font-semibold cursor-pointer"
+                    : "px-2.5 py-1 rounded-app-sm border border-border bg-surface text-xs text-muted hover:text-fg cursor-pointer"
+                }
+              >
+                {t(key)} ({covCounts[cat]})
+              </button>
+            ))}
+          </div>
+
           <section className="rounded-app border border-border bg-surface overflow-hidden">
             {filteredUnsupported.length === 0 ? (
               <p className="text-xs text-muted p-4">
@@ -234,10 +347,10 @@ export function CalcsPanel() {
                 <table className="w-full border-collapse text-xs">
                   <thead className="bg-surface-raised text-muted sticky top-0">
                     <tr className="border-b border-border text-left">
-                      <th className="py-2 px-3 font-medium">Stat ID</th>
-                      <th className="py-2 px-3 font-medium text-right">Value</th>
-                      <th className="py-2 px-3 font-medium">Reason</th>
-                      <th className="py-2 px-3 font-medium">Instance</th>
+                      <th className="py-2 px-3 font-medium">{t("calcs.colStat")}</th>
+                      <th className="py-2 px-3 font-medium text-right">{t("calcs.colValue")}</th>
+                      <th className="py-2 px-3 font-medium">{t("calcs.colReason")}</th>
+                      <th className="py-2 px-3 font-medium">{t("calcs.colSource")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-mono text-[11px]">
@@ -247,8 +360,21 @@ export function CalcsPanel() {
                         <td className="px-3 text-right tabular-nums text-primary">
                           {u.value}
                         </td>
-                        <td className="px-3 text-warning">{u.reason}</td>
-                        <td className="px-3 text-muted">{u.instance_id}</td>
+                        <td className="px-3 text-warning font-sans">
+                          {REASON_LABELS[u.reason]
+                            ? locale === "zh-CN"
+                              ? REASON_LABELS[u.reason]![1]
+                              : locale === "zh-TW"
+                                ? REASON_LABELS[u.reason]![2]
+                                : REASON_LABELS[u.reason]![0]
+                            : u.reason}
+                        </td>
+                        <td
+                          className="px-3 text-muted font-sans truncate max-w-[16rem]"
+                          title={u.instance_id}
+                        >
+                          {formatSourceLabel(u.instance_id)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

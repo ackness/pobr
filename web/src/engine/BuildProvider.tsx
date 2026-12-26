@@ -16,8 +16,10 @@ import {
   displayPassiveName,
   displaySkillName,
   loadAffixTiers,
+  loadCraftMods,
   loadDisplayPacks,
   loadLocaleNames,
+  loadSocketables,
   loadUiCatalog,
   localizeMinionName,
   translateDisplayName,
@@ -25,8 +27,10 @@ import {
   translateSupportText,
   type AffixTierIndex,
   type CatalogIndex,
+  type CraftModEntry,
   type DisplayLocaleMaps,
   type LocaleNameMaps,
+  type SocketableItem,
 } from "./catalog";
 import {
   API_BASE_STORAGE_KEY,
@@ -184,6 +188,8 @@ interface BuildContextValue {
   localeNames: LocaleNameMaps;
   displayPacks: DisplayLocaleMaps;
   affixTiers: AffixTierIndex | null;
+  craftMods: CraftModEntry[];
+  socketables: SocketableItem[];
   localizeBase: (baseId: string) => string;
   localizeSkill: (effectId: string) => string;
   localizePassive: (graphId: number) => string;
@@ -207,6 +213,7 @@ interface BuildContextValue {
   renameBuild: (id: string, name: string) => void;
   deleteBuild: (id: string) => void;
   selectStage: (stageId: string) => void;
+  createStage: (name?: string) => void;
   duplicateStage: (name?: string) => void;
   renameStage: (stageId: string, name: string) => void;
   deleteStage: (stageId: string) => void;
@@ -407,7 +414,7 @@ export function BuildProvider({
   const [apiBase, setApiBaseState] = useState<string>(readInitialApiBase);
 
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
-    loadWorkspace(createBlankBuild("Warrior"), "BD 1", "Stage 1"),
+    loadWorkspace(createBlankBuild("Warrior"), "BD 1", t("library.defaultStageName")),
   );
   const [history, setHistory] = useState<HistoryStack<BuildSpec>>({
     past: [],
@@ -428,6 +435,8 @@ export function BuildProvider({
     "zh-TW": null,
   });
   const [affixTiers, setAffixTiers] = useState<AffixTierIndex | null>(null);
+  const [craftMods, setCraftMods] = useState<CraftModEntry[]>([]);
+  const [socketables, setSocketables] = useState<SocketableItem[]>([]);
 
   const [healthState, setHealthState] = useState<HealthState>({
     status: "checking",
@@ -526,12 +535,16 @@ export function BuildProvider({
       loadLocaleNames(),
       loadDisplayPacks(),
       loadAffixTiers(),
-    ]).then(([cat, names, displays, tiers]) => {
+      loadCraftMods(),
+      loadSocketables(),
+    ]).then(([cat, names, displays, tiers, mods, socks]) => {
       if (!alive) return;
       if (cat) setCatalog(cat);
       setLocaleNames(names);
       setDisplayPacks(displays);
       if (tiers) setAffixTiers(tiers);
+      setCraftMods(mods);
+      setSocketables(socks);
     });
     return () => {
       alive = false;
@@ -809,22 +822,28 @@ export function BuildProvider({
     setPlanReports({});
   }, []);
 
-  const createBuild = useCallback((name?: string, className = "Warrior") => {
-    const stage = createBlankStage(createBlankBuild(className), "Stage 1");
-    const id = createEntryId("bd");
-    const entry: SavedBuildEntry = {
-      id,
-      name: name?.trim() || `BD ${Date.now().toString().slice(-3)}`,
-      updatedAt: Date.now(),
-      activeStageId: stage.id,
-      stages: [stage],
-    };
-    setWorkspace((ws) => ({ activeId: id, builds: [entry, ...ws.builds] }));
-    setHistory({ past: [], future: [] });
-    setWhatIfPatches([]);
-    setWhatIfReport(null);
-    setPlanReports({});
-  }, []);
+  const createBuild = useCallback(
+    (name?: string, className = "Warrior") => {
+      const stage = createBlankStage(
+        createBlankBuild(className),
+        t("library.defaultStageName"),
+      );
+      const id = createEntryId("bd");
+      const entry: SavedBuildEntry = {
+        id,
+        name: name?.trim() || `BD ${Date.now().toString().slice(-3)}`,
+        updatedAt: Date.now(),
+        activeStageId: stage.id,
+        stages: [stage],
+      };
+      setWorkspace((ws) => ({ activeId: id, builds: [entry, ...ws.builds] }));
+      setHistory({ past: [], future: [] });
+      setWhatIfPatches([]);
+      setWhatIfReport(null);
+      setPlanReports({});
+    },
+    [t],
+  );
 
   const duplicateBuild = useCallback((id: string) => {
     setWorkspace((ws) => {
@@ -852,29 +871,35 @@ export function BuildProvider({
     }));
   }, []);
 
-  const deleteBuild = useCallback((id: string) => {
-    setWorkspace((ws) => {
-      if (ws.builds.length <= 1) {
-        const freshStage = createBlankStage(createBlankBuild("Warrior"), "Stage 1");
-        return {
-          activeId: "build-1",
-          builds: [
-            {
-              id: "build-1",
-              name: "BD 1",
-              updatedAt: Date.now(),
-              activeStageId: freshStage.id,
-              stages: [freshStage],
-            },
-          ],
-        };
-      }
-      const remaining = ws.builds.filter((b) => b.id !== id);
-      const activeId = ws.activeId === id ? remaining[0]!.id : ws.activeId;
-      return { activeId, builds: remaining };
-    });
-    setHistory({ past: [], future: [] });
-  }, []);
+  const deleteBuild = useCallback(
+    (id: string) => {
+      setWorkspace((ws) => {
+        if (ws.builds.length <= 1) {
+          const freshStage = createBlankStage(
+            createBlankBuild("Warrior"),
+            t("library.defaultStageName"),
+          );
+          return {
+            activeId: "build-1",
+            builds: [
+              {
+                id: "build-1",
+                name: "BD 1",
+                updatedAt: Date.now(),
+                activeStageId: freshStage.id,
+                stages: [freshStage],
+              },
+            ],
+          };
+        }
+        const remaining = ws.builds.filter((b) => b.id !== id);
+        const activeId = ws.activeId === id ? remaining[0]!.id : ws.activeId;
+        return { activeId, builds: remaining };
+      });
+      setHistory({ past: [], future: [] });
+    },
+    [t],
+  );
 
   const selectStage = useCallback((stageId: string) => {
     setWorkspace((ws) => ({
@@ -891,28 +916,64 @@ export function BuildProvider({
     setPlanReports({});
   }, []);
 
-  const duplicateStage = useCallback((name?: string) => {
-    setWorkspace((ws) => ({
-      ...ws,
-      builds: ws.builds.map((b) => {
-        if (b.id !== ws.activeId) return b;
-        const cur = b.stages.find((s) => s.id === b.activeStageId) ?? b.stages[0]!;
-        const copy: BuildStageEntry = {
-          ...structuredClone(cur),
-          id: createEntryId("stg"),
-          name: name?.trim() || `Stage ${b.stages.length + 1}`,
-          updatedAt: Date.now(),
-        };
-        return {
-          ...b,
-          activeStageId: copy.id,
-          stages: [...b.stages, copy],
-          updatedAt: Date.now(),
-        };
-      }),
-    }));
-    setHistory({ past: [], future: [] });
-  }, []);
+  const createStage = useCallback(
+    (name?: string) => {
+      setWorkspace((ws) => ({
+        ...ws,
+        builds: ws.builds.map((b) => {
+          if (b.id !== ws.activeId) return b;
+          const cur =
+            b.stages.find((s) => s.id === b.activeStageId) ?? b.stages[0]!;
+          const fresh = createBlankStage(
+            createBlankBuild(cur.build.class_name || "Warrior"),
+            name?.trim() ||
+              t("library.stageIndex", { index: b.stages.length + 1 }),
+          );
+          fresh.ascendancyName = cur.ascendancyName ?? "";
+          return {
+            ...b,
+            activeStageId: fresh.id,
+            stages: [...b.stages, fresh],
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+      setHistory({ past: [], future: [] });
+      setWhatIfPatches([]);
+      setWhatIfReport(null);
+      setPlanReports({});
+    },
+    [t],
+  );
+
+  const duplicateStage = useCallback(
+    (name?: string) => {
+      setWorkspace((ws) => ({
+        ...ws,
+        builds: ws.builds.map((b) => {
+          if (b.id !== ws.activeId) return b;
+          const cur =
+            b.stages.find((s) => s.id === b.activeStageId) ?? b.stages[0]!;
+          const copy: BuildStageEntry = {
+            ...structuredClone(cur),
+            id: createEntryId("stg"),
+            name:
+              name?.trim() ||
+              t("library.stageIndex", { index: b.stages.length + 1 }),
+            updatedAt: Date.now(),
+          };
+          return {
+            ...b,
+            activeStageId: copy.id,
+            stages: [...b.stages, copy],
+            updatedAt: Date.now(),
+          };
+        }),
+      }));
+      setHistory({ past: [], future: [] });
+    },
+    [t],
+  );
 
   const renameStage = useCallback((stageId: string, name: string) => {
     const clean = name.trim();
@@ -1209,13 +1270,27 @@ export function BuildProvider({
       );
       const activeGroupId = groups[activeIdx]?.id ?? groups[0]?.id ?? null;
 
-      // Ensure imported builds have sensible boss accuracy/hit defaults ONLY if completely absent,
-      // OR preserve exact imported scenario (keep exact imported scenario to stay 100% honest!).
+      // Fill only absent enemy accuracy/hit/ailment_threshold from Boss tier so EHP & Evade Chance
+      // compute immediately out-of-the-box without overriding any explicit PoB2 XML config values.
+      const importedBuild = cloneBuildSpec(result.build);
+      const sc = { ...(importedBuild.scenario ?? {}) };
+      const bossDef = ENEMY_TIER_SCENARIOS.boss;
+      if (sc.enemy_accuracy === undefined || sc.enemy_accuracy === null) {
+        sc.enemy_accuracy = bossDef.enemy_accuracy;
+      }
+      if (!sc.enemy_hit_damage || sc.enemy_hit_damage.reduce((a, b) => a + b, 0) <= 0) {
+        sc.enemy_hit_damage = [...bossDef.enemy_hit_damage];
+      }
+      if (sc.enemy_ailment_threshold === undefined || sc.enemy_ailment_threshold === null) {
+        sc.enemy_ailment_threshold = bossDef.enemy_ailment_threshold;
+      }
+      importedBuild.scenario = sc;
+
       const nextStage: BuildStageEntry = {
         id: createEntryId("stg"),
         name: t("library.defaultStageName"),
         updatedAt: Date.now(),
-        build: cloneBuildSpec(result.build),
+        build: importedBuild,
         ascendancyName: ascName,
         notes: xmlMeta?.notes ?? "",
         importSummary: result.summary,
@@ -1715,6 +1790,8 @@ export function BuildProvider({
       localeNames,
       displayPacks,
       affixTiers,
+      craftMods,
+      socketables,
       localizeBase,
       localizeSkill,
       localizePassive,
@@ -1736,6 +1813,7 @@ export function BuildProvider({
       renameBuild,
       deleteBuild,
       selectStage,
+      createStage,
       duplicateStage,
       renameStage,
       deleteStage,
@@ -1830,6 +1908,8 @@ export function BuildProvider({
       localeNames,
       displayPacks,
       affixTiers,
+      craftMods,
+      socketables,
       localizeBase,
       localizeSkill,
       localizePassive,
@@ -1851,6 +1931,7 @@ export function BuildProvider({
       renameBuild,
       deleteBuild,
       selectStage,
+      createStage,
       duplicateStage,
       renameStage,
       deleteStage,

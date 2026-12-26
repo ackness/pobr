@@ -3,13 +3,38 @@ export function formatMetricValue(metric: string, value: number | undefined): st
     return "—";
   }
   if (metric === "projectile_count") {
-    return value.toFixed(0);
+    return Math.abs(value - Math.round(value)) < 0.01
+      ? value.toFixed(0)
+      : value.toFixed(2);
+  }
+  if (
+    metric === "spirit" ||
+    metric === "max_rage" ||
+    metric === "stun_threshold" ||
+    metric === "ailment_threshold"
+  ) {
+    return Math.round(value).toLocaleString("en-US");
+  }
+  if (metric === "es_recharge_delay") {
+    return `${value.toFixed(2)}s`;
   }
   if (
     metric.endsWith("_res") ||
     metric === "minion_elem_resist" ||
     metric === "evade_chance" ||
-    metric === "block_chance"
+    metric === "block_chance" ||
+    metric === "movement_speed" ||
+    metric === "area_of_effect" ||
+    metric === "skill_duration" ||
+    metric === "mana_cost_efficiency" ||
+    metric === "crit_damage_reduction" ||
+    metric === "life_recoup" ||
+    metric === "mana_recoup" ||
+    metric === "life_leech_amount" ||
+    metric === "stun_buildup" ||
+    metric === "freeze_buildup" ||
+    metric === "armour_break_amount" ||
+    metric === "slow_potency"
   ) {
     return `${value.toFixed(0)}%`;
   }

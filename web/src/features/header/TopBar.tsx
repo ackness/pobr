@@ -44,6 +44,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
   const {
     activeRoute,
     setActiveRoute,
+    translateName,
     builds,
     activeBuildId,
     selectBuild,
@@ -85,7 +86,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
           >
             {builds.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name}
+                {translateName(b.name)}
               </option>
             ))}
           </select>
@@ -99,7 +100,11 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
             >
               {stages.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {/^Stage\s+(\d+)$/i.test(s.name)
+                    ? t("library.stageIndex", {
+                        index: Number(s.name.match(/\d+/)?.[0] ?? 1),
+                      })
+                    : s.name}
                 </option>
               ))}
             </select>

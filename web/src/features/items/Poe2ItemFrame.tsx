@@ -23,33 +23,42 @@ import {
   type SpriteFrame,
 } from "../../lib/artAtlas";
 
-function UiSlice({
+function AtlasFrameSvg({
   manifest,
   frame,
   className,
+  stretch = false,
+  style,
 }: {
   manifest: ArtManifest | null;
   frame: SpriteFrame | undefined;
   className?: string;
+  stretch?: boolean;
+  style?: React.CSSProperties;
 }) {
   if (!manifest || !frame) return null;
   const sheet = manifest.sheets[frame.sheet];
   if (!sheet) return null;
   const url = sheet.url || `/data/art/${sheet.file}`;
   return (
-    <div
+    <svg
       aria-hidden="true"
+      viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}
+      preserveAspectRatio={stretch ? "none" : "xMidYMid meet"}
       className={className}
-      style={{
-        backgroundImage: `url(${url})`,
-        backgroundPosition: `-${frame.x}px -${frame.y}px`,
-        backgroundSize: `${sheet.width}px ${sheet.height}px`,
-        width: `${frame.w}px`,
-        height: `${frame.h}px`,
-      }}
-    />
+      style={style}
+    >
+      <image href={url} width={sheet.width} height={sheet.height} />
+    </svg>
   );
 }
+
+const RARITY_SEP_KEY: Record<ItemRarity, string> = {
+  NORMAL: "sep_normal",
+  MAGIC: "sep_magic",
+  RARE: "sep_rare",
+  UNIQUE: "sep_unique",
+};
 
 const RARITY_HEADER_PREFIX: Record<ItemRarity, string> = {
   NORMAL: "header_normal",
@@ -117,6 +126,7 @@ const MOD_TAG_LABELS: Record<string, [string, string, string]> = {
   attack: ["Attack", "攻击", "攻擊"],
   spell: ["Spell", "法术", "法術"],
   caster: ["Caster", "施法", "施法"],
+  caster_damage: ["Spell Dmg", "法伤", "法傷"],
   damage: ["Dmg", "伤害", "傷害"],
   physical: ["Phys", "物理", "物理"],
   physical_damage: ["Phys", "物理", "物理"],
@@ -145,8 +155,27 @@ const MOD_TAG_LABELS: Record<string, [string, string, string]> = {
   poison: ["Poison", "中毒", "中毒"],
   ignite: ["Ignite", "点燃", "點燃"],
   flask: ["Flask", "药剂", "藥劑"],
+  charm: ["Charm", "咒符", "咒符"],
   resource: ["Resrc", "资源", "資源"],
   accuracy: ["Acc", "命中", "命中"],
+  aura: ["Aura", "光环", "光環"],
+  curse: ["Curse", "诅咒", "詛咒"],
+  warcry: ["Warcry", "战吼", "戰吼"],
+  banner: ["Banner", "战旗", "戰旗"],
+  movement: ["Move", "移速", "移速"],
+  skill: ["Skill", "技能", "技能"],
+  spirit: ["Spirit", "精魂", "精魂"],
+  block: ["Block", "格挡", "格擋"],
+  stun: ["Stun", "眩晕", "暈眩"],
+  totem: ["Totem", "图腾", "圖騰"],
+  trap: ["Trap", "陷阱", "陷阱"],
+  mark: ["Mark", "印记", "印記"],
+  focus: ["Focus", "法器", "法器"],
+  shield: ["Shield", "盾牌", "盾牌"],
+  drop: ["Drop", "掉落", "掉落"],
+  socket: ["Socket", "插槽", "插槽"],
+  companion: ["Companion", "伙伴", "夥伴"],
+  presence: ["Presence", "在场", "存在"],
 };
 
 function formatTagLabel(tag: string, locale: Locale): string {
@@ -351,21 +380,51 @@ export function Poe2ItemFrame({
         );
       });
 
+  const headerLeft = ui?.[`${prefix}_left`];
+  const headerMid = ui?.[`${prefix}_middle`];
+  const headerRight = ui?.[`${prefix}_right`];
+  const sepFrame = ui?.[RARITY_SEP_KEY[item.rarity] ?? "sep_normal"];
+  const headerH = isTwoLine ? 56 : 42;
+  const capW = headerLeft ? Math.round((headerLeft.w / headerLeft.h) * headerH) : 45;
+
+  const renderSep = () =>
+    sepFrame ? (
+      <AtlasFrameSvg
+        manifest={manifest}
+        frame={sepFrame}
+        stretch
+        className="w-full h-[9px] my-0.5 block opacity-85"
+      />
+    ) : (
+      <div className="poe2-sep" />
+    );
+
   return (
     <div className="poe2-item-card text-xs" data-rarity={item.rarity}>
-      {/* Ornamental PoE2 Header */}
-      <div className="poe2-header-bar">
-        {ui?.[`${prefix}_left`] && ui?.[`${prefix}_right`] ? (
-          <div className="poe2-header-slices justify-between items-center opacity-75">
-            <UiSlice
+      {/* Authentic Pixel-Perfect 3-Slice PoE2 Ornamental Header */}
+      <div
+        className="poe2-header-bar"
+        style={{ minHeight: `${headerH}px` }}
+      >
+        {headerLeft && headerMid && headerRight ? (
+          <div className="poe2-header-slices">
+            <AtlasFrameSvg
               manifest={manifest}
-              frame={ui[`${prefix}_left`]}
-              className="shrink-0 h-full scale-y-110 origin-left"
+              frame={headerLeft}
+              className="shrink-0 block h-full"
+              style={{ width: `${capW}px` }}
             />
-            <UiSlice
+            <AtlasFrameSvg
               manifest={manifest}
-              frame={ui[`${prefix}_right`]}
-              className="shrink-0 h-full scale-y-110 origin-right"
+              frame={headerMid}
+              stretch
+              className="flex-1 min-w-0 block h-full"
+            />
+            <AtlasFrameSvg
+              manifest={manifest}
+              frame={headerRight}
+              className="shrink-0 block h-full"
+              style={{ width: `${capW}px` }}
             />
           </div>
         ) : null}
@@ -481,7 +540,7 @@ export function Poe2ItemFrame({
         {/* Dedicated Socketed Runes / Soul Cores & Bonded Section */}
         {hasRunesSection ? (
           <>
-            <div className="poe2-sep" />
+            {renderSep()}
             <div className="flex flex-col gap-1.5">
               <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#d8b66f]/85 text-center">
                 {t("items.socketedRunes")}
@@ -527,7 +586,7 @@ export function Poe2ItemFrame({
         {/* Enchants */}
         {enchantMods.length > 0 ? (
           <>
-            <div className="poe2-sep" />
+            {renderSep()}
             <ul className="p-0 list-none flex flex-col gap-1 text-center">
               {enchantMods.map((mod, i) => (
                 <li
@@ -545,7 +604,7 @@ export function Poe2ItemFrame({
         {/* Implicits */}
         {implicitMods.length > 0 ? (
           <>
-            <div className="poe2-sep" />
+            {renderSep()}
             <ul className="p-0 list-none flex flex-col gap-1 text-center">
               {implicitMods.map((mod, i) => (
                 <li
@@ -563,7 +622,7 @@ export function Poe2ItemFrame({
         {/* Explicits with PoE2 Prefix/Suffix, Exact Tier (T1..TN), Craft Status & Tags */}
         {explicitMods.length > 0 ? (
           <>
-            <div className="poe2-sep" />
+            {renderSep()}
             <ul className="p-0 list-none flex flex-col gap-1.5">
               {explicitMods.map((mod, i) => {
                 const tier = tierByExplicitIdx.get(i);
@@ -647,7 +706,7 @@ export function Poe2ItemFrame({
 
         {item.corrupted ? (
           <>
-            <div className="poe2-sep" />
+            {renderSep()}
             <div className="text-center text-xs font-semibold text-[#d94d4d]">
               {t("items.corrupted")}
             </div>

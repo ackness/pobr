@@ -94,9 +94,10 @@ impl TagMask {
     pub const MARTIAL_WEAPON: Self = Self(1 << 69);
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
-    /// Contiguous ranges: Offering..Thorns (17..=20), Freeze..Archon (51..=55), Crush..Onslaught (57..=60).
-    pub const UNMODELED_TAGS: Self =
-        Self((0b1111u128 << 17) | (0b1_1111u128 << 51) | (0b1111u128 << 57));
+    /// Offering..Thorns (17..=20), Chill (52), Sprint..Archon (54..=55), Crush (57), Daze..Onslaught (59..=60).
+    pub const UNMODELED_TAGS: Self = Self(
+        (0b1111u128 << 17) | (1u128 << 52) | (0b11u128 << 54) | (1u128 << 57) | (0b11u128 << 59),
+    );
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -204,6 +205,9 @@ pub enum ConditionKey {
     BuffLifetap,
     EnemyBleeding,
     ImpaledRecently,
+    EnemyArmourBroken,
+    ConsumedInfusionRecently,
+    AtMaxRage,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.
@@ -386,6 +390,7 @@ pub enum FlagId {
     CannotShock,
     CannotBleed,
     CrossbowNoAmmo,
+    GiantsBlood,
 }
 
 /// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
@@ -398,6 +403,8 @@ pub enum ModKey {
     Life,
     Mana,
     EnergyShield,
+    Spirit,
+    MaxRage,
     Strength,
     Dexterity,
     Intelligence,
@@ -419,23 +426,37 @@ pub enum ModKey {
     SlotArmourPct,
     SlotEvasionPct,
     SlotEsPct,
-    // Recovery
+    StunThreshold,
+    AilmentThreshold,
+    CritDamageReduction,
+    CurseEffectOnSelf,
+    // Recovery & utility
     LifeRegen,
     LifeRegenPct,
     ManaRegen,
+    EsRechargeDelay,
+    LifeRecoup,
+    ManaRecoup,
+    LifeLeechAmount,
+    LifeOnKillPct,
+    ManaOnKillPct,
+    FlaskRecovery,
+    CharmUtility,
+    MovementSpeed,
     // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
     Damage,
     DamageMax,
     Speed,
     ReloadSpeed,
     CrossbowBolts,
+    ExtraProjectileChance,
     CritChance,
     BaseCritChance,
     CritMult,
     Accuracy,
     Penetration,
     EnemyDamageTaken,
-    // Ailments, cooldowns, buffs, utility
+    // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,
     AilmentDuration,
@@ -445,6 +466,14 @@ pub enum ModKey {
     AggravateBleedChance,
     WitheredEffect,
     ExposureEffect,
+    AreaOfEffect,
+    SkillDuration,
+    ManaCostEfficiency,
+    StunBuildup,
+    FreezeBuildup,
+    ArmourBreakAmount,
+    SlowPotency,
+    BlindEffect,
     CooldownRecovery,
     BuffEffect,
     ProjectileSpeed,
@@ -474,7 +503,12 @@ impl ModKey {
                 && !(matches!(mode, AggMode::Inc) && req.0 == TagMask::ARCANE_SURGE.0))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::AilmentDuration)
-                && (req.0 & (TagMask::IGNITE.0 | TagMask::BLEED.0 | TagMask::SHOCK.0)) != 0)
+                && (req.0
+                    & (TagMask::IGNITE.0
+                        | TagMask::BLEED.0
+                        | TagMask::SHOCK.0
+                        | TagMask::FREEZE.0))
+                    != 0)
             || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))
         {
             return false;
@@ -489,6 +523,8 @@ impl ModKey {
                         | Self::Life
                         | Self::CritChance
                         | Self::CritMult
+                        | Self::AreaOfEffect
+                        | Self::MovementSpeed
                         | Self::Flag(
                             FlagId::DealNoElementalDamage
                                 | FlagId::DealNoChaosDamage
