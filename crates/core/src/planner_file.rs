@@ -243,6 +243,7 @@ pub fn import_planner_file(
     write_skills(&mut xml, &m);
     xml.push_str("</PathOfBuilding2>");
     let mut imported = import_build_xml(&xml, Some(pack), None)?;
+    imported.meta = None; // PlannerImport carries the original planner metadata.
     imported.build.class_name = class.clone();
     imported.summary.class_name = class;
     imported.summary.ascendancy_name = m.ascendancy_name.clone();

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { buildDocument, looksLikePlanner, parseBuildFile } from "./buildExchange";
+import { importStage } from "./importBuild";
+import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
 import { parseRawItemText } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import { createBlankStage } from "./workspaceStore";
@@ -44,4 +46,51 @@ test("export binds the active stage, all weapon sets and socket items without sh
     Helmet: raw("Helm"),
     "Jewel 344": raw("Ruby"),
   });
+});
+
+test("PoB import uses the engine's active hands, group and rewards, including an empty hand", async () => {
+  const build = {
+    ...createBlankBuild("Witch"),
+    allocated_passives: [7855, 17386],
+    passive_variant_overrides: [[7855, 47471]],
+    scenario: { enemy_accuracy: 123, enemy_hit_damage: [0, 0, 15, 0, 0] },
+  };
+  const meta = {
+    notes: "Notes",
+    hasNativeInputs: false,
+    mainSocketGroup: 2,
+    skillGroups: ["first", "second"].map((id) => ({
+      id, label: "", enabled: true, mainActiveSkill: 1, gems: [],
+    })),
+    activeWeaponSet: 3,
+    weaponSetNodes: [[11], [22], [33]],
+    slotItemIds: {
+      "Weapon 1": "1", "Weapon 2": "2", "Weapon 1 Swap": "3", "Weapon 2 Set 3": "4",
+      Helmet: "5", "Jewel 344": "6",
+    },
+    vaultItems: Object.fromEntries(["1", "2", "3", "4", "5", "6", "7"].map((id) => [id, "Rarity: NORMAL\nBase " + id])),
+  };
+  const adapter = {
+    async importBuildCode() {
+      return { build, meta, summary: { class_name: "Witch", level: 80 } };
+    },
+  };
+  const load = async () => (await importStage("opaque", adapter, null, {}, (id) => id, "Test")).nextStage;
+  const stage = await load();
+  expect(stage).toMatchObject({
+    activeWeaponSet: 3, weaponSetNodes: meta.weaponSetNodes, activeSkillGroupId: "second",
+    notes: "Notes", jewelSocketItemIds: { 344: "6" },
+  });
+  expect(stage.slotItemIds).toEqual({ weapon2: "4", helmet: "5" });
+  expect(stage.weaponSetSlotIds).toEqual([{ weapon1: "1", weapon2: "2" }, { weapon1: "3" }, { weapon2: "4" }]);
+  expect(stage.vaultItems).toHaveLength(7);
+  expect(stage.vaultItems?.find((i) => i.id === "4")?.assignedSlot).toBe("weapon2");
+  expect(stage.vaultItems?.find((i) => i.id === "2")?.assignedSlot).toBeUndefined();
+  expect(stage.build).toEqual({
+    ...build,
+    scenario: { ...build.scenario, enemy_ailment_threshold: ENEMY_TIER_SCENARIOS.boss.enemy_ailment_threshold },
+  });
+  expect(buildDocument(stage, "Test").meta.items).toHaveLength(6);
+  meta.hasNativeInputs = true;
+  expect((await load()).build).toEqual(build);
 });

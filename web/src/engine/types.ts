@@ -1,4 +1,4 @@
-import type { BuildDocument, PlannerExport, PlannerImport } from "./buildExchange";
+import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
 
 export const METRIC_IDS = [
   "combined_dps",
@@ -502,7 +502,7 @@ export interface EngineAdapter {
   importBuildCode(
     code: string,
     signal?: AbortSignal,
-  ): Promise<ImportedBuild>;
+  ): Promise<PobImport>;
   importPlannerFile?(rawJson: string): Promise<PlannerImport>;
   exportPlannerFile?(doc: BuildDocument): Promise<PlannerExport>;
   exportBuildCode?(doc: BuildDocument): Promise<string>;

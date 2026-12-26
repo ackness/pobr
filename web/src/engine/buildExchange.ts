@@ -1,18 +1,63 @@
-import { SLOT_NAME_TO_PAPER, type ParsedSkillGroup } from "./pobXmlMeta";
+import { parseRawItemText, SLOT_NAME_TO_PAPER, type ParsedBuildMeta } from "./pobXmlMeta";
 import type { BuildSpec, ImportedBuild } from "./types";
 import type { BuildStageEntry } from "./workspaceStore";
 
 export const MAX_BUILD_BYTES = 4 * 1024 * 1024;
 
+type StageMeta = Pick<
+  ParsedBuildMeta,
+  "notes" | "skillGroups" | "mainSocketGroup" | "weaponSetNodes" | "activeWeaponSet"
+>;
+
 export interface PlannerImport extends ImportedBuild {
-  meta: {
-    name: string;
-    notes: string;
-    skillGroups: ParsedSkillGroup[];
-    mainSocketGroup: number;
-    weaponSetNodes: [number[], number[], number[]];
-    activeWeaponSet: 1 | 2 | 3;
-    plannerSource: string;
+  meta: StageMeta & { name: string; plannerSource: string };
+}
+
+export interface PobImport extends ImportedBuild {
+  meta: StageMeta & {
+    hasNativeInputs: boolean;
+    vaultItems?: Record<string, string>;
+    slotItemIds?: Record<string, string>;
+  };
+}
+
+function weaponSetForSlot(slot: string) {
+  return slot.endsWith("Swap") ? 2 : slot.endsWith("Set 3") ? 3 : 1;
+}
+
+// Only translate PoB slot names and format item text. Core selected the active set and groups.
+export function pobStageMetadata({ summary, meta }: PobImport): ParsedBuildMeta {
+  const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
+  const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
+  const jewelSocketItemIds: Record<number, string> = {};
+  const slots = new Map<string, keyof typeof slotItemIds>();
+  for (const [slot, id] of Object.entries(meta.slotItemIds ?? {})) {
+    if (slot.startsWith("Jewel ")) {
+      jewelSocketItemIds[Number(slot.slice(6))] = id;
+      continue;
+    }
+    const paper = SLOT_NAME_TO_PAPER[slot];
+    if (!paper) continue;
+    if (paper === "weapon1" || paper === "weapon2") {
+      const set = weaponSetForSlot(slot);
+      weaponSetSlotIds[set - 1][paper] = id;
+      if (set !== meta.activeWeaponSet) continue;
+    }
+    slotItemIds[paper] = id;
+    slots.set(id, paper);
+  }
+  return {
+    ...meta,
+    className: summary.class_name,
+    ascendancyName: summary.ascendancy_name,
+    level: summary.level,
+    slotItemIds,
+    weaponSetSlotIds,
+    jewelSocketItemIds,
+    items: Object.entries(meta.vaultItems ?? {}).map(([id, raw]) => ({
+      ...parseRawItemText(id, raw),
+      assignedSlot: slots.get(id),
+    })),
   };
 }
 
@@ -53,7 +98,7 @@ export function buildDocument(stage: BuildStageEntry, name: string) {
     let id = stage.slotItemIds?.[paper];
     let text = stage.slotItemTexts?.[paper];
     if (paper === "weapon1" || paper === "weapon2") {
-      const set = slot.endsWith("Swap") ? 2 : slot.endsWith("Set 3") ? 3 : 1;
+      const set = weaponSetForSlot(slot);
       const bound = stage.weaponSetSlotIds?.[set - 1]?.[paper];
       if (set !== activeWeaponSet) {
         id = bound;

@@ -1,4 +1,3 @@
-import { deflateSync } from "node:zlib";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, createElement as h } from "react";
@@ -9,23 +8,27 @@ import { BuildProvider, useBuild } from "./BuildProvider";
 import { createBlankBuild } from "./presets";
 import type { BuildSpec, EvalReport } from "./types";
 
-const xml = `<PathOfBuilding2>
-  <Build level="80" mainSocketGroup="1" className="Warrior"/>
-  <Skills><SkillSet id="1">
-    <Skill includeInFullDPS="true"><Gem skillId="First" statSetIndex="nil">
-      <StatSetIndex grantedEffect="Unrelated" index="4"/>
-      <StatSetIndex grantedEffect="First" index="2"/>
-    </Gem></Skill>
-    <Skill><Gem skillId="Second" level="20" quality="17" statSetIndex="2"/><Gem skillId="SupportTest" level="3"/></Skill>
-  </SkillSet></Skills>
-  <Items><Item id="1">Rarity: NORMAL
-Axe</Item><Item id="2">Rarity: NORMAL
-Bow
-Implicits: 0
-Unrecognized modifier</Item>
-    <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="2"/></ItemSet>
-  </Items>
-</PathOfBuilding2>`;
+const gem = (skillId: string, level: number, quality = 0, isSupport = false) => ({
+  skillId, nameSpec: skillId, level, quality, isSupport, enabled: true, statSetIndex: 1,
+});
+const pobMeta = {
+  mainSocketGroup: 1,
+  activeWeaponSet: 1,
+  weaponSetNodes: [[], [], []],
+  hasNativeInputs: false,
+  notes: "",
+  skillGroups: [
+    { id: "grp_1", label: "", enabled: true, mainActiveSkill: 1, includeInFullDps: true,
+      gems: [gem("First", 1)] },
+    { id: "grp_2", label: "", enabled: true, mainActiveSkill: 1,
+      gems: [gem("Second", 20, 17), gem("SupportTest", 3, 0, true)] },
+  ],
+  vaultItems: {
+    "1": "Rarity: NORMAL\nAxe",
+    "2": "Rarity: NORMAL\nBow\nImplicits: 0\nUnrecognized modifier",
+  },
+  slotItemIds: { "Weapon 1": "1", "Weapon 1 Swap": "2" },
+};
 const bundle = {
   format: "wegame",
   version: 1,
@@ -43,7 +46,7 @@ const bundle = {
 };
 
 for (const [format, code, first, second, packet] of [
-  ["PoB2", Buffer.from(deflateSync(xml)).toString("base64url"), "1", "2", "import_item_1_0"],
+  ["PoB2", "opaque-pob-code", "1", "2", "import_item_1_0"],
   ["WeGame", JSON.stringify(bundle), "wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"],
 ] as const) {
   test(`${format} import → weapon swap → skill → evaluation → undo and redo`, async () => {
@@ -51,7 +54,6 @@ for (const [format, code, first, second, packet] of [
     const globals = {
       window,
       document: window.document,
-      DOMParser: window.DOMParser,
       IS_REACT_ACT_ENVIRONMENT: true,
       fetch: async (url: string) => url === "/data/ui-catalog.json"
         ? Response.json({
@@ -71,6 +73,7 @@ for (const [format, code, first, second, packet] of [
     }
     const evaluated: BuildSpec[] = [];
     const imported = {
+      meta: format === "PoB2" ? pobMeta : undefined,
       build: {
         ...createBlankBuild(),
         skill_level: ["First", 20],

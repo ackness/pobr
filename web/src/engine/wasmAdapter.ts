@@ -1,4 +1,4 @@
-import type { BuildDocument, PlannerExport, PlannerImport } from "./buildExchange";
+import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
 import type {
   BatchEvalResult,
   SimulationPatch,
@@ -126,8 +126,8 @@ export class WasmEngineAdapter implements EngineAdapter {
     return this.call<CandidatePlanReport>({ op: "plan", req }, signal);
   }
 
-  importBuildCode(code: string, signal?: AbortSignal): Promise<ImportedBuild> {
-    return this.call<ImportedBuild>({ op: "importBuildCode", code }, signal);
+  importBuildCode(code: string, signal?: AbortSignal): Promise<PobImport> {
+    return this.call<PobImport>({ op: "importBuildCode", code }, signal);
   }
 
   exportBuildCode(doc: BuildDocument) {

@@ -34,6 +34,8 @@ Load a game pack and its English locale pack for ascendancy names. The following
 {"op":"import_planner_file","json":"{\"name\":\"Act 2\",\"passives\":[],\"skills\":[],\"inventory_slots\":[]}"}
 ```
 
+PoB2 imports (`import_build_code` in the CLI and `importBuildCode` in WASM) return `build`, `summary` and `meta`. Keep `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
+
 WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. Pass raw planner text to `importPlannerFile` and retain the returned `meta` alongside `build` for subsequent exports. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
 
 ## Where changes belong

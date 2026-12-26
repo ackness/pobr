@@ -2,6 +2,7 @@
 use crate::build_code::{SLOTS, base_matches_pat};
 use crate::{BuildSpec, ConditionKey as C, GamePack, LocalePack, SlotKind};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 // Character integer IDs from the official passive tree, independent of display order.
@@ -27,7 +28,7 @@ pub struct BuildDocument {
     pub meta: BuildMeta,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BuildMeta {
     pub name: String,
@@ -35,6 +36,12 @@ pub struct BuildMeta {
     pub notes: String,
     /// PoB slot name (including "Jewel <node>") and the original item text.
     pub items: Vec<(String, String)>,
+    /// Original PoB item IDs keep vault entries and packet ownership stable across edits.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vault_items: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub slot_item_ids: BTreeMap<String, String>,
+    pub has_native_inputs: bool,
     pub skill_groups: Vec<SkillGroup>,
     pub main_socket_group: usize,
     pub active_weapon_set: u8,
@@ -42,7 +49,7 @@ pub struct BuildMeta {
     pub planner_source: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillGroup {
     pub id: String,
@@ -59,10 +66,11 @@ pub struct SkillGroup {
     pub gems: Vec<Gem>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gem {
     pub skill_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gem_id: Option<String>,
     pub name_spec: String,
     pub level: u16,
@@ -70,7 +78,9 @@ pub struct Gem {
     pub enabled: bool,
     pub stat_set_index: u8,
     pub is_support: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion_skill: Option<u8>,
 }
 
@@ -158,9 +168,21 @@ impl BuildMeta {
         }
         (self.active_weapon_set <= 3).ok_or("invalid weapon set")?;
         (self.items.len() <= 1024
+            && self.slot_item_ids.len() <= 1024
             && self.skill_groups.len() <= 512
             && self.skill_groups.iter().all(|g| g.gems.len() <= 64))
         .ok_or("too many items or skills")?;
+        // An imported document can also be exported directly, without a Web stage.
+        if self.items.is_empty() {
+            let mut remaining = crate::build_code::MAX_DECODED_BYTES;
+            for (slot, id) in &self.slot_item_ids {
+                let raw = self.vault_items.get(id).ok_or("missing vault item")?;
+                remaining = remaining
+                    .checked_sub(raw.len())
+                    .ok_or("build XML too large")?;
+                self.items.push((slot.clone(), raw.clone()));
+            }
+        }
         self.main_socket_group = self.main_socket_group.max(1);
         let lookup = |pairs: &[(String, u16)], id: &str, fallback| {
             pairs

@@ -2669,9 +2669,30 @@ Implicits: 0
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let original = encode_pob_xml(xml);
-    let mut build = import_build_code(&original, Some(&pack), Some(&dec))
-        .unwrap()
-        .build;
+    let imported = import_build_code(&original, Some(&pack), Some(&dec)).unwrap();
+    let mut build = imported.build;
+    let direct = export_build_code(
+        BuildDocument {
+            build: build.clone(),
+            meta: imported.meta.unwrap(),
+        },
+        &pack,
+        None,
+        &dec,
+    )
+    .unwrap();
+    let reimported = import_build_code(&direct, Some(&pack), Some(&dec)).unwrap();
+    let direct_meta = reimported.meta.unwrap();
+    assert_eq!(direct_meta.active_weapon_set, 2);
+    assert_eq!(direct_meta.slot_item_ids.len(), 3);
+    assert!(
+        direct_meta.vault_items[&direct_meta.slot_item_ids["Weapon 1 Swap"]]
+            .contains("Withered Wand")
+    );
+    assert_eq!(
+        reimported.build.allocated_passives,
+        build.allocated_passives
+    );
     let raw = decode_build_code(&original).unwrap().raw_items;
     build.base_life += 77.0;
     build.scenario.enemy_accuracy = Some(1377.0);
@@ -2883,6 +2904,13 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_m = import_build_code(&encode_pob_xml(xml_meta), Some(&pack), Some(&dec)).unwrap();
     assert_eq!(imp_m.build.skill_level, Some(("ArcPlayer".into(), 20)));
+    let xml = xml_meta.replace(r#"mainActiveSkill="3""#, r#"mainActiveSkill="1""#);
+    let fallback = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    assert_eq!(
+        fallback.build.skill_level,
+        Some(("FrostBombPlayer".into(), 20))
+    );
+    assert_eq!(fallback.meta.unwrap().skill_groups[0].main_active_skill, 2);
 }
 
 #[test]
@@ -3303,4 +3331,182 @@ Implicits: 0
         8.0,
         1e-6,
     );
+}
+
+#[test]
+fn import_metadata_follows_effective_skill_set_and_keeps_vault_bindings() {
+    let xml = r#"<PathOfBuilding2><Build level="80" mainSocketGroup="1" className="Warrior"/>
+    <Skills activeSkillSet="2"><SkillSet id="1"/><SkillSet id="2">
+      <Skill enabled="false"><Gem skillId="Inactive"/></Skill>
+      <Skill set1="false" set2="false" set3="true" includeInFullDPS="true" label="A &amp; B" slot="Weapon 1" source="Item">
+        <Gem skillId="Disabled" enabled="false" level="7"/>
+        <Gem skillId="First" level="19" corruptLevel="1" quality="17" statSetIndex="nil">
+          <StatSetIndex grantedEffect="Unrelated" index="4"/>
+          <StatSetIndex grantedEffect="First" index="2"/>
+        </Gem><Gem skillId="SupportTest" level="3"/>
+      </Skill>
+    </SkillSet></Skills>
+    <Tree activeSpec="2"><Spec/><Spec nodes="11,22,33">
+      <WeaponSet1 nodes="11"/><WeaponSet2 nodes="22"/><WeaponSet3 nodes="33"/>
+      <Sockets><Socket nodeId="344" itemId="6"/></Sockets>
+    </Spec></Tree>
+    <Items activeItemSet="2">
+      <Item id="1">Axe</Item><Item id="2">Bow</Item><Item id="3">Wand</Item>
+      <Item id="4">Shield</Item><Item id="5">Unused</Item><Item id="6">Ruby</Item>
+      <ItemSet id="1"><Slot name="Helmet" itemId="5"/></ItemSet>
+      <ItemSet id="2" weaponSet="1"><Slot name="Weapon 1" itemId="1"/>
+        <Slot name="Weapon 1 Swap" itemId="2"/><Slot name="Weapon 1 Set 3" itemId="3"/>
+        <Slot name="Weapon 2 Set 3" itemId="4"/>
+      </ItemSet>
+    </Items><Notes>One &amp; two</Notes></PathOfBuilding2>"#;
+    let imported = import_build_code(&encode_pob_xml(xml), None, None).unwrap();
+    assert_eq!(imported.build.allocated_passives, [33]);
+    assert_eq!(imported.build.skill_level, Some(("First".into(), 20)));
+    assert_eq!(imported.build.skill_set_index, 1);
+    assert_eq!(
+        imported.build.linked_support_levels,
+        [("SupportTest".into(), 3)]
+    );
+    let meta = serde_json::to_value(imported.meta.unwrap()).unwrap();
+    assert_eq!(meta["activeWeaponSet"], 3);
+    assert_eq!(meta["mainSocketGroup"], 2);
+    assert_eq!(meta["notes"], "One & two");
+    assert_eq!(
+        meta["weaponSetNodes"],
+        serde_json::json!([[11], [22], [33]])
+    );
+    assert_eq!(meta["vaultItems"]["5"], "Unused");
+    assert_eq!(
+        meta["slotItemIds"],
+        serde_json::json!({
+            "Weapon 1": "1", "Weapon 1 Swap": "2", "Weapon 1 Set 3": "3",
+            "Weapon 2 Set 3": "4", "Jewel 344": "6"
+        })
+    );
+    let group = &meta["skillGroups"][1];
+    assert_eq!(group["label"], "A & B");
+    assert_eq!(group["includeInFullDps"], true);
+    assert_eq!(group["sets"], serde_json::json!([false, false, true]));
+    assert_eq!(group["gems"][0]["enabled"], false);
+    assert_eq!(group["gems"][1]["statSetIndex"], 1);
+    assert_eq!(group["gems"][1]["quality"], 17);
+    assert_eq!(group["gems"][2]["isSupport"], true);
+
+    let bare = r#"<PathOfBuilding2><Build/><Items useSecondWeaponSet="true">
+      <Item id="1">Wand</Item><Slot name="Weapon 1 Swap" itemId="1"/>
+      <Slot name="Weapon 2 Swap" itemId="1"/>
+    </Items></PathOfBuilding2>"#;
+    let imported = import_build_code(&encode_pob_xml(bare), None, None).unwrap();
+    let meta = imported.meta.unwrap();
+    assert_eq!(meta.active_weapon_set, 2);
+    assert_eq!(meta.slot_item_ids.len(), 1);
+    assert_eq!(meta.slot_item_ids["Weapon 1 Swap"], "1");
+    assert!(
+        imported
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "duplicate_item_ref")
+    );
+}
+
+#[test]
+fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
+    let import = |nodes: &str, config: &str, extra: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build targetVersion="0_1"/><Tree><Spec nodes="{nodes}"/></Tree>
+            <Config>{config}</Config>{extra}</PathOfBuilding2>"#
+        );
+        import_build_code(&encode_pob_xml(&xml), None, None).unwrap()
+    };
+    let defaults = import("", "", "");
+    assert_eq!(defaults.summary.passive_count, 9);
+    assert_eq!(
+        import("44745,34570", "", "").build.allocated_passives,
+        [44745, 34570]
+    );
+    let off = r#"<Input name="questAct 1ClearfellBeira" boolean="false"/>"#;
+    assert_eq!(
+        import("44745,34570", off, "").build.allocated_passives,
+        [44745]
+    );
+    let all_off: String = [
+        "questAct 1ClearfellBeira",
+        "questAct 1FreythornKing In The Mists",
+        "questAct 1Ogham ManorCandlemass",
+        "questAct 2Spires of DesharSisters of Garukhan Shrine",
+        "questAct 3Azak BogIgnagduk",
+        "questAct 3Jiquani's MachinariumBlackjaw",
+        "questAct 4Eye of HinekoraSilent Hall",
+        "questInterlude 2Khari CrossingMolten Shrine",
+        "questInterlude 3Kriar VillageLythara",
+    ]
+    .iter()
+    .map(|name| format!(r#"<Input name="{name}" boolean="false"/>"#))
+    .collect();
+    assert!(import("", &all_off, "").build.allocated_passives.is_empty());
+    let duplicate = import("", &off.repeat(2), "");
+    assert_eq!(duplicate.summary.passive_count, 8);
+    assert!(!duplicate.build.allocated_passives.contains(&34570));
+    assert_eq!(
+        duplicate.build.import_unsupported[0].reason,
+        "duplicate_config_input"
+    );
+    let native = import("34570", off, r#"<PoBR>{"base_life":321}</PoBR>"#);
+    assert!(native.meta.unwrap().has_native_inputs);
+    assert_eq!(native.build.base_life, 321.0);
+    assert_eq!(native.build.allocated_passives, [34570]);
+    for config in [
+        "",
+        "<Config/>",
+        r#"<Config><Input name="enemyArmour" number="3000"/></Config>"#,
+    ] {
+        let xml = format!("<PathOfBuilding2><Build/>{config}</PathOfBuilding2>");
+        assert_eq!(
+            import_build_code(&encode_pob_xml(&xml), None, None)
+                .unwrap()
+                .summary
+                .passive_count,
+            0
+        );
+    }
+}
+
+#[test]
+fn campaign_choices_only_replace_matched_lines_and_preserve_diagnostics() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let xml = r#"<PathOfBuilding2><Build level="70" className="Witch"/>
+      <Config activeConfigSet="2"><ConfigSet id="1"><Input name="questFuture" string="+50 to Strength"/></ConfigSet>
+      <ConfigSet id="2">
+        <Input name="questAct 1ClearfellBeira" boolean="false"/>
+        <Input name="questFuture" string="+3 to Intelligence"/>
+        <Input name="questAct 2Valley of the TitansMedallion" string="30% increased Charm Charges Gained  +1 Charm Slot"/>
+        <Input name="questAct 4Halls Of The DeadNgamahu's Test" string="+5% to Fire Resistance"/>
+        <Input name="questUnknown" string="Unrecognized reward"/>
+        <Input name="questAct 4Halls Of The DeadTasalio's Test" string="+5 to Intelligence"/>
+        <Input name="questAct 4Halls Of The DeadTasalio's Test" string="+5% to Cold Resistance"/>
+      </ConfigSet></Config>
+      <Items><Item id="4">Rarity: NORMAL
+Ruby Ring
+Implicits: 0
++5 to Strength</Item><ItemSet id="1"><Slot name="Ring 1" itemId="4"/></ItemSet></Items>
+    </PathOfBuilding2>"#;
+    let imported = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
+    let b = &imported.build;
+    assert_eq!(imported.summary.passive_count, 10);
+    assert!(!b.allocated_passives.contains(&34570));
+    assert!(b.allocated_passives.contains(&17386));
+    assert!(!b.allocated_passives.contains(&61559));
+    assert_eq!(b.passive_variant_overrides, [(22820, 59392), (7855, 47471)]);
+    assert_eq!(b.packets.len(), 2);
+    assert!(b.packets[0].instance_id.0.starts_with("import_item_4_"));
+    assert!(b.packets[1].instance_id.0.starts_with("config_quest_"));
+    assert_eq!(b.packets[1].slots[0].value, 3.0);
+    assert_eq!(imported.summary.decoded_item_packets, 2);
+    assert_eq!(imported.summary.unmatched_item_lines, 1);
+    assert_eq!(b.import_unsupported.len(), 2);
+    assert_eq!(b.import_unsupported[0].reason, "duplicate_config_input");
+    assert_eq!(b.import_unsupported[1].reason, "unmatched_quest_reward");
 }
