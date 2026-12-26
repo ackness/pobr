@@ -2,17 +2,22 @@
 //! clipboard crit scaling, and PoE2 defence Keystones (CI / EB / IR / MoM).
 
 mod common;
-use common::{eval_pack, passive_pkt};
+use common::{eval_pack, nonlocal_pkt, passive_pkt};
 use std::sync::Arc;
 
 use pobr_core::{
-    BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, GamePack, MetricId, Provenance,
-    ScenarioInput, Session, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
-    import_build_code,
+    BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, GamePack, ImportedBuild, MetricId,
+    Provenance, ScenarioInput, ScenarioVar, Session, SlotKind, SourceDomain, SourceInstanceId,
+    SourcePacket, StatSlot, WeaponSpec, import_build_code,
 };
 
 fn encode_pob_xml(xml: &str) -> String {
     pobr_core::build_export::encode_pob_xml(xml).unwrap()
+}
+
+#[track_caller]
+fn import_xml(xml: &str, pack: &GamePack, decoder: &ClipboardDecoder) -> ImportedBuild {
+    import_build_code(&encode_pob_xml(xml), Some(pack), Some(decoder)).unwrap()
 }
 
 fn load_pack() -> Option<(Arc<GamePack>, Arc<ClipboardDecoder>)> {
@@ -20,6 +25,29 @@ fn load_pack() -> Option<(Arc<GamePack>, Arc<ClipboardDecoder>)> {
     let pack = common::load_pack()?;
     let decoder = DECODER.get_or_init(|| Arc::new(ClipboardDecoder::from_pack(&pack)));
     Some((pack, decoder.clone()))
+}
+
+fn main_hand(aps: f64, crit_pct: f64) -> WeaponSpec {
+    WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: 100.0,
+        base_phys_max: 100.0,
+        base_aps: aps,
+        base_crit_pct: crit_pct,
+        ignore_poison_cap: false,
+        base_poison_dps: 0.0,
+    }
+}
+
+fn item_stat(build: &BuildSpec, source_prefix: &str, stat_id: &str) -> f64 {
+    build
+        .packets
+        .iter()
+        .filter(|p| p.instance_id.0.starts_with(source_prefix))
+        .flat_map(|p| &p.slots)
+        .filter(|s| s.stat_id == stat_id)
+        .map(|s| s.value)
+        .sum()
 }
 
 fn approx(a: f64, b: f64, tol: f64) {
@@ -134,7 +162,7 @@ Implicits: 1
       <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
     </PathOfBuilding2>"#;
 
-    let imp = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
+    let imp = import_xml(xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, pack).unwrap();
     let r = sess.eval(&[MetricId::FireRes, MetricId::MaxLife]);
     // Base -60 + 24 (single actual implicit roll, NOT doubled by base implicit max 30, NOT leaked from set 1) = -36.
@@ -214,7 +242,7 @@ Implicits: 0
         </Skill>
       </SkillSet></Skills>
     </PathOfBuilding2>"#;
-    let imp = import_build_code(&encode_pob_xml(xml_cat), Some(&pack), Some(&dec)).unwrap();
+    let imp = import_xml(xml_cat, &pack, &dec);
     assert_eq!(imp.build.skill_level, Some(("SparkPlayer".into(), 19)));
     let rc = eval_pack(&pack, imp.build, &[MetricId::FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
@@ -223,19 +251,11 @@ Implicits: 0
 
 #[test]
 fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
-    use pobr_core::{ConditionKey, ScenarioVar, SlotKind, SpellSpec, WeaponSpec};
+    use pobr_core::SpellSpec;
 
     // 1. CriticalWeakness adds +1%/stack (cap 10) to TOTAL crit (unscaled by crit_inc).
     let mut cw_build = BuildSpec {
-        weapons: vec![WeaponSpec {
-            slot: SlotKind::WeaponMain,
-            base_phys_min: 100.0,
-            base_phys_max: 100.0,
-            base_aps: 1.0,
-            base_crit_pct: 5.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
-        }],
+        weapons: vec![main_hand(1.0, 5.0)],
         packets: vec![passive_pkt("crit", &[("critical_strike_chance_+%", 100.0)])],
         ..BuildSpec::default()
     };
@@ -279,15 +299,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
 
     // 3. WitheredStacks scales Poison DPS (with WitheredEffect) and NOT Chaos Hit damage.
     let mut w_build = BuildSpec {
-        weapons: vec![WeaponSpec {
-            slot: SlotKind::WeaponMain,
-            base_phys_min: 100.0,
-            base_phys_max: 100.0,
-            base_aps: 1.0,
-            base_crit_pct: 0.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
-        }],
+        weapons: vec![main_hand(1.0, 0.0)],
         packets: vec![passive_pkt(
             "poi",
             &[
@@ -364,7 +376,7 @@ your Ailments on them</Item>
         </Skill>
       </SkillSet></Skills>
     </PathOfBuilding2>"#;
-    let imp_yoke = import_build_code(&encode_pob_xml(xml_yoke), Some(&pack), Some(&dec)).unwrap();
+    let imp_yoke = import_xml(xml_yoke, &pack, &dec);
     assert!(
         imp_yoke.build.packets.iter().any(|p| p
             .slots
@@ -421,7 +433,7 @@ Allocates Cooked</Item>
       </SkillSet></Skills>
     </PathOfBuilding2>"#
     );
-    let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    let imp = import_xml(&xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, Arc::clone(&pack)).unwrap();
     let r1 = sess.eval(&[
         MetricId::CritChance,
@@ -483,18 +495,18 @@ Allocates Cooked</Item>
         .id
         .clone();
     let shield_only = BuildSpec {
-        equipped_bases: vec![(pobr_core::SlotKind::WeaponOff, shield_id.clone())],
+        equipped_bases: vec![(SlotKind::WeaponOff, shield_id.clone())],
         skill_level: Some(("ShieldWallPlayer".into(), 20)),
         ..BuildSpec::default()
     };
     let mut shield_with_mh = shield_only.clone();
     shield_with_mh
         .equipped_bases
-        .push((pobr_core::SlotKind::WeaponMain, sword_id));
+        .push((SlotKind::WeaponMain, sword_id));
     shield_with_mh.packets.push(SourcePacket {
         instance_id: SourceInstanceId("mh_local".into()),
         domain: SourceDomain::Item {
-            slot: pobr_core::SlotKind::WeaponMain,
+            slot: SlotKind::WeaponMain,
             is_local_section: true,
         },
         slots: vec![StatSlot {
@@ -600,23 +612,69 @@ Iron Greatsword
     assert!(report.metrics.contains_key(&MetricId::PhysMaxHit));
 }
 
+fn level_50_xml(class: &str, body: &str) -> String {
+    format!(
+        r#"<PathOfBuilding2>
+      <Build level="50" className="{class}" mainSocketGroup="1"/>
+      {body}
+    </PathOfBuilding2>"#
+    )
+}
+
+fn skill_set_xml(class: &str, tree: &str, groups: &[&str], items: &str) -> String {
+    let skills: String = groups
+        .iter()
+        .map(|gems| {
+            format!(
+                r#"
+        <Skill enabled="true" mainActiveSkill="1">
+          {gems}
+        </Skill>"#
+            )
+        })
+        .collect();
+    let body = format!(
+        r#"{tree}
+      <Skills activeSkillSet="1"><SkillSet id="1">{skills}
+      </SkillSet></Skills>
+      {items}"#
+    );
+    level_50_xml(class, &body)
+}
+
 #[test]
 fn codex_import_fail_closed_regressions() {
-    // #11 Build Code import must retain unknown supports AND surface unmatched item lines
-    //     in `import_unsupported` so Session::eval fails closed (`complete == false`).
+    const EMPTY_TREE: &str = r#"<Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>"#;
+    const EMPTY_ITEMS: &str = r#"<Items activeItemSet="1"><ItemSet id="1"/></Items>"#;
+    const JEWEL_TREE: &str = r#"<Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets></Spec></Tree>"#;
+    const LIGHTNING_BOLT: &str =
+        r#"<Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>"#;
+    const DEFAULT_ATTACK: &str =
+        r#"<Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>"#;
+    const BOLT_SKILLS: &str =
+        r#"<Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>"#;
+
     let Some((pack, dec)) = load_pack() else {
         return;
     };
-    let xml = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Spark" skillId="SparkPlayer" level="10" enabled="true"/>
-          <Gem nameSpec="Missing" skillId="SupportMissingPlayer" level="1" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let import = |xml: &str| import_xml(xml, &pack, &dec);
+    let eval_xml = |xml: &str, metrics: &[MetricId]| eval_pack(&pack, import(xml).build, metrics);
+
+    let witch_skills = |groups: &[&str]| skill_set_xml("Witch", EMPTY_TREE, groups, EMPTY_ITEMS);
+    let bolt_with = |extra: &str| witch_skills(&[&format!("{LIGHTNING_BOLT}\n          {extra}")]);
+
+    // #11 Build Code import must retain unknown supports AND surface unmatched item lines
+    //     in `import_unsupported` so Session::eval fails closed (`complete == false`).
+    let xml = skill_set_xml(
+        "Witch",
+        EMPTY_TREE,
+        &[
+            r#"<Gem nameSpec="Spark" skillId="SparkPlayer" level="10" enabled="true"/>
+          <Gem nameSpec="Missing" skillId="SupportMissingPlayer" level="1" enabled="true"/>"#,
+        ],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: RARE
 Test Ring
@@ -626,10 +684,10 @@ Implicits: 0
 Grants +999 Imaginary Unicorn Power
         </Item>
         <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
+      </Items>"#,
+    );
     let imported =
-        import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).expect("import");
+        import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).expect("import");
     assert_eq!(
         imported.build.linked_supports,
         vec!["SupportMissingPlayer".to_owned()]
@@ -665,21 +723,16 @@ Grants +999 Imaginary Unicorn Power
 
     // Codex re-check #7: all 4 additional build-code import error paths fail closed.
     // (a) Secondary skill group with unknown skill -> unknown_secondary_skill.
-    let xml_sec_skill = r#"<PathOfBuilding2>
-      <Build level="50" className="Warrior" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
-        </Skill>
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Missing" skillId="MissingPlayer" level="1" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_a = import_build_code(&encode_pob_xml(xml_sec_skill), Some(&pack), Some(&dec)).unwrap();
-    let rep_a = eval_pack(&pack, imp_a.build, &[MetricId::CombinedDps]);
+    let xml_sec_skill = skill_set_xml(
+        "Warrior",
+        EMPTY_TREE,
+        &[
+            DEFAULT_ATTACK,
+            r#"<Gem nameSpec="Missing" skillId="MissingPlayer" level="1" enabled="true"/>"#,
+        ],
+        EMPTY_ITEMS,
+    );
+    let rep_a = eval_xml(&xml_sec_skill, &[MetricId::CombinedDps]);
     assert!(!rep_a.complete);
     assert!(
         rep_a
@@ -690,22 +743,17 @@ Grants +999 Imaginary Unicorn Power
     );
 
     // (b) Secondary skill group with valid curse + unknown support -> unknown_linked_support.
-    let xml_sec_sup = r#"<PathOfBuilding2>
-      <Build level="50" className="Warrior" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
-        </Skill>
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Flammability" skillId="FlammabilityPlayer" level="10" enabled="true"/>
-          <Gem nameSpec="Missing" skillId="SupportMissingPlayer" level="1" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_b = import_build_code(&encode_pob_xml(xml_sec_sup), Some(&pack), Some(&dec)).unwrap();
-    let rep_b = eval_pack(&pack, imp_b.build, &[MetricId::CombinedDps]);
+    let xml_sec_sup = skill_set_xml(
+        "Warrior",
+        EMPTY_TREE,
+        &[
+            DEFAULT_ATTACK,
+            r#"<Gem nameSpec="Flammability" skillId="FlammabilityPlayer" level="10" enabled="true"/>
+          <Gem nameSpec="Missing" skillId="SupportMissingPlayer" level="1" enabled="true"/>"#,
+        ],
+        EMPTY_ITEMS,
+    );
+    let rep_b = eval_xml(&xml_sec_sup, &[MetricId::CombinedDps]);
     assert!(!rep_b.complete);
     assert!(
         rep_b
@@ -716,21 +764,15 @@ Grants +999 Imaginary Unicorn Power
     );
 
     // (c) Equipped slot referencing missing itemId="999" -> missing_item_ref.
-    let xml_missing_item = r#"<PathOfBuilding2>
-      <Build level="50" className="Warrior" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let xml_missing_item = skill_set_xml(
+        "Warrior",
+        EMPTY_TREE,
+        &[DEFAULT_ATTACK],
+        r#"<Items activeItemSet="1">
         <ItemSet id="1"><Slot name="Ring 1" itemId="999"/></ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_c =
-        import_build_code(&encode_pob_xml(xml_missing_item), Some(&pack), Some(&dec)).unwrap();
-    let rep_c = eval_pack(&pack, imp_c.build, &[MetricId::MaxLife]);
+      </Items>"#,
+    );
+    let rep_c = eval_xml(&xml_missing_item, &[MetricId::MaxLife]);
     assert!(!rep_c.complete);
     assert!(
         rep_c
@@ -741,7 +783,7 @@ Grants +999 Imaginary Unicorn Power
     );
 
     // (d) Decoder-less / packless import of item mods -> missing_clipboard_decoder.
-    let imp_d = import_build_code(&encode_pob_xml(xml), None, None).unwrap();
+    let imp_d = import_build_code(&encode_pob_xml(&xml), None, None).unwrap();
     assert!(
         imp_d
             .build
@@ -758,15 +800,11 @@ Grants +999 Imaginary Unicorn Power
 
     // Codex 373c3d0a #4: Unknown equipped base item (`Imaginary Crossbow`) and unknown `Allocates`
     //                    fail closed (and never inherit synthetic default weapons); real MAGIC flasks resolve cleanly.
-    let xml_bad_base = r#"<PathOfBuilding2>
-      <Build level="50" className="Warrior" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Default Attack" skillId="MeleePlayer" level="1" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let xml_bad_base = skill_set_xml(
+        "Warrior",
+        EMPTY_TREE,
+        &[DEFAULT_ATTACK],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: NORMAL
 Imaginary Crossbow
@@ -789,9 +827,9 @@ Implicits: 0
           <Slot name="Amulet" itemId="2"/>
           <Slot name="Flask 1" itemId="3"/>
         </ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_e = import_build_code(&encode_pob_xml(xml_bad_base), Some(&pack), Some(&dec)).unwrap();
+      </Items>"#,
+    );
+    let imp_e = import(&xml_bad_base);
     assert!(imp_e.build.weapons.is_empty());
     assert!(
         imp_e
@@ -822,20 +860,11 @@ Implicits: 0
 
     // Codex 15200e9c #4: Build Code imports persistent buffs (ElementalConfluxPlayer -> fail closed
     //                    with unmodeled_buff_stat) AND preserves buff quality (Transience Q20 > Q0 CDR).
-    let xml_conflux = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>
-        </Skill>
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Elemental Conflux" skillId="ElementalConfluxPlayer" level="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_cfx = import_build_code(&encode_pob_xml(xml_conflux), Some(&pack), Some(&dec)).unwrap();
+    let xml_conflux = witch_skills(&[
+        r#"<Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>"#,
+        r#"<Gem nameSpec="Elemental Conflux" skillId="ElementalConfluxPlayer" level="20" enabled="true"/>"#,
+    ]);
+    let imp_cfx = import(&xml_conflux);
     assert!(
         imp_cfx
             .build
@@ -850,23 +879,16 @@ Implicits: 0
             && u.stat_id == "skill_elemental_conflux_active_element_damage_+%_final"
     }));
 
+    // Keep the original indentation in these generated skill groups, including multiline attributes.
+    let indented_skills = |groups: &[&str]| witch_skills(groups).replace('\n', "\n    ");
     let import_trans = |q: u16| {
-        let x = format!(
-            r#"<PathOfBuilding2>
-          <Build level="50" className="Witch" mainSocketGroup="1"/>
-          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-          <Skills activeSkillSet="1"><SkillSet id="1">
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem nameSpec="Frost Bomb" skillId="FrostBombPlayer" level="20" enabled="true"/>
-            </Skill>
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem nameSpec="Temporal Rift" skillId="TransiencePlayer" level="20" quality="{q}" enabled="true"/>
-            </Skill>
-          </SkillSet></Skills>
-          <Items activeItemSet="1"><ItemSet id="1"/></Items>
-        </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        let xml = indented_skills(&[
+            r#"<Gem nameSpec="Frost Bomb" skillId="FrostBombPlayer" level="20" enabled="true"/>"#,
+            &format!(
+                r#"<Gem nameSpec="Temporal Rift" skillId="TransiencePlayer" level="20" quality="{q}" enabled="true"/>"#
+            ),
+        ]);
+        let imp = import(&xml);
         if q > 0 {
             assert_eq!(
                 imp.build.active_buff_qualities,
@@ -886,33 +908,23 @@ Implicits: 0
 
     // Codex 15200e9c #5: Unknown socketed jewel base (`Imaginary Jewel`) & enabled gem missing `skillId`
     //                    (`SupportMissing`) must BOTH fail closed during Build Code import.
-    let xml_jewel_and_nosid = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
-        <Socket nodeId="344" itemId="1"/>
-      </Sockets></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>
-          <Gem nameSpec="SupportMissing" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let xml_jewel_and_nosid = skill_set_xml(
+        "Witch",
+        JEWEL_TREE,
+        &[
+            r#"<Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem nameSpec="SupportMissing" enabled="true"/>"#,
+        ],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: NORMAL
 Imaginary Jewel
 Implicits: 0
         </Item>
         <ItemSet id="1"/>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_jn = import_build_code(
-        &encode_pob_xml(xml_jewel_and_nosid),
-        Some(&pack),
-        Some(&dec),
-    )
-    .unwrap();
-    let rep_jn = eval_pack(&pack, imp_jn.build, &[MetricId::CombinedDps]);
+      </Items>"#,
+    );
+    let rep_jn = eval_xml(&xml_jewel_and_nosid, &[MetricId::CombinedDps]);
     assert!(!rep_jn.complete);
     assert!(
         rep_jn
@@ -932,22 +944,11 @@ Implicits: 0
     // Codex 616a0603 #3: Persistent minion buffs (`SacrificePlayer`, `GrimFeastPlayer`) must be
     //                    imported into active_buffs and fail closed with unmodeled_buff_stat.
     for buff_id in ["SacrificePlayer", "GrimFeastPlayer"] {
-        let x = format!(
-            r#"<PathOfBuilding2>
-          <Build level="50" className="Witch" mainSocketGroup="1"/>
-          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-          <Skills activeSkillSet="1"><SkillSet id="1">
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-            </Skill>
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem skillId="{buff_id}" level="20" enabled="true"/>
-            </Skill>
-          </SkillSet></Skills>
-          <Items activeItemSet="1"><ItemSet id="1"/></Items>
-        </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        let xml = indented_skills(&[
+            LIGHTNING_BOLT,
+            &format!(r#"<Gem skillId="{buff_id}" level="20" enabled="true"/>"#),
+        ]);
+        let imp = import(&xml);
         assert!(
             imp.build.active_buffs.iter().any(|(id, _)| id == buff_id),
             "{buff_id} must be imported into active_buffs"
@@ -963,20 +964,8 @@ Implicits: 0
     }
 
     // Codex 616a0603 #5: Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
-    let xml_nl_missing = "<PathOfBuilding2>
-      <Build level=\"50\" className=\"Witch\" mainSocketGroup=\"1\"/>
-      <Tree activeSpec=\"1\"><Spec nodes=\"\"><Sockets/></Spec></Tree>
-      <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">
-        <Skill enabled=\"true\" mainActiveSkill=\"1\">
-          <Gem skillId=\"LightningBoltPlayer\" level=\"20\" enabled=\"true\"/>
-          <Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items>
-    </PathOfBuilding2>";
-    let imp_nl1 =
-        import_build_code(&encode_pob_xml(xml_nl_missing), Some(&pack), Some(&dec)).unwrap();
-    let rep_nl1 = eval_pack(&pack, imp_nl1.build, &[MetricId::CombinedDps]);
+    let xml_nl_missing = bolt_with("<Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>");
+    let rep_nl1 = eval_xml(&xml_nl_missing, &[MetricId::CombinedDps]);
     assert!(!rep_nl1.complete);
     assert!(
         rep_nl1
@@ -986,18 +975,8 @@ Implicits: 0
             .any(|u| u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing")
     );
 
-    let xml_nl_sup = "<PathOfBuilding2>
-      <Build level=\"50\" className=\"Witch\" mainSocketGroup=\"1\"/>
-      <Tree activeSpec=\"1\"><Spec nodes=\"\"><Sockets/></Spec></Tree>
-      <Skills activeSkillSet=\"1\"><SkillSet id=\"1\">
-        <Skill enabled=\"true\" mainActiveSkill=\"1\">
-          <Gem skillId=\"LightningBoltPlayer\" level=\"20\" enabled=\"true\"/>
-          <Gem\n  skillId=\"SupportAddedChaosDamagePlayer\" level=\"1\"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items>
-    </PathOfBuilding2>";
-    let imp_nl2 = import_build_code(&encode_pob_xml(xml_nl_sup), Some(&pack), Some(&dec)).unwrap();
+    let xml_nl_sup = bolt_with("<Gem\n  skillId=\"SupportAddedChaosDamagePlayer\" level=\"1\"/>");
+    let imp_nl2 = import(&xml_nl_sup);
     assert_eq!(
         imp_nl2.build.linked_supports,
         vec!["SupportAddedChaosDamagePlayer"]
@@ -1008,24 +987,12 @@ Implicits: 0
 
     // Codex 616a0603 #6: Conflicting duplicate buff groups (Lv20 Q0 + Lv1 Q20) must fail closed
     //                    and NEVER splice Q20 onto Lv20.
-    let xml_dup_buff = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="ElementalStormPlayer" level="20" enabled="true"/>
-        </Skill>
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="TransiencePlayer" level="20" quality="0" enabled="true"/>
-        </Skill>
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="TransiencePlayer" level="1" quality="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_dup =
-        import_build_code(&encode_pob_xml(xml_dup_buff), Some(&pack), Some(&dec)).unwrap();
+    let xml_dup_buff = witch_skills(&[
+        r#"<Gem skillId="ElementalStormPlayer" level="20" enabled="true"/>"#,
+        r#"<Gem skillId="TransiencePlayer" level="20" quality="0" enabled="true"/>"#,
+        r#"<Gem skillId="TransiencePlayer" level="1" quality="20" enabled="true"/>"#,
+    ]);
+    let imp_dup = import(&xml_dup_buff);
     assert!(imp_dup.build.active_buff_qualities.is_empty());
     let rep_dup = eval_pack(&pack, imp_dup.build, &[MetricId::CombinedAps]);
     assert!(!rep_dup.complete);
@@ -1041,21 +1008,12 @@ Implicits: 0
 
     // Codex 616a0603 #7: Out-of-range gem levels (`0`, `999`) in Build Code XML must not be clamped.
     for raw_lv in [0u16, 999] {
-        let x = format!(
-            r#"<PathOfBuilding2>
-          <Build level="50" className="Witch" mainSocketGroup="1"/>
-          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-          <Skills activeSkillSet="1"><SkillSet id="1">
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem skillId="VerisiumManifestationPlayer" level="{raw_lv}"
-                   skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                   skillMinionSkill="1" enabled="true"/>
-            </Skill>
-          </SkillSet></Skills>
-          <Items activeItemSet="1"><ItemSet id="1"/></Items>
-        </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
+        let xml = indented_skills(&[&format!(
+            r#"<Gem skillId="VerisiumManifestationPlayer" level="{raw_lv}"
+               skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
+               skillMinionSkill="1" enabled="true"/>"#
+        )]);
+        let imp = import(&xml);
         assert_eq!(
             imp.build.skill_level.as_ref().map(|(_, l)| *l),
             Some(raw_lv)
@@ -1073,17 +1031,13 @@ Implicits: 0
 
     // Codex 616a0603 #8: Wrong equipment sub-slot (`Iron Greaves` in `Helmet`) and non-jewel
     //                    passive socket (`Ruby` in Strength node `7218`) must BOTH fail closed.
-    let xml_bad_slots = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="7218"><Sockets>
+    let xml_bad_slots = skill_set_xml(
+        "Witch",
+        r#"<Tree activeSpec="1"><Spec nodes="7218"><Sockets>
         <Socket nodeId="7218" itemId="2"/>
-      </Sockets></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+      </Sockets></Spec></Tree>"#,
+        &[LIGHTNING_BOLT],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: NORMAL
 Iron Greaves
@@ -1100,11 +1054,9 @@ Implicits: 0
         <ItemSet id="1">
           <Slot name="Helmet" itemId="1"/>
         </ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_bs =
-        import_build_code(&encode_pob_xml(xml_bad_slots), Some(&pack), Some(&dec)).unwrap();
-    let rep_bs = eval_pack(&pack, imp_bs.build, &[MetricId::Armour, MetricId::MaxLife]);
+      </Items>"#,
+    );
+    let rep_bs = eval_xml(&xml_bad_slots, &[MetricId::Armour, MetricId::MaxLife]);
     assert!(!rep_bs.complete);
     approx(rep_bs.metrics[&MetricId::Armour], 0.0, 1e-9);
     // Lv50 Witch + node 7218 baseline is 658 (NOT 678 with Ruby!).
@@ -1125,55 +1077,28 @@ Implicits: 0
     );
 
     // Codex f150f322 #4: Valid XML whitespace around `=` (`enabled = "false"`, `level = "999"`).
-    let xml_ws_dis = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-          <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled = "false"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_wd = import_build_code(&encode_pob_xml(xml_ws_dis), Some(&pack), Some(&dec)).unwrap();
+    let xml_ws_dis =
+        bolt_with(r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled = "false"/>"#);
+    let imp_wd = import(&xml_ws_dis);
     assert!(imp_wd.build.linked_supports.is_empty());
     let rep_wd = eval_pack(&pack, imp_wd.build, &[MetricId::CombinedDps]);
     assert!(rep_wd.complete);
     approx(rep_wd.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
-    let xml_ws_lv = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="VerisiumManifestationPlayer" level = "999"
+    let xml_ws_lv = witch_skills(
+        &[r#"<Gem skillId="VerisiumManifestationPlayer" level = "999"
                skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-               skillMinionSkill="1" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_wl = import_build_code(&encode_pob_xml(xml_ws_lv), Some(&pack), Some(&dec)).unwrap();
-    let rep_wl = eval_pack(&pack, imp_wl.build, &[MetricId::MinionDps]);
+               skillMinionSkill="1" enabled="true"/>"#],
+    );
+    let rep_wl = eval_xml(&xml_ws_lv, &[MetricId::MinionDps]);
     assert!(!rep_wl.complete);
     approx(rep_wl.metrics[&MetricId::MinionDps], 0.0, 1e-9);
 
     // Codex f150f322 #5: Overflowing `skillMinionSkill="999"` must fail closed, never fall back to 1.
-    let xml_ms999 = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="VerisiumManifestationPlayer" level="20"
+    let xml_ms999 = witch_skills(&[r#"<Gem skillId="VerisiumManifestationPlayer" level="20"
                skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-               skillMinionSkill="999" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_ms = import_build_code(&encode_pob_xml(xml_ms999), Some(&pack), Some(&dec)).unwrap();
-    let rep_ms = eval_pack(&pack, imp_ms.build, &[MetricId::MinionDps]);
+               skillMinionSkill="999" enabled="true"/>"#]);
+    let rep_ms = eval_xml(&xml_ms999, &[MetricId::MinionDps]);
     assert!(!rep_ms.complete);
     approx(rep_ms.metrics[&MetricId::MinionDps], 0.0, 1e-9);
     assert!(
@@ -1186,21 +1111,11 @@ Implicits: 0
 
     // Codex f150f322 #6: Out-of-range support gem levels (`0`, `999`) must fail closed and contribute 0 DPS.
     for bad_slv in [0u16, 999] {
-        let x = format!(
-            r#"<PathOfBuilding2>
-          <Build level="50" className="Witch" mainSocketGroup="1"/>
-          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-          <Skills activeSkillSet="1"><SkillSet id="1">
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-              <Gem skillId="SupportAddedChaosDamagePlayer" level="{bad_slv}"/>
-            </Skill>
-          </SkillSet></Skills>
-          <Items activeItemSet="1"><ItemSet id="1"/></Items>
-        </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let xml = indented_skills(&[&format!(
+            r#"<Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer" level="{bad_slv}"/>"#
+        )]);
+        let rep = eval_xml(&xml, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "support level={bad_slv} must fail closed");
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
         assert!(
@@ -1213,15 +1128,11 @@ Implicits: 0
 
     // Codex f150f322 #7a/b/c: Gem in `Charm 1`, `<Slot name="Jewel 7218"/>` non-jewel node,
     //                         and duplicate `<Socket nodeId="344"/>` must ALL fail closed.
-    let xml_charm_gem = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let xml_charm_gem = skill_set_xml(
+        "Witch",
+        EMPTY_TREE,
+        &[LIGHTNING_BOLT],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: NORMAL
 Charm Bounty
@@ -1229,11 +1140,9 @@ Implicits: 0
 +20 to maximum Life
         </Item>
         <ItemSet id="1"><Slot name="Charm 1" itemId="1"/></ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_cg =
-        import_build_code(&encode_pob_xml(xml_charm_gem), Some(&pack), Some(&dec)).unwrap();
-    let rep_cg = eval_pack(&pack, imp_cg.build, &[MetricId::MaxLife]);
+      </Items>"#,
+    );
+    let rep_cg = eval_xml(&xml_charm_gem, &[MetricId::MaxLife]);
     assert!(!rep_cg.complete);
     approx(rep_cg.metrics[&MetricId::MaxLife], 642.0, 1e-6);
     assert!(
@@ -1244,15 +1153,11 @@ Implicits: 0
             .any(|u| u.reason == "slot_mismatch")
     );
 
-    let xml_slot_jewel = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="7218"><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let xml_slot_jewel = skill_set_xml(
+        "Witch",
+        r#"<Tree activeSpec="1"><Spec nodes="7218"><Sockets/></Spec></Tree>"#,
+        &[LIGHTNING_BOLT],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: RARE
 Test Jewel
@@ -1261,11 +1166,9 @@ Implicits: 0
 +20 to maximum Life
         </Item>
         <ItemSet id="1"><Slot name="Jewel 7218" itemId="1"/></ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_sj =
-        import_build_code(&encode_pob_xml(xml_slot_jewel), Some(&pack), Some(&dec)).unwrap();
-    let rep_sj = eval_pack(&pack, imp_sj.build, &[MetricId::MaxLife]);
+      </Items>"#,
+    );
+    let rep_sj = eval_xml(&xml_slot_jewel, &[MetricId::MaxLife]);
     assert!(!rep_sj.complete);
     approx(rep_sj.metrics[&MetricId::MaxLife], 658.0, 1e-6);
     assert!(
@@ -1276,18 +1179,14 @@ Implicits: 0
             .any(|u| u.reason == "non_jewel_socket_node")
     );
 
-    let xml_dup_sock = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+    let xml_dup_sock = skill_set_xml(
+        "Witch",
+        r#"<Tree activeSpec="1"><Spec nodes="344"><Sockets>
         <Socket nodeId="344" itemId="1"/>
         <Socket nodeId="344" itemId="2"/>
-      </Sockets></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+      </Sockets></Spec></Tree>"#,
+        &[LIGHTNING_BOLT],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: RARE
 First Jewel
@@ -1303,10 +1202,9 @@ Implicits: 0
 +20 to maximum Life
         </Item>
         <ItemSet id="1"/>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_ds = import_build_code(&encode_pob_xml(xml_dup_sock), Some(&pack), Some(&dec)).unwrap();
-    let rep_ds = eval_pack(&pack, imp_ds.build, &[MetricId::MaxLife]);
+      </Items>"#,
+    );
+    let rep_ds = eval_xml(&xml_dup_sock, &[MetricId::MaxLife]);
     assert!(!rep_ds.complete);
     approx(rep_ds.metrics[&MetricId::MaxLife], 662.0, 1e-6);
     assert!(
@@ -1318,38 +1216,18 @@ Implicits: 0
     );
 
     // Codex a77816b8 #5: Quoted `>` inside XML attributes & XML comments must be parsed faithfully.
-    let xml_gt_disabled = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-          <Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec="a > b" enabled="false"/>
-          <!-- <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled="true"/> -->
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_gt =
-        import_build_code(&encode_pob_xml(xml_gt_disabled), Some(&pack), Some(&dec)).unwrap();
-    let rep_gt = eval_pack(&pack, imp_gt.build, &[MetricId::CombinedDps]);
+    let xml_gt_disabled = bolt_with(
+        r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec="a > b" enabled="false"/>
+          <!-- <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled="true"/> -->"#,
+    );
+    let rep_gt = eval_xml(&xml_gt_disabled, &[MetricId::CombinedDps]);
     assert!(rep_gt.complete);
     approx(rep_gt.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
-    let xml_gt_lvl999 = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-          <Gem skillId="SupportAddedChaosDamagePlayer" nameSpec="a > b" level="999" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_gt9 =
-        import_build_code(&encode_pob_xml(xml_gt_lvl999), Some(&pack), Some(&dec)).unwrap();
-    let rep_gt9 = eval_pack(&pack, imp_gt9.build, &[MetricId::CombinedDps]);
+    let xml_gt_lvl999 = bolt_with(
+        r#"<Gem skillId="SupportAddedChaosDamagePlayer" nameSpec="a > b" level="999" enabled="true"/>"#,
+    );
+    let rep_gt9 = eval_xml(&xml_gt_lvl999, &[MetricId::CombinedDps]);
     assert!(!rep_gt9.complete);
     approx(rep_gt9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     assert!(
@@ -1362,20 +1240,10 @@ Implicits: 0
 
     // Codex a77816b8 #6: Overflowing `statSetIndex` (`256`, `999`) must fail closed, while `"nil"` succeeds.
     for bad_ssi in ["256", "999"] {
-        let x = format!(
-            r#"<PathOfBuilding2>
-          <Build level="50" className="Witch" mainSocketGroup="1"/>
-          <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-          <Skills activeSkillSet="1"><SkillSet id="1">
-            <Skill enabled="true" mainActiveSkill="1">
-              <Gem skillId="LightningBoltPlayer" level="20" statSetIndex="{bad_ssi}" enabled="true"/>
-            </Skill>
-          </SkillSet></Skills>
-          <Items activeItemSet="1"><ItemSet id="1"/></Items>
-        </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let xml = indented_skills(&[&format!(
+            r#"<Gem skillId="LightningBoltPlayer" level="20" statSetIndex="{bad_ssi}" enabled="true"/>"#
+        )]);
+        let rep = eval_xml(&xml, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "statSetIndex={bad_ssi} must fail closed");
         approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
         assert!(
@@ -1385,18 +1253,10 @@ Implicits: 0
                 .any(|u| u.reason == "invalid_skill_set_index")
         );
     }
-    let xml_nil_ssi = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" statSetIndex="nil" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_nil = import_build_code(&encode_pob_xml(xml_nil_ssi), Some(&pack), Some(&dec)).unwrap();
-    let rep_nil = eval_pack(&pack, imp_nil.build, &[MetricId::CombinedDps]);
+    let xml_nil_ssi = witch_skills(&[
+        r#"<Gem skillId="LightningBoltPlayer" level="20" statSetIndex="nil" enabled="true"/>"#,
+    ]);
+    let rep_nil = eval_xml(&xml_nil_ssi, &[MetricId::CombinedDps]);
     assert!(rep_nil.complete);
     approx(rep_nil.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1436,13 +1296,7 @@ Implicits: 0
             r#"<Slot name="Jewel 2491" itemId="1"/>"#,
         ),
     ] {
-        let imp = import_build_code(
-            &encode_pob_xml(&mk_jewel_xml(socks, slots)),
-            Some(&pack),
-            Some(&dec),
-        )
-        .unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
+        let rep = eval_xml(&mk_jewel_xml(socks, slots), &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
         assert!(
@@ -1452,50 +1306,29 @@ Implicits: 0
                 .any(|u| u.reason == "duplicate_item_ref")
         );
     }
-    let imp_same = import_build_code(
-        &encode_pob_xml(&mk_jewel_xml(
+    let rep_same = eval_xml(
+        &mk_jewel_xml(
             r#"<Socket nodeId="344" itemId="1"/>"#,
             r#"<Slot name="Jewel 344" itemId="1"/>"#,
-        )),
-        Some(&pack),
-        Some(&dec),
-    )
-    .unwrap();
-    let rep_same = eval_pack(&pack, imp_same.build, &[MetricId::MaxLife]);
+        ),
+        &[MetricId::MaxLife],
+    );
     assert!(rep_same.complete);
     approx(rep_same.metrics[&MetricId::MaxLife], 662.0, 1e-6);
 
     // Codex 12e80eee #3: Single-quoted XML attributes with `&apos;` + `>` must decode entities
     //                    ONLY after attribute boundaries are isolated.
-    let xml_apos_dis = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-          <Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec='Bob&apos;s > gem' enabled='false'/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_ad = import_build_code(&encode_pob_xml(xml_apos_dis), Some(&pack), Some(&dec)).unwrap();
-    let rep_ad = eval_pack(&pack, imp_ad.build, &[MetricId::CombinedDps]);
+    let xml_apos_dis = bolt_with(
+        r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec='Bob&apos;s > gem' enabled='false'/>"#,
+    );
+    let rep_ad = eval_xml(&xml_apos_dis, &[MetricId::CombinedDps]);
     assert!(rep_ad.complete);
     approx(rep_ad.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
-    let xml_apos_999 = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-          <Gem skillId="SupportAddedChaosDamagePlayer" nameSpec='Bob&apos;s > gem' level='999'/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_a9 = import_build_code(&encode_pob_xml(xml_apos_999), Some(&pack), Some(&dec)).unwrap();
-    let rep_a9 = eval_pack(&pack, imp_a9.build, &[MetricId::CombinedDps]);
+    let xml_apos_999 = bolt_with(
+        r#"<Gem skillId="SupportAddedChaosDamagePlayer" nameSpec='Bob&apos;s > gem' level='999'/>"#,
+    );
+    let rep_a9 = eval_xml(&xml_apos_999, &[MetricId::CombinedDps]);
     assert!(!rep_a9.complete);
     approx(rep_a9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     assert!(
@@ -1508,19 +1341,15 @@ Implicits: 0
 
     // Codex 12e80eee #4: XML comments & PIs inside `<Item>` text must NOT inject mods, and
     //                    `<![CDATA[...]]>` / `<?...?>` inside `<Skill>` must NOT inject `<Gem>`.
-    let xml_comment_cdata = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
-        <Socket nodeId="344" itemId="1"/>
-      </Sockets></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+    let xml_comment_cdata = skill_set_xml(
+        "Witch",
+        JEWEL_TREE,
+        &[
+            r#"<Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
           <![CDATA[other > <Gem skillId="SupportAddedChaosDamagePlayer" level="1"/>]]>
-          <?pi <Gem skillId="SupportAddedChaosDamagePlayer" level="1"/> ?>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+          <?pi <Gem skillId="SupportAddedChaosDamagePlayer" level="1"/> ?>"#,
+        ],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: RARE
 Commented Jewel
@@ -1531,26 +1360,22 @@ Implicits: 0--><?pi +50 to maximum Life ?>
 +20 to maximum Life
         </Item>
         <ItemSet id="1"/>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_cc =
-        import_build_code(&encode_pob_xml(xml_comment_cdata), Some(&pack), Some(&dec)).unwrap();
-    let rep_cc = eval_pack(
-        &pack,
-        imp_cc.build,
+      </Items>"#,
+    );
+    let rep_cc = eval_xml(
+        &xml_comment_cdata,
         &[MetricId::CombinedDps, MetricId::MaxLife],
     );
     assert!(rep_cc.complete);
     approx(rep_cc.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     approx(rep_cc.metrics[&MetricId::MaxLife], 662.0, 1e-6);
 
+    let witch_xml = |body: &str| level_50_xml("Witch", body);
     // Codex 9b569320 #2: Valid XML whitespace in closing tags (`</Skill >`, `</Skill\n>`) must not
     //                    leak gems from a following disabled `<Skill>` group.
     for close_tag in ["</Skill >", "</Skill\n>"] {
-        let xml_close_ws = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills>
+        let xml_close_ws = witch_xml(&format!(
+            r#"<Skills>
         <Skill>
           <Gem skillId="LightningBoltPlayer" level="20"/>
         {close_tag}
@@ -1558,23 +1383,17 @@ Implicits: 0--><?pi +50 to maximum Life ?>
           <Gem skillId="SupportAddedChaosDamagePlayer"/>
         </Skill>
       </Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#
-        );
-        let imp =
-            import_build_code(&encode_pob_xml(&xml_close_ws), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+      {EMPTY_ITEMS}"#
+        ));
+        let rep = eval_xml(&xml_close_ws, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
 
     // Codex 9b569320 #3: Self-closing `<Item id="1"/>` must NOT steal `<Item id="2">` content.
-    let xml_self_close_item = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
-        <Socket nodeId="344" itemId="1"/>
-      </Sockets></Spec></Tree>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+    let xml_self_close_item = witch_xml(&format!(
+        r#"{JEWEL_TREE}
+      {BOLT_SKILLS}
       <Items activeItemSet="1">
         <Item id="1"/>
         <Item id="2">Rarity: RARE
@@ -1584,15 +1403,9 @@ Implicits: 0
 +20 to maximum Life
         </Item>
         <ItemSet id="1"/>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_sc = import_build_code(
-        &encode_pob_xml(xml_self_close_item),
-        Some(&pack),
-        Some(&dec),
-    )
-    .unwrap();
-    let rep_sc = eval_pack(&pack, imp_sc.build, &[MetricId::MaxLife]);
+      </Items>"#
+    ));
+    let rep_sc = eval_xml(&xml_self_close_item, &[MetricId::MaxLife]);
     assert!(!rep_sc.complete);
     approx(rep_sc.metrics[&MetricId::MaxLife], 642.0, 1e-6);
     assert!(
@@ -1609,13 +1422,10 @@ Implicits: 0
         r#"<![CDATA[<Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
         r#"<?pi <Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
     ] {
-        let xml_bad = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/>{unclosed}</Skill></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#
-        );
+        let xml_bad = witch_xml(&format!(
+            r#"<Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/>{unclosed}</Skill></Skills>
+      {EMPTY_ITEMS}"#
+        ));
         assert!(
             import_build_code(&encode_pob_xml(&xml_bad), Some(&pack), Some(&dec)).is_err(),
             "expected Err for unclosed XML construct: {unclosed}"
@@ -1627,20 +1437,16 @@ Implicits: 0
         r#"<ItemSet id="1" weaponSet="1"/><ItemSet id="2" weaponSet="2"/>"#,
         r#"<ItemSet id="2" weaponSet="2"/><ItemSet id="1" weaponSet="1"/>"#,
     ] {
-        let xml_ws = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills>
+        let xml_ws = witch_xml(&format!(
+            r#"<Skills>
         <Skill enabled="true"><Gem skillId="LightningBoltPlayer" level="20"/></Skill>
         <Skill enabled="true" set1="false" set2="true">
           <Gem skillId="ElementalWeaknessPlayer" level="20"/>
         </Skill>
       </Skills>
-      <Items activeItemSet="2">{sets}</Items>
-    </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&xml_ws), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+      <Items activeItemSet="2">{sets}</Items>"#
+        ));
+        let rep = eval_xml(&xml_ws, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 612.15, 1e-6);
     }
@@ -1651,13 +1457,9 @@ Implicits: 0
         (r#"id="1""#, "+20", r#"id="&#49;""#, "+40"),
         (r#"id="&#49;""#, "+40", r#"id="1""#, "+20"),
     ] {
-        let xml_dup_id = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
-        <Socket nodeId="344" itemId="1"/>
-      </Sockets></Spec></Tree>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+        let xml_dup_id = witch_xml(&format!(
+            r#"{JEWEL_TREE}
+      {BOLT_SKILLS}
       <Items activeItemSet="1">
         <Item {0}>Rarity: RARE
 Jewel A
@@ -1670,12 +1472,10 @@ Ruby
 Implicits: 0
 {3} to maximum Life</Item>
         <ItemSet id="1"/>
-      </Items>
-    </PathOfBuilding2>"#,
+      </Items>"#,
             pair.0, pair.1, pair.2, pair.3
-        );
-        let imp = import_build_code(&encode_pob_xml(&xml_dup_id), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
+        ));
+        let rep = eval_xml(&xml_dup_id, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         assert!(
@@ -1689,29 +1489,22 @@ Implicits: 0
     // Codex 9b569320 #8: Long leading-zero decimal/hex numeric entities must decode properly, and
     //                    invalid entities (`&bogus;`, `&#0;`) must return Err.
     for dis in ["&#000000000000102;alse", "&#x0000000000066;alse"] {
-        let xml_ent = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill>
+        let xml_ent = witch_xml(&format!(
+            r#"<Skills><Skill>
         <Gem skillId="LightningBoltPlayer" level="20"/>
         <Gem skillId="SupportAddedChaosDamagePlayer" enabled="{dis}"/>
       </Skill></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&xml_ent), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+      {EMPTY_ITEMS}"#
+        ));
+        let rep = eval_xml(&xml_ent, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
     for bad_ent in ["&bogus;", "&#0;"] {
-        let xml_bad_ent = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" nameSpec="{bad_ent}"/></Skill></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#
-        );
+        let xml_bad_ent = witch_xml(&format!(
+            r#"<Skills><Skill><Gem skillId="LightningBoltPlayer" nameSpec="{bad_ent}"/></Skill></Skills>
+      {EMPTY_ITEMS}"#
+        ));
         assert!(import_build_code(&encode_pob_xml(&xml_bad_ent), Some(&pack), Some(&dec)).is_err());
     }
 
@@ -1720,16 +1513,12 @@ Implicits: 0
         r#"<AttributeOverride strNodes="168"/><AttributeOverride intNodes="168"/>"#,
         r#"<AttributeOverride intNodes="168"/><AttributeOverride strNodes="168"/>"#,
     ] {
-        let xml_mo = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="168"><Overrides>{ovs}</Overrides></Spec></Tree>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&xml_mo), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife, MetricId::MaxMana]);
+        let xml_mo = witch_xml(&format!(
+            r#"<Tree activeSpec="1"><Spec nodes="168"><Overrides>{ovs}</Overrides></Spec></Tree>
+      {BOLT_SKILLS}
+      {EMPTY_ITEMS}"#
+        ));
+        let rep = eval_xml(&xml_mo, &[MetricId::MaxLife, MetricId::MaxMana]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         approx(rep.metrics[&MetricId::MaxMana], 264.0, 1e-6);
@@ -1750,12 +1539,7 @@ Implicits: 0
         r#"<Tree activeSpec="9"><Spec nodes="7218"/><Spec nodes="6287"/></Tree><Items activeItemSet="1"><ItemSet id="1"/></Items>"#,
         r#"<Tree><Spec nodes="7218"/><Spec nodes="6287"/></Tree><Items activeItemSet="1"><ItemSet id="1"/></Items>"#,
     ] {
-        let xml_sel = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      {bad_sel}
-    </PathOfBuilding2>"#
-        );
+        let xml_sel = witch_xml(bad_sel);
         assert!(
             import_build_code(&encode_pob_xml(&xml_sel), Some(&pack), Some(&dec)).is_err(),
             "expected Err for bad selector: {bad_sel}"
@@ -1763,9 +1547,8 @@ Implicits: 0
     }
 
     // Codex f64ddece #4: Main `<Skill set1="false" set2="false" set3="false">` must NOT execute.
-    let xml_all_sets_off = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills>
+    let xml_all_sets_off = witch_xml(&format!(
+        r#"<Skills>
         <Skill set1="false" set2="false" set3="false">
           <Gem skillId="LightningBoltPlayer" level="20"/>
           <Gem skillId="SupportAddedChaosDamagePlayer"/>
@@ -1774,11 +1557,9 @@ Implicits: 0
           <Gem skillId="LightningBoltPlayer" level="20"/>
         </Skill>
       </Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#;
-    let imp_off =
-        import_build_code(&encode_pob_xml(xml_all_sets_off), Some(&pack), Some(&dec)).unwrap();
-    let rep_off = eval_pack(&pack, imp_off.build, &[MetricId::CombinedDps]);
+      {EMPTY_ITEMS}"#
+    ));
+    let rep_off = eval_xml(&xml_all_sets_off, &[MetricId::CombinedDps]);
     assert!(rep_off.complete);
     approx(rep_off.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1792,12 +1573,11 @@ Implicits: 0
         };
         let xml_ws = format!(
             "<PathOfBuilding2><Build level=\"50\" className=\"Witch\" mainSocketGroup=\"1\"/>\
-             <Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills>\
+             {BOLT_SKILLS}\
              <Items activeItemSet=\"1\"><Item id=\"1\">{item_body}</Item>\
              <ItemSet id=\"1\"><Slot name=\"{slot_attr}\" itemId=\"1\"/></ItemSet></Items></PathOfBuilding2>"
         );
-        let imp = import_build_code(&encode_pob_xml(&xml_ws), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
+        let rep = eval_xml(&xml_ws, &[MetricId::MaxLife]);
         assert!(
             rep.complete,
             "slot={slot_attr:?} cr={cr} unsup={:?}",
@@ -1805,32 +1585,30 @@ Implicits: 0
         );
         approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
     }
+    let life_item = |id, name: &str, base: &str, life| {
+        format!(
+            r#"<Item id="{id}">Rarity: RARE
+{name}
+{base}
+Implicits: 0
++{life} to maximum Life</Item>"#
+        )
+    };
+    let ring_a = life_item(1, "Ring A", "Iron Ring", 20);
+    let ring_b = life_item(2, "Ring B", "Iron Ring", 40);
     for pair in [
         r#"<Slot name="Ring 1" itemId="1"/><Slot name="Ring	1" itemId="2"/>"#,
         r#"<Slot name="Ring	1" itemId="2"/><Slot name="Ring 1" itemId="1"/>"#,
     ] {
-        let xml_dup_slot = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+        let xml_dup_slot = witch_xml(&format!(
+            r#"{BOLT_SKILLS}
       <Items activeItemSet="1">
-        <Item id="1">Rarity: RARE
-Ring A
-Iron Ring
-Implicits: 0
-+20 to maximum Life</Item>
-        <Item id="2">Rarity: RARE
-Ring B
-Iron Ring
-Implicits: 0
-+40 to maximum Life</Item>
+        {ring_a}
+        {ring_b}
         <ItemSet id="1">{pair}</ItemSet>
-      </Items>
-    </PathOfBuilding2>"#
-        );
-        let imp =
-            import_build_code(&encode_pob_xml(&xml_dup_slot), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
+      </Items>"#
+        ));
+        let rep = eval_xml(&xml_dup_slot, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         assert!(
@@ -1840,19 +1618,14 @@ Implicits: 0
                 .any(|u| u.reason == "duplicate_equip_slot")
         );
     }
-    let xml_unk_slot = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+    let xml_unk_slot = witch_xml(&format!(
+        r#"{BOLT_SKILLS}
       <Items activeItemSet="1">
-        <Item id="1">Rarity: RARE
-Ring A
-Iron Ring
-Implicits: 0
-+20 to maximum Life</Item>
+        {ring_a}
         <ItemSet id="1"><Slot name="Imaginary Slot" itemId="1"/></ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_us = import_build_code(&encode_pob_xml(xml_unk_slot), Some(&pack), Some(&dec)).unwrap();
+      </Items>"#
+    ));
+    let imp_us = import(&xml_unk_slot);
     assert!(
         imp_us
             .build
@@ -1882,8 +1655,7 @@ Implicits: 0
     let xml_unicode = "<PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Notes><测试/></Notes>\
         <Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills>\
         <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>";
-    let imp_uni = import_build_code(&encode_pob_xml(xml_unicode), Some(&pack), Some(&dec)).unwrap();
-    let rep_uni = eval_pack(&pack, imp_uni.build, &[MetricId::CombinedDps]);
+    let rep_uni = eval_xml(xml_unicode, &[MetricId::CombinedDps]);
     assert!(rep_uni.complete);
     approx(rep_uni.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1915,15 +1687,11 @@ Implicits: 0
         } else {
             ""
         };
-        let xml_ga = format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill>{extra}<Gem {gem_attrs}/></Skill></Skills>
-      <Items activeItemSet="1"><ItemSet id="1"/></Items>
-    </PathOfBuilding2>"#
-        );
-        let imp = import_build_code(&encode_pob_xml(&xml_ga), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let xml_ga = witch_xml(&format!(
+            r#"<Skills><Skill>{extra}<Gem {gem_attrs}/></Skill></Skills>
+      {EMPTY_ITEMS}"#
+        ));
+        let rep = eval_xml(&xml_ga, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "expected incomplete for {gem_attrs}");
         assert!(
             rep.coverage_gate
@@ -1942,7 +1710,7 @@ Implicits: 0
       <Skills><Skill mainActiveSkill="0"><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
-    let imp_zi = import_build_code(&encode_pob_xml(xml_zero_idx), Some(&pack), Some(&dec)).unwrap();
+    let imp_zi = import(xml_zero_idx);
     assert!(
         imp_zi
             .build
@@ -1981,26 +1749,17 @@ Implicits: 0
 
     // Codex 0f0597eb #2: Weapon set 3 uses `Weapon 1/2 Set 3`, empty set 2 never falls back to set 1,
     //                    and duplicate inactive weapon slots do NOT false-positive.
+    let sword_a = life_item(1, "Sword A", "Golden Blade", 20);
+    let sword_b = life_item(2, "Sword B", "Golden Blade", 40);
     let mk_ws_xml = |ws: &str, slots: &str| {
-        format!(
-            r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+        witch_xml(&format!(
+            r#"{BOLT_SKILLS}
       <Items activeItemSet="1">
-        <Item id="1">Rarity: RARE
-Sword A
-Golden Blade
-Implicits: 0
-+20 to maximum Life</Item>
-        <Item id="2">Rarity: RARE
-Sword B
-Golden Blade
-Implicits: 0
-+40 to maximum Life</Item>
+        {sword_a}
+        {sword_b}
         <ItemSet id="1" weaponSet="{ws}">{slots}</ItemSet>
-      </Items>
-    </PathOfBuilding2>"#
-        )
+      </Items>"#
+        ))
     };
     for (ws, slots, exp_life) in [
         (
@@ -2016,13 +1775,7 @@ Implicits: 0
             662.0,
         ),
     ] {
-        let imp = import_build_code(
-            &encode_pob_xml(&mk_ws_xml(ws, slots)),
-            Some(&pack),
-            Some(&dec),
-        )
-        .unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
+        let rep = eval_xml(&mk_ws_xml(ws, slots), &[MetricId::MaxLife]);
         assert!(
             rep.complete,
             "ws={ws} slots={slots} unsup={:?}",
@@ -2049,8 +1802,7 @@ Implicits: 0
             "invalid_main_active_skill",
         ),
     ] {
-        let imp = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let rep = eval_xml(xml, &[MetricId::CombinedDps]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
         assert!(
@@ -2064,6 +1816,7 @@ Implicits: 0
     }
 
     // Codex 0f0597eb #5: Invalid Flask slot names (`FlaskFoo`, `Flask 999`) & unnamed `<Slot itemId="1"/>` fail closed.
+    let flask = life_item(1, "Test Flask", "Lesser Life Flask", 20);
     for (slot_tag, reason) in [
         (
             r#"<Slot name="FlaskFoo" itemId="1"/>"#,
@@ -2077,18 +1830,13 @@ Implicits: 0
     ] {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="50" className="Witch"/>
-          <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+          {BOLT_SKILLS}
           <Items activeItemSet="1">
-            <Item id="1">Rarity: RARE
-Test Flask
-Lesser Life Flask
-Implicits: 0
-+20 to maximum Life</Item>
+            {flask}
             <ItemSet id="1">{slot_tag}</ItemSet>
           </Items></PathOfBuilding2>"#
         );
-        let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
+        let rep = eval_xml(&xml, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         assert!(
@@ -2120,12 +1868,11 @@ Implicits: 0
     ] {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="50" className="Witch"/>
-          <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+          {BOLT_SKILLS}
           <Config>{cfg_body}</Config>
-          <Items activeItemSet="1"><ItemSet id="1"/></Items></PathOfBuilding2>"#
+          {EMPTY_ITEMS}</PathOfBuilding2>"#
         );
-        let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml, &[MetricId::CombinedDps]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
         assert!(
@@ -2153,8 +1900,7 @@ Implicits: 0
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Notes><a·b/><A\u{0301}/></Notes><Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills><Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>",
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills><Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>",
     ] {
-        let imp = import_build_code(&encode_pob_xml(ok_xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let rep = eval_xml(ok_xml, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
@@ -2164,7 +1910,7 @@ Implicits: 0
         level: 50,
         skill_level: Some(("LightningBoltPlayer".into(), 20)),
         active_buffs: vec![("ElementalWeaknessPlayer".into(), 18)],
-        scenario: pobr_core::ScenarioInput {
+        scenario: ScenarioInput {
             enemy_level: Some(82),
             ..Default::default()
         },
@@ -2197,102 +1943,63 @@ Implicits: 0
         r_sup.metrics[&MetricId::LifeRegen]
     );
 
+    let with_passive = |id| BuildSpec {
+        allocated_passives: vec![id],
+        ..Default::default()
+    };
+
     // Codex Wave-2 P1 #1: Unknown damage qualifiers (`body_armour_grants_thorns_damage_+%`, `hazard_damage_+%`)
     // MUST NOT fall through to global player damage.
     for pid in [20195_u32, 11015] {
-        let rep = eval_pack(
-            &pack,
-            BuildSpec {
-                allocated_passives: vec![pid],
-                ..Default::default()
-            },
-            &[MetricId::CombinedDps],
-        );
+        let rep = eval_pack(&pack, with_passive(pid), &[MetricId::CombinedDps]);
         approx(rep.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
         assert!(!rep.complete, "passive {pid} must fail closed");
     }
 
     // Codex Wave-2 P1 #2: Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
     // MUST NOT bind to ConditionKey::Always.
-    let r_blind_off = eval_pack(
-        &pack,
-        BuildSpec {
-            allocated_passives: vec![4467],
-            ..Default::default()
-        },
-        &[MetricId::CombinedDps],
-    );
+    let r_blind_off = eval_pack(&pack, with_passive(4467), &[MetricId::CombinedDps]);
     approx(r_blind_off.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
     assert!(r_blind_off.complete);
-    let mut b_blind_on = BuildSpec {
-        allocated_passives: vec![4467],
-        ..Default::default()
-    };
+    let mut b_blind_on = with_passive(4467);
     b_blind_on
         .scenario
         .conditions
-        .insert(pobr_core::ConditionKey::EnemyBlinded);
+        .insert(ConditionKey::EnemyBlinded);
     let r_blind_on = eval_pack(&pack, b_blind_on, &[MetricId::CombinedDps]);
     approx(r_blind_on.metrics[&MetricId::CombinedDps], 258.75, 1e-6);
     assert!(r_blind_on.complete);
 
-    let r_gem_off = eval_pack(
-        &pack,
-        BuildSpec {
-            allocated_passives: vec![32976],
-            ..Default::default()
-        },
-        &[
-            MetricId::MaxLife,
-            MetricId::MaxMana,
-            MetricId::MovementSpeed,
-        ],
-    );
+    let gem_metrics = &[
+        MetricId::MaxLife,
+        MetricId::MaxMana,
+        MetricId::MovementSpeed,
+    ];
+    let r_gem_off = eval_pack(&pack, with_passive(32976), gem_metrics);
     approx(r_gem_off.metrics[&MetricId::MaxLife], 1000.0, 1e-6);
     approx(r_gem_off.metrics[&MetricId::MaxMana], 300.0, 1e-6);
     approx(r_gem_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
     assert!(r_gem_off.complete);
-    let mut b_gem_on = BuildSpec {
-        allocated_passives: vec![32976],
-        ..Default::default()
-    };
+    let mut b_gem_on = with_passive(32976);
     b_gem_on
         .scenario
         .vars
-        .insert(pobr_core::ScenarioVar::RedSupportsSocketed, 10.0);
-    let r_gem_on = eval_pack(
-        &pack,
-        b_gem_on,
-        &[
-            MetricId::MaxLife,
-            MetricId::MaxMana,
-            MetricId::MovementSpeed,
-        ],
-    );
+        .insert(ScenarioVar::RedSupportsSocketed, 10.0);
+    let r_gem_on = eval_pack(&pack, b_gem_on, gem_metrics);
     approx(r_gem_on.metrics[&MetricId::MaxLife], 1050.0, 1e-6);
     approx(r_gem_on.metrics[&MetricId::MaxMana], 300.0, 1e-6);
     approx(r_gem_on.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
 
     // Codex Wave-2 P1 #3: Still-unmodeled passive 21453 must fail closed; newly modeled 5663
     // (`MaxEnduranceCharges`: 3 -> 4) & 59596 (`EsOnBlock`: 0 -> >0) execute on dedicated metrics.
-    let rep_21453 = eval_pack(
-        &pack,
-        BuildSpec {
-            allocated_passives: vec![21453],
-            ..Default::default()
-        },
-        &[MetricId::CombinedDps],
-    );
+    let rep_21453 = eval_pack(&pack, with_passive(21453), &[MetricId::CombinedDps]);
     assert!(
         !rep_21453.complete,
         "unmodeled passive 21453 must stay incomplete"
     );
     let rep_5663 = eval_pack(
         &pack,
-        BuildSpec {
-            allocated_passives: vec![5663],
-            ..Default::default()
-        },
+        with_passive(5663),
         &[MetricId::CombinedDps, MetricId::MaxEnduranceCharges],
     );
     assert!(rep_5663.complete);
@@ -2300,10 +2007,7 @@ Implicits: 0
     approx(rep_5663.metrics[&MetricId::MaxEnduranceCharges], 4.0, 1e-6);
     let rep_59596 = eval_pack(
         &pack,
-        BuildSpec {
-            allocated_passives: vec![59596],
-            ..Default::default()
-        },
+        with_passive(59596),
         &[MetricId::CombinedDps, MetricId::EsOnBlock],
     );
     assert!(rep_59596.complete);
@@ -2314,28 +2018,14 @@ Implicits: 0
     // `{suffix}X% increased Effect of Prefixes` jewel scaling + `Exceptional Ornate Plate` base.
     let b_charm = BuildSpec {
         base_armour: 1000.0,
-        packets: vec![pobr_core::SourcePacket {
-            instance_id: pobr_core::SourceInstanceId("w3_charm".into()),
-            domain: pobr_core::SourceDomain::Passive,
-            slots: vec![
-                pobr_core::StatSlot {
-                    stat_id: "charm_defend_with_double_armour_during_effect".into(),
-                    value: 1.0,
-                    is_local: false,
-                },
-                pobr_core::StatSlot {
-                    stat_id: "charm_gain_onslaught_during_effect".into(),
-                    value: 1.0,
-                    is_local: false,
-                },
-                pobr_core::StatSlot {
-                    stat_id: "life_recovery_from_flasks_also_recovers_energy_shield".into(),
-                    value: 1.0,
-                    is_local: false,
-                },
+        packets: vec![passive_pkt(
+            "w3_charm",
+            &[
+                ("charm_defend_with_double_armour_during_effect", 1.0),
+                ("charm_gain_onslaught_during_effect", 1.0),
+                ("life_recovery_from_flasks_also_recovers_energy_shield", 1.0),
             ],
-            provenance: Default::default(),
-        }],
+        )],
         ..Default::default()
     };
     let r_ch_off = Session::open(b_charm.clone()).unwrap().eval(&[
@@ -2355,7 +2045,7 @@ Implicits: 0
     b_charm_on
         .scenario
         .conditions
-        .insert(pobr_core::ConditionKey::CharmActive);
+        .insert(ConditionKey::CharmActive);
     let r_ch_on = Session::open(b_charm_on)
         .unwrap()
         .eval(&[MetricId::Armour, MetricId::MovementSpeed]);
@@ -2363,17 +2053,11 @@ Implicits: 0
     approx(r_ch_on.metrics[&MetricId::Armour], 2000.0, 1e-6);
     approx(r_ch_on.metrics[&MetricId::MovementSpeed], 110.0, 1e-6);
 
-    let xml_pfx = r#"<PathOfBuilding2>
-      <Build level="50" className="Witch" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
-        <Socket nodeId="344" itemId="1"/>
-      </Sockets></Spec></Tree>
-      <Skills activeSkillSet="1"><SkillSet id="1">
-        <Skill enabled="true" mainActiveSkill="1">
-          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
-        </Skill>
-      </SkillSet></Skills>
-      <Items activeItemSet="1">
+    let xml_pfx = skill_set_xml(
+        "Witch",
+        JEWEL_TREE,
+        &[LIGHTNING_BOLT],
+        r#"<Items activeItemSet="1">
         <Item id="1">
 Rarity: RARE
 Test Jewel
@@ -2391,10 +2075,9 @@ Implicits: 0
         <ItemSet id="1">
           <Slot name="Body Armour" itemId="2"/>
         </ItemSet>
-      </Items>
-    </PathOfBuilding2>"#;
-    let imp_pfx = import_build_code(&encode_pob_xml(xml_pfx), Some(&pack), Some(&dec)).unwrap();
-    let rep_pfx = eval_pack(&pack, imp_pfx.build, &[MetricId::MaxLife, MetricId::Armour]);
+      </Items>"#,
+    );
+    let rep_pfx = eval_xml(&xml_pfx, &[MetricId::MaxLife, MetricId::Armour]);
     assert!(
         rep_pfx.complete,
         "crafted prefix-effect jewel + Exceptional Ornate Plate must be complete: {:?}",
@@ -2410,11 +2093,8 @@ Implicits: 0
         (21121_u32, MetricId::RemnantEffectMult),
         (20414_u32, MetricId::ParryDebuffMult),
     ] {
-        let mut b = BuildSpec {
-            allocated_passives: vec![pid],
-            ..Default::default()
-        };
-        b.scenario.vars.insert(pobr_core::ScenarioVar::Rage, 30.0);
+        let mut b = with_passive(pid);
+        b.scenario.vars.insert(ScenarioVar::Rage, 30.0);
         let rep = eval_pack(&pack, b, &[MetricId::CombinedDps, metric]);
         approx(rep.metrics[&MetricId::CombinedDps], 292.5, 1e-6);
         assert!(
@@ -2436,19 +2116,14 @@ Implicits: 0
         ..Default::default()
     };
     let r_sk_base = eval_pack(&pack, b_sq_conflict.clone(), &[MetricId::MinionMaxLife]);
-    b_sq_conflict.packets.push(pobr_core::SourcePacket {
-        instance_id: pobr_core::SourceInstanceId("import_squire_3_0".into()),
-        domain: pobr_core::SourceDomain::Item {
-            slot: pobr_core::SlotKind::Armour,
+    b_sq_conflict.packets.push(nonlocal_pkt(
+        "import_squire_3_0",
+        SourceDomain::Item {
+            slot: SlotKind::Armour,
             is_local_section: false,
         },
-        slots: vec![pobr_core::StatSlot {
-            stat_id: "base_maximum_life".into(),
-            value: 100.0,
-            is_local: false,
-        }],
-        provenance: pobr_core::Provenance::default(),
-    });
+        &[("base_maximum_life", 100.0)],
+    ));
     let r_sk_with_sq = eval_pack(&pack, b_sq_conflict, &[MetricId::MinionMaxLife]);
     approx(
         r_sk_with_sq.metrics[&MetricId::MinionMaxLife],
@@ -2515,9 +2190,7 @@ Implicits: 0
 
 #[test]
 fn export_reimports_active_stage_and_evaluates_equivalently() {
-    use pobr_core::{
-        BuildDocument, BuildMeta, ConditionKey, ScenarioVar, decode_build_code, export_build_code,
-    };
+    use pobr_core::{BuildDocument, BuildMeta, decode_build_code, export_build_code};
     let Some((pack, dec)) = load_pack() else {
         return;
     };
@@ -2622,6 +2295,7 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
         return;
     };
 
+    let import = |xml: &str| import_xml(xml, &pack, &dec);
     // 1. `<Gem statSetIndex="nil"><StatSetIndex grantedEffect="PoisonBurstArrowPlayer" index="2"/></Gem>`
     //    selects set_index=1 (fake-attack-hit poison): MainHandAvgHit == 0, PoisonDps > 0, no unmapped `poison_duration_+%`.
     let xml_pba = r#"<PathOfBuilding2>
@@ -2643,7 +2317,7 @@ Implicits: 0
         <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
       </Items>
     </PathOfBuilding2>"#;
-    let imp_pba = import_build_code(&encode_pob_xml(xml_pba), Some(&pack), Some(&dec)).unwrap();
+    let imp_pba = import(xml_pba);
     assert_eq!(
         imp_pba.build.skill_level,
         Some(("PoisonBurstArrowPlayer".into(), 20))
@@ -2691,7 +2365,7 @@ Implicits: 0
       </SkillSet></Skills>
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
-    let imp_d = import_build_code(&encode_pob_xml(xml_doedre), Some(&pack), Some(&dec)).unwrap();
+    let imp_d = import(xml_doedre);
     assert_eq!(
         imp_d.build.skill_level,
         Some(("ChaosFrogExplosionPlayer".into(), 20))
@@ -2730,7 +2404,7 @@ Implicits: 0
         let xml = xml_doedre
             .replace("SupportDoedresUndoingPlayer", support)
             .replace("mainActiveSkill=\"2\"", "mainActiveSkill=\"3\"");
-        let imported = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+        let imported = import(&xml);
         assert_eq!(
             imported
                 .build
@@ -2749,7 +2423,7 @@ Implicits: 0
         );
     }
     let xml = xml_doedre.replace("SupportDoedresUndoingPlayer", "SupportExecutePlayerThree");
-    let invalid = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    let invalid = import(&xml);
     assert!(invalid.build.skill_level.is_none());
     assert!(
         invalid
@@ -2772,10 +2446,10 @@ Implicits: 0
       </SkillSet></Skills>
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
-    let imp_m = import_build_code(&encode_pob_xml(xml_meta), Some(&pack), Some(&dec)).unwrap();
+    let imp_m = import(xml_meta);
     assert_eq!(imp_m.build.skill_level, Some(("ArcPlayer".into(), 20)));
     let xml = xml_meta.replace(r#"mainActiveSkill="3""#, r#"mainActiveSkill="1""#);
-    let fallback = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    let fallback = import(&xml);
     assert_eq!(
         fallback.build.skill_level,
         Some(("FrostBombPlayer".into(), 20))
@@ -2911,7 +2585,7 @@ Implicits: 0
         </ItemSet>
       </Items>
     </PathOfBuilding2>"#;
-    let imp = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
+    let imp = import_xml(xml, &pack, &dec);
     // From Nothing must produce zero unmatched_item_line; Against the Darkness is parsed into radius_jewel_grants.
     assert!(
         !imp.build
@@ -2953,15 +2627,7 @@ Implicits: 0
             .contains(&ConditionKey::HasRubySapphire)
     );
     // Ingenuity scaled Ring 1 (+100 -> +125) and mirrored Ring 2 (+100 -> +150) = +275 total life from rings.
-    let ring_life: f64 = imp
-        .build
-        .packets
-        .iter()
-        .filter(|p| p.instance_id.0.starts_with("import_item_2_"))
-        .flat_map(|p| &p.slots)
-        .filter(|s| s.stat_id == "base_maximum_life")
-        .map(|s| s.value)
-        .sum();
+    let ring_life = item_stat(&imp.build, "import_item_2_", "base_maximum_life");
     approx(ring_life, 275.0, 1e-6);
     let b = &imp.build;
     assert_eq!(
@@ -3092,16 +2758,8 @@ Implicits: 0
             ..Default::default()
         };
         if ci {
-            b.packets.push(SourcePacket {
-                instance_id: SourceInstanceId("ci".into()),
-                domain: SourceDomain::Passive,
-                slots: vec![StatSlot {
-                    stat_id: "keystone_chaos_inoculation".into(),
-                    value: 1.0,
-                    is_local: false,
-                }],
-                provenance: Provenance::default(),
-            });
+            b.packets
+                .push(passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)]));
         }
         eval_pack(&pack, b, &[MetricId::MainHandAvgHit, MetricId::CombinedAps])
     };
@@ -3122,14 +2780,7 @@ Implicits: 0
     let tw = eval_pack(
         &pack,
         BuildSpec {
-            weapons: vec![pobr_core::WeaponSpec {
-                slot: SlotKind::WeaponMain,
-                base_phys_min: 100.0,
-                base_phys_max: 100.0,
-                base_aps: 2.0,
-                base_crit_pct: 5.0,
-                ..Default::default()
-            }],
+            weapons: vec![main_hand(2.0, 5.0)],
             skill_level: Some(("TwisterPlayer".into(), 20)),
             ..Default::default()
         },
@@ -3210,28 +2861,12 @@ Implicits: 0
       </Items>
     </PathOfBuilding2>"#
     );
-    let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    let imp = import_xml(&xml, &pack, &dec);
     // Mystic Attunement (+25%) scaled Amulet's +100 Life -> +125 Life.
-    let amu_life: f64 = imp
-        .build
-        .packets
-        .iter()
-        .filter(|p| p.instance_id.0.starts_with("import_item_3_"))
-        .flat_map(|p| &p.slots)
-        .filter(|s| s.stat_id == "base_maximum_life")
-        .map(|s| s.value)
-        .sum();
+    let amu_life = item_stat(&imp.build, "import_item_3_", "base_maximum_life");
     approx(amu_life, 125.0, 1e-6);
     // Arcane Archery (50% less bonuses from equipped Wand while wielding a Bow) scaled +100 Mana -> +50 Mana.
-    let wand_mana: f64 = imp
-        .build
-        .packets
-        .iter()
-        .filter(|p| p.instance_id.0.starts_with("import_item_2_"))
-        .flat_map(|p| &p.slots)
-        .filter(|s| s.stat_id == "base_maximum_mana")
-        .map(|s| s.value)
-        .sum();
+    let wand_mana = item_stat(&imp.build, "import_item_2_", "base_maximum_mana");
     approx(wand_mana, 50.0, 1e-6);
     // Config multiplierTailwind=8 parsed into ScenarioVar::TailwindStacks.
     approx(
@@ -3406,7 +3041,7 @@ Ruby Ring
 Implicits: 0
 +5 to Strength</Item><ItemSet id="1"><Slot name="Ring 1" itemId="4"/></ItemSet></Items>
     </PathOfBuilding2>"#;
-    let imported = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
+    let imported = import_xml(xml, &pack, &dec);
     let b = &imported.build;
     assert_eq!(imported.summary.passive_count, 10);
     assert!(!b.allocated_passives.contains(&34570));
