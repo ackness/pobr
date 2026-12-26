@@ -253,8 +253,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_executioner_damage_+%_final_while_on_low_life", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::OnLowLife),
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyLowLife),
         ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyIsolated),
-        ("support_momnetum_damage_+%_final_with_momentum", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::HaveMomentum),
-        ("support_rageforged_enraged_damage_+%_final", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::HasRage),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", T::SupportedSkill, K::Damage, M::More, TM::SPELL, C::Above90PctMana),
         ("support_rigwald_attack_speed_+%_in_weapon_set_one", T::SupportedSkill, K::Speed, M::Inc, TM::ATTACK, C::WeaponSetOne),
         ("support_rigwald_damage_+%_final_in_weapon_set_one", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetOne),
@@ -290,6 +288,30 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             vec![],
         )],
     )?;
+    // A requirement and its payoff belong to the same support instance.
+    #[rustfmt::skip]
+    let thresholds = [
+        ("support_momentum_distance_travelled_to_gain_momentum", "support_momnetum_damage_+%_final_with_momentum", TM::MOVE, U::Decimetres, C::HaveMomentum),
+        ("support_rageforged_consumes_X_rage_to_enrage_skill_use", "support_rageforged_enraged_damage_+%_final", TM::RAGE, U::Flat, C::EnragedSkill),
+    ];
+    for (required, bonus, resource, unit, condition) in thresholds {
+        reg.register_multi(
+            vec![required.into(), bonus.into()],
+            vec![
+                m(T::SupportedSkill, K::UseThreshold, M::Base, unit, resource),
+                EffectOp::Mod {
+                    target: T::SupportedSkill,
+                    key: K::Damage,
+                    mode: M::More,
+                    unit: U::PercentPoints,
+                    req: TM::NONE,
+                    exc: TM::NONE,
+                    expr: crate::ValueExpr::Slot(1),
+                    tags: vec![Tag::Cond(condition, false)],
+                },
+            ],
+        )?;
+    }
     register_scaling(reg)?;
     register_gains(reg)?;
     reg.register_single(

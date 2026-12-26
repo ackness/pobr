@@ -174,7 +174,10 @@ impl SkillUse {
         out
     }
 
-    pub fn report(mut self, aps: f64) -> BTreeMap<String, f64> {
+    pub fn report(mut self, aps: f64, rage_left: Option<f64>) -> BTreeMap<String, f64> {
+        if let Some(left) = rage_left {
+            self.stats.insert("expected_rage_left".into(), left);
+        }
         if self.strikes > 0. && aps > 0. {
             self.stats
                 .insert("seconds_per_use".into(), self.strikes / aps);

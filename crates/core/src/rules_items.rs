@@ -388,7 +388,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("active_skill_generates_X_glory_per_boosted_skill_use", K::GloryGen, M::Base, U::Flat, TM::GLORY),
         ("gain_x_rage_when_hit", K::RageOnHit, M::Base, U::Flat, TM::NONE),
         ("gain_x_rage_on_melee_hit", K::RageOnHit, M::Base, U::Flat, TM::MELEE),
-        ("rage_skip_consume_chance_%", K::RageOnHit, M::Inc, U::PercentPoints, TM::NONE),
+        ("rage_skip_consume_chance_%", K::RageRetention, M::Base, U::PercentPoints, TM::NONE),
         ("rage_loss_delay_ms_+", K::SkillDuration, M::Base, U::Milliseconds, TM::NONE),
         ("base_maximum_seals_for_skill", K::Unmodeled, M::Base, U::Flat, TM::SPELL),
         ("seal_gain_frequency_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::SPELL),

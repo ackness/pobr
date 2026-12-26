@@ -220,6 +220,8 @@ pub enum ConditionKey {
     EnemyLowLife,
     EnemyIsolated,
     HaveMomentum,
+    #[serde(skip)]
+    EnragedSkill,
     HasIceBite,
     BuffLifetap,
     EnemyBleeding,
@@ -323,6 +325,7 @@ pub enum ScenarioVar {
     SecondsSinceRunicInflux,
     SecondsSinceShieldWallPlaced,
     ShieldWallSegmentDamage,
+    MetresMovedDuringSkill,
     NormalKillsDuringSkill,
     MagicKillsDuringSkill,
     RareOrUniqueKillsDuringSkill,
@@ -368,6 +371,7 @@ pub enum UnitKind {
     Permyriad,
     PerMinute,
     Milliseconds,
+    Decimetres,
     NegatedPercent,
 }
 
@@ -378,6 +382,7 @@ impl UnitKind {
             Self::Permyriad => raw / 100.0,
             Self::PerMinute => raw / 60.0,
             Self::Milliseconds => raw / 1000.0,
+            Self::Decimetres => raw / 10.0,
             Self::NegatedPercent => -raw,
         }
     }
@@ -668,6 +673,8 @@ pub enum ModKey {
     ArchonEffect,
     ReservationEfficiency,
     RageOnHit,
+    UseThreshold,
+    RageRetention,
     WarcryPower,
     ExertedAttacks,
     GloryGen,

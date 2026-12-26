@@ -139,6 +139,37 @@ impl StatSnapshot {
             .is_some_and(|t| (0.0..seconds).contains(t))
     }
 
+    pub(super) fn check_requirements(&mut self, mods: &ModStore) -> Option<f64> {
+        use {ConditionKey as C, ScenarioVar as V, TagMask as T};
+        if !mods.contains(ModKey::UseThreshold) {
+            return None;
+        }
+        let p = mods.view(TargetSel::Player, self);
+        let distance = p.base(ModKey::UseThreshold, T::MOVE);
+        let cost = p.base(ModKey::UseThreshold, T::RAGE);
+        let retain = (p.base(ModKey::RageRetention, T::NONE) / 100.).clamp(0., 1.);
+        let rage = self
+            .var(V::Rage)
+            .floor()
+            .clamp(0., p.eval(ModKey::MaxRage, T::NONE, 30.).max(0.));
+        if distance > 0.
+            && let Some(&moved) = self.vars.get(&V::MetresMovedDuringSkill)
+        {
+            self.conditions.remove(&C::HaveMomentum);
+            if moved >= distance {
+                self.conditions.insert(C::HaveMomentum);
+            }
+        }
+        if cost <= 0. {
+            return None;
+        }
+        if rage < cost {
+            return Some(rage);
+        }
+        self.conditions.insert(C::EnragedSkill);
+        Some(rage - cost * (1. - retain))
+    }
+
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         match cond {
             ConditionKey::DualWielding => self.dual_wielding,
@@ -169,7 +200,7 @@ impl StatSnapshot {
             }
             ConditionKey::HasRage => self.vars.get(&ScenarioVar::Rage).map_or_else(
                 || self.conditions.contains(&ConditionKey::HasRage),
-                |&r| r >= 10.0,
+                |&r| r > 0.0,
             ),
             other => self.conditions.contains(&other),
         }

@@ -36,6 +36,8 @@ For life reservations, each group uses its own gem quality and rounds up separat
 
 **One skill use** shows expected hits and time for a single charge sequence. Set whole charges in **Config** and count only enemies killed during that use. Eviscerate needs a frenzy charge to start. Flicker Strike can hit once without power charges. The sequence includes its opening action and excludes the time needed to regain charges. For Shield Wall, enter the wall's age when it breaks. Destruction by another source before 0.5 seconds reduces damage. Select **Shield Wall Slammed** when your own skill destroys it.
 
+For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. For Rageforged, enter Rage before spending. Expected remaining Rage includes the chance to avoid spending it.
+
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
 For Demon Form, leave **Demonflame stacks** blank for the ten-stack preview, or enter 0 when first transforming. The same stack limit applies to spell damage and life loss. **Net life per second** includes passive recovery and ongoing losses, excluding hits and one-time recovery. The cooldown begins when the form ends.

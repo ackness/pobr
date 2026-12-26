@@ -447,6 +447,7 @@ pub(crate) fn evaluate_pipeline(
         buff_stats.insert(buff.id, row);
     }
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let rage_left = snap.check_requirements(&actors.mods);
     let usage = SkillUse::new(
         resolved.action,
         actors.mods.view(TargetSel::Player, &snap),
@@ -503,7 +504,7 @@ pub(crate) fn evaluate_pipeline(
     };
 
     StageOutputs {
-        skill_use: usage.report(rates.combined_aps),
+        skill_use: usage.report(rates.combined_aps, rage_left),
         buff_stats,
         flasks,
         resolved,
@@ -735,6 +736,16 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         };
                         kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
+                    ModKey::RageRetention => resolved.effects.iter().any(|(_, _, e)| {
+                        matches!(
+                            e.op,
+                            EffectOp::Mod {
+                                key: ModKey::UseThreshold,
+                                req: TagMask::RAGE,
+                                ..
+                            }
+                        ) && (!is_src || e.instance_id == bound.instance_id)
+                    }),
                     ModKey::WallLength => matches!(resolved.action, Some(Action::Wall(_))),
                     _ => true,
                 };

@@ -96,6 +96,7 @@ const ENEMY_CONDS: readonly ConditionKey[] = [
 const SCENARIO_VARS: readonly string[] = [
   "power_charges",
   "frenzy_charges",
+  "metres_moved_during_skill",
   "normal_kills_during_skill",
   "magic_kills_during_skill",
   "rare_or_unique_kills_during_skill",

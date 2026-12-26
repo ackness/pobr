@@ -917,7 +917,23 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     sunder
         .linked_supports
         .push("SupportRageforgedPlayerTwo".into());
-    let rs1 = eval_pack(&pack, sunder, &[MetricId::MainHandAvgHit]);
+    let rs1 = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+    approx(rs1.skill_use["expected_rage_left"], 23.);
+    sunder.scenario.vars.insert(ScenarioVar::Rage, 9.);
+    let under = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+    approx(under.skill_use["expected_rage_left"], 9.);
+    sunder.linked_supports = vec!["SupportMomentumPlayer".into()];
+    for (moved, mult) in [(1.99, 1.), (2., 1.4)] {
+        sunder
+            .scenario
+            .vars
+            .insert(ScenarioVar::MetresMovedDuringSkill, moved);
+        let hit = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+        approx(
+            hit.metrics[&MetricId::MainHandAvgHit],
+            under.metrics[&MetricId::MainHandAvgHit] * mult,
+        );
+    }
     approx(
         rs1.metrics[&MetricId::MainHandAvgHit],
         rs0.metrics[&MetricId::MainHandAvgHit] * 1.35,
