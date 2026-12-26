@@ -6,6 +6,7 @@ import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId, isSquireSlot } from "../../engine/presets";
 import type { MetricId } from "../../engine/types";
+import { useManualAnalysis } from "../../engine/useEvaluation";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { PlanReportTable } from "../shared/PlanReportTable";
@@ -20,17 +21,7 @@ export function BasePicker({
   planner?: boolean;
 }) {
   const { t } = useI18n();
-  const {
-    catalog,
-    evalReport,
-    localizeBase,
-    equipPaperSlotBase,
-    planReports,
-    planLoading,
-    planErrors,
-    runPlan,
-    notify,
-  } = useBuild();
+  const { catalog, localizeBase, equipPaperSlotBase, runPlan, notify } = useBuild();
   const manifest = useArtManifest();
   const [baseSearch, setBaseSearch] = useState("");
   const [planMetric, setPlanMetric] = useState<MetricId>("combined_dps");
@@ -53,21 +44,16 @@ export function BasePicker({
       .slice(0, 60);
   }, [catalog, slotMeta.allowedGroups, baseSearch, localizeBase]);
 
-  const handleRankSlotBases = () => {
-    const top12 = compatibleBases.slice(0, 12).map((b) => b.id);
-    if (top12.length === 0) return;
-    void runPlan({
-      kind: "bases",
-      slot: slotMeta.engineSlot,
-      candidates: top12,
-      metric: planMetric,
-      top_k: 12,
-    });
-  };
-
-  const basePlanReport = planReports.bases;
-  const basePlanLoading = Boolean(planLoading.bases);
-  const basePlanErr = planErrors.bases;
+  const planRequest = useMemo(() => {
+    if (!planner || squireSelected || !compatibleBases.length) return null;
+    const candidates = compatibleBases.slice(0, 12).map((b) => b.id);
+    return (signal: AbortSignal) =>
+      runPlan(
+        { kind: "bases", slot: slotMeta.engineSlot, candidates, metric: planMetric, top_k: 12 },
+        signal,
+      );
+  }, [planner, squireSelected, compatibleBases, slotMeta, planMetric, runPlan]);
+  const plan = useManualAnalysis(planRequest);
 
   if (planner)
     return !squireSelected ? (
@@ -97,23 +83,22 @@ export function BasePicker({
             <Button
               size="sm"
               variant="secondary"
-              disabled={basePlanLoading}
-              onClick={handleRankSlotBases}
+              disabled={plan.pending || !planRequest}
+              onClick={() => void plan.run()}
             >
-              {basePlanLoading ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : null}
-              {basePlanLoading ? t("items.ranking") : t("items.rankAction")}
+              {plan.pending ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : null}
+              {plan.pending ? t("items.ranking") : t("items.rankAction")}
             </Button>
           </div>
         </div>
 
-        {basePlanErr ? <p className="text-xs text-negative">{basePlanErr}</p> : null}
+        {plan.error ? <p className="text-xs text-negative">{plan.error}</p> : null}
 
-        {basePlanReport ? (
+        {plan.data ? (
           <PlanReportTable
-            report={basePlanReport}
+            report={plan.data}
             applyLabel={t("plan.equip")}
             formatCandidate={(id) => localizeBase(id)}
-            baselineUnsupportedCount={evalReport?.coverage_gate.unsupported.length}
             onApply={(baseId) => {
               equipPaperSlotBase(selectedSlot, baseId);
               notify(`${t("items.equipAction")}: ${localizeBase(baseId)}`, "positive");

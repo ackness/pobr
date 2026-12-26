@@ -4,10 +4,54 @@ import { Window } from "happy-dom";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
+import { BasePicker } from "../features/items/BasePicker";
+import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { I18nProvider, MESSAGES } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { createBlankBuild } from "./presets";
-import type { BuildSpec, EvalReport } from "./types";
+import type {
+  BuildSpec,
+  CandidatePlanReport,
+  EngineAdapter,
+  EvalReport,
+  PlanRequest,
+  WhatIfReport,
+} from "./types";
+
+function createWorkbench() {
+  const window = new Window();
+  const globals = {
+    window,
+    document: window.document,
+    DOMParser: window.DOMParser,
+    HTMLFieldSetElement: window.HTMLFieldSetElement,
+    MutationObserver: window.MutationObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url: string) => url === "/data/ui-catalog.json"
+      ? Response.json({
+          skills: [{ id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true }],
+          passives: [], minions: [],
+          bases: [
+            { id: "Helmet", name: "Helmet", slot_group: "helmet", drop_level: 1 },
+            { id: "Boots", name: "Boots", slot_group: "boots", drop_level: 1 },
+          ],
+        })
+      : new Response(null, { status: 404 }),
+  };
+  const saved = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, globals);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  async function close() {
+    await act(async () => root.unmount());
+    await window.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+  return { container, root, close };
+}
 
 const xml = `<PathOfBuilding2>
   <Build level="80" mainSocketGroup="1" className="Warrior"/>
@@ -47,23 +91,7 @@ for (const [format, code, first, second, packet] of [
   ["WeGame", JSON.stringify(bundle), "wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"],
 ] as const) {
   test(`${format} import → weapon swap → skill → evaluation → undo and redo`, async () => {
-    const window = new Window();
-    const globals = {
-      window,
-      document: window.document,
-      DOMParser: window.DOMParser,
-      IS_REACT_ACT_ENVIRONMENT: true,
-      fetch: async (url: string) => url === "/data/ui-catalog.json"
-        ? Response.json({
-            skills: [{ id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true }],
-            passives: [], bases: [], minions: [],
-          })
-        : new Response(null, { status: 404 }),
-    };
-    const saved = Object.getOwnPropertyDescriptors(globalThis);
-    Object.assign(globalThis, globals);
-    const container = document.createElement("div");
-    const root = createRoot(container);
+    const { container, root, close } = createWorkbench();
     let ctx!: ReturnType<typeof useBuild>;
     function Probe() {
       ctx = useBuild();
@@ -219,12 +247,168 @@ for (const [format, code, first, second, packet] of [
         expect(ctx.build.life_reserved_groups).toEqual([]);
       }
     } finally {
-      await act(async () => root.unmount());
-      await window.happyDOM.close();
-      for (const key of Object.keys(globals)) {
-        if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
-        else Reflect.deleteProperty(globalThis, key);
-      }
+      await close();
     }
   });
 }
+
+test("What-If only displays results for the current patches, build and adapter", async () => {
+  const { container, root, close } = createWorkbench();
+  let ctx!: ReturnType<typeof useBuild>;
+  function Probe() {
+    ctx = useBuild();
+    return h(ScenarioPanel);
+  }
+  const report: WhatIfReport = {
+    complete: false,
+    deltas: [{ metric: "armour", before: 1, after: 2, delta: 1, pct_change: 100 }],
+    coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+  };
+  let request = Promise.withResolvers<WhatIfReport>();
+  let signal: AbortSignal | undefined;
+  const render = () => {
+    const adapter = {
+      async health() { return { status: "ok" }; },
+      whatIf(...args: Parameters<EngineAdapter["whatIf"]>) {
+        signal = args[3];
+        return request.promise;
+      },
+    };
+    return act(async () =>
+      root.render(h(I18nProvider, null, h(BuildProvider, { adapterOverride: adapter }, h(Probe)))),
+    );
+  };
+  const patch = { op: "allocate_passive", graph_id: 1 } as const;
+  const start = async () => {
+    request = Promise.withResolvers<WhatIfReport>();
+    await act(async () => { void ctx.runWhatIf(); });
+    expect(ctx.whatIfLoading).toBe(true);
+  };
+  try {
+    await render();
+    await act(async () => {
+      [...container.querySelectorAll("button")]
+        .find((b) => b.textContent === MESSAGES.en["scenario.tabWhatIf"])!.click();
+      ctx.addWhatIfPatch(patch);
+    });
+    await start();
+    await act(async () => request.resolve(report));
+    expect(container.querySelector("caption")?.textContent).toBe(MESSAGES.en["plan.incomplete"]);
+    expect(container.querySelector("tbody")).not.toBeNull();
+    await act(async () => ctx.addWhatIfPatch(patch));
+    expect(ctx.whatIfReport).toBeNull();
+    expect(container.querySelector("tbody")).toBeNull();
+
+    await start();
+    await act(async () => ctx.removeWhatIfPatch(0));
+    expect(signal?.aborted).toBe(true);
+    expect(ctx.whatIfLoading).toBe(false);
+    const stale = request;
+    await start();
+    await act(async () => stale.reject(new Error("stale error")));
+    expect(ctx.whatIfError).toBeNull();
+    expect(ctx.whatIfLoading).toBe(true);
+    await act(async () => ctx.clearWhatIfPatches());
+    await act(async () => request.resolve(report));
+    expect(ctx.whatIfReport).toBeNull();
+    expect(ctx.whatIfLoading).toBe(false);
+
+    await act(async () => ctx.addWhatIfPatch(patch));
+    await start();
+    await act(async () => ctx.setScenarioVar("rage", 10));
+    await act(async () => request.resolve(report));
+    expect(ctx.whatIfReport).toBeNull();
+    await start();
+    await render();
+    await act(async () => request.resolve(report));
+    expect(ctx.whatIfReport).toBeNull();
+    expect(ctx.whatIfLoading).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test("base rankings follow the paper slot, metric and build and keep incomplete rows separate", async () => {
+  const { container, root, close } = createWorkbench();
+  let ctx!: ReturnType<typeof useBuild>;
+  const plans: PlanRequest[] = [];
+  let request = Promise.withResolvers<CandidatePlanReport>();
+  let signal: AbortSignal | undefined;
+  const adapter = {
+    async health() { return { status: "ok" }; },
+    async eval(): Promise<EvalReport> {
+      return {
+        complete: false,
+        metrics: { combined_dps: 1 },
+        coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+        active_skill_stats: {},
+        trigger_rates: {},
+      };
+    },
+    plan(req: PlanRequest, abort?: AbortSignal) {
+      plans.push(req);
+      signal = abort;
+      return request.promise;
+    },
+  };
+  function Probe({ slot }: { slot: "helmet" | "boots" }) {
+    ctx = useBuild();
+    return h(BasePicker, { planner: true, selectedSlot: slot });
+  }
+  const render = (slot: "helmet" | "boots") => act(async () =>
+    root.render(h(I18nProvider, null, h(BuildProvider, { adapterOverride: adapter }, h(Probe, { slot })))),
+  );
+  const rank = () => act(async () => container.querySelector("button")!.click());
+  const row = {
+    id: "Boots", before: 1, after: 2, delta: 1, pct_change: 100, complete: true, unsupported_count: 0,
+  };
+  const report: CandidatePlanReport = {
+    metric: "combined_dps", baseline: 1, baseline_complete: false, ranked: [],
+    incomplete: [row, { ...row, id: "Unmodeled", complete: false }],
+  };
+  try {
+    await render("helmet");
+    await act(async () => ctx.setMainSkill("First"));
+    await act(async () => ctx.runEval());
+    expect(ctx.evalReport?.complete).toBe(false);
+    await rank();
+    expect(plans[0].candidates).toEqual(["Helmet"]);
+    const stale = request;
+    await render("boots");
+    expect(signal?.aborted).toBe(true);
+    request = Promise.withResolvers<CandidatePlanReport>();
+    await rank();
+    expect(plans[1].candidates).toEqual(["Boots"]);
+    await act(async () => request.resolve(report));
+    await act(async () => stale.resolve({
+      ...report, baseline_complete: true, ranked: [{ ...row, id: "Helmet" }], incomplete: [],
+    }));
+    expect(container.textContent).not.toContain("Helmet");
+    expect(container.textContent).toContain(MESSAGES.en["plan.noResults"]);
+    const statuses = () =>
+      [...container.querySelectorAll("tbody td:nth-child(5)")].map((c) => c.textContent);
+    expect(statuses()).toEqual([MESSAGES.en["plan.incomplete"], MESSAGES.en["plan.incomplete"]]);
+
+    const select = container.querySelector("select")!;
+    await act(async () => {
+      select.value = "armour";
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    expect(statuses()).toEqual([]);
+    request = Promise.withResolvers<CandidatePlanReport>();
+    await rank();
+    expect(plans[2].metric).toBe("armour");
+    await act(async () => request.resolve({
+      ...report,
+      metric: "armour",
+      baseline_complete: true,
+      ranked: [row],
+      incomplete: [report.incomplete[1]],
+    }));
+    expect(statuses()).toEqual([MESSAGES.en["plan.complete"], MESSAGES.en["plan.incomplete"]]);
+    await act(async () => ctx.setScenarioVar("rage", 10));
+    expect(statuses()).toEqual([]);
+  } finally {
+    await close();
+  }
+});

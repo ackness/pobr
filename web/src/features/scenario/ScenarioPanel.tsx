@@ -706,6 +706,9 @@ export function ScenarioPanel() {
           {whatIfReport ? (
             <div className="overflow-x-auto rounded-app-sm border border-border">
               <table className="w-full border-collapse text-xs">
+                {!whatIfReport.complete && (
+                  <caption className="text-left text-warning px-3 py-2">{t("plan.incomplete")}</caption>
+                )}
                 <thead className="bg-surface-raised text-muted">
                   <tr className="border-b border-border text-left">
                     <th className="py-2 px-3">{t("scenario.colMetric")}</th>

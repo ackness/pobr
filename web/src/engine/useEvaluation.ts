@@ -6,14 +6,11 @@ import {
   type BuildPatch,
   type SimulationPatch,
   type BuildSpec,
-  type CandidatePlanReport,
   type EngineAdapter,
   type EvalReport,
   type HealthResponse,
   type MetricId,
-  type PlanKind,
   type PlanRequest,
-  type WhatIfReport,
 } from "./types";
 import { WasmEngineAdapter } from "./wasmAdapter";
 import type { CommitBuild } from "./useWorkspace";
@@ -30,6 +27,43 @@ function readInitialApiBase(): string {
   } catch {
     return "";
   }
+}
+
+// The memoized request identifies the inputs, even before effect cleanup runs.
+export function useManualAnalysis<T>(request: ((signal: AbortSignal) => Promise<T>) | null) {
+  const controller = useRef<AbortController | null>(null);
+  const [result, setResult] = useState<{
+    request: typeof request;
+    pending: boolean;
+    data?: T;
+    error?: string;
+  }>();
+  useEffect(() => () => controller.current?.abort(), [request]);
+
+  const run = useCallback(async () => {
+    if (!request) return;
+    controller.current?.abort();
+    const ctrl = new AbortController();
+    controller.current = ctrl;
+    setResult({ request, pending: true });
+    try {
+      const data = await request(ctrl.signal);
+      if (!ctrl.signal.aborted) setResult({ request, pending: false, data });
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        const error = err instanceof Error ? err.message : String(err);
+        setResult({ request, pending: false, error });
+      }
+    }
+  }, [request]);
+
+  const current = result?.request === request ? result : null;
+  return {
+    run,
+    pending: !!current?.pending,
+    data: current?.data ?? null,
+    error: current?.error ?? null,
+  };
 }
 
 export function useEvaluation(
@@ -55,15 +89,6 @@ export function useEvaluation(
   const [deltaRevision, setDeltaRevision] = useState(0);
 
   const [whatIfPatches, setWhatIfPatches] = useState<BuildPatch[]>([]);
-  const [whatIfReport, setWhatIfReport] = useState<WhatIfReport | null>(null);
-  const [whatIfLoading, setWhatIfLoading] = useState(false);
-  const [whatIfError, setWhatIfError] = useState<string | null>(null);
-
-  const [planReports, setPlanReports] = useState<
-    Partial<Record<PlanKind, CandidatePlanReport>>
-  >({});
-  const [planLoading, setPlanLoading] = useState<Partial<Record<PlanKind, boolean>>>({});
-  const [planErrors, setPlanErrors] = useState<Partial<Record<PlanKind, string | null>>>({});
 
   const evalSeq = useRef(0);
   const evalAbort = useRef<AbortController | null>(null);
@@ -221,7 +246,6 @@ export function useEvaluation(
 
   const addWhatIfPatch = useCallback((patch: BuildPatch) => {
     setWhatIfPatches((prev) => [...prev, patch]);
-    setWhatIfError(null);
   }, []);
 
   const removeWhatIfPatch = useCallback((index: number) => {
@@ -230,8 +254,6 @@ export function useEvaluation(
 
   const clearWhatIfPatches = useCallback(() => {
     setWhatIfPatches([]);
-    setWhatIfReport(null);
-    setWhatIfError(null);
   }, []);
 
   const applyWhatIfToBaseline = useCallback(() => {
@@ -239,49 +261,18 @@ export function useEvaluation(
     commitBuild((prev) => applyPatchesToBuild(prev, whatIfPatches));
     clearWhatIfPatches();
   }, [whatIfPatches, commitBuild, clearWhatIfPatches]);
-  const resetAnalysis = useCallback((clearError = false) => {
-    setWhatIfPatches([]);
-    setWhatIfReport(null);
-    if (clearError) setWhatIfError(null);
-    setPlanReports({});
-  }, []);
-  const runWhatIf = useCallback(async () => {
-    if (whatIfPatches.length === 0) {
-      setWhatIfReport(null);
-      return;
-    }
-    setWhatIfLoading(true);
-    setWhatIfError(null);
-    try {
-      const metrics = selectEvalMetrics(build);
-      const report = await adapter.whatIf(build, whatIfPatches, metrics);
-      setWhatIfReport(report);
-    } catch (err) {
-      setWhatIfError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setWhatIfLoading(false);
-    }
-  }, [adapter, build, whatIfPatches]);
 
+  const whatIfRequest = useMemo(() => {
+    if (!whatIfPatches.length) return null;
+    return (signal: AbortSignal) => previewWhatIf(whatIfPatches, selectEvalMetrics(build), signal);
+  }, [previewWhatIf, build, whatIfPatches]);
+  const whatIf = useManualAnalysis(whatIfRequest);
   const runPlan = useCallback(
-    async (req: Omit<PlanRequest, "build">) => {
-      const kind = req.kind;
-      setPlanLoading((prev) => ({ ...prev, [kind]: true }));
-      setPlanErrors((prev) => ({ ...prev, [kind]: null }));
-      try {
-        const report = await adapter.plan({ ...req, build });
-        setPlanReports((prev) => ({ ...prev, [kind]: report }));
-      } catch (err) {
-        setPlanErrors((prev) => ({
-          ...prev,
-          [kind]: err instanceof Error ? err.message : String(err),
-        }));
-      } finally {
-        setPlanLoading((prev) => ({ ...prev, [kind]: false }));
-      }
-    },
+    (req: Omit<PlanRequest, "build">, signal: AbortSignal) =>
+      adapter.plan({ ...req, build }, signal),
     [adapter, build],
   );
+  const resetAnalysis: (clearError?: boolean) => void = clearWhatIfPatches;
 
   return {
     adapter,
@@ -309,13 +300,10 @@ export function useEvaluation(
       removeWhatIfPatch,
       clearWhatIfPatches,
       applyWhatIfToBaseline,
-      whatIfReport,
-      whatIfLoading,
-      whatIfError,
-      runWhatIf,
-      planReports,
-      planLoading,
-      planErrors,
+      whatIfReport: whatIf.data,
+      whatIfLoading: whatIf.pending,
+      whatIfError: whatIf.error,
+      runWhatIf: whatIf.run,
       runPlan,
     },
   };

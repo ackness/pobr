@@ -2,7 +2,7 @@ import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import type { CandidatePlanReport, RankedCandidate } from "../../engine/types";
+import type { CandidatePlanReport } from "../../engine/types";
 import { useI18n } from "../../i18n";
 
 interface PlanReportTableProps {
@@ -10,24 +10,16 @@ interface PlanReportTableProps {
   applyLabel: string;
   onApply: (candidate: string) => void;
   formatCandidate?: (candidate: string) => string;
-  baselineUnsupportedCount?: number;
 }
 
 function CandidateRows({
-  rows,
-  metric,
+  report,
+  group,
   applyLabel,
   onApply,
   formatCandidate,
-  baselineUnsupportedCount,
-}: {
-  rows: readonly RankedCandidate[];
-  metric: string;
-  applyLabel: string;
-  onApply: (candidate: string) => void;
-  formatCandidate?: (candidate: string) => string;
-  baselineUnsupportedCount?: number;
-}) {
+}: PlanReportTableProps & { group: "ranked" | "incomplete" }) {
+  const { metric } = report;
   const { t } = useI18n();
   return (
     <div className="overflow-x-auto rounded-app-sm border border-border">
@@ -43,20 +35,13 @@ function CandidateRows({
           </tr>
         </thead>
         <tbody className="divide-y divide-border bg-surface">
-          {rows.map((row, idx) => {
+          {report[group].map((row, idx) => {
+            const complete = group === "ranked" && report.baseline_complete && row.complete;
             const positive = row.delta > 0;
             const negative = row.delta < 0;
             const displayName = formatCandidate
               ? formatCandidate(row.id)
               : row.id;
-            const addedUnsupported =
-              baselineUnsupportedCount !== undefined
-                ? Math.max(0, row.unsupported_count - baselineUnsupportedCount)
-                : null;
-            const deltaClean =
-              !row.complete &&
-              addedUnsupported !== null &&
-              addedUnsupported === 0;
 
             return (
               <tr
@@ -64,7 +49,7 @@ function CandidateRows({
                 className="h-[var(--row-h)] hover:bg-surface-raised/60 transition-colors"
               >
                 <td className="px-2.5 text-muted tabular-nums font-mono">
-                  {idx + 1}
+                  {complete ? idx + 1 : "—"}
                 </td>
                 <td className="px-2.5 text-xs text-fg" title={row.id}>
                   {displayName}
@@ -85,20 +70,10 @@ function CandidateRows({
                   <span className="opacity-80">({formatPct(row.pct_change)})</span>
                 </td>
                 <td className="px-2.5">
-                  {row.complete ? (
+                  {complete ? (
                     <Badge variant="positive">
                       <CheckCircle2Icon className="size-3" aria-hidden="true" />
                       {t("plan.complete")}
-                    </Badge>
-                  ) : deltaClean ? (
-                    <Badge variant="positive">
-                      <CheckCircle2Icon className="size-3" aria-hidden="true" />
-                      {t("tree.deltaClean")}
-                    </Badge>
-                  ) : addedUnsupported !== null && addedUnsupported > 0 ? (
-                    <Badge variant="warning">
-                      <AlertTriangleIcon className="size-3" aria-hidden="true" />
-                      {t("tree.addsUnsupported", { count: addedUnsupported })}
                     </Badge>
                   ) : (
                     <Badge variant="warning">
@@ -125,82 +100,43 @@ function CandidateRows({
   );
 }
 
-export function PlanReportTable({
-  report,
-  applyLabel,
-  onApply,
-  formatCandidate,
-  baselineUnsupportedCount,
-}: PlanReportTableProps) {
+export function PlanReportTable(props: PlanReportTableProps) {
+  const { report } = props;
   const { t } = useI18n();
-  const baseUnsup = baselineUnsupportedCount ?? 0;
-
-  // When baseline already has unmodeled stats elsewhere, separate delta-clean
-  // candidates from those adding new unmodeled stats so the table remains usable.
-  const promotedClean =
-    !report.baseline_complete && baselineUnsupportedCount !== undefined
-      ? report.incomplete
-          .filter((r) => r.unsupported_count <= baseUnsup)
-          .sort((a, b) => b.delta - a.delta)
-      : [];
-  const trulyIncomplete =
-    !report.baseline_complete && baselineUnsupportedCount !== undefined
-      ? report.incomplete.filter((r) => r.unsupported_count > baseUnsup)
-      : report.incomplete;
-
-  const primaryRows =
-    report.ranked.length > 0 ? report.ranked : promotedClean;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-medium text-fg-subtle">
-          {t("plan.rankedHeading", { count: primaryRows.length })}
+          {t("plan.rankedHeading", { count: report.ranked.length })}
         </span>
         <span className="font-mono text-muted tabular-nums">
           {t("plan.baseline", {
             value: formatMetricValue(report.metric, report.baseline),
           })}
+          {!report.baseline_complete && (
+            <span className="text-warning"> · {t("plan.incomplete")}</span>
+          )}
         </span>
       </div>
 
-      {!report.baseline_complete && baseUnsup > 0 ? (
-        <p className="text-[11px] text-warning bg-warning-bg/50 border border-warning/30 rounded-app-sm px-2.5 py-1.5">
-          {t("tree.baselineUnmodeledHint", { count: baseUnsup })}
-        </p>
-      ) : null}
-
-      {primaryRows.length === 0 ? (
+      {report.ranked.length === 0 ? (
         <p className="text-xs text-muted py-3">{t("plan.noResults")}</p>
       ) : (
-        <CandidateRows
-          rows={primaryRows}
-          metric={report.metric}
-          applyLabel={applyLabel}
-          onApply={onApply}
-          formatCandidate={formatCandidate}
-          baselineUnsupportedCount={baselineUnsupportedCount}
-        />
+        <CandidateRows {...props} group="ranked" />
       )}
 
-      {trulyIncomplete.length > 0 && (
+      {report.incomplete.length > 0 && (
         <div className="space-y-2">
           <div>
             <div className="text-xs font-medium text-warning">
-              {t("plan.incompleteHeading", { count: trulyIncomplete.length })}
+              {t("plan.incompleteHeading", { count: report.incomplete.length })}
             </div>
             <p className="text-[11px] text-muted mt-0.5">
               {t("plan.incompleteNotice")}
             </p>
           </div>
-          <CandidateRows
-            rows={trulyIncomplete}
-            metric={report.metric}
-            applyLabel={applyLabel}
-            onApply={onApply}
-            formatCandidate={formatCandidate}
-            baselineUnsupportedCount={baselineUnsupportedCount}
-          />
+          <CandidateRows {...props} group="incomplete" />
         </div>
       )}
     </div>
