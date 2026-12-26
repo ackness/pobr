@@ -136,210 +136,63 @@ fn try_condition_suffix(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
 ) -> Option<Vec<EffectOp>> {
+    use crate::rules::{CmpOp, ModTag::Cond, ScenarioVar as V};
     use ConditionKey as C;
-    let cond_suffixes: &[(&str, ModTag)] = &[
-        ("_while_stationary", ModTag::Cond(C::WhileMoving, true)),
-        ("_while_not_moving", ModTag::Cond(C::WhileMoving, true)),
-        ("_while_moving", ModTag::Cond(C::WhileMoving, false)),
-        ("_while_surrounded", ModTag::Cond(C::WhileSurrounded, false)),
-        (
-            "_if_not_dodge_rolled_recently",
-            ModTag::Cond(C::DodgeRolledRecently, true),
-        ),
-        (
-            "_while_you_have_energy_shield",
-            ModTag::StatThresh {
-                stat: StatRef::MaxEs,
-                op: crate::rules::CmpOp::Gt,
-                val: 0.0,
-            },
-        ),
-        (
-            "_while_you_have_arcane_surge",
-            ModTag::Cond(C::ArcaneSurge, false),
-        ),
-        ("_while_leeching", ModTag::Cond(C::WhileLeeching, false)),
-        (
-            "_while_mana_leeching",
-            ModTag::Cond(C::WhileLeeching, false),
-        ),
-        ("_when_on_low_life", ModTag::Cond(C::OnLowLife, false)),
-        ("_while_on_low_life", ModTag::Cond(C::OnLowLife, false)),
-        ("_on_low_life", ModTag::Cond(C::OnLowLife, false)),
-        ("_when_not_on_full_life", ModTag::Cond(C::OnFullLife, true)),
-        ("_while_not_on_full_life", ModTag::Cond(C::OnFullLife, true)),
-        ("_when_on_full_life", ModTag::Cond(C::OnFullLife, false)),
-        ("_while_on_full_life", ModTag::Cond(C::OnFullLife, false)),
-        ("_on_full_life", ModTag::Cond(C::OnFullLife, false)),
-        ("_when_on_low_mana", ModTag::Cond(C::OnLowMana, false)),
-        ("_while_on_low_mana", ModTag::Cond(C::OnLowMana, false)),
-        ("_on_low_mana", ModTag::Cond(C::OnLowMana, false)),
-        ("_during_flask_effect", ModTag::Cond(C::DuringFlask, false)),
-        ("_while_using_flask", ModTag::Cond(C::DuringFlask, false)),
-        (
-            "_if_have_crit_recently",
-            ModTag::Cond(C::CritRecently, false),
-        ),
-        (
-            "_if_have_crit_in_past_8_seconds",
-            ModTag::Cond(C::CritRecently, false),
-        ),
-        (
-            "_if_you_have_dealt_a_critical_strike_recently",
-            ModTag::Cond(C::CritRecently, false),
-        ),
-        (
-            "_if_have_not_dealt_critical_strike_recently",
-            ModTag::Cond(C::CritRecently, true),
-        ),
-        (
-            "_if_blocked_recently",
-            ModTag::Cond(C::BlockedRecently, false),
-        ),
-        ("_if_hit_recently", ModTag::Cond(C::BeenHitRecently, false)),
-        (
-            "_if_stunned_recently",
-            ModTag::Cond(C::BeenHitRecently, false),
-        ),
-        (
-            "_if_not_been_hit_recently",
-            ModTag::Cond(C::NotHitRecently, false),
-        ),
-        (
-            "_if_you_havent_been_hit_recently",
-            ModTag::Cond(C::NotHitRecently, false),
-        ),
-        (
-            "_if_have_been_hit_recently",
-            ModTag::Cond(C::BeenHitRecently, false),
-        ),
-        (
-            "_if_used_life_flask_in_past_8_seconds",
-            ModTag::Cond(C::UsedLifeFlaskRecently, false),
-        ),
-        (
-            "_if_used_life_flask_in_past_10_seconds",
-            ModTag::Cond(C::UsedLifeFlaskRecently, false),
-        ),
-        ("_while_shapeshifted", ModTag::Cond(C::Shapeshifted, false)),
-        (
-            "_if_you_dodge_rolled_recently",
-            ModTag::Cond(C::DodgeRolledRecently, false),
-        ),
-        (
-            "_while_affected_by_damaging_ailment",
-            ModTag::Cond(C::AffectedByDamagingAilment, false),
-        ),
-        ("_while_using_charm", ModTag::Cond(C::CharmActive, false)),
-        ("_while_channelling", ModTag::Cond(C::Channelling, false)),
-        ("_while_totem_active", ModTag::Cond(C::TotemActive, false)),
-        (
-            "_while_ally_in_presence",
-            ModTag::Cond(C::HasAllyInPresence, false),
-        ),
-        ("_vs_chilled_enemies", ModTag::Cond(C::EnemyChilled, false)),
-        ("_vs_ignited_enemies", ModTag::Cond(C::EnemyIgnited, false)),
-        (
-            "_against_enemies_on_high_alert",
-            ModTag::Cond(C::EnemyHighAlert, false),
-        ),
-        (
-            "_if_used_warcry_recently",
-            ModTag::Cond(C::UsedWarcryRecently, false),
-        ),
-        (
-            "_if_have_stunned_an_enemy_recently",
-            ModTag::Cond(C::EnemyDazed, false),
-        ),
-        (
-            "_if_you_have_hit_an_enemy_recently",
-            ModTag::Cond(C::MeleeHitRecently, false),
-        ),
-        (
-            "_if_enemy_hit_recently",
-            ModTag::Cond(C::MeleeHitRecently, false),
-        ),
-        (
-            "_if_enemy_killed_recently",
-            ModTag::Cond(C::KilledRecently, false),
-        ),
-        (
-            "_if_energy_shield_recharge_started_in_past_2_seconds",
-            ModTag::Cond(C::NotHitRecently, false),
-        ),
-        (
-            "_if_used_mana_flask_in_past_8_seconds",
-            ModTag::Cond(C::UsedManaFlaskRecently, false),
-        ),
-        (
-            "_if_consumed_endurance_charge_recently",
-            ModTag::Cond(C::ConsumedEnduranceChargeRecently, false),
-        ),
-        (
-            "_if_consumed_power_charge_in_past_8_seconds",
-            ModTag::Cond(C::ConsumedPowerChargeRecently, false),
-        ),
-        (
-            "_if_consumed_frenzy_charge_recently",
-            ModTag::Cond(C::ConsumedFrenzyChargeRecently, false),
-        ),
-        ("_vs_blinded_enemies", ModTag::Cond(C::EnemyBlinded, false)),
-        (
-            "_vs_hindered_enemies",
-            ModTag::Cond(C::EnemyHindered, false),
-        ),
-        (
-            "_vs_heavy_stunned_enemies",
-            ModTag::Cond(C::EnemyImmobilised, false),
-        ),
-        ("_vs_stunned_enemies", ModTag::Cond(C::EnemyDazed, false)),
-        ("_vs_cursed_enemies", ModTag::Cond(C::EnemyCursed, false)),
-        ("_vs_frozen_enemies", ModTag::Cond(C::EnemyFrozen, false)),
-        (
-            "_vs_bleeding_enemies",
-            ModTag::Cond(C::EnemyBleeding, false),
-        ),
-        (
-            "_vs_immobilised_enemies",
-            ModTag::Cond(C::EnemyImmobilised, false),
-        ),
-        (
-            "_vs_rare_or_unique_enemies",
-            ModTag::Cond(C::EnemyRareOrUnique, false),
-        ),
-        (
-            "_vs_unique_enemies",
-            ModTag::Cond(C::EnemyRareOrUnique, false),
-        ),
-        (
-            "_if_10_red_supports_socketed",
-            ModTag::VarThresh {
-                var: crate::rules::ScenarioVar::RedSupportsSocketed,
-                op: crate::rules::CmpOp::Ge,
-                val: 10.0,
-            },
-        ),
-        (
-            "_if_10_green_supports_socketed",
-            ModTag::VarThresh {
-                var: crate::rules::ScenarioVar::GreenSupportsSocketed,
-                op: crate::rules::CmpOp::Ge,
-                val: 10.0,
-            },
-        ),
-        (
-            "_if_10_blue_supports_socketed",
-            ModTag::VarThresh {
-                var: crate::rules::ScenarioVar::BlueSupportsSocketed,
-                op: crate::rules::CmpOp::Ge,
-                val: 10.0,
-            },
-        ),
+    #[rustfmt::skip]
+    const SUFFIXES: &[(&[&str], ModTag)] = &[
+        (&["_while_stationary", "_while_not_moving"], Cond(C::WhileMoving, true)),
+        (&["_while_moving"], Cond(C::WhileMoving, false)),
+        (&["_while_surrounded"], Cond(C::WhileSurrounded, false)),
+        (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
+        (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
+        (&["_while_leeching", "_while_mana_leeching"], Cond(C::WhileLeeching, false)),
+        (&["_when_on_low_life", "_while_on_low_life", "_on_low_life"], Cond(C::OnLowLife, false)),
+        (&["_when_not_on_full_life", "_while_not_on_full_life"], Cond(C::OnFullLife, true)),
+        (&["_when_on_full_life", "_while_on_full_life", "_on_full_life"], Cond(C::OnFullLife, false)),
+        (&["_when_on_low_mana", "_while_on_low_mana", "_on_low_mana"], Cond(C::OnLowMana, false)),
+        (&["_during_flask_effect", "_while_using_flask"], Cond(C::DuringFlask, false)),
+        (&["_if_have_crit_recently", "_if_have_crit_in_past_8_seconds", "_if_you_have_dealt_a_critical_strike_recently"], Cond(C::CritRecently, false)),
+        (&["_if_have_not_dealt_critical_strike_recently"], Cond(C::CritRecently, true)),
+        (&["_if_blocked_recently"], Cond(C::BlockedRecently, false)),
+        (&["_if_hit_recently", "_if_stunned_recently", "_if_have_been_hit_recently"], Cond(C::BeenHitRecently, false)),
+        (&["_if_not_been_hit_recently", "_if_you_havent_been_hit_recently", "_if_energy_shield_recharge_started_in_past_2_seconds"], Cond(C::NotHitRecently, false)),
+        (&["_if_used_life_flask_in_past_8_seconds", "_if_used_life_flask_in_past_10_seconds"], Cond(C::UsedLifeFlaskRecently, false)),
+        (&["_while_shapeshifted"], Cond(C::Shapeshifted, false)),
+        (&["_if_you_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, false)),
+        (&["_while_affected_by_damaging_ailment"], Cond(C::AffectedByDamagingAilment, false)),
+        (&["_while_using_charm"], Cond(C::CharmActive, false)),
+        (&["_while_channelling"], Cond(C::Channelling, false)),
+        (&["_while_totem_active"], Cond(C::TotemActive, false)),
+        (&["_while_ally_in_presence"], Cond(C::HasAllyInPresence, false)),
+        (&["_vs_chilled_enemies"], Cond(C::EnemyChilled, false)),
+        (&["_vs_ignited_enemies"], Cond(C::EnemyIgnited, false)),
+        (&["_against_enemies_on_high_alert"], Cond(C::EnemyHighAlert, false)),
+        (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
+        (&["_if_have_stunned_an_enemy_recently", "_vs_stunned_enemies"], Cond(C::EnemyDazed, false)),
+        (&["_if_you_have_hit_an_enemy_recently", "_if_enemy_hit_recently"], Cond(C::MeleeHitRecently, false)),
+        (&["_if_enemy_killed_recently"], Cond(C::KilledRecently, false)),
+        (&["_if_used_mana_flask_in_past_8_seconds"], Cond(C::UsedManaFlaskRecently, false)),
+        (&["_if_consumed_endurance_charge_recently"], Cond(C::ConsumedEnduranceChargeRecently, false)),
+        (&["_if_consumed_power_charge_in_past_8_seconds"], Cond(C::ConsumedPowerChargeRecently, false)),
+        (&["_if_consumed_frenzy_charge_recently"], Cond(C::ConsumedFrenzyChargeRecently, false)),
+        (&["_vs_blinded_enemies"], Cond(C::EnemyBlinded, false)),
+        (&["_vs_hindered_enemies"], Cond(C::EnemyHindered, false)),
+        (&["_vs_heavy_stunned_enemies", "_vs_immobilised_enemies"], Cond(C::EnemyImmobilised, false)),
+        (&["_vs_cursed_enemies"], Cond(C::EnemyCursed, false)),
+        (&["_vs_frozen_enemies"], Cond(C::EnemyFrozen, false)),
+        (&["_vs_bleeding_enemies"], Cond(C::EnemyBleeding, false)),
+        (&["_vs_rare_or_unique_enemies", "_vs_unique_enemies"], Cond(C::EnemyRareOrUnique, false)),
+        (&["_while_you_have_energy_shield"], ModTag::StatThresh {stat: StatRef::MaxEs, op: CmpOp::Gt, val: 0.}),
+        (&["_if_10_red_supports_socketed"], ModTag::VarThresh { var: V::RedSupportsSocketed, op: CmpOp::Ge, val: 10. }),
+        (&["_if_10_green_supports_socketed"], ModTag::VarThresh { var: V::GreenSupportsSocketed, op: CmpOp::Ge, val: 10. }),
+        (&["_if_10_blue_supports_socketed"], ModTag::VarThresh { var: V::BlueSupportsSocketed, op: CmpOp::Ge, val: 10. }),
     ];
-
-    let (stem, tag) = cond_suffixes
-        .iter()
-        .find_map(|(sfx, t)| stat_id.strip_suffix(sfx).map(|st| (st, t.clone())))?;
+    let (stem, tag) = SUFFIXES.iter().find_map(|(aliases, tag)| {
+        aliases
+            .iter()
+            .find_map(|s| stat_id.strip_suffix(s))
+            .map(|stem| (stem, tag))
+    })?;
 
     let lookup = |k: &str| single.get(k);
     let base_ops = lookup(stem)
