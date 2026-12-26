@@ -542,6 +542,9 @@ export function ItemsPanel({
                         <option value="combined_dps">
                           {t("metric.combined_dps")}
                         </option>
+                        <option value="minion_dps">
+                          {t("metric.minion_dps")}
+                        </option>
                         <option value="ehp">{t("metric.ehp")}</option>
                         <option value="armour">{t("metric.armour")}</option>
                         <option value="evasion">{t("metric.evasion")}</option>

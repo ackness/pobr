@@ -1190,6 +1190,15 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            // Companion-only base attributes (e.g. SquireCompanionPlayer's `additional_all_attributes`)
+            // belong to the companion via `resolve_squire()`, never the player's own attribute pool.
+            if set
+                .implicit_stats
+                .iter()
+                .any(|s| s == "mercenary_companion_equipment_and_skill_restriction")
+            {
+                slots.retain(|s| s.stat_id != "additional_all_attributes");
+            }
             // Skills with an inherent poison burst secondary set (e.g. Poisonburst Arrow) always poison on hit.
             if let Some(sec) = (set_i == 0).then(|| pack.skill_set(eid, 1)).flatten()
                 && sec

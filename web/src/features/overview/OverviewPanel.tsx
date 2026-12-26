@@ -15,9 +15,13 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
+import {
+  applySkillGroupToBuild,
+  useBuild,
+  type WorkbenchRoute,
+} from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue } from "../../engine/format";
-import { PAPER_SLOT_MAP, cloneBuildSpec } from "../../engine/presets";
+import { PAPER_SLOT_MAP } from "../../engine/presets";
 import type { BuildPatch, MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
@@ -81,15 +85,7 @@ export function OverviewPanel() {
       for (const grp of skillGroups.slice(0, 8)) {
         const mainGem = grp.gems.find((g) => !g.isSupport && g.enabled && g.skillId);
         if (!mainGem) continue;
-        const spec = cloneBuildSpec(build);
-        spec.skill_level = [mainGem.skillId, mainGem.level];
-        spec.skill_quality = mainGem.quality;
-        spec.skill_set_index = mainGem.statSetIndex;
-        const sups = grp.gems.filter((g) => g.isSupport && g.enabled && g.skillId);
-        spec.linked_supports = sups.map((g) => g.skillId);
-        spec.linked_support_levels = sups
-          .filter((g) => g.level > 1)
-          .map((g) => [g.skillId, g.level]);
+        const spec = applySkillGroupToBuild(build, grp);
         try {
           const r = await evalSpec(spec, ctrl.signal);
           if (!alive) return;
@@ -450,12 +446,27 @@ export function OverviewPanel() {
   ];
   const showBuildGuide = checklistItems.some((c) => !c.done);
 
-  const maxGroupDps = Math.max(1, ...Object.values(groupDps));
   const useMinionHero =
     (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0;
   const heroMetric: MetricId = useMinionHero ? "minion_dps" : "combined_dps";
   const heroVal = metrics[heroMetric];
   const heroBase = baseline?.metrics[heroMetric];
+
+  // Unified skill DPS lookup used identically for sorting, bar scaling, and display
+  // so clicking a skill NEVER swaps its row position!
+  const getGroupDisplayDps = (grp: (typeof skillGroups)[number]): number => {
+    if (grp.id === activeSkillGroupId) {
+      const live = useMinionHero
+        ? (metrics.minion_dps ?? 0)
+        : (metrics.combined_dps ?? 0);
+      return live > 0 ? live : (groupDps[grp.id] ?? 0);
+    }
+    return groupDps[grp.id] ?? 0;
+  };
+  const maxGroupDps = Math.max(
+    1,
+    ...skillGroups.map((g) => getGroupDisplayDps(g)),
+  );
   const shownStageName = /^Stage\s+(\d+)$/i.test(activeStageName)
     ? t("library.stageIndex", {
         index: Number(activeStageName.match(/\d+/)?.[0] ?? 1),
@@ -702,32 +713,17 @@ export function OverviewPanel() {
               </div>
             ) : (
               <div className="space-y-1.5">
-                {[...skillGroups]
+                {skillGroups
+                  .map((grp, origIdx) => ({ grp, origIdx, dps: getGroupDisplayDps(grp) }))
                   .sort((a, b) => {
-                    const da =
-                      a.id === activeSkillGroupId
-                        ? (metrics.combined_dps ?? groupDps[a.id] ?? 0)
-                        : (groupDps[a.id] ?? 0);
-                    const db =
-                      b.id === activeSkillGroupId
-                        ? (metrics.combined_dps ?? groupDps[b.id] ?? 0)
-                        : (groupDps[b.id] ?? 0);
-                    if (Math.abs(db - da) > 0.5) return db - da;
-                    if (a.id === activeSkillGroupId) return -1;
-                    if (b.id === activeSkillGroupId) return 1;
-                    return 0;
+                    if (Math.abs(b.dps - a.dps) > 0.5) return b.dps - a.dps;
+                    return a.origIdx - b.origIdx;
                   })
                   .slice(0, 8)
-                  .map((grp) => {
+                  .map(({ grp, dps }) => {
                   const mainGem =
                     grp.gems.find((g) => !g.isSupport && g.skillId) ?? grp.gems[0];
                   const active = grp.id === activeSkillGroupId;
-                  const activeDps = useMinionHero
-                    ? (metrics.minion_dps ?? 0)
-                    : (metrics.combined_dps ?? 0);
-                  const dps = active
-                    ? (activeDps || groupDps[grp.id] || 0)
-                    : (groupDps[grp.id] ?? 0);
                   const pct = maxGroupDps > 0 ? Math.min(100, (dps / maxGroupDps) * 100) : 0;
                   const entry = mainGem?.skillId
                     ? catalog?.skillById.get(mainGem.skillId)

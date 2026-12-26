@@ -25,6 +25,36 @@ export interface TreeCameraCommand {
   nodeId?: number;
 }
 
+export type TreeWeaponViewMode = "all" | "shared" | 1 | 2 | 3;
+
+/** Colorblind-safe (Okabe-Ito + luminance + dash pattern) encoding for PoE2 Weapon Sets 1/2/3. */
+export const WEAPON_SET_STYLES: Record<
+  1 | 2 | 3,
+  {
+    color: string;
+    glow: string;
+    dash: readonly number[];
+    minScreenDash: readonly number[];
+    svgDash?: string;
+  }
+> = {
+  1: { color: "#38bdf8", glow: "rgba(56, 189, 248, 0.32)", dash: [], minScreenDash: [] },
+  2: {
+    color: "#fb923c",
+    glow: "rgba(251, 146, 60, 0.32)",
+    dash: [46, 32],
+    minScreenDash: [8, 5.5],
+    svgDash: "5 3",
+  },
+  3: {
+    color: "#f8fafc",
+    glow: "rgba(248, 250, 252, 0.34)",
+    dash: [18, 28],
+    minScreenDash: [3.2, 5],
+    svgDash: "2 2.5",
+  },
+};
+
 export interface TreeHoverState {
   node: UiPassiveNode;
   path: number[];
@@ -52,7 +82,13 @@ interface TreeCanvasProps {
   attrChoiceMap: ReadonlyMap<number, string>;
   searchMatches: ReadonlySet<number>;
   powerScores: ReadonlyMap<number, number>;
+  topPowerRanks?: ReadonlyMap<number, number>;
   plannedRoute: readonly number[];
+  weaponSetNodes?: readonly [readonly number[], readonly number[], readonly number[]];
+  weaponViewMode?: TreeWeaponViewMode;
+  exclusiveOnly?: boolean;
+  filledJewelSockets?: ReadonlySet<number>;
+  attrBadges?: readonly [string, string, string];
   className?: string;
   activeAscId?: string | null;
   startNode?: number;
@@ -88,7 +124,13 @@ export function TreeCanvas({
   attrChoiceMap,
   searchMatches,
   powerScores,
+  topPowerRanks,
   plannedRoute,
+  weaponSetNodes,
+  weaponViewMode = "all",
+  exclusiveOnly = false,
+  filledJewelSockets,
+  attrBadges = ["S", "D", "I"],
   className,
   activeAscId,
   startNode,
@@ -117,6 +159,38 @@ export function TreeCanvas({
   const [drawTick, setDrawTick] = useState(0);
 
   const plannedSet = useMemo(() => new Set(plannedRoute), [plannedRoute]);
+
+  // Weapon-set visibility lens (all / shared / 1 / 2 / 3 + exclusiveOnly)
+  const weaponView = useMemo(() => {
+    const allOwner = new Map<number, 1 | 2 | 3>();
+    const visibleOwner = new Map<number, 1 | 2 | 3>();
+    const lists = weaponSetNodes ?? [[], [], []];
+    ([1, 2, 3] as const).forEach((set) => {
+      for (const id of lists[set - 1] ?? []) allOwner.set(id, set);
+    });
+    const visibleSets: Array<1 | 2 | 3> =
+      weaponViewMode === "shared"
+        ? []
+        : weaponViewMode === "all"
+          ? [1, 2, 3]
+          : [weaponViewMode];
+    for (const set of visibleSets) {
+      for (const id of lists[set - 1] ?? []) visibleOwner.set(id, set);
+    }
+    const showShared = weaponViewMode === "shared" || !exclusiveOnly;
+    const dimShared =
+      showShared && weaponViewMode !== "shared" && visibleOwner.size > 0;
+    const visibleAllocated = new Set<number>();
+    if (showShared) {
+      for (const id of allocated) {
+        if (!allOwner.has(id)) visibleAllocated.add(id);
+      }
+    }
+    for (const id of visibleOwner.keys()) {
+      visibleAllocated.add(id);
+    }
+    return { allOwner, visibleOwner, visibleAllocated, dimShared, showShared };
+  }, [allocated, weaponSetNodes, weaponViewMode, exclusiveOnly]);
 
   // Filter strictly to visible main-tree + selected-ascendancy nodes & same-plane edges (ZERO spiderweb lines!)
   const graph = useMemo(() => {
@@ -489,6 +563,7 @@ export function TreeCanvas({
     // 2. Edges (main plane & active ascendancy plane only — ZERO spiderwebs!)
     const hoverPathSet = new Set(hoverPathRef.current);
     const maxPower = Math.max(0.0001, ...powerScores.values());
+    const invScale = 1 / Math.max(cam.scale, 0.01);
 
     ctx.lineCap = "round";
     for (const [a, b] of graph.edges) {
@@ -501,7 +576,14 @@ export function TreeCanvas({
         continue;
       }
 
-      const bothAlloc = allocated.has(a.id) && allocated.has(b.id);
+      const bothVisAlloc =
+        weaponView.visibleAllocated.has(a.id) &&
+        weaponView.visibleAllocated.has(b.id);
+      const ownerA = weaponView.visibleOwner.get(a.id);
+      const ownerB = weaponView.visibleOwner.get(b.id);
+      const crossSet =
+        ownerA !== undefined && ownerB !== undefined && ownerA !== ownerB;
+      const wsSet = !crossSet ? (ownerA ?? ownerB) : undefined;
       const onHover =
         (hoverPathSet.has(a.id) || allocated.has(a.id)) &&
         (hoverPathSet.has(b.id) || allocated.has(b.id)) &&
@@ -511,17 +593,34 @@ export function TreeCanvas({
         (plannedSet.has(b.id) || allocated.has(b.id)) &&
         (plannedSet.has(a.id) || plannedSet.has(b.id));
 
+      ctx.setLineDash([]);
       if (onHover) {
         ctx.strokeStyle = "#f2c86b";
         ctx.lineWidth = Math.max(16, 3.2 / cam.scale);
       } else if (onPlan) {
-        ctx.strokeStyle = "#4cd6b5";
+        ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = Math.max(15, 3.0 / cam.scale);
-      } else if (bothAlloc) {
-        ctx.strokeStyle = "#d8b66f";
-        ctx.lineWidth = Math.max(13, 2.5 / cam.scale);
+      } else if (bothVisAlloc && wsSet !== undefined) {
+        const st = WEAPON_SET_STYLES[wsSet];
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = Math.max(16, 3.1 / cam.scale);
+        if (st.dash.length > 0) {
+          ctx.lineCap = "butt";
+          ctx.setLineDash(
+            st.dash.map((w, i) =>
+              Math.max(w, (st.minScreenDash[i] ?? 0) * invScale),
+            ),
+          );
+        }
+      } else if (bothVisAlloc && !crossSet) {
+        ctx.strokeStyle = weaponView.dimShared
+          ? "rgba(216, 182, 111, 0.34)"
+          : "#d8b66f";
+        ctx.lineWidth = weaponView.dimShared
+          ? Math.max(9, 1.6 / cam.scale)
+          : Math.max(13, 2.5 / cam.scale);
       } else {
-        ctx.strokeStyle = "rgba(126, 134, 152, 0.28)";
+        ctx.strokeStyle = "rgba(126, 134, 152, 0.25)";
         ctx.lineWidth = Math.max(6, 1.0 / cam.scale);
       }
 
@@ -529,7 +628,9 @@ export function TreeCanvas({
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
+      ctx.lineCap = "round";
     }
+    ctx.setLineDash([]);
 
     // 3. Nodes
     const showIcons = cam.scale >= 0.045;
@@ -538,25 +639,64 @@ export function TreeCanvas({
         continue;
       }
       const r = nodeRadius(n.kind);
-      const isAlloc = allocated.has(n.id);
+      const isRawAlloc = allocated.has(n.id);
+      const wsOwner = weaponView.visibleOwner.get(n.id);
+      const isAlloc = weaponView.visibleAllocated.has(n.id);
+      const isDimShared =
+        isAlloc && wsOwner === undefined && weaponView.dimShared;
+      const isHiddenSet = isRawAlloc && !isAlloc;
       const isCan = canAllocate.has(n.id);
       const isHovered = hoverNodeRef.current?.id === n.id;
       const isOnHoverPath = hoverPathSet.has(n.id);
       const isOnPlan = plannedSet.has(n.id);
       const isMatched = searchMatches.size > 0 && searchMatches.has(n.id);
       const power = powerScores.get(n.id);
+      const powerRank = topPowerRanks?.get(n.id);
 
-      // Node Power heatmap glow
+      // Colorblind-safe Viridis/Cividis Node Power heatmap glow (Cyan-Blue -> Vivid Yellow, zero red-green!)
       if (power !== undefined && power > 0) {
         const norm = Math.min(1, power / maxPower);
-        const hr = r * (1.75 + norm * 1.15);
-        const grad = ctx.createRadialGradient(n.x, n.y, r * 0.4, n.x, n.y, hr);
-        grad.addColorStop(0, `rgba(107, 196, 130, ${0.22 + norm * 0.55})`);
-        grad.addColorStop(1, "rgba(107, 196, 130, 0)");
+        const hr = r * (1.85 + norm * 1.35);
+        const hiColor =
+          norm >= 0.65
+            ? `rgba(253, 224, 71, ${0.38 + norm * 0.45})`
+            : `rgba(56, 189, 248, ${0.28 + norm * 0.45})`;
+        const grad = ctx.createRadialGradient(n.x, n.y, r * 0.35, n.x, n.y, hr);
+        grad.addColorStop(0, hiColor);
+        grad.addColorStop(1, "rgba(56, 189, 248, 0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(n.x, n.y, hr, 0, Math.PI * 2);
         ctx.fill();
+
+        ctx.strokeStyle = norm >= 0.65 ? "#fde047" : "#38bdf8";
+        ctx.lineWidth = Math.max(11, (2.2 + norm * 1.4) / cam.scale);
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * (1.28 + norm * 0.25), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Colorblind-safe Weapon Set 1 / 2 / 3 node halo
+      if (wsOwner !== undefined) {
+        const st = WEAPON_SET_STYLES[wsOwner];
+        ctx.fillStyle = st.glow;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * 1.72, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = Math.max(14, 2.8 / cam.scale);
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * 1.32, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Filled Jewel Socket highlight ring
+      if (n.kind === "jewel_socket" && filledJewelSockets?.has(n.id)) {
+        ctx.strokeStyle = "#60a5fa";
+        ctx.lineWidth = Math.max(12, 2.4 / cam.scale);
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * 1.36, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       // Planned N-point route halo
@@ -652,28 +792,80 @@ export function TreeCanvas({
       }
 
       if (!drewFrame) {
-        ctx.strokeStyle = isAlloc
-          ? "#d8b66f"
-          : isOnPlan
-            ? "#4cd6b5"
-            : isCan
-              ? "#9ba3b4"
-              : "#3e424c";
-        ctx.lineWidth = isAlloc || isOnPlan ? 9 : 5;
+        ctx.strokeStyle =
+          wsOwner !== undefined
+            ? WEAPON_SET_STYLES[wsOwner].color
+            : isAlloc
+              ? isDimShared
+                ? "rgba(216, 182, 111, 0.45)"
+                : "#d8b66f"
+              : isOnPlan
+                ? "#38bdf8"
+                : isHiddenSet
+                  ? "rgba(120, 128, 145, 0.35)"
+                  : isCan
+                    ? "#9ba3b4"
+                    : "#3e424c";
+        ctx.lineWidth = wsOwner !== undefined || isAlloc || isOnPlan ? 9 : 5;
         ctx.beginPath();
         ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      // Attribute node S/D/I badge when zoomed in
-      if (n.is_attr && isAlloc && cam.scale >= 0.08) {
-        const ch = (attrChoiceMap.get(n.id) ?? "str").toUpperCase().slice(0, 1);
-        ctx.fillStyle =
-          ch === "S" ? "#ef7a68" : ch === "D" ? "#6bc482" : "#75b9ef";
-        ctx.font = `bold ${Math.round(r * 0.95)}px sans-serif`;
+      // Weapon-set numeric pill badge (`1` / `2` / `3`) so colorblind players identify sets without color
+      if (wsOwner !== undefined) {
+        const st = WEAPON_SET_STYLES[wsOwner];
+        const br = Math.max(r * 0.55, 8.5 / cam.scale);
+        const bx = n.x + r * 0.9;
+        const by = n.y - r * 0.9;
+        ctx.fillStyle = "#0a0c10";
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = Math.max(5, 1.4 / cam.scale);
+        ctx.stroke();
+        ctx.fillStyle = st.color;
+        ctx.font = `bold ${Math.round(br * 1.25)}px sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(ch, n.x, n.y + (drewIcon ? r * 1.35 : 0));
+        ctx.fillText(String(wsOwner), bx, by + br * 0.04);
+      }
+
+      // Top-5 heatmap rank badge (`#1`..`#5`) for colorblind-friendly power readability
+      if (powerRank !== undefined && powerRank <= 5) {
+        const br = Math.max(r * 0.58, 9.5 / cam.scale);
+        const bx = n.x - r * 0.95;
+        const by = n.y - r * 0.95;
+        ctx.fillStyle = "#0b0d12";
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = Math.max(5, 1.5 / cam.scale);
+        ctx.stroke();
+        ctx.fillStyle = "#fde047";
+        ctx.font = `bold ${Math.round(br * 1.05)}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(powerRank), bx, by + br * 0.04);
+      }
+
+      // Attribute node localized badge when zoomed in
+      if (n.is_attr && isAlloc && cam.scale >= 0.08) {
+        const ch = (attrChoiceMap.get(n.id) ?? "str").toLowerCase();
+        const badgeText =
+          ch === "dex"
+            ? attrBadges[1]
+            : ch === "int"
+              ? attrBadges[2]
+              : attrBadges[0];
+        ctx.fillStyle =
+          ch === "dex" ? "#6bc482" : ch === "int" ? "#75b9ef" : "#ef7a68";
+        ctx.font = `bold ${Math.round(r * 0.92)}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(badgeText, n.x, n.y + (drewIcon ? r * 1.35 : 0));
       }
     }
 
@@ -688,7 +880,11 @@ export function TreeCanvas({
     attrChoiceMap,
     searchMatches,
     powerScores,
+    topPowerRanks,
     plannedSet,
+    weaponView,
+    filledJewelSockets,
+    attrBadges,
     className,
     activeAscId,
     drawTick,

@@ -239,6 +239,9 @@ interface BuildContextValue {
   ) => void;
   vaultItems: ParsedItemMeta[];
   slotItemIds: Partial<Record<PaperSlotId, string>>;
+  jewelSocketItemIds: Record<number, string>;
+  weaponSetNodes: [number[], number[], number[]];
+  activeWeaponSet: 1 | 2 | 3;
   upsertVaultItem: (item: ParsedItemMeta, equipToSlot?: PaperSlotId) => void;
   deleteVaultItem: (itemId: string) => void;
   customModsText: string;
@@ -283,7 +286,11 @@ interface BuildContextValue {
     attrChoices?: Array<[number, string]>,
   ) => void;
   setAttributeChoice: (nodeId: number, attr: "str" | "dex" | "int") => void;
-  setJewelSocketPackets: (nodeId: number, packets: SourcePacket[]) => void;
+  setJewelSocketPackets: (
+    nodeId: number,
+    packets: SourcePacket[],
+    vaultItemId?: string | null,
+  ) => void;
   equipPaperSlotBase: (paperSlot: PaperSlotId, baseId: string) => void;
   removePaperSlotBase: (paperSlot: PaperSlotId) => void;
   applyDecodedSlotItem: (
@@ -374,8 +381,8 @@ function detectEnemyTier(sc: ScenarioSpec | undefined): EnemyTierId {
   return "mapping";
 }
 
-/** Synchronizes a chosen ParsedSkillGroup into `BuildSpec`'s active skill & linked supports. */
-function applySkillGroupToBuild(
+/** Synchronizes a chosen ParsedSkillGroup into `BuildSpec`'s active skill, minion/squire, & linked supports. */
+export function applySkillGroupToBuild(
   prev: BuildSpec,
   group: ParsedSkillGroup,
 ): BuildSpec {
@@ -390,6 +397,16 @@ function applySkillGroupToBuild(
     next.skill_level = [chosenActive.skillId, chosenActive.level];
     next.skill_quality = chosenActive.quality;
     next.skill_set_index = chosenActive.statSetIndex;
+    if (chosenActive.skillId === "SquireCompanionPlayer") {
+      next.has_squire = true;
+      delete next.active_minion;
+    } else if (chosenActive.skillMinion) {
+      next.active_minion = [
+        chosenActive.skillMinion,
+        chosenActive.level,
+        chosenActive.skillMinionSkill ?? 1,
+      ];
+    }
   }
   const enabledSupports = group.gems.filter(
     (g) => g.isSupport && g.enabled && g.skillId,
@@ -499,6 +516,10 @@ export function BuildProvider({
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
   const vaultItems = activeStage.vaultItems ?? [];
   const slotItemIds = activeStage.slotItemIds ?? {};
+  const jewelSocketItemIds = activeStage.jewelSocketItemIds ?? {};
+  const weaponSetNodes: [number[], number[], number[]] =
+    activeStage.weaponSetNodes ?? [[], [], []];
+  const activeWeaponSet: 1 | 2 | 3 = activeStage.activeWeaponSet ?? 1;
   const customModsText = activeStage.customModsText ?? "";
   const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);
   const stageKey = `${activeBuild.id}:${activeStage.id}`;
@@ -1299,6 +1320,9 @@ export function BuildProvider({
         vaultItems: xmlMeta?.items ?? [],
         slotItemIds: xmlMeta?.slotItemIds ?? {},
         slotItemTexts: {},
+        jewelSocketItemIds: xmlMeta?.jewelSocketItemIds ?? {},
+        weaponSetNodes: xmlMeta?.weaponSetNodes ?? [[], [], []],
+        activeWeaponSet: xmlMeta?.activeWeaponSet ?? 1,
         customModsText: "",
       };
 
@@ -1521,16 +1545,28 @@ export function BuildProvider({
   );
 
   const setJewelSocketPackets = useCallback(
-    (nodeId: number, packets: SourcePacket[]) => {
-      commitBuild((prev) => {
-        const next = cloneBuildSpec(prev);
+    (nodeId: number, packets: SourcePacket[], vaultItemId?: string | null) => {
+      updateStage((stage) => {
+        const next = cloneBuildSpec(stage.build);
         const list = (next.socketed_jewels ?? []).filter(([id]) => id !== nodeId);
         if (packets.length > 0) list.push([nodeId, packets]);
         next.socketed_jewels = list;
-        return next;
+        const nextSocketIds = { ...(stage.jewelSocketItemIds ?? {}) };
+        if (packets.length === 0) {
+          delete nextSocketIds[nodeId];
+        } else if (vaultItemId) {
+          nextSocketIds[nodeId] = vaultItemId;
+        } else if (vaultItemId === null) {
+          delete nextSocketIds[nodeId];
+        }
+        return {
+          ...stage,
+          build: next,
+          jewelSocketItemIds: nextSocketIds,
+        };
       });
     },
-    [commitBuild],
+    [updateStage],
   );
 
   const equipPaperSlotBase = useCallback(
@@ -1882,6 +1918,9 @@ export function BuildProvider({
       updateSkillGroup,
       vaultItems,
       slotItemIds,
+      jewelSocketItemIds,
+      weaponSetNodes,
+      activeWeaponSet,
       upsertVaultItem,
       deleteVaultItem,
       customModsText,
@@ -2000,6 +2039,9 @@ export function BuildProvider({
       updateSkillGroup,
       vaultItems,
       slotItemIds,
+      jewelSocketItemIds,
+      weaponSetNodes,
+      activeWeaponSet,
       upsertVaultItem,
       deleteVaultItem,
       customModsText,

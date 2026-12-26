@@ -185,8 +185,19 @@ function formatTagLabel(tag: string, locale: Locale): string {
   return locale === "zh-CN" ? entry[1] : locale === "zh-TW" ? entry[2] : entry[0];
 }
 
+const PROP_VALUE_MAP: Record<string, Record<Locale, string>> = {
+  small: { en: "Small", "zh-CN": "小", "zh-TW": "小" },
+  medium: { en: "Medium", "zh-CN": "中", "zh-TW": "中" },
+  large: { en: "Large", "zh-CN": "大", "zh-TW": "大" },
+  "very large": { en: "Very Large", "zh-CN": "极大", "zh-TW": "極大" },
+};
+
 function formatPropLabel(label: string, locale: Locale): string {
   return PROP_LABEL_MAP[label.toLowerCase()]?.[locale] ?? label;
+}
+
+function formatPropValue(value: string, locale: Locale): string {
+  return PROP_VALUE_MAP[value.trim().toLowerCase()]?.[locale] ?? value;
 }
 
 function fallbackModLines(item: ParsedItemMeta): ParsedModLine[] {
@@ -526,7 +537,9 @@ export function Poe2ItemFrame({
             {propsList.slice(0, compact ? 3 : 6).map((p, idx) => (
               <div key={idx} className="truncate">
                 {useTranslated ? formatPropLabel(p.label, locale) : p.label}:{" "}
-                <span className="text-fg font-mono">{p.value}</span>
+                <span className="text-fg font-mono">
+                  {useTranslated ? formatPropValue(p.value, locale) : p.value}
+                </span>
               </div>
             ))}
             {item.sockets ? (

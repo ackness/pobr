@@ -53,6 +53,8 @@ export interface ParsedGemMeta {
   enabled: boolean;
   statSetIndex: number;
   isSupport: boolean;
+  skillMinion?: string;
+  skillMinionSkill?: number;
 }
 
 export interface ParsedSkillGroup {
@@ -96,6 +98,9 @@ export interface ParsedBuildMeta {
   skillGroups: ParsedSkillGroup[];
   items: ParsedItemMeta[];
   slotItemIds: Partial<Record<PaperSlotId, string>>;
+  jewelSocketItemIds: Record<number, string>;
+  weaponSetNodes: [number[], number[], number[]];
+  activeWeaponSet: 1 | 2 | 3;
 }
 
 const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
@@ -394,6 +399,8 @@ export async function parsePob2CodeMetadata(
             (Number(g.getAttribute("statSetIndex") ?? "1") || 1) - 1,
           ),
           isSupport,
+          skillMinion: g.getAttribute("skillMinion") || undefined,
+          skillMinionSkill: Number(g.getAttribute("skillMinionSkill") ?? "0") || undefined,
         });
       }
       if (gems.length === 0) return;
@@ -411,6 +418,35 @@ export async function parsePob2CodeMetadata(
       });
     });
 
+    // Active Tree Spec: Jewel sockets (`<Sockets><Socket nodeId itemId/>`) & WeaponSet 1/2/3 nodes
+    const treeEl = doc.querySelector("Tree");
+    const activeSpecIdx = Math.max(
+      1,
+      Number(treeEl?.getAttribute("activeSpec") ?? "1") || 1,
+    );
+    const specEls = [...(treeEl?.querySelectorAll(":scope > Spec") ?? [])];
+    const activeSpec = specEls[activeSpecIdx - 1] ?? specEls[0] ?? null;
+
+    const jewelSocketItemIds: Record<number, string> = {};
+    for (const sock of activeSpec?.querySelectorAll(":scope > Sockets > Socket") ?? []) {
+      const nodeId = Number(sock.getAttribute("nodeId") ?? "0");
+      const itemId = sock.getAttribute("itemId") ?? "";
+      if (nodeId > 0 && itemId && itemId !== "0") {
+        jewelSocketItemIds[nodeId] = itemId;
+      }
+    }
+
+    const parseNodeCsv = (raw: string | null | undefined): number[] =>
+      (raw ?? "")
+        .split(",")
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0);
+    const weaponSetNodes: [number[], number[], number[]] = [
+      parseNodeCsv(activeSpec?.querySelector(":scope > WeaponSet1")?.getAttribute("nodes")),
+      parseNodeCsv(activeSpec?.querySelector(":scope > WeaponSet2")?.getAttribute("nodes")),
+      parseNodeCsv(activeSpec?.querySelector(":scope > WeaponSet3")?.getAttribute("nodes")),
+    ];
+
     // Items & active ItemSet slot mapping (supports weaponSet 1/2/3, Ring 3, Charm 4-5, Squire slots)
     const itemsEl = doc.querySelector("Items");
     const activeItemSetId = itemsEl?.getAttribute("activeItemSet") ?? "1";
@@ -420,7 +456,9 @@ export async function parsePob2CodeMetadata(
       itemSets[0];
 
     const slotItemIds: Partial<Record<PaperSlotId, string>> = {};
-    const weaponSet = Number(activeItemSet?.getAttribute("weaponSet") ?? "1") || 1;
+    const rawWs = Number(activeItemSet?.getAttribute("weaponSet") ?? "1") || 1;
+    const activeWeaponSet: 1 | 2 | 3 = rawWs === 2 ? 2 : rawWs === 3 ? 3 : 1;
+    const weaponSet = activeWeaponSet;
     const slotEls = [
       ...(activeItemSet?.querySelectorAll(":scope > Slot") ?? []),
       ...(itemsEl?.querySelectorAll(":scope > Slot") ?? []),
@@ -462,6 +500,9 @@ export async function parsePob2CodeMetadata(
       skillGroups,
       items,
       slotItemIds,
+      jewelSocketItemIds,
+      weaponSetNodes,
+      activeWeaponSet,
     };
   } catch {
     return null;

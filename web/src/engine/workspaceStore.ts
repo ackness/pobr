@@ -20,6 +20,10 @@ export interface BuildStageEntry {
   vaultItems?: ParsedItemMeta[];
   slotItemIds?: Partial<Record<PaperSlotId, string>>;
   slotItemTexts?: Record<string, string>;
+  /** Passive tree jewel socket bindings (`nodeId -> vault itemId`) & Weapon Set 1/2/3 exclusive nodes. */
+  jewelSocketItemIds?: Record<number, string>;
+  weaponSetNodes?: [number[], number[], number[]];
+  activeWeaponSet?: 1 | 2 | 3;
   /** Free-form custom modifier lines (applied via `custom_mods` packet). */
   customModsText?: string;
 }
@@ -64,6 +68,9 @@ export function createBlankStage(
     vaultItems: [],
     slotItemIds: {},
     slotItemTexts: {},
+    jewelSocketItemIds: {},
+    weaponSetNodes: [[], [], []],
+    activeWeaponSet: 1,
     customModsText: "",
   };
 }

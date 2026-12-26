@@ -985,4 +985,23 @@ Implicits: 0
     // Base 30% + 30% all elem res = 60% Squire elemental resist!
     approx(r_bare.metrics[&MetricId::MinionElemResist], 30.0);
     approx(r_full.metrics[&MetricId::MinionElemResist], 60.0);
+
+    // Selecting `SquireCompanionPlayer` as main active skill must NOT leak its
+    // `additional_all_attributes` (120 Str/Dex/Int for Squire gear reqs) into Player Life/Mana!
+    let r_p_before = Session::open_with_pack(imp.build.clone(), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
+    let mut sq_main = imp.build.clone();
+    sq_main.skill_level = Some(("SquireCompanionPlayer".into(), 20));
+    let r_p_after = Session::open_with_pack(sq_main, std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
+    approx(
+        r_p_before.metrics[&MetricId::MaxLife],
+        r_p_after.metrics[&MetricId::MaxLife],
+    );
+    approx(
+        r_p_before.metrics[&MetricId::MaxMana],
+        r_p_after.metrics[&MetricId::MaxMana],
+    );
 }
