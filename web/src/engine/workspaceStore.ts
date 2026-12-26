@@ -3,7 +3,7 @@ import type {
   ParsedSkillGroup,
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
-import type { PaperSlotId } from "./presets";
+import { createBlankBuild, type PaperSlotId } from "./presets";
 import type { BuildSpec, ImportSummary, MetricId } from "./types";
 
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
@@ -82,42 +82,11 @@ export function createBlankStage(
   };
 }
 
-export function loadWorkspace(
-  blankBuild: BuildSpec,
-  defaultBuildName: string,
-  defaultStageName: string,
-): WorkspaceState {
-  if (typeof window !== "undefined") {
-    try {
-      const raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<WorkspaceState>;
-        if (Array.isArray(parsed.builds) && parsed.builds.length > 0) {
-          const valid = parsed.builds.filter(
-            (b): b is SavedBuildEntry =>
-              Boolean(
-                b &&
-                  typeof b.id === "string" &&
-                  Array.isArray(b.stages) &&
-                  b.stages.length > 0,
-              ),
-          );
-          if (valid.length > 0) {
-            const activeId = valid.some((b) => b.id === parsed.activeId)
-              ? (parsed.activeId as string)
-              : valid[0]!.id;
-            return { activeId, builds: valid };
-          }
-        }
-      }
-    } catch {
-      // Ignore corrupt storage and start cleanly.
-    }
-  }
-  const stage = createBlankStage(blankBuild, defaultStageName);
+export function createBlankWorkspace(stageName: string): WorkspaceState {
+  const stage = createBlankStage(createBlankBuild(), stageName);
   const initial: SavedBuildEntry = {
     id: "build-1",
-    name: defaultBuildName,
+    name: "BD 1",
     updatedAt: Date.now(),
     activeStageId: stage.id,
     stages: [stage],
@@ -125,12 +94,37 @@ export function loadWorkspace(
   return { activeId: initial.id, builds: [initial] };
 }
 
-export function saveWorkspace(state: WorkspaceState): void {
-  if (typeof window === "undefined") return;
+export function loadWorkspace(stageName: string) {
+  try {
+    const raw = typeof window === "undefined" ? null : window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (raw === null) return { workspace: createBlankWorkspace(stageName), readFailed: false };
+
+    const parsed = JSON.parse(raw) as WorkspaceState;
+    let readFailed = false;
+    const builds = parsed.builds.flatMap((b) => {
+      if (typeof b?.id !== "string" || typeof b.name !== "string" || !Array.isArray(b.stages)) return [];
+      const stages = b.stages.filter((s) =>
+        typeof s?.id === "string" && typeof s.name === "string" && Number.isFinite(s.build?.level),
+      );
+      if (stages.length !== b.stages.length) readFailed = true;
+      return stages.length ? [{ ...b, stages }] : [];
+    });
+    if (builds.length) {
+      const activeId = builds.find((b) => b.id === parsed.activeId)?.id ?? builds[0].id;
+      return { workspace: { activeId, builds }, readFailed: readFailed || builds.length !== parsed.builds.length };
+    }
+  } catch {
+    // Keep unreadable storage intact until the user explicitly replaces it.
+  }
+  return { workspace: createBlankWorkspace(stageName), readFailed: true };
+}
+
+export function saveWorkspace(state: WorkspaceState): boolean {
   try {
     window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
-    // Ignore storage quota errors.
+    return false;
   }
 }
 

@@ -102,7 +102,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     localizeBase,
     locale,
   );
-  const edits = useBuildEdits(updateStage, commitBuild, adapter);
+  const edits = useBuildEdits(workspace, equipment.decodeItemText);
   const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
   const setActiveRoute = useCallback((route: WorkbenchRoute) => {
     setActiveRouteState(route);

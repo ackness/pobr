@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { Locale } from "../i18n/types";
+import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec } from "./presets";
 import { setReward } from "./questRewards";
 import {
@@ -8,9 +9,8 @@ import {
   type ConditionKey,
   type EngineAdapter,
   type ScenarioSpec,
-  type SourceSlot,
 } from "./types";
-import { type CommitBuild, type UpdateStage } from "./useWorkspace";
+import type { useWorkspace } from "./useWorkspace";
 import { createBlankStage } from "./workspaceStore";
 
 export type EnemyTierId = "mapping" | "boss" | "pinnacle" | "uber";
@@ -75,10 +75,10 @@ export function detectEnemyTier(sc: ScenarioSpec | undefined): EnemyTierId {
 }
 
 export function useBuildEdits(
-  updateStage: UpdateStage,
-  commitBuild: CommitBuild,
-  adapter: EngineAdapter,
+  { updateStage, commitBuild, activeStageRef }: ReturnType<typeof useWorkspace>,
+  decodeItemText: NonNullable<EngineAdapter["decodeItemText"]>,
 ) {
+  const customSeq = useRef(0);
   return useMemo(() => {
     const edit = (mutate: (draft: BuildSpec) => void) =>
       commitBuild((prev) => {
@@ -87,40 +87,56 @@ export function useBuildEdits(
         return draft;
       });
     return {
-      applyCustomMods: async (text: string, modLocale: Locale): Promise<number> => {
+      applyCustomMods: async (text: string, language: Locale, signal?: AbortSignal) => {
+        const current = ++customSeq.current;
+        const source = activeStageRef.current;
         const clean = text.trim();
-        let slots: SourceSlot[] = [];
-        if (clean && adapter.decodeItemText) {
-          const decoded = await adapter.decodeItemText(clean, modLocale, "jewellery");
-          slots = decoded.flatMap((d) => (d.status === "resolved" ? d.slots : []));
-        }
+        const locale = detectModLocale(clean, language);
+        const decoded = clean ? await decodeItemText(clean, locale, "jewellery", signal) : [];
+        if (signal?.aborted || current !== customSeq.current || source !== activeStageRef.current) return null;
+
+        const resolved = decoded.flatMap((line) =>
+          line.status === "resolved" && line.slots.length ? [line.slots] : [],
+        );
+        const lines = clean.split("\n").filter((line) => line.trim()).length;
+        const result = {
+          count: resolved.length,
+          skipped: Math.max(lines, decoded.length) - resolved.length,
+        };
+        if (clean && !result.count) return result;
+
+        const instance_id = "ui_custom_mods";
+        const keep = (entry: { instance_id: string }) => entry.instance_id !== instance_id;
+        if (
+          !clean && !source.customModsText &&
+          (source.build.packets ?? []).every(keep) && (source.build.import_unsupported ?? []).every(keep)
+        ) return result;
+
         updateStage((stage) => {
-          const nextBuild = cloneBuildSpec(stage.build);
-          const filtered = (nextBuild.packets ?? []).filter(
-            (p) => p.instance_id !== "ui_custom_mods",
-          );
-          if (slots.length > 0) {
-            filtered.push({
-              instance_id: "ui_custom_mods",
-              domain: { kind: "clipboard", slot: "jewellery", locale: modLocale },
-              slots,
-              provenance: {
-                entity_id: "custom_mods",
-                origin: "authored",
-                raw_text: clean,
-              },
+          const build = { ...stage.build, packets: (stage.build.packets ?? []).filter(keep) };
+          if (build.import_unsupported) build.import_unsupported = build.import_unsupported.filter(keep);
+          if (result.count) {
+            build.packets.push({
+              instance_id,
+              domain: { kind: "clipboard", slot: "jewellery", locale },
+              slots: resolved.flat(),
+              provenance: { entity_id: "custom_mods", origin: "authored", raw_text: clean },
             });
           }
-          nextBuild.packets = filtered;
-          return { ...stage, customModsText: text, build: nextBuild };
+          if (result.skipped) {
+            (build.import_unsupported ??= []).push({
+              instance_id, stat_id: "custom_mods", value: result.skipped, reason: "unresolved_custom_mods",
+            });
+          }
+          return { ...stage, customModsText: clean ? text : "", build };
         });
-        return slots.length;
+        return result;
       },
 
       setEnemyTier: (tier: EnemyTierId) => {
         const preset = ENEMY_TIER_SCENARIOS[tier];
         edit((next) => {
-          next.scenario = { ...(next.scenario ?? {}), ...preset };
+          next.scenario = { ...next.scenario, ...preset };
         });
       },
 
@@ -280,7 +296,7 @@ export function useBuildEdits(
 
       updateScenario: (patch: Partial<ScenarioSpec>) => {
         edit((next) => {
-          next.scenario = { ...(next.scenario ?? {}), ...patch };
+          next.scenario = { ...next.scenario, ...patch };
         });
       },
 
@@ -299,7 +315,7 @@ export function useBuildEdits(
           if (patch.base_es !== undefined) next.base_es = patch.base_es;
           if (patch.enemy_level !== undefined || patch.enemy_armour !== undefined) {
             next.scenario = {
-              ...(next.scenario ?? {}),
+              ...next.scenario,
               ...(patch.enemy_level !== undefined ? { enemy_level: patch.enemy_level } : {}),
               ...(patch.enemy_armour !== undefined ? { enemy_armour: patch.enemy_armour } : {}),
             };
@@ -323,5 +339,5 @@ export function useBuildEdits(
         );
       },
     };
-  }, [updateStage, commitBuild, adapter]);
+  }, [updateStage, commitBuild, activeStageRef, decodeItemText]);
 }

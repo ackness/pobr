@@ -4,6 +4,7 @@ import { createBlankBuild } from "./presets";
 import { type BuildSpec, type ImportSummary } from "./types";
 import {
   createBlankStage,
+  createBlankWorkspace,
   createEntryId,
   loadWorkspace,
   pushHistory,
@@ -13,13 +14,14 @@ import {
   type BuildStageEntry,
   type HistoryStack,
   type SavedBuildEntry,
-  type WorkspaceState,
 } from "./workspaceStore";
 
 export function useWorkspace() {
   const { t } = useI18n();
-  const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
-    loadWorkspace(createBlankBuild("Warrior"), "BD 1", t("library.defaultStageName")),
+  const [initial] = useState(() => loadWorkspace(t("library.defaultStageName")));
+  const [workspace, setWorkspace] = useState(initial.workspace);
+  const [saveError, setSaveError] = useState<"read" | "write" | null>(
+    initial.readFailed ? "read" : null,
   );
   const [history, setHistory] = useState<HistoryStack<BuildStageEntry>>({
     past: [],
@@ -39,9 +41,11 @@ export function useWorkspace() {
   const activeStageRef = useRef<BuildStageEntry>(activeStage);
   activeStageRef.current = activeStage;
 
-  useEffect(() => {
-    saveWorkspace(workspace);
-  }, [workspace]);
+  const paused = saveError === "read";
+  const save = useCallback(() => {
+    if (!paused) setSaveError(saveWorkspace(workspace) ? null : "write");
+  }, [workspace, paused]);
+  useEffect(save, [save]);
 
   /* ── Transactional Stage Updater with Full-Stage Undo/Redo (Build + Slots + Vault + Skills + Jewels) ── */
   const updateStage = useCallback(
@@ -117,6 +121,8 @@ export function useWorkspace() {
     commitBuild,
     workspace,
     setWorkspace,
+    saveError,
+    retrySave: paused ? () => setSaveError(null) : save,
     history,
     setHistory,
     undo,
@@ -130,6 +136,8 @@ export function useLibrary(
     activeStage,
     workspace,
     setWorkspace,
+    saveError,
+    retrySave,
     history,
     setHistory,
     undo,
@@ -200,24 +208,7 @@ export function useLibrary(
   const deleteBuild = useCallback(
     (id: string) => {
       setWorkspace((ws) => {
-        if (ws.builds.length <= 1) {
-          const freshStage = createBlankStage(
-            createBlankBuild("Warrior"),
-            t("library.defaultStageName"),
-          );
-          return {
-            activeId: "build-1",
-            builds: [
-              {
-                id: "build-1",
-                name: "BD 1",
-                updatedAt: Date.now(),
-                activeStageId: freshStage.id,
-                stages: [freshStage],
-              },
-            ],
-          };
-        }
+        if (ws.builds.length <= 1) return createBlankWorkspace(t("library.defaultStageName"));
         const remaining = ws.builds.filter((b) => b.id !== id);
         const activeId = ws.activeId === id ? remaining[0]!.id : ws.activeId;
         return { activeId, builds: remaining };
@@ -324,6 +315,8 @@ export function useLibrary(
   return {
     insertBuild,
     library: {
+      saveError,
+      retrySave,
       builds: workspace.builds,
       activeBuildId: activeBuild.id,
       activeBuildName: activeBuild.name,
