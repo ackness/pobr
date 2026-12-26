@@ -1334,12 +1334,10 @@ fn parse_item_mods_and_anoints(
             || line == "Cannot be used more than once per second"
             || line.ends_with(" to Maximum Quality")
             || (line.starts_with("Can roll ") && line.ends_with(" modifiers"))
-            || (line.starts_with("Allocates ")
-                && line.ends_with(" Jewel sockets")
-                && line["Allocates ".len()..]
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_digit))
+            || line
+                .strip_prefix("Allocates ")
+                .and_then(|rest| rest.strip_suffix(" Jewel sockets"))
+                .is_some_and(|n| n.bytes().next().is_some_and(|b| b.is_ascii_digit()))
         {
             continue;
         }
