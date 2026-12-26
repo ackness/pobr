@@ -152,6 +152,7 @@ export const en = {
   "cond.have_momentum": "Have Momentum",
   "cond.has_ice_bite": "Has Ice Bite",
   "cond.buff_lifetap": "Lifetap Active",
+  "cond.shield_wall_slammed": "Shield Wall Slammed",
   "cond.enemy_marked": "Enemy Marked",
   "cond.enemy_immobilised": "Enemy Immobilised",
   "cond.enemy_frozen": "Enemy Frozen",

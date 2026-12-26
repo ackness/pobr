@@ -6,8 +6,8 @@ use std::fs;
 use std::sync::Arc;
 
 use pobr_core::{
-    BuildSpec, GamePack, MetricId, Provenance, ScenarioInput, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, ConditionKey, GamePack, MetricId, Provenance, ScenarioInput, Session, SlotKind,
+    SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
 };
 
 fn load_pack() -> Option<Arc<GamePack>> {
@@ -864,28 +864,49 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         .expect("pack has a shield base item")
         .id
         .clone();
-    // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`).
-    let sw_base = |quality: u16| BuildSpec {
-        skill_level: Some(("ShieldWallPlayer".into(), 20)),
-        skill_quality: quality,
-        equipped_bases: vec![(SlotKind::Shield, shield_id.clone())],
-        item_armour_overrides: vec![(
-            SlotKind::Shield,
-            shield_id.clone(),
-            [1000.0, 0.0, 0.0, 25.0],
-        )],
-        ..Default::default()
+    // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`),
+    // gated on explicit `ConditionKey::ShieldWallSlammed` (default false).
+    let sw_base = |quality: u16, slammed: bool| {
+        let mut b = BuildSpec {
+            skill_level: Some(("ShieldWallPlayer".into(), 20)),
+            skill_quality: quality,
+            equipped_bases: vec![(SlotKind::Shield, shield_id.clone())],
+            item_armour_overrides: vec![(
+                SlotKind::Shield,
+                shield_id.clone(),
+                [1000.0, 0.0, 0.0, 25.0],
+            )],
+            ..Default::default()
+        };
+        if slammed {
+            b.scenario.conditions.insert(ConditionKey::ShieldWallSlammed);
+        }
+        b
     };
-    let r0 = Session::open_with_pack(sw_base(0), Arc::clone(&pack))
+    let r0_unslammed = Session::open_with_pack(sw_base(0, false), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MainHandAvgHit]);
-    let r20 = Session::open_with_pack(sw_base(20), Arc::clone(&pack))
+    let r20_unslammed = Session::open_with_pack(sw_base(20, false), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MainHandAvgHit]);
-    assert!(r0.metrics[&MetricId::MainHandAvgHit] > 0.0);
+    let r0_slammed = Session::open_with_pack(sw_base(0, true), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    let r20_slammed = Session::open_with_pack(sw_base(20, true), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r0_unslammed.metrics[&MetricId::MainHandAvgHit] > 0.0);
     approx(
-        r20.metrics[&MetricId::MainHandAvgHit],
-        r0.metrics[&MetricId::MainHandAvgHit] * 1.4,
+        r20_unslammed.metrics[&MetricId::MainHandAvgHit],
+        r0_unslammed.metrics[&MetricId::MainHandAvgHit],
+    );
+    approx(
+        r0_slammed.metrics[&MetricId::MainHandAvgHit],
+        r0_unslammed.metrics[&MetricId::MainHandAvgHit] * 2.0,
+    );
+    approx(
+        r20_slammed.metrics[&MetricId::MainHandAvgHit],
+        r0_slammed.metrics[&MetricId::MainHandAvgHit] * 1.4,
     );
 
     // ShieldBlockPlayer off-hand damage comes from `constant_stats` (`per_5_shield_armour`).
@@ -1813,7 +1834,7 @@ fn codex_recheck_regressions() {
     let r_sh0 = Session::open_with_pack(sh_base.clone(), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
-    let mut sh_brk = sh_base;
+    let mut sh_brk = sh_base.clone();
     sh_brk.packets.push(SourcePacket {
         instance_id: SourceInstanceId("sh_arm_break".into()),
         domain: SourceDomain::Item {
@@ -1830,8 +1851,17 @@ fn codex_recheck_regressions() {
     let r_sh1 = Session::open_with_pack(sh_brk, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
-    approx(r_sh0.metrics[&MetricId::CombinedDps], 634.5);
-    approx(r_sh1.metrics[&MetricId::CombinedDps], 634.5);
+    approx(r_sh0.metrics[&MetricId::CombinedDps], 317.25);
+    approx(r_sh1.metrics[&MetricId::CombinedDps], 317.25);
+    let mut sh_slammed = sh_base;
+    sh_slammed
+        .scenario
+        .conditions
+        .insert(ConditionKey::ShieldWallSlammed);
+    let r_sh_slammed = Session::open_with_pack(sh_slammed, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    approx(r_sh_slammed.metrics[&MetricId::CombinedDps], 634.5);
 
     // Codex 15200e9c #6: Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
     //                    active `skill_level` must fail closed and NEVER boost DPS.

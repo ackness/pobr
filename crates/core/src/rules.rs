@@ -245,6 +245,7 @@ pub enum ConditionKey {
     HasRubyEmerald,
     HasEmeraldSapphire,
     HasRubySapphire,
+    ShieldWallSlammed,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.

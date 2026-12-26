@@ -408,12 +408,13 @@ pub(crate) fn register_conversion_and_support_families(
     )?;
     reg.register_single(
         "shield_wall_damage_+%_final_when_slammed",
-        vec![m(
+        vec![mc(
             T::SupportedSkill,
             K::Damage,
             M::More,
             U::PercentPoints,
             TM::NONE,
+            C::ShieldWallSlammed,
         )],
     )?;
     reg.register_single(
