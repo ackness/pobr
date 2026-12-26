@@ -239,6 +239,13 @@ export async function switchWeapons(
       else delete nextSlotTexts[hand];
     }
     nextBuild.weapon_quality = [h1.quality, h2.quality];
+    if (cur.weaponSetNodes?.some((nodes) => nodes.length)) {
+      const exclusive = new Set(cur.weaponSetNodes.flat());
+      nextBuild.allocated_passives = [
+        ...(nextBuild.allocated_passives ?? []).filter((id) => !exclusive.has(id)),
+        ...cur.weaponSetNodes[targetSet - 1],
+      ];
+    }
 
     const sc = { ...(nextBuild.scenario ?? {}) };
     const conds: NonNullable<typeof sc.conditions> = (sc.conditions ?? []).filter(

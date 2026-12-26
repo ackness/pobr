@@ -66,6 +66,7 @@ export interface ParsedSkillGroup {
   enabled: boolean;
   includeInFullDps?: boolean;
   mainActiveSkill: number;
+  sets?: [boolean, boolean, boolean];
   gems: ParsedGemMeta[];
 }
 
@@ -111,6 +112,7 @@ export interface ParsedBuildMeta {
   level: number;
   mainSocketGroup: number;
   notes: string;
+  hasNativeInputs?: boolean;
   skillGroups: ParsedSkillGroup[];
   items: ParsedItemMeta[];
   slotItemIds: Partial<Record<PaperSlotId, string>>;
@@ -120,7 +122,7 @@ export interface ParsedBuildMeta {
   activeWeaponSet: 1 | 2 | 3;
 }
 
-const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
+export const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
   "Weapon 1": "weapon1",
   "Weapon 2": "weapon2",
   "Weapon 1 Swap": "weapon1",
@@ -381,7 +383,7 @@ export async function parsePob2CodeMetadata(
       1,
       Number(buildEl?.getAttribute("mainSocketGroup") ?? "1") || 1,
     );
-    const notes = doc.querySelector("Notes")?.textContent?.trim() ?? "";
+    const notes = doc.querySelector("Notes")?.textContent ?? "";
 
     // Active SkillSet
     const skillsEl = doc.querySelector("Skills");
@@ -409,7 +411,7 @@ export async function parsePob2CodeMetadata(
           skillId,
           gemId,
           nameSpec,
-          level: Number(g.getAttribute("level") ?? "20") || 20,
+          level: Number(g.getAttribute("level") ?? "1") + Number(g.getAttribute("corruptLevel") ?? 0),
           quality: Number(g.getAttribute("quality") ?? "0") || 0,
           enabled: g.getAttribute("enabled") !== "false",
           statSetIndex: Math.max(
@@ -422,7 +424,10 @@ export async function parsePob2CodeMetadata(
         });
       }
       if (gems.length === 0) return;
+      const set1 = sk.getAttribute("set1") !== "false";
+      const set2 = sk.getAttribute("set2") !== "false";
       skillGroups.push({
+        sets: [set1, set2, sk.hasAttribute("set3") ? sk.getAttribute("set3") === "true" : set1 && set2],
         id: `grp_${idx + 1}`,
         label: sk.getAttribute("label") ?? "",
         slot: sk.getAttribute("slot") ?? undefined,
@@ -529,6 +534,7 @@ export async function parsePob2CodeMetadata(
       level,
       mainSocketGroup,
       notes,
+      hasNativeInputs: !!doc.querySelector("PathOfBuilding2 > PoBR"),
       skillGroups,
       items,
       slotItemIds,

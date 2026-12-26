@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
+import { looksLikePlanner } from "./engine/buildExchange";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
 import {
   isBuildShortLink,
@@ -33,7 +34,7 @@ function isEditableTarget(el: EventTarget | null): boolean {
 
 function looksLikePob2Code(text: string): boolean {
   const s = text.trim();
-  return s.length > 60 && !/\s/.test(s) && /^(eNr|eJw|H4sI)/.test(s);
+  return s.length > 60 && !/\s/.test(s) && /^(eN[o-r]|eJ[w-z]|H4sI)/.test(s);
 }
 
 function looksLikeItemText(text: string): boolean {
@@ -116,6 +117,7 @@ function WorkbenchShell() {
       if (!text) return;
       if (
         looksLikePob2Code(text) ||
+        looksLikePlanner(text) ||
         isWeGameShareUrl(text) ||
         isBuildShortLink(text) ||
         parseWeGameJsonBundle(text) !== null

@@ -16,6 +16,7 @@ export interface BuildStageEntry {
   build: BuildSpec;
   ascendancyName?: string;
   notes?: string;
+  plannerSource?: string;
   importSummary?: ImportSummary | null;
   /** Rich multi-group skill metadata parsed from PoB2 XML or created in Skills panel. */
   skillGroups?: ParsedSkillGroup[];

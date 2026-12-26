@@ -1,3 +1,4 @@
+import { MAX_BUILD_BYTES, type PlannerImport } from "./buildExchange";
 import { type CatalogIndex, type LocaleNameMaps } from "./catalog";
 import { parsePob2CodeMetadata, type ParsedBuildMeta } from "./pobXmlMeta";
 import {
@@ -20,10 +21,15 @@ export async function importStage(
   localeNames: LocaleNameMaps,
   localizeAscendancy: (id: string, fallback: string) => string,
   stageName: string,
+  messages?: { fileTooLarge?: string; wasmRequired?: string },
 ) {
   const trimmed = rawInput.trim();
+  if (trimmed.length > MAX_BUILD_BYTES) {
+    throw new Error(messages?.fileTooLarge ?? "Build file exceeds maximum size");
+  }
   let result: ImportedBuild;
-  let xmlMeta: ParsedBuildMeta | null;
+  let xmlMeta: ParsedBuildMeta | null = null;
+  let planner: PlannerImport["meta"] | undefined;
 
   let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
   if (!wegameBundle && isWeGameShareUrl(trimmed)) {
@@ -32,7 +38,7 @@ export async function importStage(
 
   if (wegameBundle) {
     if (!adapter.importWeGameJson) {
-      throw new Error("WeGame import requires the WASM engine adapter");
+      throw new Error(messages?.wasmRequired ?? "WeGame import requires the WASM engine adapter");
     }
     const rawJson = JSON.stringify(wegameBundle);
     result = await adapter.importWeGameJson(rawJson);
@@ -51,24 +57,32 @@ export async function importStage(
       return match?.id;
     };
     xmlMeta = parseWeGameMetadata(wegameBundle, catalog, result.summary, zhNameToSkillId);
+  } else if (trimmed.startsWith("{")) {
+    if (!adapter.importPlannerFile) {
+      throw new Error(messages?.wasmRequired ?? "Planner .build import requires the WASM engine adapter");
+    }
+    const imported = await adapter.importPlannerFile(trimmed);
+    result = imported;
+    planner = imported.meta;
   } else {
     const code = isBuildShortLink(trimmed) ? await fetchShortLinkCode(trimmed) : trimmed;
-    [result, xmlMeta] = await Promise.all([
-      adapter.importBuildCode(code),
-      parsePob2CodeMetadata(code),
-    ]);
+    // Inflate metadata only after the engine has checked the compressed and XML size limits.
+    result = await adapter.importBuildCode(code);
+    xmlMeta = await parsePob2CodeMetadata(code);
   }
 
   const ascName = xmlMeta?.ascendancyName || result.summary.ascendancy_name || "";
   const clsName = xmlMeta?.className || result.summary.class_name || "";
   const title =
+    planner?.name ||
     localizeAscendancy(ascName || clsName, ascName || clsName) ||
     result.summary.main_skill ||
     `BD Lv.${result.summary.level}`;
 
-  const groups = xmlMeta?.skillGroups ?? [];
+  const meta = planner ?? xmlMeta;
+  const groups = meta?.skillGroups ?? [];
   const activeIdx = Math.min(
-    Math.max(0, (xmlMeta?.mainSocketGroup ?? 1) - 1),
+    Math.max(0, (meta?.mainSocketGroup ?? 1) - 1),
     Math.max(0, groups.length - 1),
   );
   const activeGroupId = groups[activeIdx]?.id ?? groups[0]?.id ?? null;
@@ -83,12 +97,13 @@ export async function importStage(
     sc.enemy_hit_damage = [...bossDef.enemy_hit_damage];
   }
   sc.enemy_ailment_threshold ??= bossDef.enemy_ailment_threshold;
-  stage.build.scenario = sc;
+  if (!xmlMeta?.hasNativeInputs) stage.build.scenario = sc;
 
   const nextStage: BuildStageEntry = {
     ...stage,
     ascendancyName: ascName,
-    notes: xmlMeta?.notes ?? "",
+    notes: meta?.notes ?? "",
+    plannerSource: planner?.plannerSource,
     importSummary: result.summary,
     skillGroups: groups,
     activeSkillGroupId: activeGroupId,
@@ -96,8 +111,8 @@ export async function importStage(
     slotItemIds: xmlMeta?.slotItemIds ?? {},
     weaponSetSlotIds: xmlMeta?.weaponSetSlotIds ?? [{}, {}, {}],
     jewelSocketItemIds: xmlMeta?.jewelSocketItemIds ?? {},
-    weaponSetNodes: xmlMeta?.weaponSetNodes ?? [[], [], []],
-    activeWeaponSet: xmlMeta?.activeWeaponSet ?? 1,
+    weaponSetNodes: meta?.weaponSetNodes ?? [[], [], []],
+    activeWeaponSet: meta?.activeWeaponSet ?? 1,
   };
   return { result, title, nextStage };
 }

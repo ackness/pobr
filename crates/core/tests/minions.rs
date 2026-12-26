@@ -910,32 +910,8 @@ Implicits: 0
   </Items>
 </PathOfBuilding2>"#;
 
-    use flate2::{Compression, write::ZlibEncoder};
-    use std::io::Write;
-    let encode = |x: &str| {
-        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
-        z.write_all(x.as_bytes()).unwrap();
-        let bytes = z.finish().unwrap();
-        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        let mut out = String::new();
-        for ch in bytes.chunks(3) {
-            let b0 = ch[0] as u32;
-            let b1 = ch.get(1).copied().unwrap_or(0) as u32;
-            let b2 = ch.get(2).copied().unwrap_or(0) as u32;
-            let n = (b0 << 16) | (b1 << 8) | b2;
-            out.push(B64[((n >> 18) & 63) as usize] as char);
-            out.push(B64[((n >> 12) & 63) as usize] as char);
-            if ch.len() > 1 {
-                out.push(B64[((n >> 6) & 63) as usize] as char);
-            }
-            if ch.len() > 2 {
-                out.push(B64[(n & 63) as usize] as char);
-            }
-        }
-        out
-    };
-
-    let imp = pobr_core::import_build_code(&encode(xml), Some(&pack), Some(&decoder)).unwrap();
+    let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
+    let imp = pobr_core::import_build_code(&code, Some(&pack), Some(&decoder)).unwrap();
     assert!(
         imp.build.has_squire,
         "SquireCompanionPlayer + Squire slots must set has_squire"

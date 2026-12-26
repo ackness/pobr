@@ -2,11 +2,14 @@
 //! kernel, 3-locale clipboard decoder, minimal PoB Build Code codec, and `eval_batch`.
 
 pub mod build_code;
+pub mod build_document;
+pub mod build_export;
 mod calc;
 pub mod clipboard;
 pub mod locale;
 pub mod pack;
 pub mod pack_domains;
+pub mod planner_file;
 mod plugins;
 mod resolve;
 pub mod rules;
@@ -21,6 +24,8 @@ pub mod wegame;
 pub use build_code::{
     DecodedBuildCode, ImportSummary, ImportedBuild, decode_build_code, import_build_code,
 };
+pub use build_document::{BuildDocument, BuildMeta};
+pub use build_export::export_build_code;
 pub use calc::{
     BuildSpec, DualWieldMode, MinionSpec, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec,
     SupportSpec, TriggerSpec, WeaponSpec,
@@ -32,6 +37,7 @@ pub use pack::{
     MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta, PassiveNodeRecord,
     SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
+pub use planner_file::{export_planner_file, import_planner_file};
 pub use rules::{
     AggMode, BindingRegistry, BoundEffect, CmpOp, ConditionKey, CoverageGate, EffectOp, FlagId,
     ModKey, ModTag, PluginId, ScenarioVar, StageId, StatRef, TagMask, TargetSel, UnitKind,

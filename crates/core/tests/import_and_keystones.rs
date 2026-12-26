@@ -1,36 +1,15 @@
 //! Regression tests for PoB2 import isolation, passive attachments, skill level bounds,
 //! clipboard crit scaling, and PoE2 defence Keystones (CI / EB / IR / MoM).
 
-use std::io::Write;
 use std::sync::Arc;
 
-use flate2::Compression;
-use flate2::write::ZlibEncoder;
 use pobr_core::{
     BuildPatch, BuildSpec, ClipboardDecoder, GamePack, MetricId, Provenance, ScenarioInput,
     Session, SourceDomain, SourceInstanceId, SourcePacket, StatSlot, import_build_code,
 };
 
 fn encode_pob_xml(xml: &str) -> String {
-    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
-    enc.write_all(xml.as_bytes()).unwrap();
-    let compressed = enc.finish().unwrap();
-    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(compressed.len().div_ceil(3) * 4);
-    for chunk in compressed.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        out.push(ALPHA[(b0 >> 2) as usize] as char);
-        out.push(ALPHA[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHA[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHA[(b2 & 0x3f) as usize] as char);
-        }
-    }
-    out
+    pobr_core::build_export::encode_pob_xml(xml).unwrap()
 }
 
 fn load_pack() -> Option<(Arc<GamePack>, ClipboardDecoder)> {
@@ -2660,4 +2639,91 @@ Implicits: 0
             .iter()
             .any(|u| u.reason == "orphan_buff_support")
     );
+}
+
+#[test]
+fn export_reimports_active_stage_and_evaluates_equivalently() {
+    use pobr_core::{
+        BuildDocument, BuildMeta, ConditionKey, ScenarioVar, decode_build_code, export_build_code,
+    };
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let xml = r#"<PathOfBuilding2>
+    <Build level="90" className="Witch" ascendClassName="Witch1" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="1433,344"><Overrides>
+    <AttributeOverride strNodes="1433"/><VariantOverride nodeId="9" effectId="2"/>
+    </Overrides><Sockets><Socket nodeId="344" itemId="2"/></Sockets></Spec></Tree>
+    <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Withered Wand
+Quality: 18</Item><Item id="3">Rarity: NORMAL
+Ruby Ring</Item><Item id="2">Rarity: RARE
+A &amp; B
+Ruby
+Implicits: 0
++10 to Strength</Item><ItemSet id="1" weaponSet="2"><Slot name="Weapon 1 Swap" itemId="1"/><Slot name="Ring 2" itemId="3"/></ItemSet></Items>
+    <Skills><Skill><Gem skillId="FireballPlayer" level="20" quality="13"/>
+    <Gem skillId="SupportAcrimonyPlayer" level="2"/></Skill>
+    <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
+    <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
+    <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
+    let original = encode_pob_xml(xml);
+    let mut build = import_build_code(&original, Some(&pack), Some(&dec))
+        .unwrap()
+        .build;
+    let raw = decode_build_code(&original).unwrap().raw_items;
+    build.base_life += 77.0;
+    build.scenario.enemy_accuracy = Some(1377.0);
+    build.scenario.vars.insert(ScenarioVar::PowerCharges, 5.0);
+    build.scenario.conditions.insert(ConditionKey::OnFullEs);
+    let notes = "中文 & <英文> \"quotes\"\nsecond line";
+    let meta = BuildMeta {
+        ascendancy_name: "Witch1".into(),
+        notes: notes.into(),
+        items: vec![
+            ("Jewel 344".into(), raw[2].clone()),
+            ("Ring 2".into(), raw[1].clone()),
+        ],
+        weapon_set_nodes: [vec![4], vec![1433], vec![9]],
+        ..Default::default()
+    };
+    let code = export_build_code(
+        BuildDocument {
+            build: build.clone(),
+            meta,
+        },
+        &pack,
+        None,
+        &dec,
+    )
+    .unwrap();
+    assert!(
+        code.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    );
+    let decoded = decode_build_code(&code).unwrap();
+    assert_eq!(decoded.notes, notes);
+    assert_eq!(decoded.passive_nodes, [1433, 344, 4, 9]);
+    assert_eq!(decoded.ascendancy_name, "Witch1");
+    assert_eq!(decoded.raw_items.len(), 3);
+    assert!(decoded.raw_items.contains(&raw[2]));
+    let copy = import_build_code(&code, Some(&pack), Some(&dec))
+        .unwrap()
+        .build;
+    assert_eq!(copy, build);
+    let metrics = [
+        MetricId::MaxLife,
+        MetricId::MaxMana,
+        MetricId::CombinedDps,
+        MetricId::FireRes,
+    ];
+    let eval = |b| {
+        Session::open_with_pack(b, Arc::clone(&pack))
+            .unwrap()
+            .eval(&metrics)
+            .metrics
+    };
+    let expected = eval(build);
+    assert!(expected[&MetricId::CombinedDps] > 0.0);
+    assert_eq!(eval(copy), expected);
 }

@@ -8,7 +8,8 @@ import {
   type ScenarioSpec,
   type SourceSlot,
 } from "./types";
-import type { CommitBuild, UpdateStage } from "./useWorkspace";
+import { type CommitBuild, type UpdateStage } from "./useWorkspace";
+import { createBlankStage } from "./workspaceStore";
 
 export type EnemyTierId = "mapping" | "boss" | "pinnacle" | "uber";
 
@@ -122,7 +123,13 @@ export function useBuildEdits(
       },
 
       replaceBuild: (next: BuildSpec, name?: string) => {
-        commitBuild(() => cloneBuildSpec(next), { summary: null, name });
+        updateStage(
+          (stage) =>
+            name === undefined
+              ? { ...stage, build: cloneBuildSpec(next), importSummary: null }
+              : { ...createBlankStage(next, stage.name), id: stage.id },
+          { pushUndo: true, buildName: name },
+        );
       },
 
       setClassName: (className: string) => {
@@ -231,17 +238,24 @@ export function useBuildEdits(
       },
 
       setPassiveNodes: (nodes: number[], attrChoices?: Array<[number, string]>) => {
-        edit((next) => {
-          const sorted = [...new Set(nodes)].sort((a, b) => a - b);
-          const set = new Set(sorted);
-          next.allocated_passives = sorted;
-          if (attrChoices !== undefined) {
-            next.passive_attribute_choices = attrChoices.filter(([id]) => set.has(id));
-          } else if (next.passive_attribute_choices) {
-            next.passive_attribute_choices = next.passive_attribute_choices.filter(([id]) =>
-              set.has(id),
-            );
-          }
+        updateStage((stage) => {
+          const next = cloneBuildSpec(stage.build);
+          const allocated = new Set(nodes);
+          next.allocated_passives = [...allocated].sort((a, b) => a - b);
+          const sets: [number[], number[], number[]] = structuredClone(stage.weaponSetNodes) ?? [
+            [],
+            [],
+            [],
+          ];
+          const active = (stage.activeWeaponSet ?? 1) - 1;
+          sets[active] = sets[active].filter((id) => allocated.has(id));
+          const retained = new Set([...allocated, ...sets.flat()]);
+          next.passive_attribute_choices = (
+            attrChoices ??
+            next.passive_attribute_choices ??
+            []
+          ).filter(([id]) => retained.has(id));
+          return { ...stage, build: next, weaponSetNodes: sets };
         });
       },
 

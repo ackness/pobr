@@ -26,6 +26,7 @@ pub struct DecodedBuildCode {
     pub ascendancy_name: String,
     pub passive_nodes: Vec<u32>,
     pub raw_items: Vec<String>,
+    pub notes: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,8 +122,15 @@ pub fn import_build_code(
     pack: Option<&GamePack>,
     decoder: Option<&ClipboardDecoder>,
 ) -> Result<ImportedBuild, String> {
-    let xml = inflate_build_xml(code)?;
-    let root = parse_xml(&xml)?;
+    import_build_xml(&inflate_build_xml(code)?, pack, decoder)
+}
+
+pub(crate) fn import_build_xml(
+    xml: &str,
+    pack: Option<&GamePack>,
+    decoder: Option<&ClipboardDecoder>,
+) -> Result<ImportedBuild, String> {
+    let root = parse_xml(xml)?;
     let decoded = parse_minimal_pob_xml(&root)?;
     let (mut items_by_id, mut unsup) =
         (BTreeMap::<String, Result<String, bool>>::new(), Vec::new());
@@ -182,6 +190,28 @@ pub fn import_build_code(
     }
 
     let spec = root.active_spec()?;
+    // Spec.nodes contains all allocations. Only the effective weapon set contributes to evaluation.
+    if let Some(spec) = spec {
+        let mut inactive = BTreeSet::new();
+        for (i, key) in ["WeaponSet1", "WeaponSet2", "WeaponSet3"]
+            .iter()
+            .enumerate()
+        {
+            if i == eff_ws {
+                continue;
+            }
+            if let Some(ids) = spec.unique_child(key)?.and_then(|n| n.attr("nodes")) {
+                for token in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    inactive.insert(
+                        token
+                            .parse::<u32>()
+                            .map_err(|_| "invalid weapon set passive")?,
+                    );
+                }
+            }
+        }
+        build.allocated_passives.retain(|n| !inactive.contains(n));
+    }
     parse_attribute_overrides(spec, &mut build.passive_attribute_choices, &mut unsup);
     for vo in spec
         .into_iter()
@@ -416,10 +446,14 @@ pub fn import_build_code(
         let meta = (SlotKind::Jewellery, "config_quest", "quest_reward");
         sink.decode_lines(&q, meta, None, &mut build.packets)?;
     }
+    let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
+    if let Some(extra) = root.unique_child("PoBR")? {
+        crate::build_export::restore_inputs(&mut build, &extra.text)?;
+    }
     Ok(ImportedBuild {
         summary: ImportSummary {
-            decoded_item_packets: sink.decoded_item_packets,
-            unmatched_item_lines: sink.unmatched_item_lines,
+            decoded_item_packets: counts.0,
+            unmatched_item_lines: counts.1,
             level: decoded.level,
             class_name: decoded.class_name,
             ascendancy_name: decoded.ascendancy_name,
@@ -696,39 +730,63 @@ fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
     is_redundant_local_header_stat(s, h.def, h.spirit)
 }
 
-fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
+type SlotSpec = (
+    &'static [&'static str],
+    Option<usize>,
+    SlotKind,
+    &'static str,
+);
+pub(crate) const SLOTS: &[SlotSpec] = {
     use SlotKind as S;
     const W1: &str = "*|/Sceptres/|/Wands/|/Staves/";
     const W2: &str = "*|/Shields/|/Quivers/|/Foci/|/Focii/|/Sceptres/|/Wands/";
-    Some(match name {
-        "Weapon 1" => (Some(0), S::WeaponMain, W1),
-        "Weapon 2" => (Some(0), S::WeaponOff, W2),
-        "Weapon 1 Swap" => (Some(1), S::WeaponMain, W1),
-        "Weapon 2 Swap" => (Some(1), S::WeaponOff, W2),
-        "Weapon 1 Set 3" => (Some(2), S::WeaponMain, W1),
-        "Weapon 2 Set 3" => (Some(2), S::WeaponOff, W2),
-        "Body Armour" => (None, S::Armour, "/BodyArmours/"),
-        "Helmet" => (None, S::Armour, "/Helmets/"),
-        "Gloves" => (None, S::Armour, "/Gloves/"),
-        "Boots" => (None, S::Armour, "/Boots/"),
-        "Shield" => (None, S::Shield, "/Shields/"),
-        "Quiver" => (None, S::Quiver, "/Quivers/"),
-        "Amulet" => (None, S::Jewellery, "/Amulets/"),
-        "Belt" => (None, S::Jewellery, "/Belts/"),
-        "Ring 1" | "Ring 2" | "Ring 3" => (None, S::Jewellery, "/Rings/"),
-        "Arm 1" | "Arm 2" => (None, S::Jewellery, "/Incursion/Arm"),
-        "Leg 1" | "Leg 2" => (None, S::Jewellery, "/Incursion/Leg"),
-        "Flask 1" | "Flask 2" | "Flask 3" | "Flask 4" | "Flask 5" => {
-            (None, S::Flask, "/Flasks/!Charm")
-        }
-        "Charm 1" | "Charm 2" | "Charm 3" | "Charm 4" | "Charm 5" | "Charm 6" => {
-            (None, S::Charm, "/Flasks/FourCharm")
-        }
-        _ => return None,
-    })
+    &[
+        (&["Weapon 1"], Some(0), S::WeaponMain, W1),
+        (&["Weapon 2"], Some(0), S::WeaponOff, W2),
+        (&["Weapon 1 Swap"], Some(1), S::WeaponMain, W1),
+        (&["Weapon 2 Swap"], Some(1), S::WeaponOff, W2),
+        (&["Weapon 1 Set 3"], Some(2), S::WeaponMain, W1),
+        (&["Weapon 2 Set 3"], Some(2), S::WeaponOff, W2),
+        (&["Body Armour"], None, S::Armour, "/BodyArmours/"),
+        (&["Helmet"], None, S::Armour, "/Helmets/"),
+        (&["Gloves"], None, S::Armour, "/Gloves/"),
+        (&["Boots"], None, S::Armour, "/Boots/"),
+        (&["Shield"], None, S::Shield, "/Shields/"),
+        (&["Quiver"], None, S::Quiver, "/Quivers/"),
+        (&["Amulet"], None, S::Jewellery, "/Amulets/"),
+        (&["Belt"], None, S::Jewellery, "/Belts/"),
+        (
+            &["Ring 1", "Ring 2", "Ring 3"],
+            None,
+            S::Jewellery,
+            "/Rings/",
+        ),
+        (&["Arm 1", "Arm 2"], None, S::Jewellery, "/Incursion/Arm"),
+        (&["Leg 1", "Leg 2"], None, S::Jewellery, "/Incursion/Leg"),
+        (
+            &["Flask 1", "Flask 2", "Flask 3", "Flask 4", "Flask 5"],
+            None,
+            S::Flask,
+            "/Flasks/!Charm",
+        ),
+        (
+            &[
+                "Charm 1", "Charm 2", "Charm 3", "Charm 4", "Charm 5", "Charm 6",
+            ],
+            None,
+            S::Charm,
+            "/Flasks/FourCharm",
+        ),
+    ]
+};
+
+fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
+    SLOTS
+        .iter()
+        .find_map(|&(names, ws, k, pat)| names.contains(&name).then_some((ws, k, pat)))
 }
 
-fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> bool {
+pub(crate) fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> bool {
     let (pos, neg) = pat.split_once('!').unwrap_or((pat, ""));
     let ok = pos.split('|').any(|p| {
         if p == "*" {
@@ -878,6 +936,65 @@ fn parse_attribute_overrides(
     }
 }
 
+pub(crate) const CONDS: &[(&str, ConditionKey)] = &[
+    ("conditionCritRecently", ConditionKey::CritRecently),
+    ("conditionBeenHitRecently", ConditionKey::BeenHitRecently),
+    ("conditionMoving", ConditionKey::WhileMoving),
+    ("conditionLowLife", ConditionKey::OnLowLife),
+    ("conditionFullLife", ConditionKey::OnFullLife),
+    ("bannerPlanted", ConditionKey::BannerPlanted),
+    ("buffArcaneSurge", ConditionKey::ArcaneSurge),
+    ("buffLifetap", ConditionKey::BuffLifetap),
+    (
+        "conditionUsedWarcryRecently",
+        ConditionKey::UsedWarcryRecently,
+    ),
+    ("conditionEnemyDazed", ConditionKey::EnemyDazed),
+    ("conditionEnemyLowLife", ConditionKey::EnemyLowLife),
+    ("conditionEnemyIsolated", ConditionKey::EnemyIsolated),
+    ("conditionHaveMomentum", ConditionKey::HaveMomentum),
+    ("conditionHasIceBite", ConditionKey::HasIceBite),
+    ("conditionEnemyBleeding", ConditionKey::EnemyBleeding),
+    ("conditionImpaledRecently", ConditionKey::ImpaledRecently),
+    ("conditionEnemyBlinded", ConditionKey::EnemyBlinded),
+    ("conditionEnemyHindered", ConditionKey::EnemyHindered),
+    ("conditionKilledRecently", ConditionKey::KilledRecently),
+    (
+        "conditionUsedManaFlaskRecently",
+        ConditionKey::UsedManaFlaskRecently,
+    ),
+    (
+        "conditionConsumedPowerChargeRecently",
+        ConditionKey::ConsumedPowerChargeRecently,
+    ),
+    (
+        "conditionConsumedEnduranceChargeRecently",
+        ConditionKey::ConsumedEnduranceChargeRecently,
+    ),
+    (
+        "conditionConsumedFrenzyChargeRecently",
+        ConditionKey::ConsumedFrenzyChargeRecently,
+    ),
+    ("conditionRaisingShield", ConditionKey::RaisingShield),
+    (
+        "conditionHitRecentlyWithMelee",
+        ConditionKey::MeleeHitEnemyRecently,
+    ),
+];
+pub(crate) const VARS: &[(&str, ScenarioVar)] = &[
+    ("bannerValour", ScenarioVar::BannerValour),
+    ("multiplierWitheredStackCount", ScenarioVar::WitheredStacks),
+    (
+        "scavengedPlatingStacks",
+        ScenarioVar::ScavengedPlatingStacks,
+    ),
+    ("configResonanceCount", ScenarioVar::TrinityResonance),
+    ("multiplierRage", ScenarioVar::Rage),
+    ("windDancerStacks", ScenarioVar::WindDancerStacks),
+    ("multiplierNearbyEnemies", ScenarioVar::NearbyEnemies),
+];
+pub(crate) const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
+
 fn parse_pob_config(
     root: &XmlNode<'_>,
     unsup: &mut Vec<UnsupportedEntry>,
@@ -892,52 +1009,6 @@ fn parse_pob_config(
     let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"), true)? else {
         return Ok((sc, bonded, quest_lines));
     };
-    const CONDS: &[(&str, C)] = &[
-        ("conditionCritRecently", C::CritRecently),
-        ("conditionBeenHitRecently", C::BeenHitRecently),
-        ("conditionMoving", C::WhileMoving),
-        ("conditionLowLife", C::OnLowLife),
-        ("conditionFullLife", C::OnFullLife),
-        ("bannerPlanted", C::BannerPlanted),
-        ("buffArcaneSurge", C::ArcaneSurge),
-        ("buffLifetap", C::BuffLifetap),
-        ("conditionUsedWarcryRecently", C::UsedWarcryRecently),
-        ("conditionEnemyDazed", C::EnemyDazed),
-        ("conditionEnemyLowLife", C::EnemyLowLife),
-        ("conditionEnemyIsolated", C::EnemyIsolated),
-        ("conditionHaveMomentum", C::HaveMomentum),
-        ("conditionHasIceBite", C::HasIceBite),
-        ("conditionEnemyBleeding", C::EnemyBleeding),
-        ("conditionImpaledRecently", C::ImpaledRecently),
-        ("conditionEnemyBlinded", C::EnemyBlinded),
-        ("conditionEnemyHindered", C::EnemyHindered),
-        ("conditionKilledRecently", C::KilledRecently),
-        ("conditionUsedManaFlaskRecently", C::UsedManaFlaskRecently),
-        (
-            "conditionConsumedPowerChargeRecently",
-            C::ConsumedPowerChargeRecently,
-        ),
-        (
-            "conditionConsumedEnduranceChargeRecently",
-            C::ConsumedEnduranceChargeRecently,
-        ),
-        (
-            "conditionConsumedFrenzyChargeRecently",
-            C::ConsumedFrenzyChargeRecently,
-        ),
-        ("conditionRaisingShield", C::RaisingShield),
-        ("conditionHitRecentlyWithMelee", C::MeleeHitEnemyRecently),
-    ];
-    const VARS: &[(&str, V)] = &[
-        ("bannerValour", V::BannerValour),
-        ("multiplierWitheredStackCount", V::WitheredStacks),
-        ("scavengedPlatingStacks", V::ScavengedPlatingStacks),
-        ("configResonanceCount", V::TrinityResonance),
-        ("multiplierRage", V::Rage),
-        ("windDancerStacks", V::WindDancerStacks),
-        ("multiplierNearbyEnemies", V::NearbyEnemies),
-    ];
-    const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
     const EXTRA_NUM: &str =
         "resistancePenalty|multiplierNearbyRareOrUniqueEnemies|enemyCriticalWeaknessStacks";
     const EXTRA_BOOL: &str = "enableBondedMods|conditionEnemyCriticalWeakness|conditionEnemyIgnited|conditionEnemyChilled|conditionEnemyShocked|conditionEnemyFrozen|conditionEnemyFireExposure|conditionEnemyColdExposure|conditionEnemyLightningExposure|usePowerCharges|useFrenzyCharges|useEnduranceCharges";
@@ -2068,6 +2139,9 @@ fn parse_minimal_pob_xml(root: &XmlNode<'_>) -> Result<DecodedBuildCode, String>
         ascendancy_name: build.attr("ascendClassName").unwrap_or_default().to_owned(),
         passive_nodes,
         raw_items: Vec::new(),
+        notes: root
+            .unique_child("Notes")?
+            .map_or_default(|n| n.text.clone()),
     })
 }
 

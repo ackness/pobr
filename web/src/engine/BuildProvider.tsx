@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useI18n } from "../i18n";
+import { buildDocument } from "./buildExchange";
 import { type WeaponSetHandSlots } from "./pobXmlMeta";
 import { cloneBuildSpec } from "./presets";
 import { type EngineAdapter, type ImportedBuild, type MetricId } from "./types";
@@ -157,6 +158,16 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     );
   }, []);
 
+  const exportBuildCode = useCallback(async () => {
+    if (!adapter.exportBuildCode) throw new Error(t("library.wasmRequired"));
+    return adapter.exportBuildCode(buildDocument(activeStage, activeBuild.name));
+  }, [adapter, activeStage, activeBuild.name, t]);
+
+  const exportPlannerFile = useCallback(async () => {
+    if (!adapter.exportPlannerFile) throw new Error(t("library.wasmRequired"));
+    return adapter.exportPlannerFile(buildDocument(activeStage, activeBuild.name));
+  }, [adapter, activeStage, activeBuild.name, t]);
+
   const importBuildCode = useCallback(
     async (rawInput: string, mode: "new" | "replace" = "replace"): Promise<ImportedBuild> => {
       const { result, title, nextStage } = await importStage(
@@ -166,6 +177,10 @@ function useBuildState(adapterOverride?: EngineAdapter) {
         localeNames,
         localizeAscendancy,
         t("library.defaultStageName"),
+        {
+          fileTooLarge: t("library.fileTooLarge"),
+          wasmRequired: t("library.wasmRequired"),
+        },
       );
       if (mode === "new" && hasContent) insertBuild(nextStage, title);
       else {
@@ -222,6 +237,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     build,
     importSummary,
     slotItemTexts,
+    exportBuildCode,
+    exportPlannerFile,
     importBuildCode,
     toast,
     notify,

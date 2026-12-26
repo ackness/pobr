@@ -2,11 +2,15 @@
 
 ## Import and evaluate a build
 
-1. Copy your export code from Path of Building 2.
-2. In **Overview**, select **Import PoB2**, paste the code, and choose **Import & Evaluate**.
-3. Review the class, main skill, and unmatched item line count in the import summary. Check the results rail for the calculated metrics and **Coverage Gate** for missing mechanics.
+1. In **Build Library**, choose **New Build** or **Replace current stage**.
+2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Choose **Open .build or JSON** to read a local file.
+3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
 For local calculations, leave **Theme & Layout → Engine API Endpoint** blank. This runs the WASM engine. The optional HTTP adapter does not provide batch evaluation.
+
+With the local WASM engine, **Copy PoB2 code** shares the current stage including notes, skill groups, equipment text, jewel sockets, passive choices and encounter settings. PoBR stores extra calculation inputs in a `PoBR` XML section. Other tools may discard that section when saving. Use English item text for interoperability with PoB2.
+
+**Export .build** downloads a game plan. The format carries passive and gem IDs, weapon sets and inventory recommendations. The character starts at level 1. Select the class after importing a plan without an ascendancy. Gem level and quality default to 1 and 0 unless a hint such as `Level 18, 12% Quality` specifies them. Equipment suggestions stay in the file and do not contribute stats. Check the export warning for omitted variants, jewels and unsupported gems.
 
 ## Edit and compare
 
