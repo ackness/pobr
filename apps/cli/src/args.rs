@@ -81,7 +81,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
         if !is_option(arg) {
             match cmd {
                 "" => opts.command = arg,
-                "plan" | "--skill" | "decode-code" if opts.operand.is_none() => {
+                "plan" | "--skill" | "decode-code" | "import-code" if opts.operand.is_none() => {
                     opts.operand = Some(arg)
                 }
                 _ => return Err(bad_request(format!("unexpected argument `{arg}`"))),
@@ -145,7 +145,9 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             {
                 opts.slot = Some(parse_id(flag, value()?)?);
             }
-            "--locale-pack" if cmd == "decode-item" => opts.locale_packs.push(value()?.into()),
+            "--locale-pack" if matches!(cmd, "decode-item" | "import-code") => {
+                opts.locale_packs.push(value()?.into())
+            }
             "--stdio" if cmd == "serve" => {}
             _ => return Err(bad_request(format!("unknown option `{arg}`"))),
         }
@@ -156,7 +158,10 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
     if opts.build.is_some() && !evaluates {
         return Err(bad_request("unexpected --build"));
     }
-    if opts.pack.is_some() && !evaluates && !matches!(cmd, "doctor" | "decode-item" | "serve") {
+    if opts.pack.is_some()
+        && !evaluates
+        && !matches!(cmd, "doctor" | "decode-item" | "import-code" | "serve")
+    {
         return Err(bad_request("unexpected --pack"));
     }
     if opts.lang.is_some() && cmd != "decode-item" {

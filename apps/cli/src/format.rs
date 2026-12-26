@@ -114,6 +114,7 @@ fn project_fields(val: &mut Value, fields: &[&str]) -> bool {
     for guard in [
         "complete",
         "coverage_gate",
+        "import_unsupported",
         "baseline_complete",
         "baseline_unsupported_count",
         "passed",

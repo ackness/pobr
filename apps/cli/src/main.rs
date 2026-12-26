@@ -13,8 +13,8 @@ use std::{env, fs};
 use args::{Options, bad_request};
 use format::{OutputFormat, render_csv};
 use pobr_core::{
-    BuildPatch, BuildSpec, ClipboardDecoder, EvalReport, GamePack, LocaleCode, LocalePack,
-    MetricId, Session, build_default_registry, decode_build_code,
+    BuildPatch, BuildSpec, EvalReport, GamePack, LocaleCode, MetricId, Session, SessionStore,
+    build_default_registry, decode_build_code,
 };
 use pobr_planner::{
     ExpectDirection, SupportCandidate, ablate, rank_base_items, rank_passives, rank_supports,
@@ -93,8 +93,8 @@ fn dispatch(raw_args: &[String]) -> Result<(), CliErr> {
         "ablate" => cmd_ablate(&g),
         "plan" => cmd_plan(&g),
         "decode-item" => cmd_decode_item(&g),
-        "decode-code" => cmd_decode_code(&g),
-        "serve" => serve::cmd_serve(g.pack.as_deref()),
+        "decode-code" | "import-code" => cmd_build_code(&g),
+        "serve" => serve::cmd_serve(load_store(&g)?),
         "live" if g.offline => Err(CliErr::new(
             EXIT_OFFLINE,
             "offline",
@@ -376,32 +376,57 @@ fn cmd_plan(g: &Options) -> Result<(), CliErr> {
     })
 }
 
+fn load_store(g: &Options) -> Result<SessionStore, CliErr> {
+    let mut state = SessionStore::default();
+    if let Some(path) = &g.pack {
+        read_data(path)
+            .and_then(|bytes| state.load_pack(&bytes))
+            .map_err(data_error)?;
+    } else if g.command == "decode-item" || !g.locale_packs.is_empty() {
+        return Err(data_error(
+            "decode-item and --locale-pack require --pack or POBR_PACK",
+        ));
+    }
+    for path in &g.locale_packs {
+        read_data(path)
+            .and_then(|bytes| state.load_locale(&bytes))
+            .map_err(data_error)?;
+    }
+    Ok(state)
+}
+
 fn cmd_decode_item(g: &Options) -> Result<(), CliErr> {
     let text_spec = g.text.ok_or_else(|| bad_request("missing --text"))?;
-    let pack = load_pack(g)?
-        .ok_or_else(|| data_error("decode-item requires --pack <game-pack.json> or POBR_PACK"))?;
-    let locales = g
-        .locale_packs
-        .iter()
-        .map(|path| LocalePack::from_json_slice(&read_data(path)?))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(data_error)?;
-    let decoder =
-        ClipboardDecoder::from_pack_with_locales(&pack, &locales.iter().collect::<Vec<_>>())
-            .map_err(data_error)?;
+    let state = load_store(g)?;
     let text = load_payload(text_spec)?;
     let locale = g.lang.unwrap_or(LocaleCode::En);
-    let decoded = decoder
+    let decoded = state
+        .decoder()
+        .map_err(data_error)?
         .decode_block(&text, locale, g.slot.unwrap_or_default())
         .map_err(decode_error)?;
     g.emit_json(&decoded)
 }
 
-fn cmd_decode_code(g: &Options) -> Result<(), CliErr> {
+fn cmd_build_code(g: &Options) -> Result<(), CliErr> {
     let spec = g
         .operand
-        .ok_or_else(|| bad_request("usage: pobr decode-code <code|@file|->"))?;
-    let decoded = decode_build_code(&load_payload(spec)?).map_err(decode_error)?;
+        .ok_or_else(|| bad_request(format!("usage: pobr {} <code|@file|->", g.command)))?;
+    let code = load_payload(spec)?;
+    if g.command == "import-code" {
+        let imported = load_store(g)?.import_code(&code).map_err(decode_error)?;
+        g.emit_json(&imported.build)?;
+        let unmatched = imported.summary.unmatched_item_lines;
+        let unsupported = imported.build.import_unsupported.len();
+        if unmatched != 0 || unsupported != 0 {
+            eprintln!(
+                "{}",
+                json!({"unmatched_item_lines": unmatched, "import_unsupported_count": unsupported})
+            );
+        }
+        return Ok(());
+    }
+    let decoded = decode_build_code(&code).map_err(decode_error)?;
     g.emit(&decoded, || {
         format!(
             "level: {}\nclass_name: {}\npassive_nodes: {}\nitems: {}\n",
