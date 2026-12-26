@@ -62,7 +62,7 @@ export function ThemeSettingsDialog() {
     setAccentHue,
     resetTheme,
   } = useTheme();
-  const { apiBase, setApiBase, refreshHealth } = useBuild();
+  const { apiBase, setApiBase } = useBuild();
   const [endpointDraft, setEndpointDraft] = useState(apiBase);
   const [endpointNotice, setEndpointNotice] = useState<string | null>(null);
 
@@ -70,10 +70,9 @@ export function ThemeSettingsDialog() {
     setEndpointDraft(apiBase);
   }, [apiBase]);
 
-  const handleSaveEndpoint = async () => {
+  const handleSaveEndpoint = () => {
     setApiBase(endpointDraft);
     setEndpointNotice(t("settings.apiSaved"));
-    await refreshHealth(endpointDraft);
   };
 
   return (

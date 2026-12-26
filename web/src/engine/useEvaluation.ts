@@ -1,4 +1,4 @@
-import { useManualAnalysis } from "./useAnalysis";
+import { useAnalysis, useManualAnalysis } from "./useAnalysis";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { API_BASE_STORAGE_KEY, HttpEngineAdapter, normalizeApiBase } from "./httpAdapter";
@@ -39,9 +39,6 @@ export function useEvaluation(
 ) {
   const { locale } = useI18n();
   const [apiBase, setApiBaseState] = useState<string>(readInitialApiBase);
-  const [healthState, setHealthState] = useState<HealthState>({
-    status: "checking",
-  });
   const [result, setResult] = useState<{
     build: BuildSpec;
     report: EvalReport;
@@ -63,27 +60,19 @@ export function useEvaluation(
   } | null>(null);
 
   const hasContent = useMemo(() => hasBuildContent(build), [build]);
-  const engineMode: "wasm" | "http" =
-    apiBase.length > 0 || (adapterOverride && !(adapterOverride instanceof WasmEngineAdapter))
-      ? "http"
-      : "wasm";
+  const adapter = useMemo<EngineAdapter>(
+    () => adapterOverride ?? (apiBase ? new HttpEngineAdapter(apiBase) : new WasmEngineAdapter()),
+    [adapterOverride, apiBase],
+  );
+  const engineMode: "wasm" | "http" = adapter instanceof WasmEngineAdapter ? "wasm" : "http";
+  const health = useAnalysis(useCallback((signal: AbortSignal) => adapter.health(signal), [adapter]));
+  const healthState: HealthState = health.data ? { status: "online", info: health.data }
+    : health.error ? { status: "offline", error: health.error }
+    : { status: "checking" };
 
-  const wasmAdapterRef = useRef<WasmEngineAdapter | null>(null);
-  const adapter = useMemo<EngineAdapter>(() => {
-    if (adapterOverride) return adapterOverride;
-    if (apiBase.length > 0) return new HttpEngineAdapter(apiBase);
-    if (!wasmAdapterRef.current) {
-      wasmAdapterRef.current = new WasmEngineAdapter();
-    }
-    return wasmAdapterRef.current;
-  }, [adapterOverride, apiBase]);
-
-  useEffect(() => {
-    return () => {
-      wasmAdapterRef.current?.dispose();
-      wasmAdapterRef.current = null;
-    };
-  }, []);
+  useEffect(() => () => {
+    if (!adapterOverride && adapter instanceof WasmEngineAdapter) adapter.dispose();
+  }, [adapterOverride, adapter]);
 
   useEffect(() => {
     void adapter.setLocale?.(locale).catch(() => {});
@@ -91,35 +80,14 @@ export function useEvaluation(
 
   const setApiBase = useCallback((next: string) => {
     const clean = normalizeApiBase(next);
-    setApiBaseState(clean);
+    if (clean === apiBase) void health.run();
+    else setApiBaseState(clean);
     try {
       window.localStorage.setItem(API_BASE_STORAGE_KEY, clean);
     } catch {
       // ignore
     }
-  }, []);
-
-  const refreshHealth = useCallback(
-    async (overrideBase?: string) => {
-      setHealthState({ status: "checking" });
-      const client =
-        overrideBase !== undefined
-          ? overrideBase.trim().length > 0
-            ? new HttpEngineAdapter(overrideBase)
-            : (wasmAdapterRef.current ?? new WasmEngineAdapter())
-          : adapter;
-      try {
-        const info = await client.health();
-        setHealthState({ status: "online", info });
-      } catch (err) {
-        setHealthState({
-          status: "offline",
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    },
-    [adapter],
-  );
+  }, [apiBase, health.run]);
 
   const runEval = useCallback(async () => {
     if (!hasContent) {
@@ -174,10 +142,6 @@ export function useEvaluation(
       if (seq === evalSeq.current) setEvalLoading(false);
     }
   }, [adapter, build, hasContent, stageKey]);
-
-  useEffect(() => {
-    void refreshHealth();
-  }, [refreshHealth]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -251,7 +215,7 @@ export function useEvaluation(
       setApiBase,
       engineMode,
       healthState,
-      refreshHealth,
+      refreshHealth: health.run,
       lastEvalMs,
       hasContent,
       recentDeltas,

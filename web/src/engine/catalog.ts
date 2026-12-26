@@ -110,19 +110,6 @@ export interface DisplayLocaleMaps {
   "zh-TW": DisplayLocalePack | null;
 }
 
-let catalogPromise: Promise<CatalogIndex | null> | null = null;
-let cachedCatalog: CatalogIndex | null = null;
-let localeNamesPromise: Promise<LocaleNameMaps> | null = null;
-const cachedLocaleNames: LocaleNameMaps = { en: {}, "zh-TW": {}, "zh-CN": {} };
-let displayPacksPromise: Promise<DisplayLocaleMaps> | null = null;
-const cachedDisplayPacks: DisplayLocaleMaps = { "zh-CN": null, "zh-TW": null };
-let affixTiersPromise: Promise<AffixTierIndex | null> | null = null;
-let cachedAffixTiers: AffixTierIndex | null = null;
-let craftModsPromise: Promise<CraftModEntry[]> | null = null;
-let cachedCraftMods: CraftModEntry[] | null = null;
-let socketablesPromise: Promise<SocketableItem[]> | null = null;
-let cachedSocketables: SocketableItem[] | null = null;
-
 export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
   const passiveById = new Map<number, UiPassiveNode>();
   for (const p of raw.passives) passiveById.set(p.id, p);
@@ -159,127 +146,57 @@ export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
   };
 }
 
-export function loadUiCatalog(): Promise<CatalogIndex | null> {
-  if (cachedCatalog) return Promise.resolve(cachedCatalog);
-  if (catalogPromise) return catalogPromise;
-  if (typeof fetch !== "function" || typeof window === "undefined") {
-    return Promise.resolve(null);
-  }
-  catalogPromise = fetch("/data/ui-catalog.json")
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const raw = (await res.json()) as UiCatalog;
-      cachedCatalog = buildCatalogIndex(raw);
-      return cachedCatalog;
-    })
-    .catch(() => null);
-  return catalogPromise;
+// A single promise per resource shares the fetch and the index work between views.
+function asset<T, R>(name: string, select: (data: T) => R) {
+  let cached: Promise<R | null> | undefined;
+  return () => {
+    if (typeof window === "undefined" || typeof fetch !== "function") return Promise.resolve(null);
+    return cached ??= fetch(`/data/${name}.json`)
+      .then(async (res) => res.ok ? select(await res.json()) : null)
+      .catch(() => null);
+  };
 }
 
-export function loadLocaleNames(): Promise<LocaleNameMaps> {
-  if (localeNamesPromise) return localeNamesPromise;
-  if (typeof fetch !== "function" || typeof window === "undefined") {
-    return Promise.resolve(cachedLocaleNames);
-  }
-  localeNamesPromise = Promise.all(
-    (["en", "zh-TW", "zh-CN"] as const).map(async (lang) => {
-      try {
-        const res = await fetch(`/data/locale-${lang}.json`);
-        if (!res.ok) return;
-        const parsed = (await res.json()) as LocaleNamesPack;
-        cachedLocaleNames[lang] = {
-          base_items: parsed.base_items ?? {},
-          passives: parsed.passives ?? {},
-          active_skills: parsed.active_skills ?? {},
-          ascendancies: parsed.ascendancies ?? {},
-        };
-      } catch {
-        // Optional locale file missing; fallback cleanly.
-      }
-    }),
-  ).then(() => cachedLocaleNames);
-  return localeNamesPromise;
+export const loadUiCatalog = asset("ui-catalog", buildCatalogIndex);
+export const loadAffixTiers = asset("affix-tiers", (tiers: AffixTierIndex) => tiers);
+const craft = asset("craft-mods", (data: { mods: CraftModEntry[] }) => data.mods);
+const sockets = asset("socketables", (data: { items: SocketableItem[] }) => data.items);
+export const loadCraftMods = async () => (await craft()) ?? [];
+export const loadSocketables = async () => (await sockets()) ?? [];
+
+function names(lang: Locale) {
+  return asset(`locale-${lang}`, ({ base_items, passives, active_skills, ascendancies }: LocaleNamesPack) =>
+    ({ base_items, passives, active_skills, ascendancies }));
 }
 
-export function loadDisplayPacks(): Promise<DisplayLocaleMaps> {
-  if (displayPacksPromise) return displayPacksPromise;
-  if (typeof fetch !== "function" || typeof window === "undefined") {
-    return Promise.resolve(cachedDisplayPacks);
-  }
-  displayPacksPromise = Promise.all(
-    (["zh-CN", "zh-TW"] as const).map(async (lang) => {
-      try {
-        const res = await fetch(`/data/display-${lang}.json`);
-        if (!res.ok) return;
-        const parsed = (await res.json()) as DisplayLocalePack;
-        if (parsed && typeof parsed.entries === "object") {
-          // Normalize `{:+d}` / `{0}` tokens in template keys so `#`-skeleton lookups hit them.
-          const extra: Record<string, string> = {};
-          for (const [k, v] of Object.entries(parsed.templates ?? {})) {
-            if (k.includes("{")) {
-              const norm = k.replace(/\{[^}]+\}/g, "#").toLowerCase();
-              if (!parsed.templates[norm]) extra[norm] = v;
-            }
-          }
-          Object.assign(parsed.templates, extra);
-          cachedDisplayPacks[lang] = parsed;
-        }
-      } catch {
-        // Optional display pack missing.
-      }
-    }),
-  ).then(() => cachedDisplayPacks);
-  return displayPacksPromise;
+const namePacks = { en: names("en"), "zh-CN": names("zh-CN"), "zh-TW": names("zh-TW") };
+export const loadChineseNames = namePacks["zh-CN"];
+
+export async function loadLocaleNames(locale: Locale): Promise<LocaleNameMaps> {
+  const result: LocaleNameMaps = { en: {}, "zh-TW": {}, "zh-CN": {} };
+  await Promise.all(localeFallbackOrder(locale).map(async (lang) => {
+    result[lang] = await namePacks[lang]() ?? {};
+  }));
+  return result;
 }
 
-export function loadAffixTiers(): Promise<AffixTierIndex | null> {
-  if (cachedAffixTiers) return Promise.resolve(cachedAffixTiers);
-  if (affixTiersPromise) return affixTiersPromise;
-  if (typeof fetch !== "function" || typeof window === "undefined") {
-    return Promise.resolve(null);
-  }
-  affixTiersPromise = fetch("/data/affix-tiers.json")
-    .then(async (res) => {
-      if (!res.ok) return null;
-      cachedAffixTiers = (await res.json()) as AffixTierIndex;
-      return cachedAffixTiers;
-    })
-    .catch(() => null);
-  return affixTiersPromise;
+function display(lang: Locale) {
+  return asset(`display-${lang}`, (pack: DisplayLocalePack) => {
+    if (!pack?.entries) return null;
+    // The lookup skeleton uses # in place of {:+d}, {0}, etc.
+    for (const [k, v] of Object.entries(pack.templates ?? {})) {
+      if (k.includes("{")) pack.templates[k.replace(/\{[^}]+\}/g, "#").toLowerCase()] ??= v;
+    }
+    return pack;
+  });
 }
 
-export function loadCraftMods(): Promise<CraftModEntry[]> {
-  if (cachedCraftMods) return Promise.resolve(cachedCraftMods);
-  if (craftModsPromise) return craftModsPromise;
-  if (typeof fetch !== "function" || typeof window === "undefined") {
-    return Promise.resolve([]);
-  }
-  craftModsPromise = fetch("/data/craft-mods.json")
-    .then(async (res) => {
-      if (!res.ok) return [];
-      const data = (await res.json()) as { mods?: CraftModEntry[] };
-      cachedCraftMods = data.mods ?? [];
-      return cachedCraftMods;
-    })
-    .catch(() => []);
-  return craftModsPromise;
-}
-
-export function loadSocketables(): Promise<SocketableItem[]> {
-  if (cachedSocketables) return Promise.resolve(cachedSocketables);
-  if (socketablesPromise) return socketablesPromise;
-  if (typeof fetch !== "function" || typeof window === "undefined") {
-    return Promise.resolve([]);
-  }
-  socketablesPromise = fetch("/data/socketables.json")
-    .then(async (res) => {
-      if (!res.ok) return [];
-      const data = (await res.json()) as { items?: SocketableItem[] };
-      cachedSocketables = data.items ?? [];
-      return cachedSocketables;
-    })
-    .catch(() => []);
-  return socketablesPromise;
+const simplified = display("zh-CN");
+const traditional = display("zh-TW");
+export async function loadDisplayPacks(locale: Locale): Promise<DisplayLocaleMaps> {
+  const cn = locale === "zh-CN" ? await simplified() : null;
+  const tw = locale !== "en" && !cn ? await traditional() : null;
+  return { "zh-CN": cn, "zh-TW": tw };
 }
 
 /** Scales a raw PoE2 craft mod roll according to `neg`, `pm` (/60), and `div` (/100 for permyriad). */

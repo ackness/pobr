@@ -1,5 +1,5 @@
 import { MAX_BUILD_BYTES, pobStageMetadata, type PlannerImport } from "./buildExchange";
-import { type CatalogIndex, type LocaleNameMaps } from "./catalog";
+import { loadChineseNames, type CatalogIndex, type LocaleNameMaps } from "./catalog";
 import type { ParsedBuildMeta } from "./pobXmlMeta";
 import {
   fetchShortLinkCode,
@@ -42,7 +42,7 @@ export async function importStage(
     }
     const rawJson = JSON.stringify(wegameBundle);
     result = await adapter.importWeGameJson(rawJson);
-    const zhCnMap = localeNames["zh-CN"];
+    const zhCnMap = localeNames["zh-CN"].base_items ? localeNames["zh-CN"] : await loadChineseNames();
     const zhNameToSkillId = (zhName: string, isSupport: boolean): string | undefined => {
       if (!catalog) return undefined;
       const clean = zhName.trim();

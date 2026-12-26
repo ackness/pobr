@@ -6,6 +6,7 @@
  * off the UI thread with deterministic session cleanup.
  */
 
+import type { Locale } from "../i18n/types";
 import type { BuildDocument } from "./buildExchange";
 import type {
   SimulationPatch,
@@ -17,7 +18,7 @@ import type {
 } from "./types";
 
 interface WasmExports {
-  default: (moduleOrPath?: string | URL | RequestInfo) => Promise<unknown>;
+  default: (options: { module_or_path: string }) => Promise<unknown>;
   loadPack(bytes: Uint8Array): string;
   loadLocalePack(bytes: Uint8Array): string;
   openSession(buildJson: string): number;
@@ -53,84 +54,66 @@ interface WasmExports {
   closeSession(sessionId: number): boolean;
 }
 
-type WorkerReq =
-  | { id: number; op: "health" }
-  | { id: number; op: "setLocale"; locale: "en" | "zh-CN" | "zh-TW" }
-  | { id: number; op: "eval"; build: BuildSpec; metrics: MetricId[] }
+export type WorkerCall =
+  | { op: "health" }
+  | { op: "setLocale"; locale: Locale }
+  | { op: "eval"; build: BuildSpec; metrics: MetricId[] }
   | {
-      id: number;
       op: "evalBatch";
       build: BuildSpec;
       patches: SimulationPatch[][];
       metrics: MetricId[];
     }
   | {
-      id: number;
       op: "whatIf";
       build: BuildSpec;
       patches: SimulationPatch[];
       metrics: MetricId[];
     }
-  | { id: number; op: "planTree"; build: BuildSpec; request: TreeRequest }
-  | { id: number; op: "plan"; req: PlanRequest }
-  | { id: number; op: "importBuildCode"; code: string }
-  | { id: number; op: "importWeGameJson" | "importPlannerFile"; rawJson: string }
-  | { id: number; op: "exportBuildCode" | "exportPlannerFile"; doc: BuildDocument }
+  | { op: "planTree"; build: BuildSpec; request: TreeRequest }
+  | { op: "plan"; req: PlanRequest }
+  | { op: "importBuildCode"; code: string }
+  | { op: "importWeGameJson" | "importPlannerFile"; rawJson: string }
+  | { op: "exportBuildCode" | "exportPlannerFile"; doc: BuildDocument }
   | {
-      id: number;
       op: "decodeItemText";
       text: string;
-      locale: "en" | "zh-CN" | "zh-TW";
+      locale: Locale;
       slot: SlotKind;
     };
 
-let wasmReady: Promise<{ wasm: WasmExports; patch: string }> | null = null;
-const loadedLocales = new Set<string>();
-let activeLocale = "en";
+let wasmReady: ReturnType<typeof loadEngine> | undefined;
+let activeLocale: Locale = "en";
 
-async function fetchBytes(url: string): Promise<Uint8Array> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`fetch ${url} failed (HTTP ${res.status})`);
-  }
-  return new Uint8Array(await res.arrayBuffer());
+async function fetchBytes(path: string) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`fetch ${path} failed (HTTP ${response.status})`);
+  return new Uint8Array(await response.arrayBuffer());
 }
 
-async function ensureReady(): Promise<{ wasm: WasmExports; patch: string }> {
-  if (wasmReady) return wasmReady;
-  wasmReady = (async () => {
-    const jsUrl = new URL("/wasm/pobr_wasm.js", self.location.origin).href;
-    const wasmUrl = new URL("/wasm/pobr_wasm_bg.wasm", self.location.origin).href;
-    const packUrl = new URL("/data/game-pack.json", self.location.origin).href;
+async function loadEngine() {
+  const js = new URL("/wasm/pobr_wasm.js", self.location.origin).href;
+  const [wasm, pack] = await Promise.all([
+    import(/* @vite-ignore */ js).then(async (mod: WasmExports) => {
+      await mod.default({ module_or_path: "/wasm/pobr_wasm_bg.wasm" });
+      return mod;
+    }),
+    fetchBytes("/data/game-pack.json"),
+  ]);
+  const meta = JSON.parse(wasm.loadPack(pack));
 
-    const [mod, packBytes] = await Promise.all([
-      import(/* @vite-ignore */ jsUrl) as Promise<WasmExports>,
-      fetchBytes(packUrl),
-    ]);
-    await mod.default(wasmUrl);
-    const metaJson = mod.loadPack(packBytes);
-    const meta = JSON.parse(metaJson) as { game_patch?: string };
-
-    // Load locale packs opportunistically in parallel so multi-lang paste works out of the box.
-    await Promise.all(
-      (["en", "zh-CN", "zh-TW"] as const).map(async (lang) => {
-        try {
-          const bytes = await fetchBytes(
-            new URL(`/data/locale-${lang}.json`, self.location.origin).href,
-          );
-          mod.loadLocalePack(bytes);
-          loadedLocales.add(lang);
-        } catch {
-          // Optional locale packs degrade gracefully to English.
-        }
-      }),
-    );
-    return { wasm: mod, patch: meta.game_patch ?? "unknown" };
-  })();
-  wasmReady.catch(() => {
-    wasmReady = null;
-  });
-  return wasmReady;
+  // English clipboard templates ship with the game pack. Names and other languages
+  // are only needed by particular codecs, never by the numerical evaluator.
+  const locales = new Map<Locale, Promise<void>>();
+  function loadLocale(lang: Locale) {
+    if (!locales.has(lang)) {
+      locales.set(lang, fetchBytes(`/data/locale-${lang}.json`).then((bytes) => {
+        wasm.loadLocalePack(bytes);
+      }));
+    }
+    return locales.get(lang);
+  }
+  return { wasm, patch: meta.game_patch ?? "unknown", loadLocale };
 }
 
 function withSession<T>(
@@ -146,10 +129,14 @@ function withSession<T>(
   }
 }
 
-self.onmessage = async (event: MessageEvent<WorkerReq>) => {
+self.onmessage = async (event: MessageEvent<WorkerCall & { id: number }>) => {
   const msg = event.data;
   try {
-    const { wasm, patch } = await ensureReady();
+    wasmReady ??= loadEngine().catch((err) => {
+      wasmReady = undefined;
+      throw err;
+    });
+    const { wasm, patch, loadLocale } = await wasmReady;
     let result: unknown;
 
     switch (msg.op) {
@@ -162,17 +149,6 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
         };
         break;
       case "setLocale":
-        if (!loadedLocales.has(msg.locale)) {
-          try {
-            const bytes = await fetchBytes(
-              new URL(`/data/locale-${msg.locale}.json`, self.location.origin).href,
-            );
-            wasm.loadLocalePack(bytes);
-            loadedLocales.add(msg.locale);
-          } catch {
-            // Keep existing loaded locales.
-          }
-        }
         activeLocale = msg.locale;
         result = { ok: true };
         break;
@@ -235,6 +211,7 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
         result = JSON.parse(wasm.importBuildCode(msg.code));
         break;
       case "exportBuildCode":
+        await loadLocale("en");
         result = wasm.exportBuildCode(JSON.stringify(msg.doc));
         break;
       case "exportPlannerFile":
@@ -242,9 +219,11 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
         break;
       case "importPlannerFile":
       case "importWeGameJson":
+        await loadLocale(msg.op === "importPlannerFile" ? "en" : "zh-CN");
         result = JSON.parse(wasm[msg.op](msg.rawJson));
         break;
       case "decodeItemText":
+        if (msg.locale !== "en") await loadLocale(msg.locale);
         result = JSON.parse(
           wasm.decodeItemText(
             msg.text,

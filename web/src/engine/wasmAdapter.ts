@@ -1,3 +1,4 @@
+import type { WorkerCall } from "./wasmWorker";
 import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
 import type {
   BatchEvalResult,
@@ -56,18 +57,13 @@ export class WasmEngineAdapter implements EngineAdapter {
       }
     };
     w.onerror = (event) => {
-      const err = new Error(event.message || "WASM worker crashed");
-      for (const entry of this.pending.values()) {
-        entry.reject(err);
-      }
-      this.pending.clear();
-      this.worker = null;
+      if (w === this.worker) this.dispose(new Error(event.message || "WASM worker crashed"));
     };
     this.worker = w;
     return w;
   }
 
-  private call<T>(payload: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  private call<T>(payload: WorkerCall, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) {
       return Promise.reject(new DOMException("Aborted", "AbortError"));
     }
@@ -91,7 +87,13 @@ export class WasmEngineAdapter implements EngineAdapter {
           reject(err);
         },
       });
-      w.postMessage({ id, ...payload });
+      try {
+        w.postMessage({ id, ...payload });
+      } catch (error) {
+        this.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      }
     });
   }
 
@@ -168,9 +170,10 @@ export class WasmEngineAdapter implements EngineAdapter {
     await this.call({ op: "setLocale", locale });
   }
 
-  dispose(): void {
+  dispose(error: Error = new DOMException("Engine disposed", "AbortError")): void {
     this.worker?.terminate();
     this.worker = null;
+    for (const entry of this.pending.values()) entry.reject(error);
     this.pending.clear();
   }
 }

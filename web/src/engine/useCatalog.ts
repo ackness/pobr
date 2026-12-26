@@ -42,16 +42,12 @@ export function useCatalog(locale: Locale) {
     let alive = true;
     void Promise.all([
       loadUiCatalog(),
-      loadLocaleNames(),
-      loadDisplayPacks(),
       loadAffixTiers(),
       loadCraftMods(),
       loadSocketables(),
-    ]).then(([cat, names, displays, tiers, mods, socks]) => {
+    ]).then(([cat, tiers, mods, socks]) => {
       if (!alive) return;
       if (cat) setCatalog(cat);
-      setLocaleNames(names);
-      setDisplayPacks(displays);
       if (tiers) setAffixTiers(tiers);
       setCraftMods(mods);
       setSocketables(socks);
@@ -62,6 +58,16 @@ export function useCatalog(locale: Locale) {
   }, []);
 
   /* ── Localization helpers ── */
+  useEffect(() => {
+    let alive = true;
+    void Promise.all([loadLocaleNames(locale), loadDisplayPacks(locale)]).then(([names, displays]) => {
+      if (!alive) return;
+      setLocaleNames(names);
+      setDisplayPacks(displays);
+    });
+    return () => { alive = false; };
+  }, [locale]);
+
   const localizeBase = useCallback(
     (baseId: string) =>
       displayBaseName(catalog?.baseById.get(baseId), baseId, locale, localeNames),
