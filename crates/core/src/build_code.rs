@@ -1339,7 +1339,6 @@ pub(crate) const VARS: &[(&str, ScenarioVar)] = &[
         "nearbySecondaryEnemyCount",
         ScenarioVar::NearbySecondaryEnemies,
     ),
-    ("bannerValour", ScenarioVar::BannerValour),
     ("multiplierWitheredStackCount", ScenarioVar::WitheredStacks),
     (
         "scavengedPlatingStacks",

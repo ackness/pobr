@@ -587,6 +587,47 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
 }
 
 #[test]
+fn glory_tracks_each_skill_without_boosting_auras_from_obsolete_valour() {
+    let Some(pack) = load_pack() else { return };
+    let war = "WarBannerPlayer";
+    let dread = "DreadBannerPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![(war.into(), 20), (dread.into(), 20)],
+        active_buff_supports: vec![
+            (war.into(), "SupportGloryOnKillPlayer".into()),
+            (war.into(), "SupportDaressosPassionPlayer".into()),
+        ],
+        allocated_passives: vec![10371, 43791],
+        packets: vec![passive_pkt(
+            "gen",
+            &[("glory_generation_+%_for_banners", 20.)],
+        )],
+        ..Default::default()
+    };
+    b.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    b.scenario.vars.insert(ScenarioVar::BannerValour, 50.);
+    let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, GloryGenMult]);
+    approx(r.metrics[&MainHandAvgHit], 150. * 1.25);
+    approx(r.metrics[&GloryGenMult], 120.);
+    for (id, cost) in [(war, 50.), (dread, 100.)] {
+        let v = &r.buff_stats[id];
+        approx(v["required_glory"], cost);
+        approx(v["maximum_glory"], 2. * cost);
+        approx(v["glory_on_expiry"], 0.15 * cost);
+        approx(v["glory_per_second"], 6.);
+        approx(v["glory_per_attack_hit_power_pct"], 120.);
+    }
+    approx(r.buff_stats[war]["glory_per_kill"], 1.2);
+    assert!(!r.buff_stats[dread].contains_key("glory_per_kill"));
+    b.scenario.conditions.insert(ConditionKey::EnemyUnique);
+    b.skill_level = Some(("HammerOfTheGodsPlayer".into(), 20));
+    let r = eval_pack(&pack, b, &[]);
+    approx(r.skill_use["required_glory"], 20.);
+    approx(r.skill_use["glory_per_heavy_stun_power_pct"], 100.);
+    approx(r.buff_stats[war]["glory_per_attack_hit_power_pct"], 60.);
+}
+
+#[test]
 fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {

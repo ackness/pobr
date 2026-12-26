@@ -69,8 +69,6 @@ const DIRECT_BUFF_STATS: &str = concat!(
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
     "skill_desired_amount_override|skill_specific_stat_description_mode|",
-    "active_skill_requires_X_glory|active_skill_generates_mp_%_glory_per_attack_hit|",
-    "glory_generated_from_unique_monsters_+%_final|",
     "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display|",
     "base_remnant_duration_ms|base_cooldown_modifiable_repeat_interval_ms|",
     "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
@@ -2175,7 +2173,7 @@ impl<'a> ResolveCtx<'a> {
     }
 
     // Resolve each link once. A support may affect its own buff and emit player stats.
-    fn buff_bonuses(&mut self, banner_planted: bool) -> BTreeMap<String, BuffBonus<'a>> {
+    fn buff_bonuses(&mut self) -> BTreeMap<String, BuffBonus<'a>> {
         let pack = self.pack;
         let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
         for (bf, sup) in &self.out.active_buff_supports {
@@ -2203,9 +2201,6 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             };
             let has = |ty: &str| has_ci(&buff.skill_types, ty);
-            if has("Banner") && !banner_planted {
-                continue;
-            }
             let mut bonus = BuffBonus::neutral();
             let count = sups.len();
             let sets: Vec<_> = sups.values().copied().collect();
@@ -2323,7 +2318,7 @@ impl<'a> ResolveCtx<'a> {
             return;
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let mut bonuses = self.buff_bonuses(banner_planted);
+        let mut bonuses = self.buff_bonuses();
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
             BTreeMap::new(),
@@ -2338,14 +2333,6 @@ impl<'a> ResolveCtx<'a> {
                     .log(k, id, f64::from(*q), "conflicting_duplicate_buff");
             }
         }
-        let valour = self
-            .out
-            .scenario
-            .vars
-            .get(&V::BannerValour)
-            .copied()
-            .unwrap_or(0.0)
-            .clamp(0.0, 100.0);
         let [gen_b, def_b, war_b, dread_b, banner_res_all] = banner_meta;
         let has_any = |t| {
             self.out.active_buffs.iter().any(|(e, _)| {
@@ -2410,9 +2397,7 @@ impl<'a> ResolveCtx<'a> {
                 has_ci(&ss.skill_types, "Banner"),
                 has_ci(&ss.skill_types, "AppliesCurse"),
             );
-            if is_banner && !banner_planted {
-                continue;
-            }
+            let inactive_banner = is_banner && !banner_planted;
             let is_aura = has_ci(&ss.skill_types, "Aura")
                 && !is_banner
                 && !is_curse
@@ -2431,7 +2416,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let eff_aura = aura_eff + bonus.aura;
-            let buff_scale = if is_banner {
+            let buff_scale = if is_banner && banner_planted {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
                     ("base_skill_buff_attack_damage_+%_final_to_apply", war_b),
@@ -2443,7 +2428,7 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
                 .unwrap_or(0.0);
-                let m = (1.0 + (valour * 2.0 + eff_aura + gen_b + spec) / 100.0).max(0.0);
+                let m = (1.0 + (eff_aura + gen_b + spec) / 100.0).max(0.0);
                 max_banner_mult = Some(max_banner_mult.map_or(m, |c| c.max(m)));
                 m
             } else if is_aura {
@@ -2477,7 +2462,7 @@ impl<'a> ResolveCtx<'a> {
                     .saturating_add(bonus.quality),
             );
             // Only a valid, active parent can grant character-wide modifiers.
-            for (id, support, player) in bonus.player {
+            for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
                 self.emit_skill(id, support, player, Some(PKT_PLAYER));
             }
             if let Some((set, local)) = bonus.granted
@@ -2504,6 +2489,12 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if has_ci(&ss.skill_types, "CanGainGlory") {
+                all_stats.retain(|id, v| {
+                    !id.contains("glory")
+                        || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, false)
+                });
+            }
             if ss.pack_member.is_some() {
                 let key = "active_skill_minion_life_+%_final";
                 if let Some(value) = all_stats.remove(key) {
@@ -2529,6 +2520,9 @@ impl<'a> ResolveCtx<'a> {
             local.curse_inc = curse_effect + bonus.curse;
             if let Some(input) = BuffInput::new(ss, lv_rec, &mut all_stats, local, pack) {
                 buffs.push(input);
+            }
+            if inactive_banner {
+                continue;
             }
             let u = &mut *self.unsup;
             for (sid, val) in all_stats.into_iter().filter(|(_, v)| *v != 0.0) {

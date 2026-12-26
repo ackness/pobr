@@ -521,6 +521,9 @@ pub(crate) fn evaluate_pipeline(
         skill_use.insert("interval_seconds".into(), interval);
     }
     let player = actors.mods.view(TargetSel::Player, &snap);
+    player.glory(ctx, |name, value| {
+        skill_use.insert(name.into(), value);
+    });
     if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
         let tags = ctx | skill_elem_mask(&build.active_skill_types);
         skill_use.insert(
@@ -1189,6 +1192,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Mark" => TM::MARK,
             "Aura" => TM::AURA,
             "Banner" => TM::BANNER,
+            "CanGainGlory" => TM::GLORY,
             "Shapeshift" => TM::SHAPESHIFT,
             "Herald" => TM::HERALD,
             _ => TM::NONE,

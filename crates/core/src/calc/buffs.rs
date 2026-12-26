@@ -35,7 +35,6 @@ pub(crate) struct LocalBonuses {
     death_delay: f64,
     share: f64,
     recoup: f64,
-    glory: Option<f64>,
     remnant_effect: f64,
     pickup: f64,
     pub curse_inc: f64,
@@ -58,7 +57,6 @@ pub(crate) struct BuffInput {
     area_per_stage: f64,
     knockback_per_stage: f64,
     innate_knockback: bool,
-    glory: Option<f64>,
     uses: u16,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
@@ -176,7 +174,6 @@ impl BuffInput {
             knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
                 .unwrap_or_default(),
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
-            glory: stat("active_skill_requires_X_glory"),
             uses: level.stored_uses,
             costs,
             duration,
@@ -400,9 +397,7 @@ impl BuffInput {
         if l.no_elemental_ailments {
             put("prevent_elemental_ailments", 1.0);
         }
-        if let Some(glory) = self.glory {
-            put("required_glory", glory * l.glory.unwrap_or(1.0));
-        }
+        p.glory(tags, &mut put);
         let stages = snap
             .var(crate::ScenarioVar::WindDancerStacks)
             .floor()

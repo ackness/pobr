@@ -2,8 +2,8 @@
 //! Zero regexes, zero control flow in rule tables; families expand deterministically over closed sets.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
-    ModTag as Tag, PluginId, ScenarioVar as V, StageId, StatRef as SR, TagMask as TM,
+    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, Glory as G,
+    ModKey as K, ModTag as Tag, PluginId, ScenarioVar as V, StageId, StatRef as SR, TagMask as TM,
     TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::types::DamageType as D;
@@ -62,6 +62,7 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     register_local_item_stats(&mut reg)?;
     register_offence_and_skill_stats(&mut reg)?;
     register_self_ailments(&mut reg)?;
+    register_glory(&mut reg)?;
     register_recovery_and_utility_stats(&mut reg)?;
     register_minion_and_ally_stats(&mut reg)?;
     register_conditional_and_scaling_stats(&mut reg)?;
@@ -71,6 +72,50 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     crate::rules_passives::register_passive_and_defence_rules(&mut reg)?;
     crate::rules_supports::register_supports(&mut reg)?;
     Ok(reg)
+}
+
+/// Only events sourced from monster power scale with the unique-monster penalty.
+pub(crate) const POWER_EVENTS: &[(&str, G)] = &[
+    ("attack_hit", G::AttackHit),
+    ("heavy_stun", G::HeavyStun),
+    ("ignite", G::Ignite),
+    ("armour_break", G::ArmourBreak),
+    ("freeze", G::Freeze),
+    ("elemental_hit", G::ElementalHit),
+    ("chaos_hit", G::ChaosHit),
+];
+
+fn register_glory(reg: &mut BindingRegistry) -> Result<(), String> {
+    for &(event, key) in POWER_EVENTS {
+        reg.register_single(
+            format!("active_skill_generates_mp_%_glory_per_{event}"),
+            vec![m(
+                T::Player,
+                K::Glory(key),
+                M::Base,
+                U::PercentPoints,
+                TM::NONE,
+            )],
+        )?;
+    }
+    #[rustfmt::skip]
+    let rows = [
+        ("active_skill_requires_X_glory", G::Required, FLAT, TM::NONE),
+        ("support_glory_required_+%_final", G::Required, MORE, TM::NONE),
+        ("skills_maximum_glory_is_double_required_glory", G::DoubleCapacity, FLAT, TM::NONE),
+        ("chance_to_retain_40%_of_glory_on_use_%", G::Retain, PERCENT, TM::NONE),
+        ("chance_to_not_consume_glory_%", G::Conserve, PERCENT, TM::NONE),
+        ("on_banner_expiry_recover_%_of_required_glory", G::Refund, PERCENT, TM::BANNER),
+        ("gain_X_glory_when_an_enemy_is_killed", G::Kill, FLAT, TM::NONE),
+        ("gain_X_glory_when_hit_by_an_enemy", G::HitTaken, FLAT, TM::NONE),
+        ("active_skill_generates_X_glory_per_boosted_skill_use", G::Boost, FLAT, TM::NONE),
+        ("banners_gain_X_glory_per_second", G::Second, FLAT, TM::BANNER),
+        ("skill_glory_gain_per_2_seconds", G::TwoSeconds, FLAT, TM::NONE),
+    ];
+    for (id, stat, (mode, unit), req) in rows {
+        reg.register_single(id, vec![m(T::Player, K::Glory(stat), mode, unit, req)])?;
+    }
+    Ok(())
 }
 
 fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -402,12 +447,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill", K::Unmodeled, PERCENT, TM::MINION),
         ("max_puppet_master_stacks_+", K::Unmodeled, FLAT, TM::MINION),
         ("additional_combo_gain_chance_%", K::ComboInfusionBonus, PERCENT, TM::NONE),
-        ("gain_X_glory_when_an_enemy_is_killed", K::GloryGen, FLAT, TM::BANNER),
-        ("glory_generation_+%", K::GloryGen, INC, TM::BANNER),
-        ("chance_to_retain_40%_of_glory_on_use_%", K::GloryGen, INC, TM::GLORY),
-        ("on_banner_expiry_recover_%_of_required_glory", K::GloryGen, INC, TM::BANNER),
-        ("skill_glory_gain_per_2_seconds", K::GloryGen, FLAT, TM::GLORY),
-        ("active_skill_generates_X_glory_per_boosted_skill_use", K::GloryGen, FLAT, TM::GLORY),
+        ("glory_generation_+%", K::GloryGen, INC, TM::NONE),
         ("gain_x_rage_when_hit", K::RageOnHit, FLAT, TM::NONE),
         ("gain_x_rage_on_melee_hit", K::RageOnHit, FLAT, TM::MELEE),
         ("rage_skip_consume_chance_%", K::RageRetention, PERCENT, TM::NONE),
@@ -549,7 +589,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("evasion_rating_%_to_gain_as_ailment_threshold", K::EvasionToAilmentThreshold, PERCENT, TM::NONE),
         ("witch_passive_maximum_lightning_damage_+%_final", K::DamageMax, MORE, TM::LIGHTNING),
         ("gain_X_rage_on_ignite_hit", K::RageOnHit, FLAT, TM::NONE),
-        ("banners_gain_X_glory_per_second", K::GloryGen, FLAT, TM::BANNER),
         ("base_mana_cost_efficiency_+%_of_mark_skills", K::CostEfficiency, INC, TM::MARK | TM::MANA),
         ("enemies_in_presence_elemental_damage_resisted_by_lowest_elemental_resistance", K::Flag(F::EnemyLowestElemRes), FLAG, TM::NONE),
         ("fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_fire_damage", K::Flag(F::BrokenArmourAppliesToFire), FLAG, TM::NONE),
@@ -782,6 +821,8 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("base_banner_life_regeneration_rate_per_minute_%_to_apply", K::LifeRegenPct, PER_MINUTE, TM::NONE, C::BannerPlanted),
         ("cannot_be_light_stunned_while_attacking", K::SelfImmunity, FLAT, TM::NONE, C::Attacking),
         ("cannot_be_light_stunned_if_you_have_been_stunned_recently", K::SelfImmunity, FLAT, TM::NONE, C::BeenHitRecently),
+        ("glory_generated_from_unique_monsters_+%_final", K::Glory(G::Power), MORE, TM::NONE, C::EnemyUnique),
+        ("glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently", K::Glory(G::Second), FLAT, TM::NONE, C::UsedLifeFlaskRecently),
         ("immune_to_ignite_if_majority_red_supports_socketed", K::SelfImmunity, FLAT, TM::IGNITE, C::MajorityRedSupports),
         ("immune_to_shock_if_majority_green_supports_socketed", K::SelfImmunity, FLAT, TM::SHOCK, C::MajorityGreenSupports),
         ("immune_to_chill_if_majority_blue_supports_socketed", K::SelfImmunity, FLAT, TM::CHILL, C::MajorityBlueSupports),

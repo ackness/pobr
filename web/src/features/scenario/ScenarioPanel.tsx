@@ -57,7 +57,6 @@ const SCENARIO_VARS: readonly string[] = [
   "critical_weakness_stacks",
   "poison_stacks_on_enemy",
   "curses_on_enemy",
-  "banner_valour",
   "wind_dancer_stacks",
   "scavenged_plating_stacks",
   "trinity_resonance",

@@ -206,6 +206,47 @@ impl ModView<'_> {
         ((adjusted / efficiency).round() + flat).max(0.)
     }
 
+    /// One eligible event for this skill only. No sustained hit or kill rate is assumed.
+    pub(super) fn glory(self, ctx: T, mut put: impl FnMut(&str, f64)) {
+        use crate::rules::Glory as G;
+        let required = self.eval(K::Glory(G::Required), ctx, 0.).ceil();
+        if required <= 0. {
+            return;
+        }
+        let base = |event| self.base(K::Glory(event), ctx);
+        let chance = |event| (base(event) / 100.).clamp(0., 1.);
+        let capacity = if base(G::DoubleCapacity) > 0. { 2. } else { 1. };
+        put("required_glory", required);
+        put("maximum_glory", required * capacity);
+        let spent = required * (1. - chance(G::Conserve)) * (1. - 0.4 * chance(G::Retain));
+        if spent != required {
+            put("expected_glory_spent", spent);
+        }
+        if base(G::Refund) > 0. {
+            put("glory_on_expiry", required * base(G::Refund) / 100.);
+        }
+        let generation = self.mult(K::GloryGen, ctx);
+        for (event, name) in [
+            (G::Kill, "glory_per_kill"),
+            (G::HitTaken, "glory_per_hit_taken"),
+            (G::Boost, "glory_per_boosted_use"),
+            (G::Second, "glory_per_second"),
+            (G::TwoSeconds, "glory_every_two_seconds"),
+        ] {
+            let gain = base(event) * generation;
+            if gain > 0. {
+                put(name, gain);
+            }
+        }
+        let power = generation * self.mult(K::Glory(G::Power), ctx);
+        for &(name, event) in crate::rules_items::POWER_EVENTS {
+            let pct = base(event) * power;
+            if pct > 0. {
+                put(&format!("glory_per_{name}_power_pct"), pct);
+            }
+        }
+    }
+
     // Acceleration and movement lock govern the rest of the animation.
     pub(super) fn opening_speed(self, ctx: T, speed: f64, change: f64) -> f64 {
         let penalty = self.mult(K::MovementPenalty, ctx);

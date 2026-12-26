@@ -323,6 +323,7 @@ pub enum ScenarioVar {
     CommandSkillsUsedRecently,
     CooldownSkillsUsedLastEightSeconds,
     SkillsOnCooldown,
+    /// Retained for reading existing builds. Current banners only spend Glory.
     BannerValour,
     WitheredStacks,
     CriticalWeaknessStacks,
@@ -619,7 +620,30 @@ pub enum FlagId {
     FullManaOnLowMana,
 }
 
-/// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glory {
+    Required,
+    DoubleCapacity,
+    Retain,
+    Conserve,
+    Refund,
+    Kill,
+    HitTaken,
+    Boost,
+    Second,
+    TwoSeconds,
+    Power,
+    AttackHit,
+    HeavyStun,
+    Ignite,
+    ArmourBreak,
+    Freeze,
+    ElementalHit,
+    ChaosHit,
+}
+
+/// Orthogonal modifier keys with explicit units and target contexts.
 /// Every non-`Unmodeled` variant is consumed in `calc/`; `Unmodeled` preserves schema
 /// classification while failing closed (`CoverageGate::unsupported`) during evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -730,6 +754,7 @@ pub enum ModKey {
     WarcryPower,
     ExertedAttacks,
     GloryGen,
+    Glory(Glory),
     MetaEnergyGen,
     ProjectileChains,
     MarkEffect,

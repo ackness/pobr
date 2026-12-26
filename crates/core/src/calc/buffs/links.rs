@@ -58,11 +58,6 @@ impl LocalBonuses {
         let id = slot.stat_id.as_str();
         let v = slot.value;
         match id {
-            "support_glory_required_+%_final"
-                if has("Banner") && set.constant("active_skill_requires_X_glory") > 0. =>
-            {
-                *self.glory.get_or_insert(1.0) *= (1. + v / 100.).max(0.);
-            }
             "support_last_gasp_duration_ms" if set.pack_member.is_some() && v > 0. => {
                 self.death_delay = v / 1000.
             }
@@ -150,6 +145,7 @@ fn local_mod(
                 .skill_level_slice(&set.effect_id, 0)
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost),
+            (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
             (K::CooldownTime, M::Base) => added_cooldown && !has("Cooldown") && roll > 0.,
