@@ -44,13 +44,17 @@ Try pobr --skill session | pobr serve --stdio for an offline example.
 Use -b/--build or POBR_BUILD for BuildSpec JSON and --pack or POBR_PACK for native IDs.
 Payloads accept inline input, @file or - for stdin. Use --offline to block live commands.
 One-shot output defaults to --format auto (CSV tables and key: value summaries).
-Use --json or --compact, --fields a,b.c and --max-output-bytes N for scripts.
+Use --csv for calc, what-if, ablate or plan.
+Use --json or --compact with --fields a,b.c and --max-output-bytes N for scripts.
+If no requested field matches a nonempty report, the command exits 2 without output.
 Check complete and coverage_gate before interpreting a result.
 "),
     ("doctor", "pobr doctor [--pack game-pack.json]
 Without a pack, this checks the built-in rules only.
 "),
     ("calc", r#"pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life --compact
+pobr calc -b @build.json --metrics max_life,max_mana --csv
+CSV includes complete and counts of unsupported and ambiguous inputs for each metric.
 Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
 Check complete and coverage_gate for unresolved inputs, including missing game data.
 "#),

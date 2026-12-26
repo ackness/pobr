@@ -3,6 +3,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+const UNMAPPED: &str = r#"{"packets":[{"instance_id":"probe","domain":{"kind":"passive"},"slots":[{"stat_id":"unmapped","value":2}]}]}"#;
+
 fn cli(args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pobr"));
     cmd.env_remove("POBR_BUILD")
@@ -96,10 +98,39 @@ fn discovers_help_and_bounds_machine_output() {
 }
 
 #[test]
+fn calc_csv_reports_coverage_per_metric() {
+    for flags in [&["--csv"][..], &["--format", "csv"]] {
+        let out = run(&[flags, &["calc", "-b", UNMAPPED, "--metrics", "max_life"]].concat());
+        assert!(out.status.success());
+        assert_eq!(
+            str::from_utf8(&out.stdout).unwrap(),
+            "metric,value,complete,unsupported,ambiguous\nmax_life,1000,false,1,0\n"
+        );
+    }
+}
+
+#[test]
+fn rejects_unsupported_formats_and_projections_without_matches() {
+    for args in [
+        &["doctor", "--csv"][..],
+        &["serve", "--stdio", "--csv"],
+        &["ablate", "--format", "text"],
+        &["calc", "--csv", "--compact"],
+        &["calc", "--fields", "metrics", "--csv"],
+        &["calc", "--fields", "metrics.missing,typo"],
+        &["ablate", "-b", UNMAPPED, "--fields", "typo"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    assert_eq!(parse(&run(&["ablate", "--fields", "id"]).stdout), json!([]));
+}
+
+#[test]
 fn projected_reports_keep_incomplete_verdicts_and_sources() {
-    let build = r#"{"packets":[{"instance_id":"probe","domain":{"kind":"passive"},"slots":[{"stat_id":"unmapped","value":2}]}]}"#;
     let project = |args: &[&str], fields| {
-        let out = run(&[args, &["-b", build, "--fields", fields, "--compact"]].concat());
+        let out = run(&[args, &["-b", UNMAPPED, "--fields", fields, "--compact"]].concat());
         assert!(out.status.success(), "{out:?}");
         parse(&out.stdout)
     };
@@ -114,6 +145,7 @@ fn projected_reports_keep_incomplete_verdicts_and_sources() {
     assert_eq!(verify["complete"], false);
     let rows = project(&["ablate"], "id");
     assert_eq!(rows, json!([{"id":"probe","complete":false}]));
+    assert_eq!(project(&["ablate"], "id,typo"), rows);
     let plan = project(&["plan", "passives", "--candidates", "[1]"], "ranked");
     assert_eq!(plan["baseline_complete"], false);
     assert_eq!(plan["baseline_unsupported_count"], 1);

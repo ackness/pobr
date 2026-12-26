@@ -11,7 +11,7 @@ use std::path::Path;
 use std::{env, fs};
 
 use args::{Options, bad_request};
-use format::render_csv;
+use format::{OutputFormat, render_csv};
 use pobr_core::{
     BuildPatch, BuildSpec, ClipboardDecoder, EvalReport, GamePack, LocaleCode, LocalePack,
     MetricId, Session, build_default_registry, decode_build_code,
@@ -201,6 +201,21 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
         .any(|field| field.eq_ignore_ascii_case("source_stats"));
     let rep = eval(&load_session(g)?, metrics, sources);
     g.emit(&rep, || {
+        if g.format == OutputFormat::Csv {
+            let rows = rep.metrics.iter().map(|(&metric, value)| {
+                [
+                    metric_name(metric),
+                    value.to_string(),
+                    rep.complete.to_string(),
+                    rep.coverage_gate.unsupported.len().to_string(),
+                    rep.coverage_gate.ambiguous.len().to_string(),
+                ]
+            });
+            return render_csv(
+                ["metric", "value", "complete", "unsupported", "ambiguous"],
+                rows,
+            );
+        }
         let mut out = format!(
             "complete: {}\nunsupported: {}\n",
             rep.complete,

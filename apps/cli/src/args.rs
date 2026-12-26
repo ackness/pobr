@@ -114,9 +114,10 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 } else {
                     &flag[2..]
                 };
-                opts.format = parse_id("--format", name)?;
+                opts.format = opts.format.merge(parse_id("--format", name)?)?;
             }
             "--fields" => {
+                opts.format = opts.format.merge(OutputFormat::Json)?;
                 opts.fields = value()?.split(',').map(str::trim).collect();
                 if opts.fields.iter().any(|p| p.split('.').any(str::is_empty)) {
                     return Err(bad_request("empty --fields path segment"));
@@ -174,5 +175,18 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             ));
         }
     }
-    Ok(opts)
+    match opts.format {
+        OutputFormat::Csv if !matches!(opts.command, "calc" | "what-if" | "ablate" | "plan") => {
+            Err(bad_request("CSV requires calc, what-if, ablate or plan"))
+        }
+        OutputFormat::Text
+            if !matches!(
+                opts.command,
+                "" | "--skill" | "calc" | "doctor" | "verify" | "decode-code"
+            ) =>
+        {
+            Err(bad_request("text output is unavailable for this command"))
+        }
+        _ => Ok(opts),
+    }
 }
