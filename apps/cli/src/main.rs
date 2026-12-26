@@ -14,11 +14,11 @@ use std::sync::Arc;
 use format::{OutputFormat, check_output_limit, project_fields, render_csv, render_kv};
 use pobr_core::{
     BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, MetricId, Session, SlotKind,
-    SupportSpec, build_default_registry, decode_build_code,
+    build_default_registry, decode_build_code,
 };
 use pobr_planner::{
-    ExpectDirection, ablate, rank_base_items, rank_passives, rank_supports, verify_hypothesis,
-    what_if,
+    ExpectDirection, SupportCandidate, ablate, rank_base_items, rank_passives, rank_supports,
+    verify_hypothesis, what_if,
 };
 use serde_json::{Value, json};
 
@@ -591,7 +591,7 @@ fn cmd_plan(g: &GlobalOpts, args: &[String], fmt: OutputFormat) -> Result<(), Cl
     let sess = load_session(g)?;
     let rep = match kind {
         "supports" => {
-            let candidates: Vec<SupportSpec> = serde_json::from_str(&raw).map_err(|e| {
+            let candidates: Vec<SupportCandidate> = serde_json::from_str(&raw).map_err(|e| {
                 CliErr::new(
                     EXIT_DECODE,
                     "decode",

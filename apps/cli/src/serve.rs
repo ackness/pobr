@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use pobr_core::{
     BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, LocalePack,
-    MetricId, Session, SlotKind, SupportSpec, decode_build_code, export_build_code,
-    export_planner_file, import_build_code, import_planner_file, import_wegame_json,
+    MetricId, Session, SlotKind, decode_build_code, export_build_code, export_planner_file,
+    import_build_code, import_planner_file, import_wegame_json,
 };
-use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
+use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_supports, what_if};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -49,7 +49,7 @@ enum StdioReq {
     },
     PlanSupports {
         session_id: u32,
-        candidates: Vec<SupportSpec>,
+        candidates: Vec<SupportCandidate>,
         metric: MetricId,
         top_k: usize,
     },

@@ -116,6 +116,67 @@ fn base_build() -> BuildSpec {
 }
 
 #[test]
+fn native_candidates_use_the_same_links_as_an_imported_build() {
+    use pobr_planner::{SupportCandidate, rank_supports};
+    let s = Session::open_with_pack(base_build(), sample_pack()).unwrap();
+    let candidates = [
+        SupportCandidate::Gem {
+            gem: "missing".into(),
+            buffs: vec![],
+        },
+        SupportCandidate::Gem {
+            gem: "missing".into(),
+            buffs: vec!["Aura".into()],
+        },
+    ];
+    let report = rank_supports(&s, &candidates, MetricId::CombinedDps, 2);
+    assert!(report.ranked.is_empty());
+    assert_eq!(report.incomplete.len(), 2);
+    assert!(
+        report
+            .incomplete
+            .iter()
+            .all(|r| r.added_unsupported_count == 1)
+    );
+    assert_eq!(s.build(), &base_build());
+}
+
+#[test]
+fn replacing_a_gap_does_not_make_a_candidate_clean() {
+    let mut build = base_build();
+    build.allocated_passives.push(999);
+    let s = Session::open_with_pack(build, sample_pack()).unwrap();
+    let swap = vec![
+        BuildPatch::DeallocatePassive { graph_id: 999 },
+        BuildPatch::AllocatePassive { graph_id: 77777 },
+    ];
+    let report =
+        pobr_planner::rank_candidates(&s, &[("swap".into(), swap.clone())], MetricId::MaxLife, 1);
+    assert!(report.ranked.is_empty());
+    assert_eq!(report.baseline_unsupported_count, 1);
+    assert_eq!(report.incomplete[0].unsupported_count, 1);
+    assert_eq!(report.incomplete[0].added_unsupported_count, 1);
+    let batch = s.eval_batch(&[vec![], swap], &[MetricId::MaxLife]).unwrap();
+    assert_eq!(batch.added_unsupported_counts, [0, 1]);
+}
+
+#[test]
+fn ablation_includes_imported_sources_and_preserves_equipment() {
+    let mut build = base_build();
+    build.allocated_passives = vec![102, 42];
+    build.socketed_jewels = vec![(42, vec![])];
+    build.active_buffs = vec![("Aura".into(), 1)];
+    build.linked_supports = vec!["Support".into()];
+    let s = Session::open_with_pack(build.clone(), sample_pack()).unwrap();
+    let rows = pobr_planner::ablate(&s, MetricId::CombinedDps);
+    for kind in ["passive", "linked_support", "buff", "jewel", "base"] {
+        assert_eq!(rows.iter().filter(|r| r.kind == kind).count(), 1);
+    }
+    assert!(rows.iter().all(|r| !r.complete));
+    assert_eq!(s.build(), &build);
+}
+
+#[test]
 fn rank_passives_orders_complete_and_segregates_incomplete() {
     let sess = Session::open_with_pack(base_build(), sample_pack()).unwrap();
     let rep = rank_passives(&sess, &[101, 102, 999, 77777], MetricId::CombinedDps, 5);

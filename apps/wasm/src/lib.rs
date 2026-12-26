@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use pobr_core::{
     BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, LocalePack,
-    MetricId, Session, SlotKind, SupportSpec, decode_build_code, export_build_code,
-    export_planner_file, import_build_code, import_planner_file, import_wegame_json,
+    MetricId, Session, SlotKind, decode_build_code, export_build_code, export_planner_file,
+    import_build_code, import_planner_file, import_wegame_json,
 };
-use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
+use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_supports, what_if};
 use wasm_bindgen::prelude::*;
 
 thread_local! {
@@ -138,7 +138,7 @@ pub fn plan_supports(
     metric_json: &str,
     top_k: usize,
 ) -> Result<String, JsError> {
-    let candidates: Vec<SupportSpec> = serde_json::from_str(candidates_json)
+    let candidates: Vec<SupportCandidate> = serde_json::from_str(candidates_json)
         .map_err(|e| to_js_err(format!("bad candidates json: {e}")))?;
     let metric: MetricId = serde_json::from_str(metric_json)
         .map_err(|e| to_js_err(format!("bad metric json: {e}")))?;

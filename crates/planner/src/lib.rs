@@ -1,11 +1,9 @@
 //! Core-driven planner & CoW exploration operations.
 //!
-//! Strictly consumes ONLY `pobr-core`'s public `Session::eval` and `Session::eval_batch`.
+//! Uses the same public session evaluator for baselines, candidate patches and batches.
 //! Never ranks incomplete candidates (`!complete`) as complete.
 
 mod rank;
-
-use std::cmp::Ordering;
 
 use pobr_core::{BuildPatch, CoverageGate, MetricId, Session, SupportSpec};
 use serde::{Deserialize, Serialize};
@@ -17,24 +15,41 @@ pub use rank::{
 pub type RankedSupport = RankedCandidate;
 pub type SupportPlanReport = CandidatePlanReport;
 
-/// Ranks candidate support gems in ONE `eval_batch` call.
-/// Incomplete candidates (`!complete`) are segregated into `incomplete` rather than
-/// being ranked as complete recommendations.
+/// Native gem links and explicit stat packets share the same ranking path.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum SupportCandidate {
+    Packet(SupportSpec),
+    Gem {
+        gem: String,
+        #[serde(default)]
+        buffs: Vec<String>,
+    },
+}
+
+impl From<SupportSpec> for SupportCandidate {
+    fn from(value: SupportSpec) -> Self {
+        Self::Packet(value)
+    }
+}
+
 pub fn rank_supports(
     session: &Session,
-    candidates: &[SupportSpec],
+    candidates: &[impl Clone + Into<SupportCandidate>],
     metric: MetricId,
     top_k: usize,
 ) -> SupportPlanReport {
-    let items: Vec<(String, Vec<BuildPatch>)> = candidates
+    let items: Vec<_> = candidates
         .iter()
-        .map(|sup| {
-            (
-                sup.id.clone(),
-                vec![BuildPatch::AddSupport {
-                    support: sup.clone(),
-                }],
-            )
+        .cloned()
+        .map(|candidate| match candidate.into() {
+            SupportCandidate::Packet(support) => {
+                (support.id.clone(), vec![BuildPatch::AddSupport { support }])
+            }
+            SupportCandidate::Gem { gem, buffs } => (
+                gem.clone(),
+                vec![BuildPatch::LinkSupport { id: gem, buffs }],
+            ),
         })
         .collect();
     rank_candidates(session, &items, metric, top_k)
@@ -56,32 +71,31 @@ pub struct WhatIfReport {
     pub deltas: Vec<MetricDelta>,
 }
 
+fn percent_change(delta: f64, baseline: f64) -> f64 {
+    let pct = delta / baseline * 100.0;
+    if baseline.abs() > 1e-12 && pct.is_finite() {
+        pct
+    } else {
+        0.0
+    }
+}
+
 /// Zero-residue CoW simulation of a patch set against the current session.
 pub fn what_if(session: &Session, patches: &[BuildPatch], metrics: &[MetricId]) -> WhatIfReport {
     let before = session.eval(metrics);
-    let mut forked = session.clone();
-    for p in patches {
-        forked.apply_patch(p);
-    }
-    let after = forked.eval(metrics);
+    let after = session.eval_patched(patches, metrics);
     let deltas = metrics
         .iter()
         .map(|&m| {
             let b = before.metrics.get(&m).copied().unwrap_or(0.0);
             let a = after.metrics.get(&m).copied().unwrap_or(0.0);
             let d = a - b;
-            let pct = if b.abs() > 1e-12 {
-                let v = (d / b) * 100.0;
-                if v.is_finite() { v } else { 0.0 }
-            } else {
-                0.0
-            };
             MetricDelta {
                 metric: m,
                 before: b,
                 after: a,
                 delta: d,
-                pct_change: pct,
+                pct_change: percent_change(d, b),
             }
         })
         .collect();
@@ -120,13 +134,11 @@ pub fn verify_hypothesis(
     expect: ExpectDirection,
 ) -> VerifyReport {
     let report = what_if(session, patches, &[metric]);
-    let delta = report.deltas.into_iter().next().unwrap_or(MetricDelta {
-        metric,
-        before: 0.0,
-        after: 0.0,
-        delta: 0.0,
-        pct_change: 0.0,
-    });
+    let delta = report
+        .deltas
+        .into_iter()
+        .next()
+        .expect("requested one metric");
     let dir_ok = match expect {
         ExpectDirection::Up => delta.delta > 1e-9,
         ExpectDirection::Down => delta.delta < -1e-9,
@@ -152,66 +164,90 @@ pub struct AblationRow {
     pub complete: bool,
 }
 
-/// One-shot leave-one-out ablation across all equipped packets and supports via `eval_batch`.
+/// Leave one native source out at a time, keeping sibling slots and the baseline intact.
 pub fn ablate(session: &Session, metric: MetricId) -> Vec<AblationRow> {
-    let base_rep = session.eval(&[metric]);
-    let baseline = base_rep.metrics.get(&metric).copied().unwrap_or(0.0);
+    use BuildPatch as P;
     let build = session.build();
-
-    let mut targets: Vec<(String, String, Vec<BuildPatch>)> = Vec::new();
+    let base = session.eval(&[metric]);
+    let baseline = base.metrics[&metric];
+    let mut rows = Vec::new();
+    let mut probe = |kind: &str, id: String, patch| {
+        let after = session.eval_patched(&[patch], &[metric]);
+        let without = after.metrics[&metric];
+        let impact = baseline - without;
+        rows.push(AblationRow {
+            kind: kind.into(),
+            id,
+            baseline,
+            without,
+            impact,
+            impact_pct: percent_change(impact, baseline),
+            complete: base.complete && after.complete,
+        });
+    };
     for pkt in &build.packets {
-        targets.push((
-            "packet".into(),
+        probe(
+            "packet",
             pkt.instance_id.0.clone(),
-            vec![BuildPatch::RemovePacket {
+            P::RemovePacket {
                 instance_id: pkt.instance_id.clone(),
-            }],
-        ));
+            },
+        );
     }
     for sup in &build.supports {
-        targets.push((
-            "support".into(),
+        probe(
+            "support",
             sup.id.clone(),
-            vec![BuildPatch::RemoveSupport { id: sup.id.clone() }],
-        ));
+            P::RemoveSupport { id: sup.id.clone() },
+        );
     }
-    let patch_sets: Vec<Vec<BuildPatch>> = targets.iter().map(|(_, _, p)| p.clone()).collect();
-    let batch = session
-        .eval_batch(&patch_sets, &[metric])
-        .unwrap_or(pobr_core::BatchEvalResult {
-            metric_ids: vec![metric],
-            values: Vec::new(),
-            complete: Vec::new(),
-            unsupported_counts: Vec::new(),
-        });
-
-    let mut rows: Vec<AblationRow> = targets
-        .into_iter()
-        .enumerate()
-        .map(|(i, (kind, id, _))| {
-            let without = batch.metric(i, 0);
-            let impact = baseline - without;
-            let impact_pct = if baseline.abs() > 1e-12 {
-                impact * 100.0 / baseline
-            } else {
-                0.0
-            };
-            AblationRow {
-                kind,
-                id,
-                baseline,
-                without,
-                impact,
-                impact_pct,
-                complete: base_rep.complete && batch.complete[i],
-            }
-        })
+    for id in &build.linked_supports {
+        probe(
+            "linked_support",
+            id.clone(),
+            P::RemoveLinkedSupport { id: id.clone() },
+        );
+    }
+    for (id, _) in &build.active_buffs {
+        probe("buff", id.clone(), P::RemoveBuff { id: id.clone() });
+    }
+    let sockets: std::collections::BTreeSet<_> = build
+        .socketed_jewels
+        .iter()
+        .map(|x| x.0)
+        .chain(build.socketed_jewel_anoints.iter().map(|x| x.0))
+        .chain(build.radius_jewel_grants.iter().map(|x| x.0))
         .collect();
+    for &graph_id in &build.allocated_passives {
+        if !sockets.contains(&graph_id) {
+            probe(
+                "passive",
+                graph_id.to_string(),
+                P::DeallocatePassive { graph_id },
+            );
+        }
+    }
+    for graph_id in sockets {
+        probe("jewel", graph_id.to_string(), P::RemoveJewel { graph_id });
+    }
+    for (index, (_, base)) in build.equipped_bases.iter().enumerate() {
+        probe(
+            "base",
+            format!("{index}:{base}"),
+            P::UnequipBaseAt { index },
+        );
+    }
+    for weapon in &build.squire_weapons {
+        probe(
+            "squire_weapon",
+            format!("{:?}", weapon.slot),
+            P::RemoveSquireWeapon { slot: weapon.slot },
+        );
+    }
     rows.sort_by(|a, b| {
         b.impact
             .abs()
-            .partial_cmp(&a.impact.abs())
-            .unwrap_or(Ordering::Equal)
+            .total_cmp(&a.impact.abs())
             .then_with(|| a.id.cmp(&b.id))
     });
     rows
