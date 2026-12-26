@@ -277,6 +277,9 @@ const NATIVE_FIELDS: &[&str] = &[
     "active_buffs",
     "active_buff_qualities",
     "active_buff_supports",
+    "life_reserved_groups",
+    "radius_jewel_grants",
+    "use_max_charges",
 ];
 
 pub(crate) fn restore_inputs(build: &mut BuildSpec, text: &str) -> Result<(), String> {

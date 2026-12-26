@@ -91,6 +91,9 @@ pub struct SkillStatSetRecord {
     pub added_minion_skill_types: Vec<String>,
     #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
     pub ignore_minion_types: bool,
+    /// Additional active effect IDs granted by this gem/support from `GemEffects.AdditionalGrantedEffects`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_granted_effects: Vec<String>,
 }
 
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.

@@ -18,6 +18,7 @@ fn sample_pack() -> Arc<GamePack> {
             ascendancy: None,
             connections: Vec::new(),
             stats: vec![("attack_damage_+%".into(), 10)],
+            pos: None,
         },
         PassiveNodeRecord {
             graph_id: 102,
@@ -29,6 +30,7 @@ fn sample_pack() -> Arc<GamePack> {
             ascendancy: None,
             connections: Vec::new(),
             stats: vec![("attack_damage_+%".into(), 30)],
+            pos: None,
         },
         PassiveNodeRecord {
             graph_id: 999,
@@ -40,6 +42,7 @@ fn sample_pack() -> Arc<GamePack> {
             ascendancy: None,
             connections: Vec::new(),
             stats: vec![("totally_unknown_stat_xyz".into(), 50)],
+            pos: None,
         },
     ];
 
@@ -60,6 +63,7 @@ fn sample_pack() -> Arc<GamePack> {
                 reload_time_ms: 0,
             }),
             armour: None,
+            req_str: 0,
         },
         BaseItemRecord {
             id: "base_sword_t2".into(),
@@ -77,6 +81,7 @@ fn sample_pack() -> Arc<GamePack> {
                 reload_time_ms: 0,
             }),
             armour: None,
+            req_str: 0,
         },
     ];
 

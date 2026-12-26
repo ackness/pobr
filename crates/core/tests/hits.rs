@@ -6,8 +6,8 @@ use std::fs;
 use std::sync::Arc;
 
 use pobr_core::{
-    BuildSpec, GamePack, MetricId, Provenance, ScenarioInput, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, ConditionKey, GamePack, MetricId, Provenance, ScenarioInput, ScenarioVar, Session,
+    SlotKind, SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
 };
 
 fn load_pack() -> Option<Arc<GamePack>> {
@@ -864,28 +864,51 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         .expect("pack has a shield base item")
         .id
         .clone();
-    // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`).
-    let sw_base = |quality: u16| BuildSpec {
-        skill_level: Some(("ShieldWallPlayer".into(), 20)),
-        skill_quality: quality,
-        equipped_bases: vec![(SlotKind::Shield, shield_id.clone())],
-        item_armour_overrides: vec![(
-            SlotKind::Shield,
-            shield_id.clone(),
-            [1000.0, 0.0, 0.0, 25.0],
-        )],
-        ..Default::default()
+    // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`),
+    // gated on explicit `ConditionKey::ShieldWallSlammed` (default false).
+    let sw_base = |quality: u16, slammed: bool| {
+        let mut b = BuildSpec {
+            skill_level: Some(("ShieldWallPlayer".into(), 20)),
+            skill_quality: quality,
+            equipped_bases: vec![(SlotKind::Shield, shield_id.clone())],
+            item_armour_overrides: vec![(
+                SlotKind::Shield,
+                shield_id.clone(),
+                [1000.0, 0.0, 0.0, 25.0],
+            )],
+            ..Default::default()
+        };
+        if slammed {
+            b.scenario
+                .conditions
+                .insert(ConditionKey::ShieldWallSlammed);
+        }
+        b
     };
-    let r0 = Session::open_with_pack(sw_base(0), Arc::clone(&pack))
+    let r0_unslammed = Session::open_with_pack(sw_base(0, false), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MainHandAvgHit]);
-    let r20 = Session::open_with_pack(sw_base(20), Arc::clone(&pack))
+    let r20_unslammed = Session::open_with_pack(sw_base(20, false), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::MainHandAvgHit]);
-    assert!(r0.metrics[&MetricId::MainHandAvgHit] > 0.0);
+    let r0_slammed = Session::open_with_pack(sw_base(0, true), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    let r20_slammed = Session::open_with_pack(sw_base(20, true), Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit]);
+    assert!(r0_unslammed.metrics[&MetricId::MainHandAvgHit] > 0.0);
     approx(
-        r20.metrics[&MetricId::MainHandAvgHit],
-        r0.metrics[&MetricId::MainHandAvgHit] * 1.4,
+        r20_unslammed.metrics[&MetricId::MainHandAvgHit],
+        r0_unslammed.metrics[&MetricId::MainHandAvgHit],
+    );
+    approx(
+        r0_slammed.metrics[&MetricId::MainHandAvgHit],
+        r0_unslammed.metrics[&MetricId::MainHandAvgHit] * 2.0,
+    );
+    approx(
+        r20_slammed.metrics[&MetricId::MainHandAvgHit],
+        r0_slammed.metrics[&MetricId::MainHandAvgHit] * 1.4,
     );
 
     // ShieldBlockPlayer off-hand damage comes from `constant_stats` (`per_5_shield_armour`).
@@ -1813,7 +1836,7 @@ fn codex_recheck_regressions() {
     let r_sh0 = Session::open_with_pack(sh_base.clone(), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
-    let mut sh_brk = sh_base;
+    let mut sh_brk = sh_base.clone();
     sh_brk.packets.push(SourcePacket {
         instance_id: SourceInstanceId("sh_arm_break".into()),
         domain: SourceDomain::Item {
@@ -1830,8 +1853,17 @@ fn codex_recheck_regressions() {
     let r_sh1 = Session::open_with_pack(sh_brk, Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
-    approx(r_sh0.metrics[&MetricId::CombinedDps], 634.5);
-    approx(r_sh1.metrics[&MetricId::CombinedDps], 634.5);
+    approx(r_sh0.metrics[&MetricId::CombinedDps], 317.25);
+    approx(r_sh1.metrics[&MetricId::CombinedDps], 317.25);
+    let mut sh_slammed = sh_base;
+    sh_slammed
+        .scenario
+        .conditions
+        .insert(ConditionKey::ShieldWallSlammed);
+    let r_sh_slammed = Session::open_with_pack(sh_slammed, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    approx(r_sh_slammed.metrics[&MetricId::CombinedDps], 634.5);
 
     // Codex 15200e9c #6: Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
     //                    active `skill_level` must fail closed and NEVER boost DPS.
@@ -1947,4 +1979,625 @@ fn codex_recheck_regressions() {
     assert!(r_dw_bleed.complete);
     // Only off-hand (100 phys) has local 25% bleed -> 100 * 0.15 * 0.25 = 3.75 (NOT 37.5 from main hand!).
     approx(r_dw_bleed.metrics[&MetricId::BleedDps], 3.75);
+}
+
+#[test]
+fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
+    // 1. SupportDeadlyPoisonPlayerTwo `-30%` less Hit damage reduces MainHandAvgHit
+    //    WITHOUT cutting PoisonDps (ailment base hit uses pre-HitDamage damaging_hit).
+    let mut base_poison = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+        skill_can_poison: true,
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("poison_100".into()),
+            domain: SourceDomain::Passive,
+            slots: vec![StatSlot {
+                stat_id: "base_chance_to_poison_on_hit_%".into(),
+                value: 100.0,
+                is_local: false,
+            }],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    };
+    base_poison.scenario.vars.insert(ScenarioVar::Rage, 20.0);
+    let r_p0 = Session::open(base_poison.clone())
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    let mut with_dp = base_poison.clone();
+    with_dp.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("deadly_poison".into()),
+        domain: SourceDomain::Passive,
+        slots: vec![
+            StatSlot {
+                stat_id: "support_deadly_poison_hit_damage_+%_final".into(),
+                value: -30.0,
+                is_local: false,
+            },
+            StatSlot {
+                stat_id: "faster_poison_%_per_current_rage".into(),
+                value: 1.0,
+                is_local: false,
+            },
+        ],
+        provenance: Provenance::default(),
+    });
+    let r_p1 = Session::open(with_dp)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    assert!(r_p0.complete && r_p1.complete);
+    approx(
+        r_p1.metrics[&MetricId::MainHandAvgHit],
+        r_p0.metrics[&MetricId::MainHandAvgHit] * 0.70,
+    );
+    // Pre-HitDamage poison base unchanged, scaled +20% faster from 20 Rage (Tacati's Ire).
+    approx(
+        r_p1.metrics[&MetricId::PoisonDps],
+        r_p0.metrics[&MetricId::PoisonDps] * 1.20,
+    );
+
+    // 2. Resolute Technique (`AlwaysHit` + `CannotCrit`) and `CritIgnorePositiveElemRes` +
+    //    `attack_crit_chance_override_%`.
+    let r_rt = Session::open(BuildSpec {
+        weapons: vec![WeaponSpec {
+            base_crit_pct: 50.0,
+            ..weapon(SlotKind::WeaponMain, 100.0, 100.0)
+        }],
+        scenario: ScenarioInput {
+            enemy_evasion: Some(50_000.0),
+            ..Default::default()
+        },
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("rt".into()),
+            domain: SourceDomain::Passive,
+            slots: vec![StatSlot {
+                stat_id: "resolute_technique".into(),
+                value: 1.0,
+                is_local: false,
+            }],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::CritChance, MetricId::CombinedDps]);
+    assert!(r_rt.complete);
+    approx(r_rt.metrics[&MetricId::CritChance], 0.0);
+    // AlwaysHit overrides 50k enemy evasion, CannotCrit removes crit -> exact 100.0 DPS.
+    approx(r_rt.metrics[&MetricId::CombinedDps], 100.0);
+
+    let r_crit_ign = Session::open(BuildSpec {
+        weapons: vec![WeaponSpec {
+            base_crit_pct: 5.0,
+            ..weapon(SlotKind::WeaponMain, 0.0, 0.0)
+        }],
+        scenario: ScenarioInput {
+            apply_crit_average: true,
+            enemy_resists: [0.0, 50.0, 50.0, 50.0, 0.0],
+            ..Default::default()
+        },
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("crit_ign".into()),
+            domain: SourceDomain::Passive,
+            slots: vec![
+                StatSlot {
+                    stat_id: "attack_minimum_added_cold_damage".into(),
+                    value: 100.0,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "attack_maximum_added_cold_damage".into(),
+                    value: 100.0,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "attack_crit_chance_override_%".into(),
+                    value: 50.0,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "critical_strikes_ignore_positive_elemental_resistances".into(),
+                    value: 1.0,
+                    is_local: false,
+                },
+            ],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit, MetricId::CritChance]);
+    assert!(r_crit_ign.complete);
+    approx(r_crit_ign.metrics[&MetricId::CritChance], 0.50);
+    // 50% non-crit at 50% res (100 * 0.5 = 50) + 50% crit ignoring positive res (100 * 2.0 = 200) -> 125.
+    approx(r_crit_ign.metrics[&MetricId::MainHandAvgHit], 125.0);
+
+    // 3. Pack-backed checks: BarragePlayer on Barrageable vs non-Barrageable + Point Blank on projectile +
+    //    auto-derived SkillLifeCost feeding SupportAtaluiBloodlettingPlayer.
+    let Some(pack) = load_pack() else {
+        return;
+    };
+    let barrage_eval = |skill: &str, q: u16, frenzy: f64, heightened: bool| {
+        let mut sc = ScenarioInput::default();
+        if frenzy > 0.0 {
+            sc.vars.insert(ScenarioVar::FrenzyCharges, frenzy);
+        }
+        Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+                skill_level: Some((skill.into(), 20)),
+                active_buffs: vec![("BarragePlayer".into(), 20)],
+                active_buff_qualities: if q > 0 {
+                    vec![("BarragePlayer".into(), q)]
+                } else {
+                    vec![]
+                },
+                active_buff_supports: if heightened {
+                    vec![(
+                        "BarragePlayer".into(),
+                        "SupportHeightenedChargesPlayer".into(),
+                    )]
+                } else {
+                    vec![]
+                },
+                scenario: sc,
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[
+            MetricId::CombinedDps,
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedAps,
+        ])
+    };
+    // IceShotPlayer is Barrageable: Q0 (2 repeats * 0.50) -> 2.00x; Q20 (2 repeats * 0.55) -> 2.10x;
+    // Q20 + 3 Frenzy + HeightenedCharges (2 + 3*1.25 = 5.75 repeats * 0.55) -> 4.1625x.
+    let r_b0 = barrage_eval("IceShotPlayer", 0, 0.0, false);
+    let r_b20 = barrage_eval("IceShotPlayer", 20, 0.0, false);
+    let r_bf = barrage_eval("IceShotPlayer", 20, 3.0, true);
+    let mult = |r: &pobr_core::EvalReport| {
+        r.metrics[&MetricId::CombinedDps]
+            / (r.metrics[&MetricId::MainHandAvgHit] * r.metrics[&MetricId::CombinedAps])
+    };
+    approx(mult(&r_b0), 2.00);
+    approx(mult(&r_b20), 2.10);
+    approx(mult(&r_bf), 4.1625);
+
+    // ShieldWallPlayer is NOT Barrageable -> Barrage must NOT multiply its DPS.
+    let r_non_barrage = Session::open_with_pack(
+        BuildSpec {
+            equipped_bases: vec![(
+                SlotKind::WeaponOff,
+                "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
+            )],
+            skill_level: Some(("ShieldWallPlayer".into(), 20)),
+            active_buffs: vec![("BarragePlayer".into(), 20)],
+            skip_base_implicits: true,
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[
+        MetricId::CombinedDps,
+        MetricId::MainHandAvgHit,
+        MetricId::CombinedAps,
+    ]);
+    approx(mult(&r_non_barrage), 1.0);
+
+    // Point Blank on IceShotPlayer (Projectile) at 2.0m (20 units) gives full +20% more vs 7.0m (70 units).
+    let pb_eval = |dist: f64| {
+        Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+                skill_level: Some(("IceShotPlayer".into(), 20)),
+                scenario: ScenarioInput {
+                    enemy_distance: Some(dist),
+                    ..Default::default()
+                },
+                packets: vec![SourcePacket {
+                    instance_id: SourceInstanceId("pb".into()),
+                    domain: SourceDomain::Passive,
+                    slots: vec![StatSlot {
+                        stat_id:
+                            "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases"
+                                .into(),
+                        value: 20.0,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                }],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit])
+    };
+    approx(
+        pb_eval(20.0).metrics[&MetricId::MainHandAvgHit]
+            / pb_eval(70.0).metrics[&MetricId::MainHandAvgHit],
+        1.20,
+    );
+
+    // Auto-derived SkillLifeCost feeds SupportAtaluiBloodlettingPlayer when base_mana_cost > 0.
+    let atalui_pack = pack
+        .find_skill_level("CometPlayer", 0, 20)
+        .is_some_and(|l| l.base_mana_cost > 0);
+    if atalui_pack {
+        let eval_comet = |with_atalui: bool| {
+            Session::open_with_pack(
+                BuildSpec {
+                    skill_level: Some(("CometPlayer".into(), 20)),
+                    linked_supports: if with_atalui {
+                        vec!["SupportAtaluiBloodlettingPlayer".into()]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::MainHandAvgHit])
+        };
+        let hit0 = eval_comet(false).metrics[&MetricId::MainHandAvgHit];
+        let hit1 = eval_comet(true).metrics[&MetricId::MainHandAvgHit];
+        assert!(
+            hit1 > hit0 * 1.05,
+            "Atalui's Bloodletting with auto-derived SkillLifeCost must boost Comet hit: {hit0} -> {hit1}"
+        );
+    }
+}
+
+#[test]
+fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_partial_lucky() {
+    use pobr_core::SpellSpec;
+
+    // 1. Sustained PoE2 Ignite (`apply_crit_average: true` + threshold) stacks Flammability over 8s
+    //    and picks the strongest Ignite roll & crit chance over 5s duration.
+    let ign_eval = |crit_avg: bool| {
+        Session::open(BuildSpec {
+            spell_base: Some(SpellSpec {
+                base_min: Some([0.0, 100.0, 0.0, 0.0, 0.0]),
+                base_max: Some([0.0, 900.0, 0.0, 0.0, 0.0]),
+                base_cast_rate: 2.0, // 2 casts/sec -> 16 Flammability hits over 8s, 10 Ignite hits over 5s
+                base_crit_pct: 20.0,
+                ..Default::default()
+            }),
+            scenario: ScenarioInput {
+                enemy_ailment_threshold: Some(10_000.0),
+                apply_crit_average: crit_avg,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::IgniteChance, MetricId::IgniteDps])
+    };
+    let single = ign_eval(false);
+    let sustained = ign_eval(true);
+    assert!(sustained.complete);
+    assert!(
+        sustained.metrics[&MetricId::IgniteChance] > single.metrics[&MetricId::IgniteChance] * 5.0
+    );
+    assert!(sustained.metrics[&MetricId::IgniteDps] > single.metrics[&MetricId::IgniteDps] * 10.0);
+
+    // 2. Beidat's Gaze/Will/Hand + Pain Attunement (requires BOTH OnLowLife AND BeenHitRecently)
+    //    + Chaos Inoculation automatically implies OnFullLife.
+    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Passive,
+        slots: stats
+            .iter()
+            .map(|&(k, v)| StatSlot {
+                stat_id: k.into(),
+                value: v,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    };
+    let eval_pa = |ll: bool, hit_rec: bool| {
+        let mut sc = ScenarioInput::default();
+        if ll {
+            sc.conditions.insert(ConditionKey::OnLowLife);
+        }
+        if hit_rec {
+            sc.conditions.insert(ConditionKey::BeenHitRecently);
+        }
+        Session::open(BuildSpec {
+            base_life: 1200.0,
+            base_mana: 100.0,
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![pkt(
+                "beidat_pa",
+                &[
+                    ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", 6.0),
+                    ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", 25.0),
+                    ("keystone_pain_attunement", 1.0),
+                ],
+            )],
+            scenario: sc,
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[
+            MetricId::MaxMana,
+            MetricId::Spirit,
+            MetricId::MainHandAvgHit,
+        ])
+    };
+    let pa00 = eval_pa(false, false);
+    let pa10 = eval_pa(true, false);
+    let pa11 = eval_pa(true, true);
+    assert!(pa11.complete);
+    approx(pa00.metrics[&MetricId::MaxMana], 300.0); // 100 + floor(1200/6)
+    approx(pa00.metrics[&MetricId::Spirit], 48.0); // floor(1200/25)
+    approx(pa00.metrics[&MetricId::MainHandAvgHit], 100.0);
+    approx(pa10.metrics[&MetricId::MainHandAvgHit], 100.0);
+    approx(pa11.metrics[&MetricId::MainHandAvgHit], 120.0);
+
+    let ci_full = Session::open(BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+        packets: vec![pkt(
+            "ci_full",
+            &[
+                ("keystone_chaos_inoculation", 1.0),
+                ("attack_damage_+%_when_on_full_life", 50.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit]);
+    assert!(ci_full.complete);
+    approx(ci_full.metrics[&MetricId::MainHandAvgHit], 150.0);
+
+    // 3. Chernobog's Pillar + Turtle Charm (75% max block) + Lucky/Unlucky block chance.
+    let blk = |luck: f64| {
+        Session::open(BuildSpec {
+            base_block_chance: 40.0,
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![pkt(
+                "blk",
+                &[
+                    ("maximum_block_chance_override", 75.0),
+                    ("block_chance_+%", 50.0), // 40 * 1.5 = 60% (above default 50% cap!)
+                    ("base_block_chance_luck", luck),
+                    (
+                        "non_skill_all_damage_%_to_gain_as_fire_+_per_1%_attack_block_chance",
+                        1.0,
+                    ),
+                ],
+            )],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::BlockChance, MetricId::MainHandAvgHit])
+    };
+    let b0 = blk(0.0);
+    let bl = blk(1.0);
+    let bu = blk(-1.0);
+    assert!(b0.complete && bl.complete && bu.complete);
+    approx(b0.metrics[&MetricId::BlockChance], 60.0);
+    approx(b0.metrics[&MetricId::MainHandAvgHit], 160.0); // 100 phys + 60% extra fire
+    approx(bl.metrics[&MetricId::BlockChance], 84.0); // 1 - 0.4^2 = 0.84
+    approx(bu.metrics[&MetricId::BlockChance], 36.0); // 0.6^2 = 0.36
+
+    // 4. Leopold's Applause negative elem penetration floor (-50%) & partial Lucky roll (30%).
+    let leo = Session::open(BuildSpec {
+        spell_base: Some(SpellSpec {
+            base_min: Some([0.0, 0.0, 0.0, 100.0, 0.0]),
+            base_max: Some([0.0, 0.0, 0.0, 700.0, 0.0]),
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        scenario: ScenarioInput {
+            enemy_resists: [0.0, 0.0, 0.0, 10.0, 0.0],
+            ..Default::default()
+        },
+        packets: vec![pkt(
+            "leo_lucky",
+            &[
+                ("base_reduce_enemy_lightning_resistance_%", 80.0), // clamps at -50% (not 0%, not -70%)
+                ("elemental_penetration_can_go_down_to_override", 1.0),
+                ("chance_for_extra_damage_roll_with_lightning_damage_%", 30.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit]);
+    assert!(leo.complete);
+    // expected_roll_prob(100, 700, 0.30) = 400 + 600/6*0.30 = 430; res=-50% => *1.5 = 645.
+    approx(leo.metrics[&MetricId::MainHandAvgHit], 645.0);
+}
+
+#[test]
+fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_and_oasis() {
+    use pobr_core::SpellSpec;
+    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Passive,
+        slots: stats
+            .iter()
+            .map(|&(k, v)| StatSlot {
+                stat_id: k.into(),
+                value: v,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    };
+
+    // 1. Tri-color jewel Exposure (gated on HasRubyEmerald + EffectiveMode), Debilitate
+    //    (HasEmeraldSapphire -> -10% damage taken), and Blind (HasRubySapphire -> -20% enemy accuracy).
+    let eval_tri = |on: bool| {
+        let mut sc = ScenarioInput {
+            enemy_accuracy: Some(1000.0),
+            enemy_resists: [0.0, 20.0, 20.0, 20.0, 0.0],
+            ..Default::default()
+        };
+        if on {
+            sc.conditions.insert(ConditionKey::HasRubyEmerald);
+            sc.conditions.insert(ConditionKey::EffectiveMode);
+            sc.conditions.insert(ConditionKey::HasEmeraldSapphire);
+            sc.conditions.insert(ConditionKey::HasRubySapphire);
+        }
+        Session::open(BuildSpec {
+            base_life: 1000.0,
+            base_evasion: 1000.0,
+            spell_base: Some(SpellSpec {
+                base_min: Some([0.0, 100.0, 0.0, 0.0, 0.0]),
+                base_max: Some([0.0, 100.0, 0.0, 0.0, 0.0]),
+                base_cast_rate: 1.0,
+                ..Default::default()
+            }),
+            packets: vec![pkt(
+                "tri",
+                &[
+                    ("apply_exposure_on_hit_while_ruby_emerald_socketed", 1.0),
+                    (
+                        "apply_debilitate_on_hit_while_emerald_sapphire_socketed",
+                        1.0,
+                    ),
+                    ("apply_blind_on_hit_while_ruby_sapphire_socketed", 1.0),
+                ],
+            )],
+            scenario: sc,
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::PhysMaxHit,
+            MetricId::EvadeChance,
+        ])
+    };
+    let t0 = eval_tri(false);
+    let t1 = eval_tri(true);
+    assert!(t0.complete && t1.complete);
+    approx(t0.metrics[&MetricId::MainHandAvgHit], 80.0); // 20% fire res
+    approx(t1.metrics[&MetricId::MainHandAvgHit], 100.0); // 20% - 20% exposure = 0% res
+    approx(
+        t1.metrics[&MetricId::PhysMaxHit],
+        t0.metrics[&MetricId::PhysMaxHit] / 0.90,
+    );
+    assert!(t1.metrics[&MetricId::EvadeChance] > t0.metrics[&MetricId::EvadeChance]);
+
+    // 2. Stone Skin toggle (`HasStoneSkin`) + Tailwind stacks (`TailwindStacks`, capped at 10).
+    let eval_ss_tw = |ss: bool, tw: f64| {
+        let mut sc = ScenarioInput::default();
+        if ss {
+            sc.conditions.insert(ConditionKey::HasStoneSkin);
+        }
+        sc.vars.insert(ScenarioVar::TailwindStacks, tw);
+        Session::open(BuildSpec {
+            base_life: 1000.0,
+            base_evasion: 1000.0,
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![pkt(
+                "ss_tw",
+                &[
+                    (
+                        "stone_skin_grants_attack_damage_+%_final_you_use_yourself",
+                        15.0,
+                    ),
+                    ("stone_skin_grants_damage_taken_+%_final", -40.0),
+                    ("gain_tailwind_stack_on_skill_use", 1.0),
+                ],
+            )],
+            scenario: sc,
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedAps,
+            MetricId::Evasion,
+            MetricId::PhysMaxHit,
+        ])
+    };
+    let s0 = eval_ss_tw(false, 0.0);
+    let s1 = eval_ss_tw(true, 15.0); // Tailwind clamps at 10 stacks (+20% atk speed, +100% eva)
+    assert!(s0.complete && s1.complete);
+    approx(
+        s1.metrics[&MetricId::MainHandAvgHit],
+        s0.metrics[&MetricId::MainHandAvgHit] * 1.15,
+    );
+    approx(
+        s1.metrics[&MetricId::CombinedAps],
+        s0.metrics[&MetricId::CombinedAps] * 1.20,
+    );
+    approx(s1.metrics[&MetricId::Evasion], 2000.0);
+    approx(
+        s1.metrics[&MetricId::PhysMaxHit],
+        s0.metrics[&MetricId::PhysMaxHit] / 0.60,
+    );
+
+    // 3. Soulless Form (no inherent mana regen + 6% max life/s as mana regen), Indomitable Will
+    //    (adds % max mana instead of max ES to stun threshold), Oasis (no charms + 30% more flask),
+    //    and Doryani's Prototype (enemy lightning resist equals player's; player lightning res = 0).
+    let sf = Session::open(BuildSpec {
+        base_life: 2000.0,
+        base_mana: 1000.0,
+        base_es: 500.0,
+        spell_base: Some(SpellSpec {
+            base_min: Some([0.0, 0.0, 0.0, 100.0, 0.0]),
+            base_max: Some([0.0, 0.0, 0.0, 100.0, 0.0]),
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        scenario: ScenarioInput {
+            base_resistance_penalty: -60.0,
+            enemy_resists: [0.0, 0.0, 0.0, 50.0, 0.0],
+            ..Default::default()
+        },
+        packets: vec![pkt(
+            "keystones_b",
+            &[
+                ("no_inherent_mana_regeneration", 1.0),
+                ("regenerate_mana_equal_to_x%_of_life_per_minute", 360.0), // 6% of 2000 = 120/s
+                (
+                    "keystone_add_mana_to_thresholds_instead_of_energy_shield",
+                    1.0,
+                ),
+                ("add_%_maximum_energy_shield_to_stun_threshold", 50.0), // 50% of 1000 mana = +500
+                ("keystone_oasis", 1.0),
+                ("enemies_in_presence_lightning_resist_equal_to_yours", 1.0),
+                (
+                    "lightning_resistance_does_not_apply_to_lighting_damage",
+                    1.0,
+                ),
+                ("armour_+_per_1_spirit", 10.0),
+                ("local_spirit", 50.0),
+                (
+                    "hits_ignore_enemy_monster_physical_damage_reduction_%_chance",
+                    50.0,
+                ),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        MetricId::ManaRegen,
+        MetricId::StunThreshold,
+        MetricId::FlaskRecoveryMult,
+        MetricId::CharmUtilityMult,
+        MetricId::Armour,
+        MetricId::LightningRes,
+        MetricId::MainHandAvgHit,
+    ]);
+    assert!(sf.complete);
+    approx(sf.metrics[&MetricId::ManaRegen], 120.0);
+    approx(sf.metrics[&MetricId::StunThreshold], 2500.0); // 2000 life + 50% of 1000 mana
+    approx(sf.metrics[&MetricId::FlaskRecoveryMult], 130.0);
+    approx(sf.metrics[&MetricId::CharmUtilityMult], 0.0);
+    approx(sf.metrics[&MetricId::Armour], 500.0); // 50 spirit * 10
+    approx(sf.metrics[&MetricId::LightningRes], 0.0); // player lightning res ignored
+    approx(sf.metrics[&MetricId::MainHandAvgHit], 160.0); // enemy lightning res = -60% => 1.6x
 }

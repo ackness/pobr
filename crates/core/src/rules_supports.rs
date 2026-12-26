@@ -183,9 +183,10 @@ pub(crate) fn register_conversion_and_support_families(
         ("support_pinpoint_critical_strike_multiplier_+%_final", T::SupportedSkill, K::CritMult, M::More, U::PercentPoints, TM::NONE),
         ("support_rapid_decay_damage_over_time_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::DOT),
         ("support_swift_affliction_damaging_ailment_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::DAMAGING_AILMENT),
-        ("support_stronger_ignites_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
-        ("support_deadly_poison_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
-        ("support_deep_cuts_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_stronger_ignites_hit_damage_+%_final", T::SupportedSkill, K::HitDamage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deadly_poison_hit_damage_+%_final", T::SupportedSkill, K::HitDamage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deep_cuts_hit_damage_+%_final", T::SupportedSkill, K::HitDamage, M::More, U::PercentPoints, TM::NONE),
+        ("support_multi_poison_poison_duration_+%_final", T::SupportedSkill, K::AilmentDuration, M::More, U::PercentPoints, TM::POISON),
         ("support_stronger_ignites_ignite_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::IGNITE),
         ("support_deadly_poison_poison_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::POISON),
         ("support_deep_cuts_bleeding_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::BLEED),
@@ -381,6 +382,100 @@ pub(crate) fn register_conversion_and_support_families(
         )],
     )?;
     reg.register_single(
+        "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            vec![Tag::DistanceRamp {
+                near: 35.0,
+                far: 70.0,
+                near_mult: 1.0,
+                far_mult: 0.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "faster_poison_%_per_current_rage",
+        vec![mt(
+            T::SupportedSkill,
+            K::AilmentFaster,
+            M::Inc,
+            U::PercentPoints,
+            TM::POISON,
+            vec![Tag::PerVar {
+                var: V::Rage,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "support_medveds_felling_attack_speed_+%_per_5_rage",
+        vec![mt(
+            T::SupportedSkill,
+            K::Speed,
+            M::Inc,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::PerVar {
+                var: V::Rage,
+                div: 5.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "demon_form_spell_damage_+%_final_per_stack",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::SPELL,
+            vec![Tag::PerVar {
+                var: V::DemonFlameStacks,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "demon_form_grants_cast_speed_+%",
+        vec![m(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::SPELL)],
+    )?;
+    reg.register_single(
+        "empower_barrage_base_number_of_barrage_repeats",
+        vec![m(T::Player, K::BarrageRepeats, M::Base, U::Flat, TM::NONE)],
+    )?;
+    reg.register_single(
+        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge",
+        vec![mt(
+            T::Player,
+            K::BarrageRepeats,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            vec![Tag::PerVar {
+                var: V::FrenzyCharges,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "empower_barrage_damage_-%_final_with_repeated_projectiles",
+        vec![m(
+            T::Player,
+            K::BarrageRepeatDamage,
+            M::More,
+            U::NegatedPercent,
+            TM::NONE,
+        )],
+    )?;
+    reg.register_single(
         "arrow_critical_strike_damage_+%_max_as_distance_travelled_increases",
         vec![mt(
             T::Player,
@@ -408,14 +503,126 @@ pub(crate) fn register_conversion_and_support_families(
     )?;
     reg.register_single(
         "shield_wall_damage_+%_final_when_slammed",
-        vec![m(
+        vec![mc(
             T::SupportedSkill,
             K::Damage,
             M::More,
             U::PercentPoints,
             TM::NONE,
+            C::ShieldWallSlammed,
         )],
     )?;
+    // Arc / Infusion / Spiral Volley / Chain / No-Fear / Companion / Frenzy gain supports
+    reg.register_single(
+        "arc_damage_+%_final_from_infusion_consumption",
+        vec![mc(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::SPELL,
+            C::InfusionCollected(D::Lightning),
+        )],
+    )?;
+    reg.register_single(
+        "arc_chains_gained_from_infusion_consumption",
+        vec![mc(
+            T::SupportedSkill,
+            K::ProjectileChains,
+            M::Base,
+            U::Flat,
+            TM::SPELL,
+            C::InfusionCollected(D::Lightning),
+        )],
+    )?;
+    reg.register_single(
+        "spiral_volley_damage_+%_final_when_frenzy_charges_consumed",
+        vec![mc(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            C::ConsumedFrenzyChargeRecently,
+        )],
+    )?;
+    reg.register_single(
+        "spiral_volley_damage_+%_final_per_frenzy_charge_consumed",
+        vec![mt(
+            T::SupportedSkill,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            vec![
+                Tag::Cond(C::ConsumedFrenzyChargeRecently, false),
+                Tag::PerVar {
+                    var: V::FrenzyCharges,
+                    div: 1.0,
+                    cap: None,
+                },
+            ],
+        )],
+    )?;
+    reg.register_single(
+        "spiral_volley_X_chains_per_frenzy_charge_consumed",
+        vec![mt(
+            T::SupportedSkill,
+            K::ProjectileChains,
+            M::Base,
+            U::Flat,
+            TM::PROJECTILE,
+            vec![
+                Tag::Cond(C::ConsumedFrenzyChargeRecently, false),
+                Tag::PerVar {
+                    var: V::FrenzyCharges,
+                    div: 1.0,
+                    cap: None,
+                },
+            ],
+        )],
+    )?;
+    reg.register_single(
+        "support_trusty_companion_minion_life_+%_final",
+        vec![m(T::Minion, K::Life, M::More, U::PercentPoints, TM::MINION)],
+    )?;
+    reg.register_single(
+        "physical_damage_%_to_gain_as_fire_vs_heavy_stunned",
+        vec![EffectOp::ConvertOrGain {
+            target: T::Player,
+            req: TM::NONE,
+            exc: TM::NONE,
+            from: Some(D::Physical),
+            to: D::Fire,
+            pct_slot: 0,
+            is_gain: true,
+            tags: vec![Tag::Cond(C::EnemyImmobilised, false)],
+        }],
+    )?;
+    for (id, to) in [
+        (
+            "non_skill_base_all_damage_%_to_gain_as_fire_with_skills_that_have_consumed_frenzy_charges",
+            D::Fire,
+        ),
+        (
+            "non_skill_base_all_damage_%_to_gain_as_cold_with_skills_that_have_consumed_frenzy_charges",
+            D::Cold,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![Tag::Cond(C::ConsumedFrenzyChargeRecently, false)],
+            }],
+        )?;
+    }
     reg.register_single(
         "frozen_monsters_take_increased_damage",
         vec![mc(
@@ -588,7 +795,7 @@ pub(crate) fn register_conversion_and_support_families(
         vec![
             m(
                 T::SupportedSkill,
-                K::Unmodeled,
+                K::SkillDuration,
                 M::More,
                 U::PercentPoints,
                 TM::NONE,

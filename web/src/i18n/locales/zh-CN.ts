@@ -161,6 +161,7 @@ export const zhCN: TranslationDict = {
   "cond.have_momentum": "拥有动量",
   "cond.has_ice_bite": "拥有冰霜之咬",
   "cond.buff_lifetap": "活力分流生效",
+  "cond.shield_wall_slammed": "盾墙被猛击引爆",
   "cond.enemy_marked": "敌人被印记",
   "cond.enemy_immobilised": "敌人被定身",
   "cond.enemy_frozen": "敌人被冰冻",

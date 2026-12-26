@@ -15,6 +15,8 @@ pub struct PassiveNodeRecord {
     pub connections: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stats: Vec<(String, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<(i32, i32)>,
 }
 
 /// Native weapon base properties from `WeaponTypes.json`.
@@ -54,6 +56,8 @@ pub struct BaseItemRecord {
     pub weapon: Option<WeaponProps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub armour: Option<ArmourProps>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub req_str: u16,
 }
 
 /// Per-level scaling row for a granted effect from `GrantedEffectsPerLevel` + primary `StatSetsPerLevel`.
@@ -79,6 +83,12 @@ pub struct SkillLevelRecord {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub stored_uses: u16,
     pub cost_multiplier: i32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub base_mana_cost: i32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub spirit_reservation: i32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reservation_multiplier: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_multiplier: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

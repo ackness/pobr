@@ -56,10 +56,20 @@ pub(super) fn compute_ailments_dot(
     let (bleed_base, bleed_inc, bleed_more) = ch3(bld_ctx);
     let raw_poison = threshold_chance(0.0, None, 0.0, ch3(psn_ctx));
     let flag = |f| p.flag(f, skill_ctx);
-    let [b2p, p2b, lit_ign, all_psn, psn_crit, no_elem, no_chaos] = [
+    let [
+        b2p,
+        p2b,
+        lit_ign,
+        chaos_shk,
+        all_psn,
+        psn_crit,
+        no_elem,
+        no_chaos,
+    ] = [
         FlagId::BleedBecomesPoison,
         FlagId::PoisonBecomesBleed,
         FlagId::LightningCanIgnite,
+        FlagId::ChaosCanShock,
         FlagId::AllDamageCanPoison,
         FlagId::PoisonOnCrit,
         FlagId::DealNoElementalDamage,
@@ -140,10 +150,70 @@ pub(super) fn compute_ailments_dot(
         let crit_ail = (1.0 + crit_on_hit * (crit_ailment_eff / 100.0)).max(0.0);
         let ignite_base = h.hit.damaging_hit[1] + if lit_ign { h.hit.damaging_hit[3] } else { 0.0 };
         if !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
-            let ch = threshold_chance(ignite_base, threshold, 20.0, ignite_terms);
-            ign_ch = ign_ch.max(ch);
-            hit_ign =
-                hit_ign.max(ignite_base * 0.20 * ign_m * crit_ail * ign_f * fire_res * dt_m * ch);
+            if build.scenario.apply_crit_average && threshold.is_some() {
+                // PoE2 1.0 sustained Ignite: cumulative Flammability over BaseFlammabilityDuration
+                // (8s), plus strongest-active-Ignite roll selection & over-stacking crit probability
+                // over BaseIgniteDuration (5s / faster).
+                let ign_min =
+                    h.hit.damaging_min[1] + if lit_ign { h.hit.damaging_min[3] } else { 0.0 };
+                let ign_max =
+                    h.hit.damaging_max[1] + if lit_ign { h.hit.damaging_max[3] } else { 0.0 };
+                let raw_flam = |hit: f64| -> f64 {
+                    let from_hit = threshold
+                        .filter(|&t| t > 0.0 && hit > 0.0)
+                        .map_or(0.0, |t| hit / t * 20.0);
+                    let (b, i, m) = ignite_terms;
+                    ((from_hit + b) * (1.0 + i / 100.0).max(0.0) * m.max(0.0)).max(0.0)
+                };
+                let avg_nc = (ign_min + ign_max) * 0.5;
+                let flam_nc = raw_flam(avg_nc);
+                let flam_cr = raw_flam(avg_nc * h.hit.crit_mult);
+                let avg_flam = flam_nc * (1.0 - crit_on_hit) + flam_cr * crit_on_hit;
+                let eff_aps = build.hit_rate_override.unwrap_or(hand_aps);
+                let hit_rate = h.hit.hit_chance * eff_aps * hits.shotgun_mult.max(1.0);
+                let other_flam = avg_flam * (hit_rate * 8.0 - 1.0).max(0.0);
+                let ch_nc = ((flam_nc + other_flam).clamp(0.0, 100.0)) / 100.0;
+                let ch_cr = ((flam_cr + other_flam).clamp(0.0, 100.0)) / 100.0;
+                let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
+                ign_ch = ign_ch.max(ch);
+                let ign_dur = (5.0 / ign_f).max(0.0);
+                let ign_stacks = hit_rate * ch * ign_dur;
+                let roll_frac = if ign_stacks > 1.0 {
+                    ign_stacks / (ign_stacks + 1.0)
+                } else {
+                    0.5
+                };
+                let ign_crit = if crit_on_hit > 0.0 {
+                    1.0 - (1.0 - crit_on_hit).powf(ign_stacks.max(1.0))
+                } else {
+                    0.0
+                };
+                let hit_roll = ign_min + (ign_max - ign_min) * roll_frac;
+                let crit_roll = hit_roll * h.hit.crit_mult;
+                let w_nc = ch_nc * (1.0 - ign_crit);
+                let w_cr = ch_cr * ign_crit;
+                let w_sum = w_nc + w_cr;
+                if w_sum > 0.0 {
+                    let base_val = (hit_roll * w_nc + crit_roll * w_cr) / w_sum;
+                    let crit_ail_eff = (1.0 + (w_cr / w_sum) * (crit_ailment_eff / 100.0)).max(0.0);
+                    let active_ign = ign_stacks.min(1.0);
+                    hit_ign = hit_ign.max(
+                        base_val
+                            * 0.20
+                            * ign_m
+                            * crit_ail_eff
+                            * ign_f
+                            * fire_res
+                            * dt_m
+                            * active_ign,
+                    );
+                }
+            } else {
+                let ch = threshold_chance(ignite_base, threshold, 20.0, ignite_terms);
+                ign_ch = ign_ch.max(ch);
+                hit_ign = hit_ign
+                    .max(ignite_base * 0.20 * ign_m * crit_ail * ign_f * fire_res * dt_m * ch);
+            }
         }
         let (hb_ch, hp_base) = eff_bp(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
@@ -180,7 +250,12 @@ pub(super) fn compute_ailments_dot(
                 psn_cap_best = psn_cap_best.max(hand_psn);
             }
         }
-        let shk_base = h.hit.damaging_hit[3];
+        let shk_base = h.hit.damaging_hit[3]
+            + if chaos_shk {
+                h.hit.damaging_hit[4]
+            } else {
+                0.0
+            };
         if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
             let ch = threshold_chance(shk_base, threshold, 25.0, shock_terms);
             shk_ch = shk_ch.max(ch);

@@ -59,6 +59,7 @@ impl TagMask {
     pub const BODY_ARMOUR: Self = Self(1 << 35);
     pub const BOOTS: Self = Self(1 << 36);
     pub const FOCUS: Self = Self(1 << 37);
+    pub const HELMET: Self = Self(1 << 38);
     // Damage elements & ailments (bits 39..52)
     pub const PHYS: Self = Self(1 << 39);
     pub const FIRE: Self = Self(1 << 40);
@@ -245,6 +246,17 @@ pub enum ConditionKey {
     HasRubyEmerald,
     HasEmeraldSapphire,
     HasRubySapphire,
+    ShieldWallSlammed,
+    HasStoneSkin,
+    Shapeshifted,
+    DodgeRolledRecently,
+    AffectedByDamagingAilment,
+    EnemyChilled,
+    EnemyHighAlert,
+    HasAllyInPresence,
+    Channelling,
+    TotemActive,
+    ArchonActive,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.
@@ -279,6 +291,12 @@ pub enum ScenarioVar {
     BlueSupportsSocketed,
     SkillLifeCost,
     Combo,
+    PurpleFlames,
+    DemonFlameStacks,
+    TailwindStacks,
+    JaggedEdges,
+    UniqueSpellsCastRecently,
+    SelfCurses,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -348,18 +366,22 @@ pub enum StatRef {
     Strength,
     Dexterity,
     Intelligence,
+    LowestAttribute,
     MaxLife,
     MaxMana,
     MaxEs,
     Armour,
     Evasion,
     BlockChance,
+    Spirit,
     HelmetArmour,
     HelmetEvasion,
     HelmetEs,
     BootsArmour,
     BootsEvasion,
+    BootsEs,
     BootsMinArmourEvasion,
+    GlovesArmour,
     BodyArmour,
     BodyEvasion,
     BodyEs,
@@ -367,6 +389,8 @@ pub enum StatRef {
     ShieldEvasion,
     ShieldArmourOrEvasion,
     FocusEs,
+    BootsGlovesHelmetReqStr,
+    ThresholdEsPool,
     MinionMaxLife,
 }
 
@@ -456,10 +480,25 @@ pub enum FlagId {
     CharmStartsEsRecharge,
     EnemyLowestElemRes,
     IgnorePositiveElemRes,
+    CritIgnorePositiveElemRes,
+    ElemPenBelowZero,
     BrokenArmourAppliesToFire,
     ChaosCanFreeze,
     FlaskAlwaysActive,
     FlaskNoManaRecovery,
+    NoInherentManaRegen,
+    SpiritDoesNotExist,
+    ArcaneSurgeToLifeRegen,
+    IndomitableWill,
+    BrokenArmourAppliesToAll,
+    ChaosCanShock,
+    ArmourAppliesToChaos,
+    ExposureOnHit,
+    BlindOnHit,
+    EnemyLightningResEqualsYours,
+    NoLightningResForLightning,
+    CritCullingStrike,
+    FullManaOnLowMana,
 }
 
 /// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
@@ -506,6 +545,8 @@ pub enum ModKey {
     CritDamageReduction,
     CurseEffectOnSelf,
     BlockDamageTakenPct,
+    BlockChanceLuck,
+    ArmourDefendPct,
     EsBypassPct,
     ChaosDrFromEvasion,
     ArmourToElemPerLowRes,
@@ -563,7 +604,11 @@ pub enum ModKey {
     MovementSpeed,
     // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
     Damage,
+    HitDamage,
     DamageMax,
+    ExtraDamageRollChance,
+    BarrageRepeats,
+    BarrageRepeatDamage,
     LifeCostDamagePct,
     Speed,
     ReloadSpeed,
@@ -575,6 +620,7 @@ pub enum ModKey {
     CritMult,
     Accuracy,
     Penetration,
+    IgnorePhysDrChance,
     EnemyDamageTaken,
     EnemyResist,
     IntimidateChance,
@@ -627,7 +673,11 @@ impl ModKey {
             || (matches!(mode, AggMode::Override)
                 && !matches!(
                     self,
-                    Self::CrossbowBolts | Self::EnergyShield | Self::BaseCritChance
+                    Self::CrossbowBolts
+                        | Self::EnergyShield
+                        | Self::BaseCritChance
+                        | Self::MaxBlock
+                        | Self::ArmourDefendPct
                 ))
             || (matches!(self, Self::BuffEffect)
                 && (!matches!(mode, AggMode::Inc | AggMode::More)

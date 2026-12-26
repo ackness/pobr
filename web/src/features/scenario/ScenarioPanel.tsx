@@ -67,6 +67,7 @@ const COMBAT_CONDS: readonly ConditionKey[] = [
   "has_ice_bite",
   "buff_lifetap",
   "impaled_recently",
+  "shield_wall_slammed",
 ];
 
 const ENEMY_CONDS: readonly ConditionKey[] = [

@@ -556,19 +556,19 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             "add_%_maximum_energy_shield_to_stun_threshold",
             K::StunThreshold,
             TM::NONE,
-            SR::MaxEs,
+            SR::ThresholdEsPool,
         ),
         (
             "add_%_maximum_energy_shield_to_ailment_threshold",
             K::AilmentThreshold,
             TM::NONE,
-            SR::MaxEs,
+            SR::ThresholdEsPool,
         ),
         (
             "add_%_maximum_energy_shield_to_freeze_threshold",
             K::AilmentThreshold,
             TM::FREEZE,
-            SR::MaxEs,
+            SR::ThresholdEsPool,
         ),
         (
             "evasion_rating_%_to_gain_as_armour",
@@ -1153,6 +1153,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             C::OnLowLife,
         ),
         (
+            "attack_speed_+%_if_used_flask_in_past_8_seconds",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::DuringFlask,
+        ),
+        (
             "surrounded_area_of_effect_+%",
             K::AreaOfEffect,
             M::Inc,
@@ -1365,6 +1372,1190 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             TM::NONE,
             C::WhileLeeching,
         )],
+    )?;
+    // Wave 4: Beidat's Gaze/Hand/Will, Pain Attunement (PoE2 1.0), Chernobog's Pillar,
+    // block overrides & luck, Str-req armour, negative elem pen, partial Lucky rolls,
+    // close-range / flask / rare-nearby / presence resistance stats.
+    for (id, key) in [
+        ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana),
+        (
+            "ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life",
+            K::EnergyShield,
+        ),
+        (
+            "ascendancy_beidats_will_spirit_+_per_X_maximum_life",
+            K::Spirit,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mt(
+                T::Player,
+                key,
+                M::Base,
+                U::Flat,
+                TM::NONE,
+                vec![Tag::InvPerStat { stat: SR::MaxLife }],
+            )],
+        )?;
+    }
+    reg.register_single(
+        "keystone_pain_attunement",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::Damage,
+            mode: M::More,
+            expr: crate::rules::ValueExpr::Const(20.0),
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            tags: vec![
+                Tag::Cond(C::OnLowLife, false),
+                Tag::Cond(C::BeenHitRecently, false),
+            ],
+        }],
+    )?;
+    for (id, div) in [
+        (
+            "non_skill_all_damage_%_to_gain_as_fire_+_per_1%_attack_block_chance",
+            1.0,
+        ),
+        (
+            "non_skill_all_damage_%_to_gain_as_fire_+_per_2%_attack_block_chance",
+            2.0,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to: crate::types::DamageType::Fire,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![Tag::PerStat {
+                    stat: SR::BlockChance,
+                    div,
+                    cap: None,
+                }],
+            }],
+        )?;
+    }
+    reg.register_single(
+        "maximum_block_chance_override",
+        vec![m(
+            T::Player,
+            K::MaxBlock,
+            M::Override,
+            U::PercentPoints,
+            TM::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "base_block_chance_luck",
+        vec![m(T::Player, K::BlockChanceLuck, M::Base, U::Flat, TM::NONE)],
+    )?;
+    reg.register_single(
+        "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+        vec![mt(
+            T::Player,
+            K::Armour,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            vec![Tag::PercentStat {
+                stat: SR::BootsGlovesHelmetReqStr,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "elemental_penetration_can_go_down_to_override",
+        vec![m(
+            T::Player,
+            K::Flag(F::ElemPenBelowZero),
+            M::Flag,
+            U::Flat,
+            TM::ELEM,
+        )],
+    )?;
+    reg.register_single(
+        "chance_for_extra_damage_roll_%",
+        vec![m(
+            T::Player,
+            K::ExtraDamageRollChance,
+            M::Base,
+            U::PercentPoints,
+            TM::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "chance_for_extra_damage_roll_with_lightning_damage_%",
+        vec![m(
+            T::Player,
+            K::ExtraDamageRollChance,
+            M::Base,
+            U::PercentPoints,
+            TM::LIGHTNING,
+        )],
+    )?;
+    for (id, key, mode, req, cond) in [
+        (
+            "projectile_damage_+%_vs_enemies_within_2m_distance",
+            K::Damage,
+            M::Inc,
+            TM::PROJECTILE,
+            C::EnemyCloseRange,
+        ),
+        (
+            "critical_hit_damage_bonus_+%_vs_enemies_within_2m_distance",
+            K::CritMult,
+            M::Base,
+            TM::PROJECTILE,
+            C::EnemyCloseRange,
+        ),
+        (
+            "elemental_damage_with_attack_skills_+%_if_used_flask_in_past_8_seconds",
+            K::Damage,
+            M::Inc,
+            TM::ATTACK | TM::ELEM,
+            C::DuringFlask,
+        ),
+        (
+            "attack_speed_+%_if_rare_or_unique_enemy_nearby",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::EnemyRareOrUnique,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mc(T::Player, key, mode, U::PercentPoints, req, cond)],
+        )?;
+    }
+    reg.register_single(
+        "enemies_in_presence_have_fire_resistance_%",
+        vec![m(
+            T::Enemy,
+            K::EnemyResist,
+            M::Base,
+            U::PercentPoints,
+            TM::FIRE,
+        )],
+    )?;
+    reg.register_single(
+        "enemies_in_presence_have_no_chaos_resistance",
+        vec![m(
+            T::Player,
+            K::Flag(F::IgnoreEnemyRes),
+            M::Flag,
+            U::Flat,
+            TM::CHAOS,
+        )],
+    )?;
+
+    // Wave 4 Mainline B: Tri-color jewel triggers, Stolen Sight, Stone Skin, Tailwind,
+    // Arc/Infusion, Soulless Form, Indomitable Will, Oasis, Sustainable Practices,
+    // Doryani's Prototype, Dedication to Kitava, Barrier of Venarius, and PerStat/scaling passives.
+    reg.register_single(
+        "apply_exposure_on_hit_while_ruby_emerald_socketed",
+        vec![mflag(
+            T::Player,
+            F::ExposureOnHit,
+            TM::ELEM,
+            vec![
+                Tag::Cond(C::HasRubyEmerald, false),
+                Tag::Cond(C::EffectiveMode, false),
+            ],
+        )],
+    )?;
+    reg.register_single(
+        "apply_debilitate_on_hit_while_emerald_sapphire_socketed",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::DamageTaken,
+            mode: M::More,
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(-10.0),
+            tags: vec![Tag::Cond(C::HasEmeraldSapphire, false)],
+        }],
+    )?;
+    reg.register_single(
+        "warcries_debilitate_enemies_for_1_second",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::DamageTaken,
+            mode: M::More,
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(-10.0),
+            tags: vec![Tag::Cond(C::UsedWarcryRecently, false)],
+        }],
+    )?;
+    reg.register_single(
+        "apply_blind_on_hit_while_ruby_sapphire_socketed",
+        vec![mflag(
+            T::Player,
+            F::BlindOnHit,
+            TM::NONE,
+            vec![Tag::Cond(C::HasRubySapphire, false)],
+        )],
+    )?;
+    reg.register_single(
+        "you_have_stolen_sight_while_blind_enemy_in_your_presence",
+        vec![
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::Accuracy,
+                mode: M::More,
+                unit: U::PercentPoints,
+                req: TM::NONE,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(20.0),
+                tags: vec![Tag::Cond(C::EnemyBlinded, false)],
+            },
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::Evasion,
+                mode: M::More,
+                unit: U::PercentPoints,
+                req: TM::NONE,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(20.0),
+                tags: vec![Tag::Cond(C::EnemyBlinded, false)],
+            },
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::CritChance,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                req: TM::NONE,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(30.0),
+                tags: vec![Tag::Cond(C::EnemyBlinded, false)],
+            },
+        ],
+    )?;
+    reg.register_single(
+        "blind_reflected_to_self",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::Accuracy,
+            mode: M::More,
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(-20.0),
+            tags: vec![Tag::Cond(C::EnemyBlinded, false)],
+        }],
+    )?;
+    // Gathering Winds (`gain_tailwind_stack_on_skill_use`): driven by ScenarioVar::TailwindStacks (cap 10).
+    reg.register_single(
+        "gain_tailwind_stack_on_skill_use",
+        vec![
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::Speed,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                req: TM::ATTACK,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(2.0),
+                tags: vec![Tag::PerVar {
+                    var: V::TailwindStacks,
+                    div: 1.0,
+                    cap: Some(20.0),
+                }],
+            },
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::Speed,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                req: TM::SPELL,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(2.0),
+                tags: vec![Tag::PerVar {
+                    var: V::TailwindStacks,
+                    div: 1.0,
+                    cap: Some(20.0),
+                }],
+            },
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::MovementSpeed,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                req: TM::NONE,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(1.0),
+                tags: vec![Tag::PerVar {
+                    var: V::TailwindStacks,
+                    div: 1.0,
+                    cap: Some(10.0),
+                }],
+            },
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::Evasion,
+                mode: M::Inc,
+                unit: U::PercentPoints,
+                req: TM::NONE,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(10.0),
+                tags: vec![Tag::PerVar {
+                    var: V::TailwindStacks,
+                    div: 1.0,
+                    cap: Some(100.0),
+                }],
+            },
+        ],
+    )?;
+    // Way of the Mountain / Stone Skin (explicit ConditionKey::HasStoneSkin toggle).
+    reg.register_single(
+        "stone_skin_grants_attack_damage_+%_final_you_use_yourself",
+        vec![mc(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::ATTACK,
+            C::HasStoneSkin,
+        )],
+    )?;
+    reg.register_single(
+        "stone_skin_grants_damage_taken_+%_final",
+        vec![mc(
+            T::Player,
+            K::DamageTaken,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            C::HasStoneSkin,
+        )],
+    )?;
+    reg.register_single(
+        "stone_skin_grants_stun_threshold_+%_final",
+        vec![mc(
+            T::Player,
+            K::StunThreshold,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            C::HasStoneSkin,
+        )],
+    )?;
+    // Oasis keystone: Cannot use Charms + 30% more Recovery from Flasks.
+    reg.register_single(
+        "keystone_oasis",
+        vec![
+            mflag(T::Player, F::CannotUseCharms, TM::NONE, vec![]),
+            EffectOp::Mod {
+                target: T::Player,
+                key: K::FlaskRecovery,
+                mode: M::More,
+                unit: U::PercentPoints,
+                req: TM::FLASK,
+                exc: TM::NONE,
+                expr: crate::rules::ValueExpr::Const(30.0),
+                tags: vec![],
+            },
+        ],
+    )?;
+    // New real combat flags & direct scaling stats.
+    reg_all(
+        reg,
+        T::Player,
+        &[
+            (
+                "no_inherent_mana_regeneration",
+                K::Flag(F::NoInherentManaRegen),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "spirit_does_not_exist",
+                K::Flag(F::SpiritDoesNotExist),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "arcane_surge_mana_regen_modifier_on_you_applies_to_life_regen_instead",
+                K::Flag(F::ArcaneSurgeToLifeRegen),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "keystone_add_mana_to_thresholds_instead_of_energy_shield",
+                K::Flag(F::IndomitableWill),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "fully_broken_armour_and_sundered_armour_you_inflict_applies_to_all_damage",
+                K::Flag(F::BrokenArmourAppliesToAll),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "chaos_damage_can_shock",
+                K::Flag(F::ChaosCanShock),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "body_armour_grants_base_armour_applies_to_chaos_damage",
+                K::Flag(F::ArmourAppliesToChaos),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "enemies_in_presence_lightning_resist_equal_to_yours",
+                K::Flag(F::EnemyLightningResEqualsYours),
+                M::Flag,
+                U::Flat,
+                TM::LIGHTNING,
+            ),
+            (
+                "lightning_resistance_does_not_apply_to_lighting_damage",
+                K::Flag(F::NoLightningResForLightning),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "crits_have_culling_strike",
+                K::Flag(F::CritCullingStrike),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "you_count_as_full_mana_while_on_low_mana",
+                K::Flag(F::FullManaOnLowMana),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "hits_ignore_enemy_monster_physical_damage_reduction_%_chance",
+                K::IgnorePhysDrChance,
+                M::Base,
+                U::PercentPoints,
+                TM::PHYS,
+            ),
+            (
+                "elemental_damage_reduction_%_from_evasion_rating",
+                K::ChaosDrFromEvasion,
+                M::Base,
+                U::PercentPoints,
+                TM::ELEM,
+            ),
+            (
+                "chronomancer_damage_taken_+%_final",
+                K::DamageTaken,
+                M::More,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            (
+                "physical_attack_damage_taken_+",
+                K::DamageTaken,
+                M::Base,
+                U::Flat,
+                TM::PHYS,
+            ),
+            ("local_spirit", K::Spirit, M::Base, U::Flat, TM::NONE),
+            (
+                "base_cannot_be_chilled_or_frozen",
+                K::SelfImmunity,
+                M::Base,
+                U::Flat,
+                TM::CHILL | TM::FREEZE,
+            ),
+            (
+                "immune_to_poison",
+                K::SelfImmunity,
+                M::Base,
+                U::Flat,
+                TM::POISON,
+            ),
+            (
+                "body_armour_grants_unaffected_by_damaging_ailments",
+                K::SelfImmunity,
+                M::Base,
+                U::Flat,
+                TM::DAMAGING_AILMENT,
+            ),
+            (
+                "body_armour_grants_x_base_fire_damage_resistance_%",
+                K::Resist,
+                M::Base,
+                U::PercentPoints,
+                TM::FIRE,
+            ),
+            (
+                "body_armour_grants_x_base_self_critical_strike_multiplier_-%",
+                K::CritDamageReduction,
+                M::Base,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            (
+                "melee_range_+_with_dagger",
+                K::MeleeRange,
+                M::Base,
+                U::Flat,
+                TM::MELEE | TM::DAGGER,
+            ),
+            (
+                "support_tempered_valour_%_armour_to_apply_to_elemental_damage",
+                K::ArmourAppliesToElem,
+                M::Base,
+                U::PercentPoints,
+                TM::ELEM,
+            ),
+            (
+                "support_tempered_valour_deflection_rating_%_of_evasion_rating",
+                K::DeflectionFromEvasion,
+                M::Base,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            (
+                "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute",
+                K::FlaskChargesPerMin,
+                M::Base,
+                U::PerMinute,
+                TM::FLASK,
+            ),
+            (
+                "support_herbalism_life_recovery_+%_from_life_flasks",
+                K::FlaskRecovery,
+                M::Inc,
+                U::PercentPoints,
+                TM::FLASK | TM::LIFE,
+            ),
+            (
+                "energy_shield_from_helmet_+%",
+                K::SlotEsPct,
+                M::Base,
+                U::PercentPoints,
+                TM::HELMET,
+            ),
+            (
+                "elemental_damage_taken_%_recouped_as_life",
+                K::LifeRecoup,
+                M::Base,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            (
+                "number_of_additional_chains_for_spell_projectiles",
+                K::ProjectileChains,
+                M::Base,
+                U::Flat,
+                TM::SPELL,
+            ),
+            (
+                "additional_critical_strike_chance_permyriad_with_herald_skills",
+                K::BaseCritChance,
+                M::Base,
+                U::Permyriad,
+                TM::HERALD,
+            ),
+            (
+                "armour_break_damage_%_dealt_as_armour_break",
+                K::ArmourBreakAmount,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            (
+                "armour_break_physical_damage_%_dealt_as_armour_break",
+                K::ArmourBreakAmount,
+                M::Inc,
+                U::PercentPoints,
+                TM::PHYS,
+            ),
+            (
+                "local_apply_X_armour_break_on_hit",
+                K::ArmourBreakAmount,
+                M::Base,
+                U::Flat,
+                TM::NONE,
+            ),
+            (
+                "base_mana_cost_efficiency_+%_of_channelling_skills",
+                K::ManaCostEfficiency,
+                M::Inc,
+                U::PercentPoints,
+                TM::CHANNEL,
+            ),
+            (
+                "base_thorns_critical_strike_chance",
+                K::BaseCritChance,
+                M::Base,
+                U::PercentPoints,
+                TM::THORNS,
+            ),
+            (
+                "base_thorns_critical_strike_multiplier_+",
+                K::CritMult,
+                M::Base,
+                U::PercentPoints,
+                TM::THORNS,
+            ),
+            (
+                "hinder_duration_+%",
+                K::SlowPotency,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+            ),
+            (
+                "abyssal_wasting_also_blinds",
+                K::Flag(F::BlindOnHit),
+                M::Flag,
+                U::Flat,
+                TM::NONE,
+            ),
+        ],
+    )?;
+    // Non-damaging ailment effect with crits (Chill & Shock).
+    reg.register_single(
+        "non_damaging_ailment_effect_+%_with_critical_strikes",
+        vec![
+            m(
+                T::Player,
+                K::CritAilmentEffect,
+                M::Inc,
+                U::PercentPoints,
+                TM::CHILL,
+            ),
+            m(
+                T::Player,
+                K::CritAilmentEffect,
+                M::Inc,
+                U::PercentPoints,
+                TM::SHOCK,
+            ),
+        ],
+    )?;
+    // PerStat / PercentStat / StatThresh / PerVar scaling rules.
+    for (id, key, mode, unit, req, tag) in [
+        (
+            "armour_+_per_1_spirit",
+            K::Armour,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::PerStat {
+                stat: SR::Spirit,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "armour_+_per_1_boots_energy_shield",
+            K::Armour,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::PerStat {
+                stat: SR::BootsEs,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "evasion_rating_+_per_1_armour_on_gloves",
+            K::Evasion,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::PerStat {
+                stat: SR::GlovesArmour,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "base_maximum_life_%_to_gain_as_maximum_ward",
+            K::Ward,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::PercentStat {
+                stat: SR::MaxLife,
+                cap: None,
+            },
+        ),
+        (
+            "mana_%_to_gain_as_armour",
+            K::Armour,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::PercentStat {
+                stat: SR::MaxMana,
+                cap: None,
+            },
+        ),
+        (
+            "regenerate_mana_equal_to_x%_of_life_per_minute",
+            K::ManaRegen,
+            M::Base,
+            U::PerMinute,
+            TM::NONE,
+            Tag::PercentStat {
+                stat: SR::MaxLife,
+                cap: None,
+            },
+        ),
+        (
+            "damage_+%_per_15_strength",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::PerStat {
+                stat: SR::Strength,
+                div: 15.0,
+                cap: None,
+            },
+        ),
+        (
+            "evasion_+%_per_10_intelligence",
+            K::Evasion,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::PerStat {
+                stat: SR::Intelligence,
+                div: 10.0,
+                cap: None,
+            },
+        ),
+        (
+            "elemental_resistance_%_per_stackable_unique_jewel",
+            K::Resist,
+            M::Base,
+            U::PercentPoints,
+            TM::ELEM,
+            Tag::PerVar {
+                var: V::GrandSpectrumCount,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "resist_all_elements_%_per_power_charge",
+            K::Resist,
+            M::Base,
+            U::PercentPoints,
+            TM::ELEM,
+            Tag::PerVar {
+                var: V::PowerCharges,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::PerVar {
+                var: V::RedSupportsSocketed,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem",
+            K::Speed,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::PerVar {
+                var: V::GreenSupportsSocketed,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem",
+            K::CritChance,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::PerVar {
+                var: V::BlueSupportsSocketed,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds",
+            K::Speed,
+            M::Inc,
+            U::PercentPoints,
+            TM::SPELL,
+            Tag::PerVar {
+                var: V::UniqueSpellsCastRecently,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "damage_+%_per_active_curse_on_self",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::PerVar {
+                var: V::SelfCurses,
+                div: 1.0,
+                cap: None,
+            },
+        ),
+        (
+            "lich_mana_cost_+%_final_if_you_have_no_energy_shield",
+            K::ManaCostEfficiency,
+            M::More,
+            U::NegatedPercent,
+            TM::NONE,
+            Tag::StatThresh {
+                stat: SR::MaxEs,
+                op: CmpOp::Le,
+                val: 0.0,
+            },
+        ),
+        (
+            "defend_with_%_of_armour_while_not_on_low_energy_shield",
+            K::ArmourDefendPct,
+            M::Override,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::StatThresh {
+                stat: SR::MaxEs,
+                op: CmpOp::Gt,
+                val: 0.0,
+            },
+        ),
+        (
+            "defend_with_%_armour_while_on_low_life",
+            K::ArmourDefendPct,
+            M::Override,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::OnLowLife, false),
+        ),
+        (
+            "passive_tree_mace_damage_+%_final_vs_heavy_stunned_enemies",
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::MACE,
+            Tag::Cond(C::EnemyImmobilised, false),
+        ),
+        (
+            "life_flask_recovery_amount_%_to_recover_instantly_while_on_low_life",
+            K::FlaskInstantPct,
+            M::Base,
+            U::PercentPoints,
+            TM::FLASK,
+            Tag::Cond(C::OnLowLife, false),
+        ),
+        (
+            "archon_grants_movement_speed_+%",
+            K::MovementSpeed,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::ArchonActive, false),
+        ),
+        (
+            "archon_grants_all_elemental_resistance_+%",
+            K::Resist,
+            M::Base,
+            U::PercentPoints,
+            TM::ELEM,
+            Tag::Cond(C::ArchonActive, false),
+        ),
+        (
+            "gain_X_guard_on_stun",
+            K::GuardPool,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::Cond(C::StunnedEnemyRecently, false),
+        ),
+        (
+            "gain_X_guard_on_heavy_stun",
+            K::GuardPool,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::Cond(C::EnemyImmobilised, false),
+        ),
+        (
+            "stun_threshold_+%_for_each_time_hit_recently_up_to_100%",
+            K::StunThreshold,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::BeenHitRecently, false),
+        ),
+        (
+            "x%_of_armour_applies_to_elemental_damage_while_shapeshifted",
+            K::ArmourAppliesToElem,
+            M::Base,
+            U::PercentPoints,
+            TM::ELEM,
+            Tag::Cond(C::Shapeshifted, false),
+        ),
+        (
+            "maximum_rage_+_while_shapeshifted",
+            K::MaxRage,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::Cond(C::Shapeshifted, false),
+        ),
+        (
+            "damage_while_dual_wielding_+%",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::DualWielding, false),
+        ),
+        (
+            "melee_damage_+%_at_close_range",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::MELEE,
+            Tag::Cond(C::EnemyCloseRange, false),
+        ),
+        (
+            "physical_damage_+%_per_blind_enemy_in_your_presence",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::PHYS,
+            Tag::Cond(C::EnemyBlinded, false),
+        ),
+        (
+            "knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::EnemyRareOrUnique, false),
+        ),
+        (
+            "knight_damage_taken_+%_final_while_surrounded",
+            K::DamageTaken,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::WhileSurrounded, false),
+        ),
+        (
+            "skill_cost_+%_final_if_blue_support_count_highest",
+            K::ManaCostEfficiency,
+            M::More,
+            U::NegatedPercent,
+            TM::NONE,
+            Tag::Cond(C::MajorityBlueSupports, false),
+        ),
+        (
+            "evasion_rating_+_when_on_low_life",
+            K::Evasion,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            Tag::Cond(C::OnLowLife, false),
+        ),
+        (
+            "damage_+%_per_warcry_used_recently",
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::UsedWarcryRecently, false),
+        ),
+        (
+            "mana_regeneration_rate_+%_if_enemy_shocked_recently",
+            K::ManaRegen,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::VarThresh {
+                var: V::EnemyElementalAilments,
+                op: CmpOp::Gt,
+                val: 0.0,
+            },
+        ),
+        (
+            "ailment_chance_+%_vs_rare_or_unique_enemy",
+            K::AilmentChance,
+            M::Inc,
+            U::PercentPoints,
+            TM::AILMENT,
+            Tag::Cond(C::EnemyRareOrUnique, false),
+        ),
+        (
+            "while_curse_is_50%_expired_curse_effect_+%",
+            K::BuffEffect,
+            M::Inc,
+            U::PercentPoints,
+            TM::CURSE,
+            Tag::Cond(C::EnemyCursed, false),
+        ),
+        (
+            "attack_area_of_effect_+%_per_enemy_ignited_last_8_seconds",
+            K::AreaOfEffect,
+            M::Inc,
+            U::PercentPoints,
+            TM::ATTACK,
+            Tag::Cond(C::EnemyIgnited, false),
+        ),
+        (
+            "skill_effect_duration_+%_per_enemy_frozen_last_8_seconds",
+            K::SkillDuration,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::EnemyFrozen, false),
+        ),
+        (
+            "life_recovery_rate_while_in_presence_of_companion_+%",
+            K::LifeRegen,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            Tag::Cond(C::HasAllyInPresence, false),
+        ),
+    ] {
+        reg.register_single(id, vec![mt(T::Player, key, mode, unit, req, vec![tag])])?;
+    }
+    reg.register_single(
+        "gain_accuracy_rating_equal_to_intelligence",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::Accuracy,
+            mode: M::Base,
+            unit: U::Flat,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(1.0),
+            tags: vec![Tag::PerStat {
+                stat: SR::Intelligence,
+                div: 1.0,
+                cap: None,
+            }],
+        }],
+    )?;
+    reg.register_single(
+        "enemies_you_curse_have_15%_hinder",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::SlowPotency,
+            mode: M::Base,
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(15.0),
+            tags: vec![Tag::Cond(C::EnemyCursed, false)],
+        }],
+    )?;
+    reg.register_single(
+        "no_self_critical_strike_multiplier_if_red_support_count_highest",
+        vec![mflag(
+            T::Player,
+            F::NoExtraCritDamageTaken,
+            TM::NONE,
+            vec![Tag::Cond(C::MajorityRedSupports, false)],
+        )],
+    )?;
+    reg.register_single(
+        "global_armour_evasion_energy_shield_while_in_presence_of_companion_+%",
+        vec![
+            mc(
+                T::Player,
+                K::Armour,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+                C::HasAllyInPresence,
+            ),
+            mc(
+                T::Player,
+                K::Evasion,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+                C::HasAllyInPresence,
+            ),
+            mc(
+                T::Player,
+                K::EnergyShield,
+                M::Inc,
+                U::PercentPoints,
+                TM::NONE,
+                C::HasAllyInPresence,
+            ),
+        ],
+    )?;
+    reg.register_single(
+        "igneous_shield_gain_endurance_charge_on_block",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::ChargeGenChance,
+            mode: M::Base,
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(100.0),
+            tags: vec![Tag::Cond(C::BlockedRecently, false)],
+        }],
+    )?;
+    reg.register_single(
+        "local_unique_flask_life_loss_%_per_minute_while_you_have_no_runic_ward_during_flask_effect",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::LifeRegenPct,
+            mode: M::Base,
+            unit: U::PerMinute,
+            req: TM::NONE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Scale {
+                slot: 0,
+                factor: -1.0,
+            },
+            tags: vec![
+                Tag::Cond(C::DuringFlask, false),
+                Tag::Cond(C::WhileMissingWard, false),
+            ],
+        }],
     )?;
 
     Ok(())
