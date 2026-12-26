@@ -2313,11 +2313,7 @@ impl<'a> ResolveCtx<'a> {
                         continue;
                     }
                     match id {
-                        _ if eligible
-                            && has("Persistent")
-                            && has("Buff")
-                            && self.registry.grants_player_buff(id) =>
-                        {
+                        _ if eligible && self.registry.grants_player_buff(id) => {
                             if global_supports.insert(sup) {
                                 player.push(slot);
                             } else {
@@ -2602,6 +2598,11 @@ impl<'a> ResolveCtx<'a> {
                         Some("all_elements_resistance_%") => {
                             c_res[1..=3].iter_mut().for_each(|r| *r += sc)
                         }
+                        Some("damage_+%_final") if self.out.scenario.enemy_hit().is_some() => {
+                            if active_curses.len() < curse_limit {
+                                slots.push(global_slot("enemy_damage_+%_final_from_curse", sc));
+                            }
+                        }
                         Some("fire_damage_resistance_%") => c_res[1] += sc,
                         Some("cold_damage_resistance_%") => c_res[2] += sc,
                         Some("lightning_damage_resistance_%") => c_res[3] += sc,
@@ -2719,7 +2720,10 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let el = self.out.scenario.enemy_level;
-            if is_curse && !(c_max > 0.0 && el.is_some_and(|l| f64::from(l) > c_max)) {
+            if is_curse {
+                if c_max > 0.0 && el.is_some_and(|l| f64::from(l) > c_max) {
+                    continue;
+                }
                 active_curses.push((c_res, c_arm, c_unmod));
             }
             self.emit_skill(inst, ss, slots, Some(PKT_PLAYER));

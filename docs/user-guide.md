@@ -22,11 +22,15 @@ In **Tree → Jewels**, select a radius jewel. Violet circles show equipped rang
 
 In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook boons or choose one effect per quest. Imported choices use the same controls. PoB2 configuration sets default omitted campaign checkboxes to on when the tree has no reward nodes. Clearing the tree preserves these rewards.
 
+In **Config**, leave elapsed time blank when the event has not occurred. Enter `0` for an event now. Intimidate from overlapping sources applies once. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.
+
 For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**. **JSON → Export .json** downloads the editor buffer as written; select **Revert** first if you want to export the currently applied `BuildSpec`.
 
 ## Inspect damage and sources
 
 **Calcs → Metrics** shows each flask or charm starting at full charges. Select a single charm event in **Config** to see which equipped charms can trigger. This preview does not assume continuous uptime or apply a permanent damage bonus. Duplicate bases with indistinguishable modifiers appear in the coverage report.
+
+The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
 The linked skill details show each buff or granted skill separately. A Herald's elemental hit multiplier measures the contribution of its linked supports. It does not predict how often the Herald triggers. Cooldown recovery, curse delay and skill duration are separate values. When the base value is unavailable, the panel can show a multiplier alone.
 

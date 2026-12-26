@@ -88,11 +88,15 @@ fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
             U::NegatedPercent,
         )?;
         if tag != TM::CHILL {
-            bind(
+            reg.register_single(
                 format!("support_{name}_protection_spirit_cost_{name}_duration_on_self_+%_final"),
-                K::SelfAilmentDuration,
-                M::More,
-                U::PercentPoints,
+                vec![m(
+                    T::BuffOwner,
+                    K::SelfAilmentDuration,
+                    M::More,
+                    U::PercentPoints,
+                    tag,
+                )],
             )?;
         }
     }

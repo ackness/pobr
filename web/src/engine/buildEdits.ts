@@ -306,10 +306,12 @@ export function useBuildEdits(
         });
       },
 
-      setScenarioVar: (key: string, value: number) => {
+      setScenarioVar: (key: string, value?: number) => {
         commitBuild((prev) => {
-          const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value }]);
-          if (value === 0) delete next.scenario?.vars?.[key];
+          const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value: value ?? 0 }]);
+          if (value == null || (value === 0 && !key.startsWith("seconds_since_"))) {
+            delete next.scenario?.vars?.[key];
+          }
           return next;
         });
       },

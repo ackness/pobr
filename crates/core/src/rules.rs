@@ -169,6 +169,8 @@ pub enum TargetSel {
     Minion,
     AlliesInPresence,
     SupportedSkill,
+    /// A valid linked buff grants this modifier to its owner across skills.
+    BuffOwner,
 }
 
 /// Typed scenario/combat conditions shared between bindings and build patches.
@@ -310,6 +312,9 @@ pub enum ScenarioVar {
     AttacksUsedRecently,
     EnemiesKilledRecently,
     EnemyHitsTakenRecently,
+    SecondsSinceEnemyEnteredPresence,
+    SecondsSinceEnemyHitYou,
+    KhatalStacks,
     BlindedEnemiesInPresence,
     EnemiesIgnitedLastEightSeconds,
     EnemiesFrozenLastEightSeconds,
@@ -450,6 +455,8 @@ pub enum ModTag {
         stat: StatRef,
         cap: Option<f64>,
     },
+    /// The bound value is the event window in seconds. Missing clocks never trigger.
+    During(ScenarioVar),
     Scale(f64),
     DistanceRamp {
         near: f64,
@@ -472,6 +479,7 @@ pub enum FlagId {
     AlwaysHit,
     ProjSpeedToDamage,
     ArrowSpeedToBowDamage,
+    Intimidate,
     GainAllAsColdInstead,
     ChaosResistDoubled,
     DoublePresenceRadius,
@@ -736,7 +744,10 @@ impl ModKey {
             return false;
         }
         match target {
-            TargetSel::Enemy => matches!(self, Self::EnemyDamageTaken | Self::EnemyResist),
+            TargetSel::Enemy => matches!(
+                self,
+                Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist
+            ),
             TargetSel::Minion | TargetSel::AlliesInPresence => matches!(
                 self,
                 Self::Damage
@@ -986,11 +997,10 @@ impl BindingRegistry {
         matches!(
             self.single_ops(id),
             Some([EffectOp::Mod {
-                target: TargetSel::Player,
-                key: ModKey::SelfAilmentDuration | ModKey::Damage,
+                target: TargetSel::BuffOwner,
                 ..
             }])
-        ) && id.contains("_spirit_cost_")
+        )
     }
     pub fn single_count(&self) -> usize {
         self.single.len()

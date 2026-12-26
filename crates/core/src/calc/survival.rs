@@ -350,6 +350,11 @@ pub(super) fn evaluate_survival(
     };
     (snap.armour, snap.evasion) = (armour, evasion);
 
+    // Intimidate is one enemy state even if several sources overlap.
+    let p = mods.view(TargetSel::Player, &snap);
+    if snap.has_cond(ConditionKey::EnemyIntimidated) || p.flag(F::Intimidate, none) {
+        snap.intimidate_pct = 10. * p.mult(K::IntimidateEffect, none);
+    }
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];
     let penalty = build.scenario.base_resistance_penalty;
@@ -603,21 +608,18 @@ pub(super) fn evaluate_survival(
             };
             1.0 - p * deflect_red
         });
-    let ehp = build
-        .scenario
-        .enemy_hit_damage
-        .filter(|d| d.iter().all(|v| v.is_finite() && *v >= 0.0) && d.iter().sum::<f64>() > 0.0)
-        .and_then(|dmg| {
-            let (nc, ch) = split_hit(dmg);
-            let drain = (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
-            let eff_block = (block_chance / 100.0) * (1.0 - block_dmg_taken);
-            let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
-            Some(if drain == 0.0 {
-                f64::INFINITY
-            } else {
-                (dmg.iter().sum::<f64>() / drain) / hp
-            })
-        });
+    let ehp = build.scenario.enemy_hit().and_then(|dmg| {
+        let dealt = mods.view(TargetSel::Enemy, &snap).mult(K::Damage, none);
+        let (nc, ch) = split_hit(dmg.map(|v| v * dealt));
+        let drain = (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
+        let eff_block = (block_chance / 100.0) * (1.0 - block_dmg_taken);
+        let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
+        Some(if drain == 0.0 {
+            f64::INFINITY
+        } else {
+            (dmg.iter().sum::<f64>() / drain) / hp
+        })
+    });
 
     let vu = mods.view(TargetSel::Player, &snap);
     let move_only_speed = vu.inc(K::Speed, TM::MOVE) - vu.inc(K::Speed, none);

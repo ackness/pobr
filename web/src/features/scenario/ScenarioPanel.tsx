@@ -108,6 +108,9 @@ const SCENARIO_VARS: readonly string[] = [
   "attacks_used_recently",
   "enemies_killed_recently",
   "enemy_hits_taken_recently",
+  "seconds_since_enemy_entered_presence",
+  "seconds_since_enemy_hit_you",
+  "khatal_stacks",
   "blinded_enemies_in_presence",
   "enemies_ignited_last_eight_seconds",
   "enemies_frozen_last_eight_seconds",
@@ -157,7 +160,8 @@ export function ScenarioPanel() {
     [sc.conditions],
   );
   const vars = sc.vars ?? {};
-  const activeVarCount = Object.values(vars).filter((v) => v !== 0).length;
+  const isSet = (k: string) => k.startsWith("seconds_since_") ? vars[k] != null : !!vars[k];
+  const activeVarCount = SCENARIO_VARS.filter(isSet).length;
   const totalActive = activeConds.size + activeVarCount;
 
   const q = search.trim().toLowerCase();
@@ -168,7 +172,7 @@ export function ScenarioPanel() {
     return label.includes(q) || k.includes(q);
   };
   const filterVar = (k: string) => {
-    if (onlyActive && (vars[k] ?? 0) === 0) return false;
+    if (onlyActive && !isSet(k)) return false;
     if (!q) return true;
     const label = t(`var.${k}` as TranslationKey).toLowerCase();
     return label.includes(q) || k.includes(q);
@@ -474,31 +478,25 @@ export function ScenarioPanel() {
             <h2 className="text-sm font-semibold text-fg">
               {t("scenario.varsTitle")}
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-              {SCENARIO_VARS.filter(filterVar).map((vKey) => {
-                const val = vars[vKey] ?? 0;
+            <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
+              {SCENARIO_VARS.filter(filterVar).map((key) => {
+                const clock = key.startsWith("seconds_since_");
+                const max = key === "missing_mana_pct" ? 100 : key === "khatal_stacks" ? 8 : undefined;
                 return (
-                  <label
-                    key={vKey}
-                    className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
-                      val > 0
-                        ? "border-primary/45 bg-accent/40"
-                        : "border-border bg-bg/50"
-                    }`}
-                  >
-                    <span className="text-fg truncate">
-                      {t(`var.${vKey}` as TranslationKey)}
-                    </span>
+                  <label key={key} className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                    isSet(key) ? "border-primary/45 bg-accent/40" : "border-border bg-bg/50"
+                  }`}>
+                    <span className="text-fg">{t(`var.${key}` as TranslationKey)}</span>
                     <input
-                      type="number"
-                      min={0}
-                      max={vKey === "missing_mana_pct" ? 100 : 999}
-                      value={val}
-                      onChange={(e) => {
-                        const n = Math.max(0, Number(e.target.value) || 0);
-                        setScenarioVar(vKey, vKey === "missing_mana_pct" ? Math.min(n, 100) : n);
+                      type="number" min={0} max={max} step={clock ? "any" : 1}
+                      placeholder={clock ? "—" : "0"}
+                      value={vars[key] ?? ""}
+                      onChange={({ currentTarget: input }) => {
+                        const n = Math.max(0, input.valueAsNumber);
+                        setScenarioVar(key, Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
                       }}
-                      className="w-14 h-7 rounded border border-border bg-surface px-1.5 text-right text-xs font-mono tabular-nums text-fg"
+                      className="w-16 shrink-0 h-8 rounded border border-border bg-surface px-1.5 text-right text-xs font-mono tabular-nums text-fg"
                     />
                   </label>
                 );

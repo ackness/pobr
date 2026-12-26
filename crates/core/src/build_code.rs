@@ -1276,6 +1276,7 @@ pub(crate) const CONDS: &[(&str, ConditionKey)] = &[
         ConditionKey::UsedWarcryRecently,
     ),
     ("conditionEnemyDazed", ConditionKey::EnemyDazed),
+    ("conditionEnemyIntimidated", ConditionKey::EnemyIntimidated),
     ("conditionEnemyLowLife", ConditionKey::EnemyLowLife),
     ("conditionEnemyIsolated", ConditionKey::EnemyIsolated),
     ("conditionHaveMomentum", ConditionKey::HaveMomentum),

@@ -112,6 +112,13 @@ pub struct ScenarioInput {
     pub enemy_ailment_threshold: Option<f64>,
 }
 
+impl ScenarioInput {
+    pub(crate) fn enemy_hit(&self) -> Option<[f64; 5]> {
+        self.enemy_hit_damage
+            .filter(|d| d.iter().all(|v| v.is_finite() && *v >= 0.0) && d.iter().sum::<f64>() > 0.0)
+    }
+}
+
 /// Support gem candidate or linked support in a build.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SupportSpec {
@@ -686,6 +693,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
             } => {
                 let ok = match *t {
                     TargetSel::SelfItem => has_weapon && k.is_executed_on(*t, *m, *req),
+                    TargetSel::BuffOwner => to_p && k.is_executed_on(TargetSel::Player, *m, *req),
                     TargetSel::Player | TargetSel::SupportedSkill => {
                         (to_p || to_m)
                             && (!to_p || k.is_executed_on(TargetSel::Player, *m, *req))
@@ -754,7 +762,8 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                     }
                 } else {
                     let e = mod_store::ModEntry {
-                        skill_only: is_src || *t == TargetSel::SupportedSkill,
+                        skill_only: *t != TargetSel::BuffOwner
+                            && (is_src || *t == TargetSel::SupportedSkill),
                         mode: *m,
                         val,
                         req: *req,
@@ -762,7 +771,9 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         tags: tags.clone(),
                     };
                     let mut add_m = |dst| mods.add(dst, *k, e.clone());
-                    if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
+                    if *t == TargetSel::BuffOwner {
+                        add_m(TargetSel::Player);
+                    } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
                         if to_p {
                             add_m(TargetSel::Player);
                         }
@@ -1167,13 +1178,6 @@ fn resolve_5elem_hit(
     } else {
         0.0
     };
-    let intim_dt_inc = if snap.has_cond(ConditionKey::EnemyIntimidated)
-        && skill_ctx.matches(TagMask::ATTACK, TagMask::NONE)
-    {
-        10.0 * p.mult(ModKey::IntimidateEffect, TagMask::NONE)
-    } else {
-        0.0
-    };
     let base_dt_more = e.more(ModKey::EnemyDamageTaken, skill_ctx);
     let lowest_elem_res = build.scenario.enemy_resists[1..=3]
         .iter()
@@ -1217,8 +1221,7 @@ fn resolve_5elem_hit(
             0.0
         };
         let dt_taken_mult =
-            (1.0 + (base_dt_inc + mark_dt_inc + intim_dt_inc + broken_armour_dt) / 100.0).max(0.0)
-                * base_dt_more;
+            (1.0 + (base_dt_inc + mark_dt_inc + broken_armour_dt) / 100.0).max(0.0) * base_dt_more;
 
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;

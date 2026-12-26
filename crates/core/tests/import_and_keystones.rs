@@ -3973,6 +3973,66 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
 }
 
 #[test]
+fn timed_buffs_require_their_own_events_and_do_not_stack_with_forced_conditions() {
+    use {MetricId::*, pobr_core::ScenarioVar::*};
+    let Some((pack, _)) = load_pack() else { return };
+    let mut b = BuildSpec {
+        skill_level: Some(("LightningBoltPlayer".into(), 20)),
+        active_buffs: [
+            ("GhostDancePlayer".into(), 20),
+            ("ManaRemnantsPlayer".into(), 20),
+        ]
+        .into(),
+        active_buff_supports: [
+            (
+                "GhostDancePlayer".into(),
+                "SupportHerDeclarationPlayer".into(),
+            ),
+            (
+                "ManaRemnantsPlayer".into(),
+                "SupportKhatalsRejuvenationPlayer".into(),
+            ),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    b.scenario.enemy_accuracy = Some(100.);
+    let session = Session::open_with_pack(b, pack).unwrap();
+    let eval = |changes: &[BuildPatch]| session.eval_patched(changes, &[MainHandAvgHit, Ehp]);
+    let var = |var, value| BuildPatch::SetScenarioVar { var, value };
+    let base = eval(&[]);
+    assert!(base.complete, "{:?}", base.coverage_gate.unsupported);
+    let at = var(SecondsSinceEnemyEnteredPresence, 0.);
+    let active = eval(&[at.clone(), var(KhatalStacks, 9.)]);
+    approx(
+        active.metrics[&MainHandAvgHit],
+        base.metrics[&MainHandAvgHit] * 1.1,
+        1e-6,
+    );
+    approx(active.metrics[&Ehp], base.metrics[&Ehp] / 0.9, 1e-6);
+    assert_eq!(
+        active.buff_stats["GhostDancePlayer"]["cooldown_recovery_mult"],
+        140.
+    );
+    assert_eq!(
+        eval(&[
+            at,
+            BuildPatch::SetCondition {
+                condition: ConditionKey::EnemyIntimidated,
+                active: true
+            }
+        ])
+        .metrics,
+        active.metrics
+    );
+    assert_eq!(
+        eval(&[var(SecondsSinceEnemyEnteredPresence, 4.)]).metrics,
+        base.metrics
+    );
+}
+
+#[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let Some((pack, dec)) = load_pack() else {
         return;

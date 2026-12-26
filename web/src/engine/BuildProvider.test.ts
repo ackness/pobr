@@ -261,6 +261,11 @@ for (const [format, code, first, second, packet] of [
       await act(async () => ctx.setScenarioVar("frenzy_charges", 0));
       expect(ctx.build.use_max_charges).toEqual([true, false, true]);
       expect(ctx.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+      const elapsed = "seconds_since_enemy_hit_you";
+      await act(async () => ctx.setScenarioVar(elapsed, 0));
+      expect(ctx.build.scenario?.vars?.[elapsed]).toBe(0);
+      await act(async () => ctx.setScenarioVar(elapsed));
+      expect(ctx.build.scenario?.vars?.[elapsed]).toBeUndefined();
       if (format === "PoB2") {
         const secondGroup = ctx.skillGroups[1].id;
         await act(async () => ctx.toggleSkillGroupEnabled(secondGroup));

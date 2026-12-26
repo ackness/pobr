@@ -1355,7 +1355,7 @@ fn codex_audit_regressions() {
         active_buffs: vec![("EnfeeblePlayer".into(), 20)],
         ..Default::default()
     };
-    let r_enf = Session::open_with_pack(enf, Arc::clone(&pack))
+    let r_enf = Session::open_with_pack(enf.clone(), Arc::clone(&pack))
         .unwrap()
         .eval(&[MetricId::CombinedDps]);
     assert!(!r_enf.complete);
@@ -1365,6 +1365,17 @@ fn codex_audit_regressions() {
             .unsupported
             .iter()
             .any(|u| u.reason == "unmodeled_curse_stat")
+    );
+
+    let mut against_hit = enf;
+    against_hit.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    let cursed = Session::open_with_pack(against_hit, pack.clone())
+        .unwrap()
+        .eval(&[MetricId::Ehp, MetricId::MaxLife]);
+    assert!(cursed.complete);
+    approx(
+        cursed.metrics[&MetricId::Ehp] * 0.71,
+        cursed.metrics[&MetricId::MaxLife],
     );
 
     let vuln_base = BuildSpec {

@@ -49,6 +49,7 @@ pub(crate) struct StatSnapshot {
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub enemy_distance: Option<f64>,
+    pub intimidate_pct: f64,
 }
 
 impl StatSnapshot {
@@ -187,6 +188,11 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 let raw = snap.stat(stat) * (val / 100.0);
                 val = cap.map_or(raw, |c| raw.min(c));
             }
+            ModTag::During(since) => {
+                if !(0.0..val).contains(snap.vars.get(&since)?) {
+                    return None;
+                }
+            }
             ModTag::Scale(f) => val *= f,
             ModTag::DistanceRamp {
                 near,
@@ -290,8 +296,17 @@ impl ModView<'_> {
     }
 
     pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
-        self.store
-            .agg(self.target, k, c, self.snap, self.global_only)
+        let (base, mut inc, more, ov) =
+            self.store
+                .agg(self.target, k, c, self.snap, self.global_only);
+        if self.target == TargetSel::Enemy {
+            match k {
+                ModKey::Damage => inc -= self.snap.intimidate_pct,
+                ModKey::EnemyDamageTaken => inc += self.snap.intimidate_pct,
+                _ => {}
+            }
+        }
+        (base, inc, more, ov)
     }
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
         let (base, inc, more, ov) = self.agg(key, ctx);

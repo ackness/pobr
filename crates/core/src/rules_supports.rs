@@ -8,6 +8,54 @@ use crate::rules_items::{m, mc, mflag, mt};
 use crate::types::DamageType as D;
 
 pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (id, target, unit, since) in [
+        (
+            "support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms",
+            T::BuffOwner,
+            U::Milliseconds,
+            V::SecondsSinceEnemyEnteredPresence,
+        ),
+        (
+            "intimidate_enemies_for_X_seconds_when_they_hit_you",
+            T::Player,
+            U::Flat,
+            V::SecondsSinceEnemyHitYou,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mt(
+                target,
+                K::Flag(F::Intimidate),
+                M::Flag,
+                unit,
+                TM::NONE,
+                vec![Tag::During(since)],
+            )],
+        )?;
+    }
+    reg.register_single(
+        "support_lineage_remnants_grant_cdr_buff_on_collection",
+        vec![mt(
+            T::BuffOwner,
+            K::CooldownRecovery,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            vec![
+                Tag::Scale(5.),
+                Tag::PerVar {
+                    var: V::KhatalStacks,
+                    div: 1.,
+                    cap: Some(40.),
+                },
+            ],
+        )],
+    )?;
+    reg.register_single(
+        "enemy_damage_+%_final_from_curse",
+        vec![m(T::Enemy, K::Damage, M::More, U::PercentPoints, TM::NONE)],
+    )?;
     reg.register_single(
         "local_weapon_no_physical_damage",
         vec![mflag(T::SelfItem, F::LocalWeaponNoPhys, TM::NONE, vec![])],
@@ -211,7 +259,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     #[rustfmt::skip]
     let cond_rows: &[(&str, T, K, M, TM, C)] = &[
         ("spell_damage_+%_if_have_crit_recently", T::Player, K::Damage, M::Inc, TM::SPELL, C::CritRecently),
-        ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", T::Player, K::Damage, M::Inc, TM::ATTACK, C::OnLowLife),
+        ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", T::BuffOwner, K::Damage, M::Inc, TM::ATTACK, C::OnLowLife),
         ("attack_damage_+%_when_on_full_life", T::Player, K::Damage, M::Inc, TM::ATTACK, C::OnFullLife),
         ("attack_speed_+%_if_have_been_hit_recently", T::Player, K::Speed, M::Inc, TM::ATTACK, C::BeenHitRecently),
         ("damage_+%_while_affected_by_a_herald", T::Player, K::Damage, M::Inc, TM::NONE, C::AffectedByHerald),
