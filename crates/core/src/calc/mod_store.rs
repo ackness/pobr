@@ -210,6 +210,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModEntry {
+    pub skill_only: bool,
     pub mode: AggMode,
     pub val: f64,
     pub req: TagMask,
@@ -234,13 +235,17 @@ impl ModStore {
         key: ModKey,
         ctx: TagMask,
         snap: &StatSnapshot,
+        global_only: bool,
     ) -> (f64, f64, f64, Option<f64>) {
         let Some(list) = self.entries.get(&(target, key)) else {
             return (0.0, 0.0, 1.0, None);
         };
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
-        for e in list.iter().filter(|e| ctx.matches(e.req, e.exc)) {
+        for e in list
+            .iter()
+            .filter(|e| (!global_only || !e.skill_only) && ctx.matches(e.req, e.exc))
+        {
             let Some(v) = eval_tags(e.val, &e.tags, snap) else {
                 continue;
             };
@@ -262,6 +267,7 @@ impl ModStore {
             store: self,
             target,
             snap,
+            global_only: false,
         }
     }
 }
@@ -272,11 +278,20 @@ pub(crate) struct ModView<'a> {
     store: &'a ModStore,
     target: TargetSel,
     snap: &'a StatSnapshot,
+    global_only: bool,
 }
 
 impl ModView<'_> {
+    pub(crate) fn global(self) -> Self {
+        Self {
+            global_only: true,
+            ..self
+        }
+    }
+
     pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
-        self.store.agg(self.target, k, c, self.snap)
+        self.store
+            .agg(self.target, k, c, self.snap, self.global_only)
     }
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
         let (base, inc, more, ov) = self.agg(key, ctx);
@@ -288,6 +303,10 @@ impl ModView<'_> {
     pub(crate) fn mult_with_inc(self, key: ModKey, ctx: TagMask, extra: f64) -> f64 {
         let (_, inc, more, _) = self.agg(key, ctx);
         (1.0 + (inc + extra) / 100.0).max(0.0) * more.max(0.0)
+    }
+    pub(crate) fn duration_mult(self, ctx: TagMask) -> f64 {
+        let hex = ctx.matches(TagMask::CURSE, TagMask::NONE) && self.flag(FlagId::HexMaster, ctx);
+        self.mult(ModKey::SkillDuration, ctx) * if hex { 2.0 } else { 1.0 }
     }
     pub(crate) fn base(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).0
@@ -304,7 +323,8 @@ impl ModView<'_> {
             .get(&(self.target, ModKey::Flag(f)))
             .is_some_and(|list| {
                 list.iter().any(|e| {
-                    c.matches(e.req, e.exc)
+                    (!self.global_only || !e.skill_only)
+                        && c.matches(e.req, e.exc)
                         && eval_tags(e.val, &e.tags, self.snap).is_some_and(|v| v != 0.0)
                 })
             })

@@ -464,6 +464,7 @@ pub enum FlagId {
     ArrowSpeedToBowDamage,
     GainAllAsColdInstead,
     ChaosResistDoubled,
+    DoublePresenceRadius,
     BleedBecomesPoison,
     PoisonBecomesBleed,
     LightningCanIgnite,
@@ -619,6 +620,8 @@ pub enum ModKey {
     ProjectileChains,
     MarkEffect,
     RemnantEffect,
+    AdditionalRemnantChance,
+    DuplicateRemnantPickupChance,
     ParryEffect,
     FissureChance,
     Thorns,
@@ -661,6 +664,7 @@ pub enum ModKey {
     ExposureEffect,
     AreaOfEffect,
     SkillDuration,
+    CurseDelay,
     ManaCostEfficiency,
     StunBuildup,
     FreezeBuildup,
@@ -961,6 +965,9 @@ pub struct BindingRegistry {
 impl BindingRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub(crate) fn single_ops(&self, id: &str) -> Option<&[EffectOp]> {
+        self.single.get(id).map(Vec::as_slice)
     }
     pub fn single_count(&self) -> usize {
         self.single.len()

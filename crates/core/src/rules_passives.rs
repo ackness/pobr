@@ -213,7 +213,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("glory_generation_+%_for_banners", K::GloryGen, M::Inc, U::PercentPoints, TM::BANNER),
         ("surpassing_chance_%_to_create_an_additional_fissure", K::FissureChance, M::Base, U::PercentPoints, TM::NONE),
         ("surpassing_chance_%_for_fissures_to_branch", K::FissureChance, M::Base, U::PercentPoints, TM::NONE),
-        ("chance_%_to_create_additional_remnant", K::RemnantEffect, M::Inc, U::PercentPoints, TM::NONE),
+        ("chance_%_to_create_additional_remnant", K::AdditionalRemnantChance, M::Base, U::PercentPoints, TM::NONE),
         ("parried_magnitude_+%", K::ParryEffect, M::Inc, U::PercentPoints, TM::NONE),
         ("base_gain_x_rage_on_hit", K::RageOnHit, M::Base, U::Flat, TM::NONE),
         ("gain_max_rage_on_rage_gain_from_hit_%_chance", K::RageOnHit, M::Inc, U::PercentPoints, TM::NONE),

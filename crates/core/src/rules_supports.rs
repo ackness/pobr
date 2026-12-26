@@ -270,6 +270,7 @@ pub(crate) fn register_conversion_and_support_families(
     #[rustfmt::skip]
     let cond_rows: &[(&str, T, K, M, TM, C)] = &[
         ("spell_damage_+%_if_have_crit_recently", T::Player, K::Damage, M::Inc, TM::SPELL, C::CritRecently),
+        ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", T::Player, K::Damage, M::Inc, TM::ATTACK, C::OnLowLife),
         ("attack_damage_+%_when_on_full_life", T::Player, K::Damage, M::Inc, TM::ATTACK, C::OnFullLife),
         ("attack_speed_+%_if_have_been_hit_recently", T::Player, K::Speed, M::Inc, TM::ATTACK, C::BeenHitRecently),
         ("damage_+%_while_affected_by_a_herald", T::Player, K::Damage, M::Inc, TM::NONE, C::AffectedByHerald),

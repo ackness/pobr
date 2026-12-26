@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::calc::buffs::{BuffInput, LocalBonuses};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::rules::UnsupportedEntry;
@@ -368,6 +369,7 @@ fn find_minion_variety<'a>(
 
 struct ResolveCtx<'a> {
     out: &'a mut BuildSpec,
+    registry: &'a crate::BindingRegistry,
     pack: &'a GamePack,
     unsup: &'a mut Vec<UnsupportedEntry>,
     seen_ids: BTreeSet<SourceInstanceId>,
@@ -376,10 +378,13 @@ struct ResolveCtx<'a> {
 pub(crate) fn resolve_build_with_pack(
     out: &mut BuildSpec,
     pack: &GamePack,
+    registry: &crate::BindingRegistry,
+    buffs: &mut Vec<BuffInput>,
 ) -> Vec<UnsupportedEntry> {
     let mut unsup = Vec::new();
     let mut ctx = ResolveCtx {
         out,
+        registry,
         pack,
         unsup: &mut unsup,
         seen_ids: BTreeSet::new(),
@@ -600,7 +605,7 @@ pub(crate) fn resolve_build_with_pack(
         "base_banner_resist_all_elements_%_to_apply",
     ]
     .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
-    ctx.resolve_active_buffs(banner_meta);
+    ctx.resolve_active_buffs(banner_meta, buffs);
 
     unsup
 }
@@ -699,8 +704,39 @@ fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
         .sum()
 }
 
+fn buff_stats<'a>(
+    ss: &'a crate::SkillStatSetRecord,
+    lv_rec: &'a crate::SkillLevelRecord,
+    q: i64,
+) -> BTreeMap<&'a str, f64> {
+    let mut all_stats = BTreeMap::<&str, f64>::new();
+    for (k, v) in ss
+        .constant_stats
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .chain(
+            lv_rec
+                .level_stats
+                .iter()
+                .map(|(k, v)| (k.as_str(), f64::from(*v))),
+        )
+        .chain(
+            ss.quality_stats
+                .iter()
+                .filter(|_| q > 0)
+                .map(|(k, pm)| (k.as_str(), (q * i64::from(*pm) / 1000) as f64)),
+        )
+    {
+        *all_stats.entry(k).or_insert(0.0) += v;
+    }
+    all_stats
+}
+
 #[derive(Default)]
-struct BuffBonus {
+struct BuffBonus<'a> {
+    player: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
+    local: LocalBonuses,
+    granted: Option<(&'a crate::SkillStatSetRecord, LocalBonuses)>,
     level: u16,
     quality: u16,
     aura: f64,
@@ -709,7 +745,7 @@ struct BuffBonus {
     charges: f64,
 }
 
-impl BuffBonus {
+impl BuffBonus<'_> {
     fn neutral() -> Self {
         Self {
             herald_mult: 1.0,
@@ -2191,7 +2227,7 @@ impl<'a> ResolveCtx<'a> {
     }
 
     // Resolve each link once. A support may affect its own buff and emit player stats.
-    fn buff_bonuses(&mut self, banner_planted: bool) -> BTreeMap<String, BuffBonus> {
+    fn buff_bonuses(&mut self, banner_planted: bool) -> BTreeMap<String, BuffBonus<'a>> {
         let pack = self.pack;
         let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
         for (bf, sup) in &self.out.active_buff_supports {
@@ -2213,6 +2249,7 @@ impl<'a> ResolveCtx<'a> {
         }
 
         let mut bonuses = BTreeMap::new();
+        let mut global_supports = BTreeSet::new();
         for (bf, sups) in links {
             let Some(buff) = pack.primary_skill_set(bf) else {
                 continue;
@@ -2223,7 +2260,15 @@ impl<'a> ResolveCtx<'a> {
             }
             let mut bonus = BuffBonus::neutral();
             let count = sups.len();
-            for (sup, set) in sups {
+            let sets: Vec<_> = sups.values().copied().collect();
+            let (eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
+            let child = match buff.additional_granted_effects.as_slice() {
+                [id] => pack.primary_skill_set(id).filter(|s| !s.is_support),
+                _ => None,
+            };
+            let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
+            let distance = self.out.scenario.enemy_distance.is_some();
+            for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
                 let instance = format!("buff_support:{bf}:{sup}");
                 let level = pack
                     .find_skill_level(sup, 0, 1)
@@ -2252,6 +2297,16 @@ impl<'a> ResolveCtx<'a> {
                         continue;
                     }
                     match id {
+                        "support_attack_damage_spirit_cost_attack_damage_+%_on_low_life"
+                            if eligible && has("Persistent") && has("Buff") =>
+                        {
+                            if global_supports.insert(sup) {
+                                player.push(slot);
+                            } else {
+                                self.unsup
+                                    .log(instance.clone(), id, v, "duplicate_global_support");
+                            }
+                        }
                         "curse_effect_+%" if has("AppliesCurse") => bonus.curse += v,
                         "aura_effect_+%" if has("Aura") || has("Banner") => bonus.aura += v,
                         "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
@@ -2285,19 +2340,30 @@ impl<'a> ResolveCtx<'a> {
                         {
                             bonus.level = bonus.level.saturating_add(v as u16)
                         }
+                        _ if eligible && bonus.local.bind(&slot, buff, self.registry, distance) => {
+                        }
+                        _ if let Some((child, matched)) = &granted
+                            && matched[i]
+                            && bonus
+                                .granted
+                                .get_or_insert_with(|| (*child, LocalBonuses::default()))
+                                .1
+                                .bind(&slot, child, self.registry, distance) => {}
                         _ => self
                             .unsup
                             .log(instance.clone(), id, v, "unmodeled_buff_support"),
                     }
                 }
-                self.emit_skill(instance, set, player, None);
+                if !player.is_empty() {
+                    bonus.player.push((instance, set, player));
+                }
             }
             bonuses.insert(bf.to_owned(), bonus);
         }
         bonuses
     }
 
-    fn resolve_active_buffs(&mut self, banner_meta: [f64; 5]) {
+    fn resolve_active_buffs(&mut self, banner_meta: [f64; 5], buffs: &mut Vec<BuffInput>) {
         let pack = self.pack;
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         if self.out.active_buffs.is_empty()
@@ -2307,7 +2373,7 @@ impl<'a> ResolveCtx<'a> {
             return;
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let bonuses = self.buff_bonuses(banner_planted);
+        let mut bonuses = self.buff_bonuses(banner_planted);
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
             BTreeMap::new(),
@@ -2386,8 +2452,7 @@ impl<'a> ResolveCtx<'a> {
             {
                 continue;
             }
-            let neutral = BuffBonus::neutral();
-            let bonus = bonuses.get(&eff).unwrap_or(&neutral);
+            let bonus = bonuses.remove(&eff).unwrap_or_else(BuffBonus::neutral);
             let lvl = base_lvl.saturating_add(bonus.level);
             let curse_mult = (1.0 + (curse_effect + bonus.curse) / 100.0).max(0.0);
             let inst = format!("active_buff:{eff}:{lvl}");
@@ -2470,7 +2535,6 @@ impl<'a> ResolveCtx<'a> {
 
             let (mut slots, mut c_res, mut c_arm, mut c_max, mut c_unmod) =
                 (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
-            let mut all_stats = BTreeMap::<&str, f64>::new();
             let q = i64::from(
                 qual_map
                     .get(&eff)
@@ -2478,26 +2542,39 @@ impl<'a> ResolveCtx<'a> {
                     .unwrap_or(0)
                     .saturating_add(bonus.quality),
             );
-            for (k, v) in ss
-                .constant_stats
-                .iter()
-                .map(|(k, v)| (k.as_str(), *v))
-                .chain(
-                    lv_rec
-                        .level_stats
-                        .iter()
-                        .map(|(k, v)| (k.as_str(), f64::from(*v))),
-                )
-                .chain(
-                    ss.quality_stats
-                        .iter()
-                        .filter(|_| q > 0)
-                        .map(|(k, pm)| (k.as_str(), (q * i64::from(*pm) / 1000) as f64)),
-                )
-            {
-                *all_stats.entry(k).or_insert(0.0) += v;
+            // Only a valid, active parent can grant character-wide modifiers.
+            for (id, support, player) in bonus.player {
+                self.emit_skill(id, support, player, Some(PKT_PLAYER));
             }
-            let buff_rem_eff = all_stats.get("remnant_effect_+%").copied().unwrap_or(0.0);
+            if let Some((set, local)) = bonus.granted
+                && !local.is_empty()
+            {
+                if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
+                    let stats = buff_stats(set, level, q);
+                    if let Some(input) = BuffInput::new(set, level, &stats, local, pack) {
+                        buffs.push(input);
+                    }
+                } else {
+                    self.unsup.log(
+                        inst.clone(),
+                        &set.effect_id,
+                        f64::from(lvl),
+                        "unknown_granted_skill_level",
+                    );
+                }
+            }
+            let mut all_stats = buff_stats(ss, lv_rec, q);
+            let mut local = bonus.local;
+            if has_ci(&ss.skill_types, "GeneratesRemnants") {
+                local.remnant_effect += all_stats.remove("remnant_effect_+%").unwrap_or_default();
+                local.pickup += all_stats
+                    .remove("remnant_pickup_range_+%")
+                    .unwrap_or_default();
+            }
+            let buff_rem_eff = local.remnant_effect;
+            if let Some(input) = BuffInput::new(ss, lv_rec, &all_stats, local, pack) {
+                buffs.push(input);
+            }
             let u = &mut *self.unsup;
             for (sid, val) in all_stats.into_iter().filter(|(_, v)| *v != 0.0) {
                 let body = sid
@@ -2630,7 +2707,7 @@ impl<'a> ResolveCtx<'a> {
             if is_curse && !(c_max > 0.0 && el.is_some_and(|l| f64::from(l) > c_max)) {
                 active_curses.push((c_res, c_arm, c_unmod));
             }
-            self.emit_skill(inst, ss, slots, None);
+            self.emit_skill(inst, ss, slots, Some(PKT_PLAYER));
         }
 
         for (id, q) in qual_map {

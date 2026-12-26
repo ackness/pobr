@@ -245,6 +245,8 @@ pub struct EvalReport {
     pub trigger_rates: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flasks: Vec<crate::FlaskReport>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub buff_stats: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 /// Compact batch evaluation output for planners, `what-if`, `verify`, and `ablate`.
@@ -330,10 +332,19 @@ impl Session {
             extra.log0("build", "game_pack", "missing_game_pack");
         }
         extra.extend(b.import_unsupported.iter().cloned());
+        let mut buffs = Vec::new();
         if let Some(pack) = &self.pack {
-            extra.extend(resolve_build_with_pack(build.to_mut(), pack));
+            extra.extend(resolve_build_with_pack(
+                build.to_mut(),
+                pack,
+                self.registry,
+                &mut buffs,
+            ));
         }
         let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref());
+        for buff in buffs {
+            buff.settle(&mut out);
+        }
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
     }
@@ -407,6 +418,7 @@ impl Session {
             active_skill_stats: out.resolved.active_skill_stats,
             trigger_rates: out.rates.trigger_rates,
             flasks: out.flasks,
+            buff_stats: out.buff_stats,
         }
     }
 
@@ -728,7 +740,10 @@ fn project_metric(
         MetricId::ManaFlaskChargesUsedMult => mult(K::ChargesUsed, mana_flask),
         MetricId::CharmChargesGainedMult => mult(K::ChargesPerMinute, T::CHARM),
         MetricId::CharmChargesUsedMult => mult(K::ChargesUsed, T::CHARM),
-        MetricId::PresenceAreaMult => mult(K::PresenceArea, T::NONE),
+        MetricId::PresenceAreaMult => {
+            let doubled = player.flag(crate::FlagId::DoublePresenceRadius, T::NONE);
+            mult(K::PresenceArea, T::NONE) * if doubled { 4.0 } else { 1.0 }
+        }
         MetricId::RemnantPickupRangeMult => mult(K::RemnantPickupRange, T::NONE),
         MetricId::CharmDurationMult => mult(K::ItemDuration, T::CHARM),
         MetricId::FlaskDurationMult => mult(K::ItemDuration, T::FLASK),

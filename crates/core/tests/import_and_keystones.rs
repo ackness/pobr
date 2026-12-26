@@ -3722,3 +3722,230 @@ Used when you become Frozen
             .any(|u| u.stat_id == "local_max_charges_+%")
     );
 }
+
+#[test]
+fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
+    use MetricId::*;
+    let Some((pack, _)) = load_pack() else { return };
+    let curse = "TemporalChainsPlayer";
+    let plating = "ScavengedPlatingPlayer";
+    let ghost = "GhostDancePlayer";
+    let mana = "ManaRemnantsPlayer";
+    let ice = "HeraldOfIcePlayer";
+    let area = "SupportMagnifiedAreaPlayerTwo";
+    let mut b = BuildSpec {
+        skill_level: Some(("LightningBoltPlayer".into(), 20)),
+        active_buffs: [curse, plating, ghost, mana, ice]
+            .map(|id| (id.into(), 20))
+            .into(),
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("global".into()),
+            domain: SourceDomain::Passive,
+            slots: [
+                ("remnant_effect_+%", 20.0),
+                ("curse_delay_+%", -10.0),
+                ("base_curse_duration_+%", 10.0),
+            ]
+            .map(|(id, value)| StatSlot {
+                stat_id: id.into(),
+                value,
+                is_local: false,
+            })
+            .into(),
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    };
+    let session = |b: &BuildSpec| Session::open_with_pack(b.clone(), pack.clone()).unwrap();
+    let metrics = &[
+        AreaOfEffect,
+        SkillDuration,
+        CombinedDps,
+        ManaRemnantGain,
+        RemnantEffectMult,
+    ];
+    let base = session(&b).eval(metrics);
+    b.active_buff_supports = [
+        (curse, area),
+        (curse, "SupportRitualisticCursePlayer"),
+        (plating, "ProlongedDurationSupportPlayerTwo"),
+        (ghost, "SupportCooldownRecoveryPlayerTwo"),
+        (mana, "SupportInterludePlayer"),
+        (mana, "SupportAdditionalRemnantTwoPlayer"),
+        (mana, "SupportFleetingRemnantsPlayerTwo"),
+        (ice, area),
+    ]
+    .map(|(bf, sup)| (bf.into(), sup.into()))
+    .into();
+    let linked = session(&b);
+    let r = linked.eval(metrics);
+    assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+    assert_eq!(
+        r.coverage_gate.modeled_slots,
+        base.coverage_gate.modeled_slots + 9
+    );
+    for m in [AreaOfEffect, SkillDuration, CombinedDps, RemnantEffectMult] {
+        assert_eq!(r.metrics[&m], base.metrics[&m]);
+    }
+    for (skill, key, value) in [
+        (curse, "area_mult", 195.),
+        (curse, "curse_delay_seconds", 1.5 * 0.9 * 1.3),
+        (curse, "duration_seconds", 9.9),
+        (plating, "duration_seconds", 10.8),
+        (ghost, "interval_seconds", 10.1 / 1.4),
+        (mana, "additional_remnant_chance_pct", 35.),
+        (mana, "remnant_pickup_range_mult", 160.),
+        (mana, "mana_per_remnant", 281. * 1.45),
+        (ice, "radius_m", 1.9),
+    ] {
+        approx(r.buff_stats[skill][key], value, 1e-6);
+    }
+    approx(r.metrics[&ManaRemnantGain], 281. * 1.45, 1e-6);
+    let primary = linked.eval_patched(
+        &[BuildPatch::AddSupport {
+            support: pobr_core::SupportSpec {
+                id: "main".into(),
+                packet: SourcePacket {
+                    instance_id: SourceInstanceId("main".into()),
+                    domain: SourceDomain::Skill {
+                        effect_id: "main".into(),
+                        set_id: "main".into(),
+                    },
+                    slots: vec![StatSlot {
+                        stat_id: "base_skill_area_of_effect_+%".into(),
+                        value: 35.,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                },
+            },
+        }],
+        metrics,
+    );
+    assert_eq!(primary.buff_stats, r.buff_stats);
+    approx(
+        primary.metrics[&AreaOfEffect],
+        r.metrics[&AreaOfEffect] + 35.,
+        1e-6,
+    );
+    let removed = linked.eval_patched(&[BuildPatch::RemoveBuff { id: mana.into() }], metrics);
+    assert!(removed.complete && !removed.buff_stats.contains_key(mana));
+    assert_eq!(removed.metrics[&ManaRemnantGain], 0.);
+    b.active_buff_supports.extend([
+        (ice.into(), "SupportElementalArmamentPlayerTwo".into()),
+        (ice.into(), "SupportElementalFocusPlayer".into()),
+        (ice.into(), "SupportExecutePlayerThree".into()),
+    ]);
+    let supported = session(&b).eval(metrics);
+    assert!(
+        supported.complete,
+        "{:?}",
+        supported.coverage_gate.unsupported
+    );
+    assert_eq!(r.metrics, supported.metrics);
+    let hit = "supported_elemental_hit_mult";
+    approx(supported.buff_stats[ice][hit], 156.25, 1e-6);
+    assert_eq!(supported.buff_stats[ice]["prevent_elemental_ailments"], 1.0);
+    b.scenario.conditions.insert(ConditionKey::EnemyLowLife);
+    approx(
+        session(&b).eval(metrics).buff_stats[ice][hit],
+        156.25 * 1.3,
+        1e-6,
+    );
+    b.active_buff_supports
+        .push((ice.into(), "SupportFarCombatPlayer".into()));
+    assert!(!session(&b).eval(metrics).complete);
+    b.scenario.enemy_distance = Some(70.);
+    let ranged = session(&b).eval(metrics);
+    assert!(ranged.complete);
+    approx(ranged.buff_stats[ice][hit], 156.25 * 1.3 * 1.25, 1e-6);
+    b.active_buff_supports.push((ghost.into(), area.into()));
+    let invalid = session(&b).eval(metrics);
+    assert!(
+        invalid
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "base_skill_area_of_effect_+%")
+    );
+    assert!(!invalid.buff_stats[ghost].contains_key("area_mult"));
+}
+
+#[test]
+fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
+    use MetricId::*;
+    let Some((pack, _)) = load_pack() else { return };
+    let mut b = BuildSpec {
+        active_buffs: [
+            "GhostDancePlayer",
+            "BlinkReservationPlayer",
+            "WindDancerPlayer",
+            "WarBannerPlayer",
+        ]
+        .map(|s| (s.into(), 20))
+        .into(),
+        active_buff_qualities: vec![("BlinkReservationPlayer".into(), 20)],
+        active_buff_supports: [
+            ("GhostDancePlayer", "SupportDirestrikePlayerTwo"),
+            ("BlinkReservationPlayer", "SupportCooldownRecoveryPlayerTwo"),
+            ("BlinkReservationPlayer", "SupportSecondWindPlayerTwo"),
+            ("WindDancerPlayer", "SupportMagnifiedAreaPlayerTwo"),
+            ("WarBannerPlayer", "SupportDaressosPassionPlayer"),
+        ]
+        .map(|(id, s)| (id.into(), s.into()))
+        .into(),
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("presence".into()),
+            domain: SourceDomain::Passive,
+            provenance: Provenance::default(),
+            slots: [
+                ("presence_area_+%", 20.),
+                ("unique_double_presence_radius", 1.),
+            ]
+            .map(|(id, value)| StatSlot {
+                stat_id: id.into(),
+                value,
+                is_local: false,
+            })
+            .into(),
+        }],
+        ..Default::default()
+    };
+    b.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    b.scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::WindDancerStacks, 2.);
+    let session = Session::open_with_pack(b, pack).unwrap();
+    let metrics = &[CombinedDps, PresenceAreaMult];
+    let r = session.eval(metrics);
+    assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+    approx(r.metrics[&PresenceAreaMult], 480., 1e-6);
+    approx(r.buff_stats["BlinkPlayer"]["cooldown_uses"], 2., 1e-6);
+    approx(
+        r.buff_stats["BlinkPlayer"]["interval_seconds"],
+        3.5 / (1.5 * 0.6),
+        1e-6,
+    );
+    approx(
+        r.buff_stats["TriggeredWindDancerPlayer"]["area_mult"],
+        435.,
+        1e-6,
+    );
+    approx(r.buff_stats["WarBannerPlayer"]["required_glory"], 50., 1e-6);
+    let low = BuildPatch::SetCondition {
+        condition: ConditionKey::OnLowLife,
+        active: true,
+    };
+    let boosted = session.eval_patched(std::slice::from_ref(&low), metrics);
+    let removed = session.eval_patched(
+        &[
+            low,
+            BuildPatch::RemoveBuff {
+                id: "GhostDancePlayer".into(),
+            },
+        ],
+        metrics,
+    );
+    assert!(boosted.metrics[&CombinedDps] > r.metrics[&CombinedDps]);
+    approx(removed.metrics[&CombinedDps], r.metrics[&CombinedDps], 1e-6);
+}

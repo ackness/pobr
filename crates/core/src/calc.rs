@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 mod ailments;
+pub(crate) mod buffs;
 mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
@@ -409,6 +410,7 @@ pub(crate) use survival::Survival;
 pub(crate) struct StageOutputs {
     pub resolved: ResolvedBuild,
     pub flasks: Vec<FlaskReport>,
+    pub buff_stats: BTreeMap<String, BTreeMap<String, f64>>,
     pub actors: ActorInputs,
     pub snapshot: StatSnapshot,
     pub hits: HandHits,
@@ -496,6 +498,7 @@ pub(crate) fn evaluate_pipeline(
         })
         .collect();
     StageOutputs {
+        buff_stats: BTreeMap::new(),
         flasks,
         resolved,
         actors,
@@ -734,6 +737,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                                 TargetSel::Player,
                                 ModKey::LifeGainOnHit,
                                 mod_store::ModEntry {
+                                    skill_only: is_src || *t == TargetSel::SupportedSkill,
                                     mode: *m,
                                     val: ev,
                                     req: *req,
@@ -750,6 +754,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                     }
                 } else {
                     let e = mod_store::ModEntry {
+                        skill_only: is_src || *t == TargetSel::SupportedSkill,
                         mode: *m,
                         val,
                         req: *req,
@@ -805,6 +810,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         TargetSel::Minion,
                         ModKey::Damage,
                         mod_store::ModEntry {
+                            skill_only: is_src || *t == TargetSel::SupportedSkill,
                             mode: crate::rules::AggMode::Base,
                             val: (lo + hi) * 0.5,
                             req: *req | TagMask::damage_ctx(*el),
@@ -947,7 +953,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
             "Trap" => TM::TRAP,
             "Grenade" => TM::GRENADE,
-            "Curse" => TM::CURSE,
+            "Curse" | "AppliesCurse" => TM::CURSE,
             "Mark" => TM::MARK,
             "Aura" => TM::AURA,
             "Banner" => TM::BANNER,
@@ -1336,15 +1342,7 @@ fn stage3_hand_hits(
     let p = actors.mods.view(TargetSel::Player, snap);
     let default_ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
     let area_of_effect = 100.0 * p.mult(ModKey::AreaOfEffect, default_ctx);
-    let skill_duration = 100.0
-        * p.mult(ModKey::SkillDuration, default_ctx)
-        * if default_ctx.matches(TagMask::CURSE, TagMask::NONE)
-            && p.flag(FlagId::HexMaster, default_ctx)
-        {
-            2.0
-        } else {
-            1.0
-        };
+    let skill_duration = 100.0 * p.duration_mult(default_ctx);
     let skill_duration_sec =
         p.base(ModKey::SkillDuration, default_ctx).max(0.0) * (skill_duration / 100.0);
     let mana_cost_efficiency = 100.0 * p.mult(ModKey::ManaCostEfficiency, default_ctx);
