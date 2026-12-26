@@ -183,6 +183,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunBuildup, M::More, U::PercentPoints, TM::NONE),
         ("support_brink_hit_damage_stun_multiplier_+%_final", T::SupportedSkill, K::StunBuildup, M::More, U::PercentPoints, TM::NONE),
+        ("active_skill_knockback_distance_+%_final", T::SupportedSkill, K::KnockbackDistance, M::More, U::PercentPoints, TM::NONE),
+        ("support_arms_length_knockback_distance_+%_final", T::SupportedSkill, K::KnockbackDistance, M::More, U::PercentPoints, TM::NONE),
         ("support_ritual_curse_curse_delay_+%_final", T::SupportedSkill, K::CurseDelay, M::More, U::PercentPoints, TM::CURSE),
         ("support_more_duration_skill_effect_duration_+%_final", T::SupportedSkill, K::SkillDuration, M::More, U::PercentPoints, TM::NONE),
         ("support_reduced_duration_skill_effect_duration_+%_final", T::SupportedSkill, K::SkillDuration, M::More, U::PercentPoints, TM::NONE),

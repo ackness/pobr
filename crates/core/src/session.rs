@@ -91,6 +91,11 @@ pub enum MetricId {
     FreezeBuildup,
     ArmourBreakAmount,
     SlowPotency,
+    MaimChance,
+    BlindChance,
+    KnockbackChance,
+    KnockbackDistanceMult,
+    CurseDelayMult,
     MaxWard,
     ThornsDamage,
     ReservationEfficiency,
@@ -625,6 +630,14 @@ fn project_metric(
     use crate::types::SlotKind as S;
     let player = out.actors.mods.view(TargetSel::Player, &out.snapshot);
     let mult = |key, tags| 100.0 * player.mult(key, tags);
+    let skill = || crate::calc::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let chance = |effect| {
+        if build.deals_no_hit_damage || build.deals_no_damage {
+            0.
+        } else {
+            player.chance_on_hit(skill(), effect)
+        }
+    };
     let life_flask = T::FLASK | T::LIFE;
     let mana_flask = T::FLASK | T::MANA;
     let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
@@ -717,6 +730,11 @@ fn project_metric(
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount => out.hits.armour_break_amount,
         MetricId::SlowPotency => out.hits.slow_potency,
+        MetricId::MaimChance => chance(T::MAIM),
+        MetricId::BlindChance => chance(T::BLIND),
+        MetricId::KnockbackChance => chance(T::KNOCKBACK),
+        MetricId::KnockbackDistanceMult => mult(K::KnockbackDistance, skill()),
+        MetricId::CurseDelayMult => mult(K::CurseDelay, skill() | T::CURSE),
         MetricId::MaxWard => out.survival.max_ward,
         MetricId::ThornsDamage => out.survival.thorns_damage,
         MetricId::ReservationEfficiency => out.survival.reservation_efficiency,

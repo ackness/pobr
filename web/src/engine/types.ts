@@ -2,76 +2,6 @@ export { CHARM_EVENTS } from "../../../packages/sdk/src/index";
 import type { CharmEvent, EvalReport as SdkReport } from "../../../packages/sdk/src/index";
 import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
 
-// Default evaluation subset used by selectEvalMetrics.
-export const METRIC_IDS = [
-  "combined_dps",
-  "combined_aps",
-  "main_hand_aps",
-  "off_hand_aps",
-  "main_hand_avg_hit",
-  "off_hand_avg_hit",
-  "projectile_count",
-  "ignite_mult",
-  "ignite_dps",
-  "bleed_dps",
-  "poison_dps",
-  "shock_effect",
-  "ignite_chance",
-  "bleed_chance",
-  "poison_chance",
-  "shock_chance",
-  "total_trigger_rate",
-  "max_life",
-  "max_mana",
-  "max_es",
-  "armour",
-  "evasion",
-  "fire_res",
-  "cold_res",
-  "lightning_res",
-  "chaos_res",
-  "phys_max_hit",
-  "fire_max_hit",
-  "cold_max_hit",
-  "lightning_max_hit",
-  "chaos_max_hit",
-  "worst_max_hit",
-  "ehp",
-  "crit_chance",
-  "crit_mult",
-  "life_regen",
-  "mana_regen",
-  "evade_chance",
-  "block_chance",
-  "minion_dps",
-  "minion_max_life",
-  "minion_aps",
-  "minion_elem_resist",
-  "minion_chaos_resist",
-  "minion_life_regen",
-  "spirit",
-  "movement_speed",
-  "area_of_effect",
-  "skill_duration",
-  "mana_cost_efficiency",
-  "es_recharge_delay",
-  "stun_threshold",
-  "ailment_threshold",
-  "freeze_threshold",
-  "max_rage",
-  "crit_damage_reduction",
-  "life_recoup",
-  "mana_recoup",
-  "life_leech_amount",
-  "stun_buildup",
-  "freeze_buildup",
-  "armour_break_amount",
-  "slow_potency",
-  "guard_pool",
-  "life_on_kill",
-  "life_on_block",
-] as const satisfies readonly MetricId[];
-
 // Generated from core by bun scripts/sync-metric-ids.ts.
 export type MetricId =
   | "combined_dps"
@@ -145,6 +75,11 @@ export type MetricId =
   | "freeze_buildup"
   | "armour_break_amount"
   | "slow_potency"
+  | "maim_chance"
+  | "blind_chance"
+  | "knockback_chance"
+  | "knockback_distance_mult"
+  | "curse_delay_mult"
   | "max_ward"
   | "thorns_damage"
   | "reservation_efficiency"
@@ -226,11 +161,18 @@ export const PRIMARY_METRICS = [
 
 export const COMBAT_METRICS = [
   "combined_aps",
+  "main_hand_aps",
+  "off_hand_aps",
   "main_hand_avg_hit",
   "off_hand_avg_hit",
   "crit_chance",
   "crit_mult",
   "projectile_count",
+  "ignite_mult",
+  "ignite_chance",
+  "bleed_chance",
+  "poison_chance",
+  "shock_chance",
   "ignite_dps",
   "bleed_dps",
   "poison_dps",
@@ -239,6 +181,10 @@ export const COMBAT_METRICS = [
 ] as const satisfies readonly MetricId[];
 
 export const DEFENCE_METRICS = [
+  "fire_res",
+  "cold_res",
+  "lightning_res",
+  "chaos_res",
   "armour",
   "evasion",
   "evade_chance",
@@ -275,6 +221,11 @@ export const UTILITY_METRICS = [
   "freeze_buildup",
   "armour_break_amount",
   "slow_potency",
+  "maim_chance",
+  "blind_chance",
+  "knockback_chance",
+  "knockback_distance_mult",
+  "curse_delay_mult",
 ] as const satisfies readonly MetricId[];
 
 export const MINION_METRICS = [
@@ -285,6 +236,11 @@ export const MINION_METRICS = [
   "minion_chaos_resist",
   "minion_life_regen",
 ] as const satisfies readonly MetricId[];
+
+// The evaluation subset and pin list follow the same groups as Calcs.
+export const METRIC_IDS = [
+  ...PRIMARY_METRICS, ...COMBAT_METRICS, ...DEFENCE_METRICS, ...UTILITY_METRICS, ...MINION_METRICS,
+] as const;
 
 export const SLOT_KINDS = [
   "weapon_main",
@@ -358,6 +314,8 @@ export const CONDITION_KEYS = [
   "enemy_rare_or_unique",
   "enemy_cursed",
   "enemy_low_life",
+  "enemy_full_life",
+  "enemy_maimed",
   "enemy_isolated",
   "enemy_bleeding",
   "impaled_recently",

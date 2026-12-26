@@ -82,6 +82,8 @@ const ENEMY_CONDS: readonly ConditionKey[] = [
   "enemy_hindered",
   "enemy_armour_broken",
   "enemy_low_life",
+  "enemy_full_life",
+  "enemy_maimed",
   "enemy_frozen",
   "enemy_immobilised",
   "enemy_dazed",

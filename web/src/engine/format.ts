@@ -1,3 +1,13 @@
+const percentagePoints = new Set([
+  "minion_elem_resist", "minion_chaos_resist", "evade_chance", "block_chance",
+  "movement_speed", "area_of_effect", "skill_duration", "mana_cost_efficiency",
+  "crit_damage_reduction", "life_recoup", "mana_recoup", "life_leech_amount",
+  "stun_buildup", "freeze_buildup", "armour_break_amount", "slow_potency",
+  "knockback_distance_mult", "curse_delay_mult",
+]);
+const isPercent = (id: string) => id.endsWith("_res") || percentagePoints.has(id);
+const isFraction = (id: string) => id === "shock_effect" || id.endsWith("_chance");
+
 export function formatMetricValue(metric: string, value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) {
     return "—";
@@ -18,32 +28,8 @@ export function formatMetricValue(metric: string, value: number | undefined): st
   if (metric === "es_recharge_delay") {
     return `${value.toFixed(2)}s`;
   }
-  if (
-    metric.endsWith("_res") ||
-    metric === "minion_elem_resist" ||
-    metric === "minion_chaos_resist" ||
-    metric === "evade_chance" ||
-    metric === "block_chance" ||
-    metric === "movement_speed" ||
-    metric === "area_of_effect" ||
-    metric === "skill_duration" ||
-    metric === "mana_cost_efficiency" ||
-    metric === "crit_damage_reduction" ||
-    metric === "life_recoup" ||
-    metric === "mana_recoup" ||
-    metric === "life_leech_amount" ||
-    metric === "stun_buildup" ||
-    metric === "freeze_buildup" ||
-    metric === "armour_break_amount" ||
-    metric === "slow_potency"
-  ) {
-    return `${value.toFixed(0)}%`;
-  }
-  if (
-    metric === "crit_chance" ||
-    metric === "shock_effect" ||
-    metric.endsWith("_chance")
-  ) {
+  if (isPercent(metric)) return `${value.toFixed(0)}%`;
+  if (isFraction(metric)) {
     return `${(value * 100).toFixed(1)}%`;
   }
   if (metric === "crit_mult") {
@@ -73,10 +59,10 @@ export function formatDelta(delta: number, metric?: string): string {
     return "—";
   }
   const sign = delta > 0 ? "+" : "";
-  if (metric && (metric.endsWith("_res") || metric === "evade_chance" || metric === "block_chance" || metric === "minion_elem_resist" || metric === "minion_chaos_resist")) {
+  if (metric && isPercent(metric)) {
     return `${sign}${delta.toFixed(0)}%`;
   }
-  if (metric && (metric === "crit_chance" || metric === "shock_effect" || metric.endsWith("_chance"))) {
+  if (metric && isFraction(metric)) {
     return `${sign}${(delta * 100).toFixed(1)}%`;
   }
   if (metric === "crit_mult") {

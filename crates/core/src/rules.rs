@@ -101,6 +101,8 @@ impl TagMask {
     pub const HERALD: Self = Self(1 << 74);
     pub const GLORY: Self = Self(1 << 75);
     pub const NON_DAMAGING_AILMENT: Self = Self(1 << 76);
+    pub const MAIM: Self = Self(1 << 77);
+    pub const KNOCKBACK: Self = Self(1 << 78);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -227,6 +229,7 @@ pub enum ConditionKey {
     AtMaxRage,
     EnemyBlinded,
     EnemyHindered,
+    EnemyMaimed,
     KilledRecently,
     UsedManaFlaskRecently,
     ConsumedPowerChargeRecently,
@@ -693,6 +696,8 @@ pub enum ModKey {
     FreezeBuildup,
     ArmourBreakAmount,
     SlowPotency,
+    OnHitChance,
+    KnockbackDistance,
     BlindEffect,
     CooldownRecovery,
     BuffEffect,

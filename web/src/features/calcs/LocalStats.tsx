@@ -1,4 +1,5 @@
 import { useBuild } from "../../engine/BuildProvider";
+import { formatMetricValue } from "../../engine/format";
 import type { EvalReport } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
@@ -11,9 +12,11 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
   function section(title: string, groups: [string, string, Record<string, number | string>][]) {
     const rows = groups.flatMap(([id, name, stats]) => {
       const entries = Object.entries(stats).flatMap(([key, value]) => {
-        const label = t(`local.${key}` as TranslationKey) ?? key;
-        const suffix = /_(pct|mult)$/.test(key) ? "%" : "";
-        const text = typeof value === "number" ? number.format(value) + suffix : value;
+        const local = t(`local.${key}` as TranslationKey);
+        const label = local ?? t(`metric.${key}` as TranslationKey) ?? key;
+        const text = typeof value === "string" ? value : local
+          ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")
+          : formatMetricValue(key, value);
         if (query && ![id, name, label, key, text].some((s) => s.toLowerCase().includes(query)))
           return [];
         return (

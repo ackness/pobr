@@ -114,13 +114,16 @@ impl LocalBonuses {
                     }
                     (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
                     | (K::RemnantPickupRange, M::Inc | M::More) => has("GeneratesRemnants"),
+                    (K::OnHitChance, M::Base)
+                    | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
                     (K::Damage, M::More) => {
                         has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
                     }
                     _ => false,
                 };
                 if !applies
-                    || !ctx.matches(*req, *exc)
+                    || !(ctx | TagMask::KNOCKBACK | TagMask::BLIND | TagMask::MAIM)
+                        .matches(*req, *exc)
                     || (!distance_known
                         && tags
                             .iter()
@@ -153,6 +156,8 @@ pub(crate) struct BuffInput {
     local: LocalBonuses,
     radius: Option<f64>,
     area_per_stage: f64,
+    knockback_per_stage: f64,
+    innate_knockback: bool,
     glory: Option<f64>,
     uses: u16,
     duration: Option<f64>,
@@ -236,6 +241,9 @@ impl BuffInput {
             radius,
             area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
                 .unwrap_or_default(),
+            knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
+                .unwrap_or_default(),
+            innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
             glory: stat("active_skill_requires_X_glory"),
             uses: level.stored_uses,
             duration,
@@ -314,11 +322,35 @@ impl BuffInput {
         if let Some(glory) = self.glory {
             put("required_glory", glory * l.glory.unwrap_or(1.0));
         }
+        let stages = snap
+            .var(crate::ScenarioVar::WindDancerStacks)
+            .floor()
+            .max(0.0);
+        if l.mods.contains(K::OnHitChance) {
+            for (name, kind) in [
+                ("maim_chance", TagMask::MAIM),
+                ("blind_chance", TagMask::BLIND),
+                ("knockback_chance", TagMask::KNOCKBACK),
+            ] {
+                put(name, p.chance_on_hit(tags, kind));
+            }
+        }
+        if l.mods.contains(K::BlindEffect) {
+            put(
+                "blind_effect_mult",
+                100. * p.mult(K::BlindEffect, tags | TagMask::BLIND),
+            );
+        }
+        if self.innate_knockback || l.mods.contains(K::KnockbackDistance) {
+            if self.innate_knockback {
+                put("knockback_chance", 1.);
+            }
+            put(
+                "knockback_distance_mult",
+                p.mult(K::KnockbackDistance, tags) * (100. + stages * self.knockback_per_stage),
+            );
+        }
         if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
-            let stages = snap
-                .var(crate::ScenarioVar::WindDancerStacks)
-                .floor()
-                .max(0.0);
             let area = p.mult(K::AreaOfEffect, tags) * (1.0 + stages * self.area_per_stage / 100.0);
             put("area_mult", 100.0 * area);
             if let Some(base) = self.radius {

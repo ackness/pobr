@@ -218,7 +218,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("parried_magnitude_+%", K::ParryEffect, M::Inc, U::PercentPoints, TM::NONE),
         ("base_gain_x_rage_on_hit", K::RageOnHit, M::Base, U::Flat, TM::NONE),
         ("gain_max_rage_on_rage_gain_from_hit_%_chance", K::RageOnHit, M::Inc, U::PercentPoints, TM::NONE),
-        ("maim_on_hit_%", K::SlowPotency, M::Base, U::PercentPoints, TM::NONE),
+        ("maim_on_hit_%", K::OnHitChance, M::Base, U::PercentPoints, TM::ATTACK | TM::MAIM),
+        ("area_skill_knockback_chance_%", K::OnHitChance, M::Base, U::PercentPoints, TM::AREA | TM::KNOCKBACK),
+        ("knockback_distance_+%", K::KnockbackDistance, M::Inc, U::PercentPoints, TM::NONE),
         ("restore_life_and_mana_on_warcry_%", K::WarcryRecoveryPct, M::Base, U::PercentPoints, TM::WARCRY),
         ("chance_to_not_consume_infusion_%", K::ComboInfusionBonus, M::Base, U::PercentPoints, TM::NONE),
         ("ancestral_boosted_area_of_effect_+%", K::AreaOfEffect, M::Inc, U::PercentPoints, TM::NONE),
@@ -274,7 +276,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("marked_enemy_accuracy_rating_+%", K::Evasion, M::Inc, U::NegatedPercent, TM::MARK),
         ("enemies_you_blind_have_critical_strike_chance_+%", K::CritDamageReduction, M::Base, U::NegatedPercent, TM::BLIND),
         ("defend_with_%_of_armour_against_critical_hits", K::CritDamageReduction, M::Base, U::PercentPoints, TM::NONE),
-        ("attacks_chance_to_maim_on_hit_%", K::SlowPotency, M::Base, U::PercentPoints, TM::ATTACK),
+        ("attacks_chance_to_maim_on_hit_%", K::OnHitChance, M::Base, U::PercentPoints, TM::ATTACK | TM::MAIM),
         ("skill_time_of_need_gain_x_life", K::LifeRegen, M::Base, U::Flat, TM::NONE),
         ("mana_remnants_mana_gain_per_globe", K::ManaRemnantGain, M::Base, U::Flat, TM::MANA),
         ("skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently", K::EsRegenFromEvasion, M::Base, U::PerMinute, TM::ES),
@@ -378,6 +380,9 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("attack_speed_while_dual_wielding_+%", K::Speed, M::Inc, U::PercentPoints, TM::ATTACK, C::DualWielding),
         ("accuracy_rating_while_dual_wielding_+%", K::Accuracy, M::Inc, U::PercentPoints, TM::ATTACK, C::DualWielding),
         ("damage_vs_enemies_on_low_life_+%", K::Damage, M::Inc, U::PercentPoints, TM::NONE, C::EnemyLowLife),
+        ("attack_damage_+%_vs_maimed_enemies", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK, C::EnemyMaimed),
+        ("maim_bleeding_enemies_on_hit_%", K::OnHitChance, M::Base, U::PercentPoints, TM::ATTACK | TM::MAIM, C::EnemyBleeding),
+        ("active_skill_knockback_distance_+%_final_while_dual_wielding", K::KnockbackDistance, M::More, U::PercentPoints, TM::ATTACK, C::DualWielding),
         ("attack_damage_vs_bleeding_enemies_+%", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK, C::EnemyBleeding),
         ("critical_strike_chance_+%_vs_immobilised_enemies", K::CritChance, M::Inc, U::PercentPoints, TM::NONE, C::EnemyImmobilised),
         ("spell_damage_+%_while_you_have_arcane_surge", K::Damage, M::Inc, U::PercentPoints, TM::SPELL, C::ArcaneSurge),
@@ -729,6 +734,23 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (id, tag, cond) in [
+        ("global_knockback", TM::KNOCKBACK, None),
+        (
+            "blind_on_hit_vs_enemies_on_full_life",
+            TM::BLIND,
+            Some(C::EnemyFullLife),
+        ),
+    ] {
+        let mut tags = vec![Tag::Scale(100.)];
+        if let Some(c) = cond {
+            tags.push(Tag::Cond(c, false));
+        }
+        reg.register_single(
+            id,
+            vec![mt(T::Player, K::OnHitChance, M::Base, U::Flat, tag, tags)],
+        )?;
+    }
     let gain = |to, tags| crate::rules_damage::gain(T::Player, TM::NONE, None, to, tags);
     for div in [1, 2] {
         reg.register_single(

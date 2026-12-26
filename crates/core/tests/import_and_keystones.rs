@@ -3834,6 +3834,8 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
             ("BlinkReservationPlayer", "SupportRapidCastingPlayerTwo"),
             ("BlinkReservationPlayer", "SupportSecondWindPlayerTwo"),
             ("WindDancerPlayer", "SupportMagnifiedAreaPlayerTwo"),
+            ("WindDancerPlayer", "SupportBlindPlayer"),
+            ("WindDancerPlayer", "SupportMaimPlayer"),
             ("WarBannerPlayer", "SupportDaressosPassionPlayer"),
         ]
         .map(|(id, s)| (id.into(), s.into()))
@@ -3855,7 +3857,13 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         .vars
         .insert(pobr_core::ScenarioVar::WindDancerStacks, 2.);
     let session = Session::open_with_pack(b, pack).unwrap();
-    let metrics = &[CombinedDps, PresenceAreaMult];
+    let metrics = &[
+        CombinedDps,
+        PresenceAreaMult,
+        MaimChance,
+        BlindChance,
+        SlowPotency,
+    ];
     let r = session.eval(metrics);
     assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
     approx(r.metrics[&PresenceAreaMult], 480., 1e-6);
@@ -3876,6 +3884,32 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         1e-6,
     );
     approx(r.buff_stats["WarBannerPlayer"]["required_glory"], 50., 1e-6);
+    let wind = "TriggeredWindDancerPlayer";
+    let row = &r.buff_stats[wind];
+    assert_eq!(
+        (
+            row["maim_chance"],
+            row["blind_chance"],
+            row["knockback_distance_mult"]
+        ),
+        (1., 0., 150.)
+    );
+    let full = session.eval_patched(
+        &[BuildPatch::SetCondition {
+            condition: ConditionKey::EnemyFullLife,
+            active: true,
+        }],
+        metrics,
+    );
+    assert_eq!(full.buff_stats[wind]["blind_chance"], 1.);
+    assert_eq!(
+        (
+            full.metrics[&MaimChance],
+            full.metrics[&BlindChance],
+            full.metrics[&SlowPotency]
+        ),
+        (0., 0., 100.)
+    );
     let low = BuildPatch::SetCondition {
         condition: ConditionKey::OnLowLife,
         active: true,

@@ -352,7 +352,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("apply_anaemia_magnitude_on_hit", K::AilmentEffect, M::Base, U::Flat, TM::BLEED),
         ("decay_inflicted_+%", K::AilmentEffect, M::Inc, U::PercentPoints, TM::AILMENT),
         ("chance_to_crush_on_hit_%", K::Unmodeled, M::Base, U::PercentPoints, TM::CRUSH),
-        ("attacks_chance_to_blind_on_hit_%", K::Unmodeled, M::Base, U::PercentPoints, TM::BLIND),
+        ("attacks_chance_to_blind_on_hit_%", K::OnHitChance, M::Base, U::PercentPoints, TM::ATTACK | TM::BLIND),
         ("base_chance_to_daze_%", K::Unmodeled, M::Base, U::PercentPoints, TM::DAZE),
         ("base_onlsaught_on_hit_%_chance", K::Unmodeled, M::Base, U::PercentPoints, TM::ONSLAUGHT),
         ("gain_onslaught_for_3_seconds_%_chance_when_hit", K::Unmodeled, M::Base, U::PercentPoints, TM::ONSLAUGHT),
