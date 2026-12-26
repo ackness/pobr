@@ -6,22 +6,31 @@ use crate::resolve::has_ci;
 use crate::{AggMode as M, BindingRegistry, EffectOp, ModTag, StatSlot, ValueExpr};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
 
+const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
+fn can_cast(set: &SkillStatSetRecord) -> bool {
+    has_ci(&set.skill_types, "Spell")
+        && ![
+            "Instant",
+            "FixedCastTime",
+            "NoAttackOrCastTime",
+            "Triggered",
+        ]
+        .iter()
+        .any(|t| has_ci(&set.skill_types, t))
+}
+
 #[derive(Default)]
 pub(crate) struct LocalBonuses {
     count: usize,
-    area: f64,
-    area_more: Option<f64>,
-    hit: ModStore,
+    mods: ModStore,
     no_elemental_ailments: bool,
-    duration: Option<f64>,
     cooldown: f64,
-    cooldown_more: Option<f64>,
     double_uses: bool,
     glory: Option<f64>,
-    delay: Option<f64>,
-    pub pickup: f64,
     pub remnant_effect: f64,
-    additional: f64,
+    pub pickup: f64,
+    pub curse_inc: f64,
+    pub expired: bool,
 }
 
 impl LocalBonuses {
@@ -29,32 +38,37 @@ impl LocalBonuses {
         self.count == 0
     }
 
+    /// A delayed potency roll affects only the remnants from this link.
+    pub fn bind_delay(&mut self, slots: &mut Vec<StatSlot>, age_ms: f64) {
+        let find = |id| slots.iter().find(|s| s.stat_id == id).map(|s| s.value);
+        if let (Some(delay), Some(value)) = (find("remnant_delay_X_ms"), find("remnant_effect_+%"))
+            && delay > 0.
+        {
+            if age_ms >= delay {
+                self.remnant_effect += value;
+            }
+            self.count += 2;
+            slots.retain(|s| {
+                !matches!(
+                    s.stat_id.as_str(),
+                    "remnant_delay_X_ms" | "remnant_effect_+%"
+                )
+            });
+        }
+    }
+
     pub fn bind(
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,
         registry: &BindingRegistry,
+        pack: &GamePack,
         distance_known: bool,
     ) -> bool {
         let has = |ty: &str| has_ci(&set.skill_types, ty);
         let id = slot.stat_id.as_str();
         let v = slot.value;
-        let more = (1.0 + v / 100.0).max(0.0);
         match id {
-            "base_skill_area_of_effect_+%" if has("Area") => self.area += v,
-            "curse_area_of_effect_+%" if has("AppliesCurse") && has("Area") => self.area += v,
-            "support_concentrated_effect_skill_area_of_effect_+%_final" if has("Area") => {
-                *self.area_more.get_or_insert(1.0) *= more;
-            }
-            "support_ritual_curse_curse_delay_+%_final" if has("AppliesCurse") => {
-                *self.delay.get_or_insert(1.0) *= more;
-            }
-            "support_more_duration_skill_effect_duration_+%_final"
-            | "support_reduced_duration_skill_effect_duration_+%_final"
-                if has("Duration") =>
-            {
-                *self.duration.get_or_insert(1.0) *= more;
-            }
             "support_glory_required_+%_final"
                 if has("Banner")
                     && set
@@ -62,35 +76,22 @@ impl LocalBonuses {
                         .iter()
                         .any(|(id, v)| id == "active_skill_requires_X_glory" && *v > 0.) =>
             {
-                *self.glory.get_or_insert(1.0) *= more;
+                *self.glory.get_or_insert(1.0) *= (1. + v / 100.).max(0.);
             }
-            "base_cooldown_speed_+%_final" if has("Cooldown") || has("AffectedByCooldownRate") => {
-                *self.cooldown_more.get_or_insert(1.0) *= more;
-            }
-            "support_double_number_of_cooldown_uses" if has("Cooldown") && v == 1.0 => {
+            "support_double_number_of_cooldown_uses" if has("Cooldown") && v == 1. => {
                 self.double_uses = true
             }
-            "support_cooldown_reduction_cooldown_recovery_+%"
-                if has("AffectedByCooldownRate") || has("Cooldown") =>
-            {
-                self.cooldown += v
-            }
-            "remnant_pickup_range_+%" if has("GeneratesRemnants") => self.pickup += v,
             "remnant_effect_+%" if has("GeneratesRemnants") => self.remnant_effect += v,
-            "chance_%_to_create_additional_remnant" if has("GeneratesRemnants") => {
-                self.additional += v
-            }
-            "cannot_inflict_elemental_ailments" if has("Hit") && v == 1.0 => {
+            "cannot_inflict_elemental_ailments" if has("Hit") && v == 1. => {
                 self.no_elemental_ailments = true
             }
-            _ if has("Herald") && has("Hit") => {
-                // Use the same single-slot rule and scenario predicates as an active hit.
+            _ => {
                 let Some(
                     [
                         EffectOp::Mod {
-                            target: TargetSel::SupportedSkill,
-                            key: K::Damage,
-                            mode: M::More,
+                            target: TargetSel::SupportedSkill | TargetSel::Player,
+                            key,
+                            mode,
                             unit,
                             req,
                             exc,
@@ -103,7 +104,30 @@ impl LocalBonuses {
                     return false;
                 };
                 let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
-                if !ctx.matches(TagMask::ELEM | *req, *exc)
+                let applies = match (key, mode) {
+                    (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
+                    (K::SkillDuration, M::Inc | M::More) => has("Duration"),
+                    (K::CooldownRecovery, M::Inc | M::More) => {
+                        has("Cooldown") || has("AffectedByCooldownRate")
+                    }
+                    (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
+                    (K::Speed, M::Inc | M::More) => can_cast(set),
+                    (K::SlowPotency, M::Inc) => {
+                        has("AppliesCurse")
+                            && pack
+                                .skill_level_slice(&set.effect_id, 0)
+                                .first()
+                                .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
+                    }
+                    (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
+                    | (K::RemnantPickupRange, M::Inc | M::More) => has("GeneratesRemnants"),
+                    (K::Damage, M::More) => {
+                        has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
+                    }
+                    _ => false,
+                };
+                if !applies
+                    || !ctx.matches(*req, *exc)
                     || (!distance_known
                         && tags
                             .iter()
@@ -111,12 +135,12 @@ impl LocalBonuses {
                 {
                     return false;
                 }
-                self.hit.add(
-                    TargetSel::SupportedSkill,
-                    K::Damage,
+                self.mods.add(
+                    TargetSel::Player,
+                    *key,
                     ModEntry {
                         skill_only: true,
-                        mode: M::More,
+                        mode: *mode,
                         val: unit.normalize(v),
                         req: *req,
                         exc: *exc,
@@ -124,7 +148,6 @@ impl LocalBonuses {
                     },
                 );
             }
-            _ => return false,
         }
         self.count += 1;
         true
@@ -144,6 +167,9 @@ pub(crate) struct BuffInput {
     delay: Option<f64>,
     remnants: bool,
     mana: Option<f64>,
+    cast_ms: Option<f64>,
+    slow: Option<f64>,
+    slower_expiry: Option<f64>,
 }
 
 impl BuffInput {
@@ -177,9 +203,11 @@ impl BuffInput {
             .unwrap_or_default();
         let delay = stat("curse_delay_duration_ms");
         let remnants = has_ci(&set.skill_types, "GeneratesRemnants");
+        let cast_ms =
+            (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
         if !remnants
             && local.count == 0
-            && [radius, duration, interval, delay]
+            && [radius, duration, interval, delay, cast_ms]
                 .iter()
                 .all(Option::is_none)
         {
@@ -199,6 +227,11 @@ impl BuffInput {
             delay,
             remnants,
             mana: stat("mana_remnants_mana_gain_per_globe"),
+            cast_ms,
+            slow: stats.get(SLOW).map(|v| -*v),
+            slower_expiry: stats
+                .get("base_temporal_chains_other_buff_time_passed_+%_to_apply")
+                .map(|v| -*v),
         })
     }
 
@@ -207,18 +240,36 @@ impl BuffInput {
             .actors
             .mods
             .view(TargetSel::Player, &out.snapshot)
-            .global();
+            .for_skill(&self.local.mods);
         let tags = self.tags;
-        let l = self.local;
+        let l = &self.local;
         let row = out.buff_stats.entry(self.id).or_default();
         let mut put = |name: &str, value| {
             row.insert(name.to_owned(), value);
         };
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
-            let hit = l.hit.view(TargetSel::SupportedSkill, &out.snapshot);
+            let hit = l.mods.view(TargetSel::Player, &out.snapshot);
             put(
                 "supported_elemental_hit_mult",
                 100.0 * hit.mult(K::Damage, tags),
+            );
+        }
+        if let Some(ms) = self.cast_ms {
+            let speed = p.action_speed(tags, true);
+            put("cast_speed_mult", 100. * speed);
+            if speed > 0. {
+                put("cast_time_seconds", ms / 1000. / speed);
+            }
+        }
+        if let Some(base) = self.slow {
+            // Curse and slow magnitude are additive. Enemy-specific resistance is downstream.
+            let mult = p.mult_with_inc(K::SlowPotency, tags, l.curse_inc);
+            put("slow_magnitude_pct", (base * mult).floor());
+        }
+        if let Some(base) = self.slower_expiry {
+            put(
+                "slower_expiry_pct",
+                (base * (1. + l.curse_inc / 100.)).floor(),
             );
         }
         if l.no_elemental_ailments {
@@ -227,15 +278,13 @@ impl BuffInput {
         if let Some(glory) = self.glory {
             put("required_glory", glory * l.glory.unwrap_or(1.0));
         }
-        if self.radius.is_some() || l.area != 0.0 || l.area_more.is_some() {
+        if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
             let stages = out
                 .snapshot
                 .var(crate::ScenarioVar::WindDancerStacks)
                 .floor()
                 .max(0.0);
-            let area = p.mult_with_inc(K::AreaOfEffect, tags, l.area)
-                * l.area_more.unwrap_or(1.0)
-                * (1.0 + stages * self.area_per_stage / 100.0);
+            let area = p.mult(K::AreaOfEffect, tags) * (1.0 + stages * self.area_per_stage / 100.0);
             put("area_mult", 100.0 * area);
             if let Some(base) = self.radius {
                 put(
@@ -244,8 +293,8 @@ impl BuffInput {
                 );
             }
         }
-        if self.duration.is_some() || l.duration.is_some() {
-            let duration = p.duration_mult(tags) * l.duration.unwrap_or(1.0);
+        if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
+            let duration = p.duration_mult(tags);
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
                 put("duration_seconds", ms * duration / 1000.0);
@@ -257,9 +306,8 @@ impl BuffInput {
                 f64::from(self.uses.max(1)) * if l.double_uses { 2.0 } else { 1.0 },
             );
         }
-        if self.interval.is_some() || l.cooldown != 0.0 || l.cooldown_more.is_some() {
-            let rate = p.mult_with_inc(K::CooldownRecovery, tags, l.cooldown)
-                * l.cooldown_more.unwrap_or(1.0);
+        if self.interval.is_some() || l.cooldown != 0.0 || l.mods.contains(K::CooldownRecovery) {
+            let rate = p.mult_with_inc(K::CooldownRecovery, tags, l.cooldown);
             put("cooldown_recovery_mult", 100.0 * rate);
             if let Some(ms) = self.interval
                 && rate > 0.0
@@ -267,15 +315,19 @@ impl BuffInput {
                 put("interval_seconds", ms / 1000.0 / rate);
             }
         }
-        if self.delay.is_some() || l.delay.is_some() {
-            let delay = p.mult(K::CurseDelay, tags) * l.delay.unwrap_or(1.0);
+        if self.delay.is_some() || l.mods.contains(K::CurseDelay) {
+            let delay = p.mult(K::CurseDelay, tags);
             put("curse_delay_mult", 100.0 * delay);
             if let Some(ms) = self.delay {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
         }
         if self.remnants {
-            let effect = p.mult_with_inc(K::RemnantEffect, tags, l.remnant_effect);
+            let effect = if l.expired {
+                0.
+            } else {
+                p.mult_with_inc(K::RemnantEffect, tags, l.remnant_effect)
+            };
             put(
                 "remnant_pickup_range_mult",
                 100.0 * p.mult_with_inc(K::RemnantPickupRange, tags, l.pickup),
@@ -283,7 +335,7 @@ impl BuffInput {
             put("remnant_effect_mult", 100.0 * effect);
             put(
                 "additional_remnant_chance_pct",
-                (l.additional + p.base(K::AdditionalRemnantChance, tags)).clamp(0.0, 100.0),
+                p.base(K::AdditionalRemnantChance, tags).clamp(0.0, 100.0),
             );
             put(
                 "duplicate_pickup_chance_pct",

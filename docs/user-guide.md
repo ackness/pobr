@@ -32,7 +32,7 @@ For a trial change, stage an operation in **Config** and select **Simulate What-
 
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
-The linked skill details show each buff or granted skill separately. A Herald's elemental hit multiplier measures the contribution of its linked supports. It does not predict how often the Herald triggers. Cooldown recovery, curse delay and skill duration are separate values. When the base value is unavailable, the panel can show a multiplier alone.
+The linked skill details show each buff or granted skill separately. A Herald's elemental hit multiplier measures the contribution of its linked supports. It does not predict how often the Herald triggers. Cast time, cooldown recovery, curse delay and skill duration are separate values. Slow magnitude is shown before enemy modifiers. Set the age of a remnant at pickup to test delayed support effects. A blank age means immediate pickup, and an expired remnant grants nothing. When the base value is unavailable, the panel can show a multiplier alone.
 
 In **Calcs → Full DPS**, check the enabled damage groups to include. Imported PoB2 selections are preserved. Changing a checkbox leaves the calculated skill unchanged and supports undo and redo. The total sums the engine’s Combined DPS for the selected groups on the current weapon set. It excludes minion DPS and does not simulate rotations or shared ailment limits. Hit and ailment columns do not necessarily add up to Combined DPS.
 

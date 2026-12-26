@@ -242,24 +242,61 @@ impl ModStore {
         self.entries.entry((target, key)).or_default().push(entry);
     }
 
-    fn agg(
-        &self,
-        target: TargetSel,
-        key: ModKey,
-        ctx: TagMask,
-        snap: &StatSnapshot,
-        global_only: bool,
-    ) -> (f64, f64, f64, Option<f64>) {
-        let Some(list) = self.entries.get(&(target, key)) else {
-            return (0.0, 0.0, 1.0, None);
-        };
+    pub(super) fn contains(&self, key: ModKey) -> bool {
+        self.entries.contains_key(&(TargetSel::Player, key))
+    }
+
+    pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
+        ModView {
+            store: self,
+            target,
+            snap,
+            local: None,
+        }
+    }
+}
+
+/// Ergonomic read-only projection of `ModStore` bound to a fixed `(TargetSel, &StatSnapshot)`.
+#[derive(Clone, Copy)]
+pub(crate) struct ModView<'a> {
+    store: &'a ModStore,
+    target: TargetSel,
+    snap: &'a StatSnapshot,
+    local: Option<&'a ModStore>,
+}
+
+impl<'a> ModView<'a> {
+    /// Replace the main skill's entries with this skill's own links. Global entries
+    /// and links share one aggregation pass, including grouped multipliers.
+    pub(super) fn for_skill(self, local: &'a ModStore) -> Self {
+        Self {
+            local: Some(local),
+            ..self
+        }
+    }
+
+    fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
+        let key = (self.target, k);
+        self.store
+            .entries
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .filter(move |e| self.local.is_none() || !e.skill_only)
+            .chain(
+                self.local
+                    .and_then(|m| m.entries.get(&key))
+                    .into_iter()
+                    .flatten(),
+            )
+            .filter(move |e| c.matches(e.req, e.exc))
+    }
+
+    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
-        for e in list
-            .iter()
-            .filter(|e| (!global_only || !e.skill_only) && ctx.matches(e.req, e.exc))
-        {
-            let Some(v) = eval_tags(e.val, &e.tags, snap) else {
+        for e in self.entries(k, c) {
+            let Some(v) = eval_tags(e.val, &e.tags, self.snap) else {
                 continue;
             };
             match e.mode {
@@ -272,40 +309,6 @@ impl ModStore {
             }
         }
         grouped.values().for_each(|&g| more *= 1.0 + g / 100.0);
-        (base, inc, more, ov)
-    }
-
-    pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
-        ModView {
-            store: self,
-            target,
-            snap,
-            global_only: false,
-        }
-    }
-}
-
-/// Ergonomic read-only projection of `ModStore` bound to a fixed `(TargetSel, &StatSnapshot)`.
-#[derive(Clone, Copy)]
-pub(crate) struct ModView<'a> {
-    store: &'a ModStore,
-    target: TargetSel,
-    snap: &'a StatSnapshot,
-    global_only: bool,
-}
-
-impl ModView<'_> {
-    pub(crate) fn global(self) -> Self {
-        Self {
-            global_only: true,
-            ..self
-        }
-    }
-
-    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
-        let (base, mut inc, more, ov) =
-            self.store
-                .agg(self.target, k, c, self.snap, self.global_only);
         if self.target == TargetSel::Enemy {
             match k {
                 ModKey::Damage => inc -= self.snap.intimidate_pct,
@@ -339,16 +342,17 @@ impl ModView<'_> {
     pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).2
     }
+    pub(super) fn action_speed(self, ctx: TagMask, spell: bool) -> f64 {
+        let surge = if spell && self.snap.has_cond(ConditionKey::ArcaneSurge) {
+            15. * self.mult(ModKey::BuffEffect, TagMask::ARCANE_SURGE)
+        } else {
+            0.
+        };
+        self.mult_with_inc(ModKey::Speed, ctx, surge)
+    }
+
     pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {
-        self.store
-            .entries
-            .get(&(self.target, ModKey::Flag(f)))
-            .is_some_and(|list| {
-                list.iter().any(|e| {
-                    (!self.global_only || !e.skill_only)
-                        && c.matches(e.req, e.exc)
-                        && eval_tags(e.val, &e.tags, self.snap).is_some_and(|v| v != 0.0)
-                })
-            })
+        self.entries(ModKey::Flag(f), c)
+            .any(|e| eval_tags(e.val, &e.tags, self.snap).is_some_and(|v| v != 0.0))
     }
 }

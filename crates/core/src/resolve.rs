@@ -2243,7 +2243,11 @@ impl<'a> ResolveCtx<'a> {
     }
 
     // Resolve each link once. A support may affect its own buff and emit player stats.
-    fn buff_bonuses(&mut self, banner_planted: bool) -> BTreeMap<String, BuffBonus<'a>> {
+    fn buff_bonuses(
+        &mut self,
+        banner_planted: bool,
+        remnant_age_ms: f64,
+    ) -> BTreeMap<String, BuffBonus<'a>> {
         let pack = self.pack;
         let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
         for (bf, sup) in &self.out.active_buff_supports {
@@ -2289,7 +2293,7 @@ impl<'a> ResolveCtx<'a> {
                 let level = pack
                     .find_skill_level(sup, 0, 1)
                     .or_else(|| pack.skill_level_slice(sup, 0).first());
-                let slots = collect_skill_slots(
+                let mut slots = collect_skill_slots(
                     set,
                     level.map_or(&[][..], |r| r.level_stats.as_slice()),
                     false,
@@ -2297,6 +2301,9 @@ impl<'a> ResolveCtx<'a> {
                 if slots.is_empty() {
                     self.unsup.log0(instance, sup, "empty_support_effect");
                     continue;
+                }
+                if eligible && has("GeneratesRemnants") {
+                    bonus.local.bind_delay(&mut slots, remnant_age_ms);
                 }
                 let mut player = Vec::new();
                 for slot in slots {
@@ -2351,15 +2358,15 @@ impl<'a> ResolveCtx<'a> {
                         {
                             bonus.level = bonus.level.saturating_add(v as u16)
                         }
-                        _ if eligible && bonus.local.bind(&slot, buff, self.registry, distance) => {
-                        }
+                        _ if eligible
+                            && bonus.local.bind(&slot, buff, self.registry, pack, distance) => {}
                         _ if let Some((child, matched)) = &granted
                             && matched[i]
                             && bonus
                                 .granted
                                 .get_or_insert_with(|| (*child, LocalBonuses::default()))
                                 .1
-                                .bind(&slot, child, self.registry, distance) => {}
+                                .bind(&slot, child, self.registry, pack, distance) => {}
                         _ => self
                             .unsup
                             .log(instance.clone(), id, v, "unmodeled_buff_support"),
@@ -2384,7 +2391,16 @@ impl<'a> ResolveCtx<'a> {
             return;
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let mut bonuses = self.buff_bonuses(banner_planted);
+        let remnant_age_ms = self
+            .out
+            .scenario
+            .vars
+            .get(&V::SecondsSinceRemnantSpawn)
+            .copied()
+            .unwrap_or_default()
+            .max(0.)
+            * 1000.;
+        let mut bonuses = self.buff_bonuses(banner_planted, remnant_age_ms);
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
             BTreeMap::new(),
@@ -2576,13 +2592,18 @@ impl<'a> ResolveCtx<'a> {
             }
             let mut all_stats = buff_stats(ss, lv_rec, q);
             let mut local = bonus.local;
+            local.curse_inc = curse_effect + bonus.curse;
             if has_ci(&ss.skill_types, "GeneratesRemnants") {
+                local.expired = all_stats
+                    .get("base_remnant_duration_ms")
+                    .is_some_and(|&duration| duration > 0. && remnant_age_ms >= duration);
                 local.remnant_effect += all_stats.remove("remnant_effect_+%").unwrap_or_default();
                 local.pickup += all_stats
                     .remove("remnant_pickup_range_+%")
                     .unwrap_or_default();
             }
             let buff_rem_eff = local.remnant_effect;
+            let expired = local.expired;
             if let Some(input) = BuffInput::new(ss, lv_rec, &all_stats, local, pack) {
                 buffs.push(input);
             }
@@ -2673,7 +2694,7 @@ impl<'a> ResolveCtx<'a> {
                         if sid == "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" {
                             val * (1.0 + bonus.charges / 100.0)
                         } else if sid == "breach_flame_chaos_addition_%" {
-                            if only_red_blue_flames {
+                            if only_red_blue_flames || expired {
                                 0.0
                             } else {
                                 let stacks = self

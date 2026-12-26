@@ -316,6 +316,7 @@ pub enum ScenarioVar {
     SecondsSinceEnemyHitYou,
     SecondsSinceLifeFlaskUse,
     SecondsSinceManaFlaskUse,
+    SecondsSinceRemnantSpawn,
     KhatalStacks,
     BlindedEnemiesInPresence,
     EnemiesIgnitedLastEightSeconds,

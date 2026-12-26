@@ -3632,22 +3632,14 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         active_buffs: [curse, plating, ghost, mana, ice]
             .map(|id| (id.into(), 20))
             .into(),
-        packets: vec![SourcePacket {
-            instance_id: SourceInstanceId("global".into()),
-            domain: SourceDomain::Passive,
-            slots: [
+        packets: vec![passive_pkt(
+            "global",
+            &[
                 ("remnant_effect_+%", 20.0),
                 ("curse_delay_+%", -10.0),
                 ("base_curse_duration_+%", 10.0),
-            ]
-            .map(|(id, value)| StatSlot {
-                stat_id: id.into(),
-                value,
-                is_local: false,
-            })
-            .into(),
-            provenance: Provenance::default(),
-        }],
+            ],
+        )],
         ..Default::default()
     };
     let session = |b: &BuildSpec| Session::open_with_pack(b.clone(), pack.clone()).unwrap();
@@ -3659,6 +3651,30 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         RemnantEffectMult,
     ];
     let base = session(&b).eval(metrics);
+    let mut delayed = b.clone();
+    delayed
+        .packets
+        .push(passive_pkt("curse", &[("curse_effect_+%", 20.)]));
+    delayed.active_buff_supports = [
+        (mana, "SupportInterludePlayerTwo"),
+        (curse, "SupportSlowPotencyPlayer"),
+        (curse, "SupportRapidCastingPlayerTwo"),
+    ]
+    .map(|(id, s)| (id.into(), s.into()))
+    .into();
+    for (age, mult) in [(0., 1.2), (4.99, 1.2), (5., 1.6), (8., 0.)] {
+        delayed
+            .scenario
+            .vars
+            .insert(pobr_core::ScenarioVar::SecondsSinceRemnantSpawn, age);
+        let r = session(&delayed).eval(metrics);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        approx(r.metrics[&ManaRemnantGain], 281. * mult, 1e-6);
+        approx(r.buff_stats[curse]["cast_time_seconds"], 0.7 / 1.2, 1e-6);
+        approx(r.buff_stats[curse]["slow_magnitude_pct"], 79., 1e-6);
+        approx(r.buff_stats[curse]["slower_expiry_pct"], 30., 1e-6);
+        assert_eq!(r.metrics[&CombinedDps], base.metrics[&CombinedDps]);
+    }
     let mut solo = b.clone();
     solo.linked_supports
         .push("SupportUhtredExodusPlayer".into());
@@ -3795,30 +3811,23 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
             ("GhostDancePlayer", "SupportDirestrikePlayerTwo"),
             ("GhostDancePlayer", "SupportCoolheadedPlayer"),
             ("BlinkReservationPlayer", "SupportCooldownRecoveryPlayerTwo"),
+            ("BlinkReservationPlayer", "SupportRapidCastingPlayerTwo"),
             ("BlinkReservationPlayer", "SupportSecondWindPlayerTwo"),
             ("WindDancerPlayer", "SupportMagnifiedAreaPlayerTwo"),
             ("WarBannerPlayer", "SupportDaressosPassionPlayer"),
         ]
         .map(|(id, s)| (id.into(), s.into()))
         .into(),
-        packets: vec![SourcePacket {
-            instance_id: SourceInstanceId("presence".into()),
-            domain: SourceDomain::Passive,
-            provenance: Provenance::default(),
-            slots: [
+        packets: vec![passive_pkt(
+            "presence",
+            &[
                 ("presence_area_+%", 20.),
                 ("unique_double_presence_radius", 1.),
                 ("self_elemental_status_duration_-%", 20.),
                 ("base_avoid_chill_%", 35.),
                 ("chill_effectiveness_on_self_+%", -25.),
-            ]
-            .map(|(id, value)| StatSlot {
-                stat_id: id.into(),
-                value,
-                is_local: false,
-            })
-            .into(),
-        }],
+            ],
+        )],
         ..Default::default()
     };
     b.scenario.conditions.insert(ConditionKey::BannerPlanted);
@@ -3831,6 +3840,11 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
     approx(r.metrics[&PresenceAreaMult], 480., 1e-6);
     approx(r.buff_stats["BlinkPlayer"]["cooldown_uses"], 2., 1e-6);
+    approx(
+        r.buff_stats["BlinkPlayer"]["cast_time_seconds"],
+        0.7 / 1.2,
+        1e-6,
+    );
     approx(
         r.buff_stats["BlinkPlayer"]["interval_seconds"],
         3.5 / (1.5 * 0.6),

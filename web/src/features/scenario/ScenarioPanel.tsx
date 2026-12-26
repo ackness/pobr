@@ -112,6 +112,7 @@ const SCENARIO_VARS: readonly string[] = [
   "seconds_since_enemy_hit_you",
   "seconds_since_life_flask_use",
   "seconds_since_mana_flask_use",
+  "seconds_since_remnant_spawn",
   "skill_life_cost",
   "khatal_stacks",
   "blinded_enemies_in_presence",

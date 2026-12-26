@@ -1546,12 +1546,7 @@ fn stage4_rates(
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
     let speed_ctx = skill_ctx | skill_elem_mask(&build.active_skill_types);
-    let (_, mut global_aps_inc, aps_more, _) = p.agg(ModKey::Speed, speed_ctx);
-    if build.spell_base.is_some() && snap.has_cond(ConditionKey::ArcaneSurge) {
-        let as_eff = (1.0 + p.inc(ModKey::BuffEffect, TagMask::ARCANE_SURGE) / 100.0).max(0.0);
-        global_aps_inc += 15.0 * as_eff;
-    }
-    let scale = (1.0 + global_aps_inc / 100.0).max(0.0) * aps_more;
+    let scale = p.action_speed(speed_ctx, build.spell_base.is_some());
 
     let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
     let (mut combined_aps, mut per_hand_aps) = if let Some(rate) = build.fixed_trigger_rate {
