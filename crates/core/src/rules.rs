@@ -481,6 +481,16 @@ pub enum ModTag {
     },
 }
 
+impl ModTag {
+    pub(crate) fn per_var(var: ScenarioVar, div: f64) -> Self {
+        Self::PerVar {
+            var,
+            div,
+            cap: None,
+        }
+    }
+}
+
 /// Boolean engine flags (carried via `ModKey::Flag(FlagId)`); every variant is executed in `calc/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

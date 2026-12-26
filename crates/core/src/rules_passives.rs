@@ -511,11 +511,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
 
     let percent = |stat| Tag::PercentStat { stat, cap: None };
-    let per_var = |var, div| Tag::PerVar {
-        var,
-        div,
-        cap: None,
-    };
     #[rustfmt::skip]
     let rows = [
         ("add_%_maximum_energy_shield_to_stun_threshold", K::StunThreshold, M::Base, U::PercentPoints, TM::NONE, percent(SR::ThresholdEsPool)),
@@ -532,9 +527,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("attack_damage_+%_per_75_armour_or_evasion_on_shield", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK, per(SR::ShieldArmourOrEvasion, 75.0)),
         ("charge_mastery_skill_speed_+%_with_frenzy_charges", K::Speed, M::Inc, U::PercentPoints, TM::NONE, positive(V::FrenzyCharges)),
         ("charge_mastery_crit_chance_+%_with_power_charges", K::CritChance, M::Inc, U::PercentPoints, TM::NONE, positive(V::PowerCharges)),
-        ("wind_dancer_evasion_rating_+%_final_per_stage", K::Evasion, M::More, U::PercentPoints, TM::NONE, per_var(V::WindDancerStacks, 1.0)),
-        ("scavenged_plating_armour_+%_final_per_stack", K::Armour, M::More, U::PercentPoints, TM::NONE, per_var(V::ScavengedPlatingStacks, 1.0)),
-        ("trinity_damage_+%_final_to_grant_per_50_resonance", K::Damage, M::More, U::PercentPoints, TM::ELEM, per_var(V::TrinityResonance, 50.0)),
+        ("wind_dancer_evasion_rating_+%_final_per_stage", K::Evasion, M::More, U::PercentPoints, TM::NONE, Tag::per_var(V::WindDancerStacks, 1.0)),
+        ("scavenged_plating_armour_+%_final_per_stack", K::Armour, M::More, U::PercentPoints, TM::NONE, Tag::per_var(V::ScavengedPlatingStacks, 1.0)),
+        ("trinity_damage_+%_final_to_grant_per_50_resonance", K::Damage, M::More, U::PercentPoints, TM::ELEM, Tag::per_var(V::TrinityResonance, 50.0)),
         ("gain_%_life_from_body_es", K::Life, M::Base, U::PercentPoints, TM::NONE, percent(SR::BodyEs)),
         ("unique_body_armour_maximum_energy_shield_override_is_%_of_strength", K::EnergyShield, M::Override, U::PercentPoints, TM::NONE, percent(SR::Strength)),
         ("base_life_regeneration_rate_per_minute_per_10_intelligence", K::LifeRegen, M::Base, U::PerMinute, TM::NONE, per(SR::Intelligence, 10.0)),
@@ -548,8 +543,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("regenerate_mana_equal_to_x%_of_life_per_minute", K::ManaRegen, M::Base, U::PerMinute, TM::NONE, percent(SR::MaxLife)),
         ("damage_+%_per_15_strength", K::Damage, M::Inc, U::PercentPoints, TM::NONE, per(SR::Strength, 15.0)),
         ("evasion_+%_per_10_intelligence", K::Evasion, M::Inc, U::PercentPoints, TM::NONE, per(SR::Intelligence, 10.0)),
-        ("elemental_resistance_%_per_stackable_unique_jewel", K::Resist, M::Base, U::PercentPoints, TM::ELEM, per_var(V::GrandSpectrumCount, 1.0)),
-        ("resist_all_elements_%_per_power_charge", K::Resist, M::Base, U::PercentPoints, TM::ELEM, per_var(V::PowerCharges, 1.0)),
+        ("elemental_resistance_%_per_stackable_unique_jewel", K::Resist, M::Base, U::PercentPoints, TM::ELEM, Tag::per_var(V::GrandSpectrumCount, 1.0)),
+        ("resist_all_elements_%_per_power_charge", K::Resist, M::Base, U::PercentPoints, TM::ELEM, Tag::per_var(V::PowerCharges, 1.0)),
         ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", K::ManaCostEfficiency, M::More, U::NegatedPercent, TM::NONE, Tag::StatThresh { stat: SR::MaxEs, op: CmpOp::Le, val: 0.0 }),
         ("defend_with_%_of_armour_while_not_on_low_energy_shield", K::ArmourDefendPct, M::Override, U::PercentPoints, TM::NONE, Tag::StatThresh { stat: SR::MaxEs, op: CmpOp::Gt, val: 0.0 }),
         ("mana_regeneration_rate_+%_if_enemy_shocked_recently", K::ManaRegen, M::Inc, U::PercentPoints, TM::NONE, positive(V::EnemyElementalAilments)),
@@ -703,6 +698,12 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("strength", "intelligence", K::Strength, K::Intelligence),
         ("dexterity", "intelligence", K::Dexterity, K::Intelligence),
     ] {
+        reg.register_single(
+            format!("{a}_and_{b}_+%"),
+            [first, second]
+                .map(|key| m(T::Player, key, M::Inc, U::PercentPoints, TM::NONE))
+                .into(),
+        )?;
         for prefix in ["base", "additional"] {
             reg.register_single(
                 format!("{prefix}_{a}_and_{b}"),
@@ -717,6 +718,8 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
     let defences = [K::Armour, K::Evasion, K::EnergyShield];
     #[rustfmt::skip]
     let groups = [
+        ("global_armour_evasion_energy_shield_+%", &defences[..], M::Inc, TM::NONE, None),
+        ("hand_wraps_evasion_rating_and_energy_shield_+%_final", &defences[1..], M::More, TM::NONE, None),
         ("all_attributes_+%", &attributes[..], M::Inc, TM::NONE, None),
         ("evasion_and_physical_damage_reduction_rating_+%", &[K::Evasion, K::Armour], M::Inc, TM::NONE, None),
         ("shield_armour_evasion_energy_shield_+%", &[K::SlotArmourPct, K::SlotEvasionPct, K::SlotEsPct], M::Base, TM::SHIELD, None),
@@ -744,6 +747,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     let pairs = [
+        ("attack_and_cast_speed_+%", K::Speed, M::Inc, [TM::ATTACK, TM::SPELL]),
         ("fire_and_cold_damage_resistance_%", K::Resist, M::Base, [TM::FIRE, TM::COLD]),
         ("fire_and_lightning_damage_resistance_%", K::Resist, M::Base, [TM::FIRE, TM::LIGHTNING]),
         ("cold_and_lightning_damage_resistance_%", K::Resist, M::Base, [TM::COLD, TM::LIGHTNING]),

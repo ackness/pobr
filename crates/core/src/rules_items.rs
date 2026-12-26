@@ -55,7 +55,7 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     register_recovery_and_utility_stats(&mut reg)?;
     register_minion_and_ally_stats(&mut reg)?;
     register_conditional_and_scaling_stats(&mut reg)?;
-    register_stage1_skill_stress_bindings(&mut reg)?;
+    register_skill_mechanics(&mut reg)?;
     crate::plugins::register_actions(&mut reg)?;
     register_audited_no_combat_stats(&mut reg)?;
     crate::rules_passives::register_passive_and_defence_rules(&mut reg)?;
@@ -167,15 +167,10 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("essence_buff_elemental_damage_taken_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::ELEM),
         ("essence_display_elemental_damage_taken_while_not_moving_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::ELEM),
     ])?;
-    reg.register_single("strength_and_dexterity_+%", vec![m(T::Player, K::Strength, M::Inc, U::PercentPoints, TM::NONE), m(T::Player, K::Dexterity, M::Inc, U::PercentPoints, TM::NONE)])?;
-    reg.register_single("strength_and_intelligence_+%", vec![m(T::Player, K::Strength, M::Inc, U::PercentPoints, TM::NONE), m(T::Player, K::Intelligence, M::Inc, U::PercentPoints, TM::NONE)])?;
-    reg.register_single("dexterity_and_intelligence_+%", vec![m(T::Player, K::Dexterity, M::Inc, U::PercentPoints, TM::NONE), m(T::Player, K::Intelligence, M::Inc, U::PercentPoints, TM::NONE)])?;
-    reg.register_single("global_armour_evasion_energy_shield_+%", vec![m(T::Player, K::Armour, M::Inc, U::PercentPoints, TM::NONE), m(T::Player, K::Evasion, M::Inc, U::PercentPoints, TM::NONE), m(T::Player, K::EnergyShield, M::Inc, U::PercentPoints, TM::NONE)])?;
     reg.register_single(
         "elemental_ailment_types_apply_damage_taken_+%",
-        vec![mt(T::Enemy, K::EnemyDamageTaken, M::Inc, U::PercentPoints, TM::NONE, vec![Tag::PerVar { var: V::EnemyElementalAilments, div: 1.0, cap: None }])],
-    )?;
-    reg.register_single("hand_wraps_evasion_rating_and_energy_shield_+%_final", vec![m(T::Player, K::Evasion, M::More, U::PercentPoints, TM::NONE), m(T::Player, K::EnergyShield, M::More, U::PercentPoints, TM::NONE)])
+        vec![mt(T::Enemy, K::EnemyDamageTaken, M::Inc, U::PercentPoints, TM::NONE, vec![Tag::per_var(V::EnemyElementalAilments, 1.0)])],
+    )
 }
 
 #[rustfmt::skip]
@@ -442,7 +437,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("you_count_as_low_life", K::Flag(F::AlwaysLowLife), M::Flag, U::Flat, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, M::Base, U::Flat, TM::CHILL),
     ])?;
-    reg.register_single("attack_and_cast_speed_+%", vec![m(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::ATTACK), m(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::SPELL)])?;
     reg.register_single("mana_reservation_efficiency_-2%_per_1", vec![EffectOp::Mod { target: T::Player, key: K::Unmodeled, mode: M::Inc, unit: U::PercentPoints, req: TM::NONE, exc: TM::NONE, expr: ValueExpr::Scale { slot: 0, factor: -2.0 }, tags: vec![] }])?;
     reg.register_single("max_fortification_+1_per_5", vec![EffectOp::Mod { target: T::Player, key: K::PhysDamageReduction, mode: M::Cap, unit: U::Flat, req: TM::NONE, exc: TM::NONE, expr: ValueExpr::Scale { slot: 0, factor: 0.2 }, tags: vec![] }])
 }
@@ -794,21 +788,21 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
 
     type PerRow<'a> = (&'a str, T, K, M, TM, Tag);
     let per_rows: &[PerRow<'_>] = &[
-        ("projectile_damage_+%_per_power_charge", T::Player, K::Damage, M::Inc, TM::PROJECTILE, Tag::PerVar { var: V::PowerCharges, div: 1.0, cap: None }),
-        ("chaos_damage_resistance_%_per_poison_stack", T::Player, K::Resist, M::Base, TM::CHAOS, Tag::PerVar { var: V::PoisonStacksOnEnemy, div: 1.0, cap: None }),
+        ("projectile_damage_+%_per_power_charge", T::Player, K::Damage, M::Inc, TM::PROJECTILE, Tag::per_var(V::PowerCharges, 1.0)),
+        ("chaos_damage_resistance_%_per_poison_stack", T::Player, K::Resist, M::Base, TM::CHAOS, Tag::per_var(V::PoisonStacksOnEnemy, 1.0)),
         ("damage_+%_per_poison_up_to_75%", T::Player, K::Damage, M::Inc, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnEnemy, div: 1.0, cap: Some(75.0) }),
         ("movement_speed_+%_per_poison_up_to_50%", T::Player, K::Speed, M::Inc, TM::MOVE, Tag::PerVar { var: V::PoisonStacksOnEnemy, div: 1.0, cap: Some(50.0) }),
-        ("damage_vs_cursed_enemies_per_enemy_curse_+%", T::Player, K::Damage, M::Inc, TM::NONE, Tag::PerVar { var: V::CursesOnEnemy, div: 1.0, cap: None }),
+        ("damage_vs_cursed_enemies_per_enemy_curse_+%", T::Player, K::Damage, M::Inc, TM::NONE, Tag::per_var(V::CursesOnEnemy, 1.0)),
         ("attack_area_of_effect_+%_per_10_int", T::Player, K::AreaOfEffect, M::Inc, TM::ATTACK, Tag::PerStat { stat: SR::Intelligence, div: 10.0, cap: None }),
         ("attack_added_chaos_damage_%_of_maximum_life", T::Player, K::Damage, M::Base, TM::ATTACK | TM::CHAOS, Tag::PercentStat { stat: SR::MaxLife, cap: None }),
         ("attack_added_physical_damage_%_of_maximum_life", T::Player, K::Damage, M::Base, TM::ATTACK | TM::PHYS, Tag::PercentStat { stat: SR::MaxLife, cap: None }),
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", T::Player, K::Damage, M::Base, TM::ATTACK | TM::LIGHTNING, Tag::PercentStat { stat: SR::MaxMana, cap: None }),
-        ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", T::Minion, K::Damage, M::Inc, TM::MINION, Tag::PerVar { var: V::CommandSkillsUsedRecently, div: 1.0, cap: None }),
+        ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", T::Minion, K::Damage, M::Inc, TM::MINION, Tag::per_var(V::CommandSkillsUsedRecently, 1.0)),
         ("local_hand_wraps_evasion_rating_per_2_levels", T::Player, K::Evasion, M::Base, TM::NONE, Tag::PerStat { stat: SR::Level, div: 2.0, cap: None }),
         ("local_hand_wraps_energy_shield_per_2_levels", T::Player, K::EnergyShield, M::Base, TM::NONE, Tag::PerStat { stat: SR::Level, div: 2.0, cap: None }),
-        ("maximum_life_+%_per_equipped_corrupted_item", T::Player, K::Life, M::Inc, TM::NONE, Tag::PerVar { var: V::CorruptedItems, div: 1.0, cap: None }),
-        ("spirit_+%_per_equipped_corrupted_item", T::Player, K::Spirit, M::Inc, TM::NONE, Tag::PerVar { var: V::CorruptedItems, div: 1.0, cap: None }),
-        ("maximum_life_+%_per_stackable_unique_jewel", T::Player, K::Life, M::Inc, TM::NONE, Tag::PerVar { var: V::GrandSpectrumCount, div: 1.0, cap: None }),
+        ("maximum_life_+%_per_equipped_corrupted_item", T::Player, K::Life, M::Inc, TM::NONE, Tag::per_var(V::CorruptedItems, 1.0)),
+        ("spirit_+%_per_equipped_corrupted_item", T::Player, K::Spirit, M::Inc, TM::NONE, Tag::per_var(V::CorruptedItems, 1.0)),
+        ("maximum_life_+%_per_stackable_unique_jewel", T::Player, K::Life, M::Inc, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
     ];
     for (id, target, key, mode, req, tag) in per_rows {
         let unit = if matches!(mode, M::Base) && matches!(key, K::Evasion | K::EnergyShield) {
@@ -826,7 +820,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     )
 }
 
-fn register_stage1_skill_stress_bindings(reg: &mut BindingRegistry) -> Result<(), String> {
+fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_multi(
         vec![
             "ignite_effect_+%_final_against_frozen_enemies".into(),
@@ -862,82 +856,6 @@ fn register_stage1_skill_stress_bindings(reg: &mut BindingRegistry) -> Result<()
             id: PluginId::DarkEffigyTargetCount,
             stage: StageId::PostHit,
         }],
-    )?;
-    reg_all(
-        reg,
-        T::SupportedSkill,
-        &[
-            (
-                "support_damage_+%_final",
-                K::Damage,
-                M::More,
-                U::PercentPoints,
-                TM::NONE,
-            ),
-            (
-                "support_attack_damage_+%_final",
-                K::Damage,
-                M::More,
-                U::PercentPoints,
-                TM::ATTACK,
-            ),
-            (
-                "support_spell_damage_+%_final",
-                K::Damage,
-                M::More,
-                U::PercentPoints,
-                TM::SPELL,
-            ),
-            (
-                "support_elemental_damage_+%_final",
-                K::Damage,
-                M::More,
-                U::PercentPoints,
-                TM::ATTACK | TM::ELEM,
-            ),
-            (
-                "support_melee_physical_damage_+%_final",
-                K::Damage,
-                M::More,
-                U::PercentPoints,
-                TM::MELEE | TM::PHYS,
-            ),
-            (
-                "support_projectile_damage_+%_final",
-                K::Damage,
-                M::More,
-                U::PercentPoints,
-                TM::PROJECTILE,
-            ),
-            (
-                "support_attack_speed_+%_final",
-                K::Speed,
-                M::More,
-                U::PercentPoints,
-                TM::ATTACK,
-            ),
-            (
-                "support_cast_speed_+%_final",
-                K::Speed,
-                M::More,
-                U::PercentPoints,
-                TM::SPELL,
-            ),
-            (
-                "support_critical_strike_chance_+%_final",
-                K::CritChance,
-                M::More,
-                U::PercentPoints,
-                TM::NONE,
-            ),
-            (
-                "support_critical_strike_multiplier_+",
-                K::CritMult,
-                M::Base,
-                U::PercentPoints,
-                TM::NONE,
-            ),
-        ],
     )
 }
 
