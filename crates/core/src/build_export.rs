@@ -139,7 +139,10 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         (34570u32, "questAct 1ClearfellBeira"),
         (46213, "questAct 1FreythornKing In The Mists"),
         (17386, "questAct 1Ogham ManorCandlemass"),
-        (49308, "questAct 2Spires of DesharSisters of Garukhan Shrine"),
+        (
+            49308,
+            "questAct 2Spires of DesharSisters of Garukhan Shrine",
+        ),
         (14354, "questAct 3Azak BogIgnagduk"),
         (49123, "questAct 3Jiquani's MachinariumBlackjaw"),
         (9654, "questAct 4Eye of HinekoraSilent Hall"),

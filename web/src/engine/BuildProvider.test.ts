@@ -13,7 +13,7 @@ const xml = `<PathOfBuilding2>
   <Build level="80" mainSocketGroup="1" className="Warrior"/>
   <Skills><SkillSet id="1">
     <Skill includeInFullDPS="true"><Gem skillId="First"/></Skill>
-    <Skill><Gem skillId="Second" quality="17" statSetIndex="2"/><Gem skillId="SupportTest" level="3"/></Skill>
+    <Skill><Gem skillId="Second" level="20" quality="17" statSetIndex="2"/><Gem skillId="SupportTest" level="3"/></Skill>
   </SkillSet></Skills>
   <Items><Item id="1">Rarity: NORMAL
 Axe</Item><Item id="2">Rarity: NORMAL

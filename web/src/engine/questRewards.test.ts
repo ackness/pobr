@@ -57,4 +57,6 @@ test("PoB2 respects explicit false, omitted checkboxes and only replaces matched
   expect(readReward(result, 22820)).toBe(59392);
   expect(readReward(result, 7855)).toBe(47471);
   expect(importQuestInputs(result, []).allocated_passives).toEqual(result.allocated_passives);
+  const allUnchecked = fixedRewards.map(([, name]) => ({ name, checked: false, text: "" }));
+  expect(importQuestInputs(createBlankBuild(), allUnchecked).allocated_passives).toEqual([]);
 });
