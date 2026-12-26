@@ -10,6 +10,7 @@ import {
   isSameTreePlane,
   isVisibleTreeNode,
 } from "../../engine/passivePlanner";
+import type { TreePreview } from "./TreeOptimizer";
 import type { UiPassiveNode } from "../../engine/types";
 import {
   getSheetImage,
@@ -83,7 +84,7 @@ interface TreeCanvasProps {
   searchMatches: ReadonlySet<number>;
   powerScores: ReadonlyMap<number, number>;
   topPowerRanks?: ReadonlyMap<number, number>;
-  plannedRoute: readonly number[];
+  preview: TreePreview | null;
   weaponSetNodes?: readonly [readonly number[], readonly number[], readonly number[]];
   weaponViewMode?: TreeWeaponViewMode;
   exclusiveOnly?: boolean;
@@ -125,7 +126,7 @@ export function TreeCanvas({
   searchMatches,
   powerScores,
   topPowerRanks,
-  plannedRoute,
+  preview,
   weaponSetNodes,
   weaponViewMode = "all",
   exclusiveOnly = false,
@@ -158,7 +159,9 @@ export function TreeCanvas({
   const hoverPathRef = useRef<number[]>([]);
   const [drawTick, setDrawTick] = useState(0);
 
-  const plannedSet = useMemo(() => new Set(plannedRoute), [plannedRoute]);
+  const plannedSet = useMemo(() => new Set(preview?.added), [preview]);
+  const refunded = useMemo(() => new Set(preview?.removed), [preview]);
+  const animation = useRef(0);
 
   // Weapon-set visibility lens (all / shared / 1 / 2 / 3 + exclusiveOnly)
   const weaponView = useMemo(() => {
@@ -311,12 +314,22 @@ export function TreeCanvas({
     if (cameraCmd.kind === "focusNode" && cameraCmd.nodeId !== undefined) {
       const node = passiveById.get(cameraCmd.nodeId);
       if (node) {
-        cameraRef.current = {
-          x: node.x,
-          y: node.y,
-          scale: Math.max(cameraRef.current.scale, 0.2),
+        const from = cameraRef.current;
+        const start = performance.now();
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const move = (now: number) => {
+          const t = reduced ? 1 : Math.min(1, Math.max(0, (now - start) / 300));
+          const eased = 1 - (1 - t) ** 3;
+          cameraRef.current = {
+            x: from.x + (node.x - from.x) * eased,
+            y: from.y + (node.y - from.y) * eased,
+            scale: from.scale + (Math.max(from.scale, 0.2) - from.scale) * eased,
+          };
+          setDrawTick((tick) => tick + 1);
+          if (t < 1) animation.current = requestAnimationFrame(move);
         };
-        setDrawTick((t) => t + 1);
+        move(start);
+        return () => cancelAnimationFrame(animation.current);
       }
       return;
     }
@@ -392,6 +405,7 @@ export function TreeCanvas({
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      cancelAnimationFrame(animation.current);
       const rect = canvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
@@ -599,7 +613,9 @@ export function TreeCanvas({
         ownerA !== undefined && ownerB !== undefined && ownerA !== ownerB;
       const wsSet = !crossSet ? (ownerA ?? ownerB) : undefined;
       const onHover = hoverEdgeKeys.has(edgeKey(a.id, b.id));
+      const onRefund = bothVisAlloc && (refunded.has(a.id) || refunded.has(b.id));
       const onPlan =
+        !refunded.has(a.id) && !refunded.has(b.id) &&
         (plannedSet.has(a.id) || allocated.has(a.id)) &&
         (plannedSet.has(b.id) || allocated.has(b.id)) &&
         (plannedSet.has(a.id) || plannedSet.has(b.id));
@@ -611,6 +627,10 @@ export function TreeCanvas({
         ctx.lineWidth = Math.max(17, 3.3 / cam.scale);
         ctx.lineCap = "butt";
         ctx.setLineDash([Math.max(30, 7 * invScale), Math.max(18, 4.5 * invScale)]);
+      } else if (onRefund) {
+        ctx.strokeStyle = "#ffb454";
+        ctx.lineWidth = Math.max(14, 3 * invScale);
+        ctx.setLineDash([6 * invScale, 5 * invScale]);
       } else if (onPlan) {
         ctx.strokeStyle = "#34d399";
         ctx.lineWidth = Math.max(15, 3.0 / cam.scale);
@@ -713,13 +733,16 @@ export function TreeCanvas({
         ctx.stroke();
       }
 
-      // Planned N-point route halo
-      if (isOnPlan) {
-        ctx.strokeStyle = "#4cd6b5";
+      const isRefund = refunded.has(n.id);
+      if (isOnPlan || isRefund) {
+        ctx.save();
+        ctx.strokeStyle = isRefund ? "#ffb454" : "#4cd6b5";
+        if (isRefund) ctx.setLineDash([4 * invScale, 3 * invScale]);
         ctx.lineWidth = Math.max(14, 2.8 / cam.scale);
         ctx.beginPath();
         ctx.arc(n.x, n.y, r * 1.48, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
       }
 
       // Search match halo
@@ -877,6 +900,19 @@ export function TreeCanvas({
         ctx.fillText(String(powerRank), bx, by + br * 0.04);
       }
 
+      if (isOnPlan || isRefund) {
+        const br = Math.max(7 * invScale, r * 0.5);
+        const x = n.x + r;
+        const y = n.y + r;
+        ctx.fillStyle = isRefund ? "#ffb454" : "#4cd6b5";
+        ctx.fillRect(x - br, y - br, br * 2, br * 2);
+        ctx.fillStyle = "#101318";
+        ctx.font = `bold ${br * 1.8}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isRefund ? "−" : "+", x, y);
+      }
+
       // Attribute node localized badge when zoomed in
       if (n.is_attr && isAlloc && cam.scale >= 0.08) {
         const ch = (attrChoiceMap.get(n.id) ?? "str").toLowerCase();
@@ -908,6 +944,7 @@ export function TreeCanvas({
     powerScores,
     topPowerRanks,
     plannedSet,
+    refunded,
     weaponView,
     filledJewelSockets,
     attrBadges,
@@ -946,6 +983,7 @@ export function TreeCanvas({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    cancelAnimationFrame(animation.current);
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       active: true,

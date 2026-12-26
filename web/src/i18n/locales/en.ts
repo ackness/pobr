@@ -607,6 +607,18 @@ export const en = {
   "reward.37114": "30% increased life recovery from flasks",
   "reward.57480": "30% increased mana recovery from flasks",
 
+  "tree.mode.add": "Add",
+  "tree.mode.refund": "Refund",
+  "tree.mode.swap": "Reallocate",
+  "tree.scanRefund": "Rank refunds",
+  "tree.runSwap": "Refund and reassign · {count} pt",
+  "tree.applyRefund": "Refund · {count} pt",
+  "tree.applySwap": "Reassign · {count} pt",
+  "tree.refundHint": "Shared tree only. Filled sockets stay in place. Refunds rank by change per point. Dashed − marks refunds and solid + marks additions.",
+  "tree.noPlan": "No matching plan found. Try a different budget or metric.",
+  "tree.planError": "Evaluation failed. Check the engine and retry.",
+  "tree.bridge": "Removing this node disconnects the tree. Review the branch in Refund.",
+
   "scenario.tabOptions": "Conditions & Options",
   "scenario.tabCustom": "Custom Modifiers",
   "scenario.tabWhatIf": "What-If Simulator",
@@ -769,7 +781,7 @@ export const en = {
     "Build baseline has {count} unmodeled stats elsewhere; green badges mark nodes that add 0 new unmodeled stats.",
   "tree.attrBalanceTitle": "Batch Attribute Travel Nodes",
   "tree.attrSetAll": "All {attr}",
-  "tree.routeEmpty": "Pick a point budget and click plan to compute the optimal multi-point route.",
+  "tree.routeEmpty": "Choose a budget to compare routes by gain per point.",
 
   /* Fine-grained item editor & vault try-on */
   "items.editTitle": "Item Name",

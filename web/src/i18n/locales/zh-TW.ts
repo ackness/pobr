@@ -609,6 +609,18 @@ export const zhTW: TranslationDict = {
   "reward.37114": "藥劑生命回復量增加 30%",
   "reward.57480": "藥劑魔力回復量增加 30%",
 
+  "tree.mode.add": "加點",
+  "tree.mode.refund": "退點",
+  "tree.mode.swap": "重排",
+  "tree.scanRefund": "分析退點",
+  "tree.runSwap": "退 {count} 點再分配",
+  "tree.applyRefund": "退回 {count} 點",
+  "tree.applySwap": "套用 {count} 點重排",
+  "tree.refundHint": "僅分析共用天賦，保留已插珠寶的孔位。依每點退回後的指標變化排序。虛線 − 為退點，實線 + 為新增。",
+  "tree.noPlan": "未找到符合條件的方案，請調整預算或指標。",
+  "tree.planError": "評估失敗，請檢查引擎後重試。",
+  "tree.bridge": "退回此點會斷開路徑。請在「退點」中查看整條分支。",
+
   "scenario.tabOptions": "條件與選項",
   "scenario.tabCustom": "自訂詞綴",
   "scenario.tabWhatIf": "假設對比",
@@ -771,7 +783,7 @@ export const zhTW: TranslationDict = {
     "目前流派基線已含 {count} 條未建模詞綴；綠色「本點完整」表示該節點自身無新增未建模詞綴，收益差值可信。",
   "tree.attrBalanceTitle": "屬性過路點批次調整",
   "tree.attrSetAll": "全設{attr}",
-  "tree.routeEmpty": "設定可用點數並點擊規劃，引擎將依路徑性價比自動搜尋最優多點分配方案。",
+  "tree.routeEmpty": "設定可用點數並點擊規劃，引擎將依路徑性價比搜尋多點分配方案。",
 
   /* Fine-grained item editor & vault try-on */
   "items.editTitle": "物品名稱",

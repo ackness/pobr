@@ -609,6 +609,18 @@ export const zhCN: TranslationDict = {
   "reward.37114": "药剂生命回复量提高 30%",
   "reward.57480": "药剂魔力回复量提高 30%",
 
+  "tree.mode.add": "加点",
+  "tree.mode.refund": "退点",
+  "tree.mode.swap": "重排",
+  "tree.scanRefund": "分析退点",
+  "tree.runSwap": "退 {count} 点再分配",
+  "tree.applyRefund": "退回 {count} 点",
+  "tree.applySwap": "应用 {count} 点重排",
+  "tree.refundHint": "仅分析共用天赋，保留已插珠宝的孔位。按每点退回后的指标变化排序。虚线 − 为退点，实线 + 为新增。",
+  "tree.noPlan": "未找到符合条件的方案，请调整预算或指标。",
+  "tree.planError": "评估失败，请检查引擎后重试。",
+  "tree.bridge": "退回此点会断开路径。请在「退点」中查看整条分支。",
+
   "scenario.tabOptions": "条件与选项",
   "scenario.tabCustom": "自定义词缀",
   "scenario.tabWhatIf": "假设对比",
@@ -771,7 +783,7 @@ export const zhCN: TranslationDict = {
     "当前构筑基线已含 {count} 条未建模词条；绿色「本点完整」表示该节点自身无新增未建模词条，收益差值可信。",
   "tree.attrBalanceTitle": "属性过路点批量调整",
   "tree.attrSetAll": "全设{attr}",
-  "tree.routeEmpty": "设定可用点数并点击规划，引擎将按路径性价比自动搜索最优多点分配方案。",
+  "tree.routeEmpty": "设定可用点数并点击规划，引擎将按路径性价比搜索多点分配方案。",
 
   /* Fine-grained item editor & vault try-on */
   "items.editTitle": "物品名称",
