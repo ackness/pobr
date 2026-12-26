@@ -496,8 +496,12 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("defend_with_%_armour_while_on_low_life", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, C::OnLowLife),
         ("passive_tree_mace_damage_+%_final_vs_heavy_stunned_enemies", K::Damage, MORE, TM::MACE, C::EnemyHeavyStunned),
         ("life_flask_recovery_amount_%_to_recover_instantly_while_on_low_life", K::FlaskInstantPct, PERCENT, TM::FLASK | TM::LIFE, C::OnLowLife),
-        ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, C::ArchonActive),
-        ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, C::ArchonActive),
+        ("immune_to_shock_while_archon", K::SelfImmunity, FLAT, TM::SHOCK, C::ArchonActive),
+        ("immune_to_freeze_chill_while_archon", K::SelfImmunity, FLAT, TM::CHILL | TM::FREEZE, C::ArchonActive),
+        ("immune_to_ignite_while_archon", K::SelfImmunity, FLAT, TM::IGNITE, C::ArchonActive),
+        ("immune_to_bleeding_while_archon", K::SelfImmunity, FLAT, TM::BLEED, C::ArchonActive),
+        ("energy_shield_recharge_rate_+%_while_affected_by_archon", K::EsRechargeRate, INC, TM::NONE, C::ArchonActive),
+        ("energy_shield_delay_-%_while_affected_by_archon", K::EsRechargeDelay, (M::Inc, U::NegatedPercent), TM::NONE, C::ArchonActive),
         ("gain_X_guard_on_stun", K::GuardPool, FLAT, TM::NONE, C::StunnedEnemyRecently),
         ("gain_X_guard_on_heavy_stun", K::GuardPool, FLAT, TM::NONE, C::HeavyStunnedEnemyRecently),
         ("x%_of_armour_applies_to_elemental_damage_while_shapeshifted", K::ArmourAppliesToElem, PERCENT, TM::ELEM, C::Shapeshifted),
@@ -591,6 +595,10 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     let percent = |stat| Tag::PercentStat { stat, cap: None };
     #[rustfmt::skip]
     let rows = [
+        ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::ArchonGrant),
+        ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, Tag::ArchonGrant),
+        ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE, Tag::ArchonGrant),
+        ("archon_grants_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, Tag::ArchonGrant),
         ("add_%_maximum_energy_shield_to_stun_threshold", K::StunThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("add_%_maximum_energy_shield_to_ailment_threshold", K::AilmentThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("add_%_maximum_energy_shield_to_freeze_threshold", K::AilmentThreshold, PERCENT, TM::FREEZE, percent(SR::ThresholdEsPool)),

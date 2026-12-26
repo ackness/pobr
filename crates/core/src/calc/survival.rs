@@ -305,6 +305,21 @@ pub(super) fn evaluate_survival(
     {
         snap.conditions.insert(ConditionKey::ArcaneSurge);
     }
+    if let Some(buff) = crate::plugins::archon::resolve(build, mods, &snap) {
+        if buff.active {
+            snap.elemental_archon = mods.contains(K::Flag(F::GrantElementalArchon));
+            snap.archon_effect = buff.effect;
+            snap.conditions.insert(ConditionKey::ArchonActive);
+        } else {
+            snap.conditions.remove(&ConditionKey::ArchonActive);
+        }
+        snap.costs
+            .insert("archon_recovery_seconds".into(), buff.recovery);
+        snap.costs
+            .insert("archon_duration_seconds".into(), buff.duration);
+        snap.costs
+            .insert("archon_active_effect_pct".into(), 100. * snap.archon_effect);
+    }
     let spirit = {
         let vs = mods.view(TargetSel::Player, &snap);
         if vs.flag(F::SpiritDoesNotExist, none) {
@@ -357,14 +372,14 @@ pub(super) fn evaluate_survival(
         let var = crate::ScenarioVar::SkillLifeCost;
         let p = mods.view(TargetSel::Player, &snap);
         let linked = p.base(K::UseThreshold, TM::ARCANE_SURGE);
-        snap.costs = p.costs(
+        snap.costs.extend(p.costs(
             ctx,
             costs,
             build.skill_cost_multiplier,
             snap.vars.get(&var).copied(),
             "active_skill",
             gate,
-        );
+        ));
         for (name, threshold) in [
             ("surge_mana_threshold", spent),
             ("linked_surge_mana_threshold", linked),

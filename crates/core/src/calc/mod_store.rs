@@ -51,6 +51,8 @@ pub(crate) struct StatSnapshot {
     pub costs: BTreeMap<String, f64>,
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
+    pub elemental_archon: bool,
+    pub archon_effect: f64,
     pub intimidate_pct: f64,
     pub gain_all_as: [f64; 5],
     pub charged_repeats: f64,
@@ -311,6 +313,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                     return None;
                 }
             }
+            ModTag::ArchonGrant => val = (val * snap.archon_effect).trunc(),
             ModTag::Scale(f) => val *= f,
             ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,
             ModTag::DistanceRamp {
@@ -357,7 +360,7 @@ impl ModStore {
         self.entries.entry((target, key)).or_default().push(entry);
     }
 
-    pub(super) fn contains(&self, key: ModKey) -> bool {
+    pub(crate) fn contains(&self, key: ModKey) -> bool {
         self.entries.contains_key(&(TargetSel::Player, key))
     }
 

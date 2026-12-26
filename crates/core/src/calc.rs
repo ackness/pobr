@@ -477,7 +477,7 @@ pub(crate) fn evaluate_pipeline(
 ) -> StageOutputs {
     let mut flasks = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
-    let actors = stage2_actor_inputs(build, &resolved);
+    let actors = stage2_actor_inputs(build, &resolved, pack);
     if !actors.unexecuted.is_empty() {
         let g = &mut resolved.coverage_gate;
         g.modeled_slots = g.modeled_slots.saturating_sub(actors.unexecuted.len());
@@ -803,7 +803,12 @@ pub(crate) struct LocalWeaponMods {
     add_max: [f64; 5],
 }
 
-fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInputs {
+fn stage2_actor_inputs(
+    build: &BuildSpec,
+    resolved: &ResolvedBuild,
+    pack: Option<&crate::GamePack>,
+) -> ActorInputs {
+    let mut archon = None;
     let init_snap = StatSnapshot::from_build(build);
     let mut mods = ModStore::default();
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
@@ -871,6 +876,13 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 tags,
             } => {
                 let applicable = match *k {
+                    ModKey::Flag(FlagId::GrantElementalArchon)
+                        if to_p && !to_m && slot_v(0) == 1. =>
+                    {
+                        archon = pack.and_then(crate::plugins::archon::grants);
+                        archon.is_some()
+                    }
+                    ModKey::Flag(FlagId::GrantElementalArchon) => false,
                     ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
                         let kinds = if is_src {
                             resolved.action.map_or(TagMask::NONE, Action::charges)
@@ -1110,6 +1122,28 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
             EffectOp::CrossActorSnapshot { .. }
             | EffectOp::Plugin { .. }
             | EffectOp::NoCombatEffect => {}
+        }
+    }
+
+    if let Some(grants) = archon {
+        for (key, req, val) in grants {
+            let time = key == ModKey::BuffDuration;
+            mods.add(
+                TargetSel::Player,
+                key,
+                mod_store::ModEntry {
+                    skill_only: false,
+                    val,
+                    req,
+                    exc: TagMask::NONE,
+                    mode: if time { AggMode::Base } else { AggMode::More },
+                    tags: if time {
+                        Vec::new()
+                    } else {
+                        vec![ModTag::ArchonGrant]
+                    },
+                },
+            );
         }
     }
 
@@ -1365,6 +1399,11 @@ fn resolve_5elem_hit(
     if p.flag(FlagId::DealNoElementalDamage, skill_ctx) {
         post_min[1..=3].fill(0.0);
         post_max[1..=3].fill(0.0);
+    }
+    if snap.elemental_archon && is_spell {
+        for i in [0, 4] {
+            (post_min[i], post_max[i]) = (0., 0.);
+        }
     }
     if p.flag(FlagId::DealNoChaosDamage, skill_ctx) {
         (post_min[4], post_max[4]) = (0.0, 0.0);

@@ -82,6 +82,7 @@ const SCENARIO_VARS: readonly string[] = [
   "seconds_since_life_flask_use",
   "seconds_since_mana_flask_use",
   "seconds_since_spending_max_mana",
+  "seconds_since_archon_lost",
   "seconds_since_supported_mana_threshold",
   "seconds_since_reaching_low_mana",
   "seconds_since_minion_death",

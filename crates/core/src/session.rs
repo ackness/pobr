@@ -868,7 +868,7 @@ fn project_metric(
         MetricId::MarkEffectMult => mult(K::MarkEffect, T::MARK),
         MetricId::RemnantEffectMult => out.survival.remnant_effect_mult,
         MetricId::ManaRemnantGain => out.survival.mana_remnant_gain,
-        MetricId::ArchonEffectMult => mult(K::ArchonEffect, T::ARCHON),
+        MetricId::ArchonEffectMult => mult(K::BuffEffect, T::ARCHON),
         MetricId::ParryDebuffMult => mult(K::ParryEffect, T::NONE),
         MetricId::FissureChance => amount(K::FissureChance, skill | T::SLAM),
         MetricId::MaxFrenzyCharges => max_charges(T::FRENZY),

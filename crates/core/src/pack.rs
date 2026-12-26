@@ -163,6 +163,13 @@ pub struct SocketGrant {
     pub bonded: Vec<(String, i32, bool)>,
 }
 
+/// Fixed values and flags from a native player buff, keyed by the granted stat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuffTemplate {
+    pub duration: f64,
+    pub stats: BTreeMap<String, i32>,
+}
+
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GamePack {
@@ -175,6 +182,8 @@ pub struct GamePack {
     pub base_items: Vec<BaseItemRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub socket_grants: BTreeMap<String, Vec<SocketGrant>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub buff_templates: BTreeMap<String, BuffTemplate>,
     pub skill_levels: Vec<SkillLevelRecord>,
     pub monster_levels: Vec<MonsterLevelRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

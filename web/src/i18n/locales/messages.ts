@@ -493,6 +493,11 @@ export const messages = {
   ],
   "var.purple_flames": ["Purple Flame stacks (0–10)", "紫焰层数（0–10）", "紫炎層數（0–10）"],
   "var.seconds_since_remnant_pickup": ["Since remnant pickup (s)", "距拾取残片（秒）", "距拾取痕跡（秒）"],
+  "var.seconds_since_archon_lost": [
+    "Seconds since losing an Archon buff",
+    "距失去执政官增益的秒数",
+    "距失去執政官增益的秒數",
+  ],
   "var.seconds_since_spending_max_mana": [
     "Seconds since spending 100% of max mana",
     "距累计消耗 100% 魔力上限（秒）",
@@ -1940,6 +1945,9 @@ export const messages = {
     "戰吼擊中時施加曝露（秒）",
   ],
   "local.banner_exposure_pct": ["Exposure in banner radius", "战旗范围内的曝露", "鬥旗範圍內的曝露"],
+  "local.archon_recovery_seconds": ["Archon recovery (s)", "执政官恢复期（秒）", "執政官恢復期（秒）"],
+  "local.archon_duration_seconds": ["Archon duration (s)", "执政官持续时间（秒）", "執政官持續時間（秒）"],
+  "local.archon_active_effect_pct": ["Active Archon effect", "当前执政官效果", "目前執政官效果"],
   "local.required_glory": ["Glory required", "所需荣耀", "所需榮耀"],
   "local.cooldown_uses": ["Stored uses", "可储存使用次数", "可儲存使用次數"],
   "local.skill_use": ["One skill use", "单次技能使用", "單次技能使用"],

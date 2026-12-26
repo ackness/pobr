@@ -302,6 +302,7 @@ fn codex_minion_and_pack_validation_regressions() {
         }],
         minion_level_scaling: vec![(20, 20)],
         socket_grants: Default::default(),
+        buff_templates: Default::default(),
         named_grants: vec![],
         jewel_slots: vec![],
         gem_effects: vec![],

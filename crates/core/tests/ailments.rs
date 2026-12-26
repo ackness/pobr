@@ -91,6 +91,63 @@ fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
 }
 
 #[test]
+fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
+    use pobr_core::{MetricId::*, ScenarioVar::*};
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let mut b = spell_build(100., 100., 100., 100., &[]);
+    b.allocated_passives = vec![27434, 59070, 31773, 41394, 15991];
+    b.scenario.enemy_ailment_threshold = Some(100.);
+    let keys = [
+        MainHandAvgHit,
+        FreezeBuildup,
+        IgniteChance,
+        ShockChance,
+        FireRes,
+        SelfImmunityCount,
+    ];
+    let run = |b| common::eval_pack(&pack, b, &keys);
+    let off = run(b.clone());
+    approx(off.metrics[&MainHandAvgHit], 400.);
+    approx(off.metrics[&FireRes], 0.);
+    assert!(off.complete, "{:?}", off.coverage_gate);
+    approx(off.skill_use["archon_duration_seconds"], 13.);
+    approx(off.skill_use["archon_recovery_seconds"], 16.);
+    b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 12.99);
+    let r = run(b.clone());
+    for (key, value) in [
+        (MainHandAvgHit, 250.),
+        (FreezeBuildup, 200.),
+        (IgniteChance, 0.5),
+        (ShockChance, 0.625),
+        (FireRes, 20.),
+        (SelfImmunityCount, 1.),
+    ] {
+        approx(r.metrics[&key], value);
+    }
+    b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 13.);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
+    b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 0.);
+    b.scenario.vars.insert(SecondsSinceArchonLost, 15.99);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
+    b.scenario.vars.insert(SecondsSinceArchonLost, 16.);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 250.);
+    b.base_mana = 0.;
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
+    b.allocated_passives.extend([42045, 26214]);
+    b.base_es = 100.;
+    b.scenario.vars.insert(SecondsSinceEsRechargeStart, 0.);
+    let r = run(b.clone());
+    approx(r.skill_use["archon_recovery_seconds"], 0.);
+    approx(r.metrics[&FreezeBuildup], 134.);
+    approx(r.metrics[&FireRes], 6.);
+    b.spell_base = None;
+    b.weapons = weapon_build(100., &[]).weapons;
+    approx(run(b).metrics[&FireRes], 0.);
+}
+
+#[test]
 fn counterexample_absent_threshold_and_zero_base_never_assumes_procs() {
     // Without threshold or explicit base chance, even huge hits with +% inc chance do not proc.
     let m = eval_all(spell_build(

@@ -28,7 +28,9 @@ fn parse_member<T: for<'de> Deserialize<'de>>(
 }
 
 mod augments;
+mod buffs;
 pub(crate) use augments::base_inputs;
+pub(crate) use buffs::player_buffs;
 
 pub(crate) fn compile_domains(
     members: &BTreeMap<&str, Vec<u8>>,

@@ -274,7 +274,10 @@ pub(super) fn compute_ailments_dot(
     } else {
         hit_ign
     };
-    let chaos_dot_dps = if !no_chaos && build.base_chaos_dot_dps > 0.0 {
+    let chaos_dot_dps = if !no_chaos
+        && !(snap.elemental_archon && skill_ctx.matches(TagMask::SPELL, TagMask::NONE))
+        && build.base_chaos_dot_dps > 0.0
+    {
         let sp = if build.spell_dmg_applies_to_dot {
             TagMask::SPELL
         } else {

@@ -363,6 +363,7 @@ pub enum ScenarioVar {
     SecondsSinceLifeFlaskUse,
     SecondsSinceManaFlaskUse,
     SecondsSinceSpendingMaxMana,
+    SecondsSinceArchonLost,
     SecondsSinceSupportedManaThreshold,
     SecondsSinceReachingLowMana,
     SecondsSinceMinionDeath,
@@ -531,6 +532,7 @@ pub enum ModTag {
     During(ScenarioVar),
     Scale(f64),
     ScaleWhen(ConditionKey, f64),
+    ArchonGrant,
     DistanceRamp {
         near: f64,
         far: f64,
@@ -560,6 +562,8 @@ pub enum FlagId {
     BloodMagic,
     MatchManaCostWithLife,
     GrantArcaneSurge,
+    GrantElementalArchon,
+    NoBuffRecovery,
     IgnoreInsufficientMana,
     ArchmageAttacks,
     MindOverMatter,
@@ -753,7 +757,8 @@ pub enum ModKey {
     ChargeDoubleEffect,
     EnemyUnluckyDamageChance,
     ManaRemnantGain,
-    ArchonEffect,
+    BuffDuration,
+    BuffRecovery,
     ReservationEfficiency,
     RageOnHit,
     UseThreshold,
@@ -866,6 +871,7 @@ impl ModKey {
                 && (!matches!(mode, AggMode::Inc | AggMode::More)
                     || (req.0
                         & (TagMask::RAGE.0
+                            | TagMask::ARCHON.0
                             | TagMask::ARCANE_SURGE.0
                             | TagMask::AURA.0
                             | TagMask::CURSE.0))

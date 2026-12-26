@@ -198,6 +198,8 @@ fn compile_game_pack_inner(
         "facts/tables/SoulCoreStatCategories.json",
         "facts/tables/MinionType.json",
         "facts/tables/CostTypes.json",
+        "facts/tables/BuffDefinitions.json",
+        "facts/tables/BuffTemplates.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -583,6 +585,7 @@ fn compile_game_pack_inner(
         passives: compiled_domains.passives,
         base_items: compiled_domains.base_items,
         socket_grants: base_inputs.augments,
+        buff_templates: domains::player_buffs(&member_bytes, &stat_by_row)?,
         skill_levels: compiled_domains.skill_levels,
         monster_levels: compiled_domains.monster_levels,
         monster_varieties: compiled_domains.monster_varieties,

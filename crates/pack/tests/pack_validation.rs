@@ -98,6 +98,8 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         "facts/tables/BaseItemTypes.json",
         "facts/tables/ComponentCharges.json",
         "facts/tables/CostTypes.json",
+        "facts/tables/BuffDefinitions.json",
+        "facts/tables/BuffTemplates.json",
         "facts/tables/DefaultMonsterStats.json",
         "facts/tables/Flasks.json",
         "facts/tables/GrantedEffectQualityStats.json",
@@ -149,65 +151,73 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
     path
 }
 
+#[track_caller]
+fn reject(overrides: &[(&str, &str)], tag: &str, expected: &[&str]) {
+    let path = minimal_facts_zip(overrides, tag);
+    let error = pobr_pack::compile_facts_zip(&path, None).unwrap_err();
+    let _ = fs::remove_file(path);
+    assert!(
+        expected.iter().all(|s| error.contains(s)),
+        "{tag}: expected {expected:?}, got {error}"
+    );
+}
+
 #[test]
 fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
-    // 1. Mismatched Stats vs StatsValuesPermille length must error with row number.
-    let p1 = minimal_facts_zip(
+    reject(
         &[(
             "facts/tables/GrantedEffectQualityStats.json",
             r#"{"rows":[{"_row":7,"values":{"GrantedEffect":0,"Stats":[0,1],"StatsValuesPermille":[500],"StatSetIndexes":[]}}]}"#,
         )],
         "qual_len",
-    );
-    let err1 = pobr_pack::compile_facts_zip(&p1, None).unwrap_err();
-    let _ = fs::remove_file(&p1);
-    assert!(
-        err1.contains("row 7") && err1.contains("mismatched"),
-        "unexpected error: {err1}"
+        &["row 7", "mismatched"],
     );
 
-    // 2. Unknown MonsterVarieties.GrantedEffects FK must error with row number & monster id.
-    let p2 = minimal_facts_zip(
+    reject(
         &[(
             "facts/tables/MonsterVarieties.json",
             r#"{"rows":[{"_row":42,"values":{"Id":"Metadata/Monsters/Broken","Name":"Broken","MonsterTypesKey":0,"LifeMultiplier":100,"DamageMultiplier":100,"AttackSpeed":1000,"CriticalStrikeChance":500,"GrantedEffects":[999]}}]}"#,
         )],
         "mon_fk",
-    );
-    let err2 = pobr_pack::compile_facts_zip(&p2, None).unwrap_err();
-    let _ = fs::remove_file(&p2);
-    assert!(
-        err2.contains("row 42") && err2.contains("999"),
-        "unexpected error: {err2}"
+        &["row 42", "999"],
     );
 
-    // 3. Codex re-check #12: mismatched FloatStats/BaseResolvedValues length must error with row number.
-    let p3 = minimal_facts_zip(
-        &[
-            (
-                "facts/tables/GrantedEffects.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
-            ),
-            (
-                "facts/tables/GrantedEffectStatSets.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
-            ),
-            (
-                "facts/tables/GrantedEffectStatSetsPerLevel.json",
-                r#"{"rows":[{"_row":11,"values":{"StatSet":0,"GemLevel":1,"FloatStats":[0,0],"BaseResolvedValues":[100]}}]}"#,
-            ),
-        ],
-        "float_len",
-    );
-    let err3 = pobr_pack::compile_facts_zip(&p3, None).unwrap_err();
-    let _ = fs::remove_file(&p3);
-    assert!(
-        err3.contains("row 11") && err3.contains("mismatched"),
-        "unexpected error: {err3}"
-    );
+    // Missing GemLevel must not bypass validation of paired arrays.
+    for (tag, row, expected) in [
+        (
+            "float_len",
+            r#"{"rows":[{"_row":11,"values":{"StatSet":0,"GemLevel":1,"FloatStats":[0,0],"BaseResolvedValues":[100]}}]}"#,
+            ["row 11", "mismatched"],
+        ),
+        (
+            "sspl_no_lvl_bad_len",
+            r#"{"rows":[{"_row":11,"values":{"StatSet":0,"FloatStats":[0,0],"BaseResolvedValues":[100]}}]}"#,
+            ["row 11", "mismatched"],
+        ),
+        (
+            "sspl_no_lvl",
+            r#"{"rows":[{"_row":12,"values":{"StatSet":0}}]}"#,
+            ["row 12", "missing GemLevel"],
+        ),
+    ] {
+        reject(
+            &[
+                (
+                    "facts/tables/GrantedEffects.json",
+                    r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
+                ),
+                (
+                    "facts/tables/GrantedEffectStatSets.json",
+                    r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
+                ),
+                ("facts/tables/GrantedEffectStatSetsPerLevel.json", row),
+            ],
+            tag,
+            &expected,
+        );
+    }
 
-    // 4. Unknown ConstantStats FK must error with row number & stat fk.
-    let p4 = minimal_facts_zip(
+    reject(
         &[
             (
                 "facts/tables/GrantedEffects.json",
@@ -219,89 +229,45 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
             ),
         ],
         "const_fk",
-    );
-    let err4 = pobr_pack::compile_facts_zip(&p4, None).unwrap_err();
-    let _ = fs::remove_file(&p4);
-    assert!(
-        err4.contains("row 19") && err4.contains("888"),
-        "unexpected error: {err4}"
+        &["row 19", "888"],
     );
 
-    // 5. Unknown GrantedEffects.StatSet row must error with row number.
-    let p5 = minimal_facts_zip(
+    reject(
         &[(
             "facts/tables/GrantedEffects.json",
             r#"{"rows":[{"_row":23,"values":{"Id":"BrokenSkill","IsSupport":false,"StatSet":777}}]}"#,
         )],
         "statset_fk",
-    );
-    let err5 = pobr_pack::compile_facts_zip(&p5, None).unwrap_err();
-    let _ = fs::remove_file(&p5);
-    assert!(
-        err5.contains("row 23") && err5.contains("777"),
-        "unexpected error: {err5}"
-    );
-
-    // 6. Codex 373c3d0a #8: Missing GemLevel must NOT bypass FloatStats/BaseResolvedValues check or skip silently.
-    let p6 = minimal_facts_zip(
-        &[
-            (
-                "facts/tables/GrantedEffects.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
-            ),
-            (
-                "facts/tables/GrantedEffectStatSets.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
-            ),
-            (
-                "facts/tables/GrantedEffectStatSetsPerLevel.json",
-                r#"{"rows":[{"_row":11,"values":{"StatSet":0,"FloatStats":[0,0],"BaseResolvedValues":[100]}}]}"#,
-            ),
-        ],
-        "sspl_no_lvl_bad_len",
-    );
-    let err6 = pobr_pack::compile_facts_zip(&p6, None).unwrap_err();
-    let _ = fs::remove_file(&p6);
-    assert!(
-        err6.contains("row 11") && err6.contains("mismatched"),
-        "unexpected error: {err6}"
-    );
-
-    let p7 = minimal_facts_zip(
-        &[
-            (
-                "facts/tables/GrantedEffects.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
-            ),
-            (
-                "facts/tables/GrantedEffectStatSets.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSet"}}]}"#,
-            ),
-            (
-                "facts/tables/GrantedEffectStatSetsPerLevel.json",
-                r#"{"rows":[{"_row":12,"values":{"StatSet":0}}]}"#,
-            ),
-        ],
-        "sspl_no_lvl",
-    );
-    let err7 = pobr_pack::compile_facts_zip(&p7, None).unwrap_err();
-    let _ = fs::remove_file(&p7);
-    assert!(
-        err7.contains("row 12") && err7.contains("missing GemLevel"),
-        "unexpected error: {err7}"
+        &["row 23", "777"],
     );
 }
 
 #[test]
 fn rejects_orphan_flask_properties() {
-    let path = minimal_facts_zip(
+    reject(
         &[(
             "facts/tables/Flasks.json",
             r#"{"rows":[{"_row":9,"values":{"BaseItemType":42,"RecoveryTime":30,"LifePerUse":100,"ManaPerUse":0}}]}"#,
         )],
         "flask_fk",
+        &["unknown base in Flasks row 9"],
     );
-    let err = pobr_pack::compile_facts_zip(&path, None).unwrap_err();
-    let _ = fs::remove_file(path);
-    assert!(err.contains("unknown base in Flasks row 9"), "{err}");
+}
+
+#[test]
+fn rejects_partial_buff_templates() {
+    reject(
+        &[
+            (
+                "facts/tables/BuffDefinitions.json",
+                r#"{"rows":[{"_row":3,"values":{"GrantedStats":[0],"GrantedFlags":[]}}]}"#,
+            ),
+            (
+                "facts/tables/BuffTemplates.json",
+                r#"{"rows":[{"_row":4,"values":{"Id":"ArchonElemental","BuffDefinition":3,"Buff_StatValues":[],"Unknown0":10}}]}"#,
+            ),
+        ],
+        "buff_len",
+        &["ArchonElemental", "invalid buff values"],
+    );
 }
