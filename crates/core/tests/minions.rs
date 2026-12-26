@@ -1,10 +1,9 @@
 //! Tests for independent Minion / Companion actor evaluation (`TargetSel::Minion`).
 
 mod common;
-use common::{eval_pack, load_pack, passive_pkt};
+use common::{eval_pack, load_pack, nonlocal_pkt, passive_pkt};
 use pobr_core::{
-    BuildSpec, MetricId, MinionSpec, Provenance, ScenarioInput, Session, SourceDomain,
-    SourceInstanceId, SourcePacket, StatSlot,
+    BuildSpec, MetricId, MinionSpec, ScenarioInput, Session, SourceDomain, SupportSpec,
 };
 
 fn approx(actual: f64, expected: f64) {
@@ -32,14 +31,15 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         },
         ..BuildSpec::default()
     };
-    let base_rep = Session::open(base_build.clone()).unwrap().eval(&[
+    let metrics = &[
         MetricId::CombinedDps,
         MetricId::MaxLife,
         MetricId::MinionDps,
         MetricId::MinionMaxLife,
         MetricId::MinionAps,
         MetricId::MinionElemResist,
-    ]);
+    ];
+    let base_rep = Session::open(base_build.clone()).unwrap().eval(metrics);
     assert!(base_rep.complete);
     // Base minion: 100 * (1 + 0.10 * 1.0) * 1.5 = 165.0 DPS; Life = 2000; Res = 20.
     approx(base_rep.metrics[&MetricId::MinionDps], 165.0);
@@ -58,14 +58,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             ("minion_elemental_resistance_%", 80.0),
         ],
     ));
-    let scaled_rep = Session::open(scaled_build).unwrap().eval(&[
-        MetricId::CombinedDps,
-        MetricId::MaxLife,
-        MetricId::MinionDps,
-        MetricId::MinionMaxLife,
-        MetricId::MinionAps,
-        MetricId::MinionElemResist,
-    ]);
+    let scaled_rep = Session::open(scaled_build).unwrap().eval(metrics);
     assert!(scaled_rep.complete);
     // Player DPS and Life must remain completely unchanged.
     approx(
@@ -127,6 +120,12 @@ fn codex_minion_and_pack_validation_regressions() {
     use pobr_core::pack::{
         GamePack, MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta,
     };
+
+    const SKELETON_ARCHER: &str =
+        "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned";
+    const GOBLIN_GIANT: &str = "Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss";
+    const FORSAKEN_SON: &str = "Metadata/Monsters/Act2/ForsakenSon";
+    const ANCHORITE_MOTHER: &str = "Metadata/Monsters/Anchorite/AnchoriteMother";
 
     // #9 minion_attack_speed_+% requires ATTACK and must NOT boost a spell minion.
     let spell_minion = BuildSpec {
@@ -214,15 +213,14 @@ fn codex_minion_and_pack_validation_regressions() {
     );
 
     let arc_bad = std::sync::Arc::new(bad_pack);
-    let r_ov = Session::open_with_pack(
+    let r_ov = eval_pack(
+        &arc_bad,
         BuildSpec {
             active_minion: Some(("Metadata/Monsters/TestOverflow".into(), 20, 1)),
             ..Default::default()
         },
-        std::sync::Arc::clone(&arc_bad),
-    )
-    .unwrap()
-    .eval(&[MetricId::MinionElemResist, MetricId::MinionDps]);
+        &[MetricId::MinionElemResist, MetricId::MinionDps],
+    );
     assert!(r_ov.complete);
     assert!(r_ov.metrics[&MetricId::MinionElemResist].is_finite());
 
@@ -239,15 +237,14 @@ fn codex_minion_and_pack_validation_regressions() {
             "unknown_minion_skill_index",
         ),
     ] {
-        let r = Session::open_with_pack(
+        let r = eval_pack(
+            &arc_bad,
             BuildSpec {
                 active_minion: Some((m_id.into(), 20, sk_idx)),
                 ..Default::default()
             },
-            std::sync::Arc::clone(&arc_bad),
-        )
-        .unwrap()
-        .eval(&[MetricId::MinionDps]);
+            &[MetricId::MinionDps],
+        );
         assert!(!r.complete, "expected incomplete for {m_id} idx={sk_idx}");
         assert!(
             r.coverage_gate
@@ -299,21 +296,19 @@ fn codex_minion_and_pack_validation_regressions() {
         rz0.metrics[&MetricId::MinionDps] * 1.30,
     );
 
+    let spectre = |id: &str, skill| BuildSpec {
+        skill_level: Some(("SummonSpectrePlayer".into(), 20)),
+        active_minion: Some((id.into(), 20, skill)),
+        ..Default::default()
+    };
+
     // Codex re-check #3 & #9 regressions on real 1.0.1.2.2 pack.
     // #9 Empty minion ID -> unknown_minion_variety; ambiguous prefix "Raised" -> ambiguous_minion_variety.
     for (mid, want) in [
         ("", "unknown_minion_variety"),
         ("Raised", "ambiguous_minion_variety"),
     ] {
-        let r = eval_pack(
-            &pack,
-            BuildSpec {
-                skill_level: Some(("SummonSpectrePlayer".into(), 20)),
-                active_minion: Some((mid.into(), 20, 1)),
-                ..Default::default()
-            },
-            &[MetricId::MinionDps],
-        );
+        let r = eval_pack(&pack, spectre(mid, 1), &[MetricId::MinionDps]);
         assert!(!r.complete, "minion `{mid}` must fail closed");
         assert!(
             r.coverage_gate.unsupported.iter().any(|u| u.reason == want),
@@ -323,28 +318,12 @@ fn codex_minion_and_pack_validation_regressions() {
     }
 
     // #3a ForsakenSon skill 5 (MPWForsakenSonRubbleToss) has base_deal_no_damage -> 0 MinionDps.
-    let r_rubble = eval_pack(
-        &pack,
-        BuildSpec {
-            skill_level: Some(("SummonSpectrePlayer".into(), 20)),
-            active_minion: Some(("Metadata/Monsters/Act2/ForsakenSon".into(), 20, 5)),
-            ..Default::default()
-        },
-        &[MetricId::MinionDps],
-    );
+    let r_rubble = eval_pack(&pack, spectre(FORSAKEN_SON, 5), &[MetricId::MinionDps]);
     approx(r_rubble.metrics[&MetricId::MinionDps], 0.0);
 
     // #3b ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed with exact
     //     unexecuted conversion stat AND never pollutes player DPS (Codex 373c3d0a #1).
-    let r_fs1 = eval_pack(
-        &pack,
-        BuildSpec {
-            skill_level: Some(("SummonSpectrePlayer".into(), 20)),
-            active_minion: Some(("Metadata/Monsters/Act2/ForsakenSon".into(), 20, 1)),
-            ..Default::default()
-        },
-        &[MetricId::MinionDps],
-    );
+    let r_fs1 = eval_pack(&pack, spectre(FORSAKEN_SON, 1), &[MetricId::MinionDps]);
     assert!(!r_fs1.complete);
     assert!(
         r_fs1.coverage_gate.unsupported.iter().any(|u| {
@@ -355,18 +334,19 @@ fn codex_minion_and_pack_validation_regressions() {
         r_fs1.coverage_gate.unsupported
     );
 
+    let main_hand = |crit| pobr_core::WeaponSpec {
+        slot: pobr_core::SlotKind::WeaponMain,
+        base_phys_min: 1000.0,
+        base_phys_max: 1000.0,
+        base_aps: 1.0,
+        base_crit_pct: crit,
+        ..Default::default()
+    };
     let r_fs1_player = eval_pack(
         &pack,
         BuildSpec {
-            weapons: vec![pobr_core::WeaponSpec {
-                slot: pobr_core::SlotKind::WeaponMain,
-                base_phys_min: 1000.0,
-                base_phys_max: 1000.0,
-                base_aps: 1.0,
-                base_crit_pct: 0.0,
-                ..Default::default()
-            }],
-            active_minion: Some(("Metadata/Monsters/Act2/ForsakenSon".into(), 20, 1)),
+            weapons: vec![main_hand(0.0)],
+            active_minion: Some((FORSAKEN_SON.into(), 20, 1)),
             scenario: ScenarioInput {
                 enemy_resists: [0.0, 75.0, 0.0, 0.0, 0.0],
                 ..Default::default()
@@ -419,12 +399,7 @@ fn codex_minion_and_pack_validation_regressions() {
         let r_ally = eval_pack(
             &pack,
             BuildSpec {
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    20,
-                    1,
-                )),
+                active_minion: Some((SKELETON_ARCHER.into(), 20, 1)),
                 packets: vec![passive_pkt("ally_unexec", &[(stat, 600.0)])],
                 ..Default::default()
             },
@@ -442,14 +417,12 @@ fn codex_minion_and_pack_validation_regressions() {
 
     // #3c AnchoriteMother skill 4 + SupportControlledDestructionPlayer honors global_cannot_crit.
     let anchorite = |crit_avg: bool| BuildSpec {
-        skill_level: Some(("SummonSpectrePlayer".into(), 20)),
-        active_minion: Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4)),
         linked_supports: vec!["SupportControlledDestructionPlayer".into()],
         scenario: ScenarioInput {
             apply_crit_average: crit_avg,
             ..Default::default()
         },
-        ..Default::default()
+        ..spectre(ANCHORITE_MOTHER, 4)
     };
     let r_anc_no = eval_pack(&pack, anchorite(false), &[MetricId::MinionDps]);
     let r_anc_yes = eval_pack(&pack, anchorite(true), &[MetricId::MinionDps]);
@@ -461,15 +434,7 @@ fn codex_minion_and_pack_validation_regressions() {
 
     // #3d SkeletonArcherPlayerSummoned skill 1 + SupportProjectileDecelerationPlayer applies +10% projectile More
     //     while honestly flagging unexecuted projectile speed More.
-    let archer = BuildSpec {
-        skill_level: Some(("SummonSpectrePlayer".into(), 20)),
-        active_minion: Some((
-            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
-            20,
-            1,
-        )),
-        ..Default::default()
-    };
+    let archer = spectre(SKELETON_ARCHER, 1);
     let r_ar0 = eval_pack(&pack, archer.clone(), &[MetricId::MinionDps]);
     let mut archer_sp = archer;
     archer_sp
@@ -496,12 +461,7 @@ fn codex_minion_and_pack_validation_regressions() {
             &pack,
             BuildSpec {
                 skill_level: Some((sk.into(), 20)),
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    20,
-                    1,
-                )),
+                active_minion: Some((SKELETON_ARCHER.into(), 20, 1)),
                 linked_supports: vec!["SupportAddedChaosDamagePlayer".into()],
                 ..Default::default()
             },
@@ -523,16 +483,9 @@ fn codex_minion_and_pack_validation_regressions() {
     let r_iso = eval_pack(
         &pack,
         BuildSpec {
-            weapons: vec![pobr_core::WeaponSpec {
-                slot: pobr_core::SlotKind::WeaponMain,
-                base_phys_min: 1000.0,
-                base_phys_max: 1000.0,
-                base_aps: 1.0,
-                base_crit_pct: 100.0,
-                ..Default::default()
-            }],
+            weapons: vec![main_hand(100.0)],
             skill_level: Some(("MeleePlayer".into(), 20)),
-            active_minion: Some(("Metadata/Monsters/Anchorite/AnchoriteMother".into(), 20, 4)),
+            active_minion: Some((ANCHORITE_MOTHER.into(), 20, 4)),
             linked_supports: vec!["SupportControlledDestructionPlayer".into()],
             scenario: ScenarioInput {
                 apply_crit_average: true,
@@ -556,11 +509,7 @@ fn codex_minion_and_pack_validation_regressions() {
         eval_pack(
             &pack,
             BuildSpec {
-                active_minion: Some((
-                    "Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss".into(),
-                    20,
-                    8,
-                )),
+                active_minion: Some((GOBLIN_GIANT.into(), 20, 8)),
                 scenario: ScenarioInput {
                     enemy_resists: res,
                     ..Default::default()
@@ -602,12 +551,7 @@ fn codex_minion_and_pack_validation_regressions() {
         let r_bad = eval_pack(
             &pack,
             BuildSpec {
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    bad_lvl,
-                    1,
-                )),
+                active_minion: Some((SKELETON_ARCHER.into(), bad_lvl, 1)),
                 ..Default::default()
             },
             &[MetricId::MinionDps],
@@ -641,12 +585,7 @@ fn codex_minion_and_pack_validation_regressions() {
             &pack,
             BuildSpec {
                 skill_level: Some(("MeleePlayer".into(), 20)),
-                active_minion: Some((
-                    "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
-                        .into(),
-                    20,
-                    1,
-                )),
+                active_minion: Some((SKELETON_ARCHER.into(), 20, 1)),
                 linked_supports: vec![sup_id.into()],
                 ..Default::default()
             },
@@ -670,11 +609,7 @@ fn codex_minion_and_pack_validation_regressions() {
             &pack,
             BuildSpec {
                 skill_level: Some(("LightningBoltPlayer".into(), 20)),
-                active_minion: Some((
-                    "Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss".into(),
-                    20,
-                    8,
-                )),
+                active_minion: Some((GOBLIN_GIANT.into(), 20, 8)),
                 scenario: ScenarioInput {
                     enemy_resists: res,
                     enemy_exposures: exp,
@@ -699,47 +634,45 @@ fn codex_minion_and_pack_validation_regressions() {
     );
     assert!(e_exp.metrics[&MetricId::MinionDps] > e_base.metrics[&MetricId::MinionDps] * 1.05);
 
+    let eval_mastery =
+        |base: BuildSpec, id: &str, instance: &str, stat: &str, metrics: &[MetricId]| {
+            let linked = BuildSpec {
+                linked_supports: vec![id.into()],
+                ..base.clone()
+            };
+            let explicit = BuildSpec {
+                supports: vec![SupportSpec {
+                    id: id.into(),
+                    packet: nonlocal_pkt(
+                        instance,
+                        SourceDomain::Skill {
+                            effect_id: id.into(),
+                            set_id: id.into(),
+                        },
+                        &[(stat, 1.0)],
+                    ),
+                }],
+                ..base
+            };
+            (
+                eval_pack(&pack, linked, metrics),
+                eval_pack(&pack, explicit, metrics),
+            )
+        };
+
     // Codex f150f322 #2: Player-only `SupportLightningMasteryPlayer` must boost `LightningBoltPlayer`
     //                    WITHOUT leaking +1 level to non-Lightning `SkeletonArcher`, identically
     //                    across both `linked_supports` and `supports`.
     let base_lm = BuildSpec {
         skill_level: Some(("LightningBoltPlayer".into(), 20)),
-        active_minion: Some((
-            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
-            20,
-            1,
-        )),
+        active_minion: Some((SKELETON_ARCHER.into(), 20, 1)),
         ..Default::default()
     };
-    let r_linked = eval_pack(
-        &pack,
-        BuildSpec {
-            linked_supports: vec!["SupportLightningMasteryPlayer".into()],
-            ..base_lm.clone()
-        },
-        &[MetricId::CombinedDps, MetricId::MinionDps],
-    );
-    let r_sup = eval_pack(
-        &pack,
-        BuildSpec {
-            supports: vec![pobr_core::SupportSpec {
-                id: "SupportLightningMasteryPlayer".into(),
-                packet: SourcePacket {
-                    instance_id: SourceInstanceId("sup:lm".into()),
-                    domain: SourceDomain::Skill {
-                        effect_id: "SupportLightningMasteryPlayer".into(),
-                        set_id: "SupportLightningMasteryPlayer".into(),
-                    },
-                    slots: vec![StatSlot {
-                        stat_id: "supported_lightning_skill_gem_level_+".into(),
-                        value: 1.0,
-                        is_local: false,
-                    }],
-                    provenance: Provenance::default(),
-                },
-            }],
-            ..base_lm
-        },
+    let (r_linked, r_sup) = eval_mastery(
+        base_lm,
+        "SupportLightningMasteryPlayer",
+        "sup:lm",
+        "supported_lightning_skill_gem_level_+",
         &[MetricId::CombinedDps, MetricId::MinionDps],
     );
     assert!(r_linked.complete && r_sup.complete);
@@ -758,46 +691,18 @@ fn codex_minion_and_pack_validation_regressions() {
         level: 50,
         class_name: "Witch".into(),
         skill_level: Some(("VerisiumManifestationPlayer".into(), 20)),
-        active_minion: Some((
-            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned".into(),
-            20,
-            1,
-        )),
+        active_minion: Some((SKELETON_ARCHER.into(), 20, 1)),
         scenario: ScenarioInput {
             apply_crit_average: true,
             ..Default::default()
         },
         ..Default::default()
     };
-    let r_mm_linked = eval_pack(
-        &pack,
-        BuildSpec {
-            linked_supports: vec!["SupportMinionMasteryPlayer".into()],
-            ..base_mm.clone()
-        },
-        &[MetricId::MinionDps, MetricId::MinionMaxLife],
-    );
-    let r_mm_sup = eval_pack(
-        &pack,
-        BuildSpec {
-            supports: vec![pobr_core::SupportSpec {
-                id: "SupportMinionMasteryPlayer".into(),
-                packet: SourcePacket {
-                    instance_id: SourceInstanceId("sup:mm".into()),
-                    domain: SourceDomain::Skill {
-                        effect_id: "SupportMinionMasteryPlayer".into(),
-                        set_id: "SupportMinionMasteryPlayer".into(),
-                    },
-                    slots: vec![StatSlot {
-                        stat_id: "supported_minion_skill_gem_level_+".into(),
-                        value: 1.0,
-                        is_local: false,
-                    }],
-                    provenance: Provenance::default(),
-                },
-            }],
-            ..base_mm
-        },
+    let (r_mm_linked, r_mm_sup) = eval_mastery(
+        base_mm,
+        "SupportMinionMasteryPlayer",
+        "sup:mm",
+        "supported_minion_skill_gem_level_+",
         &[MetricId::MinionDps, MetricId::MinionMaxLife],
     );
     assert!(r_mm_linked.complete && r_mm_sup.complete);

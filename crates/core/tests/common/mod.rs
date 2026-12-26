@@ -24,9 +24,13 @@ pub fn eval_pack(pack: &Arc<GamePack>, build: BuildSpec, metrics: &[MetricId]) -
 }
 
 pub fn passive_pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
+    nonlocal_pkt(id, SourceDomain::Passive, stats)
+}
+
+pub fn nonlocal_pkt(id: &str, domain: SourceDomain, stats: &[(&str, f64)]) -> SourcePacket {
     SourcePacket {
         instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Passive,
+        domain,
         slots: stats
             .iter()
             .map(|&(stat_id, value)| StatSlot {
