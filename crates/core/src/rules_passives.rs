@@ -732,43 +732,15 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
-    let gain = |target, to, tags| EffectOp::ConvertOrGain {
-        target,
-        req: TM::NONE,
-        exc: TM::NONE,
-        from: None,
-        to,
-        pct_slot: 0,
-        is_gain: true,
-        tags,
-    };
-    for (name, element) in [
-        ("fire", D::Fire),
-        ("cold", D::Cold),
-        ("lightning", D::Lightning),
-        ("chaos", D::Chaos),
-    ] {
-        reg.register_single(
-            format!("companion_%_damage_as_{name}"),
-            vec![gain(T::Minion, element, vec![])],
-        )?;
-        reg.register_single(
-            format!("allies_in_presence_non_skill_base_all_damage_%_to_gain_as_{name}"),
-            vec![gain(T::AlliesInPresence, element, vec![])],
-        )?;
-    }
+    let gain = |to, tags| crate::rules_damage::gain(T::Player, TM::NONE, None, to, tags);
     reg.register_single(
         "breach_flame_chaos_addition_%",
-        vec![gain(T::Player, D::Chaos, vec![])],
+        vec![gain(D::Chaos, vec![])],
     )?;
     for div in [1, 2] {
         reg.register_single(
             format!("non_skill_all_damage_%_to_gain_as_fire_+_per_{div}%_attack_block_chance"),
-            vec![gain(
-                T::Player,
-                D::Fire,
-                vec![per(SR::BlockChance, f64::from(div))],
-            )],
+            vec![gain(D::Fire, vec![per(SR::BlockChance, f64::from(div))])],
         )?;
     }
 

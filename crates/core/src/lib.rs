@@ -13,6 +13,7 @@ pub mod planner_file;
 mod plugins;
 mod resolve;
 pub mod rules;
+mod rules_damage;
 pub mod rules_items;
 mod rules_passives;
 mod rules_patterns;

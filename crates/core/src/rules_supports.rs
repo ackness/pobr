@@ -7,66 +7,7 @@ use crate::rules::{
 use crate::rules_items::{m, mc, mflag, mt};
 use crate::types::DamageType as D;
 
-pub(crate) fn register_conversion_and_support_families(
-    reg: &mut BindingRegistry,
-) -> Result<(), String> {
-    const TYPES: [(&str, D); 5] = [
-        ("physical", D::Physical),
-        ("fire", D::Fire),
-        ("cold", D::Cold),
-        ("lightning", D::Lightning),
-        ("chaos", D::Chaos),
-    ];
-
-    // Closed family: PoE2 two-phase damage conversion (src -> dst).
-    for (src_name, src_dt) in TYPES {
-        for (dst_name, dst_dt) in TYPES {
-            if src_dt == dst_dt {
-                continue;
-            }
-            for (target, id) in [
-                (
-                    T::SupportedSkill,
-                    format!("active_skill_base_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                ),
-                (
-                    T::SupportedSkill,
-                    format!("active_skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                ),
-                (
-                    T::SupportedSkill,
-                    format!("skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                ),
-                (
-                    T::Player,
-                    format!("base_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                ),
-                (
-                    T::Player,
-                    format!("non_skill_base_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                ),
-                (
-                    T::Player,
-                    format!("non_skill_{src_name}_damage_%_to_convert_to_{dst_name}"),
-                ),
-            ] {
-                reg.register_single(
-                    id,
-                    vec![EffectOp::ConvertOrGain {
-                        target,
-                        req: TM::NONE,
-                        exc: TM::NONE,
-                        from: Some(src_dt),
-                        to: dst_dt,
-                        pct_slot: 0,
-                        is_gain: false,
-                        tags: vec![],
-                    }],
-                )?;
-            }
-        }
-    }
-
+pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
         "local_weapon_no_physical_damage",
         vec![mflag(T::SelfItem, F::LocalWeaponNoPhys, TM::NONE, vec![])],
@@ -301,23 +242,6 @@ pub(crate) fn register_conversion_and_support_families(
     for &(id, target, key, mode, req, cond) in cond_rows {
         reg.register_single(id, vec![mc(target, key, mode, U::PercentPoints, req, cond)])?;
     }
-
-    reg.register_single(
-        "non_skill_base_all_damage_%_to_gain_as_cold_fire_lightning",
-        vec![D::Fire, D::Cold, D::Lightning]
-            .into_iter()
-            .map(|to| EffectOp::ConvertOrGain {
-                target: T::Player,
-                req: TM::NONE,
-                exc: TM::NONE,
-                from: None,
-                to,
-                pct_slot: 0,
-                is_gain: true,
-                tags: vec![],
-            })
-            .collect(),
-    )?;
 
     reg.register_single(
         "support_ice_bite_buff_grant_%_added_cold_attack_damage",
@@ -678,101 +602,6 @@ pub(crate) fn register_conversion_and_support_families(
         "all_damage_gained_as_cold_instead",
         vec![mflag(T::Player, F::GainAllAsColdInstead, TM::NONE, vec![])],
     )?;
-
-    // Closed gain-as-extra families (active skill + non-skill cross-element, Family 2d)
-    for (dst_name, dst_dt) in [
-        ("fire", D::Fire),
-        ("cold", D::Cold),
-        ("lightning", D::Lightning),
-        ("chaos", D::Chaos),
-    ] {
-        reg.register_single(
-            format!("active_skill_base_all_damage_%_to_gain_as_{dst_name}"),
-            vec![EffectOp::ConvertOrGain {
-                target: T::SupportedSkill,
-                req: TM::NONE,
-                exc: TM::NONE,
-                from: None,
-                to: dst_dt,
-                pct_slot: 0,
-                is_gain: true,
-                tags: vec![],
-            }],
-        )?;
-        reg.register_single(
-            format!("active_skill_base_physical_damage_%_to_gain_as_{dst_name}"),
-            vec![EffectOp::ConvertOrGain {
-                target: T::SupportedSkill,
-                req: TM::NONE,
-                exc: TM::NONE,
-                from: Some(D::Physical),
-                to: dst_dt,
-                pct_slot: 0,
-                is_gain: true,
-                tags: vec![],
-            }],
-        )?;
-        for (src_name, src_dt) in [
-            ("physical", D::Physical),
-            ("fire", D::Fire),
-            ("cold", D::Cold),
-            ("lightning", D::Lightning),
-        ] {
-            if src_dt == dst_dt
-                || (src_dt == D::Physical && matches!(dst_dt, D::Fire | D::Cold | D::Chaos))
-            {
-                continue;
-            }
-            reg.register_single(
-                format!("non_skill_base_{src_name}_damage_%_to_gain_as_{dst_name}"),
-                vec![EffectOp::ConvertOrGain {
-                    target: T::Player,
-                    req: TM::NONE,
-                    exc: TM::NONE,
-                    from: Some(src_dt),
-                    to: dst_dt,
-                    pct_slot: 0,
-                    is_gain: true,
-                    tags: vec![],
-                }],
-            )?;
-        }
-    }
-    reg.register_single(
-        "non_skill_base_all_damage_%_to_gain_as_chaos_with_attacks",
-        vec![EffectOp::ConvertOrGain {
-            target: T::Player,
-            req: TM::ATTACK,
-            exc: TM::NONE,
-            from: None,
-            to: D::Chaos,
-            pct_slot: 0,
-            is_gain: true,
-            tags: vec![],
-        }],
-    )?;
-    for (dst_name, dst_dt) in [
-        ("fire", D::Fire),
-        ("lightning", D::Lightning),
-        ("chaos", D::Chaos),
-    ] {
-        reg.register_single(
-            format!("non_skill_base_elemental_damage_%_to_gain_as_{dst_name}"),
-            [D::Fire, D::Cold, D::Lightning]
-                .into_iter()
-                .map(|src| EffectOp::ConvertOrGain {
-                    target: T::Player,
-                    req: TM::NONE,
-                    exc: TM::NONE,
-                    from: Some(src),
-                    to: dst_dt,
-                    pct_slot: 0,
-                    is_gain: true,
-                    tags: vec![],
-                })
-                .collect(),
-        )?;
-    }
 
     // Longshot, Swift Affliction duration, Elemental Armament per-ailment, Charged Shots, Innervate
     reg.register_single(
