@@ -1,9 +1,9 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import type { Locale } from "../i18n/types";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
 import { findItemBase, fitsSlot, parseEquipmentText } from "./equipment";
-import type { ParsedItemMeta, WeaponSetHandSlots } from "./pobXmlMeta";
+import type { ParsedItemMeta } from "./pobXmlMeta";
 import {
   clearPaperSlotBase,
   cloneBuildSpec,
@@ -22,7 +22,7 @@ import {
 } from "./types";
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
-import { switchWeapons } from "./weaponSets";
+import { copyWeaponSets, switchWeapons } from "./weaponSets";
 
 export function removeVaultItem(stage: BuildStageEntry, itemId: string) {
   if (equippedItems(stage).some(({ id }) => id === itemId)) return stage;
@@ -33,30 +33,20 @@ function syncActiveWeaponSetHand(
   stage: BuildStageEntry,
   paperSlot: PaperSlotId,
   itemId: string | undefined,
-): [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] | undefined {
+) {
   if (paperSlot !== "weapon1" && paperSlot !== "weapon2") {
     return stage.weaponSetSlotIds;
   }
-  const next: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] = [
-    { ...stage.weaponSetSlotIds?.[0] },
-    { ...stage.weaponSetSlotIds?.[1] },
-    { ...stage.weaponSetSlotIds?.[2] },
-  ];
+  const next = copyWeaponSets(stage);
   const idx = (stage.activeWeaponSet ?? 1) - 1;
-  const entry = next[idx]!;
-  if (paperSlot === "weapon1") {
-    entry.weapon1 = itemId;
-    delete entry.w1Base;
-    delete entry.w1Quality;
-    delete entry.w1ArmourOverride;
-    delete entry.w1Packets;
-  } else {
-    entry.weapon2 = itemId;
-    delete entry.w2Base;
-    delete entry.w2Quality;
-    delete entry.w2ArmourOverride;
-    delete entry.w2Packets;
-  }
+  const entry = { ...next[idx], [paperSlot]: itemId };
+  const key = paperSlot === "weapon1" ? "w1" : "w2";
+  delete entry[`${key}Index`];
+  delete entry[`${key}Base`];
+  delete entry[`${key}Quality`];
+  delete entry[`${key}ArmourOverride`];
+  delete entry[`${key}Packets`];
+  next[idx] = entry;
   return next;
 }
 
@@ -85,8 +75,7 @@ export function useEquipment(
   );
 
   const deleteVaultItem = useCallback(
-    (itemId: string) =>
-      updateStage((stage) => removeVaultItem(stage, itemId), { pushUndo: false }),
+    (itemId: string) => updateStage((stage) => removeVaultItem(stage, itemId), { pushUndo: false }),
     [updateStage],
   );
 
@@ -129,7 +118,10 @@ export function useEquipment(
         const slotItemTexts = { ...stage.slotItemTexts };
         delete slotItemIds[paperSlot];
         delete slotItemTexts[paperSlot];
-        if (baseId && (paperSlot.startsWith("squire_") || /^(ring|arm|leg|charm|flask)\d$/.test(paperSlot))) {
+        if (
+          baseId &&
+          (paperSlot.startsWith("squire_") || /^(ring|arm|leg|charm|flask)\d$/.test(paperSlot))
+        ) {
           slotItemTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? baseId}\nImplicits: 0`;
         }
         const build = baseId
@@ -159,10 +151,7 @@ export function useEquipment(
     },
     [changeBase],
   );
-  const removePaperSlotBase = useCallback(
-    (slot: PaperSlotId) => changeBase(slot),
-    [changeBase],
-  );
+  const removePaperSlotBase = useCallback((slot: PaperSlotId) => changeBase(slot), [changeBase]);
 
   const applyDecodedSlotItem = useCallback(
     (
@@ -258,17 +247,24 @@ export function useEquipment(
     [adapter, locale],
   );
 
+  const switchSeq = useRef(0);
   const switchWeaponSet = useCallback(
-    (targetSet: 1 | 2 | 3) =>
-      switchWeapons(
-        activeStageRef.current,
+    (targetSet: 1 | 2 | 3) => {
+      const request = ++switchSeq.current;
+      const source = activeStageRef.current;
+      const commit: UpdateStage = (apply) => {
+        if (request === switchSeq.current && source === activeStageRef.current) updateStage(apply);
+      };
+      return switchWeapons(
+        source,
         targetSet,
         catalog,
         localizeBase,
         locale,
         decodeItemText,
-        updateStage,
-      ),
+        commit,
+      );
+    },
     [activeStageRef, catalog, localizeBase, locale, decodeItemText, updateStage],
   );
   return {
