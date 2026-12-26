@@ -25,6 +25,45 @@ pub struct CandidatePlanReport {
     pub incomplete: Vec<RankedCandidate>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Score {
+    pub value: f64,
+    pub complete: bool,
+    pub unsupported: usize,
+}
+
+pub(crate) struct Scorer<'a> {
+    session: &'a Session,
+    metric: MetricId,
+    pub base: Score,
+}
+
+impl<'a> Scorer<'a> {
+    pub fn new(session: &'a Session, metric: MetricId) -> Self {
+        let report = session.eval(&[metric]);
+        Self {
+            session,
+            metric,
+            base: Score {
+                value: report.metrics[&metric],
+                complete: report.complete,
+                unsupported: report.coverage_gate.unsupported.len(),
+            },
+        }
+    }
+
+    pub fn batch(&self, patches: &[Vec<BuildPatch>]) -> Result<Vec<Score>, String> {
+        let batch = self.session.eval_batch(patches, &[self.metric])?;
+        Ok((0..patches.len())
+            .map(|i| Score {
+                value: batch.metric(i, 0),
+                complete: self.base.complete && batch.complete[i],
+                unsupported: batch.unsupported_counts[i],
+            })
+            .collect())
+    }
+}
+
 /// Evaluates `(id, patch_set)` candidates in ONE `Session::eval_batch` call.
 /// Incomplete candidates (`!complete`) are segregated into `incomplete`.
 pub fn rank_candidates(
@@ -33,24 +72,15 @@ pub fn rank_candidates(
     metric: MetricId,
     top_k: usize,
 ) -> CandidatePlanReport {
-    let base_rep = session.eval(&[metric]);
-    let baseline = base_rep.metrics.get(&metric).copied().unwrap_or(0.0);
+    let scorer = Scorer::new(session, metric);
+    let baseline = scorer.base.value;
 
     let patch_sets: Vec<Vec<BuildPatch>> = candidates.iter().map(|(_, p)| p.clone()).collect();
-    let Ok(batch) = session.eval_batch(&patch_sets, &[metric]) else {
-        return CandidatePlanReport {
-            metric,
-            baseline,
-            baseline_complete: base_rep.complete,
-            ranked: Vec::new(),
-            incomplete: Vec::new(),
-        };
-    };
-
+    let scores = scorer.batch(&patch_sets).unwrap_or_default();
     let mut ranked = Vec::new();
     let mut incomplete = Vec::new();
-    for (i, (id, _)) in candidates.iter().enumerate() {
-        let after = batch.metric(i, 0);
+    for ((id, _), score) in candidates.iter().zip(scores) {
+        let after = score.value;
         let delta = after - baseline;
         let pct_change = if baseline.abs() > 1e-12 {
             let pct = (delta / baseline) * 100.0;
@@ -64,10 +94,10 @@ pub fn rank_candidates(
             after,
             delta,
             pct_change,
-            complete: batch.complete[i],
-            unsupported_count: batch.unsupported_counts[i],
+            complete: score.complete,
+            unsupported_count: score.unsupported,
         };
-        if base_rep.complete && row.complete {
+        if row.complete {
             ranked.push(row);
         } else {
             incomplete.push(row);
@@ -89,7 +119,7 @@ pub fn rank_candidates(
     CandidatePlanReport {
         metric,
         baseline,
-        baseline_complete: base_rep.complete,
+        baseline_complete: scorer.base.complete,
         ranked,
         incomplete,
     }

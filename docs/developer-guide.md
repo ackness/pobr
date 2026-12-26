@@ -23,6 +23,16 @@ mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.
 
 Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L20) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
 
+### Plan passive paths and refunds
+
+Open a session with a game pack. Send `plan_tree` over stdio, call `session.planTree(request)` in the SDK, or POST `{ "kind": "tree", "build": ..., "request": ... }` to `/api/plan`. Supply the class start IDs and selected class and ascendancy starts from the matching UI catalog. Include all three weapon sets and any filled sockets known only to the editor in `scope.weapon_sets` and `scope.protected_ids`.
+
+```jsonl
+{"op":"plan_tree","session_id":1,"request":{"scope":{"class_starts":[44683,47175,50459,50986,54447,61525],"start_node":47175},"mode":"route","metric":"max_life","budget":5,"reallocate":false}}
+```
+
+[TreeAction](../crates/planner/src/tree/mod.rs) also supports `paths` for hover paths and bridge checks, `power` for gain per point, and `refund` for connected cuts. Routes with `reallocate` spend exactly the refunded budget or return an empty plan. A comparison requires complete baseline and candidate evaluations to be marked complete.
+
 ### Exchange an active stage
 
 Load a game pack and its English locale pack for ascendancy names. The following requests use the same [document](../crates/core/src/build_document.rs) in the CLI and WASM. The CLI accepts one request per line.

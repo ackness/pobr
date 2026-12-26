@@ -11,6 +11,8 @@ import type {
   PlanRequest,
   SampleBuild,
   SlotKind,
+  TreeRequest,
+  TreeResult,
   WhatIfReport,
 } from "./types";
 
@@ -103,6 +105,15 @@ export class HttpEngineAdapter implements EngineAdapter {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ build, patches, metrics }),
+      signal,
+    });
+  }
+
+  planTree(build: BuildSpec, request: TreeRequest, signal?: AbortSignal) {
+    return this.requestJson<TreeResult>("/api/plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "tree", build, request }),
       signal,
     });
   }

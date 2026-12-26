@@ -4,6 +4,7 @@
 //! Never ranks incomplete candidates (`!complete`) as complete.
 
 mod rank;
+pub mod tree;
 
 use std::cmp::Ordering;
 

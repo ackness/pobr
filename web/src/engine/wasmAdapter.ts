@@ -12,6 +12,8 @@ import type {
   MetricId,
   PlanRequest,
   SlotKind,
+  TreeRequest,
+  TreeResult,
   WhatIfReport,
 } from "./types";
 
@@ -120,6 +122,10 @@ export class WasmEngineAdapter implements EngineAdapter {
     signal?: AbortSignal,
   ): Promise<WhatIfReport> {
     return this.call<WhatIfReport>({ op: "whatIf", build, patches, metrics }, signal);
+  }
+
+  planTree(build: BuildSpec, request: TreeRequest, signal?: AbortSignal) {
+    return this.call<TreeResult>({ op: "planTree", build, request }, signal);
   }
 
   plan(req: PlanRequest, signal?: AbortSignal): Promise<CandidatePlanReport> {

@@ -3,13 +3,7 @@ import { LoaderCircleIcon, RouteIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import {
-  planMultiPointRoute,
-  scanRefunds,
-  type MultiPointRoutePlan,
-  type RefundRow,
-} from "../../engine/passivePlanner";
-import type { MetricId } from "../../engine/types";
+import type { MetricId, TreeResult, TreeRow, TreeScope } from "../../engine/types";
 import { useI18n } from "../../i18n";
 
 export interface TreePreview {
@@ -19,8 +13,7 @@ export interface TreePreview {
 
 interface Props {
   allocated: ReadonlySet<number>;
-  startNode?: number;
-  activeAscId: string | null;
+  scope: TreeScope;
   metric: MetricId;
   filledSockets: ReadonlySet<number>;
   focus: (id: number) => void;
@@ -29,17 +22,17 @@ interface Props {
 }
 
 export function TreeOptimizer({
-  allocated, startNode, activeAscId, metric, filledSockets, focus, preview, setPreview,
+  allocated, scope, metric, filledSockets, focus, preview, setPreview,
 }: Props) {
   const { t } = useI18n();
   const {
-    build, catalog, evalReport, evalLoading, evalError, evalBatch, weaponSetNodes,
+    build, catalog, evalReport, evalLoading, evalError, planTree,
     localizePassive, setPassiveNodes, notify,
   } = useBuild();
   const [mode, setMode] = useState<"add" | "refund" | "swap">("add");
   const [budget, setBudget] = useState(10);
-  const [plan, setPlan] = useState<MultiPointRoutePlan | null>(null);
-  const [rows, setRows] = useState<RefundRow[] | null>(null);
+  const [plan, setPlan] = useState<Extract<TreeResult, { mode: "route" }> | null>(null);
+  const [rows, setRows] = useState<TreeRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   const refund = mode === "refund";
@@ -58,7 +51,7 @@ export function TreeOptimizer({
       request.current?.abort();
       setPreview(null);
     };
-  }, [build, evalReport, metric, mode, budget, activeAscId, startNode, setPreview]);
+  }, [build, evalReport, metric, mode, budget, scope, planTree, setPreview]);
 
   const selectCut = (ids: number[]) => {
     setPreview({ removed: ids, added: [] });
@@ -72,25 +65,21 @@ export function TreeOptimizer({
     const ctrl = new AbortController();
     request.current = ctrl;
     setBusy(true);
-    const options = {
-      passiveById: catalog.passiveById, allocated, activeAscId, startNode, metric,
-      baselineValue, baselineUnsupported: evalReport.coverage_gate.unsupported.length,
-      evalBatch, signal: ctrl.signal, weaponSets: weaponSetNodes,
-      protectedIds: filledSockets,
-    };
+    const options = { metric, scope: { ...scope, protected_ids: [...filledSockets] } };
     try {
-      if (refund) {
-        const result = await scanRefunds(options);
-        if (ctrl.signal.aborted) return;
-        setRows(result);
-        if (result.length) selectCut(result[0].ids);
-      } else {
-        const result = await planMultiPointRoute({ ...options, budget, reallocate: swap });
-        if (ctrl.signal.aborted) return;
+      const result = await planTree(
+        refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
+        ctrl.signal,
+      );
+      if (ctrl.signal.aborted) return;
+      if (result.mode === "refund") {
+        setRows(result.rows);
+        if (result.rows.length) selectCut(result.rows[0].ids);
+      } else if (result.mode === "route") {
         setPlan(result);
-        if (result.pointsUsed) {
-          setPreview({ added: result.allNodes, removed: result.refunded });
-          focus(result.steps[0].targetNode.id);
+        if (result.added.length) {
+          setPreview(result);
+          focus(result.steps[0].ids.at(-1)!);
         }
       }
     } catch {
@@ -139,13 +128,13 @@ export function TreeOptimizer({
       ) : null}
       {mode !== "add" ? <p className="text-muted leading-relaxed">{t("tree.refundHint")}</p> : null}
       <Button variant="primary" className="w-full"
-        disabled={busy || evalLoading || Boolean(evalError) || !catalog || evalReport?.metrics[metric] == null || (mode !== "add" && startNode == null)}
+        disabled={busy || evalLoading || Boolean(evalError) || !catalog || evalReport?.metrics[metric] == null || (mode !== "add" && scope.start_node == null)}
         onClick={() => void run()}>
         {busy ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <RouteIcon className="size-3.5" />}
         {busy ? t("tree.routeRunning") : t(runKey, { count: budget })}
       </Button>
       <div role="status" className="text-muted leading-relaxed">
-        {rows?.length === 0 || plan?.pointsUsed === 0 ? t("tree.noPlan") :
+        {rows?.length === 0 || plan?.added.length === 0 ? t("tree.noPlan") :
           !busy && !preview && mode === "add" ? t("tree.routeEmpty") : null}
       </div>
       {preview ? (
@@ -153,20 +142,20 @@ export function TreeOptimizer({
           {plan ? (
             <>
               <div className="flex justify-between gap-1">
-                <span>{t("tree.routeTotalGain")} ({plan.pointsUsed}/{plan.budget})</span>
-                <span className={plan.complete && evalReport?.complete ? "text-positive" : "text-warning"}>
-                  {plan.complete && evalReport?.complete ? t("plan.complete") : t("plan.incomplete")}
+                <span>{t("tree.routeTotalGain")} ({plan.added.length}/{budget})</span>
+                <span className={plan.complete ? "text-positive" : "text-warning"}>
+                  {plan.complete ? t("plan.complete") : t("plan.incomplete")}
                 </span>
               </div>
               <div className="flex flex-wrap items-center justify-between tabular-nums">
-                <strong className="text-lg text-primary">{formatDelta(plan.totalDelta, metric)}</strong>
-                <span>{formatPct(plan.totalPct)} → {formatMetricValue(metric, plan.projectedValue)}</span>
+                <strong className="text-lg text-primary">{formatDelta(plan.delta, metric)}</strong>
+                <span>{formatPct(plan.pct_change)} → {formatMetricValue(metric, plan.after)}</span>
               </div>
             </>
           ) : null}
           {preview.removed.length ? (
             <TreeRefundNotice ids={preview.removed} focus={focus} metric={metric}
-              delta={plan?.refundDelta ?? rows?.find((row) => row.ids === preview.removed)?.delta ?? 0} />
+              delta={plan?.refund_delta ?? rows?.find((row) => row.ids === preview.removed)?.delta ?? 0} />
           ) : null}
           <div className="flex flex-wrap gap-1">
             <Button size="sm" variant="primary" className="flex-1" onClick={apply}>
@@ -188,22 +177,22 @@ export function TreeOptimizer({
               </span>
               <span className="flex justify-between text-muted mt-1">
                 <span>#{row.ids[0]} {!row.complete ? t("plan.incomplete") : null}</span>
-                {t("tree.perPoint", { value: formatDelta(row.perPoint, metric) })}
+                {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
               </span>
             </button>
           ))}
         </div>
       ) : null}
       {plan?.steps.map((step) => (
-        <button key={step.targetNode.id} type="button" onClick={() => focus(step.targetNode.id)}
+        <button key={step.ids.at(-1)!} type="button" onClick={() => focus(step.ids.at(-1)!)}
           className="w-full text-left p-2 rounded-app-sm border border-border hover:bg-surface-raised cursor-pointer">
           <span className="flex justify-between gap-2">
-            <strong className="truncate">+ {localizePassive(step.targetNode.id)}</strong>
-            <span>{t("tree.pathPoints", { count: step.cost })}</span>
+            <strong className="truncate">+ {localizePassive(step.ids.at(-1)!)}</strong>
+            <span>{t("tree.pathPoints", { count: step.ids.length })}</span>
           </span>
           <span className="mt-1 flex justify-between text-muted">
-            <span>{formatDelta(step.stepDelta, metric)}</span>
-            {t("tree.perPoint", { value: formatDelta(step.perPoint, metric) })}
+            <span>{formatDelta(step.delta, metric)}</span>
+            {t("tree.perPoint", { value: formatDelta(step.per_point, metric) })}
           </span>
         </button>
       ))}

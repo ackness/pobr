@@ -37,6 +37,11 @@ function makeFakeWasm(opts?: { failEval?: boolean }): {
       }),
     planSupports: () =>
       JSON.stringify({ metric: "combined_dps", baseline: 100, baseline_complete: true, ranked: [], incomplete: [] }),
+    planTree: (_, raw) => {
+      const request = JSON.parse(raw);
+      if (request.scope.start_node !== 1) throw Error("invalid tree start");
+      return JSON.stringify({ mode: request.mode, rows: [] });
+    },
     planPassives: () =>
       JSON.stringify({
         metric: "combined_dps",
@@ -133,6 +138,21 @@ describe("@pobr/worker", () => {
     expect((await planRes.json()).ranked[0].id).toBe("102");
 
     expect(closedSessions).toEqual([1, 2, 3]);
+  });
+
+  test("routes tree requests without candidate lists and closes failed sessions", async () => {
+    const { bindings, closedSessions } = makeFakeWasm();
+    const handle = createWorkerHandler(bindings);
+    for (const start_node of [1, 2]) {
+      const request = { mode: "refund", metric: "max_life", scope: { class_starts: [1], start_node } };
+      const res = await handle(new Request("https://example.test/api/plan", {
+        method: "POST",
+        body: JSON.stringify({ build: SAMPLE_BUILD, kind: "tree", request }),
+      }));
+      expect(res.status).toBe(start_node === 1 ? 200 : 400);
+      if (res.ok) expect(await res.json()).toEqual({ mode: "refund", rows: [] });
+    }
+    expect(closedSessions).toEqual([1, 2]);
   });
 
   test("handles /api/import-code with 200 and 400", async () => {

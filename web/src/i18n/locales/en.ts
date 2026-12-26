@@ -873,7 +873,7 @@ export const en = {
   "tree.deltaClean": "Node modeled",
   "tree.addsUnsupported": "+{count} unmodeled",
   "tree.baselineUnmodeledHint":
-    "Build baseline has {count} unmodeled stats elsewhere; green badges mark nodes that add 0 new unmodeled stats.",
+    "This build has {count} unmodeled stats. Comparisons are incomplete.",
   "tree.attrBalanceTitle": "Batch Attribute Travel Nodes",
   "tree.attrSetAll": "All {attr}",
   "tree.routeEmpty": "Choose a budget to compare routes by gain per point.",

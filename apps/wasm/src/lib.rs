@@ -10,6 +10,7 @@ use pobr_core::{
     MetricId, Session, SlotKind, SupportSpec, decode_build_code, export_build_code,
     export_planner_file, import_build_code, import_planner_file, import_wegame_json,
 };
+use pobr_planner::tree::{TreeRequest, plan_tree};
 use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
 use wasm_bindgen::prelude::*;
 
@@ -150,6 +151,21 @@ pub fn plan_supports(
             .ok_or_else(|| to_js_err(format!("unknown session {session_id}")))?;
         let report = rank_supports(sess, &candidates, metric, top_k);
         serde_json::to_string(&report).map_err(|e| to_js_err(e.to_string()))
+    })
+}
+
+#[wasm_bindgen(js_name = planTree)]
+pub fn plan_tree_json(session_id: u32, request_json: &str) -> Result<String, JsError> {
+    let request: TreeRequest = serde_json::from_str(request_json)
+        .map_err(|e| to_js_err(format!("bad tree request: {e}")))?;
+    STATE.with(|s| {
+        let st = s.borrow();
+        let session = st
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| to_js_err(format!("unknown session {session_id}")))?;
+        let result = plan_tree(session, request).map_err(to_js_err)?;
+        serde_json::to_string(&result).map_err(|e| to_js_err(e.to_string()))
     })
 }
 

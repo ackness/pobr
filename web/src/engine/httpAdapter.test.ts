@@ -115,6 +115,21 @@ describe("HttpEngineAdapter", () => {
     });
   });
 
+  test("forwards tree scope and cancellation through /api/plan", async () => {
+    const request = { mode: "refund" as const, metric: "max_life" as const, scope: {
+      class_starts: [1], start_node: 1, protected_ids: [30],
+    } };
+    const signal = AbortSignal.abort();
+    const adapter = new HttpEngineAdapter("", async (input, init) => {
+      expect(String(input)).toBe("/api/plan");
+      expect(JSON.parse(String(init?.body))).toEqual({ build: SAMPLE_BUILD, kind: "tree", request });
+      expect(init?.signal).toBe(signal);
+      signal.throwIfAborted();
+      throw Error("request was not canceled");
+    });
+    await expect(adapter.planTree(SAMPLE_BUILD, request, signal)).rejects.toHaveProperty("name", "AbortError");
+  });
+
   test("serializes POST /api/plan request and surfaces EngineApiError on failure", async () => {
     const adapter = new HttpEngineAdapter("http://api.local", async (input) => {
       expect(String(input)).toBe("http://api.local/api/plan");

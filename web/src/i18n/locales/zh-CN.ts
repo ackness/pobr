@@ -875,7 +875,7 @@ export const zhCN: TranslationDict = {
   "tree.deltaClean": "本点完整",
   "tree.addsUnsupported": "新增 {count} 未建模",
   "tree.baselineUnmodeledHint":
-    "当前构筑基线已含 {count} 条未建模词条；绿色「本点完整」表示该节点自身无新增未建模词条，收益差值可信。",
+    "当前构筑有 {count} 条词条尚未建模，对比结果不完整。",
   "tree.attrBalanceTitle": "属性过路点批量调整",
   "tree.attrSetAll": "全设{attr}",
   "tree.routeEmpty": "设定可用点数并点击规划，引擎将按路径性价比搜索多点分配方案。",

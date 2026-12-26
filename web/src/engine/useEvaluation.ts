@@ -13,6 +13,7 @@ import {
   type MetricId,
   type PlanKind,
   type PlanRequest,
+  type TreeRequest,
   type WhatIfReport,
 } from "./types";
 import { WasmEngineAdapter } from "./wasmAdapter";
@@ -207,6 +208,11 @@ export function useEvaluation(
     [adapter, build],
   );
 
+  const planTree = useCallback(
+    (request: TreeRequest, signal?: AbortSignal) => adapter.planTree(build, request, signal),
+    [adapter, build],
+  );
+
   const previewWhatIf = useCallback(
     (patches: SimulationPatch[], metrics: MetricId[], signal?: AbortSignal) =>
       adapter.whatIf(build, patches, metrics, signal),
@@ -302,6 +308,7 @@ export function useEvaluation(
       evalError,
       runEval,
       evalBatch,
+      planTree,
       previewWhatIf,
       evalSpec,
       whatIfPatches,
