@@ -593,6 +593,7 @@ pub enum ModKey {
     RageLifeDegenPct,
     ManaDegenPct,
     FlaskRecovery,
+    FlaskRecoveryRate,
     FlaskChargesPerMin,
     FlaskInstantPct,
     FlaskChargeOnKillChance,
@@ -704,8 +705,10 @@ impl ModKey {
                             | TagMask::AURA.0
                             | TagMask::CURSE.0))
                         == 0))
-            || (matches!(self, Self::FlaskRecovery | Self::CharmUtility)
-                && !matches!(mode, AggMode::Inc | AggMode::More))
+            || (matches!(
+                self,
+                Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
+            ) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::AilmentDuration) && (req.0 & TagMask::IGNITE.0) != 0)
             || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))

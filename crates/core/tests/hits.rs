@@ -2721,13 +2721,18 @@ fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
 #[test]
 fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     use MetricId::{CharmUtilityMult, FlaskManaRecoveryMult, FlaskRecoveryMult};
-    let metrics = [FlaskRecoveryMult, FlaskManaRecoveryMult, CharmUtilityMult];
+    let metrics = [
+        FlaskRecoveryMult,
+        FlaskManaRecoveryMult,
+        CharmUtilityMult,
+        MetricId::FlaskLifeRecoveryRateMult,
+        MetricId::FlaskManaRecoveryRateMult,
+    ];
     let unsupported = [
         "local_charges_used_+%",
         "local_flask_duration_+%_final",
         "local_flask_enemies_ignited_during_flask_effect_damage_taken_+%",
         "local_flask_recovery_speed_+%",
-        "flask_mana_recovery_rate_+%",
         "flasks_%_chance_to_not_consume_charges",
         "charm_charges_gained_+%",
         "charm_charges_used_+%",
@@ -2763,11 +2768,13 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     approx(r.metrics[&FlaskRecoveryMult], 150.0);
     approx(r.metrics[&FlaskManaRecoveryMult], 115.0);
     approx(r.metrics[&CharmUtilityMult], 100.0);
+    approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 100.0);
+    approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
 
     let Some(pack) = load_pack() else { return };
     let r = Session::open_with_pack(
         BuildSpec {
-            allocated_passives: vec![16, 413, 17706, 16329, 7183, 247, 989, 1973],
+            allocated_passives: vec![16, 413, 17706, 16329, 7183, 247, 989, 1973, 17133],
             ..Default::default()
         },
         pack,
@@ -2778,4 +2785,6 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     assert_eq!(r.coverage_gate.unsupported.len(), 6);
     approx(r.metrics[&FlaskRecoveryMult], 120.0);
     approx(r.metrics[&FlaskManaRecoveryMult], 125.0);
+    approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 140.0);
+    approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
 }

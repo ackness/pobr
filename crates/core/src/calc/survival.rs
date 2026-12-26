@@ -46,6 +46,8 @@ pub(crate) struct Survival {
     pub reservation_efficiency: f64,
     pub flask_recovery_mult: f64,
     pub flask_mana_recovery_mult: f64,
+    pub flask_life_recovery_rate_mult: f64,
+    pub flask_mana_recovery_rate_mult: f64,
     pub flask_es_recovery_mult: f64,
     pub flask_charges_per_min: f64,
     pub flask_instant_pct: f64,
@@ -778,6 +780,10 @@ pub(super) fn evaluate_survival(
             reservation_efficiency,
             flask_recovery_mult,
             flask_mana_recovery_mult,
+            flask_life_recovery_rate_mult: 100.0
+                * vu.mult(K::FlaskRecoveryRate, TM::FLASK | TM::LIFE),
+            flask_mana_recovery_rate_mult: 100.0
+                * vu.mult(K::FlaskRecoveryRate, TM::FLASK | TM::MANA),
             flask_es_recovery_mult,
             flask_charges_per_min,
             flask_instant_pct,
