@@ -458,51 +458,7 @@ pub(crate) fn resolve_pattern_stat(
         return Some(ops);
     }
 
-    // 3. Orthogonal Charm & Flask percentage recovery/effect modifiers (strictly Inc/More only)
-    if (stat_id.starts_with("charm_")
-        || stat_id.starts_with("local_charm_")
-        || stat_id.contains("_charm_"))
-        && (stat_id.ends_with("_+%") || stat_id.ends_with("_+%_final"))
-        && (stat_id.contains("_effect_") || stat_id.contains("_duration_"))
-    {
-        let mode = if stat_id.ends_with("_+%_final") {
-            M::More
-        } else {
-            M::Inc
-        };
-        return Some(vec![m(
-            T::Player,
-            K::CharmUtility,
-            mode,
-            U::PercentPoints,
-            TM::CHARM,
-        )]);
-    }
-    if (stat_id.starts_with("local_flask_")
-        || stat_id.contains("_flask_recovery_")
-        || stat_id.contains("_mana_flask_")
-        || stat_id.contains("_life_flask_"))
-        && (stat_id.ends_with("_+%") || stat_id.ends_with("_+%_final"))
-        && (stat_id.contains("recover")
-            || stat_id.contains("amount")
-            || stat_id.contains("effect")
-            || stat_id.contains("duration"))
-    {
-        let mode = if stat_id.ends_with("_+%_final") {
-            M::More
-        } else {
-            M::Inc
-        };
-        return Some(vec![m(
-            T::Player,
-            K::FlaskRecovery,
-            mode,
-            U::PercentPoints,
-            TM::FLASK,
-        )]);
-    }
-
-    // 4. Standard orthogonal stat tails with STRICT whole-prefix qualifier validation
+    // 3. Standard orthogonal stat tails with STRICT whole-prefix qualifier validation
     let is_complex_scaling = stat_id.contains("_per_")
         || stat_id.contains("_from_")
         || stat_id.contains("_equal_to_")

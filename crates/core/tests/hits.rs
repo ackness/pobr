@@ -2717,3 +2717,65 @@ fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
         );
     }
 }
+
+#[test]
+fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
+    use MetricId::{CharmUtilityMult, FlaskManaRecoveryMult, FlaskRecoveryMult};
+    let metrics = [FlaskRecoveryMult, FlaskManaRecoveryMult, CharmUtilityMult];
+    let unsupported = [
+        "local_charges_used_+%",
+        "local_flask_duration_+%_final",
+        "local_flask_enemies_ignited_during_flask_effect_damage_taken_+%",
+        "local_flask_recovery_speed_+%",
+        "flask_mana_recovery_rate_+%",
+        "flasks_%_chance_to_not_consume_charges",
+        "charm_charges_gained_+%",
+        "charm_charges_used_+%",
+        "charm_duration_+%",
+        "magic_charm_effect_+%",
+    ];
+    let r = Session::open(BuildSpec {
+        packets: vec![
+            passive_pkt("utility", &unsupported.map(|s| (s, 50.0))),
+            item_pkt(
+                "amount",
+                SlotKind::Flask,
+                &[
+                    ("local_flask_life_to_recover_+%", 20.0, true),
+                    ("local_flask_life_to_recover_+%_final", 25.0, true),
+                    ("local_flask_mana_to_recover_+%", 15.0, true),
+                ],
+            ),
+        ],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&metrics);
+    assert!(!r.complete);
+    assert_eq!(
+        r.coverage_gate
+            .unsupported
+            .iter()
+            .map(|u| u.stat_id.as_str())
+            .collect::<Vec<_>>(),
+        unsupported
+    );
+    approx(r.metrics[&FlaskRecoveryMult], 150.0);
+    approx(r.metrics[&FlaskManaRecoveryMult], 115.0);
+    approx(r.metrics[&CharmUtilityMult], 100.0);
+
+    let Some(pack) = load_pack() else { return };
+    let r = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![16, 413, 17706, 16329, 7183, 247, 989, 1973],
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&metrics);
+    assert!(!r.complete);
+    assert_eq!(r.coverage_gate.unsupported.len(), 6);
+    approx(r.metrics[&FlaskRecoveryMult], 120.0);
+    approx(r.metrics[&FlaskManaRecoveryMult], 125.0);
+}
