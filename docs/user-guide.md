@@ -32,6 +32,8 @@ Use **Ally in your Presence** for an allied target in range. **Companion in your
 
 For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**. **JSON → Export .json** downloads the editor buffer as written; select **Revert** first if you want to export the currently applied `BuildSpec`.
 
+Enter elapsed seconds in **Config** when you know when an event last happened. This overrides its **Recently** checkbox. The four-second window ends at 4.0 seconds. A longer eight-second bonus can still apply. Mark **Shocked an enemy recently** only for your own shock. The enemy’s current ailments can come from other sources. **Missing energy shield (%)** controls conditions that check remaining shield.
+
 For **Packleader**, set the number of melee attacks used in the last four seconds and the four seconds before that. Both windows count toward damage. Only the recent window or **Pack ordered to attack** lets the pack attack. In **Calcs**, each pack shows its full complement, time between first and last summon, per-member stats and time to revive after a single loss with an idle timer. These group estimates exclude special attacks and do not add to the player's DPS.
 
 For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage the supported pack can take from a hit. It defaults to a full pack. The report uses one unblocked, undeflected hit after mitigation. Recoup is the base amount recovered over time. It does not increase the maximum survivable hit.

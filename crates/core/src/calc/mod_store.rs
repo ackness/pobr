@@ -54,8 +54,40 @@ pub(crate) struct StatSnapshot {
     pub charged_repeats: f64,
 }
 
+// A recent event proves a longer window. An explicit clock takes precedence.
+const RECENT: &[(ScenarioVar, ConditionKey)] = {
+    use {ConditionKey as C, ScenarioVar as V};
+    &[
+        (V::SecondsSinceCrit, C::CritRecently),
+        (V::SecondsSinceMeleeHit, C::MeleeHitRecently),
+        (V::SecondsSinceMeleeHit, C::MeleeHitEnemyRecently),
+        (
+            V::SecondsSincePowerChargeConsumed,
+            C::ConsumedPowerChargeRecently,
+        ),
+        (
+            V::SecondsSinceFrenzyChargeConsumed,
+            C::ConsumedFrenzyChargeRecently,
+        ),
+        (V::SecondsSinceLifeFlaskUse, C::UsedLifeFlaskRecently),
+        (V::SecondsSinceManaFlaskUse, C::UsedManaFlaskRecently),
+    ]
+};
+
 impl StatSnapshot {
     pub(crate) fn from_build(build: &BuildSpec) -> Self {
+        let mut conditions = build.scenario.conditions.clone();
+        if conditions.contains(&ConditionKey::MeleeHitEnemyRecently) {
+            conditions.insert(ConditionKey::MeleeHitRecently);
+        }
+        for &(event, flag) in RECENT {
+            if let Some(t) = build.scenario.vars.get(&event) {
+                conditions.remove(&flag);
+                if (0.0..4.).contains(t) {
+                    conditions.insert(flag);
+                }
+            }
+        }
         Self {
             level: f64::from(build.level),
             max_life: build.base_life,
@@ -66,7 +98,7 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
             dual_wielding: build.weapons.len() >= 2,
-            conditions: build.scenario.conditions.clone(),
+            conditions,
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
             ..Default::default()
@@ -84,6 +116,12 @@ impl StatSnapshot {
             S::MaxLife => self.max_life,
             S::MaxMana => self.max_mana,
             S::MaxEs => self.max_es,
+            S::CurrentEsPct if self.max_es > 0. => {
+                100. - self
+                    .var(ScenarioVar::MissingEnergyShieldPct)
+                    .clamp(0., 100.)
+            }
+            S::CurrentEsPct => 0.,
             S::Armour => self.armour,
             S::Evasion => self.evasion,
             S::BlockChance => self.block_chance,
@@ -171,42 +209,61 @@ impl StatSnapshot {
     }
 
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
+        use {ConditionKey as C, ScenarioVar as V};
+        let has = |c| self.conditions.contains(&c);
         match cond {
-            ConditionKey::HasAllyInPresence => {
-                self.conditions.contains(&cond)
-                    || self.conditions.contains(&ConditionKey::CompanionInPresence)
+            C::Within(event, seconds) => {
+                self.within(event, f64::from(seconds))
+                    || (seconds >= 4
+                        && !self.vars.contains_key(&event)
+                        && RECENT.iter().any(|&(clock, c)| clock == event && has(c)))
             }
-            ConditionKey::DualWielding => self.dual_wielding,
-            ConditionKey::OnLowLife => {
-                self.always_low_life || self.conditions.contains(&ConditionKey::OnLowLife)
+            C::UsedFlaskWithin(t) => [V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse]
+                .iter()
+                .any(|&v| self.has_cond(C::Within(v, t))),
+            C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
+            C::HitEnemyRecently => has(cond) || has(C::MeleeHitRecently),
+            C::StunnedEnemyRecently => {
+                has(cond)
+                    || has(C::HeavyStunnedEnemyRecently)
+                    || has(C::StunnedWithTwoHandedMeleeRecently)
             }
-            ConditionKey::Above90PctMana => {
-                self.conditions.contains(&ConditionKey::Above90PctMana)
-                    || (self.full_mana_on_low_mana && self.has_cond(ConditionKey::OnLowMana))
+            C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
+            C::EnemyImmobilised => {
+                has(cond)
+                    || has(C::EnemyHeavyStunned)
+                    || has(C::EnemyFrozen)
+                    || has(C::EnemyElectrocuted)
             }
-            ConditionKey::DuringFlask => {
-                self.flask_always_active || self.conditions.contains(&ConditionKey::DuringFlask)
+            C::EnemyRareOrUnique => has(cond) || has(C::EnemyUnique),
+            C::WhileLeeching => has(cond) || has(C::WhileManaLeeching),
+            C::DualWielding => self.dual_wielding,
+            C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,
+            C::OnLowLife => self.always_low_life || has(C::OnLowLife),
+            C::Above90PctMana => {
+                has(C::Above90PctMana)
+                    || (self.full_mana_on_low_mana && self.has_cond(C::OnLowMana))
             }
-            ConditionKey::EnemyCloseRange => {
-                self.conditions.contains(&ConditionKey::EnemyCloseRange)
-                    || self.enemy_distance.is_some_and(|d| d <= 20.0)
+            C::DuringFlask => self.flask_always_active || has(C::DuringFlask),
+            C::EnemyCloseRange => {
+                has(C::EnemyCloseRange) || self.enemy_distance.is_some_and(|d| d <= 20.0)
             }
-            ConditionKey::HelmetArmourGtEvasion => {
+            C::HelmetArmourGtEvasion => {
                 self.helmet_armour > self.helmet_evasion && self.helmet_armour > 0.0
             }
-            ConditionKey::HelmetEvasionGtArmour => {
+            C::HelmetEvasionGtArmour => {
                 self.helmet_evasion > self.helmet_armour && self.helmet_evasion > 0.0
             }
-            ConditionKey::WhileSurrounded => {
-                self.conditions.contains(&ConditionKey::WhileSurrounded)
+            C::WhileSurrounded => {
+                has(C::WhileSurrounded)
                     || self.var(ScenarioVar::NearbyEnemies)
                         >= (5.0 + self.surrounded_offset).max(1.0)
             }
-            ConditionKey::HasRage => self.vars.get(&ScenarioVar::Rage).map_or_else(
-                || self.conditions.contains(&ConditionKey::HasRage),
-                |&r| r > 0.0,
-            ),
-            other => self.conditions.contains(&other),
+            C::HasRage => self
+                .vars
+                .get(&ScenarioVar::Rage)
+                .map_or_else(|| has(C::HasRage), |&r| r > 0.0),
+            other => has(other),
         }
     }
 }

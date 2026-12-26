@@ -262,7 +262,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_rigwald_damage_+%_final_in_weapon_set_two", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetTwo),
         ("active_skill_damage_+%_final_vs_immobilised_enemies", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyImmobilised),
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", T::SupportedSkill, K::Damage, M::More, TM::MELEE | TM::PHYS, C::EnemyBleeding),
-        ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::MeleeHitRecently),
+        ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
         ("shield_wall_damage_+%_final_when_slammed", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::ShieldWallSlammed),
         ("arc_damage_+%_final_from_infusion_consumption", T::SupportedSkill, K::Damage, M::More, TM::SPELL, C::InfusionCollected(D::Lightning)),
         ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::ConsumedFrenzyChargeRecently),
@@ -456,7 +456,7 @@ fn register_gains(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_ice_bite_buff_grant_%_added_cold_attack_damage", T::SupportedSkill, TM::ATTACK, None, D::Cold, Some(C::HasIceBite)),
         ("support_innervate_buff_grant_%_added_lightning_attack_damage", T::SupportedSkill, TM::ATTACK, None, D::Lightning, None),
         ("support_charged_shots_%_damage_to_gain_as_lightning", T::SupportedSkill, TM::ATTACK, None, D::Lightning, None),
-        ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, Some(C::EnemyImmobilised)),
+        ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, Some(C::EnemyHeavyStunned)),
         ("non_skill_base_all_damage_%_to_gain_as_fire_with_skills_that_have_consumed_frenzy_charges", T::Player, TM::NONE, None, D::Fire, Some(C::ConsumedFrenzyChargeRecently)),
         ("non_skill_base_all_damage_%_to_gain_as_cold_with_skills_that_have_consumed_frenzy_charges", T::Player, TM::NONE, None, D::Cold, Some(C::ConsumedFrenzyChargeRecently)),
     ];

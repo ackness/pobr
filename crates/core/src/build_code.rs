@@ -1263,6 +1263,30 @@ fn parse_attribute_overrides(
 }
 
 pub(crate) const CONDS: &[(&str, ConditionKey)] = &[
+    ("conditionLeechingMana", ConditionKey::WhileManaLeeching),
+    ("conditionHitRecently", ConditionKey::HitEnemyRecently),
+    ("conditionStunnedRecently", ConditionKey::StunnedRecently),
+    (
+        "conditionStunnedEnemyRecently",
+        ConditionKey::StunnedEnemyRecently,
+    ),
+    (
+        "conditionChilledEnemyRecently",
+        ConditionKey::ChilledEnemyRecently,
+    ),
+    (
+        "conditionIgnitedEnemyRecently",
+        ConditionKey::IgnitedEnemyRecently,
+    ),
+    (
+        "conditionShockedEnemyRecently",
+        ConditionKey::ShockedEnemyRecently,
+    ),
+    ("conditionEnemyStunned", ConditionKey::EnemyStunned),
+    (
+        "conditionEnemyHeavyStunned",
+        ConditionKey::EnemyHeavyStunned,
+    ),
     ("conditionCritRecently", ConditionKey::CritRecently),
     ("conditionBeenHitRecently", ConditionKey::BeenHitRecently),
     ("conditionMoving", ConditionKey::WhileMoving),

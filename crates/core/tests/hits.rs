@@ -2832,6 +2832,71 @@ fn combat_mechanics_are_never_presentation_metadata() {
 }
 
 #[test]
+fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
+    use {ConditionKey as C, MetricId::*, ScenarioVar as V};
+    #[rustfmt::skip]
+    let bonuses = [
+        ("active_skill_base_physical_damage_%_to_convert_to_fire", 100.),
+        ("damage_+%_if_have_crit_in_past_8_seconds", 10.),
+        ("damage_+%_if_used_life_flask_in_past_8_seconds", 20.),
+        ("attack_speed_+%_if_have_crit_recently", 15.),
+        ("life_regeneration_rate_per_minute_%_if_used_life_flask_in_past_10_seconds", 60.),
+        ("elemental_damage_+%_if_enemy_shocked_recently", 40.),
+        ("damage_+%_vs_heavy_stunned_enemies", 50.),
+        ("evasion_rating_+%_if_energy_shield_recharge_started_in_past_2_seconds", 20.),
+        ("evasion_rating_+%_while_you_have_energy_shield", 10.),
+    ];
+    let mut b = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100., 100.)],
+        base_es: 100.,
+        base_evasion: 100.,
+        packets: vec![passive_pkt("windows", &bonuses)],
+        ..Default::default()
+    };
+    b.scenario.conditions = [
+        C::CritRecently,
+        C::UsedLifeFlaskRecently,
+        C::EnemyDazed,
+        C::EnemyImmobilised,
+        C::EnemyIgnited,
+    ]
+    .into();
+    b.scenario.vars.insert(V::EnemyElementalAilments, 1.);
+    for (t, hit, aps, regen) in [
+        (0., 130., 1.15, 0.01),
+        (4., 130., 1., 0.01),
+        (8., 100., 1., 0.01),
+        (10., 100., 1., 0.),
+    ] {
+        for v in [V::SecondsSinceCrit, V::SecondsSinceLifeFlaskUse] {
+            b.scenario.vars.insert(v, t);
+        }
+        let r = eval_build(
+            b.clone(),
+            &[MainHandAvgHit, MainHandAps, LifeRegen, MaxLife],
+        );
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&MainHandAps], aps);
+        approx(r.metrics[&LifeRegen] / r.metrics[&MaxLife], regen);
+    }
+    b.scenario.conditions.insert(C::NotHitRecently);
+    let mut evasion = |age, missing| {
+        b.scenario.vars.insert(V::MissingEnergyShieldPct, missing);
+        b.scenario.vars.insert(V::SecondsSinceEsRechargeStart, age);
+        eval_build(b.clone(), &[Evasion]).metrics[&Evasion]
+    };
+    let base = evasion(2., 100.);
+    approx(evasion(2., 0.) - base, 10.);
+    approx(evasion(1.99, 0.) - base, 30.);
+    b.scenario.conditions = [C::EnemyHeavyStunned, C::ShockedEnemyRecently].into();
+    approx(
+        eval_build(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        190.,
+    );
+}
+
+#[test]
 fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
     use MetricId::*;
     let r = eval_build(
