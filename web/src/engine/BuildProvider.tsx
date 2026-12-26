@@ -299,6 +299,7 @@ interface BuildContextValue {
     rawText: string,
     slots: SourceSlot[],
     locale: Locale,
+    existingVaultItemId?: string,
   ) => void;
   updateScenario: (patch: Partial<ScenarioSpec>) => void;
   updatePoolStats: (patch: {
@@ -433,7 +434,7 @@ export function BuildProvider({
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
     loadWorkspace(createBlankBuild("Warrior"), "BD 1", t("library.defaultStageName")),
   );
-  const [history, setHistory] = useState<HistoryStack<BuildSpec>>({
+  const [history, setHistory] = useState<HistoryStack<BuildStageEntry>>({
     past: [],
     future: [],
   });
@@ -523,6 +524,8 @@ export function BuildProvider({
   const customModsText = activeStage.customModsText ?? "";
   const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);
   const stageKey = `${activeBuild.id}:${activeStage.id}`;
+  const activeStageRef = useRef<BuildStageEntry>(activeStage);
+  activeStageRef.current = activeStage;
 
   const setActiveRoute = useCallback((route: WorkbenchRoute) => {
     setActiveRouteState(route);
@@ -763,21 +766,22 @@ export function BuildProvider({
     [locale, displayPacks],
   );
 
-  /* ── Transactional Stage Updater with Undo/Redo ── */
+  /* ── Transactional Stage Updater with Full-Stage Undo/Redo (Build + Slots + Vault + Skills + Jewels) ── */
   const updateStage = useCallback(
     (
       updater: (stage: BuildStageEntry) => BuildStageEntry,
       opts?: { pushUndo?: boolean; buildName?: string },
     ) => {
+      if (opts?.pushUndo !== false) {
+        const snapshot = structuredClone(activeStageRef.current);
+        setHistory((h) => pushHistory(h, snapshot));
+      }
       setWorkspace((ws) => {
         const curBuild =
           ws.builds.find((b) => b.id === ws.activeId) ?? ws.builds[0]!;
         const curStage =
           curBuild.stages.find((s) => s.id === curBuild.activeStageId) ??
           curBuild.stages[0]!;
-        if (opts?.pushUndo !== false) {
-          setHistory((h) => pushHistory(h, cloneBuildSpec(curStage.build)));
-        }
         const nextStage = updater(curStage);
         return {
           ...ws,
@@ -819,18 +823,18 @@ export function BuildProvider({
   );
 
   const undo = useCallback(() => {
-    const stepped = stepUndo(history, cloneBuildSpec(build));
+    const stepped = stepUndo(history, structuredClone(activeStageRef.current));
     if (!stepped) return;
     setHistory(stepped.stack);
-    updateStage((s) => ({ ...s, build: stepped.next }), { pushUndo: false });
-  }, [history, build, updateStage]);
+    updateStage(() => stepped.next, { pushUndo: false });
+  }, [history, updateStage]);
 
   const redo = useCallback(() => {
-    const stepped = stepRedo(history, cloneBuildSpec(build));
+    const stepped = stepRedo(history, structuredClone(activeStageRef.current));
     if (!stepped) return;
     setHistory(stepped.stack);
-    updateStage((s) => ({ ...s, build: stepped.next }), { pushUndo: false });
-  }, [history, build, updateStage]);
+    updateStage(() => stepped.next, { pushUndo: false });
+  }, [history, updateStage]);
 
   /* ── Multi-build & Stage Management ── */
   const selectBuild = useCallback((id: string) => {
@@ -1632,8 +1636,10 @@ export function BuildProvider({
       rawText: string,
       slots: SourceSlot[],
       itemLocale: Locale,
+      existingVaultItemId?: string,
     ) => {
-      const parsedMeta = parseRawItemText(createEntryId("itm"), rawText);
+      const targetItemId = existingVaultItemId ?? createEntryId("itm");
+      const parsedMeta = parseRawItemText(targetItemId, rawText);
       parsedMeta.assignedSlot = paperSlot;
       const inferredBaseId =
         baseId ??
@@ -1674,11 +1680,26 @@ export function BuildProvider({
               }
             : null;
         next = setPaperSlotPacket(next, paperSlot, packet, prevItemId);
+
+        // Preserve previously equipped item in Vault cleanly (clearing its assignedSlot) and avoid duplicates!
+        const existingVault = stage.vaultItems ?? [];
+        const hasTarget = existingVault.some((v) => v.id === targetItemId);
+        const updatedVault = existingVault.map((v) => {
+          if (v.id === targetItemId) {
+            return { ...v, ...parsedMeta, id: targetItemId, assignedSlot: paperSlot };
+          }
+          if (v.assignedSlot === paperSlot) {
+            return { ...v, assignedSlot: undefined };
+          }
+          return v;
+        });
+        const nextVault = hasTarget ? updatedVault : [parsedMeta, ...updatedVault];
+
         return {
           ...stage,
           build: next,
-          vaultItems: [parsedMeta, ...(stage.vaultItems ?? [])],
-          slotItemIds: { ...(stage.slotItemIds ?? {}), [paperSlot]: parsedMeta.id },
+          vaultItems: nextVault,
+          slotItemIds: { ...(stage.slotItemIds ?? {}), [paperSlot]: targetItemId },
           slotItemTexts: { ...(stage.slotItemTexts ?? {}), [paperSlot]: rawText },
         };
       });

@@ -154,7 +154,6 @@ export function ItemEditor({
     decodeItemText,
     evalSpec,
     applyDecodedSlotItem,
-    upsertVaultItem,
     notify,
   } = useBuild();
 
@@ -479,14 +478,18 @@ export function ItemEditor({
   };
 
   const handleSave = () => {
+    const existingId =
+      draftMeta.id && !draftMeta.id.startsWith("draft:") && !draftMeta.id.startsWith("slot:")
+        ? draftMeta.id
+        : undefined;
     applyDecodedSlotItem(
       slotId,
       baseId ?? null,
       draftMeta.rawText,
       resolvedSlots,
       modLocale,
+      existingId,
     );
-    upsertVaultItem({ ...draftMeta, assignedSlot: slotId }, slotId);
     notify(t("items.saveChanges"), "positive");
     onSaved?.();
   };
