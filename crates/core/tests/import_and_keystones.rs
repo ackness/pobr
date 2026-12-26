@@ -2697,7 +2697,11 @@ Implicits: 0
     assert_eq!(imp_pba.build.skill_set_index, 1);
     let rep_pba = Session::open_with_pack(imp_pba.build, Arc::clone(&pack))
         .unwrap()
-        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps, MetricId::CombinedDps]);
+        .eval(&[
+            MetricId::MainHandAvgHit,
+            MetricId::PoisonDps,
+            MetricId::CombinedDps,
+        ]);
     approx(rep_pba.metrics[&MetricId::MainHandAvgHit], 0.0, 1e-9);
     // Obliterator Bow avg 70 * 2.74 (Set 0 lv20 bm) * 1.05 (5% crit) * 0.20 (poison) * 1.1 (dex/acc) -> ~44.31
     assert!(
@@ -2745,7 +2749,11 @@ Implicits: 0
     );
     let rep_d = Session::open_with_pack(imp_d.build, Arc::clone(&pack))
         .unwrap()
-        .eval(&[MetricId::CombinedAps, MetricId::MainHandAvgHit, MetricId::CombinedDps]);
+        .eval(&[
+            MetricId::CombinedAps,
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedDps,
+        ]);
     approx(rep_d.metrics[&MetricId::CombinedAps], 8.0, 1e-6);
     assert!(rep_d.metrics[&MetricId::MainHandAvgHit] > 200.0);
     approx(

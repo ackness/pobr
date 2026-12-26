@@ -182,6 +182,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub fixed_trigger_rate: Option<f64>,
     #[serde(skip)]
+    pub use_max_charges: [bool; 3],
+    #[serde(skip)]
     pub base_chaos_dot_dps: f64,
     #[serde(skip)]
     pub spell_dmg_applies_to_dot: bool,
@@ -252,6 +254,7 @@ impl Default for BuildSpec {
             deals_no_damage: false,
             deals_no_hit_damage: false,
             fixed_trigger_rate: None,
+            use_max_charges: [false; 3],
             base_chaos_dot_dps: 0.0,
             spell_dmg_applies_to_dot: false,
             packet_targets: BTreeMap::new(),
@@ -1128,6 +1131,9 @@ fn resolve_5elem_hit(
         let smax = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(smin);
         let scaled = hit::expected_roll(smin, smax, lucky);
         damaging_hit[i] = scaled;
+        // Hit-only damage multipliers (e.g. Deadly Poison / Stronger Ignites / Deep Cuts `-30%`
+        // less Hit damage) scale actual hit damage without cutting ailment base hits.
+        let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx);
 
         let fire_broken = if dt == DamageType::Fire
             && snap.has_cond(ConditionKey::EnemyArmourBroken)
@@ -1144,12 +1150,16 @@ fn resolve_5elem_hit(
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
             if build.scenario.apply_crit_average && pre_crit > 0.0 && enemy_armour > 0.0 {
-                let nc = scaled * (1.0 - hit::phys_pdr(enemy_armour, scaled));
-                let cr =
-                    scaled * crit_mult * (1.0 - hit::phys_pdr(enemy_armour, scaled * crit_mult));
+                let nc = hit_scaled * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled));
+                let cr = hit_scaled
+                    * crit_mult
+                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled * crit_mult));
                 ((1.0 - pre_crit) * nc + pre_crit * cr) * phys_res
             } else {
-                scaled * (1.0 - hit::phys_pdr(enemy_armour, scaled)) * phys_res * crit_factor
+                hit_scaled
+                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled))
+                    * phys_res
+                    * crit_factor
             }
         } else {
             let is_elem = matches!(
@@ -1157,14 +1167,18 @@ fn resolve_5elem_hit(
                 DamageType::Fire | DamageType::Cold | DamageType::Lightning
             );
             let exp_mult = (1.0 + p.inc(ModKey::ExposureEffect, dt_ctx) / 100.0).max(0.0);
+            let eff_exp = if build.scenario.enemy_exposures[i] < 0.0 {
+                (build.scenario.enemy_exposures[i] - p.base(ModKey::ExposureEffect, dt_ctx))
+                    * exp_mult
+            } else {
+                build.scenario.enemy_exposures[i] * exp_mult
+            };
             let base_er = if is_elem && p.flag(FlagId::EnemyLowestElemRes, dt_ctx) {
                 lowest_elem_res
             } else {
                 build.scenario.enemy_resists[i]
             };
-            let raw_res = base_er
-                + e.base(ModKey::EnemyResist, dt_ctx)
-                + build.scenario.enemy_exposures[i] * exp_mult;
+            let raw_res = base_er + e.base(ModKey::EnemyResist, dt_ctx) + eff_exp;
             let mut res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
                 (-raw_res).clamp(-200.0, 90.0)
             } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
@@ -1178,7 +1192,18 @@ fn resolve_5elem_hit(
             if is_elem && p.flag(FlagId::IgnorePositiveElemRes, dt_ctx) {
                 res_eff = res_eff.min(0.0);
             }
-            scaled * (1.0 - res_eff / 100.0) * crit_factor
+            if is_elem
+                && build.scenario.apply_crit_average
+                && pre_crit > 0.0
+                && res_eff > 0.0
+                && p.flag(FlagId::CritIgnorePositiveElemRes, dt_ctx)
+            {
+                let nc = hit_scaled * (1.0 - res_eff / 100.0);
+                let cr = hit_scaled * crit_mult;
+                (1.0 - pre_crit) * nc + pre_crit * cr
+            } else {
+                hit_scaled * (1.0 - res_eff / 100.0) * crit_factor
+            }
         };
         total_hit += (mitigated * dt_taken_mult).max(0.0);
     }
@@ -1373,6 +1398,16 @@ fn stage3_hand_hits(
     } else {
         1.0
     };
+    let barrage_mult = if crate::resolve::has_ci(&build.active_skill_types, "Barrageable") {
+        let repeats = p.base(ModKey::BarrageRepeats, default_ctx).max(0.0);
+        if repeats > 0.0 {
+            1.0 + repeats * p.more(ModKey::BarrageRepeatDamage, default_ctx).max(0.0)
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
 
     let freeze_buildup = if freeze_buildup_base > 0.0 && p.flag(FlagId::ChaosCanFreeze, default_ctx)
     {
@@ -1390,7 +1425,7 @@ fn stage3_hand_hits(
     HandHits {
         hands,
         projectile_count,
-        shotgun_mult: base_proj * aftershock_mult,
+        shotgun_mult: base_proj * aftershock_mult * barrage_mult,
         area_of_effect,
         skill_duration,
         skill_duration_sec,

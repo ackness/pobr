@@ -79,6 +79,8 @@ pub struct SkillLevelRecord {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub stored_uses: u16,
     pub cost_multiplier: i32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub base_mana_cost: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_multiplier: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

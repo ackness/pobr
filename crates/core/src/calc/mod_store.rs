@@ -69,6 +69,7 @@ impl StatSnapshot {
             S::Strength => self.strength,
             S::Dexterity => self.dexterity,
             S::Intelligence => self.intelligence,
+            S::LowestAttribute => self.strength.min(self.dexterity).min(self.intelligence),
             S::MaxLife => self.max_life,
             S::MaxMana => self.max_mana,
             S::MaxEs => self.max_es,

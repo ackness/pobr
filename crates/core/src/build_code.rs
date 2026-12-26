@@ -144,7 +144,8 @@ pub fn import_build_code(
         }
     }
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"), false)?;
-    let (scenario, enable_bonded_mods, quest_lines) = parse_pob_config(&root, &mut unsup)?;
+    let (scenario, enable_bonded_mods, quest_lines, use_max_charges) =
+        parse_pob_config(&root, &mut unsup)?;
     let mut build = BuildSpec {
         level: decoded.level,
         class_name: decoded.class_name.clone(),
@@ -153,6 +154,7 @@ pub fn import_build_code(
         weapons: Vec::new(),
         skip_base_implicits: true,
         allocated_passives: decoded.passive_nodes.clone(),
+        use_max_charges,
         scenario,
         ..BuildSpec::default()
     };
@@ -881,7 +883,7 @@ fn parse_attribute_overrides(
 fn parse_pob_config(
     root: &XmlNode<'_>,
     unsup: &mut Vec<UnsupportedEntry>,
-) -> Result<(crate::calc::ScenarioInput, bool, Vec<String>), String> {
+) -> Result<(crate::calc::ScenarioInput, bool, Vec<String>, [bool; 3]), String> {
     use {ConditionKey as C, ScenarioVar as V};
     let mut sc = crate::calc::ScenarioInput {
         base_resistance_penalty: -60.0,
@@ -890,7 +892,7 @@ fn parse_pob_config(
     };
     let (mut bonded, mut quest_lines) = (false, Vec::new());
     let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"), true)? else {
-        return Ok((sc, bonded, quest_lines));
+        return Ok((sc, bonded, quest_lines, [false; 3]));
     };
     const CONDS: &[(&str, C)] = &[
         ("conditionCritRecently", C::CritRecently),
@@ -946,6 +948,8 @@ fn parse_pob_config(
         |n: &str| VARS.iter().any(|&(k, _)| k == n) || in_l(ENEMY_KEYS, n) || in_l(EXTRA_NUM, n);
     let is_bool = |n: &str| CONDS.iter().any(|&(k, _)| k == n) || in_l(EXTRA_BOOL, n);
     let (mut ailments, mut cw_on, mut cw_stacks) = (0u8, false, None);
+    let mut use_max_charges = [false; 3];
+    let mut explicit_charges = [false; 3];
     let (mut seen, mut dmg, mut poisoned) = (0u16, [0.0_f64; 5], BTreeSet::<String>::new());
     let mark_dups = |tag: &str,
                      f: &dyn Fn(&str) -> bool,
@@ -1022,8 +1026,12 @@ fn parse_pob_config(
                     }
                     6..=8 if b => sc.enemy_exposures[i - 5] = -20.0,
                     9..=11 if b => {
-                        let v = [V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges][i - 9];
-                        sc.vars.insert(v, 3.0);
+                        let ci = i - 9;
+                        let v = [V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges][ci];
+                        if !explicit_charges[ci] {
+                            sc.vars.insert(v, 3.0);
+                            use_max_charges[ci] = true;
+                        }
                     }
                     _ => {}
                 }
@@ -1035,6 +1043,13 @@ fn parse_pob_config(
             };
             if let Some(&(_, sv)) = VARS.iter().find(|&&(k, _)| k == name) {
                 sc.vars.insert(sv, v);
+                if let Some(ci) = [V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges]
+                    .iter()
+                    .position(|&x| x == sv)
+                {
+                    explicit_charges[ci] = true;
+                    use_max_charges[ci] = false;
+                }
             } else if let Some(i) = EXTRA_NUM.split('|').position(|k| k == name) {
                 match i {
                     0 => sc.base_resistance_penalty = v,
@@ -1082,7 +1097,7 @@ fn parse_pob_config(
         sc.vars
             .insert(V::CriticalWeaknessStacks, cw_stacks.unwrap_or(10.0));
     }
-    Ok((sc, bonded, quest_lines))
+    Ok((sc, bonded, quest_lines, use_max_charges))
 }
 
 fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
@@ -1739,9 +1754,16 @@ fn parse_skills(
                 continue;
             };
             let t = |k| has_ci(&ss.skill_types, k);
+            let is_barrage_buff = t("Buff")
+                && t("EmpowersOtherSkill")
+                && ss
+                    .constant_stats
+                    .iter()
+                    .any(|(k, _)| k == "empower_barrage_base_number_of_barrage_repeats");
             let is_typed = t("Herald")
                 || t("AppliesCurse")
                 || t("Banner")
+                || is_barrage_buff
                 || (t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
                 || (t("Buff") && t("Persistent") && !t("CreatesMinion") && !t("Meta"));
             let has_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))

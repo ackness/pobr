@@ -139,6 +139,21 @@ fn register_damage_range_families(reg: &mut BindingRegistry) -> Result<(), Strin
         reg_pair(
             reg,
             (
+                format!("local_minimum_added_{e}_damage_per_player_level"),
+                format!("local_maximum_added_{e}_damage_per_player_level"),
+            ),
+            T::SelfItem,
+            TM::ATTACK,
+            dt,
+            vec![Tag::PerStat {
+                stat: SR::Level,
+                div: 1.0,
+                cap: None,
+            }],
+        )?;
+        reg_pair(
+            reg,
+            (
                 format!("attack_minimum_added_{e}_damage"),
                 format!("attack_maximum_added_{e}_damage"),
             ),
@@ -612,10 +627,12 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("attack_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::ATTACK),
         ("base_spell_critical_strike_multiplier_+", K::CritMult, M::Base, U::PercentPoints, TM::SPELL),
         ("additional_base_critical_strike_chance", K::BaseCritChance, M::Base, U::Permyriad, TM::NONE),
+        ("attack_crit_chance_override_%", K::BaseCritChance, M::Override, U::PercentPoints, TM::ATTACK),
         ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance, M::Base, U::Permyriad, TM::SPELL),
         ("accuracy_rating", K::Accuracy, M::Base, U::Flat, TM::NONE),
         ("reduce_enemy_elemental_resistance_%", K::Penetration, M::Base, U::PercentPoints, TM::ELEM),
         ("base_penetrate_elemental_resistances_%", K::Penetration, M::Base, U::PercentPoints, TM::ELEM),
+        ("base_attack_damage_penetrates_elemental_resist_%", K::Penetration, M::Base, U::PercentPoints, TM::ATTACK | TM::ELEM),
         ("local_elemental_penetration_%", K::Penetration, M::Base, U::PercentPoints, TM::ELEM),
         ("reduce_enemy_chaos_resistance_with_weapons_%", K::Penetration, M::Base, U::PercentPoints, TM::CHAOS),
         ("projectile_speed_additive_modifiers_also_apply_to_projectile_damage", K::Flag(F::ProjSpeedToDamage), M::Flag, U::Flat, TM::NONE),
@@ -908,6 +925,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_fire_damage", K::Flag(F::BrokenArmourAppliesToFire), M::Flag, U::Flat, TM::NONE),
         ("physical_damage_is_lucky", K::Flag(F::LuckyDamage), M::Flag, U::Flat, TM::PHYS),
         ("chaos_damage_can_freeze", K::Flag(F::ChaosCanFreeze), M::Flag, U::Flat, TM::NONE),
+        ("critical_strikes_ignore_positive_elemental_resistances", K::Flag(F::CritIgnorePositiveElemRes), M::Flag, U::Flat, TM::ELEM),
         ("gain_%_of_damage_as_physical_per_20_life_cost_up_to_40_%", K::LifeCostDamagePct, M::Inc, U::PercentPoints, TM::NONE),
         ("attack_added_physical_damage_%_of_life_cost", K::LifeCostDamagePct, M::Base, U::PercentPoints, TM::ATTACK),
         ("melee_range_+_with_sword", K::MeleeRange, M::Base, U::Flat, TM::SWORD),
@@ -933,6 +951,28 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("base_intimidate_effect_+%", K::IntimidateEffect, M::Inc, U::PercentPoints, TM::NONE),
         ("arrow_base_number_of_targets_to_pierce", K::ProjectileChains, M::Base, U::Flat, TM::BOW | TM::PROJECTILE),
     ])?;
+    reg.register_single(
+        "resolute_technique",
+        vec![
+            mflag(T::Player, F::AlwaysHit, TM::NONE, vec![]),
+            mflag(T::Player, F::CannotCrit, TM::NONE, vec![]),
+        ],
+    )?;
+    reg.register_single(
+        "damage_+%_per_5_of_your_lowest_attribute",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::PerStat {
+                stat: SR::LowestAttribute,
+                div: 5.0,
+                cap: None,
+            }],
+        )],
+    )?;
     reg.register_single("ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", vec![
         mt(T::Player, K::Armour, M::Base, U::Flat, TM::NONE, vec![Tag::PercentStat { stat: SR::BodyArmour, cap: None }]),
     ])?;

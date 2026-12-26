@@ -183,9 +183,10 @@ pub(crate) fn register_conversion_and_support_families(
         ("support_pinpoint_critical_strike_multiplier_+%_final", T::SupportedSkill, K::CritMult, M::More, U::PercentPoints, TM::NONE),
         ("support_rapid_decay_damage_over_time_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::DOT),
         ("support_swift_affliction_damaging_ailment_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::DAMAGING_AILMENT),
-        ("support_stronger_ignites_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
-        ("support_deadly_poison_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
-        ("support_deep_cuts_hit_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::NONE),
+        ("support_stronger_ignites_hit_damage_+%_final", T::SupportedSkill, K::HitDamage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deadly_poison_hit_damage_+%_final", T::SupportedSkill, K::HitDamage, M::More, U::PercentPoints, TM::NONE),
+        ("support_deep_cuts_hit_damage_+%_final", T::SupportedSkill, K::HitDamage, M::More, U::PercentPoints, TM::NONE),
+        ("support_multi_poison_poison_duration_+%_final", T::SupportedSkill, K::AilmentDuration, M::More, U::PercentPoints, TM::POISON),
         ("support_stronger_ignites_ignite_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::IGNITE),
         ("support_deadly_poison_poison_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::POISON),
         ("support_deep_cuts_bleeding_effect_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::BLEED),
@@ -378,6 +379,66 @@ pub(crate) fn register_conversion_and_support_families(
                 near_mult: 0.0,
                 far_mult: 1.0,
             }],
+        )],
+    )?;
+    reg.register_single(
+        "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::PROJECTILE,
+            vec![Tag::DistanceRamp {
+                near: 35.0,
+                far: 70.0,
+                near_mult: 1.0,
+                far_mult: 0.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "faster_poison_%_per_current_rage",
+        vec![mt(
+            T::SupportedSkill,
+            K::AilmentFaster,
+            M::Inc,
+            U::PercentPoints,
+            TM::POISON,
+            vec![Tag::PerVar {
+                var: V::Rage,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "empower_barrage_base_number_of_barrage_repeats",
+        vec![m(T::Player, K::BarrageRepeats, M::Base, U::Flat, TM::NONE)],
+    )?;
+    reg.register_single(
+        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge",
+        vec![mt(
+            T::Player,
+            K::BarrageRepeats,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            vec![Tag::PerVar {
+                var: V::FrenzyCharges,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "empower_barrage_damage_-%_final_with_repeated_projectiles",
+        vec![m(
+            T::Player,
+            K::BarrageRepeatDamage,
+            M::More,
+            U::NegatedPercent,
+            TM::NONE,
         )],
     )?;
     reg.register_single(
@@ -589,7 +650,7 @@ pub(crate) fn register_conversion_and_support_families(
         vec![
             m(
                 T::SupportedSkill,
-                K::Unmodeled,
+                K::SkillDuration,
                 M::More,
                 U::PercentPoints,
                 TM::NONE,

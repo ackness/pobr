@@ -56,7 +56,10 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "gem_barrier_red_grants_maximum_life_+%|gem_barrier_blue_grants_life_regeneration_rate_+%|",
     "gem_barrier_blue_grants_mana_regeneration_rate_+%|gem_barrier_green_grants_energy_shield_delay_-%|",
     "gem_barrier_green_grants_evasion_rating_+%|gem_barrier_green_grants_physical_damage_reduction_rating_+%|",
-    "skill_mana_degeneration_per_minute"
+    "skill_mana_degeneration_per_minute|",
+    "empower_barrage_base_number_of_barrage_repeats|",
+    "empower_barrage_number_of_barrage_repeats_per_frenzy_charge|",
+    "empower_barrage_damage_-%_final_with_repeated_projectiles"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
@@ -89,7 +92,11 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
     "base_cultural_banner_initial_spawned_object_count|cultural_standard_limit|",
     "skill_withering_presence_frequency_ms|active_skill_ignite_proliferation_delay_ms|",
-    "flamewalker_ignite_proliferation_radius|base_active_skill_buff_stack_gain_frequency_ms"
+    "flamewalker_ignite_proliferation_radius|base_active_skill_buff_stack_gain_frequency_ms|",
+    "active_skill_ignore_setting_aim_stance|",
+    "base_osm_duration|empowered_barrage_maximum_cooldown_ms|empower_barrage_cooldown_%_of_attack_time|",
+    "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
+    "movement_speed_while_performing_action_locked_duration_%"
 );
 const BUFF_SUP_PLAYER_MAP: &str = concat!(
     "support_clarity_mana_regeneration_rate_+%:mana_regeneration_rate_+%|",
@@ -109,6 +116,19 @@ const OFF_HAND_SHIELD_STATS: [&str; 6] = [
     "off_hand_maximum_added_physical_damage_per_15_shield_armour",
     "off_hand_minimum_added_physical_damage_per_5_shield_armour",
     "off_hand_maximum_added_physical_damage_per_5_shield_armour",
+];
+
+const MAIN_HAND_UNARMED_STATS: [&str; 10] = [
+    "main_hand_weapon_minimum_physical_damage",
+    "main_hand_weapon_maximum_physical_damage",
+    "main_hand_weapon_minimum_fire_damage",
+    "main_hand_weapon_maximum_fire_damage",
+    "main_hand_weapon_minimum_cold_damage",
+    "main_hand_weapon_maximum_cold_damage",
+    "main_hand_weapon_minimum_lightning_damage",
+    "main_hand_weapon_maximum_lightning_damage",
+    "main_hand_weapon_minimum_chaos_damage",
+    "main_hand_weapon_maximum_chaos_damage",
 ];
 
 fn rate_from_ms(ms: impl Into<f64>) -> f64 {
@@ -217,7 +237,8 @@ fn is_metadata_implicit(s: &str) -> bool {
         "base_deal_no_damage|spell_damage_modifiers_apply_to_skill_dot|skill_does_not_pathfind|",
         "summoned_monsters_are_minions|curse_apply_as_aura|inflict_decay_as_dot_child_buff|",
         "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll|",
-        "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active"
+        "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active|",
+        "poison_duration_is_skill_duration"
     );
     PFX.split('|').any(|p| s.starts_with(p)) || EXACT.split('|').any(|e| s == e)
 }
@@ -267,7 +288,8 @@ fn collect_skill_slots(
                 || (!s.starts_with("spell_minimum_base_")
                     && !s.starts_with("spell_maximum_base_")
                     && s != "base_chaos_damage_to_deal_per_minute"
-                    && !OFF_HAND_SHIELD_STATS.contains(&s))
+                    && !OFF_HAND_SHIELD_STATS.contains(&s)
+                    && !MAIN_HAND_UNARMED_STATS.contains(&s))
         })
         .map(|(s, v)| global_slot(s, v))
         .chain(
@@ -377,6 +399,34 @@ pub(crate) fn resolve_build_with_pack(
         ctx.out.active_minion_skill_types = m.skill_types.clone();
     }
     ctx.resolve_linked_supports();
+    // Resolve `use{Power,Frenzy,Endurance}Charges` flags to actual max charge counts
+    // (3 + max_*_charges from passives/items) before Eviscerate/Barrage consume them.
+    for (ci, (stat, var)) in [
+        ("max_power_charges", crate::rules::ScenarioVar::PowerCharges),
+        (
+            "max_frenzy_charges",
+            crate::rules::ScenarioVar::FrenzyCharges,
+        ),
+        (
+            "max_endurance_charges",
+            crate::rules::ScenarioVar::EnduranceCharges,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if ctx.out.use_max_charges[ci] {
+            let bonus: f64 = ctx
+                .out
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .filter(|s| s.stat_id == stat)
+                .map(|s| s.value)
+                .sum();
+            ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
+        }
+    }
     let (p_bonus, p_q_bonus, m_bonus) = ctx.strip_gem_level_bonuses();
     if let Some((eid, lv)) = &build.skill_level {
         ctx.resolve_skill_level(eid, *lv, p_bonus, p_q_bonus);
@@ -1229,6 +1279,83 @@ impl<'a> ResolveCtx<'a> {
                     }];
                     out.weapon_quality = [0.0, 0.0];
                 }
+            } else {
+                let mh = MAIN_HAND_UNARMED_STATS.map(skill_stat);
+                let has_mh = (0..5).any(|i| mh[i * 2] > 0.0 || mh[i * 2 + 1] > 0.0);
+                if has_mh {
+                    let aps_ms = if rec.attack_time_ms > 0 {
+                        f64::from(rec.attack_time_ms)
+                    } else {
+                        f64::from(rec.cast_time_ms)
+                    };
+                    out.weapons = vec![WeaponSpec {
+                        slot: SlotKind::WeaponMain,
+                        base_phys_min: mh[0],
+                        base_phys_max: mh[1].max(mh[0]),
+                        base_aps: rate_from_ms(aps_ms),
+                        base_crit_pct: rec
+                            .attack_crit_chance
+                            .map_or(5.0, |bp| f64::from(bp) / 100.0),
+                        ..Default::default()
+                    }];
+                    out.weapon_quality = [0.0, 0.0];
+                }
+            }
+        }
+        // Populate SkillLifeCost when life-cost conversion (Atalui's Bloodletting / Blood Magic)
+        // is active and the caller did not specify an explicit SkillLifeCost override.
+        if rec.base_mana_cost > 0
+            && !out
+                .scenario
+                .vars
+                .contains_key(&crate::rules::ScenarioVar::SkillLifeCost)
+        {
+            let mut life_instead_pct = 0.0_f64;
+            let mut blood_magic = false;
+            let mut cost_eff_inc = 0.0_f64;
+            let mut cost_more = 1.0_f64;
+            for p in &out.packets {
+                for s in &p.slots {
+                    match s.stat_id.as_str() {
+                        "base_skill_cost_life_instead_of_mana_%" => life_instead_pct += s.value,
+                        "keystone_blood_magic" if s.value != 0.0 => blood_magic = true,
+                        "base_mana_cost_-%" | "base_mana_cost_efficiency_+%" => {
+                            cost_eff_inc += s.value
+                        }
+                        "blood_magic_skill_life_cost_+%_final"
+                        | "support_inspiration_cost_+%_final" => {
+                            cost_more *= (1.0 + s.value / 100.0).max(0.0);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if blood_magic {
+                life_instead_pct = 100.0;
+            }
+            if life_instead_pct > 0.0 {
+                let mut sup_cost_mult = 1.0_f64;
+                for sup in &out.linked_supports {
+                    if let Some(sl) = pack
+                        .find_skill_level(sup, 0, 1)
+                        .or_else(|| pack.skill_level_slice(sup, 0).first())
+                        && sl.cost_multiplier > 0
+                    {
+                        sup_cost_mult *= f64::from(sl.cost_multiplier) / 100.0;
+                    }
+                }
+                let eff_mult = (1.0 - cost_eff_inc / 100.0).max(0.0);
+                let life_cost = (f64::from(rec.base_mana_cost)
+                    * sup_cost_mult
+                    * eff_mult
+                    * cost_more
+                    * (life_instead_pct / 100.0).min(1.0))
+                .round();
+                if life_cost > 0.0 {
+                    out.scenario
+                        .vars
+                        .insert(crate::rules::ScenarioVar::SkillLifeCost, life_cost);
+                }
             }
         }
         out.skill_attack_speed_multiplier =
@@ -1246,6 +1373,17 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            for (i, e) in ["fire", "cold", "lightning", "chaos"]
+                .into_iter()
+                .enumerate()
+            {
+                let lo = skill_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2]);
+                let hi = skill_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2 + 1]).max(lo);
+                if hi > 0.0 {
+                    slots.push(global_slot(format!("attack_minimum_added_{e}_damage"), lo));
+                    slots.push(global_slot(format!("attack_maximum_added_{e}_damage"), hi));
+                }
+            }
             // Companion-only base attributes (e.g. SquireCompanionPlayer's `additional_all_attributes`)
             // belong to the companion via `resolve_squire()`, never the player's own attribute pool.
             if set
@@ -1313,7 +1451,15 @@ impl<'a> ResolveCtx<'a> {
                     .copied()
                     .unwrap_or(1.0)
                     .max(1.0);
-                let strikes = (per_charge.max(1.0) * charges).max(1.0);
+                let charge_double_pct: f64 = out
+                    .packets
+                    .iter()
+                    .flat_map(|p| &p.slots)
+                    .filter(|s| s.stat_id == "chance_%_to_double_effect_of_removing_charges")
+                    .map(|s| s.value)
+                    .sum();
+                let eff_charges = charges * (1.0 + charge_double_pct.max(0.0) / 100.0);
+                let strikes = (per_charge.max(1.0) * eff_charges).max(1.0);
                 let mut per_flicker_dmg = 0.0_f64;
                 for sl in &mut slots {
                     if sl.stat_id == "eviscerate_attack_speed_+%_final_while_flickering" {
@@ -1771,6 +1917,7 @@ impl<'a> ResolveCtx<'a> {
             let mut q_bonus = 0u16;
             let mut sup_aura_eff = 0.0_f64;
             let mut herald_eff_mult = 1.0_f64;
+            let mut charge_eff_mult = 1.0_f64;
             if let Some(sups) = buff_sup_map.get(&eff)
                 && let Some(bss) = pack.primary_skill_set(&eff)
             {
@@ -1816,6 +1963,9 @@ impl<'a> ResolveCtx<'a> {
                                 if has_ci(&bss.skill_types, "Herald") =>
                             {
                                 herald_eff_mult *= (1.0 + *v / 100.0).max(0.0)
+                            }
+                            "chance_%_to_double_effect_of_removing_charges" => {
+                                charge_eff_mult += (*v).max(0.0) / 100.0;
                             }
                             _ => {}
                         }
@@ -1996,7 +2146,13 @@ impl<'a> ResolveCtx<'a> {
                     {
                         *v = v.clamp(0.0, 300.0);
                     }
-                    slots.push(global_slot(sid, val));
+                    let eff_val =
+                        if sid == "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" {
+                            val * charge_eff_mult
+                        } else {
+                            val
+                        };
+                    slots.push(global_slot(sid, eff_val));
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }

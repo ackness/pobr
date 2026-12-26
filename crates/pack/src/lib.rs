@@ -350,12 +350,16 @@ fn compile_game_pack_inner(
 
     let mut effect_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
     let mut cast_time_by_effect_row: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut mana_cost_idx_by_effect_row: BTreeMap<usize, usize> = BTreeMap::new();
     let mut stat_sets_by_effect_row: BTreeMap<usize, Vec<(u8, usize)>> = BTreeMap::new();
     let mut skill_sets = Vec::new();
     for row in ge_table.rows {
         let ge = row.values;
         effect_ids_by_row.insert(row.row, ge.id.clone());
         cast_time_by_effect_row.insert(row.row, ge.cast_time);
+        if let Some(pos) = ge.cost_types.iter().position(|&ct| ct == 0) {
+            mana_cost_idx_by_effect_row.insert(row.row, pos);
+        }
         let mut refs: Vec<(u8, usize, bool)> = Vec::new();
         if let Some(primary) = ge.stat_set {
             refs.push((0, primary, true));
@@ -524,6 +528,7 @@ fn compile_game_pack_inner(
         &mod_ids_by_row,
         &effect_ids_by_row,
         &cast_time_by_effect_row,
+        &mana_cost_idx_by_effect_row,
         &stat_sets_by_effect_row,
         &stat_by_row,
     )?;
@@ -665,6 +670,8 @@ struct GrantedEffectRow {
     added_minion_active_skill_types: Vec<usize>,
     #[serde(rename = "IgnoreMinionTypes", default)]
     ignore_minion_types: bool,
+    #[serde(rename = "CostTypes", default)]
+    cost_types: Vec<usize>,
 }
 
 #[derive(Deserialize)]

@@ -43,6 +43,7 @@ pub(crate) fn compile_domains(
     mod_ids_by_row: &BTreeMap<usize, String>,
     effect_ids_by_row: &BTreeMap<usize, String>,
     cast_time_by_effect_row: &BTreeMap<usize, u32>,
+    mana_cost_idx_by_effect_row: &BTreeMap<usize, usize>,
     stat_sets_by_effect_row: &BTreeMap<usize, Vec<(u8, usize)>>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<CompiledDomains, String> {
@@ -52,6 +53,7 @@ pub(crate) fn compile_domains(
         members,
         effect_ids_by_row,
         cast_time_by_effect_row,
+        mana_cost_idx_by_effect_row,
         stat_sets_by_effect_row,
         stat_by_row,
     )?;
@@ -276,6 +278,7 @@ fn compile_skill_levels(
     members: &BTreeMap<&str, Vec<u8>>,
     effect_ids_by_row: &BTreeMap<usize, String>,
     cast_time_by_effect_row: &BTreeMap<usize, u32>,
+    mana_cost_idx_by_effect_row: &BTreeMap<usize, usize>,
     stat_sets_by_effect_row: &BTreeMap<usize, Vec<(u8, usize)>>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<Vec<SkillLevelRecord>, String> {
@@ -371,6 +374,10 @@ fn compile_skill_levels(
             )
         })?;
         let cast_time_ms = cast_time_by_effect_row.get(&ge_row).copied().unwrap_or(0);
+        let base_mana_cost = mana_cost_idx_by_effect_row
+            .get(&ge_row)
+            .and_then(|&idx| v.cost_amounts.get(idx).copied())
+            .unwrap_or(0);
         let sets = stat_sets_by_effect_row
             .get(&ge_row)
             .map(Vec::as_slice)
@@ -393,6 +400,7 @@ fn compile_skill_levels(
             cooldown_ms: v.cooldown,
             stored_uses: v.stored_uses,
             cost_multiplier: v.cost_multiplier,
+            base_mana_cost,
             base_multiplier: primary_vals.map(|t| t.0),
             attack_crit_chance: primary_vals.map(|t| t.1),
             spell_crit_chance: primary_vals.map(|t| t.2),
@@ -419,6 +427,7 @@ fn compile_skill_levels(
                     cooldown_ms: v.cooldown,
                     stored_uses: v.stored_uses,
                     cost_multiplier: v.cost_multiplier,
+                    base_mana_cost,
                     base_multiplier: Some(vals.0),
                     attack_crit_chance: Some(vals.1),
                     spell_crit_chance: Some(vals.2),
@@ -711,6 +720,8 @@ struct GeplRow {
     stored_uses: u16,
     #[serde(rename = "CostMultiplier", default)]
     cost_multiplier: i32,
+    #[serde(rename = "CostAmounts", default)]
+    cost_amounts: Vec<i32>,
 }
 
 #[derive(Deserialize)]

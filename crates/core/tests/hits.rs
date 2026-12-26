@@ -6,8 +6,8 @@ use std::fs;
 use std::sync::Arc;
 
 use pobr_core::{
-    BuildSpec, ConditionKey, GamePack, MetricId, Provenance, ScenarioInput, Session, SlotKind,
-    SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, ConditionKey, GamePack, MetricId, Provenance, ScenarioInput, ScenarioVar, Session,
+    SlotKind, SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
 };
 
 fn load_pack() -> Option<Arc<GamePack>> {
@@ -879,7 +879,9 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
             ..Default::default()
         };
         if slammed {
-            b.scenario.conditions.insert(ConditionKey::ShieldWallSlammed);
+            b.scenario
+                .conditions
+                .insert(ConditionKey::ShieldWallSlammed);
         }
         b
     };
@@ -1977,4 +1979,275 @@ fn codex_recheck_regressions() {
     assert!(r_dw_bleed.complete);
     // Only off-hand (100 phys) has local 25% bleed -> 100 * 0.15 * 0.25 = 3.75 (NOT 37.5 from main hand!).
     approx(r_dw_bleed.metrics[&MetricId::BleedDps], 3.75);
+}
+
+#[test]
+fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
+    // 1. SupportDeadlyPoisonPlayerTwo `-30%` less Hit damage reduces MainHandAvgHit
+    //    WITHOUT cutting PoisonDps (ailment base hit uses pre-HitDamage damaging_hit).
+    let mut base_poison = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
+        skill_can_poison: true,
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("poison_100".into()),
+            domain: SourceDomain::Passive,
+            slots: vec![StatSlot {
+                stat_id: "base_chance_to_poison_on_hit_%".into(),
+                value: 100.0,
+                is_local: false,
+            }],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    };
+    base_poison.scenario.vars.insert(ScenarioVar::Rage, 20.0);
+    let r_p0 = Session::open(base_poison.clone())
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    let mut with_dp = base_poison.clone();
+    with_dp.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("deadly_poison".into()),
+        domain: SourceDomain::Passive,
+        slots: vec![
+            StatSlot {
+                stat_id: "support_deadly_poison_hit_damage_+%_final".into(),
+                value: -30.0,
+                is_local: false,
+            },
+            StatSlot {
+                stat_id: "faster_poison_%_per_current_rage".into(),
+                value: 1.0,
+                is_local: false,
+            },
+        ],
+        provenance: Provenance::default(),
+    });
+    let r_p1 = Session::open(with_dp)
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    assert!(r_p0.complete && r_p1.complete);
+    approx(
+        r_p1.metrics[&MetricId::MainHandAvgHit],
+        r_p0.metrics[&MetricId::MainHandAvgHit] * 0.70,
+    );
+    // Pre-HitDamage poison base unchanged, scaled +20% faster from 20 Rage (Tacati's Ire).
+    approx(
+        r_p1.metrics[&MetricId::PoisonDps],
+        r_p0.metrics[&MetricId::PoisonDps] * 1.20,
+    );
+
+    // 2. Resolute Technique (`AlwaysHit` + `CannotCrit`) and `CritIgnorePositiveElemRes` +
+    //    `attack_crit_chance_override_%`.
+    let r_rt = Session::open(BuildSpec {
+        weapons: vec![WeaponSpec {
+            base_crit_pct: 50.0,
+            ..weapon(SlotKind::WeaponMain, 100.0, 100.0)
+        }],
+        scenario: ScenarioInput {
+            enemy_evasion: Some(50_000.0),
+            ..Default::default()
+        },
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("rt".into()),
+            domain: SourceDomain::Passive,
+            slots: vec![StatSlot {
+                stat_id: "resolute_technique".into(),
+                value: 1.0,
+                is_local: false,
+            }],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::CritChance, MetricId::CombinedDps]);
+    assert!(r_rt.complete);
+    approx(r_rt.metrics[&MetricId::CritChance], 0.0);
+    // AlwaysHit overrides 50k enemy evasion, CannotCrit removes crit -> exact 100.0 DPS.
+    approx(r_rt.metrics[&MetricId::CombinedDps], 100.0);
+
+    let r_crit_ign = Session::open(BuildSpec {
+        weapons: vec![WeaponSpec {
+            base_crit_pct: 5.0,
+            ..weapon(SlotKind::WeaponMain, 0.0, 0.0)
+        }],
+        scenario: ScenarioInput {
+            apply_crit_average: true,
+            enemy_resists: [0.0, 50.0, 50.0, 50.0, 0.0],
+            ..Default::default()
+        },
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("crit_ign".into()),
+            domain: SourceDomain::Passive,
+            slots: vec![
+                StatSlot {
+                    stat_id: "attack_minimum_added_cold_damage".into(),
+                    value: 100.0,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "attack_maximum_added_cold_damage".into(),
+                    value: 100.0,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "attack_crit_chance_override_%".into(),
+                    value: 50.0,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "critical_strikes_ignore_positive_elemental_resistances".into(),
+                    value: 1.0,
+                    is_local: false,
+                },
+            ],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit, MetricId::CritChance]);
+    assert!(r_crit_ign.complete);
+    approx(r_crit_ign.metrics[&MetricId::CritChance], 0.50);
+    // 50% non-crit at 50% res (100 * 0.5 = 50) + 50% crit ignoring positive res (100 * 2.0 = 200) -> 125.
+    approx(r_crit_ign.metrics[&MetricId::MainHandAvgHit], 125.0);
+
+    // 3. Pack-backed checks: BarragePlayer on Barrageable vs non-Barrageable + Point Blank on projectile +
+    //    auto-derived SkillLifeCost feeding SupportAtaluiBloodlettingPlayer.
+    let Some(pack) = load_pack() else {
+        return;
+    };
+    let barrage_eval = |skill: &str, q: u16, frenzy: f64, heightened: bool| {
+        let mut sc = ScenarioInput::default();
+        if frenzy > 0.0 {
+            sc.vars.insert(ScenarioVar::FrenzyCharges, frenzy);
+        }
+        Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+                skill_level: Some((skill.into(), 20)),
+                active_buffs: vec![("BarragePlayer".into(), 20)],
+                active_buff_qualities: if q > 0 {
+                    vec![("BarragePlayer".into(), q)]
+                } else {
+                    vec![]
+                },
+                active_buff_supports: if heightened {
+                    vec![(
+                        "BarragePlayer".into(),
+                        "SupportHeightenedChargesPlayer".into(),
+                    )]
+                } else {
+                    vec![]
+                },
+                scenario: sc,
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[
+            MetricId::CombinedDps,
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedAps,
+        ])
+    };
+    // IceShotPlayer is Barrageable: Q0 (2 repeats * 0.50) -> 2.00x; Q20 (2 repeats * 0.55) -> 2.10x;
+    // Q20 + 3 Frenzy + HeightenedCharges (2 + 3*1.25 = 5.75 repeats * 0.55) -> 4.1625x.
+    let r_b0 = barrage_eval("IceShotPlayer", 0, 0.0, false);
+    let r_b20 = barrage_eval("IceShotPlayer", 20, 0.0, false);
+    let r_bf = barrage_eval("IceShotPlayer", 20, 3.0, true);
+    let mult = |r: &pobr_core::EvalReport| {
+        r.metrics[&MetricId::CombinedDps]
+            / (r.metrics[&MetricId::MainHandAvgHit] * r.metrics[&MetricId::CombinedAps])
+    };
+    approx(mult(&r_b0), 2.00);
+    approx(mult(&r_b20), 2.10);
+    approx(mult(&r_bf), 4.1625);
+
+    // ShieldWallPlayer is NOT Barrageable -> Barrage must NOT multiply its DPS.
+    let r_non_barrage = Session::open_with_pack(
+        BuildSpec {
+            equipped_bases: vec![(
+                SlotKind::WeaponOff,
+                "Metadata/Items/Armours/Shields/FourShieldStr1".into(),
+            )],
+            skill_level: Some(("ShieldWallPlayer".into(), 20)),
+            active_buffs: vec![("BarragePlayer".into(), 20)],
+            skip_base_implicits: true,
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[
+        MetricId::CombinedDps,
+        MetricId::MainHandAvgHit,
+        MetricId::CombinedAps,
+    ]);
+    approx(mult(&r_non_barrage), 1.0);
+
+    // Point Blank on IceShotPlayer (Projectile) at 2.0m (20 units) gives full +20% more vs 7.0m (70 units).
+    let pb_eval = |dist: f64| {
+        Session::open_with_pack(
+            BuildSpec {
+                weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+                skill_level: Some(("IceShotPlayer".into(), 20)),
+                scenario: ScenarioInput {
+                    enemy_distance: Some(dist),
+                    ..Default::default()
+                },
+                packets: vec![SourcePacket {
+                    instance_id: SourceInstanceId("pb".into()),
+                    domain: SourceDomain::Passive,
+                    slots: vec![StatSlot {
+                        stat_id:
+                            "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases"
+                                .into(),
+                        value: 20.0,
+                        is_local: false,
+                    }],
+                    provenance: Provenance::default(),
+                }],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit])
+    };
+    approx(
+        pb_eval(20.0).metrics[&MetricId::MainHandAvgHit]
+            / pb_eval(70.0).metrics[&MetricId::MainHandAvgHit],
+        1.20,
+    );
+
+    // Auto-derived SkillLifeCost feeds SupportAtaluiBloodlettingPlayer when base_mana_cost > 0.
+    let atalui_pack = pack
+        .find_skill_level("CometPlayer", 0, 20)
+        .is_some_and(|l| l.base_mana_cost > 0);
+    if atalui_pack {
+        let eval_comet = |with_atalui: bool| {
+            Session::open_with_pack(
+                BuildSpec {
+                    skill_level: Some(("CometPlayer".into(), 20)),
+                    linked_supports: if with_atalui {
+                        vec!["SupportAtaluiBloodlettingPlayer".into()]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::MainHandAvgHit])
+        };
+        let hit0 = eval_comet(false).metrics[&MetricId::MainHandAvgHit];
+        let hit1 = eval_comet(true).metrics[&MetricId::MainHandAvgHit];
+        assert!(
+            hit1 > hit0 * 1.05,
+            "Atalui's Bloodletting with auto-derived SkillLifeCost must boost Comet hit: {hit0} -> {hit1}"
+        );
+    }
 }
