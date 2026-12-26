@@ -441,7 +441,9 @@ export function clearPaperSlotBase(
 function clearSlotSources(next: BuildSpec, slot: PaperSlotId, previousId?: string) {
   const keep = (entry: { instance_id: string }) =>
     !matchesSlotPacket(entry.instance_id, slot, previousId);
-  if (next.packets) next.packets = next.packets.filter(keep);
+  if (next.packets) next.packets = next.packets.filter(
+    (p) => keep(p) && !p.provenance?.reflection?.some((id) => matchesSlotPacket(id, slot, previousId)),
+  );
   if (next.import_unsupported) next.import_unsupported = next.import_unsupported.filter(keep);
 }
 

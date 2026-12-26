@@ -452,6 +452,7 @@ export interface SourceSlot {
 }
 
 export interface SourceProvenance {
+  reflection?: [string, string];
   entity_id: string;
   origin: string;
   raw_text?: string | null;

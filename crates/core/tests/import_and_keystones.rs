@@ -3126,6 +3126,56 @@ Implicits: 0
         .map(|s| s.value)
         .sum();
     approx(ring_life, 275.0, 1e-6);
+    let b = &imp.build;
+    assert_eq!(
+        b.equipped_bases
+            .iter()
+            .filter(|(_, id)| id.contains("/Rings/"))
+            .count(),
+        2
+    );
+    let (marker, src) = b
+        .packets
+        .iter()
+        .find_map(|p| p.provenance.reflection.as_ref())
+        .unwrap();
+    let session = Session::open_with_pack(b.clone(), pack.clone()).unwrap();
+    let metric = MetricId::MaxLife;
+    let both = session.eval(&[metric]);
+    assert!(
+        !both
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_ring_duplicate_other_ring")
+    );
+    let without = |id: &SourceInstanceId| {
+        session.eval_patched(
+            &[BuildPatch::RemovePacket {
+                instance_id: id.clone(),
+            }],
+            &[metric],
+        )
+    };
+    let no_mirror = without(marker);
+    let no_source = without(src);
+    assert!(
+        no_source
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_ring_duplicate_other_ring")
+    );
+    approx(
+        both.metrics[&metric] - no_mirror.metrics[&metric],
+        150.0,
+        1e-6,
+    );
+    approx(
+        both.metrics[&metric] - no_source.metrics[&metric],
+        275.0,
+        1e-6,
+    );
 
     // When pack has spirit_reservation & passive pos, verify Atziri OnLowLife and Against the Darkness DPS boost.
     let has_v4_pack = pack

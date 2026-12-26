@@ -115,6 +115,9 @@ pub enum StatOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Provenance {
     pub entity_id: String,
+    /// Imported ring copy depends on both the reflection modifier and the opposite line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflection: Option<(SourceInstanceId, SourceInstanceId)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_text: Option<String>,
     #[serde(default)]

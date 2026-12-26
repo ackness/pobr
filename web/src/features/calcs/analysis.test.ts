@@ -168,6 +168,19 @@ const report: EvalReport = {
   ),
 };
 
+test("a reflected line belongs to the mirror for attribution", () => {
+  const marker = "import_item_19_1";
+  const original = "import_item_18_2";
+  const copy = packet(original + "_reflected");
+  const { byInstance } = inspectSources({
+    catalog: null, slotItemIds: { ring1: "18", ring2: "19" }, slotItemTexts: {}, jewelSocketItemIds: {},
+    build: { ...createBlankBuild(), packets: [packet(original), packet(marker),
+      { ...copy, provenance: { ...copy.provenance, reflection: [marker, original] } }] },
+  }, report);
+  expect(byInstance.get(copy.instance_id)?.id).toBe("ring2");
+  expect(byInstance.get(original)?.id).toBe("ring1");
+});
+
 test("a single Ring 2 keeps its implicit and item packet in one probe", () => {
   const { sources } = inspectSources({
     catalog: null, slotItemIds: { ring2: "18" }, slotItemTexts: {}, jewelSocketItemIds: {},

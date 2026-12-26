@@ -377,6 +377,7 @@ pub(crate) fn resolve_build_with_pack(
     };
     ctx.out.packets.retain(|p| keep(&p.instance_id));
     ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
+    resolve_ring_copies(ctx.out);
     if !ctx.out.allocated_passives.is_empty()
         || !ctx.out.passive_attribute_choices.is_empty()
         || !ctx.out.passive_variant_overrides.is_empty()
@@ -705,6 +706,70 @@ fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
         !had || !pkt.slots.is_empty()
     });
     sum
+}
+
+// A packet or base removal invalidates both sides of an imported reflection.
+// Unpaired modifiers stay in the normal binding path and fail closed.
+fn resolve_ring_copies(build: &mut BuildSpec) {
+    use crate::build_code::REFLECT_RING;
+    if !build
+        .packets
+        .iter()
+        .any(|p| p.provenance.reflection.is_some())
+    {
+        return;
+    }
+    let rings = build
+        .equipped_bases
+        .iter()
+        .filter(|(slot, id)| *slot == SlotKind::Jewellery && id.contains("/Rings/"))
+        .count();
+    let originals: BTreeMap<_, _> = build
+        .packets
+        .iter()
+        .filter(|p| {
+            p.provenance.reflection.is_none()
+                && matches!(
+                    p.domain,
+                    SourceDomain::Clipboard {
+                        slot: SlotKind::Jewellery,
+                        ..
+                    } | SourceDomain::Item {
+                        slot: SlotKind::Jewellery,
+                        ..
+                    }
+                )
+        })
+        .map(|p| (&p.instance_id, p))
+        .collect();
+    let mut matched = BTreeSet::new();
+    let mut copies = BTreeSet::new();
+    if rings >= 2 {
+        for p in &build.packets {
+            if let Some((owner, source)) = &p.provenance.reflection
+                && owner != source
+                && originals.get(owner).is_some_and(
+                    |m| matches!(&m.slots[..], [s] if s.stat_id == REFLECT_RING && s.value == 1.0),
+                )
+                && let Some(src) = originals.get(source)
+                && p.domain == src.domain
+                && p.slots
+                    .iter()
+                    .map(|s| &s.stat_id)
+                    .eq(src.slots.iter().map(|s| &s.stat_id))
+            {
+                matched.insert(owner.clone());
+                copies.insert(p.instance_id.clone());
+            }
+        }
+    }
+    build.packets.retain(|p| {
+        if p.provenance.reflection.is_some() {
+            copies.contains(&p.instance_id)
+        } else {
+            !matched.contains(&p.instance_id)
+        }
+    });
 }
 
 /// Scales equipped quiver packets by total `quiver_mod_effect_+%` and strips the meta-stat.

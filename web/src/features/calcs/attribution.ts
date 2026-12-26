@@ -110,8 +110,9 @@ export function inspectSources(
       return source("buffs", key);
     return source("other", instance);
   }
-  for (const { instance_id, domain } of build.packets ?? []) {
-    const s = domain?.slot === "jewel" ? source("jewels", instance_id) : locate(instance_id);
+  for (const { instance_id, domain, provenance } of build.packets ?? []) {
+    const owner = provenance?.reflection?.[0] ?? instance_id;
+    const s = domain?.slot === "jewel" ? source("jewels", instance_id) : locate(owner);
     byInstance.set(instance_id, s);
     s.patches.push({ op: "remove_packet", instance_id });
   }

@@ -226,7 +226,7 @@ pub(crate) fn import_build_xml(
         build.scenario.conditions.insert(*ck);
     }
     let mut seen_item_ids = BTreeSet::new();
-    let (mut equipped_slots, slot_jewels, squire_slots, equip_jewels, active_flasks) =
+    let (equipped_slots, slot_jewels, squire_slots, equip_jewels, active_flasks) =
         parse_equipped_slots(
             active_item_set,
             eff_ws,
@@ -234,23 +234,6 @@ pub(crate) fn import_build_xml(
             &mut seen_item_ids,
             &mut unsup,
         );
-    let item_ok = |id: &str| items_by_id.get(id).and_then(|r| r.as_deref().ok());
-    if let (Some(r1), Some(r2)) = (
-        meta.slot_item_ids.get("Ring 1"),
-        meta.slot_item_ids.get("Ring 2"),
-    ) {
-        let kt = |id: &str| item_ok(id).is_some_and(|t| t.contains("Reflects opposite Ring"));
-        if kt(r1) != kt(r2) {
-            let (pick, mirror_num) = if kt(r1) { (r2, 1u8) } else { (r1, 2u8) };
-            equipped_slots.push((
-                SlotKind::Jewellery,
-                "/Rings/",
-                pick.clone(),
-                Some(mirror_num),
-            ));
-        }
-    }
-
     // Spec.nodes contains all allocations. Only the effective weapon set contributes to evaluation.
     if let Some(spec) = spec {
         let mut inactive = BTreeSet::new();
@@ -408,6 +391,7 @@ pub(crate) fn import_build_xml(
             }
         }
     }
+    reflect_ring(&mut build.packets, &mut ring_pkt_ranges);
     // Apply Ingenuity ring-effect bonuses, Mystic Attunement (`equipped_jewellery_effect_of_bonuses_+%`),
     // and Arcane Archery (`keystone_arcane_archery` 50% less bonuses from equipped Wand while wielding a Bow).
     let (mut r1_eff, mut r2_eff, mut jew_eff, mut arcane_archery) =
@@ -443,6 +427,9 @@ pub(crate) fn import_build_xml(
         for &(lo, hi) in ranges {
             for p in &mut pkts[lo..hi] {
                 for s in &mut p.slots {
+                    if s.stat_id == REFLECT_RING {
+                        continue;
+                    }
                     let scaled = s.value * mult;
                     s.value = if (s.value - s.value.round()).abs() < 1e-9 {
                         (scaled + scaled.signum() * 1e-9).trunc()
@@ -685,6 +672,38 @@ pub(crate) fn import_build_xml(
         },
         build,
     })
+}
+
+pub(crate) const REFLECT_RING: &str = "local_ring_duplicate_other_ring";
+
+// Copy decoded bonuses before each side's jewellery scaling. The physical items,
+// corruption count and socket contents must each be imported only once.
+fn reflect_ring(packets: &mut Vec<SourcePacket>, rings: &mut [Vec<(usize, usize)>; 2]) {
+    let [[(a, b)], [(c, d)]] = rings.each_ref().map(Vec::as_slice) else {
+        return;
+    };
+    let marker = |span: &[SourcePacket]| {
+        span.iter()
+            .find(|p| {
+                p.slots
+                    .iter()
+                    .any(|s| s.stat_id == REFLECT_RING && s.value == 1.0)
+            })
+            .map(|p| p.instance_id.clone())
+    };
+    let (side, owner, range) = match (marker(&packets[*a..*b]), marker(&packets[*c..*d])) {
+        (Some(id), None) => (0, id, *c..*d),
+        (None, Some(id)) => (1, id, *a..*b),
+        _ => return,
+    };
+    let start = packets.len();
+    for i in range {
+        let mut copy = packets[i].clone();
+        copy.provenance.reflection = Some((owner.clone(), copy.instance_id.clone()));
+        copy.instance_id.0.push_str("_reflected");
+        packets.push(copy);
+    }
+    rings[side].push((start, packets.len()));
 }
 
 struct ItemDecodeSink<'a> {
