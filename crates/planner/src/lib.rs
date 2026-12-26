@@ -172,7 +172,11 @@ pub fn ablate(session: &Session, metric: MetricId) -> Vec<AblationRow> {
     let base = session.eval(&[metric]);
     let baseline = base.metrics[&metric];
     let mut rows = Vec::new();
-    let mut probe = |kind: &str, id: String, patch| {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut probe = |kind: &'static str, id: String, patch| {
+        if !seen.insert((kind, id.clone())) {
+            return;
+        }
         let after = session.eval_patched(&[patch], &[metric]);
         let without = after.metrics[&metric];
         let impact = baseline - without;

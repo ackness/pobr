@@ -2618,6 +2618,39 @@ Implicits: 0
     );
     assert!(!r_sk_with_sq.complete);
 
+    // A native link preview cannot claim missing group reservation inputs or arbitrary stats.
+    for (gem, reason) in [
+        ("LightningBoltPlayer", "non_support_linked_skill"),
+        ("SupportAtzirisCommunionPlayer", "unmodeled_buff_support"),
+        ("SupportAddedChaosDamagePlayer", "unmodeled_buff_support"),
+    ] {
+        let session = Session::open_with_pack(
+            BuildSpec {
+                active_buffs: vec![("HeraldOfIcePlayer".into(), 20)],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let report = session.eval_patched(
+            &[BuildPatch::LinkSupport {
+                id: gem.into(),
+                buffs: vec!["HeraldOfIcePlayer".into()],
+            }],
+            &[MetricId::MaxLife],
+        );
+        assert!(!report.complete);
+        assert!(
+            report
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == reason && u.instance_id.0.ends_with(gem)),
+            "{gem}"
+        );
+        assert!(session.build().active_buff_supports.is_empty());
+    }
+
     // Codex Wave-2 P1 #6: Orphan `active_buff_supports` MUST NOT emit Vitality II life regen.
     let r_orphan_bs = Session::open_with_pack(
         BuildSpec {

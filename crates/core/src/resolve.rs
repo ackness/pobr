@@ -459,15 +459,7 @@ pub(crate) fn resolve_build_with_pack(
         .flat_map(|p| &p.slots)
         .any(|s| s.stat_id == "keystone_chaos_inoculation" && s.value > 0.0);
     if !has_chaos_inoc {
-        let sum_stat = |id: &str| -> f64 {
-            ctx.out
-                .packets
-                .iter()
-                .flat_map(|p| &p.slots)
-                .filter(|s| s.stat_id == id)
-                .map(|s| s.value)
-                .sum()
-        };
+        let sum_stat = |id| packet_sum(&ctx.out.packets, id);
         let mut total_life_res_pct =
             sum_stat("life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%");
         let base_eff = sum_stat("base_reservation_efficiency_+%")
@@ -650,6 +642,54 @@ fn eval_skill_type_rpn(types: &BTreeSet<&str>, tokens: &[String], empty_val: boo
         }
     }
     stack.into_iter().any(|b| b)
+}
+
+fn gem_lv_matches(stem: &str, has: &dyn Fn(&str) -> bool) -> Option<bool> {
+    const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
+    const ELEMS: &str = "fire|cold|lightning|chaos|physical";
+    const SUP: &str = "fire|cold|lightning|chaos|physical|minion";
+    if matches!(stem, "all" | "supported_active") {
+        Some(true)
+    } else if DIRECT.split('|').any(|k| k == stem) {
+        Some(has(stem))
+    } else if let Some(el) = stem
+        .strip_suffix("_spell")
+        .filter(|e| ELEMS.split('|').any(|k| k == *e))
+    {
+        Some(has("Spell") && has(el))
+    } else {
+        stem.strip_prefix("supported_")
+            .filter(|e| SUP.split('|').any(|k| k == *e))
+            .map(has)
+    }
+}
+
+fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
+    packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .filter(|s| s.stat_id == id)
+        .map(|s| s.value)
+        .sum()
+}
+
+#[derive(Default)]
+struct BuffBonus {
+    level: u16,
+    quality: u16,
+    aura: f64,
+    curse: f64,
+    herald_mult: f64,
+    charges: f64,
+}
+
+impl BuffBonus {
+    fn neutral() -> Self {
+        Self {
+            herald_mult: 1.0,
+            ..Default::default()
+        }
+    }
 }
 
 fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
@@ -1275,25 +1315,6 @@ impl<'a> ResolveCtx<'a> {
         };
         let m_has = |t: &str| t.eq_ignore_ascii_case("minion") || has_ci(m_types, t);
         let active_is_minion_gem = has_ci(p_types, "CreatesMinion") || has_ci(p_types, "Minion");
-        let gem_lv_matches = |stem: &str, has: &dyn Fn(&str) -> bool| -> Option<bool> {
-            const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
-            const ELEMS: &str = "fire|cold|lightning|chaos|physical";
-            const SUP: &str = "fire|cold|lightning|chaos|physical|minion";
-            if matches!(stem, "all" | "supported_active") {
-                Some(true)
-            } else if DIRECT.split('|').any(|k| k == stem) {
-                Some(has(stem))
-            } else if let Some(el) = stem
-                .strip_suffix("_spell")
-                .filter(|e| ELEMS.split('|').any(|k| k == *e))
-            {
-                Some(has("Spell") && has(el))
-            } else {
-                stem.strip_prefix("supported_")
-                    .filter(|e| SUP.split('|').any(|k| k == *e))
-                    .map(has)
-            }
-        };
         let (mut p_bonus, mut p_q_bonus, mut m_bonus) = (0i32, 0i32, 0i32);
         let tgts = &out.packet_targets;
         let mut strip_pkt = |pkt: &mut SourcePacket| -> bool {
@@ -2062,6 +2083,113 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
+    // Resolve each link once. A support may affect its own buff and emit player stats.
+    fn buff_bonuses(&mut self, banner_planted: bool) -> BTreeMap<String, BuffBonus> {
+        let pack = self.pack;
+        let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
+        for (bf, sup) in &self.out.active_buff_supports {
+            let reason = match (pack.primary_skill_set(bf), pack.primary_skill_set(sup)) {
+                (_, None) => "unknown_buff_support",
+                (_, Some(s)) if !s.is_support => "non_support_linked_skill",
+                (None, _) => "unknown_active_buff",
+                _ if !self.out.active_buffs.iter().any(|(id, _)| id == bf) => "orphan_buff_support",
+                (Some(buff), Some(support)) => {
+                    let group = links.entry(&buff.effect_id).or_default();
+                    if group.insert(&support.effect_id, support).is_none() {
+                        continue;
+                    }
+                    "duplicate_linked_support"
+                }
+            };
+            self.unsup
+                .log0(format!("buff_support:{bf}:{sup}"), sup, reason);
+        }
+
+        let mut bonuses = BTreeMap::new();
+        for (bf, sups) in links {
+            let Some(buff) = pack.primary_skill_set(bf) else {
+                continue;
+            };
+            let has = |ty: &str| has_ci(&buff.skill_types, ty);
+            if has("Banner") && !banner_planted {
+                continue;
+            }
+            let mut bonus = BuffBonus::neutral();
+            let count = sups.len();
+            for (sup, set) in sups {
+                let instance = format!("buff_support:{bf}:{sup}");
+                let level = pack
+                    .find_skill_level(sup, 0, 1)
+                    .or_else(|| pack.skill_level_slice(sup, 0).first());
+                let slots = collect_skill_slots(
+                    set,
+                    level.map_or(&[][..], |r| r.level_stats.as_slice()),
+                    false,
+                );
+                if slots.is_empty() {
+                    self.unsup.log0(instance, sup, "empty_support_effect");
+                    continue;
+                }
+                let mut player = Vec::new();
+                for slot in slots {
+                    let (id, v) = (slot.stat_id.as_str(), slot.value);
+                    if v == 0.0 {
+                        continue;
+                    }
+                    if let Some((_, dst)) = BUFF_SUP_PLAYER_MAP
+                        .split('|')
+                        .filter_map(|s| s.split_once(':'))
+                        .find(|&(key, _)| key == id)
+                    {
+                        player.push(global_slot(dst, v));
+                        continue;
+                    }
+                    match id {
+                        "curse_effect_+%" if has("AppliesCurse") => bonus.curse += v,
+                        "aura_effect_+%" if has("Aura") || has("Banner") => bonus.aura += v,
+                        "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
+                            bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
+                        }
+                        "chance_%_to_double_effect_of_removing_charges" => {
+                            bonus.charges += v.max(0.0)
+                        }
+                        "supported_active_skill_gem_quality_%" => {
+                            bonus.quality = bonus.quality.saturating_add(v as u16)
+                        }
+                        "supported_active_skill_gem_level_+_if_two_other_supports"
+                            if count != 3 => {}
+                        "supported_active_skill_gem_level_+_if_one_other_support" if count != 2 => {
+                        }
+                        "supported_active_skill_gem_level_+_if_two_other_supports"
+                        | "supported_active_skill_gem_level_+_if_one_other_support" => {
+                            bonus.level = bonus.level.saturating_add(v as u16)
+                        }
+                        "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
+                            if self.out.life_reserved_groups.iter().any(
+                                |(skill, _, others)| {
+                                    (skill == bf || others.iter().any(|id| id == bf))
+                                        && others.iter().any(|id| id == sup)
+                                },
+                            ) => {}
+                        _ if id
+                            .strip_suffix("_skill_gem_level_+")
+                            .and_then(|stem| gem_lv_matches(stem, &has))
+                            == Some(true) =>
+                        {
+                            bonus.level = bonus.level.saturating_add(v as u16)
+                        }
+                        _ => self
+                            .unsup
+                            .log(instance.clone(), id, v, "unmodeled_buff_support"),
+                    }
+                }
+                self.emit_skill(instance, set, player, None);
+            }
+            bonuses.insert(bf.to_owned(), bonus);
+        }
+        bonuses
+    }
+
     fn resolve_active_buffs(&mut self, banner_meta: [f64; 5]) {
         let pack = self.pack;
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
@@ -2072,85 +2200,7 @@ impl<'a> ResolveCtx<'a> {
             return;
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let active_buff_ids: BTreeSet<&str> = self
-            .out
-            .active_buffs
-            .iter()
-            .map(|(e, _)| e.as_str())
-            .collect();
-        let mut buff_sup_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (bf, sup) in &self.out.active_buff_supports {
-            if pack.primary_skill_set(sup).is_none() {
-                let k = format!("buff_support:{bf}:{sup}");
-                self.unsup.log0(k, sup, "unknown_buff_support");
-                continue;
-            }
-            if !active_buff_ids.contains(bf.as_str()) {
-                let k = format!("buff_support:{bf}:{sup}");
-                let r = if pack.primary_skill_set(bf).is_none() {
-                    "unknown_active_buff"
-                } else {
-                    "orphan_buff_support"
-                };
-                self.unsup.log0(k, bf, r);
-                continue;
-            }
-            buff_sup_map
-                .entry(bf.clone())
-                .or_default()
-                .push(sup.clone());
-        }
-        // Persistent player-granting supports linked to active buffs/auras emit player stats directly.
-        let mut emitted_buff_sups = BTreeSet::<String>::new();
-        let mut extra_curse_eff = 0.0_f64;
-        for (bf, sups) in &buff_sup_map {
-            let Some(bf_set) = pack.primary_skill_set(bf) else {
-                continue;
-            };
-            if has_ci(&bf_set.skill_types, "Banner") && !banner_planted {
-                continue;
-            }
-            let is_curse_bf = has_ci(&bf_set.skill_types, "AppliesCurse");
-            for sup in sups {
-                let Some(sset) = pack.primary_skill_set(sup) else {
-                    continue;
-                };
-                if !emitted_buff_sups.insert(format!("{bf}:{sup}")) {
-                    continue;
-                }
-                let lv_s = pack
-                    .find_skill_level(sup, 0, 1)
-                    .or_else(|| pack.skill_level_slice(sup, 0).first())
-                    .map_or(&[][..], |r| r.level_stats.as_slice());
-                let mut player_slots = Vec::new();
-                for (sid, val) in sset
-                    .constant_stats
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), *v))
-                    .chain(lv_s.iter().map(|(k, v)| (k.as_str(), f64::from(*v))))
-                    .filter(|(_, v)| *v != 0.0)
-                {
-                    if is_curse_bf && sid == "curse_effect_+%" {
-                        extra_curse_eff += val;
-                        continue;
-                    }
-                    if let Some((_, dst)) = BUFF_SUP_PLAYER_MAP
-                        .split('|')
-                        .filter_map(|p| p.split_once(':'))
-                        .find(|&(k, _)| k == sid)
-                    {
-                        player_slots.push(global_slot(dst, val));
-                    }
-                }
-                if !player_slots.is_empty() {
-                    let dom = SourceDomain::Skill {
-                        effect_id: sup.clone(),
-                        set_id: sset.set_id.clone(),
-                    };
-                    self.emit(format!("buff_support:{bf}:{sup}"), dom, player_slots, None);
-                }
-            }
-        }
+        let bonuses = self.buff_bonuses(banner_planted);
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
             BTreeMap::new(),
@@ -2185,8 +2235,8 @@ impl<'a> ResolveCtx<'a> {
         } else {
             0.0
         };
-        let (curse_mult, curse_limit) = if has_any("AppliesCurse") {
-            let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%") + extra_curse_eff;
+        let (curse_effect, curse_limit) = if has_any("AppliesCurse") {
+            let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
             let cl = strip_stat_sum(&mut self.out.packets, "number_of_additional_curses_allowed")
                 + if self.out.packets.iter().any(|p| {
                     p.slots
@@ -2197,30 +2247,23 @@ impl<'a> ResolveCtx<'a> {
                 } else {
                     0.0
                 };
-            ((1.0 + ce / 100.0).max(0.0), (1.0 + cl).max(0.0) as usize)
+            (ce, (1.0 + cl).max(0.0) as usize)
         } else {
-            (1.0, 1)
+            (0.0, 1)
         };
 
-        let sum_player_stat = |pkts: &[SourcePacket], id: &str| -> f64 {
-            pkts.iter()
-                .flat_map(|p| &p.slots)
-                .filter(|s| s.stat_id == id)
-                .map(|s| s.value)
-                .sum()
-        };
-        let has_ci_buff = sum_player_stat(&self.out.packets, "keystone_chaos_inoculation") > 0.0;
-        let only_red_blue_flames = sum_player_stat(
+        let has_ci_buff = packet_sum(&self.out.packets, "keystone_chaos_inoculation") > 0.0;
+        let only_red_blue_flames = packet_sum(
             &self.out.packets,
             "can_only_spawn_red_flame_of_chayula_remnants",
         ) > 0.0
-            || sum_player_stat(
+            || packet_sum(
                 &self.out.packets,
                 "can_only_spawn_blue_flame_of_chayula_remnants",
             ) > 0.0;
-        let base_remnant_eff = sum_player_stat(&self.out.packets, "remnant_effect_+%");
-        let demon_no_cap = sum_player_stat(&self.out.packets, "demon_form_has_no_max_stacks") > 0.0;
-        let demon_cap = sum_player_stat(&self.out.packets, "max_demon_form_stacks");
+        let base_remnant_eff = packet_sum(&self.out.packets, "remnant_effect_+%");
+        let demon_no_cap = packet_sum(&self.out.packets, "demon_form_has_no_max_stacks") > 0.0;
+        let demon_cap = packet_sum(&self.out.packets, "max_demon_form_stacks");
 
         for (eff, base_lvl) in self.out.active_buffs.clone() {
             if has_ci_buff
@@ -2236,76 +2279,10 @@ impl<'a> ResolveCtx<'a> {
             {
                 continue;
             }
-            let mut lvl = base_lvl;
-            let mut q_bonus = 0u16;
-            let mut sup_aura_eff = 0.0_f64;
-            let mut herald_eff_mult = 1.0_f64;
-            let mut charge_eff_mult = 1.0_f64;
-            if let Some(sups) = buff_sup_map.get(&eff)
-                && let Some(bss) = pack.primary_skill_set(&eff)
-            {
-                let sup_cnt = sups.len();
-                for sup in sups {
-                    let Some(sset) = pack.primary_skill_set(sup) else {
-                        continue;
-                    };
-                    for (sid, v) in &sset.constant_stats {
-                        match sid.as_str() {
-                            "supported_active_skill_gem_level_+" => {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_active_skill_gem_level_+_if_two_other_supports"
-                                if sup_cnt == 3 =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_active_skill_gem_level_+_if_one_other_support"
-                                if sup_cnt == 2 =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_fire_skill_gem_level_+"
-                                if has_ci(&bss.skill_types, "Fire") =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_cold_skill_gem_level_+"
-                                if has_ci(&bss.skill_types, "Cold") =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_lightning_skill_gem_level_+"
-                                if has_ci(&bss.skill_types, "Lightning") =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_physical_skill_gem_level_+"
-                                if has_ci(&bss.skill_types, "Physical") =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_chaos_skill_gem_level_+"
-                                if has_ci(&bss.skill_types, "Chaos") =>
-                            {
-                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "supported_active_skill_gem_quality_%" => {
-                                q_bonus = q_bonus.saturating_add((*v).max(0.0) as u16)
-                            }
-                            "aura_effect_+%" => sup_aura_eff += *v,
-                            "support_buffed_heralds_buff_effect_+%_final"
-                                if has_ci(&bss.skill_types, "Herald") =>
-                            {
-                                herald_eff_mult *= (1.0 + *v / 100.0).max(0.0)
-                            }
-                            "chance_%_to_double_effect_of_removing_charges" => {
-                                charge_eff_mult += (*v).max(0.0) / 100.0;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
+            let neutral = BuffBonus::neutral();
+            let bonus = bonuses.get(&eff).unwrap_or(&neutral);
+            let lvl = base_lvl.saturating_add(bonus.level);
+            let curse_mult = (1.0 + (curse_effect + bonus.curse) / 100.0).max(0.0);
             let inst = format!("active_buff:{eff}:{lvl}");
             let u = &mut *self.unsup;
             if let Some(prev) = seen.insert(eff.clone(), lvl) {
@@ -2347,7 +2324,7 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            let eff_aura = aura_eff + sup_aura_eff;
+            let eff_aura = aura_eff + bonus.aura;
             let buff_scale = if is_banner {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
@@ -2366,7 +2343,7 @@ impl<'a> ResolveCtx<'a> {
             } else if is_aura {
                 (1.0 + eff_aura / 100.0).max(0.0)
             } else if is_herald {
-                herald_eff_mult
+                bonus.herald_mult
             } else {
                 1.0
             };
@@ -2392,7 +2369,7 @@ impl<'a> ResolveCtx<'a> {
                     .get(&eff)
                     .copied()
                     .unwrap_or(0)
-                    .saturating_add(q_bonus),
+                    .saturating_add(bonus.quality),
             );
             for (k, v) in ss
                 .constant_stats
@@ -2494,7 +2471,7 @@ impl<'a> ResolveCtx<'a> {
                     }
                     let eff_val =
                         if sid == "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" {
-                            val * charge_eff_mult
+                            val * (1.0 + bonus.charges / 100.0)
                         } else if sid == "breach_flame_chaos_addition_%" {
                             if only_red_blue_flames {
                                 0.0

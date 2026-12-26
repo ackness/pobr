@@ -506,6 +506,7 @@ fn build_input_rejects_foreign_documents_and_misspellings() {
         r#"{"name":"plan","passives":[]}"#,
         r#"{"build":{"base_life":12345}}"#,
         r#"{"level":75,"base_lfie":12345}"#,
+        r#"{"scenario":{"conditions":["always"]}}"#,
     ] {
         assert!(serde_json::from_str::<BuildSpec>(invalid).is_err());
     }

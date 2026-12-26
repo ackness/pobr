@@ -130,7 +130,6 @@ impl StatSnapshot {
 
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         match cond {
-            ConditionKey::Always => true,
             ConditionKey::DualWielding => self.dual_wielding,
             ConditionKey::OnLowLife => {
                 self.always_low_life || self.conditions.contains(&ConditionKey::OnLowLife)

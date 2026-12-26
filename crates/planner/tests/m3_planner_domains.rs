@@ -166,7 +166,7 @@ fn ablation_includes_imported_sources_and_preserves_equipment() {
     build.allocated_passives = vec![102, 42];
     build.socketed_jewels = vec![(42, vec![])];
     build.active_buffs = vec![("Aura".into(), 1)];
-    build.linked_supports = vec!["Support".into()];
+    build.linked_supports = vec!["Support".into(), "Support".into()];
     let s = Session::open_with_pack(build.clone(), sample_pack()).unwrap();
     let rows = pobr_planner::ablate(&s, MetricId::CombinedDps);
     for kind in ["passive", "linked_support", "buff", "jewel", "base"] {
