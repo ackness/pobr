@@ -105,6 +105,7 @@ impl TagMask {
     pub const KNOCKBACK: Self = Self(1 << 78);
     pub const COMPANION: Self = Self(1 << 79);
     pub const STRIKE: Self = Self(1 << 80);
+    pub const INSTANT: Self = Self(1 << 81);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -314,6 +315,8 @@ pub enum ScenarioVar {
     PlayerMaxLife,
     PlayerMaxMana,
     CommandSkillsUsedRecently,
+    CooldownSkillsUsedLastEightSeconds,
+    SkillsOnCooldown,
     BannerValour,
     WitheredStacks,
     CriticalWeaknessStacks,
@@ -744,6 +747,7 @@ pub enum ModKey {
     IntimidateEffect,
     ComboInfusionBonus,
     MeleeRange,
+    CooldownTime,
     CooldownUses,
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,

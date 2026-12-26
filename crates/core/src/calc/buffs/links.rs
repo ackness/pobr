@@ -10,6 +10,17 @@ use crate::{
 };
 
 impl LocalBonuses {
+    pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool]) -> Self {
+        let added_cooldown = sets.iter().zip(eligible).any(|(s, ok)| {
+            *ok && has_ci(&s.added_skill_types, "Cooldown")
+                && s.constant("support_hourglass_display_cooldown_time_ms") > 0.
+        });
+        Self {
+            added_cooldown,
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
@@ -45,9 +56,6 @@ impl LocalBonuses {
             "support_last_gasp_duration_ms" if set.pack_member.is_some() && v > 0. => {
                 self.death_delay = v / 1000.
             }
-            "support_double_number_of_cooldown_uses" if has("Cooldown") && v == 1. => {
-                self.double_uses = true
-            }
             "remnant_effect_+%" if has("GeneratesRemnants") => self.remnant_effect += v,
             "remnant_delay_X_ms" if has("GeneratesRemnants") && v > 0. => {
                 self.remnant_delay += v / 1000.
@@ -65,7 +73,7 @@ impl LocalBonuses {
                     return false;
                 };
                 // Some native stats produce coupled bonuses. Only commit a complete set.
-                let map = |op| local_mod(op, set, pack, v, distance_known);
+                let map = |op| local_mod(op, set, pack, v, distance_known, self.added_cooldown);
                 let Some(entries) = ops.iter().map(map).collect::<Option<Vec<_>>>() else {
                     return false;
                 };
@@ -85,6 +93,7 @@ fn local_mod(
     pack: &GamePack,
     roll: f64,
     distance_known: bool,
+    added_cooldown: bool,
 ) -> Option<(T, K, ModEntry)> {
     let EffectOp::Mod {
         target,
@@ -129,8 +138,14 @@ fn local_mod(
         let applies = (match (key, mode) {
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
+            (K::CooldownTime, M::Base) => added_cooldown && !has("Cooldown") && roll > 0.,
+            // The type checker also considers cooldowns added by sibling supports.
+            // A repeating buff alone has no stored uses.
+            (K::CooldownUses, M::Base | M::More) => {
+                !has("Instant") && (has("Cooldown") || added_cooldown)
+            }
             (K::CooldownRecovery, M::Inc | M::More) => {
-                has("Cooldown") || has("AffectedByCooldownRate")
+                has("Cooldown") || has("AffectedByCooldownRate") || added_cooldown
             }
             (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
             (K::Speed, M::Inc | M::More) => can_cast(set),

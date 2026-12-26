@@ -30,7 +30,7 @@ pub(crate) struct LocalBonuses {
     mods: ModStore,
     no_elemental_ailments: bool,
     cooldown: f64,
-    double_uses: bool,
+    added_cooldown: bool,
     death_delay: f64,
     share: f64,
     recoup: f64,
@@ -410,26 +410,24 @@ impl BuffInput {
                 put("duration_seconds", ms * duration / 1000.0);
             }
         }
-        if self.uses > 0 || l.double_uses {
-            put(
-                "cooldown_uses",
-                f64::from(self.uses.max(1)) * if l.double_uses { 2.0 } else { 1.0 },
-            );
+        let cooldown = p.cooldown(tags, self.interval, self.uses, l.cooldown);
+        if cooldown.uses > 0. {
+            put("cooldown_uses", cooldown.uses);
         }
-        if self.interval.is_some() || l.cooldown != 0.0 || l.mods.contains(K::CooldownRecovery) {
-            let rate = p.mult_with_inc(K::CooldownRecovery, tags, l.cooldown);
-            put("cooldown_recovery_mult", 100.0 * rate);
-            if let Some(ms) = self.interval
-                && rate > 0.0
-            {
-                // Demon Form only starts its cooldown when transformation ends.
-                let key = if self.cooldown_after_form {
-                    "cooldown_after_form_seconds"
-                } else {
-                    "interval_seconds"
-                };
-                put(key, ms / 1000.0 / rate);
-            }
+        if self.interval.is_some()
+            || cooldown.uses > 0.
+            || l.cooldown != 0.
+            || l.mods.contains(K::CooldownRecovery)
+        {
+            put("cooldown_recovery_mult", 100. * cooldown.recovery);
+        }
+        if let Some(seconds) = cooldown.seconds {
+            let key = if self.cooldown_after_form {
+                "cooldown_after_form_seconds"
+            } else {
+                "interval_seconds"
+            };
+            put(key, seconds);
         }
         if self.delay.is_some() || l.mods.contains(K::CurseDelay) {
             let delay = p.mult(K::CurseDelay, tags);

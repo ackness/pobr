@@ -129,6 +129,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_multicast_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
         ("echoed_spell_area_of_effect_+%", K::AreaOfEffect, INC, TM::SPELL),
         ("support_faster_attacks_damage_+%_final", K::Damage, MORE, TM::ATTACK),
+        ("support_hourglass_display_cooldown_time_ms", K::CooldownTime, MILLISECONDS, TM::NONE),
         ("support_hourglass_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_lingering_mirage_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
@@ -382,6 +383,17 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
 }
 
 fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg.register_single(
+        "support_double_number_of_cooldown_uses",
+        vec![mt(
+            T::SupportedSkill,
+            K::CooldownUses,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::Scale(100.)],
+        )],
+    )?;
     let at_range = Tag::DistanceRamp {
         near: 35.,
         far: 70.,
@@ -404,6 +416,10 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     let counts = [
+        ("support_uhtred_damage_+%_final_per_different_cooldown_skill_in_last_8_seconds", T::SupportedSkill, K::Damage, MORE, TM::NONE, V::CooldownSkillsUsedLastEightSeconds, 1.),
+        ("cooldown_recovery_rate_+%_per_different_skill_with_cooldown_used_in_last_8_seconds", T::Player, K::CooldownRecovery, INC, TM::NONE, V::CooldownSkillsUsedLastEightSeconds, 1.),
+        ("hit_damage_+%_per_different_skill_on_cooldown", T::Player, K::HitDamage, INC, TM::NONE, V::SkillsOnCooldown, 1.),
+        ("support_cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", T::SupportedSkill, K::Speed, INC, TM::SPELL, V::UniqueSpellsCastRecently, 1.),
         ("faster_poison_%_per_current_rage", T::SupportedSkill, K::AilmentFaster, INC, TM::POISON, V::Rage, 1.),
         ("support_medveds_felling_attack_speed_+%_per_5_rage", T::SupportedSkill, K::Speed, INC, TM::ATTACK, V::Rage, 5.),
         ("demon_form_spell_damage_+%_final_per_stack", T::Player, K::Damage, MORE, TM::SPELL, V::DemonFlameStacks, 1.),

@@ -1822,6 +1822,7 @@ impl<'a> ResolveCtx<'a> {
             Some((1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0));
         out.skill_added_attack_time_ms =
             (rec.added_attack_time_ms > 0).then(|| f64::from(rec.added_attack_time_ms));
+        out.skill_stored_uses = rec.stored_uses;
         out.skill_cooldown_ms = (rec.cooldown_ms > 0).then(|| f64::from(rec.cooldown_ms));
 
         if let Some(set) = selected_set {
@@ -2275,6 +2276,7 @@ impl<'a> ResolveCtx<'a> {
                 _ => None,
             };
             let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
+            bonus.local = LocalBonuses::linked(&sets, &eligible);
             let distance = self.out.scenario.enemy_distance.is_some();
             for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
                 let instance = format!("buff_support:{bf}:{sup}");
@@ -2349,7 +2351,9 @@ impl<'a> ResolveCtx<'a> {
                             && matched[i]
                             && bonus
                                 .granted
-                                .get_or_insert_with(|| (*child, LocalBonuses::default()))
+                                .get_or_insert_with(|| {
+                                    (*child, LocalBonuses::linked(&sets, matched))
+                                })
                                 .1
                                 .bind(&slot, child, self.registry, pack, distance) => {}
                         _ => self

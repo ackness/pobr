@@ -245,6 +245,7 @@ export const UTILITY_METRICS = [
   "knockback_distance_mult",
   "dodge_roll_distance_bonus",
   "dodge_roll_speed_mult",
+  "cooldown_uses",
   "curse_delay_mult",
 ] as const satisfies readonly MetricId[];
 

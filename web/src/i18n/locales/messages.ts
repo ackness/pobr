@@ -422,6 +422,21 @@ export const messages = {
   ],
   "var.frenzy_charges": ["Frenzy Charges", "狂怒球", "狂怒球"],
   "var.endurance_charges": ["Endurance Charges", "耐力球", "耐力球"],
+  "var.cooldown_skills_used_last_eight_seconds": [
+    "Distinct cooldown skills used in the last 8 s",
+    "过去 8 秒使用的不同冷却技能数",
+    "過去 8 秒使用的不同冷卻技能數",
+  ],
+  "var.skills_on_cooldown": [
+    "Different skills on cooldown now",
+    "当前冷却中的不同技能数",
+    "目前冷卻中的不同技能數",
+  ],
+  "var.unique_spells_cast_recently": [
+    "Distinct spells cast in the last 8 s",
+    "过去 8 秒施放的不同法术数",
+    "過去 8 秒施放的不同法術數",
+  ],
   "var.different_warcries_used_recently": [
     "Different warcries used recently",
     "近期使用的不同战吼数",
@@ -1617,6 +1632,7 @@ export const messages = {
   "metric.blind_chance": ["Blind chance on hit", "击中致盲几率", "擊中致盲機率"],
   "metric.knockback_chance": ["Knockback chance on hit", "击中击退几率", "擊中擊退機率"],
   "metric.knockback_distance_mult": ["Knockback distance", "击退距离倍率", "擊退距離倍率"],
+  "metric.cooldown_uses": ["Stored skill uses", "可储存使用次数", "可儲存使用次數"],
   "metric.curse_delay_mult": ["Curse delay multiplier", "诅咒延迟倍率", "詛咒延遲倍率"],
   "metric.slow_potency": ["Slow Magnitude", "减速强度", "緩速幅度"],
   "var.stolen_mods": ["Stolen rare modifiers", "窃取的稀有怪物词缀", "竊取的稀有怪物詞綴"],

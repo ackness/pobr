@@ -617,6 +617,43 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
 }
 
 #[test]
+fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
+    use MetricId::*;
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        skill_level: Some(("LightningBoltPlayer".into(), 20)),
+        linked_supports: vec!["SupportExpansePlayer".into()],
+        active_buffs: vec![
+            ("ElementalWeaknessPlayer".into(), 20),
+            ("BarragePlayer".into(), 20),
+        ],
+        active_buff_supports: vec![
+            (
+                "ElementalWeaknessPlayer".into(),
+                "SupportExpansePlayer".into(),
+            ),
+            ("BarragePlayer".into(), "SupportUhtredsConstellation".into()),
+        ],
+        ..Default::default()
+    };
+    let run = |b| eval_pack(&pack, b, &[CombinedAps, CooldownUses]);
+    let r = run(b.clone());
+    approx(r.metrics[&CombinedAps], 1. / (243. * 0.033));
+    approx(r.metrics[&CooldownUses], 1.);
+    approx(
+        r.buff_stats["ElementalWeaknessPlayer"]["interval_seconds"],
+        8.,
+    );
+    let barrage = &r.buff_stats["BarragePlayer"];
+    approx(barrage["cooldown_uses"], 3.);
+    approx(barrage["interval_seconds"], 4.);
+    b.linked_supports.push("SupportSecondWindPlayerTwo".into());
+    let r = run(b);
+    approx(r.metrics[&CooldownUses], 2.);
+    approx(r.metrics[&CombinedAps], 1. / (405. * 0.033));
+}
+
+#[test]
 fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
     // Cooldown rate cap: 1000ms base cooldown with +100% cooldown recovery -> 0.5s -> snapped up
     // to 33ms tick (16 ticks = 0.528s -> ~1.8939/s), below weapon's 4.0 APS.

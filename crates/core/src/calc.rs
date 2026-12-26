@@ -14,6 +14,7 @@ mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
 mod minions;
 mod mod_store;
+mod skill;
 mod survival;
 
 pub use minions::MinionSpec;
@@ -185,6 +186,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub skill_cooldown_ms: Option<f64>,
     #[serde(skip)]
+    pub skill_stored_uses: u16,
+    #[serde(skip)]
     pub skill_reload_time_ms: Option<f64>,
     #[serde(skip)]
     pub skill_base_cast_rate: Option<f64>,
@@ -275,6 +278,7 @@ impl Default for BuildSpec {
             skill_attack_speed_multiplier: None,
             skill_added_attack_time_ms: None,
             skill_cooldown_ms: None,
+            skill_stored_uses: 0,
             skill_reload_time_ms: None,
             skill_base_cast_rate: None,
             spell_base: None,
@@ -385,6 +389,7 @@ pub(crate) struct HandHit {
 #[derive(Debug, Clone)]
 pub(crate) struct Rates {
     pub combined_aps: f64,
+    pub cooldown: skill::Cooldown,
     pub per_hand_aps: Vec<f64>,
     pub trigger_rates: BTreeMap<String, f64>,
     pub total_trigger_rate: f64,
@@ -501,6 +506,9 @@ pub(crate) fn evaluate_pipeline(
         * hits.shotgun_mult;
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
     let mut skill_use = usage.report(rates.combined_aps, rage_left);
+    if let Some(interval) = rates.cooldown.seconds {
+        skill_use.insert("interval_seconds".into(), interval);
+    }
     let player = actors.mods.view(TargetSel::Player, &snap);
     let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
     for hand in actors
@@ -1136,6 +1144,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Triggered" => TM::TRIGGERED,
             "Slam" => TM::SLAM,
             "Strike" => TM::STRIKE,
+            "Instant" => TM::INSTANT,
             "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
@@ -1698,6 +1707,14 @@ fn stage4_rates(
         }
     };
 
+    let cooldown = p.cooldown(
+        speed_ctx,
+        build.skill_cooldown_ms,
+        build
+            .skill_stored_uses
+            .max(u16::from(build.skill_cooldown_ms.is_some())),
+        0.,
+    );
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
         let mut eff_aps = combined_aps;
@@ -1715,10 +1732,11 @@ fn stage4_rates(
             let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
             eff_aps = bolts / (bolts / eff_aps + reload_s);
         }
-        if let Some(cd_ms) = build.skill_cooldown_ms.filter(|&c| c > 0.0) {
-            let cdr = p.mult(ModKey::CooldownRecovery, skill_ctx).max(0.01);
-            let eff_cd = ((cd_ms / 1000.0) / cdr / SERVER_TICK_S).ceil() * SERVER_TICK_S;
+        if let Some(seconds) = cooldown.seconds {
+            let eff_cd = (seconds / SERVER_TICK_S).ceil() * SERVER_TICK_S;
             eff_aps = eff_aps.min(1.0 / eff_cd);
+        } else if cooldown.uses > 0. {
+            eff_aps = 0.;
         }
         if eff_aps < combined_aps {
             let ratio = eff_aps / combined_aps;
@@ -1752,6 +1770,7 @@ fn stage4_rates(
         }
     }
     Rates {
+        cooldown,
         combined_aps,
         per_hand_aps,
         trigger_rates,
