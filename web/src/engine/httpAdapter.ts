@@ -1,3 +1,4 @@
+import type { PobImport } from "./buildExchange";
 import type {
   BatchEvalResult,
   SimulationPatch,
@@ -6,7 +7,6 @@ import type {
   EngineAdapter,
   EvalReport,
   HealthResponse,
-  ImportedBuild,
   LineDecode,
   MetricId,
   PlanRequest,
@@ -126,7 +126,7 @@ export class HttpEngineAdapter implements EngineAdapter {
   importBuildCode(
     code: string,
     signal?: AbortSignal,
-  ): Promise<ImportedBuild> {
+  ): Promise<PobImport> {
     return this.post("/api/import-code", { code }, signal);
   }
 

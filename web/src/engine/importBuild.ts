@@ -1,6 +1,6 @@
-import { MAX_BUILD_BYTES, type PlannerImport } from "./buildExchange";
+import { MAX_BUILD_BYTES, pobStageMetadata, type PlannerImport } from "./buildExchange";
 import { type CatalogIndex, type LocaleNameMaps } from "./catalog";
-import { parsePob2CodeMetadata, type ParsedBuildMeta } from "./pobXmlMeta";
+import type { ParsedBuildMeta } from "./pobXmlMeta";
 import {
   fetchShortLinkCode,
   fetchWeGameShare,
@@ -13,7 +13,6 @@ import {
 import { type EngineAdapter, type ImportedBuild } from "./types";
 import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
-import { importQuestInputs } from "./questRewards";
 
 export async function importStage(
   rawInput: string,
@@ -29,7 +28,7 @@ export async function importStage(
     throw new Error(messages?.fileTooLarge ?? "Build file exceeds maximum size");
   }
   let result: ImportedBuild;
-  let xmlMeta: ParsedBuildMeta | null = null;
+  let display: ParsedBuildMeta | null = null;
   let planner: PlannerImport["meta"] | undefined;
 
   let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
@@ -57,7 +56,7 @@ export async function importStage(
       });
       return match?.id;
     };
-    xmlMeta = parseWeGameMetadata(wegameBundle, catalog, result.summary, zhNameToSkillId);
+    display = parseWeGameMetadata(wegameBundle, catalog, result.summary, zhNameToSkillId);
   } else if (trimmed.startsWith("{")) {
     if (!adapter.importPlannerFile) {
       throw new Error(messages?.wasmRequired ?? "Planner .build import requires the WASM engine adapter");
@@ -67,42 +66,34 @@ export async function importStage(
     planner = imported.meta;
   } else {
     const code = isBuildShortLink(trimmed) ? await fetchShortLinkCode(trimmed) : trimmed;
-    // Inflate metadata only after the engine has checked the compressed and XML size limits.
-    result = await adapter.importBuildCode(code);
-    xmlMeta = await parsePob2CodeMetadata(code);
+    const imported = await adapter.importBuildCode(code);
+    result = imported;
+    display = pobStageMetadata(imported);
   }
 
-  const ascName = xmlMeta?.ascendancyName || result.summary.ascendancy_name || "";
-  const clsName = xmlMeta?.className || result.summary.class_name || "";
+  const ascName = display?.ascendancyName || result.summary.ascendancy_name || "";
+  const clsName = display?.className || result.summary.class_name || "";
   const title =
     planner?.name ||
     localizeAscendancy(ascName || clsName, ascName || clsName) ||
     result.summary.main_skill ||
     `BD Lv.${result.summary.level}`;
 
-  const meta = planner ?? xmlMeta;
+  const meta = planner ?? display;
   const groups = meta?.skillGroups ?? [];
-  const activeIdx = Math.min(
-    Math.max(0, (meta?.mainSocketGroup ?? 1) - 1),
-    Math.max(0, groups.length - 1),
-  );
-  const activeGroupId = groups[activeIdx]?.id ?? groups[0]?.id ?? null;
+  const activeGroupId = groups[(meta?.mainSocketGroup ?? 1) - 1]?.id ?? null;
 
-  // Fill only absent enemy accuracy/hit/ailment_threshold from Boss tier so EHP & Evade Chance
-  // compute immediately out-of-the-box without overriding any explicit PoB2 XML config values.
-  const importedBuild =
-    xmlMeta?.questInputs && !xmlMeta.hasNativeInputs
-      ? importQuestInputs(result.build, xmlMeta.questInputs)
-      : result.build;
-  const stage = createBlankStage(importedBuild, stageName);
-  const sc = { ...(stage.build.scenario ?? {}) };
-  const bossDef = ENEMY_TIER_SCENARIOS.boss;
-  sc.enemy_accuracy ??= bossDef.enemy_accuracy;
-  if (!sc.enemy_hit_damage || sc.enemy_hit_damage.reduce((a, b) => a + b, 0) <= 0) {
-    sc.enemy_hit_damage = [...bossDef.enemy_hit_damage];
+  const stage = createBlankStage(result.build, stageName);
+  // Web starts with a Boss encounter for missing inputs. Keep native scenarios verbatim.
+  if (!display?.hasNativeInputs) {
+    const sc = (stage.build.scenario ??= {});
+    const boss = ENEMY_TIER_SCENARIOS.boss;
+    sc.enemy_accuracy ??= boss.enemy_accuracy;
+    if (!sc.enemy_hit_damage?.some((damage) => damage > 0)) {
+      sc.enemy_hit_damage = [...boss.enemy_hit_damage];
+    }
+    sc.enemy_ailment_threshold ??= boss.enemy_ailment_threshold;
   }
-  sc.enemy_ailment_threshold ??= bossDef.enemy_ailment_threshold;
-  if (!xmlMeta?.hasNativeInputs) stage.build.scenario = sc;
 
   const nextStage: BuildStageEntry = {
     ...stage,
@@ -112,10 +103,10 @@ export async function importStage(
     importSummary: result.summary,
     skillGroups: groups,
     activeSkillGroupId: activeGroupId,
-    vaultItems: xmlMeta?.items ?? [],
-    slotItemIds: xmlMeta?.slotItemIds ?? {},
-    weaponSetSlotIds: xmlMeta?.weaponSetSlotIds ?? [{}, {}, {}],
-    jewelSocketItemIds: xmlMeta?.jewelSocketItemIds ?? {},
+    vaultItems: display?.items ?? [],
+    slotItemIds: display?.slotItemIds ?? {},
+    weaponSetSlotIds: display?.weaponSetSlotIds ?? [{}, {}, {}],
+    jewelSocketItemIds: display?.jewelSocketItemIds ?? {},
     weaponSetNodes: meta?.weaponSetNodes ?? [[], [], []],
     activeWeaponSet: meta?.activeWeaponSet ?? 1,
   };

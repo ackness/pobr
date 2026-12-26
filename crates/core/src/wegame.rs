@@ -1180,6 +1180,7 @@ pub fn import_wegame_json(
     build.allocated_passives.sort_unstable();
     build.allocated_passives.dedup();
     Ok(ImportedBuild {
+        meta: None,
         summary: ImportSummary {
             decoded_item_packets: decoded_cnt,
             unmatched_item_lines: unmatched_cnt,

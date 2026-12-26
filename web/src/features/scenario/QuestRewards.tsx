@@ -6,7 +6,7 @@ import { useI18n } from "../../i18n";
 export function QuestRewards() {
   const { build, changeReward } = useBuild();
   const { t } = useI18n();
-  const toggles = (ids: (typeof fixedRewards[number][0] | typeof logbookBoons[number])[]) => (
+  const toggles = (ids: (typeof fixedRewards[number] | typeof logbookBoons[number])[]) => (
     <div className="grid gap-x-5 sm:grid-cols-2 xl:grid-cols-3">
       {ids.map((id) => (
         <label key={id} className="flex items-center justify-between gap-2 border-b border-border/60 py-2 text-xs cursor-pointer">
@@ -28,12 +28,12 @@ export function QuestRewards() {
     <div className="rounded-app border border-border bg-surface p-4 space-y-5">
       <section>
         <h2 className="text-sm font-semibold">{t("scenario.fixedRewards")}</h2>
-        {toggles(fixedRewards.map(([id]) => id))}
+        {toggles([...fixedRewards])}
       </section>
       <section>
         <h2 className="text-sm font-semibold mb-3">{t("scenario.choiceRewards")}</h2>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {choiceRewards.map(([id, , options]) => {
+          {choiceRewards.map(([id, options]) => {
             const selected = readReward(build, id);
             const unknown = selected !== undefined && !options.some((v) => v === selected);
             return (
