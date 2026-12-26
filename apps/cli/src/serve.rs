@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pobr_core::{
@@ -15,7 +15,7 @@ use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{CliErr, EXIT_BAD_REQUEST, EXIT_DATA, GlobalOpts, MAX_STDIO_LINE_BYTES};
+use crate::{CliErr, EXIT_DATA, MAX_STDIO_LINE_BYTES};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -137,15 +137,8 @@ impl ServeState {
     }
 }
 
-pub(crate) fn cmd_serve(g: &GlobalOpts, args: &[String]) -> Result<(), CliErr> {
-    args.contains(&"--stdio".to_owned())
-        .ok_or_else(|| CliErr::new(EXIT_BAD_REQUEST, "bad_request", "usage: pobr serve --stdio"))?;
-
+pub(crate) fn cmd_serve(pack_path: Option<PathBuf>) -> Result<(), CliErr> {
     let mut state = ServeState::default();
-    let pack_path = g
-        .pack
-        .clone()
-        .or_else(|| std::env::var("POBR_PACK").ok().map(Into::into));
     if let Some(p) = &pack_path {
         state
             .load_pack_path(p)
