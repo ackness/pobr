@@ -129,6 +129,10 @@ export class WasmEngineAdapter implements EngineAdapter {
     return this.call<ImportedBuild>({ op: "importBuildCode", code }, signal);
   }
 
+  importWeGameJson(rawJson: string, signal?: AbortSignal): Promise<ImportedBuild> {
+    return this.call<ImportedBuild>({ op: "importWeGameJson", rawJson }, signal);
+  }
+
   decodeItemText(
     text: string,
     locale: "en" | "zh-CN" | "zh-TW",

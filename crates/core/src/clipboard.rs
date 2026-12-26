@@ -195,6 +195,18 @@ impl ClipboardDecoder {
         if matches.is_empty() {
             return unm();
         }
+        // Disambiguate signed (`+18%` -> `{0:+d}`) vs unsigned override (`18%` -> `{0}`),
+        // critical for zh-CN where `冰霜抗性 +18%` and `冰霜抗性 18%` share the same words.
+        if matches.len() > 1 && norm.contains('+') {
+            let signed: Vec<_> = matches
+                .iter()
+                .filter(|c| c.template.contains(":+"))
+                .cloned()
+                .collect();
+            if !signed.is_empty() {
+                matches = signed;
+            }
+        }
         let narrow = |pred: &dyn Fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
             let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
             (!v.is_empty()).then_some(v)

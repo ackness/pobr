@@ -43,6 +43,7 @@ interface WasmExports {
   ): string;
   decodeItemText(text: string, localeJson: string, slotJson: string): string;
   importBuildCode(code: string): string;
+  importWeGameJson(rawJson: string): string;
   closeSession(sessionId: number): boolean;
 }
 
@@ -66,6 +67,7 @@ type WorkerReq =
     }
   | { id: number; op: "plan"; req: PlanRequest }
   | { id: number; op: "importBuildCode"; code: string }
+  | { id: number; op: "importWeGameJson"; rawJson: string }
   | {
       id: number;
       op: "decodeItemText";
@@ -219,6 +221,9 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
       }
       case "importBuildCode":
         result = JSON.parse(wasm.importBuildCode(msg.code));
+        break;
+      case "importWeGameJson":
+        result = JSON.parse(wasm.importWeGameJson(msg.rawJson));
         break;
       case "decodeItemText":
         result = JSON.parse(

@@ -16,6 +16,7 @@ mod rules_patterns;
 mod rules_supports;
 pub mod session;
 pub mod types;
+pub mod wegame;
 
 pub use build_code::{
     DecodedBuildCode, ImportSummary, ImportedBuild, decode_build_code, import_build_code,
@@ -42,3 +43,4 @@ pub use types::{
     DamageType, LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
     StatOrigin, StatSlot,
 };
+pub use wegame::import_wegame_json;

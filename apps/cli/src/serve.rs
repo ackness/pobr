@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pobr_core::{
     BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, LocalePack, MetricId, Session,
-    SlotKind, SupportSpec, decode_build_code, import_build_code,
+    SlotKind, SupportSpec, decode_build_code, import_build_code, import_wegame_json,
 };
 use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,9 @@ enum StdioReq {
     },
     ImportBuildCode {
         code: String,
+    },
+    ImportWegame {
+        json: String,
     },
     CloseSession {
         session_id: u32,
@@ -301,6 +304,19 @@ fn handle_stdio_line(line: &str, state: &mut ServeState) -> StdioResp {
         }
         StdioReq::ImportBuildCode { code } => {
             import_build_code(&code, state.pack.as_deref(), state.decoder.as_ref())
+                .map(|v| serde_json::to_value(v).unwrap())
+        }
+        StdioReq::ImportWegame { json } => {
+            let pack = state
+                .pack
+                .as_deref()
+                .ok_or_else(|| "pack not loaded (--pack or load_pack required)".to_owned());
+            let dec = state
+                .decoder
+                .as_ref()
+                .ok_or_else(|| "pack decoder not ready".to_owned());
+            let zh_cn = state.locales.iter().find(|l| l.meta.lang == "zh-CN");
+            pack.and_then(|p| dec.and_then(|d| import_wegame_json(&json, p, zh_cn, d)))
                 .map(|v| serde_json::to_value(v).unwrap())
         }
         StdioReq::CloseSession { session_id } => {

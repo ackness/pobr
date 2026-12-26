@@ -677,7 +677,7 @@ impl<'a> ItemDecodeSink<'a> {
     }
 }
 
-fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
+pub(crate) fn is_redundant_local_header_stat(s: &str, def: [f64; 4], spirit: f64) -> bool {
     const RULES: [&str; 4] = [
         "physical_damage_reduction_rating|local_base_armour|armour_and_|armour_evasion_",
         "evasion_rating|local_base_evasion|evasion_and_|armour_and_evasion|armour_evasion_",
@@ -685,11 +685,15 @@ fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
         "local_block_chance|local_additional_block_chance",
     ];
     s.starts_with("local_")
-        && ((h.spirit > 0.0 && s == "local_spirit_+%")
+        && ((spirit > 0.0 && s == "local_spirit_+%")
             || RULES
                 .iter()
                 .enumerate()
-                .any(|(i, ks)| h.def[i] > 0.0 && ks.split('|').any(|k| s.contains(k))))
+                .any(|(i, ks)| def[i] > 0.0 && ks.split('|').any(|k| s.contains(k))))
+}
+
+fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
+    is_redundant_local_header_stat(s, h.def, h.spirit)
 }
 
 fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {

@@ -97,17 +97,30 @@ export function BuildPage() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as BuildSpec;
-        if (!parsed || typeof parsed !== "object") {
-          throw new Error("Invalid JSON build");
+      void (async () => {
+        try {
+          const text = String(reader.result);
+          const parsed = JSON.parse(text) as Record<string, unknown>;
+          if (!parsed || typeof parsed !== "object") {
+            throw new Error("Invalid JSON build");
+          }
+          if (parsed.format === "wegame" && parsed.version === 1) {
+            setImporting(true);
+            setImportErr(null);
+            await importBuildCode(text, importMode);
+            notify(t("topbar.pasteDetectedBuild"), "positive");
+            setActiveRoute("overview");
+            return;
+          }
+          replaceBuild(parsed as unknown as BuildSpec, file.name.replace(/\.json$/i, ""));
+          notify(t("json.applied"), "positive");
+          setActiveRoute("overview");
+        } catch (err) {
+          setImportErr(err instanceof Error ? err.message : String(err));
+        } finally {
+          setImporting(false);
         }
-        replaceBuild(parsed, file.name.replace(/\.json$/i, ""));
-        notify(t("json.applied"), "positive");
-        setActiveRoute("overview");
-      } catch (err) {
-        setImportErr(err instanceof Error ? err.message : String(err));
-      }
+      })();
     };
     reader.readAsText(file);
   };

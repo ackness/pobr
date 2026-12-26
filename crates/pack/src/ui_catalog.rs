@@ -114,6 +114,8 @@ pub struct UiCatalog {
     pub skills: Vec<UiSkillEntry>,
     pub bases: Vec<UiBaseItem>,
     pub minions: Vec<UiMinionEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jewel_slots: Vec<(u32, u32)>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -499,6 +501,7 @@ pub(crate) fn compile_ui_catalog_from_zip(
         skills,
         bases,
         minions,
+        jewel_slots: pack.jewel_slots.clone(),
     })
 }
 

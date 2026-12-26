@@ -222,6 +222,8 @@ fn codex_minion_and_pack_validation_regressions() {
         }],
         minion_level_scaling: vec![(20, 20)],
         named_grants: vec![],
+        jewel_slots: vec![],
+        gem_effects: vec![],
     };
     let bad_json = serde_json::to_vec(&bad_pack).unwrap();
     assert!(

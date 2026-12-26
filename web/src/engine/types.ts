@@ -476,6 +476,10 @@ export interface EngineAdapter {
     code: string,
     signal?: AbortSignal,
   ): Promise<ImportedBuild>;
+  importWeGameJson?(
+    rawJson: string,
+    signal?: AbortSignal,
+  ): Promise<ImportedBuild>;
   decodeItemText?(
     text: string,
     locale: "en" | "zh-CN" | "zh-TW",
@@ -567,4 +571,5 @@ export interface UiCatalog {
   skills: UiSkillEntry[];
   bases: UiBaseItem[];
   minions: UiMinionEntry[];
+  jewel_slots?: [number, number][];
 }

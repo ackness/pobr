@@ -1,13 +1,89 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { handleImportRequest } from "./public/_worker.js";
+
+function importProxyPlugin(): Plugin {
+  const middleware = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: () => void,
+  ) => {
+    const rawUrl = req.url ?? "";
+    if (!rawUrl.startsWith("/api/import/")) {
+      next();
+      return;
+    }
+    void (async () => {
+      try {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of req) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.byteLength;
+          if (total > 16 * 1024) {
+            res.statusCode = 413;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: "Request body too large." }));
+            return;
+          }
+          chunks.push(buf);
+        }
+        const host = req.headers.host ?? "127.0.0.1:4173";
+        const proto =
+          req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(req.headers)) {
+          if (typeof v === "string") headers.set(k, v);
+          else if (Array.isArray(v)) headers.set(k, v.join(", "));
+        }
+        const webReq = new Request(`${proto}://${host}${rawUrl}`, {
+          method: req.method ?? "GET",
+          headers,
+          body:
+            req.method && !["GET", "HEAD"].includes(req.method)
+              ? Buffer.concat(chunks)
+              : undefined,
+        });
+        const webRes = await handleImportRequest(webReq);
+        if (!webRes) {
+          next();
+          return;
+        }
+        res.statusCode = webRes.status;
+        webRes.headers.forEach((v, k) => res.setHeader(k, v));
+        const body = Buffer.from(await webRes.arrayBuffer());
+        res.end(body);
+      } catch (err) {
+        res.statusCode = 500;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            error: err instanceof Error ? err.message : "Import proxy error.",
+          }),
+        );
+      }
+    })();
+  };
+
+  return {
+    name: "pobr-import-proxy",
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), importProxyPlugin()],
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8787",
+      "/api/v1": "http://127.0.0.1:8787",
       "/health": "http://127.0.0.1:8787",
     },
   },

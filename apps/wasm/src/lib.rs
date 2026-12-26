@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pobr_core::{
     BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, MetricId, Session, SlotKind,
-    SupportSpec, decode_build_code, import_build_code,
+    SupportSpec, decode_build_code, import_build_code, import_wegame_json,
 };
 use pobr_planner::{rank_base_items, rank_passives, rank_supports, what_if};
 use wasm_bindgen::prelude::*;
@@ -248,6 +248,24 @@ pub fn import_build_code_json(code: &str) -> Result<String, JsError> {
         let st = s.borrow();
         let res =
             import_build_code(code, st.pack.as_deref(), st.decoder.as_ref()).map_err(to_js_err)?;
+        serde_json::to_string(&res).map_err(|e| to_js_err(e.to_string()))
+    })
+}
+
+#[wasm_bindgen(js_name = importWeGameJson)]
+pub fn import_wegame_json_wasm(raw_json: &str) -> Result<String, JsError> {
+    STATE.with(|s| {
+        let st = s.borrow();
+        let pack = st
+            .pack
+            .as_deref()
+            .ok_or_else(|| to_js_err("call loadPack before importWeGameJson"))?;
+        let dec = st
+            .decoder
+            .as_ref()
+            .ok_or_else(|| to_js_err("pack decoder not ready"))?;
+        let zh_cn = st.locales.iter().find(|l| l.meta.lang == "zh-CN");
+        let res = import_wegame_json(raw_json, pack, zh_cn, dec).map_err(to_js_err)?;
         serde_json::to_string(&res).map_err(|e| to_js_err(e.to_string()))
     })
 }

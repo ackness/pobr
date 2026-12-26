@@ -498,6 +498,18 @@ fn compile_game_pack_inner(
     let csd = collect_csd_records(&csd_doc, None);
 
     let named_grants = compile_named_grants(&member_bytes[consumed[17]], &stat_by_row)?;
+    let jewel_slots = compile_jewel_slots(
+        zip,
+        root_manifest,
+        &member_bytes["facts/tables/PassiveSkills.json"],
+    )?;
+    let gem_effects = compile_gem_effects(
+        zip,
+        root_manifest,
+        &member_bytes["facts/tables/BaseItemTypes.json"],
+        &member_bytes["facts/tables/ActiveSkills.json"],
+        &member_bytes["facts/tables/GrantedEffects.json"],
+    )?;
 
     let compiled_domains = domains::compile_domains(
         &member_bytes,
@@ -526,6 +538,8 @@ fn compile_game_pack_inner(
         monster_varieties: compiled_domains.monster_varieties,
         minion_level_scaling: compiled_domains.minion_level_scaling,
         named_grants,
+        jewel_slots,
+        gem_effects,
     };
     Ok((pack, csd_doc))
 }
@@ -827,6 +841,166 @@ fn compile_named_grants(
             }
         }
         insert_grant(v.id, pairs, "Affinities")?;
+    }
+    Ok(map.into_iter().collect())
+}
+
+#[derive(Deserialize)]
+struct PassiveTreeSuppDoc {
+    #[serde(rename = "PassiveJewelSlots", default)]
+    passive_jewel_slots: Option<TableDoc<JewelSlotRow>>,
+}
+
+#[derive(Deserialize)]
+struct JewelSlotRow {
+    #[serde(rename = "Slot")]
+    slot: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct PassiveGraphIdRow {
+    #[serde(rename = "PassiveSkillGraphId", default)]
+    graph_id: u32,
+}
+
+fn compile_jewel_slots(
+    zip: &SafeZip,
+    manifest: &RootManifest,
+    passive_skills_bytes: &[u8],
+) -> Result<Vec<(u32, u32)>, String> {
+    const PATH: &str = "passive-tree/supplement/tables.json";
+    if !manifest.files.contains_key(PATH) {
+        return Ok(Vec::new());
+    }
+    let raw = verify_member(zip, manifest, PATH)?;
+    let doc: PassiveTreeSuppDoc =
+        serde_json::from_slice(&raw).map_err(|e| format!("parse {PATH}: {e}"))?;
+    let Some(slots_table) = doc.passive_jewel_slots else {
+        return Ok(Vec::new());
+    };
+    let ps_table: TableDoc<PassiveGraphIdRow> = serde_json::from_slice(passive_skills_bytes)
+        .map_err(|e| format!("parse PassiveSkills.json for jewel slots: {e}"))?;
+    let ps_by_row: BTreeMap<usize, u32> = ps_table
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.graph_id))
+        .collect();
+    let mut out = Vec::new();
+    for r in slots_table.rows {
+        if let Some(pk) = r.values.slot
+            && let Some(&gid) = ps_by_row.get(&pk)
+            && gid > 0
+        {
+            out.push((r.row as u32, gid));
+        }
+    }
+    out.sort_unstable();
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct IdOnlyRow {
+    #[serde(rename = "Id", default)]
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct SkillGemLinkRow {
+    #[serde(rename = "BaseItemType")]
+    base_item_type: Option<usize>,
+    #[serde(rename = "GemEffects", default)]
+    gem_effects: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+struct GemEffectLinkRow {
+    #[serde(rename = "GrantedEffect")]
+    granted_effect: Option<usize>,
+}
+
+fn compile_gem_effects(
+    zip: &SafeZip,
+    manifest: &RootManifest,
+    base_items_bytes: &[u8],
+    active_skills_bytes: &[u8],
+    granted_effects_bytes: &[u8],
+) -> Result<Vec<(String, String)>, String> {
+    let ge_table: TableDoc<GrantedEffectRow> = serde_json::from_slice(granted_effects_bytes)
+        .map_err(|e| format!("parse GrantedEffects.json for gem_effects: {e}"))?;
+    let ge_by_row: BTreeMap<usize, (String, Option<usize>)> = ge_table
+        .rows
+        .into_iter()
+        .map(|r| (r.row, (r.values.id, r.values.active_skill)))
+        .collect();
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+
+    // ActiveSkills.Id -> best matching player GrantedEffects.Id (for item-granted / ascendancy skills).
+    let as_table: TableDoc<IdOnlyRow> = serde_json::from_slice(active_skills_bytes)
+        .map_err(|e| format!("parse ActiveSkills.json for gem_effects: {e}"))?;
+    let as_by_row: BTreeMap<usize, String> = as_table
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.id))
+        .collect();
+    let mut best_active: BTreeMap<String, (u32, String)> = BTreeMap::new();
+    for (gid, act_fk) in ge_by_row.values() {
+        let Some(aid) = act_fk.and_then(|k| as_by_row.get(&k)) else {
+            continue;
+        };
+        if aid.is_empty() {
+            continue;
+        }
+        let score = (u32::from(gid.ends_with("Player")) << 20)
+            | (u32::from(!gid.starts_with("Unique")) << 19)
+            | (u32::from(!gid.starts_with("Monster")) << 18)
+            | 1024u32.saturating_sub(gid.len() as u32);
+        match best_active.get(aid) {
+            Some((prev, _)) if *prev >= score => {}
+            _ => {
+                best_active.insert(aid.clone(), (score, gid.clone()));
+            }
+        }
+    }
+    for (aid, (_, gid)) in best_active {
+        map.insert(aid, gid);
+    }
+
+    // SkillGems BaseItemType -> primary GrantedEffects.Id (covers every active & support gem).
+    const SG_PATH: &str = "facts/tables/SkillGems.json";
+    const GE_PATH: &str = "facts/tables/GemEffects.json";
+    if manifest.files.contains_key(SG_PATH) && manifest.files.contains_key(GE_PATH) {
+        let bi_table: TableDoc<IdOnlyRow> = serde_json::from_slice(base_items_bytes)
+            .map_err(|e| format!("parse BaseItemTypes.json for gem_effects: {e}"))?;
+        let bi_by_row: BTreeMap<usize, String> = bi_table
+            .rows
+            .into_iter()
+            .map(|r| (r.row, r.values.id))
+            .collect();
+        let sg_raw = verify_member(zip, manifest, SG_PATH)?;
+        let ef_raw = verify_member(zip, manifest, GE_PATH)?;
+        let sg_table: TableDoc<SkillGemLinkRow> =
+            serde_json::from_slice(&sg_raw).map_err(|e| format!("parse {SG_PATH}: {e}"))?;
+        let ef_table: TableDoc<GemEffectLinkRow> =
+            serde_json::from_slice(&ef_raw).map_err(|e| format!("parse {GE_PATH}: {e}"))?;
+        let ef_by_row: BTreeMap<usize, usize> = ef_table
+            .rows
+            .into_iter()
+            .filter_map(|r| r.values.granted_effect.map(|g| (r.row, g)))
+            .collect();
+        for r in sg_table.rows {
+            let Some(base_id) = r.values.base_item_type.and_then(|k| bi_by_row.get(&k)) else {
+                continue;
+            };
+            if let Some(ge_id) = r
+                .values
+                .gem_effects
+                .iter()
+                .find_map(|ef| ef_by_row.get(ef).and_then(|g| ge_by_row.get(g)))
+                .map(|(id, _)| id)
+            {
+                map.insert(base_id.clone(), ge_id.clone());
+            }
+        }
     }
     Ok(map.into_iter().collect())
 }

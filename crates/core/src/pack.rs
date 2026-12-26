@@ -113,6 +113,12 @@ pub struct GamePack {
     /// (`UniqueMagesLegacy` as `"Legacy of <Name>"` and `Affinities` by exact `Id`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named_grants: Vec<(String, Vec<(String, i32)>)>,
+    /// `PassiveJewelSlots` row index -> `PassiveSkillGraphId` (for WeGame `PassiveJewel_<n>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jewel_slots: Vec<(u32, u32)>,
+    /// `BaseItemTypes.Id` (gem) or `ActiveSkills.Id` -> primary `GrantedEffects.Id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gem_effects: Vec<(String, String)>,
 }
 
 pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {

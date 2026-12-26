@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
+import {
+  isBuildShortLink,
+  isWeGameShareUrl,
+  parseWeGameJsonBundle,
+} from "./engine/wegameMeta";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { BuildPage } from "./features/build/BuildPage";
@@ -109,7 +114,12 @@ function WorkbenchShell() {
       if (isEditableTarget(e.target)) return;
       const text = e.clipboardData?.getData("text/plain")?.trim();
       if (!text) return;
-      if (looksLikePob2Code(text)) {
+      if (
+        looksLikePob2Code(text) ||
+        isWeGameShareUrl(text) ||
+        isBuildShortLink(text) ||
+        parseWeGameJsonBundle(text) !== null
+      ) {
         e.preventDefault();
         void importBuildCode(text, "new")
           .then(() => {

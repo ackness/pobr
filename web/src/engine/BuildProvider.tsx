@@ -41,10 +41,20 @@ import {
   detectModLocale,
   parsePob2CodeMetadata,
   parseRawItemText,
+  type ParsedBuildMeta,
   type ParsedItemMeta,
   type ParsedSkillGroup,
   type WeaponSetHandSlots,
 } from "./pobXmlMeta";
+import {
+  fetchShortLinkCode,
+  fetchWeGameShare,
+  isBuildShortLink,
+  isWeGameShareUrl,
+  parseWeGameJsonBundle,
+  parseWeGameMetadata,
+  type WeGameBundle,
+} from "./wegameMeta";
 import {
   PAPER_SLOT_MAP,
   applyPatchesToBuild,
@@ -1439,13 +1449,52 @@ export function BuildProvider({
 
   const importBuildCode = useCallback(
     async (
-      code: string,
+      rawInput: string,
       mode: "new" | "replace" = "replace",
     ): Promise<ImportedBuild> => {
-      const [result, xmlMeta] = await Promise.all([
-        adapter.importBuildCode(code),
-        parsePob2CodeMetadata(code),
-      ]);
+      const trimmed = rawInput.trim();
+      let result: ImportedBuild;
+      let xmlMeta: ParsedBuildMeta | null;
+
+      let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
+      if (!wegameBundle && isWeGameShareUrl(trimmed)) {
+        wegameBundle = await fetchWeGameShare(trimmed);
+      }
+
+      if (wegameBundle) {
+        if (!adapter.importWeGameJson) {
+          throw new Error("WeGame import requires the WASM engine adapter");
+        }
+        const rawJson = JSON.stringify(wegameBundle);
+        result = await adapter.importWeGameJson(rawJson);
+        const zhCnMap = localeNames["zh-CN"];
+        const zhNameToSkillId = (zhName: string, isSupport: boolean): string | undefined => {
+          if (!catalog) return undefined;
+          const clean = zhName.trim();
+          const match = catalog.raw.skills.find((s) => {
+            if (Boolean(s.is_support) !== isSupport) return false;
+            const zhBase = s.base_id ? zhCnMap?.base_items?.[s.base_id] : undefined;
+            const zhAct = s.active_id ? zhCnMap?.active_skills?.[s.active_id] : undefined;
+            return zhBase === clean || zhAct === clean || s.name.toLowerCase() === clean.toLowerCase();
+          });
+          return match?.id;
+        };
+        xmlMeta = parseWeGameMetadata(
+          wegameBundle,
+          catalog,
+          result.summary,
+          zhNameToSkillId,
+        );
+      } else {
+        const code = isBuildShortLink(trimmed)
+          ? await fetchShortLinkCode(trimmed)
+          : trimmed;
+        [result, xmlMeta] = await Promise.all([
+          adapter.importBuildCode(code),
+          parsePob2CodeMetadata(code),
+        ]);
+      }
+
       const ascName = xmlMeta?.ascendancyName || result.summary.ascendancy_name || "";
       const clsName = xmlMeta?.className || result.summary.class_name || "";
       const title =
@@ -1523,7 +1572,7 @@ export function BuildProvider({
       setPlanReports({});
       return result;
     },
-    [adapter, hasContent, localizeAscendancy, t, updateStage],
+    [adapter, catalog, hasContent, localeNames, localizeAscendancy, t, updateStage],
   );
 
   const setClassName = useCallback(
