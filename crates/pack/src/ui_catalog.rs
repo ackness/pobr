@@ -118,6 +118,7 @@ pub struct UiCatalog {
     pub skills: Vec<UiSkillEntry>,
     pub bases: Vec<UiBaseItem>,
     pub minions: Vec<UiMinionEntry>,
+    pub stolen_mods: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jewel_slots: Vec<(u32, u32)>,
 }
@@ -507,6 +508,12 @@ pub(crate) fn compile_ui_catalog_from_zip(
         skills,
         bases,
         minions,
+        stolen_mods: pack
+            .mods
+            .iter()
+            .filter(|m| m.is_stolen_modifier())
+            .map(|m| m.id.clone())
+            .collect(),
         jewel_slots: pack.jewel_slots.clone(),
     })
 }

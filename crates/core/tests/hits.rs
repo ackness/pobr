@@ -2878,3 +2878,42 @@ fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
         approx(r.metrics[&metric], value);
     }
 }
+
+#[test]
+fn stolen_mods_require_observed_player_rolls_and_expire_per_kill() {
+    use MetricId::{CombinedAps, MainHandAvgHit};
+    let Some(pack) = load_pack() else { return };
+    let fire = "PlayerMonsterDamageGainedAsFire1".to_string();
+    let mut b = BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100., 100.)],
+        packets: vec![item_pkt(
+            "belt",
+            SlotKind::Jewellery,
+            &[("gain_rare_monster_mods_on_kill_ms", 1., false)],
+        )],
+        ..Default::default()
+    };
+    let eval = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
+    assert!(!eval(b.clone()).complete);
+    for observed in [
+        vec![],
+        vec![(fire.clone(), 60.)],
+        vec![("MonsterDamageGainedAsFire1".into(), 1.)],
+        vec![(fire.clone(), 0.); 2],
+        vec![(fire.clone(), -1.)],
+    ] {
+        let inactive = observed.is_empty() || observed[0].1 >= 60.;
+        b.scenario.stolen_mods = Some(observed);
+        let r = eval(b.clone());
+        assert_eq!(r.complete, inactive);
+        approx(r.metrics[&MainHandAvgHit], 100.);
+    }
+    b.scenario.stolen_mods = Some(vec![
+        (fire, 59.99),
+        ("PlayerMonsterIncreasedSpeed1".into(), 0.),
+    ]);
+    let r = eval(b);
+    assert!(r.complete);
+    approx(r.metrics[&MainHandAvgHit], 140.);
+    approx(r.metrics[&CombinedAps], 1.3);
+}

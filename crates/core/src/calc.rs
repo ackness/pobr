@@ -91,6 +91,9 @@ pub struct ScenarioInput {
     pub conditions: BTreeSet<ConditionKey>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charm_event: Option<CharmEvent>,
+    /// Observed player modifier IDs with elapsed seconds since each rare kill.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stolen_mods: Option<Vec<(String, f64)>>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub is_panel_mode: bool,
     pub existing_chaos_dot_types: Vec<String>,

@@ -45,6 +45,18 @@ pub struct ModRecord {
     pub stats: Vec<ModStatRange>,
 }
 
+impl ModRecord {
+    pub fn is_stolen_modifier(&self) -> bool {
+        self.domain == 3
+            && self.id.starts_with("PlayerMonster")
+            && !self.stats.is_empty()
+            && self
+                .stats
+                .iter()
+                .all(|s| !s.is_local && s.min == s.max && s.min != 0)
+    }
+}
+
 /// Single branch of a native CSD description group.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -250,6 +262,10 @@ impl GamePack {
     }
 
     pub fn item_mod(&self, id: &str) -> Option<&ModRecord> {
+        self.native_mod(id).filter(|m| !m.is_stolen_modifier())
+    }
+
+    pub(crate) fn native_mod(&self, id: &str) -> Option<&ModRecord> {
         self.mods
             .binary_search_by(|m| m.id.as_str().cmp(id))
             .ok()

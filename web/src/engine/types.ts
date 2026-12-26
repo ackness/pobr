@@ -353,6 +353,7 @@ export const hasExplicitZero = (key: string) =>
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
+  stolen_mods?: [string, number][];
   enemy_level?: number;
   enemy_armour?: number;
   enemy_evasion?: number | null;
@@ -770,5 +771,6 @@ export interface UiCatalog {
   skills: UiSkillEntry[];
   bases: UiBaseItem[];
   minions: UiMinionEntry[];
+  stolen_mods?: string[];
   jewel_slots?: [number, number][];
 }

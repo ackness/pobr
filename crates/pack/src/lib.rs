@@ -246,10 +246,23 @@ fn compile_game_pack_inner(
         if let Some(id_str) = &v.id {
             mod_ids_by_row.insert(row.row, id_str.clone());
         }
-        // Compile all Domain=1 item prefixes/suffixes plus all BaseItemTypes implicit mods.
+        // Player versions of stolen modifiers have their own rolls. Skip scripted and aura effects.
+        let player_mod = v.domain == 3
+            && v.id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("PlayerMonster"))
+            && v.monster_metadata.is_empty()
+            && v.monster_on_death.is_empty()
+            && v.buff_template.is_none()
+            && v.buff_template2.is_empty()
+            && v.granted_effects_per_level.is_empty();
         let is_item_affix = v.domain == 1 && matches!(v.generation_type, 1 | 2);
         let is_base_implicit = base_inputs.implicits.contains(&row.row);
-        if !is_item_affix && !is_base_implicit {
+        if !is_item_affix
+            && !is_base_implicit
+            && !player_mod
+            && v.id.as_deref() != Some("UniquePackleader1")
+        {
             continue;
         }
         let id = v.id.ok_or("Mod row missing Id")?;
@@ -279,13 +292,16 @@ fn compile_game_pack_inner(
                 is_local: *is_local,
             });
         }
-        mods.push(ModRecord {
+        let record = ModRecord {
             id,
             domain: v.domain,
             generation_type: v.generation_type,
             level: v.level,
             stats: mod_stats,
-        });
+        };
+        if !player_mod || record.is_stolen_modifier() {
+            mods.push(record);
+        }
     }
 
     // Compile skill/support stat sets preserving authored vs ignored stat provenance.
@@ -640,6 +656,11 @@ struct ModRow {
     domain: u16,
     generation_type: u16,
     level: u16,
+    monster_metadata: String,
+    monster_on_death: String,
+    buff_template: Option<usize>,
+    buff_template2: Vec<usize>,
+    granted_effects_per_level: Vec<usize>,
     stat1: Option<usize>,
     stat1_min: Option<i32>,
     stat1_max: Option<i32>,

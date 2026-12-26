@@ -532,6 +532,7 @@ pub(crate) fn resolve_build_with_pack(
     ]
     .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
     ctx.resolve_active_buffs(banner_meta, buffs);
+    ctx.resolve_stolen_mods();
 
     unsup
 }
@@ -2650,6 +2651,39 @@ impl<'a> ResolveCtx<'a> {
             )];
             self.emit("active_buff:banner_resist_all".into(), dom, s, None);
         }
+    }
+
+    fn resolve_stolen_mods(&mut self) {
+        const FLAG: &str = "gain_rare_monster_mods_on_kill_ms";
+        let mut granted = false;
+        self.out.packets.retain_mut(|packet| {
+            let Some(i) = packet
+                .slots
+                .iter()
+                .position(|s| s.stat_id == FLAG && s.value == 1.)
+            else {
+                return true;
+            };
+            packet.slots.remove(i);
+            let source = &packet.instance_id.0;
+            match &self.out.scenario.stolen_mods {
+                None => self
+                    .unsup
+                    .log(source, FLAG, 1., "missing_scenario_input:stolen_mods"),
+                Some(_) if granted => {
+                    self.unsup
+                        .log(source, FLAG, 1., "duplicate_stolen_mod_source")
+                }
+                Some(observed) => {
+                    granted = true;
+                    match crate::plugins::stolen_mods(observed, self.pack) {
+                        Ok(stats) => packet.slots.extend(stats),
+                        Err((id, reason)) => self.unsup.log0(source, id, reason),
+                    }
+                }
+            }
+            !packet.slots.is_empty()
+        });
     }
 
     fn resolve_monster_level(&mut self, level: u16) {

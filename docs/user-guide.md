@@ -42,6 +42,8 @@ For Momentum, enter the distance already moved in the current use, excluding tel
 
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
+With a rare-modifier stealing item equipped, set **Stolen rare modifiers** in **Config**. Choose the modifiers actually gained and enter seconds since each kill, or select **No active modifiers**. Leaving this unspecified keeps the effect unresolved. Use the player version of a modifier, which can differ from its monster counterpart. Effects expire at 60 seconds. Scripted effects and auras are excluded.
+
 For Demon Form, leave **Demonflame stacks** blank for the ten-stack preview, or enter 0 when first transforming. The same stack limit applies to spell damage and life loss. **Net life per second** includes passive recovery and ongoing losses, excluding hits and one-time recovery. The cooldown begins when the form ends.
 
 The linked skill details show each buff or granted skill separately. Maim, blind and knockback chances are per hit. Enable the corresponding enemy condition to model an effect already in place. A Herald's elemental hit multiplier measures the contribution of its linked supports. It does not predict how often the Herald triggers. Cast time, cooldown recovery, curse delay and skill duration are separate values. Slow magnitude is shown before enemy modifiers. A delayed remnant pays out only after the configured time since pickup reaches the support delay. Enter the number of purple flames collected together (up to 10) to include their eight-second damage buff. No stacks are assumed. When the base value is unavailable, the panel can show a multiplier alone.
