@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -14,6 +14,7 @@ import {
   type EnemyTierId,
 } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { useManualAnalysis } from "../../engine/useAnalysis";
 import {
   CHARM_EVENTS,
   CONDITION_KEYS,
@@ -130,6 +131,8 @@ export function ScenarioPanel() {
     updateScenario,
     setCondition,
     setScenarioVar,
+    activeBuildId,
+    activeStageId,
     customModsText,
     applyCustomMods,
     whatIfPatches,
@@ -149,7 +152,12 @@ export function ScenarioPanel() {
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(false);
   const [customDraft, setCustomDraft] = useState(customModsText);
-  const [applyingCustom, setApplyingCustom] = useState(false);
+  const custom = useManualAnalysis(useCallback(
+    (signal: AbortSignal) => applyCustomMods(customDraft, locale, signal),
+    [applyCustomMods, customDraft, locale],
+  ));
+  useEffect(custom.clear, [activeBuildId, activeStageId, custom.clear]);
+  useEffect(() => setCustomDraft(customModsText), [activeBuildId, activeStageId, customModsText]);
 
   // What-If patch builder
   const [patchOp, setPatchOp] =
@@ -183,13 +191,13 @@ export function ScenarioPanel() {
   };
 
   const handleApplyCustom = async () => {
-    setApplyingCustom(true);
-    try {
-      const count = await applyCustomMods(customDraft, locale);
-      notify(t("scenario.customModsApplied", { count }), "positive");
-    } finally {
-      setApplyingCustom(false);
-    }
+    const result = await custom.run();
+    if (result === undefined) return;
+    if (result === null) return notify(t("scenario.customModsChanged"), "warning");
+    if (!result.count && !result.skipped) return notify(t("scenario.customModsCleared"), "positive");
+    if (!result.count) return notify(t("scenario.customModsUnmatched"), "negative");
+    if (result.skipped) return notify(t("scenario.customModsPartial", result), "warning");
+    notify(t("scenario.customModsApplied", result), "positive");
   };
 
   const handleStagePatch = () => {
@@ -563,19 +571,23 @@ export function ScenarioPanel() {
           </p>
           <Textarea
             rows={7}
+            aria-label={t("scenario.tabCustom")}
             value={customDraft}
             onValueChange={setCustomDraft}
             placeholder={
               "+100 to maximum Life\n+30% to Fire Resistance\n20% increased Spell Damage"
             }
           />
+          {custom.error !== null && (
+            <p role="alert" className="text-xs text-negative">{t("scenario.customModsFailed")}</p>
+          )}
           <Button
             variant="primary"
             size="sm"
-            disabled={applyingCustom}
+            disabled={custom.pending}
             onClick={() => void handleApplyCustom()}
           >
-            {applyingCustom ? (
+            {custom.pending ? (
               <LoaderCircleIcon className="size-3.5 animate-spin" />
             ) : null}
             {t("scenario.customModsApply")}

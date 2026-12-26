@@ -31,9 +31,9 @@ function syncActiveWeaponSetHand(
     return stage.weaponSetSlotIds;
   }
   const next: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] = [
-    { ...(stage.weaponSetSlotIds?.[0] ?? {}) },
-    { ...(stage.weaponSetSlotIds?.[1] ?? {}) },
-    { ...(stage.weaponSetSlotIds?.[2] ?? {}) },
+    { ...stage.weaponSetSlotIds?.[0] },
+    { ...stage.weaponSetSlotIds?.[1] },
+    { ...stage.weaponSetSlotIds?.[2] },
   ];
   const idx = (stage.activeWeaponSet ?? 1) - 1;
   const entry = next[idx]!;
@@ -69,7 +69,7 @@ export function useEquipment(
           const nextVault = existing.some((v) => v.id === item.id)
             ? existing.map((v) => (v.id === item.id ? item : v))
             : [item, ...existing];
-          const nextSlots = { ...(stage.slotItemIds ?? {}) };
+          const nextSlots = { ...stage.slotItemIds };
           if (equipToSlot) nextSlots[equipToSlot] = item.id;
           return {
             ...stage,
@@ -87,7 +87,7 @@ export function useEquipment(
     (itemId: string) => {
       updateStage(
         (stage) => {
-          const nextSlots = { ...(stage.slotItemIds ?? {}) };
+          const nextSlots = { ...stage.slotItemIds };
           for (const [k, v] of Object.entries(nextSlots)) {
             if (v === itemId) delete nextSlots[k as PaperSlotId];
           }
@@ -114,7 +114,7 @@ export function useEquipment(
           next.radius_jewel_grants = next.radius_jewel_grants.filter(([id]) => id !== nodeId);
         if (next.socketed_jewel_anoints)
           next.socketed_jewel_anoints = next.socketed_jewel_anoints.filter(([id]) => id !== nodeId);
-        const nextSocketIds = { ...(stage.jewelSocketItemIds ?? {}) };
+        const nextSocketIds = { ...stage.jewelSocketItemIds };
         if (packets.length === 0) {
           delete nextSocketIds[nodeId];
         } else if (vaultItemId) {
@@ -231,7 +231,7 @@ export function useEquipment(
         });
         const nextVault = hasTarget ? updatedVault : [parsedMeta, ...updatedVault];
 
-        const nextSlots = { ...(stage.slotItemIds ?? {}), [paperSlot]: targetItemId };
+        const nextSlots = { ...stage.slotItemIds, [paperSlot]: targetItemId };
         const nextWsSlotIds = syncActiveWeaponSetHand(stage, paperSlot, targetItemId);
 
         return {
@@ -240,7 +240,7 @@ export function useEquipment(
           vaultItems: nextVault,
           slotItemIds: nextSlots,
           weaponSetSlotIds: nextWsSlotIds,
-          slotItemTexts: { ...(stage.slotItemTexts ?? {}), [paperSlot]: rawText },
+          slotItemTexts: { ...stage.slotItemTexts, [paperSlot]: rawText },
         };
       });
     },
@@ -248,7 +248,7 @@ export function useEquipment(
   );
 
   const decodeItemText = useCallback(
-    async (text: string, itemLocale: Locale, slot: SlotKind) => {
+    async (text: string, itemLocale: Locale, slot: SlotKind, signal?: AbortSignal) => {
       if (!adapter.decodeItemText) {
         throw new Error("Item text decoding requires WASM worker or compatible API");
       }
@@ -264,10 +264,10 @@ export function useEquipment(
         const cjkLoc: Locale =
           itemLocale === "en" ? (locale === "zh-TW" ? "zh-TW" : "zh-CN") : itemLocale;
         const [enRes, cjkRes] = await Promise.all([
-          adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot),
-          adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot),
+          adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot, signal),
+          adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot, signal),
         ]);
-        const merged: LineDecode[] = new Array(lines.length);
+        const merged: LineDecode[] = [];
         enIdx.forEach((orig, k) => {
           if (enRes[k]) merged[orig] = enRes[k]!;
         });
@@ -276,7 +276,7 @@ export function useEquipment(
         });
         return merged.filter(Boolean);
       }
-      return adapter.decodeItemText(text, itemLocale, slot);
+      return adapter.decodeItemText(text, itemLocale, slot, signal);
     },
     [adapter, locale],
   );

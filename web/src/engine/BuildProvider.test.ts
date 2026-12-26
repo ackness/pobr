@@ -6,7 +6,7 @@ import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
-import { I18nProvider, MESSAGES } from "../i18n";
+import { formatMessage, I18nProvider, MESSAGES } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { createBlankBuild } from "./presets";
 import type {
@@ -14,6 +14,7 @@ import type {
   CandidatePlanReport,
   EngineAdapter,
   EvalReport,
+  LineDecode,
   PlanRequest,
   SimulationPatch,
   WhatIfReport,
@@ -46,6 +47,8 @@ function createWorkbench() {
   Object.assign(globalThis, globals);
   const container = document.createElement("div");
   const root = createRoot(container);
+  const button = (key: keyof typeof MESSAGES.en) =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === MESSAGES.en[key])!;
   async function close() {
     await act(async () => root.unmount());
     await window.happyDOM.close();
@@ -54,7 +57,7 @@ function createWorkbench() {
       else Reflect.deleteProperty(globalThis, key);
     }
   }
-  return { container, root, close };
+  return { container, root, button, close };
 }
 
 const gem = (skillId: string, level: number, quality = 0, isSupport = false) => ({
@@ -99,7 +102,7 @@ for (const [format, code, first, second, packet] of [
   ["WeGame", JSON.stringify(bundle), "wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"],
 ] as const) {
   test(`${format} import → weapon swap → skill → evaluation → undo and redo`, async () => {
-    const { container, root, close } = createWorkbench();
+    const { container, root, button, close } = createWorkbench();
     let ctx!: ReturnType<typeof useBuild>;
     function Probe() {
       ctx = useBuild();
@@ -230,10 +233,8 @@ for (const [format, code, first, second, packet] of [
       expect(ctx.build.import_unsupported).toEqual(imported.build.import_unsupported);
       expect(ctx.build.weapon_quality).toEqual([15, 0]);
       expect(ctx.build.equipped_bases).toEqual(imported.build.equipped_bases);
-      const tab = (label: string) =>
-        [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
       const before = ctx.build;
-      await act(async () => tab(MESSAGES.en["calcs.fullDps"]).click());
+      await act(async () => button("calcs.fullDps").click());
       const checks = container.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
       expect(checks).toHaveLength(2);
       expect(checks[0].checked).toBe(format === "PoB2");
@@ -245,7 +246,7 @@ for (const [format, code, first, second, packet] of [
       expect(ctx.skillGroups[1].includeInFullDps).toBeFalsy();
       await act(async () => ctx.redo());
       await act(async () => ctx.runEval());
-      await act(async () => tab(MESSAGES.en["calcs.attribution"]).click());
+      await act(async () => button("calcs.attribution").click());
       expect(container.querySelector("details code")?.textContent).toBe("support_stat");
       expect(container.textContent).toContain("-12.3");
       await act(async () => ctx.selectSkillGroup(ctx.skillGroups[0].id));
@@ -294,8 +295,110 @@ for (const [format, code, first, second, packet] of [
   });
 }
 
+test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {
+  const { container, root, button, close } = createWorkbench();
+  let ctx!: ReturnType<typeof useBuild>;
+  function Probe() {
+    ctx = useBuild();
+    return h(ScenarioPanel);
+  }
+  const slots = ["one", "two"].map((stat_id) => ({ stat_id, value: 3, is_local: false }));
+  const resolved: LineDecode = { status: "resolved", slots, stat_ids: ["one", "two"], template: "", any_local: false };
+  const unmatched: LineDecode = { status: "unmatched", raw_line: "unknown" };
+  let request: PromiseWithResolvers<LineDecode[]>;
+  let signal: AbortSignal | undefined;
+  const adapter = {
+    async health() { return { status: "ok" }; },
+    decodeItemText(...args: Parameters<NonNullable<EngineAdapter["decodeItemText"]>>) {
+      signal = args[3];
+      return request.promise;
+    },
+  };
+  const draft = () => container.querySelector("textarea")!;
+  const submit = async (text: string) => {
+    request = Promise.withResolvers<LineDecode[]>();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(draft(), text);
+      draft().dispatchEvent(new window.InputEvent("input", { bubbles: true }));
+    });
+    await act(async () => button("scenario.customModsApply").click());
+    return request;
+  };
+  try {
+    await act(async () =>
+      root.render(h(I18nProvider, null, h(BuildProvider, { adapterOverride: adapter }, h(Probe)))),
+    );
+    await act(async () => button("scenario.tabCustom").click());
+    await act(async () => ctx.applyDecodedSlotItem("ring1", null, "other", slots, "en"));
+    const other = ctx.build.packets;
+    const text = "both\n\nunknown\nambiguous";
+    await submit(text);
+    await act(async () => request.resolve([
+      resolved, unmatched, { status: "ambiguous", raw_line: "ambiguous", candidates: [] },
+    ]));
+    expect(ctx.build.packets?.at(-1)).toMatchObject({ instance_id: "ui_custom_mods", slots });
+    expect(ctx.toast).toMatchObject({
+      tone: "warning", message: formatMessage("en", "scenario.customModsPartial", { count: 1, skipped: 2 }),
+    });
+    expect(ctx.build.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_custom_mods", value: 2 });
+    const applied = ctx.build;
+    for (const result of [[], [unmatched], [{ ...resolved, slots: [] }], null]) {
+      await submit("unknown");
+      await act(async () => result ? request.resolve(result) : request.reject(new Error("offline")));
+      expect(ctx.build).toBe(applied);
+      expect(ctx.customModsText).toBe(text);
+      expect(draft().value).toBe("unknown");
+      if (result) expect(ctx.toast?.tone).toBe("negative");
+      else expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    }
+    await submit("  ");
+    expect(ctx.toast?.tone).toBe("positive");
+    expect(ctx.customModsText).toBe("");
+    expect(ctx.build.packets).toEqual(other);
+    expect(ctx.build.import_unsupported).toEqual([]);
+    await act(async () => ctx.undo());
+    expect(ctx.build).toEqual(applied);
+    expect(draft().value).toBe(text);
+
+    const late = await submit("old draft");
+    await act(async () => ctx.duplicateBuild(ctx.activeBuildId));
+    expect(signal?.aborted).toBe(true);
+    expect(draft().value).toBe(text);
+    await submit("new draft");
+    await act(async () => late.resolve([resolved]));
+    expect(ctx.canUndo).toBe(false);
+    expect(button("scenario.customModsApply").disabled).toBe(true);
+    await act(async () => request.resolve([resolved]));
+    expect(ctx.toast?.tone).toBe("positive");
+    expect(ctx.customModsText).toBe("new draft");
+    expect(ctx.build.import_unsupported).toEqual([]);
+
+    await submit("late");
+    await act(async () => ctx.createStage());
+    await act(async () => request.reject(new Error("late error")));
+    expect(ctx.canUndo).toBe(false);
+    expect(draft().value).toBe("");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await submit("before edit");
+    await act(async () => ctx.setNotes("keep this edit"));
+    await act(async () => request.resolve([resolved]));
+    expect(ctx.toast?.tone).toBe("warning");
+    expect(ctx.notes).toBe("keep this edit");
+    expect(ctx.customModsText).toBe("");
+    expect(ctx.canUndo).toBe(false);
+    Reflect.deleteProperty(adapter, "decodeItemText");
+    await submit("missing decoder");
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    await submit("");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(ctx.canUndo).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
 test("What-If only displays results for the current patches, build and adapter", async () => {
-  const { container, root, close } = createWorkbench();
+  const { container, root, button, close } = createWorkbench();
   let ctx!: ReturnType<typeof useBuild>;
   function Probe() {
     ctx = useBuild();
@@ -329,8 +432,7 @@ test("What-If only displays results for the current patches, build and adapter",
   try {
     await render();
     await act(async () => {
-      [...container.querySelectorAll("button")]
-        .find((b) => b.textContent === MESSAGES.en["scenario.tabWhatIf"])!.click();
+      button("scenario.tabWhatIf").click();
       ctx.addWhatIfPatch(patch);
     });
     await start();
@@ -469,7 +571,7 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
 });
 
 test("skill ranking sends all native links in one planner request without editing the build", async () => {
-  const { container, root, close } = createWorkbench();
+  const { root, button, close } = createWorkbench();
   const plans: PlanRequest[] = [];
   let ctx!: ReturnType<typeof useBuild>;
   function Probe() {
@@ -492,9 +594,7 @@ test("skill ranking sends all native links in one planner request without editin
     );
     await act(async () => ctx.setMainSkill("First"));
     const before = ctx.build;
-    const run = [...container.querySelectorAll("button")]
-      .find((button) => button.textContent?.trim() === MESSAGES.en["skills.rankAction"]);
-    await act(async () => run!.click());
+    await act(async () => button("skills.rankAction").click());
     expect(plans).toHaveLength(1);
     expect(plans[0].kind).toBe("supports");
     expect(plans[0].candidates.map((c) => (c as { gem: string }).gem).sort()).toEqual(["OtherSupport", "SupportTest"]);
