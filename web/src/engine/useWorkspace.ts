@@ -13,6 +13,7 @@ import {
   stepRedo,
   stepUndo,
   storedWorkspace,
+  WORKSPACE_STORAGE_KEY,
   workspaceBackup,
   type BuildStageEntry,
   type HistoryStack,
@@ -61,6 +62,19 @@ export function useWorkspace() {
   }, []);
 
   const paused = saveError === "read" || saveError === "conflict";
+  // The read, three-way merge and write must share a lock across tabs.
+  const write = useCallback((commit: () => boolean) => {
+    const fail = () => {
+      if (!paused) setSaveError("write");
+      return false;
+    };
+    try {
+      return navigator.locks?.request(WORKSPACE_STORAGE_KEY, commit).catch(fail) ?? commit();
+    } catch {
+      return fail();
+    }
+  }, [paused]);
+
   const save = useCallback((next: WorkspaceState, replace = false, raw?: string | null) => {
     const saved = saveWorkspace(synced.current, next, replace, raw);
     if (typeof saved === "string") {
@@ -74,10 +88,11 @@ export function useWorkspace() {
   }, [workspace, setWorkspace, paused]);
 
   useEffect(() => {
-    if (!paused && (synced.current.raw === null || synced.current.workspace !== workspace)) {
-      save(workspace);
-    }
-  }, [workspace, paused, save]);
+    if (paused || (synced.current.raw !== null && synced.current.workspace === workspace)) return;
+    let live = true;
+    void write(() => live && save(workspace));
+    return () => { live = false; };
+  }, [workspace, paused, save, write]);
 
   const edit = useCallback((change: typeof stepUndo<BuildStageEntry>, buildName?: string) => {
     restoreSeq.current++;
@@ -153,15 +168,19 @@ export function useWorkspace() {
     workspace,
     setWorkspace,
     saveError,
-    retrySave: () => save(workspace, paused),
+    retrySave: () => {
+      const seq = restoreSeq.current;
+      const raw = storedWorkspace();
+      return write(() => seq === restoreSeq.current && raw !== undefined && save(workspace, paused, raw));
+    },
     beginRestore: (onRestore: () => void) => {
       const seq = ++restoreSeq.current;
       const raw = storedWorkspace();
-      return (next: WorkspaceState) => {
+      return (next: WorkspaceState) => write(() => {
         if (seq !== restoreSeq.current || raw === undefined || !save(next, true, raw)) return false;
         onRestore();
         return true;
-      };
+      });
     },
     history,
     undo,

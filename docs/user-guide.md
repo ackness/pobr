@@ -16,7 +16,7 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 The workspace saves in this browser. In **Builds**, choose **Back up workspace** to save every build, stage, note and item vault together. **Restore backup** accepts a complete workspace JSON file up to 16 MiB. Confirming replaces the whole library, including unsaved edits. A single build export belongs in **Import Build**.
 
-Changes to separate stages can merge across tabs. If two tabs edit the same stage, saving pauses on conflict. Back up that tab before reloading the saved version. If storage is full, free space and retry. Unreadable data stays intact until you confirm replacement.
+Changes to separate stages can merge across tabs. Browsers with Web Locks serialize simultaneous saves. Otherwise, use one editing tab to avoid overwriting changes. If two tabs edit the same stage, saving pauses on conflict. Back up that tab before reloading the saved version. If storage is full, free space and retry. Unreadable data stays intact until you confirm replacement.
 
 **Config → Custom** reports skipped lines. If no line can be decoded, the previous modifiers stay in place.
 

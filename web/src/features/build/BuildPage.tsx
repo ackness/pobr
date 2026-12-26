@@ -70,12 +70,14 @@ export function BuildPage() {
     const restoreWorkspace = beginRestore();
     const next = await readWorkspaceBackup(file);
     if (!picker.current) return;
-    setRestoring(false);
-    if (!next) return notify(t("workspace.invalidBackup", { limit: MAX_WORKSPACE_BYTES / 1024 ** 2 }), "negative");
-    if (!window.confirm(t("workspace.confirmRestore", { count: next.builds.length }))) return;
-    if (!restoreWorkspace(next)) return notify(t("workspace.restoreFailed"), "negative");
-    setRename(null);
-    notify(t("workspace.restored"), "positive");
+    try {
+      if (!next) return notify(t("workspace.invalidBackup", { limit: MAX_WORKSPACE_BYTES / 1024 ** 2 }), "negative");
+      if (!window.confirm(t("workspace.confirmRestore", { count: next.builds.length }))) return;
+      if (!await restoreWorkspace(next)) return notify(t("workspace.restoreFailed"), "negative");
+      notify(t("workspace.restored"), "positive");
+    } finally {
+      setRestoring(false);
+    }
   }
 
   const handleExport = async (format: "pob" | "planner") => {

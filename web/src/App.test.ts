@@ -203,10 +203,18 @@ if (isMainThread) {
       const notes = () => find(`textarea[aria-label="${en["library.notesHeading"]}"]`);
       const previous = notes();
       expect(previous).toBeTruthy();
+      const lock = Promise.withResolvers<void>();
+      const request = (_: string, commit: () => boolean) => lock.promise.then(commit);
+      Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+      const before = stored();
       await act(async () => [...document.querySelectorAll("main button")]
         .find((b) => b.textContent.trim() === en["library.newStage"])!.click());
       expect(previous.isConnected).toBe(false);
       expect(notes()).toBeTruthy();
+      await setValue(en["library.notesHeading"], "latest");
+      expect(stored()).toBe(before);
+      await act(async () => lock.resolve());
+      expect(JSON.parse(stored()).builds[0].stages[1].notes).toBe("latest");
     } else {
       expect(rail.textContent).toContain(en["topbar.engineOffline"]);
       const entries = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "closed");
