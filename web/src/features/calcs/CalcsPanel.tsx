@@ -1,14 +1,11 @@
 import { useMemo, useState } from "react";
-import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
-  SearchIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, CheckCircle2Icon, SearchIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Input } from "../../components/ui/Field";
-import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
-import { PAPER_SLOT_MAP } from "../../engine/presets";
+import { FullDpsView } from "./FullDpsView";
+import { AttributionView } from "./AttributionView";
+import { useSourceLabels } from "./sourceLabels";
 import {
   COMBAT_METRICS,
   DEFENCE_METRICS,
@@ -22,7 +19,7 @@ import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 
-type CalcsTab = "metrics" | "coverage" | "json";
+type CalcsTab = "metrics" | "full" | "attribution" | "coverage" | "json";
 type CoverageFilter = "all" | "combat" | "flask" | "buff" | "parse";
 
 function categorizeUnsupported(u: UnsupportedEntry): Exclude<CoverageFilter, "all"> {
@@ -44,62 +41,14 @@ function categorizeUnsupported(u: UnsupportedEntry): Exclude<CoverageFilter, "al
   return "combat";
 }
 
-const REASON_LABELS: Record<string, [string, string, string]> = {
-  unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
-  unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
-  unmodeled_buff_support: ["Buff support", "常驻增益辅助", "常駐增益輔助"],
-  unmodeled_buff_stat: ["Buff mechanic", "常驻增益机制", "常駐增益機制"],
-  unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
-  unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
-  ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],
-};
-
 export function CalcsPanel() {
-  const { t, locale } = useI18n();
-  const {
-    evalReport,
-    vaultItems,
-    translateName,
-    localizeSkill,
-    localizePassive,
-  } = useBuild();
+  const { t } = useI18n();
   const [tab, setTab] = useState<CalcsTab>("metrics");
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
 
-  const vaultById = useMemo(
-    () => new Map(vaultItems.map((it) => [it.id, it])),
-    [vaultItems],
-  );
-
-  const formatSourceLabel = (instanceId: string): string => {
-    const itemMatch = instanceId.match(
-      /^import_(?:item|named_legacy|squire)_(\d+)_/,
-    );
-    if (itemMatch) {
-      const meta = vaultById.get(itemMatch[1]!);
-      if (meta) {
-        const slotLbl = meta.assignedSlot
-          ? t(PAPER_SLOT_MAP.get(meta.assignedSlot)!.labelKey)
-          : "";
-        const title = translateName(meta.title);
-        return slotLbl ? `${slotLbl} · ${title}` : title;
-      }
-    }
-    if (instanceId.startsWith("ui_slot:")) {
-      const slotKey = instanceId.slice("ui_slot:".length);
-      const slotMeta = PAPER_SLOT_MAP.get(slotKey as never);
-      return slotMeta ? t(slotMeta.labelKey) : instanceId;
-    }
-    const supMatch = instanceId.match(/^(?:linked_support:\d+|sup):(.+)$/);
-    if (supMatch) return localizeSkill(supMatch[1]!);
-    const skillMatch = instanceId.match(/^(?:active_skill|active_buff):(.+)$/);
-    if (skillMatch) return localizeSkill(skillMatch[1]!);
-    const passiveMatch = instanceId.match(/^passive:(\d+)/);
-    if (passiveMatch) return localizePassive(Number(passiveMatch[1]!));
-    return instanceId;
-  };
-
+  const labels = useSourceLabels(tab === "coverage" || tab === "attribution");
+  const evalReport = labels.report;
   const metrics = evalReport?.metrics ?? {};
   const gate = evalReport?.coverage_gate;
   const activeStats = evalReport?.active_skill_stats ?? {};
@@ -133,8 +82,7 @@ export function CalcsPanel() {
     const entries = Object.entries(activeStats);
     if (!q) return entries;
     return entries.filter(
-      ([k, [, src]]) =>
-        k.toLowerCase().includes(q) || src.toLowerCase().includes(q),
+      ([k, [, src]]) => k.toLowerCase().includes(q) || src.toLowerCase().includes(q),
     );
   }, [activeStats, q]);
 
@@ -153,13 +101,11 @@ export function CalcsPanel() {
     <div className="space-y-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg tracking-tight">
-            {t("calcs.title")}
-          </h1>
+          <h1 className="text-xl font-semibold text-fg tracking-tight">{t("calcs.title")}</h1>
           <p className="text-xs text-muted mt-1">{t("calcs.desc")}</p>
         </div>
 
-        {evalReport ? (
+        {evalReport && tab !== "full" ? (
           <Badge variant={evalReport.complete ? "positive" : "warning"}>
             {evalReport.complete ? (
               <CheckCircle2Icon className="size-3.5" />
@@ -169,7 +115,9 @@ export function CalcsPanel() {
             {evalReport.complete
               ? t("topbar.coverageComplete")
               : t("topbar.coverageIncomplete", {
-                  count: evalReport.coverage_gate.unsupported.length,
+                  count:
+                    evalReport.coverage_gate.unsupported.length +
+                    evalReport.coverage_gate.ambiguous.length,
                 })}
           </Badge>
         ) : null}
@@ -177,10 +125,12 @@ export function CalcsPanel() {
 
       {/* Sub-Tabs + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2.5">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(
             [
               ["metrics", "calcs.tabMetrics"],
+              ["full", "calcs.fullDps"],
+              ["attribution", "calcs.attribution"],
               ["coverage", "calcs.tabCoverage"],
               ["json", "calcs.tabJson"],
             ] as const
@@ -188,6 +138,7 @@ export function CalcsPanel() {
             <button
               key={id}
               type="button"
+              aria-pressed={tab === id}
               onClick={() => setTab(id)}
               className={
                 tab === id
@@ -200,7 +151,7 @@ export function CalcsPanel() {
           ))}
         </div>
 
-        {tab !== "json" ? (
+        {tab !== "json" && tab !== "full" ? (
           <div className="relative w-full sm:w-64">
             <SearchIcon className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
@@ -213,7 +164,8 @@ export function CalcsPanel() {
         ) : null}
       </div>
 
-      {/* TAB 1: Metric Totals + Active Skill Stats */}
+      {tab === "full" && <FullDpsView />}
+      {tab === "attribution" && <AttributionView labels={labels} query={q} />}
       {tab === "metrics" ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
           {metricSections.map((sec) => {
@@ -228,15 +180,10 @@ export function CalcsPanel() {
                 key={sec.title}
                 className="rounded-app border border-border bg-surface p-4 space-y-2"
               >
-                <h2 className="text-sm font-semibold text-fg">
-                  {sec.title}
-                </h2>
+                <h2 className="text-sm font-semibold text-fg">{sec.title}</h2>
                 <div className="divide-y divide-border/60 text-xs">
                   {rows.map((m) => (
-                    <div
-                      key={m}
-                      className="flex items-center justify-between gap-2 py-1.5"
-                    >
+                    <div key={m} className="flex items-center justify-between gap-2 py-1.5">
                       <span className="text-fg-subtle">
                         {t(`metric.${m}` as TranslationKey)}
                       </span>
@@ -258,10 +205,7 @@ export function CalcsPanel() {
               </h2>
               <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs font-mono">
                 {filteredSkillStats.map(([statId, [val, origin]]) => (
-                  <div
-                    key={statId}
-                    className="flex items-center justify-between gap-3 py-1.5"
-                  >
+                  <div key={statId} className="flex items-center justify-between gap-3 py-1.5">
                     <span className="text-fg truncate">{statId}</span>
                     <div className="flex items-center gap-3 shrink-0 tabular-nums">
                       <span className="text-primary font-semibold">{val}</span>
@@ -275,22 +219,17 @@ export function CalcsPanel() {
         </div>
       ) : null}
 
-      {/* TAB 2: Coverage Gate Ledger */}
       {tab === "coverage" && gate ? (
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-3 max-w-lg">
             <div className="rounded-app border border-border bg-surface p-3 text-center">
-              <div className="text-xs text-muted">
-                {t("results.modeledSlots")}
-              </div>
+              <div className="text-xs text-muted">{t("results.modeledSlots")}</div>
               <div className="text-xl font-bold text-positive tabular-nums mt-1">
                 {gate.modeled_slots}
               </div>
             </div>
             <div className="rounded-app border border-border bg-surface p-3 text-center">
-              <div className="text-xs text-muted">
-                {t("results.noCombatSlots")}
-              </div>
+              <div className="text-xs text-muted">{t("results.noCombatSlots")}</div>
               <div className="text-xl font-bold text-fg tabular-nums mt-1">
                 {gate.no_combat_slots}
               </div>
@@ -339,16 +278,16 @@ export function CalcsPanel() {
 
           <section className="rounded-app border border-border bg-surface overflow-hidden">
             {filteredUnsupported.length === 0 ? (
-              <p className="text-xs text-muted p-4">
-                {t("results.noUnsupported")}
-              </p>
+              <p className="text-xs text-muted p-4">{t("results.noUnsupported")}</p>
             ) : (
               <div className="overflow-x-auto max-h-[34rem] overflow-y-auto">
                 <table className="w-full border-collapse text-xs">
                   <thead className="bg-surface-raised text-muted sticky top-0">
                     <tr className="border-b border-border text-left">
                       <th className="py-2 px-3 font-medium">{t("calcs.colStat")}</th>
-                      <th className="py-2 px-3 font-medium text-right">{t("calcs.colValue")}</th>
+                      <th className="py-2 px-3 font-medium text-right">
+                        {t("calcs.colValue")}
+                      </th>
                       <th className="py-2 px-3 font-medium">{t("calcs.colReason")}</th>
                       <th className="py-2 px-3 font-medium">{t("calcs.colSource")}</th>
                     </tr>
@@ -357,23 +296,15 @@ export function CalcsPanel() {
                     {filteredUnsupported.map((u, i) => (
                       <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
                         <td className="px-3 text-fg">{u.stat_id}</td>
-                        <td className="px-3 text-right tabular-nums text-primary">
-                          {u.value}
-                        </td>
+                        <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
                         <td className="px-3 text-warning font-sans">
-                          {REASON_LABELS[u.reason]
-                            ? locale === "zh-CN"
-                              ? REASON_LABELS[u.reason]![1]
-                              : locale === "zh-TW"
-                                ? REASON_LABELS[u.reason]![2]
-                                : REASON_LABELS[u.reason]![0]
-                            : u.reason}
+                          {labels.reason(u.reason)}
                         </td>
                         <td
                           className="px-3 text-muted font-sans truncate max-w-[16rem]"
                           title={u.instance_id}
                         >
-                          {formatSourceLabel(u.instance_id)}
+                          {labels.instanceLabel(u.instance_id)}
                         </td>
                       </tr>
                     ))}
@@ -385,7 +316,6 @@ export function CalcsPanel() {
         </div>
       ) : null}
 
-      {/* TAB 3: Raw JSON */}
       {tab === "json" ? <RawBuildPanel /> : null}
     </div>
   );

@@ -4,6 +4,7 @@ import { API_BASE_STORAGE_KEY, HttpEngineAdapter, normalizeApiBase } from "./htt
 import { applyPatchesToBuild, hasBuildContent, selectEvalMetrics } from "./presets";
 import {
   type BuildPatch,
+  type SimulationPatch,
   type BuildSpec,
   type CandidatePlanReport,
   type EngineAdapter,
@@ -42,7 +43,11 @@ export function useEvaluation(
   const [healthState, setHealthState] = useState<HealthState>({
     status: "checking",
   });
-  const [evalReport, setEvalReport] = useState<EvalReport | null>(null);
+  const [result, setResult] = useState<{
+    build: BuildSpec;
+    report: EvalReport;
+    adapter: EngineAdapter;
+  } | null>(null);
   const [evalLoading, setEvalLoading] = useState(false);
   const [evalError, setEvalError] = useState<string | null>(null);
   const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
@@ -128,7 +133,7 @@ export function useEvaluation(
 
   const runEval = useCallback(async () => {
     if (!hasContent) {
-      setEvalReport(null);
+      setResult(null);
       setEvalLoading(false);
       setEvalError(null);
       return;
@@ -169,10 +174,9 @@ export function useEvaluation(
           setRecentDeltas({});
         }
         prevMetricsRef.current = { stageKey, metrics: report.metrics };
-        setEvalReport(report);
+        setResult({ build, report, adapter });
       }
     } catch (err) {
-      if (controller.signal.aborted) return;
       if (seq === evalSeq.current && !controller.signal.aborted) {
         setEvalError(err instanceof Error ? err.message : String(err));
       }
@@ -196,7 +200,7 @@ export function useEvaluation(
   }, [runEval]);
 
   const evalBatch = useCallback(
-    async (patches: BuildPatch[][], metrics: MetricId[], signal?: AbortSignal) => {
+    async (patches: SimulationPatch[][], metrics: MetricId[], signal?: AbortSignal) => {
       if (!adapter.evalBatch) return null;
       return adapter.evalBatch(build, patches, metrics, signal);
     },
@@ -204,7 +208,7 @@ export function useEvaluation(
   );
 
   const previewWhatIf = useCallback(
-    (patches: BuildPatch[], metrics: MetricId[], signal?: AbortSignal) =>
+    (patches: SimulationPatch[], metrics: MetricId[], signal?: AbortSignal) =>
       adapter.whatIf(build, patches, metrics, signal),
     [adapter, build],
   );
@@ -292,7 +296,8 @@ export function useEvaluation(
       hasContent,
       recentDeltas,
       deltaRevision,
-      evalReport,
+      evalReport: result?.report ?? null,
+      evalCurrent: result?.build === build && result.adapter === adapter,
       evalLoading,
       evalError,
       runEval,

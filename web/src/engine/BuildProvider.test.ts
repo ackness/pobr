@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
-import { I18nProvider } from "../i18n";
+import { CalcsPanel } from "../features/calcs/CalcsPanel";
+import { I18nProvider, MESSAGES } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { createBlankBuild } from "./presets";
 import type { BuildSpec, EvalReport } from "./types";
@@ -51,11 +52,12 @@ for (const [format, code, first, second, packet] of [
     };
     const saved = Object.getOwnPropertyDescriptors(globalThis);
     Object.assign(globalThis, globals);
-    const root = createRoot(document.createElement("div"));
+    const container = document.createElement("div");
+    const root = createRoot(container);
     let ctx!: ReturnType<typeof useBuild>;
     function Probe() {
       ctx = useBuild();
-      return null;
+      return h(CalcsPanel);
     }
     const evaluated: BuildSpec[] = [];
     const imported = {
@@ -76,10 +78,28 @@ for (const [format, code, first, second, packet] of [
         expect(input).toBe(code);
         return imported;
       },
+      async evalBatch(_build: BuildSpec, patches: unknown[][], metric_ids: string[]) {
+        return {
+          metric_ids,
+          values: patches.flatMap(() =>
+            metric_ids.map((m) => (m === "combined_dps" ? 100 : 7)),
+          ),
+          complete: patches.map(() => true),
+          unsupported_counts: patches.map(() => 0),
+        };
+      },
+      async whatIf() {
+        return { complete: true, deltas: [{ metric: "combined_dps", delta: -12.25 }] };
+      },
       async eval(build: BuildSpec): Promise<EvalReport> {
         evaluated.push(build);
         return {
           metrics: { combined_dps: 123.75 },
+          source_stats: {
+            "linked_support:0:SupportTest": [
+              { stat_id: "support_stat", value: 25, is_local: false },
+            ],
+          },
           complete: true,
           coverage_gate: {
             unsupported: [],
@@ -139,6 +159,24 @@ for (const [format, code, first, second, packet] of [
       expect(ctx.build.packets).toEqual(imported.build.packets);
       expect(ctx.build.weapon_quality).toEqual([15, 0]);
       expect(ctx.build.equipped_bases).toEqual(imported.build.equipped_bases);
+      const tab = (label: string) =>
+        [...container.querySelectorAll("button")].find((b) => b.textContent === label)!;
+      const before = ctx.build;
+      await act(async () => tab(MESSAGES.en["calcs.fullDps"]).click());
+      const checks = container.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+      expect(checks).toHaveLength(2);
+      expect(checks[0].checked).toBe(format === "PoB2");
+      for (const check of checks) if (!check.checked) await act(async () => check.click());
+      expect(ctx.build).toBe(before);
+      expect(ctx.skillGroups.every((g) => g.includeInFullDps)).toBe(true);
+      expect(container.querySelector("tfoot td")?.textContent).toBe("200.0");
+      await act(async () => ctx.undo());
+      expect(ctx.skillGroups[1].includeInFullDps).toBeFalsy();
+      await act(async () => ctx.redo());
+      await act(async () => ctx.runEval());
+      await act(async () => tab(MESSAGES.en["calcs.attribution"]).click());
+      expect(container.querySelector("details code")?.textContent).toBe("support_stat");
+      expect(container.textContent).toContain("-12.3");
     } finally {
       await act(async () => root.unmount());
       await window.happyDOM.close();

@@ -318,8 +318,12 @@ export function matchesSlotPacket(
   if (instanceId === `ui_slot:${paperSlot}`) return true;
   if (!importedItemId) return false;
   const wg = /^wg_eq_(\d+)$/.exec(importedItemId);
-  if (wg) return /^(?:wg_item|wg_gear_jewel|wg_spirit|wg_base):/.test(instanceId)
-    && instanceId.split(":")[1] === String(Number(wg[1]) - 1);
+  if (wg) {
+    return (
+      /^(?:wg_item|wg_gear_jewel|wg_spirit|wg_base):/.test(instanceId) &&
+      instanceId.split(":")[1] === String(Number(wg[1]) - 1)
+    );
+  }
   return (
     instanceId.startsWith(`import_item_${importedItemId}_`) ||
     instanceId.startsWith(`import_squire_${importedItemId}_`) ||

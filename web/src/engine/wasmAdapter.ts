@@ -1,6 +1,6 @@
 import type {
   BatchEvalResult,
-  BuildPatch,
+  SimulationPatch,
   BuildSpec,
   CandidatePlanReport,
   EngineAdapter,
@@ -102,7 +102,7 @@ export class WasmEngineAdapter implements EngineAdapter {
 
   evalBatch(
     build: BuildSpec,
-    patches: BuildPatch[][],
+    patches: SimulationPatch[][],
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<BatchEvalResult> {
@@ -114,7 +114,7 @@ export class WasmEngineAdapter implements EngineAdapter {
 
   whatIf(
     build: BuildSpec,
-    patches: BuildPatch[],
+    patches: SimulationPatch[],
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<WhatIfReport> {

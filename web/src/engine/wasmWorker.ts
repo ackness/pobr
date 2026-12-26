@@ -7,7 +7,7 @@
  */
 
 import type {
-  BuildPatch,
+  SimulationPatch,
   BuildSpec,
   MetricId,
   PlanRequest,
@@ -55,14 +55,14 @@ type WorkerReq =
       id: number;
       op: "evalBatch";
       build: BuildSpec;
-      patches: BuildPatch[][];
+      patches: SimulationPatch[][];
       metrics: MetricId[];
     }
   | {
       id: number;
       op: "whatIf";
       build: BuildSpec;
-      patches: BuildPatch[];
+      patches: SimulationPatch[];
       metrics: MetricId[];
     }
   | { id: number; op: "plan"; req: PlanRequest }

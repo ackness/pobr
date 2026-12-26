@@ -1,8 +1,8 @@
 import { useCallback } from "react";
 import { type CatalogIndex } from "./catalog";
-import { type ParsedSkillGroup } from "./pobXmlMeta";
+import type { ParsedGemMeta, ParsedSkillGroup } from "./pobXmlMeta";
 import { cloneBuildSpec } from "./presets";
-import { type BuildSpec } from "./types";
+import type { BuildSpec, SimulationPatch } from "./types";
 import { createEntryId } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 
@@ -122,32 +122,45 @@ export function enabledActiveGem(group: ParsedSkillGroup) {
 
   return activeGems[Math.min(Math.max(0, group.mainActiveSkill - 1), activeGems.length - 1)];
 }
-/** Synchronizes a chosen ParsedSkillGroup into `BuildSpec`'s active skill, minion/squire, & linked supports. */
+
+function linkedSupports(group: ParsedSkillGroup) {
+  const gems = group.gems.filter((g) => g.isSupport && g.enabled && g.skillId);
+  return {
+    linked_supports: gems.map((g) => g.skillId),
+    linked_support_levels: gems
+      .filter((g) => g.level > 1)
+      .map((g): [string, number] => [g.skillId, g.level]),
+  };
+}
+
+export function groupFields(
+  build: BuildSpec,
+  group: ParsedSkillGroup,
+  gem: ParsedGemMeta,
+): Omit<Extract<SimulationPatch, { op: "set_skill_group" }>, "op"> {
+  const squire = gem.skillId === "SquireCompanionPlayer";
+  return {
+    skill_level: [gem.skillId, gem.level],
+    skill_quality: gem.quality,
+    skill_set_index: gem.statSetIndex,
+    active_minion: squire
+      ? undefined
+      : gem.skillMinion
+        ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
+        : build.active_minion,
+    has_squire: squire || !!build.has_squire,
+    ...linkedSupports(group),
+  };
+}
+
 export function applySkillGroupToBuild(prev: BuildSpec, group: ParsedSkillGroup): BuildSpec {
   const next = cloneBuildSpec(prev);
-  const chosenActive =
-    enabledActiveGem(group) ?? group.gems.find((g) => !g.isSupport && g.skillId);
-
-  if (chosenActive) {
-    next.skill_level = [chosenActive.skillId, chosenActive.level];
-    next.skill_quality = chosenActive.quality;
-    next.skill_set_index = chosenActive.statSetIndex;
-    if (chosenActive.skillId === "SquireCompanionPlayer") {
-      next.has_squire = true;
-      delete next.active_minion;
-    } else if (chosenActive.skillMinion) {
-      next.active_minion = [
-        chosenActive.skillMinion,
-        chosenActive.level,
-        chosenActive.skillMinionSkill ?? 1,
-      ];
-    }
-  }
-  const enabledSupports = group.gems.filter((g) => g.isSupport && g.enabled && g.skillId);
-  next.linked_supports = enabledSupports.map((g) => g.skillId);
-  next.linked_support_levels = enabledSupports
-    .filter((g) => g.level > 1)
-    .map((g) => [g.skillId, g.level]);
+  const gem = enabledActiveGem(group) ?? group.gems.find((g) => !g.isSupport && g.skillId);
+  if (!gem) return Object.assign(next, linkedSupports(group));
+  const fields = groupFields(next, group, gem);
+  Object.assign(next, fields);
+  if (!fields.has_squire && prev.has_squire === undefined) delete next.has_squire;
+  if (fields.active_minion === undefined) delete next.active_minion;
   return next;
 }
 
@@ -259,7 +272,20 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
       editGroup(id, updater, true),
     [editGroup],
   );
+  // A Full DPS selection changes metadata only, even for the current group.
+  const setIncludeInFullDps = useCallback(
+    (id: string, includeInFullDps: boolean) => {
+      updateStage((stage) => ({
+        ...stage,
+        skillGroups: stage.skillGroups?.map((g) =>
+          g.id === id ? { ...g, includeInFullDps } : g,
+        ),
+      }));
+    },
+    [updateStage],
+  );
   return {
+    setIncludeInFullDps,
     selectSkillGroup,
     addSkillGroup,
     removeSkillGroup,
