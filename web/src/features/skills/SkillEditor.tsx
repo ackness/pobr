@@ -18,8 +18,7 @@ import {
 } from "../../engine/skillGroups";
 import type { BuildSpec, MetricId, UiSkillEntry } from "../../engine/types";
 import { useManualAnalysis } from "../../engine/useAnalysis";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { PlanReportTable } from "../shared/PlanReportTable";
 import {
   GemInput,

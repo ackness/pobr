@@ -8,16 +8,22 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { en, type TranslationDict, type TranslationKey } from "./locales/en";
-import { zhCN } from "./locales/zh-CN";
-import { zhTW } from "./locales/zh-TW";
+import { messages, type TranslationKey } from "./locales/messages";
 import { LOCALES, LOCALE_STORAGE_KEY, type Locale } from "./types";
 
-export const MESSAGES: Record<Locale, TranslationDict> = {
-  en,
-  "zh-CN": zhCN,
-  "zh-TW": zhTW,
-};
+export type { TranslationKey };
+
+function dictionary(column: 0 | 1 | 2) {
+  return Object.fromEntries(
+    Object.entries(messages).map(([id, row]) => [id, row[column]]),
+  ) as Record<TranslationKey, string>;
+}
+
+export const MESSAGES = {
+  en: dictionary(0),
+  "zh-CN": dictionary(1),
+  "zh-TW": dictionary(2),
+} satisfies Record<Locale, Record<TranslationKey, string>>;
 
 export type TranslationVars = Record<string, string | number>;
 

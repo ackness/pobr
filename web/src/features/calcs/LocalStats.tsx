@@ -1,8 +1,7 @@
 import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
 import type { EvalReport } from "../../engine/types";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 
 export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
   const { build, localizeSkill, localizeBase } = useBuild();

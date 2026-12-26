@@ -16,8 +16,7 @@ import {
   type MetricId,
   type UnsupportedEntry,
 } from "../../engine/types";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 
 type CalcsTab = "metrics" | "full" | "attribution" | "coverage" | "json";

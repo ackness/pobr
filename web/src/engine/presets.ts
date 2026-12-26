@@ -1,5 +1,5 @@
 import type { Locale } from "../i18n/types";
-import type { TranslationKey } from "../i18n/locales/en";
+import type { TranslationKey } from "../i18n";
 import {
   METRIC_IDS,
   type ScenarioPatch,

@@ -13,8 +13,7 @@ import {
   type ParsedModLine,
 } from "../../engine/pobXmlMeta";
 import type { LineDecode, SlotKind } from "../../engine/types";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import type { Locale } from "../../i18n/types";
 import {
   resolveItemSprite,

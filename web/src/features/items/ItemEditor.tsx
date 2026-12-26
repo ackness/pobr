@@ -17,8 +17,7 @@ import {
   type ParsedItemMeta,
 } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
 
 const RARITIES: readonly ItemRarity[] = ["NORMAL", "MAGIC", "RARE", "UNIQUE"];

@@ -1,4 +1,3 @@
-import type { TranslationKey } from "../../i18n/locales/en";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CompassIcon,
@@ -31,7 +30,7 @@ import {
   type ParsedItemMeta,
 } from "../../engine/pobXmlMeta";
 import type { MetricId, TreeScope, UiPassiveNode, WhatIfReport } from "../../engine/types";
-import { useI18n } from "../../i18n";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
 import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
 import { Poe2ItemFrame } from "../items/Poe2ItemFrame";

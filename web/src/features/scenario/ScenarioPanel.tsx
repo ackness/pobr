@@ -25,8 +25,7 @@ import {
   type ScenarioPatch,
   type ConditionKey,
 } from "../../engine/types";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 
 import { QuestRewards } from "./QuestRewards";
 

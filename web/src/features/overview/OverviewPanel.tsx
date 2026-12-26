@@ -23,8 +23,7 @@ import { useAnalysis } from "../../engine/useAnalysis";
 import type { MetricId } from "../../engine/types";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { isReward } from "../../engine/questRewards";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
 
 export function OverviewPanel() {

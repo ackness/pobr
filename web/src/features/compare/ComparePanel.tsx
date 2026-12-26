@@ -6,8 +6,7 @@ import { Button } from "../../components/ui/Button";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 
 const COMPARE_METRICS: readonly MetricId[] = [
   "combined_dps",

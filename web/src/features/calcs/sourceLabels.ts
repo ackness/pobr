@@ -1,8 +1,7 @@
-import type { TranslationKey } from "../../i18n/locales/en";
 import { useMemo } from "react";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
-import { useI18n } from "../../i18n";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { inspectSources, type Source } from "./attribution";
 
 const REASON_LABELS: Record<string, [string, string, string]> = {

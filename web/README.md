@@ -6,7 +6,7 @@ Self-contained React 19 + Tailwind CSS v4 + `@ui-sdk/react` workbench for the Po
 
 - `src/styles/globals.css` — `@ui-sdk/core/layer.css` above `@import "tailwindcss"`, semantic CSS custom properties for `slate-amber`, `zinc`, and `emerald-studio` (dark & light), density/radius scales, accent hue override, and `prefers-reduced-motion`.
 - `src/theme/` — Pure normalization helpers (`theme.ts`) and `ThemeProvider` persisting mode, preset, density, radius, and accent hue to `localStorage`.
-- `src/i18n/` — Typed dictionaries for `en`, `zh-CN`, and `zh-TW`, `I18nProvider` syncing `document.documentElement.lang`, and parity tests.
+- `src/i18n/` — Edit each UI message once in [the message table](src/i18n/locales/messages.ts). Columns are English, Simplified Chinese and Traditional Chinese. Type checking requires all three and tests verify matching placeholders.
 - `src/engine/` — Standalone serde-matched domain types (`types.ts`), PoE2 starter presets (`presets.ts`), `BuildProvider` and its workspace, equipment, skill and evaluation hooks. The default WASM worker provides batch evaluation and source stats. A configured endpoint selects `HttpEngineAdapter`.
 - `src/components/ui/` — Thin shadcn-style wrappers around `@ui-sdk/react` subpath entries (`button`, `tabs`, `select`, `switch`, `dialog`, `field`, `input`, `textarea`, `segmented-control`, `separator`).
 - `src/features/` — Decoupled panels: `header/TopBar`, `settings/ThemeSettingsDialog`, `results/ResultsRail` (KPIs + honest `CoverageGate`), `items/ItemsPanel`, `passives/PassivesPanel`, `scenario/ScenarioPanel` (CoW `BuildPatch` simulator), `json/RawBuildPanel`, and shared `PlanReportTable`.

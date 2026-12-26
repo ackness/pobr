@@ -9,8 +9,7 @@ import { ENEMY_TIER_SCENARIOS, useBuild, type EnemyTierId } from "../../engine/B
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
 
 const ENEMY_TIERS = Object.keys(ENEMY_TIER_SCENARIOS) as EnemyTierId[];

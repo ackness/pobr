@@ -3,8 +3,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, Textarea } from "../../components/ui/Field";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { parseTradeItems, type Candidate } from "../../engine/trade";
-import { useI18n } from "../../i18n";
-import type { TranslationKey } from "../../i18n/locales/en";
+import { useI18n, type TranslationKey } from "../../i18n";
 import { Candidates } from "./Candidates";
 
 // Public Trade2 explicit filters from the 1.0 China realm stats snapshot.
