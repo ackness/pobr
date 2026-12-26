@@ -1,99 +1,123 @@
-//! Token-hygienic formatting helpers for AI agents and humans:
-//! RFC-4180 CSV, concise `key: value`, compact/pretty JSON, dot-path `--fields`
-//! projection (preserving `complete` / `coverage_gate`), and `--max-output-bytes`.
+//! Shared rendering for one-shot commands and built-in help.
 
+use std::io::{self, Write};
+
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::{CliErr, EXIT_BAD_REQUEST, Options};
+
+#[derive(Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
+    #[default]
     Auto,
     Csv,
     Json,
-    CompactJson,
+    Compact,
     Text,
 }
 
-/// Escapes one RFC-4180 CSV cell.
-pub fn csv_cell(s: &str) -> String {
-    if s.contains([',', '"', '\n', '\r']) {
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push('"');
-        for c in s.chars() {
-            if c == '"' {
-                out.push('"');
-            }
-            out.push(c);
+impl Options<'_> {
+    pub fn emit(
+        &self,
+        report: &impl Serialize,
+        text: impl FnOnce() -> String,
+    ) -> Result<(), CliErr> {
+        if matches!(self.format, OutputFormat::Json | OutputFormat::Compact)
+            || !self.fields.is_empty()
+        {
+            return self.emit_json(report);
         }
-        out.push('"');
-        out
+        self.write(&text())
+    }
+
+    pub fn emit_json(&self, report: &impl Serialize) -> Result<(), CliErr> {
+        let mut value =
+            serde_json::to_value(report).map_err(|e| CliErr::new(1, "internal", e.to_string()))?;
+        if !self.fields.is_empty() {
+            value = match value {
+                Value::Array(rows) => rows
+                    .iter()
+                    .map(|r| project_fields(r, &self.fields))
+                    .collect(),
+                _ => project_fields(&value, &self.fields),
+            };
+        }
+        let rendered = if self.format == OutputFormat::Compact {
+            format!("{value}\n")
+        } else {
+            format!("{value:#}\n")
+        };
+        self.write(&rendered)
+    }
+
+    fn write(&self, rendered: &str) -> Result<(), CliErr> {
+        if let Some(limit) = self.max_output_bytes
+            && rendered.len() > limit
+        {
+            return Err(CliErr::new(
+                EXIT_BAD_REQUEST,
+                "output_limit",
+                format!(
+                    "output ({} bytes) exceeds --max-output-bytes {limit}. Narrow with --fields, --top, or --compact",
+                    rendered.len()
+                ),
+            ));
+        }
+        io::stdout().write_all(rendered.as_bytes())?;
+        Ok(())
+    }
+}
+
+fn csv_cell(s: String) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
     } else {
-        s.to_owned()
+        s
     }
 }
 
-pub fn render_csv(headers: &[&str], rows: &[Vec<String>]) -> String {
-    let mut out = headers.join(",");
-    out.push('\n');
-    for r in rows {
-        let line: Vec<String> = r.iter().map(|c| csv_cell(c)).collect();
-        out.push_str(&line.join(","));
+pub fn render_csv<const N: usize>(
+    headers: [&str; N],
+    rows: impl Iterator<Item = [String; N]>,
+) -> String {
+    let mut out = headers.join(",") + "\n";
+    for row in rows {
+        out.push_str(&row.map(csv_cell).join(","));
         out.push('\n');
     }
     out
 }
 
-pub fn render_kv<K: AsRef<str>>(pairs: &[(K, String)]) -> String {
-    let mut out = String::new();
-    for (k, v) in pairs {
-        out.push_str(k.as_ref());
-        out.push_str(": ");
-        out.push_str(v);
-        out.push('\n');
-    }
-    out
-}
-
-/// Projects dot-separated field paths on a JSON object while always preserving
-/// honesty guards (`complete`, `coverage_gate`) if present at root.
-pub fn project_fields(val: &Value, fields: &[String]) -> Value {
-    let Some(obj) = val.as_object() else {
-        return val.clone();
-    };
+/// Keep the verdict and diagnostics alongside requested fields, including on array rows.
+fn project_fields(val: &Value, fields: &[&str]) -> Value {
     let mut out = Map::new();
-    for guard in ["complete", "coverage_gate", "baseline_complete"] {
-        if let Some(v) = obj.get(guard) {
+    for guard in [
+        "complete",
+        "coverage_gate",
+        "baseline_complete",
+        "baseline_unsupported_count",
+        "passed",
+        "status",
+    ] {
+        if let Some(v) = val.get(guard) {
             out.insert(guard.to_owned(), v.clone());
         }
     }
-    for path in fields {
-        let parts: Vec<&str> = path.split('.').filter(|p| !p.is_empty()).collect();
-        if let Some(found) = lookup_ci(val, &parts) {
-            out.insert(path.clone(), found.clone());
+    for &path in fields {
+        let found = path.split('.').try_fold(val, |cur, part| {
+            if let Some(rows) = cur.as_array() {
+                return rows.get(part.parse::<usize>().ok()?);
+            }
+            cur.as_object()?
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(part))
+                .map(|(_, v)| v)
+        });
+        if let Some(v) = found {
+            out.insert(path.to_owned(), v.clone());
         }
     }
     Value::Object(out)
-}
-
-fn lookup_ci<'a>(mut cur: &'a Value, parts: &[&str]) -> Option<&'a Value> {
-    for part in parts {
-        let obj = cur.as_object()?;
-        cur = obj
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(part))
-            .map(|(_, v)| v)?;
-    }
-    Some(cur)
-}
-
-/// Enforces `--max-output-bytes`, returning a narrowing hint rather than dumping noise.
-pub fn check_output_limit(rendered: String, max_bytes: Option<usize>) -> Result<String, String> {
-    if let Some(limit) = max_bytes
-        && rendered.len() > limit
-    {
-        return Err(format!(
-            "output ({} bytes) exceeds --max-output-bytes {limit}; narrow with --fields, --top, or --csv",
-            rendered.len()
-        ));
-    }
-    Ok(rendered)
 }

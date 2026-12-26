@@ -1,47 +1,94 @@
-//! Concise built-in progressive `--skill` guide (works with zero game data).
+//! Built-in command help and executable examples, available without game data.
 
-pub fn render_skill(topic: &str) -> Result<&'static str, String> {
-    match topic.trim() {
-        "" | "overview" => Ok(OVERVIEW),
-        "list" => Ok("topics: overview, calc, explore, plan, serve, exits\n"),
-        "calc" => Ok(CALC),
-        "explore" => Ok(EXPLORE),
-        "plan" => Ok(PLAN),
-        "serve" => Ok(SERVE),
-        "exits" => Ok(EXITS),
-        other => Err(format!(
-            "unknown skill topic `{other}` (run `pobr --skill list`)"
-        )),
+use serde_json::json;
+
+use crate::{CliErr, Options, bad_request};
+
+pub(super) fn render_skill(g: &Options) -> Result<(), CliErr> {
+    let topic = g.operand.unwrap_or("overview").trim();
+    if topic == "list" {
+        let topics: Vec<_> = TOPICS.iter().map(|(name, _)| *name).collect();
+        return g.emit(&json!({"topics": topics}), || {
+            format!("topics: {}\n", topics.join(", "))
+        });
     }
+    let (_, text) = TOPICS
+        .iter()
+        .find(|(name, _)| *name == topic)
+        .ok_or_else(|| {
+            bad_request(format!(
+                "unknown skill topic `{topic}` (run `pobr --skill list`)"
+            ))
+        })?;
+    g.emit(&json!({"topic": topic, "text": text}), || {
+        (*text).to_owned()
+    })
 }
 
-const OVERVIEW: &str = "\
-# pobr (Next-Gen Core-Driven CLI)
-Dual-audience CLI for humans and AI agents over PoBR's native Rust core.
+const TOPICS: &[(&str, &str)] = &[
+    ("overview", "\
+# pobr
+Run pobr --skill list, pobr --skill <topic> or pobr <command> --help.
+Try pobr --skill session | pobr serve --stdio for an offline example.
 
-## Mental Model
-- 100% offline core (`--offline` hard-blocks any live command with exit 5).
-- Token-hygienic output (`--format auto`: RFC-4180 CSV for tables, concise `key: value` for summaries).
-- Use `--json`/`--compact`, `--fields a,b.c` (always preserves `complete` & `coverage_gate`),
-  `--max-output-bytes N`, and `@file` or `-` for stdin payloads.
-- Always check `complete` and `coverage_gate` before trusting rankings or advice.
+  doctor       Check rules and an optional --pack game-pack.json
+  calc         Evaluate a build with --metrics combined_dps,max_life
+  what-if      Compare a --patch with the unchanged baseline
+  verify       Test a change with --expect up|down|same
+  ablate       Measure the effect of removing each source
+  plan         Rank supports, passives or bases
+  decode-item  Read clipboard text with a game pack
+  decode-code  Inspect a PoB build code
+  serve        Process NDJSON with --stdio
 
-## Commands
-- `pobr doctor [--pack <game-pack.json>]`           Verify binary, rules, and pack readiness
-- `pobr calc -b <build.json|-> [--metrics ...]`     Evaluate metrics + honest `coverage_gate`
-- `pobr what-if -b <build> --patch <@file|json>`    Zero-residue CoW delta simulation
-- `pobr verify -b <build> --patch <p> --metric <m> --expect <up|down|same> [--fail-on-mismatch]`
-- `pobr ablate -b <build> --metric <m>`             Leave-one-out impact ranking (CSV)
-- `pobr plan supports -b <build> --candidates <@file> [--metric ...] [--top N]`
-- `pobr decode-item --pack <pack> --slot <slot> --text <line|@file|->`
-- `pobr decode-code <code|@file|->`                 Bounded PoB Build Code decoder
-- `pobr serve --stdio [--pack <pack>]`              Persistent NDJSON daemon (HeadlessWrapper style)
-
-Run `pobr --skill list` for drill-down topics.
-";
-
-const CALC: &str = "calc: evaluates typed metrics via core immutable pipeline and always reports `complete` + `coverage_gate`.\n";
-const EXPLORE: &str = "explore: `what-if`, `verify --fail-on-mismatch`, and `ablate` evaluate patches without mutating the build.\n";
-const PLAN: &str = "plan supports: accepts packets or native gem links with optional buff IDs. Incomplete results appear separately.\n";
-const SERVE: &str = "serve --stdio: reads 1 JSON command per line (<=1 MiB) and writes 1 JSON reply per line: open_session, apply_patch, eval, eval_batch, plan_supports, plan_tree, decode_item, decode_code, close_session.\n";
-const EXITS: &str = "exit codes: 0 ok | 1 internal | 2 bad_request/gate/mismatch | 3 decode | 4 data | 5 network/--offline\n";
+Use -b/--build or POBR_BUILD for BuildSpec JSON and --pack or POBR_PACK for native IDs.
+Payloads accept inline input, @file or - for stdin. Use --offline to block live commands.
+One-shot output defaults to --format auto (CSV tables and key: value summaries).
+Use --json or --compact, --fields a,b.c and --max-output-bytes N for scripts.
+Check complete and coverage_gate before interpreting a result.
+"),
+    ("doctor", "pobr doctor [--pack game-pack.json]
+Without a pack, this checks the built-in rules only.
+"),
+    ("calc", r#"pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life --compact
+Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
+Check complete and coverage_gate for unresolved inputs, including missing game data.
+"#),
+    ("explore", "Use what-if for deltas, verify for a pass/fail check and ablate for per-source impact.
+None changes the baseline.
+"),
+    ("what-if", "pobr what-if -b @build.json --patch @changes.json --metrics max_life,max_mana
+Pass one patch or an array applied together. Use eval_batch over stdio for independent rows.
+"),
+    ("verify", "pobr verify -b @build.json --patch @changes.json --metric max_life --expect up --fail-on-mismatch
+Use up, down or same. With --fail-on-mismatch, a mismatch or incomplete coverage exits 2 after the report.
+"),
+    ("ablate", "pobr ablate -b @build.json --metric max_life
+Impact is the baseline minus the value without one source. Check complete on each row.
+"),
+    ("plan", r#"pobr plan supports -b @build.json --candidates @links.json --metric combined_dps --top 10
+pobr plan passives -b @build.json --candidates '[123,456]' --metric max_life
+pobr plan bases -b @build.json --slot shield --candidates @base-ids.json
+Supply an array of support packets or {"gem":"<id>","buffs":[]}, passive graph IDs or base IDs.
+Check baseline_complete. Only complete candidates enter ranked. Inspect incomplete separately.
+"#),
+    ("decode-item", "pobr decode-item --pack game-pack.json --slot shield --lang zh-CN --locale-pack locale-zh-CN.json --text -
+Use en, zh-CN or zh-TW. Check each line's status for ambiguous and unmatched text.
+"),
+    ("decode-code", "pobr decode-code <code|@file|->
+Use import_build_code over stdio to get an editable build.
+"),
+    ("serve", r#"pobr serve --stdio [--pack game-pack.json]
+Send one JSON request per line (1 MiB maximum). Read ok and result or error before continuing.
+{"op":"open_session","build":{"base_mana":300}}
+{"op":"eval_batch","session_id":1,"metrics":["max_mana"],"patches":[[],[{"op":"allocate_passive","graph_id":1}]]}
+{"op":"close_session","session_id":1}
+Use result.session_id from open_session. Read values in metric_ids order and check complete per row.
+Without a game pack the passive row is incomplete. Use eval with "sources":true to inspect stat inputs.
+Other operations include load_pack, load_locale_pack, apply_patch, what_if, plan_supports,
+plan_passives, plan_base_items, plan_tree, decode_item, decode_code, import_build_code,
+export_build_code, import_planner_file, export_planner_file and import_wegame.
+"#),
+    ("session", include_str!("../../../docs/session.ndjson")),
+    ("exits", "exit codes: 0 ok | 1 internal | 2 bad_request/gate/mismatch | 3 decode | 4 data | 5 network/--offline\n"),
+];

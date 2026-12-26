@@ -14,8 +14,8 @@ use crate::{CliErr, EXIT_BAD_REQUEST, format::OutputFormat};
 pub(super) struct Options<'a> {
     pub command: &'a str,
     pub operand: Option<&'a str>,
-    pub format: Option<OutputFormat>,
-    pub fields: Vec<String>,
+    pub format: OutputFormat,
+    pub fields: Vec<&'a str>,
     pub max_output_bytes: Option<usize>,
     pub offline: bool,
     pub build: Option<&'a str>,
@@ -35,6 +35,15 @@ pub(super) struct Options<'a> {
 
 pub(super) fn bad_request(message: impl Into<String>) -> CliErr {
     CliErr::new(EXIT_BAD_REQUEST, "bad_request", message)
+}
+
+// A bad option can precede the output flags, so this must also work before parsing.
+pub(super) fn json_errors(args: &[String]) -> bool {
+    args.iter()
+        .any(|a| matches!(a.as_str(), "--json" | "--compact" | "--fields"))
+        || args
+            .array_windows()
+            .any(|[flag, v]| flag == "--format" && matches!(v.as_str(), "json" | "compact"))
 }
 
 fn parse_id<T: DeserializeOwned>(flag: &str, value: &str) -> Result<T, CliErr> {
@@ -65,18 +74,25 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             return Err(bad_request("empty argument"));
         }
         let cmd = opts.command;
-        if cmd.is_empty() && (!is_option(arg) || matches!(arg, "--skill" | "--help" | "-h")) {
-            opts.command = arg;
+        if cmd.is_empty() && matches!(arg, "help" | "--help" | "-h" | "--skill") {
+            opts.command = "--skill";
             continue;
         }
         if !is_option(arg) {
-            if matches!(cmd, "plan" | "--skill" | "decode-code") && opts.operand.is_none() {
-                opts.operand = Some(arg);
-                continue;
+            match cmd {
+                "" => opts.command = arg,
+                "plan" | "--skill" | "decode-code" if opts.operand.is_none() => {
+                    opts.operand = Some(arg)
+                }
+                _ => return Err(bad_request(format!("unexpected argument `{arg}`"))),
             }
-            return Err(bad_request(format!("unexpected argument `{arg}`")));
+            continue;
         }
-        let flag = if arg == "-b" { "--build" } else { arg };
+        let flag = match arg {
+            "-b" => "--build",
+            "-h" => "--help",
+            _ => arg,
+        };
         if flag != "--locale-pack" && !seen.insert(flag) {
             return Err(bad_request(format!("duplicate option `{flag}`")));
         }
@@ -86,30 +102,24 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 .ok_or_else(|| bad_request(format!("missing value for {flag}")))
         };
         match flag {
+            "--help" => {}
             "--offline" => opts.offline = true,
             "--build" => opts.build = Some(value()?),
             "--pack" => opts.pack = Some(value()?.into()),
             "--lang" => opts.lang = Some(parse_id(flag, value()?)?),
             "--text" if cmd == "decode-item" => opts.text = Some(value()?),
-            "--json" | "--compact" | "--csv" | "--text" | "--format" => {
+            "--format" | "--json" | "--compact" | "--csv" | "--text" => {
                 let name = if flag == "--format" {
                     value()?
                 } else {
                     &flag[2..]
                 };
-                opts.format = Some(match name {
-                    "auto" => OutputFormat::Auto,
-                    "json" => OutputFormat::Json,
-                    "compact" => OutputFormat::CompactJson,
-                    "csv" => OutputFormat::Csv,
-                    "text" => OutputFormat::Text,
-                    _ => return Err(bad_request(format!("unknown format `{name}`"))),
-                });
+                opts.format = parse_id("--format", name)?;
             }
             "--fields" => {
-                opts.fields = value()?.split(',').map(|s| s.trim().to_owned()).collect();
-                if opts.fields.iter().any(String::is_empty) {
-                    return Err(bad_request("empty --fields entry"));
+                opts.fields = value()?.split(',').map(str::trim).collect();
+                if opts.fields.iter().any(|p| p.split('.').any(str::is_empty)) {
+                    return Err(bad_request("empty --fields path segment"));
                 }
             }
             "--max-output-bytes" => opts.max_output_bytes = Some(positive_number(flag, value()?)?),
@@ -151,8 +161,18 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
     if opts.lang.is_some() && cmd != "decode-item" {
         return Err(bad_request("unexpected --lang"));
     }
-    if cmd == "serve" && !seen.contains("--stdio") {
-        return Err(bad_request("usage: pobr serve --stdio"));
+    if seen.contains("--help") && cmd != "--skill" {
+        opts.command = "--skill";
+        opts.operand = Some(cmd);
+    } else if cmd == "serve" {
+        if !seen.contains("--stdio") {
+            return Err(bad_request("usage: pobr serve --stdio"));
+        }
+        if !opts.fields.is_empty() || opts.max_output_bytes.is_some() {
+            return Err(bad_request(
+                "--fields and --max-output-bytes require a one-shot command",
+            ));
+        }
     }
     Ok(opts)
 }
