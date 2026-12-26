@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowRightIcon,
   CopyIcon,
   DownloadIcon,
+  FileUpIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
@@ -11,6 +12,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input, Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
+import { downloadJson, MAX_WORKSPACE_BYTES, readWorkspaceBackup } from "../../engine/workspaceStore";
 import { BuildImport } from "./BuildImport";
 import { useI18n } from "../../i18n";
 
@@ -44,40 +46,36 @@ export function BuildPage() {
     duplicateStage,
     renameStage,
     deleteStage,
+    downloadWorkspace,
+    restoreWorkspace,
     exportBuildCode,
     exportPlannerFile,
     setActiveRoute,
     notify,
   } = useBuild();
 
-  const [renamingBuildId, setRenamingBuildId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [stageRenameDraft, setStageRenameDraft] = useState(activeStageName);
-  const [editingStageName, setEditingStageName] = useState(false);
+  const [rename, setRename] = useState<{ buildId: string; stageId?: string; name: string } | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [restoring, setRestoring] = useState(false);
 
-  const displayBuildName = (name: string) => translateName(name);
   const displayStageName = (name: string) =>
-    /^Stage\s+(\d+)$/i.test(name)
-      ? t("library.stageIndex", { index: Number(name.match(/\d+/)?.[0] ?? 1) })
-      : name;
+    name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
   const classes = catalog?.raw.classes ?? [];
-  const activeClassObj = useMemo(
-    () =>
-      classes.find(
-        (c) => c.name.toLowerCase() === (build.class_name ?? "").toLowerCase(),
-      ),
-    [classes, build.class_name],
-  );
+  const activeClassObj = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase());
 
-  const download = (text: string, extension: "json" | "build") => {
-    const blob = new Blob([text], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "pobr-build"}.${extension}`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const filename = activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "pobr-build";
+
+  async function restore(file: File) {
+    setRestoring(true);
+    const next = await readWorkspaceBackup(file);
+    setRestoring(false);
+    if (!picker.current) return;
+    if (!next) return notify(t("workspace.invalidBackup", { limit: MAX_WORKSPACE_BYTES / 1024 ** 2 }), "negative");
+    if (!window.confirm(t("workspace.confirmRestore", { count: next.builds.length }))) return;
+    if (!restoreWorkspace(next)) return notify(t("workspace.restoreFailed"), "negative");
+    setRename(null);
+    notify(t("workspace.restored"), "positive");
+  }
 
   const handleExport = async (format: "pob" | "planner") => {
     try {
@@ -87,13 +85,31 @@ export function BuildPage() {
         notify(t("library.copied"), "positive");
       } else {
         const { json, warnings } = await exportPlannerFile();
-        download(json, "build");
+        downloadJson(json, `${filename}.build`);
         if (warnings.length) notify(t("library.omitted", { entries: warnings.join(", ") }), "info");
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), "negative");
     }
   };
+
+  const nameEditor = rename && (
+    <form className="flex items-center gap-2 max-w-sm" onSubmit={(event) => {
+      event.preventDefault();
+      if (rename.stageId) renameStage(rename.stageId, rename.name);
+      else renameBuild(rename.buildId, rename.name);
+      setRename(null);
+    }}>
+      <Input
+        aria-label={t(rename.stageId ? "library.renameStage" : "library.rename")}
+        value={rename.name}
+        onValueChange={(name) => setRename({ ...rename, name })}
+        placeholder={t("library.namePlaceholder")}
+        onKeyDown={(event) => { if (event.key === "Escape") setRename(null); }}
+      />
+      <Button type="submit" size="sm" variant="primary">{t("items.saveChanges")}</Button>
+    </form>
+  );
 
   return (
     <div className="space-y-6">
@@ -113,7 +129,7 @@ export function BuildPage() {
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportPlanner")}
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => download(JSON.stringify(build, null, 2), "json")}>
+          <Button variant="secondary" size="sm" onClick={() => downloadJson(JSON.stringify(build, null, 2), `${filename}.json`)}>
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportJson")}
           </Button>
@@ -145,7 +161,7 @@ export function BuildPage() {
                 </h2>
                 <p className="text-xs text-muted mt-0.5">
                   {t("library.editingStage", {
-                    build: displayBuildName(activeBuildName),
+                    build: translateName(activeBuildName),
                     stage: displayStageName(activeStageName),
                   })}
                 </p>
@@ -192,10 +208,7 @@ export function BuildPage() {
                     {active ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          setStageRenameDraft(st.name);
-                          setEditingStageName(true);
-                        }}
+                        onClick={() => setRename({ buildId: activeBuildId, stageId: st.id, name: st.name })}
                         aria-label={t("library.renameStage")}
                         className="text-muted hover:text-fg ml-1 cursor-pointer"
                       >
@@ -205,7 +218,11 @@ export function BuildPage() {
                     {stages.length > 1 ? (
                       <button
                         type="button"
-                        onClick={() => deleteStage(st.id)}
+                        onClick={() => {
+                          if (window.confirm(t("workspace.deleteStage", { name: displayStageName(st.name) }))) {
+                            deleteStage(st.id);
+                          }
+                        }}
                         aria-label={t("library.delete")}
                         className="text-muted hover:text-negative ml-0.5 cursor-pointer"
                       >
@@ -217,30 +234,7 @@ export function BuildPage() {
               })}
             </div>
 
-            {editingStageName ? (
-              <div className="flex items-center gap-2 max-w-sm">
-                <Input
-                  value={stageRenameDraft}
-                  onValueChange={setStageRenameDraft}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      renameStage(activeStageId, stageRenameDraft);
-                      setEditingStageName(false);
-                    }
-                  }}
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => {
-                    renameStage(activeStageId, stageRenameDraft);
-                    setEditingStageName(false);
-                  }}
-                >
-                  {t("items.saveChanges")}
-                </Button>
-              </div>
-            ) : null}
+            {rename?.buildId === activeBuildId && rename.stageId === activeStageId && nameEditor}
           </section>
 
           {/* Character setup (for building from scratch or editing class/asc/level) */}
@@ -345,10 +339,23 @@ export function BuildPage() {
 
         {/* Right: Saved Builds List */}
         <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-fg">
               {t("library.savedHeading", { count: builds.length })}
             </h2>
+            <Button size="sm" onClick={downloadWorkspace}>
+              <DownloadIcon className="size-3.5" aria-hidden="true" />
+              {t("workspace.backup")}
+            </Button>
+            <input ref={picker} type="file" accept=".json,application/json" hidden
+              onChange={({ currentTarget: input }) => {
+                if (input.files?.[0]) void restore(input.files[0]);
+                input.value = "";
+              }} />
+            <Button size="sm" variant="outline" disabled={restoring} onClick={() => picker.current?.click()}>
+              <FileUpIcon className="size-3.5" aria-hidden="true" />
+              {t("workspace.restore")}
+            </Button>
           </div>
 
           <div className="divide-y divide-border">
@@ -359,7 +366,7 @@ export function BuildPage() {
                 entry.stages[0]!;
               const skillId = curStage.build.skill_level?.[0];
               const cls = curStage.ascendancyName || curStage.build.class_name || "";
-              const isRenaming = renamingBuildId === entry.id;
+              const isRenaming = rename?.buildId === entry.id && !rename.stageId;
 
               return (
                 <div
@@ -372,31 +379,7 @@ export function BuildPage() {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      {isRenaming ? (
-                        <div className="flex items-center gap-1.5">
-                          <Input
-                            value={renameDraft}
-                            onValueChange={setRenameDraft}
-                            placeholder={t("library.namePlaceholder")}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                renameBuild(entry.id, renameDraft);
-                                setRenamingBuildId(null);
-                              }
-                            }}
-                          />
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => {
-                              renameBuild(entry.id, renameDraft);
-                              setRenamingBuildId(null);
-                            }}
-                          >
-                            OK
-                          </Button>
-                        </div>
-                      ) : (
+                      {isRenaming ? nameEditor : (
                         <button
                           type="button"
                           onClick={() => selectBuild(entry.id)}
@@ -404,7 +387,7 @@ export function BuildPage() {
                         >
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-semibold text-fg truncate">
-                              {displayBuildName(entry.name)}
+                              {translateName(entry.name)}
                             </span>
                             {isActive ? (
                               <Badge variant="primary">
@@ -425,10 +408,7 @@ export function BuildPage() {
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
-                          setRenamingBuildId(entry.id);
-                          setRenameDraft(entry.name);
-                        }}
+                        onClick={() => setRename({ buildId: entry.id, name: entry.name })}
                         title={t("library.rename")}
                         aria-label={t("library.rename")}
                         className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
@@ -446,7 +426,12 @@ export function BuildPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteBuild(entry.id)}
+                        onClick={() => {
+                          if (window.confirm(t("workspace.deleteBuild", { name: translateName(entry.name) }))) {
+                            if (rename?.buildId === entry.id) setRename(null);
+                            deleteBuild(entry.id);
+                          }
+                        }}
                         title={t("library.delete")}
                         aria-label={t("library.delete")}
                         className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-negative hover:bg-negative-bg cursor-pointer"
