@@ -261,6 +261,7 @@ export function Poe2ItemFrame({
     manifest,
     baseId,
     item.rarity === "UNIQUE" ? item.title : item.baseName,
+    item.baseName,
   );
   const runeFrame = ui?.rune_socket_filled;
   const emblemFrame = item.desecrated

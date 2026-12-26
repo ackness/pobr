@@ -203,14 +203,25 @@ export function ItemsPanel({
 
   const findBaseIdForVaultItem = (item: ParsedItemMeta): string | null => {
     if (!catalog) return null;
-    const low = item.baseName.toLowerCase();
-    const hit = catalog.raw.bases.find(
+    const low = item.baseName.trim().toLowerCase();
+    const exact = catalog.raw.bases.find(
       (b) =>
         !b.id.includes("Gamble") &&
         (b.name.toLowerCase() === low ||
           localizeBase(b.id).toLowerCase() === low),
     );
-    return hit?.id ?? null;
+    if (exact) return exact.id;
+    // Match Magic items with prefix/suffix (e.g. "Seething Ultimate Life Flask of the Abundant")
+    const padded = ` ${low} `;
+    let best: { id: string; len: number } | null = null;
+    for (const b of catalog.raw.bases) {
+      if (b.id.includes("Gamble") || b.name.length < 4) continue;
+      const bn = b.name.toLowerCase();
+      if (padded.includes(` ${bn} `) && (!best || bn.length > best.len)) {
+        best = { id: b.id, len: bn.length };
+      }
+    }
+    return best?.id ?? null;
   };
 
   // Hover preview item (supports BOTH PaperDoll slots and Vault cards!)
@@ -776,6 +787,7 @@ export function ItemsPanel({
                   manifest,
                   itemBaseId,
                   item.rarity === "UNIQUE" ? item.title : item.baseName,
+                  item.baseName,
                 );
                 const equippedInSlot = Object.entries(slotItemIds).find(
                   ([, vid]) => vid === item.id,

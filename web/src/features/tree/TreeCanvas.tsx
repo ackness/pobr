@@ -561,7 +561,21 @@ export function TreeCanvas({
     }
 
     // 2. Edges (main plane & active ascendancy plane only — ZERO spiderwebs!)
-    const hoverPathSet = new Set(hoverPathRef.current);
+    const hoverPath = hoverPathRef.current;
+    const hoverPathSet = new Set(hoverPath);
+    // Exact preview edge keys along the shortest path (entry from allocated -> hoverPath[0], then consecutive pairs)
+    const hoverEdgeKeys = new Set<string>();
+    const edgeKey = (u: number, v: number) => (u < v ? `${u}:${v}` : `${v}:${u}`);
+    if (hoverPath.length > 0) {
+      const first = passiveById.get(hoverPath[0]!);
+      if (first?.out) {
+        const entry = first.out.find((oid) => allocated.has(oid));
+        if (entry !== undefined) hoverEdgeKeys.add(edgeKey(entry, first.id));
+      }
+      for (let i = 0; i + 1 < hoverPath.length; i++) {
+        hoverEdgeKeys.add(edgeKey(hoverPath[i]!, hoverPath[i + 1]!));
+      }
+    }
     const maxPower = Math.max(0.0001, ...powerScores.values());
     const invScale = 1 / Math.max(cam.scale, 0.01);
 
@@ -584,10 +598,7 @@ export function TreeCanvas({
       const crossSet =
         ownerA !== undefined && ownerB !== undefined && ownerA !== ownerB;
       const wsSet = !crossSet ? (ownerA ?? ownerB) : undefined;
-      const onHover =
-        (hoverPathSet.has(a.id) || allocated.has(a.id)) &&
-        (hoverPathSet.has(b.id) || allocated.has(b.id)) &&
-        (hoverPathSet.has(a.id) || hoverPathSet.has(b.id));
+      const onHover = hoverEdgeKeys.has(edgeKey(a.id, b.id));
       const onPlan =
         (plannedSet.has(a.id) || allocated.has(a.id)) &&
         (plannedSet.has(b.id) || allocated.has(b.id)) &&
@@ -595,10 +606,13 @@ export function TreeCanvas({
 
       ctx.setLineDash([]);
       if (onHover) {
-        ctx.strokeStyle = "#f2c86b";
-        ctx.lineWidth = Math.max(16, 3.2 / cam.scale);
+        // High-contrast cyan dashed preview path so new hover paths clearly separate from solid gold allocated lines
+        ctx.strokeStyle = "#22d3ee";
+        ctx.lineWidth = Math.max(17, 3.3 / cam.scale);
+        ctx.lineCap = "butt";
+        ctx.setLineDash([Math.max(30, 7 * invScale), Math.max(18, 4.5 * invScale)]);
       } else if (onPlan) {
-        ctx.strokeStyle = "#38bdf8";
+        ctx.strokeStyle = "#34d399";
         ctx.lineWidth = Math.max(15, 3.0 / cam.scale);
       } else if (bothVisAlloc && wsSet !== undefined) {
         const st = WEAPON_SET_STYLES[wsSet];
@@ -717,9 +731,19 @@ export function TreeCanvas({
         ctx.stroke();
       }
 
-      // Hover preview ring
-      if (isHovered || isOnHoverPath) {
-        ctx.strokeStyle = "#f7dc96";
+      // Hover preview ring (distinct cyan for new preview path vs subtle white-gold on already-allocated node)
+      if (isOnHoverPath) {
+        ctx.fillStyle = "rgba(34, 211, 238, 0.24)";
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * 1.68, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isHovered ? "#67e8f9" : "#22d3ee";
+        ctx.lineWidth = Math.max(14, 2.8 / cam.scale);
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r * 1.4, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (isHovered) {
+        ctx.strokeStyle = "#f8fafc";
         ctx.lineWidth = Math.max(12, 2.4 / cam.scale);
         ctx.beginPath();
         ctx.arc(n.x, n.y, r * 1.38, 0, Math.PI * 2);
@@ -729,11 +753,13 @@ export function TreeCanvas({
       // Node base fill
       ctx.fillStyle = isAlloc
         ? "#2a2315"
-        : isOnPlan
-          ? "#132924"
-          : isCan
-            ? "#1f232c"
-            : "#131519";
+        : isOnHoverPath
+          ? "#0d2a36"
+          : isOnPlan
+            ? "#132924"
+            : isCan
+              ? "#1f232c"
+              : "#131519";
       ctx.beginPath();
       ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
       ctx.fill();

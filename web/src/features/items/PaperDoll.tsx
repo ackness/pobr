@@ -130,6 +130,7 @@ export function PaperDoll({
       manifest,
       inferredBaseId,
       itemMeta?.rarity === "UNIQUE" ? itemMeta.title : itemMeta?.baseName,
+      itemMeta?.baseName,
     );
     const rarity = itemMeta?.rarity;
     const displayName = itemMeta

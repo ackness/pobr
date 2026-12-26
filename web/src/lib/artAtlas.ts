@@ -130,24 +130,72 @@ export function getSheetImage(
   return null;
 }
 
+let cachedNameIndex: {
+  manifest: ArtManifest;
+  uniquesLower: Map<string, ItemSpriteFrame>;
+  byNameLower: Map<string, ItemSpriteFrame>;
+  sortedNames: Array<[string, ItemSpriteFrame]>;
+} | null = null;
+
+function getItemNameIndex(manifest: ArtManifest) {
+  if (cachedNameIndex && cachedNameIndex.manifest === manifest) {
+    return cachedNameIndex;
+  }
+  const uniquesLower = new Map<string, ItemSpriteFrame>();
+  for (const [k, v] of Object.entries(manifest.uniques ?? {})) {
+    uniquesLower.set(k.toLowerCase(), v);
+  }
+  const byNameLower = new Map<string, ItemSpriteFrame>();
+  for (const [k, v] of Object.entries(manifest.items_by_name ?? {})) {
+    const resolved = typeof v === "string" ? manifest.items?.[v] : v;
+    if (resolved) byNameLower.set(k.toLowerCase(), resolved);
+  }
+  const sortedNames = [...byNameLower.entries()]
+    .filter(([k]) => k.length >= 4)
+    .sort((a, b) => b[0].length - a[0].length);
+  cachedNameIndex = { manifest, uniquesLower, byNameLower, sortedNames };
+  return cachedNameIndex;
+}
+
+function lookupByNameOrMagicBase(
+  manifest: ArtManifest,
+  rawName: string | undefined,
+): ItemSpriteFrame | null {
+  if (!rawName) return null;
+  const trimmed = rawName.trim();
+  if (!trimmed) return null;
+  const idx = getItemNameIndex(manifest);
+  const low = trimmed.toLowerCase();
+  const exact = idx.byNameLower.get(low);
+  if (exact) return exact;
+  // Magic items carry prefix/suffix around the base name (e.g. "Seething Ultimate Life Flask of the Abundant")
+  const padded = ` ${low} `;
+  for (const [baseLower, frame] of idx.sortedNames) {
+    if (padded.includes(` ${baseLower} `)) return frame;
+  }
+  return null;
+}
+
 export function resolveItemSprite(
   manifest: ArtManifest | null,
   baseId: string | undefined,
   itemName?: string,
+  fallbackBaseName?: string,
 ): ItemSpriteFrame | null {
   if (!manifest) return null;
-  if (itemName && manifest.uniques?.[itemName]) {
-    return manifest.uniques[itemName]!;
+  if (itemName) {
+    const uExact =
+      manifest.uniques?.[itemName] ??
+      getItemNameIndex(manifest).uniquesLower.get(itemName.trim().toLowerCase());
+    if (uExact) return uExact;
   }
   if (baseId && manifest.items?.[baseId]) {
     return manifest.items[baseId]!;
   }
-  if (itemName && manifest.items_by_name?.[itemName]) {
-    const hit = manifest.items_by_name[itemName]!;
-    if (typeof hit === "string") return manifest.items?.[hit] ?? null;
-    return hit;
-  }
-  return null;
+  return (
+    lookupByNameOrMagicBase(manifest, itemName) ??
+    lookupByNameOrMagicBase(manifest, fallbackBaseName)
+  );
 }
 
 export function resolveSkillSprite(
