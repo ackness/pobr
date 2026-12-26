@@ -10,11 +10,24 @@ import {
   replacementSlots,
   resolveEquipmentLines,
 } from "./equipment";
-import { assignBasesToPaperSlots, createBlankBuild, replaceSlotItem, type PaperSlotId } from "./presets";
+import {
+  assignBasesToPaperSlots,
+  createBlankBuild,
+  replaceSlotItem,
+  type DecodedEquipment,
+  type PaperSlotId,
+} from "./presets";
 import type { SimulationPatch, BuildSpec, SourcePacket } from "./types";
 import { uniqueDrafts } from "./uniqueDrafts";
 import { parseTradeItems } from "./trade";
 import { parseRawItemText } from "./pobXmlMeta";
+import { switchWeapons } from "./weaponSets";
+import type { UpdateStage } from "./useWorkspace";
+import { createBlankStage } from "./workspaceStore";
+
+function whiteItem(baseId: string, quality = 0): DecodedEquipment {
+  return { baseId, quality, rawText: "", slots: [], locale: "en" };
+}
 
 function packet(instance_id: string): SourcePacket {
   return {
@@ -38,11 +51,11 @@ function engine(build: BuildSpec) {
 }
 const ring = "Metadata/Items/Rings/FourRing1";
 const ring2 = "Metadata/Items/Rings/FourRing2";
+const slots = [{ stat_id: "life", value: 20, is_local: false }];
 
 describe("equipment comparison", () => {
   test("a pasted ring previews both positions and keeps only unresolved lines in coverage", async () => {
     const base = { name: "Iron Ring", id: ring, slot_group: "ring" };
-    const slots = [{ stat_id: "life", value: 20, is_local: false }];
     const ctx = {
       ...engine(createBlankBuild()),
       catalog: { baseById: new Map([[ring, base]]) },
@@ -89,8 +102,7 @@ describe("equipment comparison", () => {
     const build = createBlankBuild();
     build.equipped_bases = [["flask", old]];
     build.flask_quality = { [old]: 10 };
-    const next = replaceSlotItem(build, "flask1", undefined, undefined,
-      { baseId, quality: 20, rawText: "", slots: [], locale: "en" });
+    const next = replaceSlotItem(build, "flask1", undefined, undefined, whiteItem(baseId, 20));
     expect(next.flask_quality).toEqual({ [baseId]: 20 });
     expect(build.flask_quality).toEqual({ [old]: 10 });
   });
@@ -123,14 +135,7 @@ describe("equipment comparison", () => {
     build.equipped_bases = [["jewellery", ring2]];
     const ctx = { ...engine(build), slotItemIds: { ring2: "wg_eq_2" } };
     expect(occupiedSlots(ctx).map((s) => s.id)).toEqual(["ring2"]);
-    const next = replaceSlotItem(
-      build,
-      "ring1",
-      undefined,
-      undefined,
-      { baseId: ring, slots: [], rawText: "", quality: 0, locale: "en" },
-      ctx,
-    );
+    const next = replaceSlotItem(build, "ring1", undefined, undefined, whiteItem(ring), ctx);
     expect(assignBasesToPaperSlots(next.equipped_bases).get("ring2")?.baseId).toBe(ring2);
     expect(equipmentProbe(ctx, { slot: "ring2" }).spec.equipped_bases).toEqual([]);
   });
@@ -178,11 +183,59 @@ describe("equipment comparison", () => {
     b.item_armour_overrides = [["weapon_off", "Old", [100, 0, 20, 0]]];
     const { patches, spec } = equipmentProbe(engine(b), {
       slot: "weapon2",
-      item: { baseId: "New", locale: "en", slots: [], rawText: "", quality: 22 },
+      item: whiteItem("New", 22),
     });
     expect(patches).toBeUndefined();
     expect(spec.weapon_quality).toEqual([0, 22]);
     expect(spec.item_armour_overrides).toEqual([]);
+  });
+  test("a late swap cannot overwrite an edit and both weapon sets round trip intact", async () => {
+    const build = createBlankBuild();
+    build.equipped_bases = [
+      ["weapon_main", "Axe"],
+      ["jewellery", ring],
+      ["weapon_off", "Sword"],
+    ];
+    build.weapon_quality = [17, 23];
+    build.packets = ["import_item_1_0", "ui_slot:weapon2"].map(packet);
+    build.item_armour_overrides = [];
+    build.import_unsupported = [];
+    build.scenario!.conditions = ["weapon_set_one"];
+    const shield = parseRawItemText(
+      "2",
+      "Rarity: MAGIC\nFine Shield\nArmour: 90\nImplicits: 0\nLife\nUnknown",
+    );
+    const base = { name: "Shield", id: "shield", slot_group: "shield" };
+    const catalog = { raw: { bases: [base] }, baseById: new Map([[base.id, base]]) };
+    let stage = createBlankStage(build);
+    stage.vaultItems = [shield];
+    stage.weaponSetSlotIds = [{ weapon1: "1" }, { weapon2: shield.id }, { weapon1: "spare" }];
+    const decode = async () => [{ status: "resolved", slots }, { status: "unmatched" }];
+    const commit: UpdateStage = (apply) => {
+      stage = apply(stage);
+    };
+    const swap = (set: 1 | 2) => switchWeapons(stage, set, catalog, String, "en", decode, commit);
+    const late = swap(2);
+    const edited = { ...stage, notes: "keep" };
+    stage = edited;
+    await late;
+    expect(stage).toBe(edited);
+    await swap(2);
+    const second = stage.build;
+    expect(second).toMatchObject({
+      equipped_bases: [
+        ["jewellery", ring],
+        ["weapon_off", base.id],
+      ],
+      item_armour_overrides: [["weapon_off", base.id, [90, 0, 0, 0]]],
+      packets: [{ domain: { slot: "shield" }, slots }],
+      import_unsupported: [{ instance_id: "ui_slot:weapon2", value: 1 }],
+    });
+    await swap(1);
+    expect(stage.build).toEqual(build);
+    expect(stage.weaponSetSlotIds?.[2]).toEqual({ weapon1: "spare" });
+    await swap(2);
+    expect(stage.build).toEqual(second);
   });
   test("keeps skipped lines in coverage until that specific item is replaced", () => {
     const b = createBlankBuild();
@@ -196,17 +249,10 @@ describe("equipment comparison", () => {
       { instance_id: "other", stat_id: "unknown", value: 0, reason: "unsupported" },
     ];
     const next = replaceSlotItem(b, "ring2", undefined, "wg_eq_2", {
-      rawText: "",
-      quality: 0,
-      baseId: ring,
-      locale: "en",
-      slots: [],
+      ...whiteItem(ring),
       omitted: 2,
     });
-    expect(next.import_unsupported?.map((x) => x.instance_id)).toEqual([
-      "other",
-      "ui_slot:ring2",
-    ]);
+    expect(next.import_unsupported?.map((x) => x.instance_id)).toEqual(["other", "ui_slot:ring2"]);
     const probe = equipmentProbe(engine(next), { slot: "ring2" });
     expect(probe.patches).toBeUndefined();
     expect(probe.spec.import_unsupported).toEqual([b.import_unsupported[1]]);
