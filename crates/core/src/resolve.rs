@@ -359,12 +359,12 @@ struct ResolveCtx<'a> {
 }
 
 pub(crate) fn resolve_build_with_pack(
-    build: &BuildSpec,
+    out: &mut BuildSpec,
     pack: &GamePack,
-) -> (BuildSpec, Vec<UnsupportedEntry>) {
-    let (mut out, mut unsup) = (build.clone(), Vec::new());
+) -> Vec<UnsupportedEntry> {
+    let mut unsup = Vec::new();
     let mut ctx = ResolveCtx {
-        out: &mut out,
+        out,
         pack,
         unsup: &mut unsup,
         seen_ids: BTreeSet::new(),
@@ -377,20 +377,20 @@ pub(crate) fn resolve_build_with_pack(
     };
     ctx.out.packets.retain(|p| keep(&p.instance_id));
     ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
-    if !build.allocated_passives.is_empty()
-        || !build.passive_attribute_choices.is_empty()
-        || !build.passive_variant_overrides.is_empty()
-        || !build.socketed_jewels.is_empty()
-        || !build.socketed_jewel_anoints.is_empty()
-        || !build.radius_jewel_grants.is_empty()
+    if !ctx.out.allocated_passives.is_empty()
+        || !ctx.out.passive_attribute_choices.is_empty()
+        || !ctx.out.passive_variant_overrides.is_empty()
+        || !ctx.out.socketed_jewels.is_empty()
+        || !ctx.out.socketed_jewel_anoints.is_empty()
+        || !ctx.out.radius_jewel_grants.is_empty()
     {
         ctx.resolve_passives();
     }
-    if !build.equipped_bases.is_empty() {
+    if !ctx.out.equipped_bases.is_empty() {
         ctx.resolve_equipped_bases();
     }
     apply_quiver_mod_effect(ctx.out);
-    if let Some((eid, _)) = &build.skill_level
+    if let Some((eid, _)) = &ctx.out.skill_level
         && let Some(set) = pack.primary_skill_set(eid)
         && !set.is_support
     {
@@ -404,7 +404,7 @@ pub(crate) fn resolve_build_with_pack(
         }
     }
     if ctx.out.minion.is_none()
-        && let Some((ref mid, _, sidx)) = build.active_minion
+        && let Some((ref mid, _, sidx)) = ctx.out.active_minion
         && let Some(gid) = sidx.checked_sub(1).and_then(|i| {
             find_minion_variety(pack, mid)
                 .ok()?
@@ -539,17 +539,17 @@ pub(crate) fn resolve_build_with_pack(
         }
     }
     let (p_bonus, p_q_bonus, m_bonus) = ctx.strip_gem_level_bonuses();
-    if let Some((eid, lv)) = &build.skill_level {
-        ctx.resolve_skill_level(eid, *lv, p_bonus, p_q_bonus);
+    if let Some((eid, lv)) = ctx.out.skill_level.clone() {
+        ctx.resolve_skill_level(&eid, lv, p_bonus, p_q_bonus);
     } else {
         for (v, k, r) in [
             (
-                build.skill_set_index as f64,
+                ctx.out.skill_set_index as f64,
                 "skill_set_index",
                 "orphan_skill_set_index",
             ),
             (
-                build.skill_quality as f64,
+                ctx.out.skill_quality as f64,
                 "skill_quality",
                 "orphan_skill_quality",
             ),
@@ -571,7 +571,7 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.resolve_squire();
     }
-    if let Some(enemy_level) = build.scenario.enemy_level {
+    if let Some(enemy_level) = ctx.out.scenario.enemy_level {
         ctx.resolve_monster_level(enemy_level);
     }
     let banner_meta = [
@@ -584,7 +584,7 @@ pub(crate) fn resolve_build_with_pack(
     .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
     ctx.resolve_active_buffs(banner_meta);
 
-    (out, unsup)
+    unsup
 }
 
 fn eval_actor_rpn(

@@ -1,6 +1,8 @@
 //! Public evaluation session, typed metrics, `BuildPatch`, and `eval_batch`.
 //! Internal `ModStore` and intermediate stages remain strictly private.
 
+use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
@@ -158,6 +160,11 @@ pub enum BuildPatch {
         active_minion: Option<(String, u16, u8)>,
         has_squire: bool,
     },
+    LinkSupport {
+        id: String,
+        #[serde(default)]
+        buffs: Vec<String>,
+    },
     RemoveLinkedSupport {
         id: String,
     },
@@ -231,6 +238,8 @@ pub struct BatchEvalResult {
     pub values: Vec<f64>,
     pub complete: Vec<bool>,
     pub unsupported_counts: Vec<usize>,
+    /// New diagnostics compared by source, stat, reason and value, including duplicates.
+    pub added_unsupported_counts: Vec<usize>,
 }
 
 impl BatchEvalResult {
@@ -264,8 +273,8 @@ impl Session {
         Self::init(build, Some(pack))
     }
 
-    fn eval_build(&self, build: &BuildSpec, inspect: impl FnOnce(&BuildSpec)) -> StageOutputs {
-        let (mut extra, b, sc) = (Vec::new(), build, &build.scenario);
+    fn eval_build(&self, build: &mut Cow<'_, BuildSpec>) -> StageOutputs {
+        let (mut extra, b, sc) = (Vec::new(), build.as_ref(), &build.scenario);
         for (opt, stat) in [
             (b.skill_base_multiplier, "skill_base_multiplier"),
             (
@@ -303,18 +312,10 @@ impl Session {
             extra.log0("build", "game_pack", "missing_game_pack");
         }
         extra.extend(b.import_unsupported.iter().cloned());
-        let mut out = match &self.pack {
-            Some(pack) => {
-                let (eff, mut pu) = resolve_build_with_pack(b, pack);
-                extra.append(&mut pu);
-                inspect(&eff);
-                evaluate_pipeline(&eff, self.registry)
-            }
-            None => {
-                inspect(b);
-                evaluate_pipeline(b, self.registry)
-            }
-        };
+        if let Some(pack) = &self.pack {
+            extra.extend(resolve_build_with_pack(build.to_mut(), pack));
+        }
+        let mut out = evaluate_pipeline(build, self.registry);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
     }
@@ -330,29 +331,41 @@ impl Session {
     }
 
     pub fn eval(&self, metrics: &[MetricId]) -> EvalReport {
-        self.eval_report(metrics, false)
+        self.eval_patched(&[], metrics)
     }
 
     pub fn eval_with_sources(&self, metrics: &[MetricId]) -> EvalReport {
-        self.eval_report(metrics, true)
+        self.eval_report(&[], metrics, true)
     }
 
-    fn eval_report(&self, metrics: &[MetricId], include_sources: bool) -> EvalReport {
+    pub fn eval_patched(&self, patches: &[BuildPatch], metrics: &[MetricId]) -> EvalReport {
+        self.eval_report(patches, metrics, false)
+    }
+
+    fn eval_report(
+        &self,
+        patches: &[BuildPatch],
+        metrics: &[MetricId],
+        include_sources: bool,
+    ) -> EvalReport {
+        let mut build = Cow::Borrowed(&self.build);
+        for patch in patches {
+            apply_patch_to_build(build.to_mut(), patch);
+        }
+        let mut out = self.eval_build(&mut build);
         let mut source_stats = BTreeMap::new();
-        let mut out = self.eval_build(&self.build, |resolved| {
-            if include_sources {
-                for p in resolved
-                    .packets
-                    .iter()
-                    .chain(resolved.supports.iter().map(|s| &s.packet))
-                {
-                    source_stats.insert(p.instance_id.0.clone(), p.slots.clone());
-                }
+        if include_sources {
+            for p in build
+                .packets
+                .iter()
+                .chain(build.supports.iter().map(|s| &s.packet))
+            {
+                source_stats.insert(p.instance_id.0.clone(), p.slots.clone());
             }
-        });
+        }
         let mut map = BTreeMap::new();
         for &m in metrics {
-            let val = project_metric(&out, m, &self.build)
+            let val = project_metric(&out, m, &build)
                 .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
                 .unwrap_or_else(|r| {
                     let i = if r == "non_finite_metric" {
@@ -396,28 +409,25 @@ impl Session {
             Vec::with_capacity(n),
             Vec::with_capacity(n),
         );
+        let baseline = LazyCell::new(|| self.eval(metrics).coverage_gate);
+        let mut added_unsupported_counts = Vec::with_capacity(n);
         for patch_set in patches {
-            let mut cand = self.build.clone();
-            patch_set
-                .iter()
-                .for_each(|p| apply_patch_to_build(&mut cand, p));
-            let out = self.eval_build(&cand, |_| {});
-            let mut bad = 0usize;
-            for &metric in metrics {
-                let raw = project_metric(&out, metric, &cand)
-                    .ok()
-                    .filter(|v| v.is_finite());
-                bad += usize::from(raw.is_none());
-                values.push(raw.unwrap_or(0.0));
-            }
-            complete.push(out.resolved.coverage_gate.is_complete() && bad == 0);
-            unsupported_counts.push(out.resolved.coverage_gate.unsupported.len() + bad);
+            let report = self.eval_patched(patch_set, metrics);
+            values.extend(metrics.iter().map(|m| report.metrics[m]));
+            complete.push(report.complete);
+            unsupported_counts.push(report.coverage_gate.issue_count());
+            added_unsupported_counts.push(if report.complete {
+                0
+            } else {
+                report.coverage_gate.added_since(&baseline)
+            });
         }
         Ok(BatchEvalResult {
             metric_ids: metrics.to_vec(),
             values,
             complete,
             unsupported_counts,
+            added_unsupported_counts,
         })
     }
 }
@@ -469,6 +479,20 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                 .clone_from(linked_support_levels);
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
+        }
+        P::LinkSupport { id, buffs } => {
+            if buffs.is_empty() {
+                if !build.linked_supports.contains(id) {
+                    build.linked_supports.push(id.clone());
+                }
+            } else {
+                for buff in buffs {
+                    let link = (buff.clone(), id.clone());
+                    if !build.active_buff_supports.contains(&link) {
+                        build.active_buff_supports.push(link);
+                    }
+                }
+            }
         }
         P::RemoveLinkedSupport { id } => {
             build.linked_supports.retain(|s| s != id);

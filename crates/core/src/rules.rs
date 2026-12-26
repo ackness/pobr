@@ -887,6 +887,37 @@ impl CoverageGate {
         self.unsupported.is_empty() && self.ambiguous.is_empty()
     }
 
+    pub fn issue_count(&self) -> usize {
+        self.unsupported.len() + self.ambiguous.len()
+    }
+
+    /// Count new occurrences, even if an equal number of unrelated issues disappeared.
+    pub fn added_since(&self, before: &Self) -> usize {
+        fn issues(g: &CoverageGate) -> impl Iterator<Item = (&str, Option<(&str, &str, u64)>)> {
+            g.unsupported
+                .iter()
+                .map(|u| {
+                    (
+                        u.instance_id.0.as_str(),
+                        Some((u.stat_id.as_str(), u.reason.as_str(), u.value.to_bits())),
+                    )
+                })
+                .chain(g.ambiguous.iter().map(|id| (id.as_str(), None)))
+        }
+        let mut remaining = BTreeMap::new();
+        for issue in issues(before) {
+            *remaining.entry(issue).or_insert(0usize) += 1;
+        }
+        let mut added = 0;
+        for issue in issues(self) {
+            match remaining.get_mut(&issue) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => added += 1,
+            }
+        }
+        added
+    }
+
     pub fn merge(&mut self, other: Self) {
         self.modeled_slots += other.modeled_slots;
         self.no_combat_slots += other.no_combat_slots;

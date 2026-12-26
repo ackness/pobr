@@ -480,6 +480,27 @@ fn skill_batches_project_hits_separately_and_keep_source_slots_on_the_baseline()
 }
 
 #[test]
+fn issue_comparison_preserves_multiplicity_ambiguity_and_source_identity() {
+    use pobr_core::{CoverageGate, UnsupportedEntry};
+    let issue = UnsupportedEntry::new("one", "stat", 1.0, "missing");
+    let before = CoverageGate {
+        unsupported: vec![issue.clone()],
+        ambiguous: vec!["line".into()],
+        ..Default::default()
+    };
+    let mut after = before.clone();
+    assert_eq!(after.added_since(&before), 0);
+    after.unsupported.push(issue);
+    after.ambiguous.push("line".into());
+    assert_eq!(after.added_since(&before), 2);
+    after
+        .unsupported
+        .iter_mut()
+        .for_each(|u| u.instance_id = SourceInstanceId("other".into()));
+    assert_eq!(after.added_since(&before), 3);
+}
+
+#[test]
 fn build_input_rejects_foreign_documents_and_misspellings() {
     for invalid in [
         r#"{"name":"plan","passives":[]}"#,
