@@ -56,8 +56,20 @@ pub struct BaseItemRecord {
     pub weapon: Option<WeaponProps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub armour: Option<ArmourProps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flask: Option<FlaskProps>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub req_str: u16,
+}
+
+/// Flask and charm properties from Flasks and ComponentCharges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlaskProps {
+    pub max_charges: u16,
+    pub charges_used: u16,
+    pub duration_ms: u32,
+    pub life: u16,
+    pub mana: u16,
 }
 
 /// Per-level scaling row for a granted effect from `GrantedEffectsPerLevel` + primary `StatSetsPerLevel`.

@@ -63,6 +63,7 @@ fn sample_pack() -> Arc<GamePack> {
                 reload_time_ms: 0,
             }),
             armour: None,
+            flask: None,
             req_str: 0,
         },
         BaseItemRecord {
@@ -81,6 +82,7 @@ fn sample_pack() -> Arc<GamePack> {
                 reload_time_ms: 0,
             }),
             armour: None,
+            flask: None,
             req_str: 0,
         },
     ];

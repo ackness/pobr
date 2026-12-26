@@ -34,9 +34,9 @@ pub use calc::{
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
 pub use pack::{
-    ArmourProps, BaseItemRecord, CsdBranch, CsdRecord, GamePack, ModRecord, ModStatRange,
-    MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta, PassiveNodeRecord,
-    SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
+    ArmourProps, BaseItemRecord, CsdBranch, CsdRecord, FlaskProps, GamePack, ModRecord,
+    ModStatRange, MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta,
+    PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use planner_file::{export_planner_file, import_planner_file};
 pub use rules::{

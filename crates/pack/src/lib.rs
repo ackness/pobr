@@ -189,6 +189,8 @@ fn compile_game_pack_inner(
         "facts/tables/MonsterTypes.json",
         "facts/tables/MonsterResistances.json",
         "facts/tables/MinionGemLevelScaling.json",
+        "facts/tables/ComponentCharges.json",
+        "facts/tables/Flasks.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {

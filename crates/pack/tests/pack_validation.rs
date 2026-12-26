@@ -103,6 +103,11 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
             "facts/tables/BaseItemTypes.json",
             br#"{"rows":[]}"#.to_vec(),
         ),
+        (
+            "facts/tables/ComponentCharges.json",
+            br#"{"rows":[]}"#.to_vec(),
+        ),
+        ("facts/tables/Flasks.json", br#"{"rows":[]}"#.to_vec()),
         ("facts/tables/WeaponTypes.json", br#"{"rows":[]}"#.to_vec()),
         ("facts/tables/ArmourTypes.json", br#"{"rows":[]}"#.to_vec()),
         ("facts/tables/ShieldTypes.json", br#"{"rows":[]}"#.to_vec()),
@@ -313,4 +318,18 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
         err7.contains("row 12") && err7.contains("missing GemLevel"),
         "unexpected error: {err7}"
     );
+}
+
+#[test]
+fn rejects_orphan_flask_properties() {
+    let path = minimal_facts_zip(
+        &[(
+            "facts/tables/Flasks.json",
+            r#"{"rows":[{"_row":9,"values":{"BaseItemType":42,"RecoveryTime":30,"LifePerUse":100,"ManaPerUse":0}}]}"#,
+        )],
+        "flask_fk",
+    );
+    let err = pobr_pack::compile_facts_zip(&path, None).unwrap_err();
+    let _ = fs::remove_file(path);
+    assert!(err.contains("unknown base in Flasks row 9"), "{err}");
 }

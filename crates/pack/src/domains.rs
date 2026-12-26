@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_core::{
-    ArmourProps, BaseItemRecord, MonsterLevelRecord, MonsterVarietyRecord, PassiveNodeRecord,
-    SkillLevelRecord, WeaponProps,
+    ArmourProps, BaseItemRecord, FlaskProps, MonsterLevelRecord, MonsterVarietyRecord,
+    PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 use serde::Deserialize;
 
@@ -273,6 +273,7 @@ fn compile_base_items(
         }
     }
 
+    let flasks = compile_flasks(members, &base_doc)?;
     let mut out = Vec::with_capacity(base_doc.rows.len());
     for r in base_doc.rows {
         let v = r.values;
@@ -297,8 +298,73 @@ fn compile_base_items(
             implicit_mods,
             weapon: weapons.get(&r.row).copied(),
             armour: armours.get(&r.row).copied(),
+            flask: flasks.get(&r.row).copied(),
             req_str: req_strs.get(&r.row).copied().unwrap_or(0),
         });
+    }
+    Ok(out)
+}
+
+fn compile_flasks(
+    members: &BTreeMap<&str, Vec<u8>>,
+    bases: &TableDoc<BaseItemRow>,
+) -> Result<BTreeMap<usize, FlaskProps>, String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Charges {
+        base_item_types_key: String,
+        max_charges: u16,
+        per_charge: u16,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Flask {
+        base_item_type: usize,
+        recovery_time: u16,
+        life_per_use: u16,
+        mana_per_use: u16,
+    }
+    let charges: TableDoc<Charges> = parse_member(members, "facts/tables/ComponentCharges.json")?;
+    let flasks: TableDoc<Flask> = parse_member(members, "facts/tables/Flasks.json")?;
+    let mut by_id = BTreeMap::new();
+    for row in charges.rows {
+        let c = row.values;
+        if c.max_charges == 0
+            || c.per_charge == 0
+            || by_id
+                .insert(c.base_item_types_key, (c.max_charges, c.per_charge))
+                .is_some()
+        {
+            return Err(format!(
+                "invalid or duplicate ComponentCharges row {}",
+                row.row
+            ));
+        }
+    }
+    let mut out = BTreeMap::new();
+    for row in flasks.rows {
+        let f = row.values;
+        let base = bases
+            .rows
+            .iter()
+            .find(|r| r.row == f.base_item_type)
+            .ok_or_else(|| format!("unknown base in Flasks row {}", row.row))?;
+        let (max_charges, charges_used) = by_id
+            .remove(&base.values.id)
+            .ok_or_else(|| format!("missing or duplicate charges for {}", base.values.id))?;
+        if f.recovery_time == 0 {
+            return Err(format!("invalid duration for {}", base.values.id));
+        }
+        out.insert(
+            base.row,
+            FlaskProps {
+                max_charges,
+                charges_used,
+                duration_ms: u32::from(f.recovery_time) * 100,
+                life: f.life_per_use,
+                mana: f.mana_per_use,
+            },
+        );
     }
     Ok(out)
 }

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::pack_domains::{
-    ArmourProps, BaseItemRecord, MonsterLevelRecord, MonsterVarietyRecord, PassiveNodeRecord,
-    SkillLevelRecord, WeaponProps,
+    ArmourProps, BaseItemRecord, FlaskProps, MonsterLevelRecord, MonsterVarietyRecord,
+    PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
 pub const PACK_SCHEMA_VERSION: u32 = 3;
