@@ -4,6 +4,7 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
+import { equippedItems } from "../../engine/buildExchange";
 import {
   decodeEquipment,
   evaluateEquipment,
@@ -46,13 +47,13 @@ export function ItemVault({
     translateName,
     translateMod,
     vaultItems,
-    slotItemIds,
     applyDecodedSlotItem,
     deleteVaultItem,
     notify,
     build,
   } = engine;
   const { t, locale } = useI18n();
+  const equipped = equippedItems(engine);
   const manifest = useArtManifest();
   const [vaultSearch, setVaultSearch] = useState("");
   const [tryOnResult, setTryOnResult] = useState<{
@@ -162,14 +163,12 @@ export function ItemVault({
               item.rarity === "UNIQUE" ? item.title : item.baseName,
               item.baseName,
             );
-            const equippedInSlot = Object.entries(slotItemIds).find(
-              ([, vid]) => vid === item.id,
-            )?.[0] as PaperSlotId | undefined;
-            const slotLabel = equippedInSlot
-              ? t(PAPER_SLOT_MAP.get(equippedInSlot)!.labelKey)
-              : item.assignedSlot && PAPER_SLOT_MAP.has(item.assignedSlot)
-                ? t(PAPER_SLOT_MAP.get(item.assignedSlot)!.labelKey)
-                : null;
+            const binding = equipped.find(({ id }) => id === item.id);
+            const paper = binding?.paper ?? item.assignedSlot;
+            const slot = paper && PAPER_SLOT_MAP.get(paper);
+            const slotLabel = binding?.node
+              ? t("tree.jewelSocketTitle", { id: binding.node })
+              : slot && t(slot.labelKey);
             const previewMods = [...item.explicits, ...item.implicits]
               .filter(Boolean)
               .slice(0, 2)
@@ -225,11 +224,12 @@ export function ItemVault({
                           {slotLabel ? (
                             <span
                               className={`shrink-0 px-1 py-px rounded text-[9.5px] border ${
-                                equippedInSlot
+                                binding
                                   ? "border-primary/50 bg-accent/60 text-primary font-medium"
                                   : "border-border bg-surface text-muted"
                               }`}
                             >
+                              {binding?.set && `${t("items.weaponSet")} ${binding.set} · `}
                               {slotLabel}
                             </span>
                           ) : null}
@@ -237,7 +237,7 @@ export function ItemVault({
                       </div>
                       <button
                         type="button"
-                        disabled={!!equippedInSlot}
+                        disabled={!!binding}
                         onClick={() => deleteVaultItem(item.id)}
                         aria-label={t("library.delete")}
                         className="text-muted hover:text-negative cursor-pointer shrink-0 p-0.5"
@@ -276,8 +276,8 @@ export function ItemVault({
                   </Button>
                   <Button
                     size="sm"
-                    variant={equippedInSlot ? "secondary" : "outline"}
-                    disabled={!!tryOnLoadingId || Boolean(equippedInSlot)}
+                    variant={binding ? "secondary" : "outline"}
+                    disabled={!!tryOnLoadingId || !!binding}
                     onClick={() => void handleItem(item, true)}
                   >
                     {t("items.equipAction")}

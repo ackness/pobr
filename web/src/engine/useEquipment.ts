@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { Locale } from "../i18n/types";
+import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
 import { parseRawItemText, type ParsedItemMeta, type WeaponSetHandSlots } from "./pobXmlMeta";
 import {
@@ -21,6 +22,11 @@ import {
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 import { switchWeapons } from "./weaponSets";
+
+export function removeVaultItem(stage: BuildStageEntry, itemId: string) {
+  if (equippedItems(stage).some(({ id }) => id === itemId)) return stage;
+  return { ...stage, vaultItems: stage.vaultItems?.filter(({ id }) => id !== itemId) };
+}
 
 function syncActiveWeaponSetHand(
   stage: BuildStageEntry,
@@ -84,22 +90,8 @@ export function useEquipment(
   );
 
   const deleteVaultItem = useCallback(
-    (itemId: string) => {
-      updateStage(
-        (stage) => {
-          const nextSlots = { ...stage.slotItemIds };
-          for (const [k, v] of Object.entries(nextSlots)) {
-            if (v === itemId) delete nextSlots[k as PaperSlotId];
-          }
-          return {
-            ...stage,
-            vaultItems: (stage.vaultItems ?? []).filter((v) => v.id !== itemId),
-            slotItemIds: nextSlots,
-          };
-        },
-        { pushUndo: false },
-      );
-    },
+    (itemId: string) =>
+      updateStage((stage) => removeVaultItem(stage, itemId), { pushUndo: false }),
     [updateStage],
   );
 

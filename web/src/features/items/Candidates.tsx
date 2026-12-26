@@ -4,6 +4,7 @@ import { useArtManifest, resolveItemSprite } from "../../lib/artAtlas";
 import { createEntryId } from "../../engine/workspaceStore";
 import { Button } from "../../components/ui/Button";
 import { useBuild } from "../../engine/BuildProvider";
+import { equippedItems } from "../../engine/buildExchange";
 import {
   decodeEquipment,
   evaluateEquipment,
@@ -117,6 +118,7 @@ export function Candidates({
     return () => controller.abort();
   }, [compatible, build, slot, evalBatch, evalSpec, decodeItemText, jewels]);
   const current = vaultItems.find((v) => v.id === slotItemIds[slot]);
+  const bindings = equippedItems(engine);
   return (
     <div className="flex flex-col gap-3 text-xs">
       {entries.length > compatible.length && (
@@ -138,7 +140,7 @@ export function Candidates({
             ? t(`trade.${currency}`)
             : currency;
         const stored = vaultItems.find((v) => v.rawText === item.rawText);
-        const equipped = stored && Object.values(slotItemIds).includes(stored.id);
+        const equipped = stored && bindings.some(({ id }) => id === stored.id);
         return (
           <article
             key={item.id}
