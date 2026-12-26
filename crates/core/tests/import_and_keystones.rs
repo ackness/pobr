@@ -2,7 +2,10 @@
 //! clipboard crit scaling, and PoE2 defence Keystones (CI / EB / IR / MoM).
 
 pub mod common;
-use common::{approx_eps as approx, eval_build, eval_pack, nonlocal_pkt, passive_pkt};
+use MetricId::*;
+use common::{
+    approx_eps as approx, assert_rejected, eval_build, eval_pack, nonlocal_pkt, passive_pkt,
+};
 use std::sync::Arc;
 
 use pobr_core::{
@@ -57,8 +60,8 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("z", &[("keystone_chaos_inoculation", 0.0)])],
         ..BuildSpec::default()
     };
-    let r0 = eval_build(ci_zero, &[MetricId::MaxLife]);
-    approx(r0.metrics[&MetricId::MaxLife], 500.0, 1e-6);
+    let r0 = eval_build(ci_zero, &[MaxLife]);
+    approx(r0.metrics[&MaxLife], 500.0, 1e-6);
 
     // CI active: MaxLife = 1, ChaosRes = 100, chaos hit deals 0 ES/life loss.
     let ci = BuildSpec {
@@ -71,19 +74,11 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         },
         ..BuildSpec::default()
     };
-    let r_ci = eval_build(
-        ci,
-        &[
-            MetricId::MaxLife,
-            MetricId::ChaosRes,
-            MetricId::ChaosEsAbsorbed,
-            MetricId::ChaosLifeTaken,
-        ],
-    );
-    approx(r_ci.metrics[&MetricId::MaxLife], 1.0, 1e-6);
-    approx(r_ci.metrics[&MetricId::ChaosRes], 100.0, 1e-6);
-    approx(r_ci.metrics[&MetricId::ChaosEsAbsorbed], 0.0, 1e-6);
-    approx(r_ci.metrics[&MetricId::ChaosLifeTaken], 0.0, 1e-6);
+    let r_ci = eval_build(ci, &[MaxLife, ChaosRes, ChaosEsAbsorbed, ChaosLifeTaken]);
+    approx(r_ci.metrics[&MaxLife], 1.0, 1e-6);
+    approx(r_ci.metrics[&ChaosRes], 100.0, 1e-6);
+    approx(r_ci.metrics[&ChaosEsAbsorbed], 0.0, 1e-6);
+    approx(r_ci.metrics[&ChaosLifeTaken], 0.0, 1e-6);
 
     // EB includes flat ES mods; IR includes flat Evasion mods; MoM halves mana regen and absorbs hit.
     let conv = BuildSpec {
@@ -109,22 +104,15 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
     };
     let rc = eval_build(
         conv,
-        &[
-            MetricId::MaxEs,
-            MetricId::MaxMana,
-            MetricId::Armour,
-            MetricId::Evasion,
-            MetricId::ManaRegen,
-            MetricId::ChaosLifeTaken,
-        ],
+        &[MaxEs, MaxMana, Armour, Evasion, ManaRegen, ChaosLifeTaken],
     );
-    approx(rc.metrics[&MetricId::MaxEs], 0.0, 1e-6);
-    approx(rc.metrics[&MetricId::MaxMana], 460.0, 1e-6);
-    approx(rc.metrics[&MetricId::Armour], 160.0, 1e-6);
-    approx(rc.metrics[&MetricId::Evasion], 0.0, 1e-6);
+    approx(rc.metrics[&MaxEs], 0.0, 1e-6);
+    approx(rc.metrics[&MaxMana], 460.0, 1e-6);
+    approx(rc.metrics[&Armour], 160.0, 1e-6);
+    approx(rc.metrics[&Evasion], 0.0, 1e-6);
     // MoM: 460 * 0.04 * 0.5 = 9.2
-    approx(rc.metrics[&MetricId::ManaRegen], 9.2, 1e-6);
-    approx(rc.metrics[&MetricId::ChaosLifeTaken], 0.0, 1e-6);
+    approx(rc.metrics[&ManaRegen], 9.2, 1e-6);
+    approx(rc.metrics[&ChaosLifeTaken], 0.0, 1e-6);
 }
 
 #[test]
@@ -165,19 +153,15 @@ Implicits: 1
 
     let imp = import_xml(xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, pack).unwrap();
-    let r = sess.eval(&[MetricId::FireRes, MetricId::MaxLife]);
+    let r = sess.eval(&[FireRes, MaxLife]);
     // Base -60 + 24 (single actual implicit roll, NOT doubled by base implicit max 30, NOT leaked from set 1) = -36.
-    approx(r.metrics[&MetricId::FireRes], -36.0, 1e-6);
-    let life_with_str = r.metrics[&MetricId::MaxLife];
+    approx(r.metrics[&FireRes], -36.0, 1e-6);
+    let life_with_str = r.metrics[&MaxLife];
 
     // Unallocating node 1433 must drop its +5 Str (+10 Life) attribute override.
     sess.apply_patch(&BuildPatch::DeallocatePassive { graph_id: 1433 });
-    let r_after = sess.eval(&[MetricId::MaxLife]);
-    approx(
-        r_after.metrics[&MetricId::MaxLife],
-        life_with_str - 10.0,
-        1e-6,
-    );
+    let r_after = sess.eval(&[MaxLife]);
+    approx(r_after.metrics[&MaxLife], life_with_str - 10.0, 1e-6);
 }
 
 #[test]
@@ -195,10 +179,10 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
         )],
         ..BuildSpec::default()
     };
-    let r = eval_build(conv, &[MetricId::MaxLife, MetricId::MaxEs]);
+    let r = eval_build(conv, &[MaxLife, MaxEs]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::MaxLife], 1140.0, 1e-6);
-    approx(r.metrics[&MetricId::MaxEs], 75.0, 1e-6);
+    approx(r.metrics[&MaxLife], 1140.0, 1e-6);
+    approx(r.metrics[&MaxEs], 75.0, 1e-6);
 
     let Some((pack, dec)) = load_pack() else {
         return;
@@ -208,16 +192,16 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
         active_buffs: vec![("PurityOfFirePlayer".into(), 20)],
         ..BuildSpec::default()
     };
-    let ra = eval_pack(&pack, b_aura.clone(), &[MetricId::FireRes]);
+    let ra = eval_pack(&pack, b_aura.clone(), &[FireRes]);
     assert!(ra.complete);
     assert!(
-        ra.metrics[&MetricId::FireRes] > 0.0,
+        ra.metrics[&FireRes] > 0.0,
         "PurityOfFire must raise player FireRes, got {}",
-        ra.metrics[&MetricId::FireRes]
+        ra.metrics[&FireRes]
     );
 
     b_aura.active_buffs = vec![("NonExistentBuffPlayer".into(), 1)];
-    let ru = eval_pack(&pack, b_aura, &[MetricId::FireRes]);
+    let ru = eval_pack(&pack, b_aura, &[FireRes]);
     assert!(!ru.complete, "unknown active_buff must fail closed");
 
     let xml_cat = r#"<PathOfBuilding2>
@@ -243,9 +227,9 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp = import_xml(xml_cat, &pack, &dec);
     assert_eq!(imp.build.skill_level, Some(("SparkPlayer".into(), 19)));
-    let rc = eval_pack(&pack, imp.build, &[MetricId::FireRes]);
+    let rc = eval_pack(&pack, imp.build, &[FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
-    approx(rc.metrics[&MetricId::FireRes], 58.0, 1e-6);
+    approx(rc.metrics[&FireRes], 58.0, 1e-6);
 }
 
 #[test]
@@ -262,10 +246,10 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         .scenario
         .vars
         .insert(ScenarioVar::CriticalWeaknessStacks, 15.0); // clamps to 10
-    let r_cw = eval_build(cw_build, &[MetricId::CritChance]);
+    let r_cw = eval_build(cw_build, &[CritChance]);
     assert!(r_cw.complete);
     // (5% * 2.0) + 10% = 20% = 0.20 (NOT (5% + 10%) * 2.0 = 30%).
-    approx(r_cw.metrics[&MetricId::CritChance], 0.20, 1e-9);
+    approx(r_cw.metrics[&CritChance], 0.20, 1e-9);
 
     // 2. ArcaneSurge: +15% INC cast speed + 20% MORE mana regen, both scaled by ArcaneSurgeEffect.
     let mut as_build = BuildSpec {
@@ -286,11 +270,11 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         .scenario
         .conditions
         .insert(ConditionKey::ArcaneSurge);
-    let r_as = eval_build(as_build, &[MetricId::CombinedAps, MetricId::ManaRegen]);
+    let r_as = eval_build(as_build, &[CombinedAps, ManaRegen]);
     assert!(r_as.complete);
     // 1.0 * (1 + 0.15 * 2.0) = 1.30 cast/s; 40/s * (1 + 0.20 * 2.0) = 56/s mana regen.
-    approx(r_as.metrics[&MetricId::CombinedAps], 1.30, 1e-9);
-    approx(r_as.metrics[&MetricId::ManaRegen], 56.0, 1e-9);
+    approx(r_as.metrics[&CombinedAps], 1.30, 1e-9);
+    approx(r_as.metrics[&ManaRegen], 56.0, 1e-9);
 
     // 3. WitheredStacks scales Poison DPS (with WitheredEffect) and NOT Chaos Hit damage.
     let mut w_build = BuildSpec {
@@ -305,25 +289,22 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         )],
         ..BuildSpec::default()
     };
-    let r_w0 = eval_build(
-        w_build.clone(),
-        &[MetricId::MainHandAvgHit, MetricId::PoisonDps],
-    );
+    let r_w0 = eval_build(w_build.clone(), &[MainHandAvgHit, PoisonDps]);
     w_build
         .scenario
         .vars
         .insert(ScenarioVar::WitheredStacks, 10.0);
-    let r_w10 = eval_build(w_build, &[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    let r_w10 = eval_build(w_build, &[MainHandAvgHit, PoisonDps]);
     assert!(r_w0.complete && r_w10.complete);
     approx(
-        r_w10.metrics[&MetricId::MainHandAvgHit],
-        r_w0.metrics[&MetricId::MainHandAvgHit],
+        r_w10.metrics[&MainHandAvgHit],
+        r_w0.metrics[&MainHandAvgHit],
         1e-9,
     );
     // 10 stacks * floor(5 * 1.2) = +60% poison DPS taken -> 1.60x.
     approx(
-        r_w10.metrics[&MetricId::PoisonDps],
-        r_w0.metrics[&MetricId::PoisonDps] * 1.60,
+        r_w10.metrics[&PoisonDps],
+        r_w0.metrics[&PoisonDps] * 1.60,
         1e-9,
     );
 
@@ -340,7 +321,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         ],
         ..BuildSpec::default()
     };
-    let r_meta = eval_pack(&pack, meta_build, &[MetricId::MaxLife]);
+    let r_meta = eval_pack(&pack, meta_build, &[MaxLife]);
     assert!(
         r_meta.complete,
         "single-slot meta-stat packets must prune cleanly: {:?}",
@@ -429,17 +410,12 @@ Allocates Cooked</Item>
     );
     let imp = import_xml(&xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, Arc::clone(&pack)).unwrap();
-    let r1 = sess.eval(&[
-        MetricId::CritChance,
-        MetricId::CritMult,
-        MetricId::FireRes,
-        MetricId::CombinedDps,
-    ]);
+    let r1 = sess.eval(&[CritChance, CritMult, FireRes, CombinedDps]);
     // Spark base crit 9% * (1 + 1.08) = 18.72%; Lesser Defiance Affinity = +8% FireRes;
     // Cooked notable (+50% crit mult) -> 2.50x crit mult.
-    approx(r1.metrics[&MetricId::CritChance], 0.09 * 2.08, 1e-6);
-    approx(r1.metrics[&MetricId::FireRes], 8.0, 1e-6);
-    approx(r1.metrics[&MetricId::CritMult], 2.50, 1e-6);
+    approx(r1.metrics[&CritChance], 0.09 * 2.08, 1e-6);
+    approx(r1.metrics[&FireRes], 8.0, 1e-6);
+    approx(r1.metrics[&CritMult], 2.50, 1e-6);
 
     // Allocating Cooked directly on the tree must NOT double-stack its +50% crit mult.
     let cooked_gid = pack
@@ -451,8 +427,8 @@ Allocates Cooked</Item>
     sess.apply_patch(&BuildPatch::AllocatePassive {
         graph_id: cooked_gid,
     });
-    let r_dup = sess.eval(&[MetricId::CritMult]);
-    approx(r_dup.metrics[&MetricId::CritMult], 2.50, 1e-6);
+    let r_dup = sess.eval(&[CritMult]);
+    approx(r_dup.metrics[&CritMult], 2.50, 1e-6);
 
     // Deallocating both Cooked and the jewel socket removes both the Megalomaniac anoint and Affinity.
     sess.apply_patch(&BuildPatch::DeallocatePassive {
@@ -461,9 +437,9 @@ Allocates Cooked</Item>
     sess.apply_patch(&BuildPatch::DeallocatePassive {
         graph_id: jewel_sock,
     });
-    let r_off = sess.eval(&[MetricId::CritMult, MetricId::FireRes]);
-    approx(r_off.metrics[&MetricId::CritMult], 2.00, 1e-6);
-    approx(r_off.metrics[&MetricId::FireRes], 0.0, 1e-6);
+    let r_off = sess.eval(&[CritMult, FireRes]);
+    approx(r_off.metrics[&CritMult], 2.00, 1e-6);
+    approx(r_off.metrics[&FireRes], 0.0, 1e-6);
 
     // 2. ShieldWall without an equipped shield produces 0 DPS (no phantom weapon),
     //    and with a shield ignores main-hand local weapon mods.
@@ -471,8 +447,8 @@ Allocates Cooked</Item>
         skill_level: Some(("ShieldWallPlayer".into(), 20)),
         ..BuildSpec::default()
     };
-    let r_ns = eval_pack(&pack, no_shield, &[MetricId::CombinedDps]);
-    approx(r_ns.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
+    let r_ns = eval_pack(&pack, no_shield, &[CombinedDps]);
+    approx(r_ns.metrics[&CombinedDps], 0.0, 1e-9);
 
     let shield_id = pack
         .base_items
@@ -510,12 +486,12 @@ Allocates Cooked</Item>
         }],
         provenance: Provenance::default(),
     });
-    let r_sh1 = eval_pack(&pack, shield_only, &[MetricId::CombinedDps]);
-    let r_sh2 = eval_pack(&pack, shield_with_mh, &[MetricId::CombinedDps]);
-    assert!(r_sh1.metrics[&MetricId::CombinedDps] > 0.0);
+    let r_sh1 = eval_pack(&pack, shield_only, &[CombinedDps]);
+    let r_sh2 = eval_pack(&pack, shield_with_mh, &[CombinedDps]);
+    assert!(r_sh1.metrics[&CombinedDps] > 0.0);
     approx(
-        r_sh2.metrics[&MetricId::CombinedDps],
-        r_sh1.metrics[&MetricId::CombinedDps],
+        r_sh2.metrics[&CombinedDps],
+        r_sh1.metrics[&CombinedDps],
         1e-6,
     );
 }
@@ -592,18 +568,12 @@ Iron Greatsword
         Some(p) => Session::open_with_pack(imported.build, p).expect("open session with pack"),
         None => Session::open(imported.build).expect("open session"),
     };
-    let report = session.eval(&[
-        MetricId::CombinedDps,
-        MetricId::MaxLife,
-        MetricId::Armour,
-        MetricId::FireRes,
-        MetricId::PhysMaxHit,
-    ]);
-    assert!(report.metrics.contains_key(&MetricId::CombinedDps));
-    assert!(report.metrics.contains_key(&MetricId::MaxLife));
-    assert!(report.metrics.contains_key(&MetricId::Armour));
-    assert!(report.metrics.contains_key(&MetricId::FireRes));
-    assert!(report.metrics.contains_key(&MetricId::PhysMaxHit));
+    let report = session.eval(&[CombinedDps, MaxLife, Armour, FireRes, PhysMaxHit]);
+    assert!(report.metrics.contains_key(&CombinedDps));
+    assert!(report.metrics.contains_key(&MaxLife));
+    assert!(report.metrics.contains_key(&Armour));
+    assert!(report.metrics.contains_key(&FireRes));
+    assert!(report.metrics.contains_key(&PhysMaxHit));
 }
 
 fn level_50_xml(class: &str, body: &str) -> String {
@@ -696,24 +666,11 @@ Grants +999 Imaginary Unicorn Power
         "expected unmatched_item_line in import_unsupported, got {:?}",
         imported.build.import_unsupported
     );
-    let rep = eval_pack(
-        &pack,
-        imported.build,
-        &[MetricId::CombinedDps, MetricId::MaxLife],
-    );
-    assert!(!rep.complete);
-    assert!(
-        rep.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_linked_support" && u.stat_id == "SupportMissingPlayer")
-    );
-    assert!(
-        rep.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmatched_item_line")
-    );
+    let rep = eval_pack(&pack, imported.build, &[CombinedDps, MaxLife]);
+    assert_rejected(&rep, |u| {
+        u.reason == "unknown_linked_support" && u.stat_id == "SupportMissingPlayer"
+    });
+    assert_rejected(&rep, |u| u.reason == "unmatched_item_line");
 
     // Codex re-check #7: all 4 additional build-code import error paths fail closed.
     // (a) Secondary skill group with unknown skill -> unknown_secondary_skill.
@@ -726,15 +683,10 @@ Grants +999 Imaginary Unicorn Power
         ],
         EMPTY_ITEMS,
     );
-    let rep_a = eval_xml(&xml_sec_skill, &[MetricId::CombinedDps]);
-    assert!(!rep_a.complete);
-    assert!(
-        rep_a
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_secondary_skill" && u.stat_id == "MissingPlayer")
-    );
+    let rep_a = eval_xml(&xml_sec_skill, &[CombinedDps]);
+    assert_rejected(&rep_a, |u| {
+        u.reason == "unknown_secondary_skill" && u.stat_id == "MissingPlayer"
+    });
 
     // (b) Secondary skill group with valid curse + unknown support -> unknown_linked_support.
     let xml_sec_sup = skill_set_xml(
@@ -747,15 +699,10 @@ Grants +999 Imaginary Unicorn Power
         ],
         EMPTY_ITEMS,
     );
-    let rep_b = eval_xml(&xml_sec_sup, &[MetricId::CombinedDps]);
-    assert!(!rep_b.complete);
-    assert!(
-        rep_b
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_linked_support" && u.stat_id == "SupportMissingPlayer")
-    );
+    let rep_b = eval_xml(&xml_sec_sup, &[CombinedDps]);
+    assert_rejected(&rep_b, |u| {
+        u.reason == "unknown_linked_support" && u.stat_id == "SupportMissingPlayer"
+    });
 
     // (c) Equipped slot referencing missing itemId="999" -> missing_item_ref.
     let xml_missing_item = skill_set_xml(
@@ -766,15 +713,10 @@ Grants +999 Imaginary Unicorn Power
         <ItemSet id="1"><Slot name="Ring 1" itemId="999"/></ItemSet>
       </Items>"#,
     );
-    let rep_c = eval_xml(&xml_missing_item, &[MetricId::MaxLife]);
-    assert!(!rep_c.complete);
-    assert!(
-        rep_c
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_item_ref" && u.stat_id == "item_id:999")
-    );
+    let rep_c = eval_xml(&xml_missing_item, &[MaxLife]);
+    assert_rejected(&rep_c, |u| {
+        u.reason == "missing_item_ref" && u.stat_id == "item_id:999"
+    });
 
     // (d) Decoder-less / packless import of item mods -> missing_clipboard_decoder.
     let imp_d = import_build_code(&encode_pob_xml(&xml), None, None).unwrap();
@@ -787,7 +729,7 @@ Grants +999 Imaginary Unicorn Power
         "expected missing_clipboard_decoder, got {:?}",
         imp_d.build.import_unsupported
     );
-    let rep_d = eval_build(imp_d.build, &[MetricId::MaxLife]);
+    let rep_d = eval_build(imp_d.build, &[MaxLife]);
     assert!(!rep_d.complete);
 
     // Codex 373c3d0a #4: Unknown equipped base item (`Imaginary Crossbow`) and unknown `Allocates`
@@ -832,23 +774,15 @@ Implicits: 0
         "MAGIC flask base must resolve cleanly: {:?}",
         imp_e.build.equipped_bases
     );
-    let rep_e = eval_pack(&pack, imp_e.build, &[MetricId::CombinedDps]);
+    let rep_e = eval_pack(&pack, imp_e.build, &[CombinedDps]);
     assert!(!rep_e.complete);
-    approx(rep_e.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
-    assert!(
-        rep_e
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_base_item" && u.stat_id == "Imaginary Crossbow")
-    );
-    assert!(
-        rep_e
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_anoint_notable" && u.stat_id == "MissingNotable")
-    );
+    approx(rep_e.metrics[&CombinedDps], 0.0, 1e-9);
+    assert_rejected(&rep_e, |u| {
+        u.reason == "unknown_base_item" && u.stat_id == "Imaginary Crossbow"
+    });
+    assert_rejected(&rep_e, |u| {
+        u.reason == "unknown_anoint_notable" && u.stat_id == "MissingNotable"
+    });
 
     // Codex 15200e9c #4: Build Code imports persistent buffs (ElementalConfluxPlayer -> fail closed
     //                    with unmodeled_buff_stat) AND preserves buff quality (Transience Q20 > Q0 CDR).
@@ -864,12 +798,11 @@ Implicits: 0
             .iter()
             .any(|(id, lv)| id == "ElementalConfluxPlayer" && *lv == 20)
     );
-    let rep_cfx = eval_pack(&pack, imp_cfx.build, &[MetricId::CombinedDps]);
-    assert!(!rep_cfx.complete);
-    assert!(rep_cfx.coverage_gate.unsupported.iter().any(|u| {
+    let rep_cfx = eval_pack(&pack, imp_cfx.build, &[CombinedDps]);
+    assert_rejected(&rep_cfx, |u| {
         u.reason == "unmodeled_buff_stat"
             && u.stat_id == "skill_elemental_conflux_active_element_damage_+%_final"
-    }));
+    });
 
     // Keep the original indentation in these generated skill groups, including multiline attributes.
     let indented_skills = |groups: &[&str]| witch_skills(groups).replace('\n', "\n    ");
@@ -887,15 +820,15 @@ Implicits: 0
                 vec![("TransiencePlayer".into(), q)]
             );
         }
-        eval_pack(&pack, imp.build, &[MetricId::CombinedAps])
+        eval_pack(&pack, imp.build, &[CombinedAps])
     };
     let r_tr0 = import_trans(0);
     let r_tr20 = import_trans(20);
     assert!(
-        r_tr20.metrics[&MetricId::CombinedAps] > r_tr0.metrics[&MetricId::CombinedAps],
+        r_tr20.metrics[&CombinedAps] > r_tr0.metrics[&CombinedAps],
         "imported Transience Q20 must yield faster CDR APS than Q0: q0={}, q20={}",
-        r_tr0.metrics[&MetricId::CombinedAps],
-        r_tr20.metrics[&MetricId::CombinedAps]
+        r_tr0.metrics[&CombinedAps],
+        r_tr20.metrics[&CombinedAps]
     );
 
     // Codex 15200e9c #5: Unknown socketed jewel base (`Imaginary Jewel`) & enabled gem missing `skillId`
@@ -916,22 +849,13 @@ Implicits: 0
         <ItemSet id="1"/>
       </Items>"#,
     );
-    let rep_jn = eval_xml(&xml_jewel_and_nosid, &[MetricId::CombinedDps]);
-    assert!(!rep_jn.complete);
-    assert!(
-        rep_jn
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_base_item" && u.stat_id == "Imaginary Jewel")
-    );
-    assert!(
-        rep_jn
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing")
-    );
+    let rep_jn = eval_xml(&xml_jewel_and_nosid, &[CombinedDps]);
+    assert_rejected(&rep_jn, |u| {
+        u.reason == "unknown_base_item" && u.stat_id == "Imaginary Jewel"
+    });
+    assert_rejected(&rep_jn, |u| {
+        u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing"
+    });
 
     // Codex 616a0603 #3: Persistent minion buffs (`SacrificePlayer`, `GrimFeastPlayer`) must be
     //                    imported into active_buffs and fail closed with unmodeled_buff_stat.
@@ -945,27 +869,17 @@ Implicits: 0
             imp.build.active_buffs.iter().any(|(id, _)| id == buff_id),
             "{buff_id} must be imported into active_buffs"
         );
-        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[CombinedDps]);
         assert!(!rep.complete, "{buff_id} must fail closed");
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "unmodeled_buff_stat")
-        );
+        assert_rejected(&rep, |u| u.reason == "unmodeled_buff_stat");
     }
 
     // Codex 616a0603 #5: Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
     let xml_nl_missing = bolt_with("<Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>");
-    let rep_nl1 = eval_xml(&xml_nl_missing, &[MetricId::CombinedDps]);
-    assert!(!rep_nl1.complete);
-    assert!(
-        rep_nl1
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing")
-    );
+    let rep_nl1 = eval_xml(&xml_nl_missing, &[CombinedDps]);
+    assert_rejected(&rep_nl1, |u| {
+        u.reason == "missing_gem_skill_id" && u.stat_id == "SupportMissing"
+    });
 
     let xml_nl_sup = bolt_with("<Gem\n  skillId=\"SupportAddedChaosDamagePlayer\" level=\"1\"/>");
     let imp_nl2 = import(&xml_nl_sup);
@@ -973,9 +887,9 @@ Implicits: 0
         imp_nl2.build.linked_supports,
         vec!["SupportAddedChaosDamagePlayer"]
     );
-    let rep_nl2 = eval_pack(&pack, imp_nl2.build, &[MetricId::CombinedDps]);
+    let rep_nl2 = eval_pack(&pack, imp_nl2.build, &[CombinedDps]);
     assert!(rep_nl2.complete);
-    approx(rep_nl2.metrics[&MetricId::CombinedDps], 462.0, 1e-6);
+    approx(rep_nl2.metrics[&CombinedDps], 462.0, 1e-6);
 
     // Codex 616a0603 #6: Conflicting duplicate buff groups (Lv20 Q0 + Lv1 Q20) must fail closed
     //                    and NEVER splice Q20 onto Lv20.
@@ -986,17 +900,12 @@ Implicits: 0
     ]);
     let imp_dup = import(&xml_dup_buff);
     assert!(imp_dup.build.active_buff_qualities.is_empty());
-    let rep_dup = eval_pack(&pack, imp_dup.build, &[MetricId::CombinedAps]);
-    assert!(!rep_dup.complete);
-    assert!(
-        rep_dup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "conflicting_duplicate_buff" && u.stat_id == "TransiencePlayer")
-    );
+    let rep_dup = eval_pack(&pack, imp_dup.build, &[CombinedAps]);
+    assert_rejected(&rep_dup, |u| {
+        u.reason == "conflicting_duplicate_buff" && u.stat_id == "TransiencePlayer"
+    });
     // Lv20 Q0 = 17% CDR -> 0.388500 APS (NOT spliced Lv20 Q20 = 0.404040).
-    approx(rep_dup.metrics[&MetricId::CombinedAps], 1.0 / 2.574, 1e-5);
+    approx(rep_dup.metrics[&CombinedAps], 1.0 / 2.574, 1e-5);
 
     // Codex 616a0603 #7: Out-of-range gem levels (`0`, `999`) in Build Code XML must not be clamped.
     for raw_lv in [0u16, 999] {
@@ -1010,15 +919,10 @@ Implicits: 0
             imp.build.skill_level.as_ref().map(|(_, l)| *l),
             Some(raw_lv)
         );
-        let rep = eval_pack(&pack, imp.build, &[MetricId::MinionDps]);
+        let rep = eval_pack(&pack, imp.build, &[MinionDps]);
         assert!(!rep.complete, "XML level={raw_lv} must fail closed");
-        approx(rep.metrics[&MetricId::MinionDps], 0.0, 1e-9);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "unknown_minion_level_scaling")
-        );
+        approx(rep.metrics[&MinionDps], 0.0, 1e-9);
+        assert_rejected(&rep, |u| u.reason == "unknown_minion_level_scaling");
     }
 
     // Codex 616a0603 #8: Wrong equipment sub-slot (`Iron Greaves` in `Helmet`) and non-jewel
@@ -1048,58 +952,40 @@ Implicits: 0
         </ItemSet>
       </Items>"#,
     );
-    let rep_bs = eval_xml(&xml_bad_slots, &[MetricId::Armour, MetricId::MaxLife]);
+    let rep_bs = eval_xml(&xml_bad_slots, &[Armour, MaxLife]);
     assert!(!rep_bs.complete);
-    approx(rep_bs.metrics[&MetricId::Armour], 0.0, 1e-9);
+    approx(rep_bs.metrics[&Armour], 0.0, 1e-9);
     // Lv50 Witch + node 7218 baseline is 658 (NOT 678 with Ruby!).
-    approx(rep_bs.metrics[&MetricId::MaxLife], 658.0, 1e-6);
-    assert!(
-        rep_bs
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "slot_mismatch")
-    );
-    assert!(
-        rep_bs
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "non_jewel_socket_node")
-    );
+    approx(rep_bs.metrics[&MaxLife], 658.0, 1e-6);
+    assert_rejected(&rep_bs, |u| u.reason == "slot_mismatch");
+    assert_rejected(&rep_bs, |u| u.reason == "non_jewel_socket_node");
 
     // Codex f150f322 #4: Valid XML whitespace around `=` (`enabled = "false"`, `level = "999"`).
     let xml_ws_dis =
         bolt_with(r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled = "false"/>"#);
     let imp_wd = import(&xml_ws_dis);
     assert!(imp_wd.build.linked_supports.is_empty());
-    let rep_wd = eval_pack(&pack, imp_wd.build, &[MetricId::CombinedDps]);
+    let rep_wd = eval_pack(&pack, imp_wd.build, &[CombinedDps]);
     assert!(rep_wd.complete);
-    approx(rep_wd.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_wd.metrics[&CombinedDps], 385.0, 1e-6);
 
     let xml_ws_lv = witch_skills(
         &[r#"<Gem skillId="VerisiumManifestationPlayer" level = "999"
                skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
                skillMinionSkill="1" enabled="true"/>"#],
     );
-    let rep_wl = eval_xml(&xml_ws_lv, &[MetricId::MinionDps]);
+    let rep_wl = eval_xml(&xml_ws_lv, &[MinionDps]);
     assert!(!rep_wl.complete);
-    approx(rep_wl.metrics[&MetricId::MinionDps], 0.0, 1e-9);
+    approx(rep_wl.metrics[&MinionDps], 0.0, 1e-9);
 
     // Codex f150f322 #5: Overflowing `skillMinionSkill="999"` must fail closed, never fall back to 1.
     let xml_ms999 = witch_skills(&[r#"<Gem skillId="VerisiumManifestationPlayer" level="20"
                skillMinion="Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned"
                skillMinionSkill="999" enabled="true"/>"#]);
-    let rep_ms = eval_xml(&xml_ms999, &[MetricId::MinionDps]);
+    let rep_ms = eval_xml(&xml_ms999, &[MinionDps]);
     assert!(!rep_ms.complete);
-    approx(rep_ms.metrics[&MetricId::MinionDps], 0.0, 1e-9);
-    assert!(
-        rep_ms
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_minion_skill_index")
-    );
+    approx(rep_ms.metrics[&MinionDps], 0.0, 1e-9);
+    assert_rejected(&rep_ms, |u| u.reason == "invalid_minion_skill_index");
 
     // Codex f150f322 #6: Out-of-range support gem levels (`0`, `999`) must fail closed and contribute 0 DPS.
     for bad_slv in [0u16, 999] {
@@ -1107,15 +993,10 @@ Implicits: 0
             r#"<Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
           <Gem skillId="SupportAddedChaosDamagePlayer" level="{bad_slv}"/>"#
         )]);
-        let rep = eval_xml(&xml, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml, &[CombinedDps]);
         assert!(!rep.complete, "support level={bad_slv} must fail closed");
-        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "unknown_support_level")
-        );
+        approx(rep.metrics[&CombinedDps], 385.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == "unknown_support_level");
     }
 
     // Codex f150f322 #7a/b/c: Gem in `Charm 1`, `<Slot name="Jewel 7218"/>` non-jewel node,
@@ -1134,16 +1015,10 @@ Implicits: 0
         <ItemSet id="1"><Slot name="Charm 1" itemId="1"/></ItemSet>
       </Items>"#,
     );
-    let rep_cg = eval_xml(&xml_charm_gem, &[MetricId::MaxLife]);
+    let rep_cg = eval_xml(&xml_charm_gem, &[MaxLife]);
     assert!(!rep_cg.complete);
-    approx(rep_cg.metrics[&MetricId::MaxLife], 642.0, 1e-6);
-    assert!(
-        rep_cg
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "slot_mismatch")
-    );
+    approx(rep_cg.metrics[&MaxLife], 642.0, 1e-6);
+    assert_rejected(&rep_cg, |u| u.reason == "slot_mismatch");
 
     let xml_slot_jewel = skill_set_xml(
         "Witch",
@@ -1160,16 +1035,10 @@ Implicits: 0
         <ItemSet id="1"><Slot name="Jewel 7218" itemId="1"/></ItemSet>
       </Items>"#,
     );
-    let rep_sj = eval_xml(&xml_slot_jewel, &[MetricId::MaxLife]);
+    let rep_sj = eval_xml(&xml_slot_jewel, &[MaxLife]);
     assert!(!rep_sj.complete);
-    approx(rep_sj.metrics[&MetricId::MaxLife], 658.0, 1e-6);
-    assert!(
-        rep_sj
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "non_jewel_socket_node")
-    );
+    approx(rep_sj.metrics[&MaxLife], 658.0, 1e-6);
+    assert_rejected(&rep_sj, |u| u.reason == "non_jewel_socket_node");
 
     let xml_dup_sock = skill_set_xml(
         "Witch",
@@ -1196,61 +1065,44 @@ Implicits: 0
         <ItemSet id="1"/>
       </Items>"#,
     );
-    let rep_ds = eval_xml(&xml_dup_sock, &[MetricId::MaxLife]);
+    let rep_ds = eval_xml(&xml_dup_sock, &[MaxLife]);
     assert!(!rep_ds.complete);
-    approx(rep_ds.metrics[&MetricId::MaxLife], 662.0, 1e-6);
-    assert!(
-        rep_ds
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "duplicate_jewel_socket")
-    );
+    approx(rep_ds.metrics[&MaxLife], 662.0, 1e-6);
+    assert_rejected(&rep_ds, |u| u.reason == "duplicate_jewel_socket");
 
     // Codex a77816b8 #5: Quoted `>` inside XML attributes & XML comments must be parsed faithfully.
     let xml_gt_disabled = bolt_with(
         r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec="a > b" enabled="false"/>
           <!-- <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled="true"/> -->"#,
     );
-    let rep_gt = eval_xml(&xml_gt_disabled, &[MetricId::CombinedDps]);
+    let rep_gt = eval_xml(&xml_gt_disabled, &[CombinedDps]);
     assert!(rep_gt.complete);
-    approx(rep_gt.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_gt.metrics[&CombinedDps], 385.0, 1e-6);
 
     let xml_gt_lvl999 = bolt_with(
         r#"<Gem skillId="SupportAddedChaosDamagePlayer" nameSpec="a > b" level="999" enabled="true"/>"#,
     );
-    let rep_gt9 = eval_xml(&xml_gt_lvl999, &[MetricId::CombinedDps]);
+    let rep_gt9 = eval_xml(&xml_gt_lvl999, &[CombinedDps]);
     assert!(!rep_gt9.complete);
-    approx(rep_gt9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
-    assert!(
-        rep_gt9
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_support_level")
-    );
+    approx(rep_gt9.metrics[&CombinedDps], 385.0, 1e-6);
+    assert_rejected(&rep_gt9, |u| u.reason == "unknown_support_level");
 
     // Codex a77816b8 #6: Overflowing `statSetIndex` (`256`, `999`) must fail closed, while `"nil"` succeeds.
     for bad_ssi in ["256", "999"] {
         let xml = indented_skills(&[&format!(
             r#"<Gem skillId="LightningBoltPlayer" level="20" statSetIndex="{bad_ssi}" enabled="true"/>"#
         )]);
-        let rep = eval_xml(&xml, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml, &[CombinedDps]);
         assert!(!rep.complete, "statSetIndex={bad_ssi} must fail closed");
-        approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "invalid_skill_set_index")
-        );
+        approx(rep.metrics[&CombinedDps], 0.0, 1e-9);
+        assert_rejected(&rep, |u| u.reason == "invalid_skill_set_index");
     }
     let xml_nil_ssi = witch_skills(&[
         r#"<Gem skillId="LightningBoltPlayer" level="20" statSetIndex="nil" enabled="true"/>"#,
     ]);
-    let rep_nil = eval_xml(&xml_nil_ssi, &[MetricId::CombinedDps]);
+    let rep_nil = eval_xml(&xml_nil_ssi, &[CombinedDps]);
     assert!(rep_nil.complete);
-    approx(rep_nil.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_nil.metrics[&CombinedDps], 385.0, 1e-6);
 
     // Codex a77816b8 #7: Same `itemId` referenced across two jewel sockets (Socket+Socket or
     //                    Socket+Slot) must fail closed & count once, while same (node, itemId)
@@ -1288,48 +1140,37 @@ Implicits: 0
             r#"<Slot name="Jewel 2491" itemId="1"/>"#,
         ),
     ] {
-        let rep = eval_xml(&mk_jewel_xml(socks, slots), &[MetricId::MaxLife]);
+        let rep = eval_xml(&mk_jewel_xml(socks, slots), &[MaxLife]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "duplicate_item_ref")
-        );
+        approx(rep.metrics[&MaxLife], 662.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == "duplicate_item_ref");
     }
     let rep_same = eval_xml(
         &mk_jewel_xml(
             r#"<Socket nodeId="344" itemId="1"/>"#,
             r#"<Slot name="Jewel 344" itemId="1"/>"#,
         ),
-        &[MetricId::MaxLife],
+        &[MaxLife],
     );
     assert!(rep_same.complete);
-    approx(rep_same.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+    approx(rep_same.metrics[&MaxLife], 662.0, 1e-6);
 
     // Codex 12e80eee #3: Single-quoted XML attributes with `&apos;` + `>` must decode entities
     //                    ONLY after attribute boundaries are isolated.
     let xml_apos_dis = bolt_with(
         r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec='Bob&apos;s > gem' enabled='false'/>"#,
     );
-    let rep_ad = eval_xml(&xml_apos_dis, &[MetricId::CombinedDps]);
+    let rep_ad = eval_xml(&xml_apos_dis, &[CombinedDps]);
     assert!(rep_ad.complete);
-    approx(rep_ad.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_ad.metrics[&CombinedDps], 385.0, 1e-6);
 
     let xml_apos_999 = bolt_with(
         r#"<Gem skillId="SupportAddedChaosDamagePlayer" nameSpec='Bob&apos;s > gem' level='999'/>"#,
     );
-    let rep_a9 = eval_xml(&xml_apos_999, &[MetricId::CombinedDps]);
+    let rep_a9 = eval_xml(&xml_apos_999, &[CombinedDps]);
     assert!(!rep_a9.complete);
-    approx(rep_a9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
-    assert!(
-        rep_a9
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_support_level")
-    );
+    approx(rep_a9.metrics[&CombinedDps], 385.0, 1e-6);
+    assert_rejected(&rep_a9, |u| u.reason == "unknown_support_level");
 
     // Codex 12e80eee #4: XML comments & PIs inside `<Item>` text must NOT inject mods, and
     //                    `<![CDATA[...]]>` / `<?...?>` inside `<Skill>` must NOT inject `<Gem>`.
@@ -1354,13 +1195,10 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         <ItemSet id="1"/>
       </Items>"#,
     );
-    let rep_cc = eval_xml(
-        &xml_comment_cdata,
-        &[MetricId::CombinedDps, MetricId::MaxLife],
-    );
+    let rep_cc = eval_xml(&xml_comment_cdata, &[CombinedDps, MaxLife]);
     assert!(rep_cc.complete);
-    approx(rep_cc.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
-    approx(rep_cc.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+    approx(rep_cc.metrics[&CombinedDps], 385.0, 1e-6);
+    approx(rep_cc.metrics[&MaxLife], 662.0, 1e-6);
 
     let witch_xml = |body: &str| level_50_xml("Witch", body);
     // Codex 9b569320 #2: Valid XML whitespace in closing tags (`</Skill >`, `</Skill\n>`) must not
@@ -1377,9 +1215,9 @@ Implicits: 0--><?pi +50 to maximum Life ?>
       </Skills>
       {EMPTY_ITEMS}"#
         ));
-        let rep = eval_xml(&xml_close_ws, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml_close_ws, &[CombinedDps]);
         assert!(rep.complete);
-        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+        approx(rep.metrics[&CombinedDps], 385.0, 1e-6);
     }
 
     // Codex 9b569320 #3: Self-closing `<Item id="1"/>` must NOT steal `<Item id="2">` content.
@@ -1397,16 +1235,10 @@ Implicits: 0
         <ItemSet id="1"/>
       </Items>"#
     ));
-    let rep_sc = eval_xml(&xml_self_close_item, &[MetricId::MaxLife]);
+    let rep_sc = eval_xml(&xml_self_close_item, &[MaxLife]);
     assert!(!rep_sc.complete);
-    approx(rep_sc.metrics[&MetricId::MaxLife], 642.0, 1e-6);
-    assert!(
-        rep_sc
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_item_ref")
-    );
+    approx(rep_sc.metrics[&MaxLife], 642.0, 1e-6);
+    assert_rejected(&rep_sc, |u| u.reason == "missing_item_ref");
 
     // Codex 9b569320 #4: Unclosed XML comments, CDATA, and PIs inside `<Skill>` must return Err.
     for unclosed in [
@@ -1438,9 +1270,9 @@ Implicits: 0
       </Skills>
       <Items activeItemSet="2">{sets}</Items>"#
         ));
-        let rep = eval_xml(&xml_ws, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml_ws, &[CombinedDps]);
         assert!(rep.complete);
-        approx(rep.metrics[&MetricId::CombinedDps], 612.15, 1e-6);
+        approx(rep.metrics[&CombinedDps], 612.15, 1e-6);
     }
 
     // Codex 9b569320 #6: Duplicate `<Item id="...">` (including entity-decoded `&#49;` == `1`)
@@ -1467,15 +1299,10 @@ Implicits: 0
       </Items>"#,
             pair.0, pair.1, pair.2, pair.3
         ));
-        let rep = eval_xml(&xml_dup_id, &[MetricId::MaxLife]);
+        let rep = eval_xml(&xml_dup_id, &[MaxLife]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "duplicate_item_id")
-        );
+        approx(rep.metrics[&MaxLife], 642.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == "duplicate_item_id");
     }
 
     // Codex 9b569320 #8: Long leading-zero decimal/hex numeric entities must decode properly, and
@@ -1488,9 +1315,9 @@ Implicits: 0
       </Skill></Skills>
       {EMPTY_ITEMS}"#
         ));
-        let rep = eval_xml(&xml_ent, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml_ent, &[CombinedDps]);
         assert!(rep.complete);
-        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+        approx(rep.metrics[&CombinedDps], 385.0, 1e-6);
     }
     for bad_ent in ["&bogus;", "&#0;"] {
         let xml_bad_ent = witch_xml(&format!(
@@ -1510,16 +1337,11 @@ Implicits: 0
       {BOLT_SKILLS}
       {EMPTY_ITEMS}"#
         ));
-        let rep = eval_xml(&xml_mo, &[MetricId::MaxLife, MetricId::MaxMana]);
+        let rep = eval_xml(&xml_mo, &[MaxLife, MaxMana]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
-        approx(rep.metrics[&MetricId::MaxMana], 264.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "conflicting_attribute_override")
-        );
+        approx(rep.metrics[&MaxLife], 642.0, 1e-6);
+        approx(rep.metrics[&MaxMana], 264.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == "conflicting_attribute_override");
     }
 
     // Codex f64ddece #3: Missing or duplicate active set / spec selectors must return Err.
@@ -1551,9 +1373,9 @@ Implicits: 0
       </Skills>
       {EMPTY_ITEMS}"#
     ));
-    let rep_off = eval_xml(&xml_all_sets_off, &[MetricId::CombinedDps]);
+    let rep_off = eval_xml(&xml_all_sets_off, &[CombinedDps]);
     assert!(rep_off.complete);
-    approx(rep_off.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_off.metrics[&CombinedDps], 385.0, 1e-6);
 
     // Codex f64ddece #5: XML attribute whitespace normalization (`\t`/`\n`), pure `\r` item EOL,
     //                    order-independent duplicate `<Slot name>`, and unknown `<Slot name>`.
@@ -1569,13 +1391,13 @@ Implicits: 0
              <Items activeItemSet=\"1\"><Item id=\"1\">{item_body}</Item>\
              <ItemSet id=\"1\"><Slot name=\"{slot_attr}\" itemId=\"1\"/></ItemSet></Items></PathOfBuilding2>"
         );
-        let rep = eval_xml(&xml_ws, &[MetricId::MaxLife]);
+        let rep = eval_xml(&xml_ws, &[MaxLife]);
         assert!(
             rep.complete,
             "slot={slot_attr:?} cr={cr} unsup={:?}",
             rep.coverage_gate.unsupported
         );
-        approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+        approx(rep.metrics[&MaxLife], 662.0, 1e-6);
     }
     let life_item = |id, name: &str, base: &str, life| {
         format!(
@@ -1600,15 +1422,10 @@ Implicits: 0
         <ItemSet id="1">{pair}</ItemSet>
       </Items>"#
         ));
-        let rep = eval_xml(&xml_dup_slot, &[MetricId::MaxLife]);
+        let rep = eval_xml(&xml_dup_slot, &[MaxLife]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "duplicate_equip_slot")
-        );
+        approx(rep.metrics[&MaxLife], 642.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == "duplicate_equip_slot");
     }
     let xml_unk_slot = witch_xml(&format!(
         r#"{BOLT_SKILLS}
@@ -1647,9 +1464,9 @@ Implicits: 0
     let xml_unicode = "<PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Notes><测试/></Notes>\
         <Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills>\
         <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>";
-    let rep_uni = eval_xml(xml_unicode, &[MetricId::CombinedDps]);
+    let rep_uni = eval_xml(xml_unicode, &[CombinedDps]);
     assert!(rep_uni.complete);
-    approx(rep_uni.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+    approx(rep_uni.metrics[&CombinedDps], 385.0, 1e-6);
 
     // Codex f64ddece #7 (XML attrs): Invalid gem `quality`, `corruptLevel`, `enabled`, and `0` indices fail closed.
     for (gem_attrs, expected_reason) in [
@@ -1683,7 +1500,7 @@ Implicits: 0
             r#"<Skills><Skill>{extra}<Gem {gem_attrs}/></Skill></Skills>
       {EMPTY_ITEMS}"#
         ));
-        let rep = eval_xml(&xml_ga, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml_ga, &[CombinedDps]);
         assert!(!rep.complete, "expected incomplete for {gem_attrs}");
         assert!(
             rep.coverage_gate
@@ -1694,7 +1511,7 @@ Implicits: 0
             rep.coverage_gate.unsupported
         );
         if expected_reason == "invalid_gem_enabled" {
-            approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+            approx(rep.metrics[&CombinedDps], 385.0, 1e-6);
         }
     }
     let xml_zero_idx = r#"<PathOfBuilding2>
@@ -1767,13 +1584,13 @@ Implicits: 0
             662.0,
         ),
     ] {
-        let rep = eval_xml(&mk_ws_xml(ws, slots), &[MetricId::MaxLife]);
+        let rep = eval_xml(&mk_ws_xml(ws, slots), &[MaxLife]);
         assert!(
             rep.complete,
             "ws={ws} slots={slots} unsup={:?}",
             rep.coverage_gate.unsupported
         );
-        approx(rep.metrics[&MetricId::MaxLife], exp_life, 1e-6);
+        approx(rep.metrics[&MaxLife], exp_life, 1e-6);
     }
 
     // Codex 0f0597eb #4: Positive out-of-bounds `mainSocketGroup="9"` and `mainActiveSkill="9"` fail closed.
@@ -1794,9 +1611,9 @@ Implicits: 0
             "invalid_main_active_skill",
         ),
     ] {
-        let rep = eval_xml(xml, &[MetricId::CombinedDps]);
+        let rep = eval_xml(xml, &[CombinedDps]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
+        approx(rep.metrics[&CombinedDps], 0.0, 1e-9);
         assert!(
             rep.coverage_gate
                 .unsupported
@@ -1828,15 +1645,10 @@ Implicits: 0
             <ItemSet id="1">{slot_tag}</ItemSet>
           </Items></PathOfBuilding2>"#
         );
-        let rep = eval_xml(&xml, &[MetricId::MaxLife]);
+        let rep = eval_xml(&xml, &[MaxLife]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == reason)
-        );
+        approx(rep.metrics[&MaxLife], 642.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == reason);
     }
 
     // Codex 0f0597eb #6: Duplicate or invalid `<Config>` `<Input>` fails closed order-independently.
@@ -1864,15 +1676,10 @@ Implicits: 0
           <Config>{cfg_body}</Config>
           {EMPTY_ITEMS}</PathOfBuilding2>"#
         );
-        let rep = eval_xml(&xml, &[MetricId::CombinedDps]);
+        let rep = eval_xml(&xml, &[CombinedDps]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
-        assert!(
-            rep.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == reason)
-        );
+        approx(rep.metrics[&CombinedDps], 385.0, 1e-6);
+        assert_rejected(&rep, |u| u.reason == reason);
     }
 
     // Codex 0f0597eb #8: Strict XML 1.0 NameStartChar/NameChar and UTF-8 encoding validation.
@@ -1892,9 +1699,9 @@ Implicits: 0
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Notes><a·b/><A\u{0301}/></Notes><Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills><Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>",
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills><Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>",
     ] {
-        let rep = eval_xml(ok_xml, &[MetricId::CombinedDps]);
+        let rep = eval_xml(ok_xml, &[CombinedDps]);
         assert!(rep.complete);
-        approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+        approx(rep.metrics[&CombinedDps], 385.0, 1e-6);
     }
 
     // Active buff supports: persistent player buffs (Vitality II), Curse Effect (+25%), & Chaos Mastery (+1 Lv).
@@ -1920,19 +1727,19 @@ Implicits: 0
             "SupportCurseEffectPlayer".into(),
         ),
     ];
-    let r_base = eval_pack(&pack, b_base, &[MetricId::CombinedDps, MetricId::LifeRegen]);
-    let r_sup = eval_pack(&pack, b_sup, &[MetricId::CombinedDps, MetricId::LifeRegen]);
+    let r_base = eval_pack(&pack, b_base, &[CombinedDps, LifeRegen]);
+    let r_sup = eval_pack(&pack, b_sup, &[CombinedDps, LifeRegen]);
     assert!(
-        r_sup.metrics[&MetricId::CombinedDps] > r_base.metrics[&MetricId::CombinedDps],
+        r_sup.metrics[&CombinedDps] > r_base.metrics[&CombinedDps],
         "Heightened Curse on active_buff_supports must increase DPS: base={}, sup={}",
-        r_base.metrics[&MetricId::CombinedDps],
-        r_sup.metrics[&MetricId::CombinedDps]
+        r_base.metrics[&CombinedDps],
+        r_sup.metrics[&CombinedDps]
     );
     assert!(
-        r_sup.metrics[&MetricId::LifeRegen] > r_base.metrics[&MetricId::LifeRegen],
+        r_sup.metrics[&LifeRegen] > r_base.metrics[&LifeRegen],
         "Vitality II on active_buff_supports must increase life regen: base={}, sup={}",
-        r_base.metrics[&MetricId::LifeRegen],
-        r_sup.metrics[&MetricId::LifeRegen]
+        r_base.metrics[&LifeRegen],
+        r_sup.metrics[&LifeRegen]
     );
 
     let with_passive = |id| BuildSpec {
@@ -1943,34 +1750,30 @@ Implicits: 0
     // Codex Wave-2 P1 #1: Unknown damage qualifiers (`body_armour_grants_thorns_damage_+%`, `hazard_damage_+%`)
     // MUST NOT fall through to global player damage.
     for pid in [20195_u32, 11015] {
-        let rep = eval_pack(&pack, with_passive(pid), &[MetricId::CombinedDps]);
-        approx(rep.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+        let rep = eval_pack(&pack, with_passive(pid), &[CombinedDps]);
+        approx(rep.metrics[&CombinedDps], 225.0, 1e-6);
         assert!(!rep.complete, "passive {pid} must fail closed");
     }
 
     // Codex Wave-2 P1 #2: Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
     // MUST NOT bind to ConditionKey::Always.
-    let r_blind_off = eval_pack(&pack, with_passive(4467), &[MetricId::CombinedDps]);
-    approx(r_blind_off.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+    let r_blind_off = eval_pack(&pack, with_passive(4467), &[CombinedDps]);
+    approx(r_blind_off.metrics[&CombinedDps], 225.0, 1e-6);
     assert!(r_blind_off.complete);
     let mut b_blind_on = with_passive(4467);
     b_blind_on
         .scenario
         .conditions
         .insert(ConditionKey::EnemyBlinded);
-    let r_blind_on = eval_pack(&pack, b_blind_on, &[MetricId::CombinedDps]);
-    approx(r_blind_on.metrics[&MetricId::CombinedDps], 258.75, 1e-6);
+    let r_blind_on = eval_pack(&pack, b_blind_on, &[CombinedDps]);
+    approx(r_blind_on.metrics[&CombinedDps], 258.75, 1e-6);
     assert!(r_blind_on.complete);
 
-    let gem_metrics = &[
-        MetricId::MaxLife,
-        MetricId::MaxMana,
-        MetricId::MovementSpeed,
-    ];
+    let gem_metrics = &[MaxLife, MaxMana, MovementSpeed];
     let r_gem_off = eval_pack(&pack, with_passive(32976), gem_metrics);
-    approx(r_gem_off.metrics[&MetricId::MaxLife], 1000.0, 1e-6);
-    approx(r_gem_off.metrics[&MetricId::MaxMana], 300.0, 1e-6);
-    approx(r_gem_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
+    approx(r_gem_off.metrics[&MaxLife], 1000.0, 1e-6);
+    approx(r_gem_off.metrics[&MaxMana], 300.0, 1e-6);
+    approx(r_gem_off.metrics[&MovementSpeed], 100.0, 1e-6);
     assert!(r_gem_off.complete);
     let mut b_gem_on = with_passive(32976);
     b_gem_on
@@ -1978,13 +1781,13 @@ Implicits: 0
         .vars
         .insert(ScenarioVar::RedSupportsSocketed, 10.0);
     let r_gem_on = eval_pack(&pack, b_gem_on, gem_metrics);
-    approx(r_gem_on.metrics[&MetricId::MaxLife], 1050.0, 1e-6);
-    approx(r_gem_on.metrics[&MetricId::MaxMana], 300.0, 1e-6);
-    approx(r_gem_on.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
+    approx(r_gem_on.metrics[&MaxLife], 1050.0, 1e-6);
+    approx(r_gem_on.metrics[&MaxMana], 300.0, 1e-6);
+    approx(r_gem_on.metrics[&MovementSpeed], 100.0, 1e-6);
 
     // Codex Wave-2 P1 #3: Still-unmodeled passive 21453 must fail closed; newly modeled 5663
     // (`MaxEnduranceCharges`: 3 -> 4) & 59596 (`EsOnBlock`: 0 -> >0) execute on dedicated metrics.
-    let rep_21453 = eval_pack(&pack, with_passive(21453), &[MetricId::CombinedDps]);
+    let rep_21453 = eval_pack(&pack, with_passive(21453), &[CombinedDps]);
     assert!(
         !rep_21453.complete,
         "unmodeled passive 21453 must stay incomplete"
@@ -1992,19 +1795,15 @@ Implicits: 0
     let rep_5663 = eval_pack(
         &pack,
         with_passive(5663),
-        &[MetricId::CombinedDps, MetricId::MaxEnduranceCharges],
+        &[CombinedDps, MaxEnduranceCharges],
     );
     assert!(rep_5663.complete);
-    approx(rep_5663.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
-    approx(rep_5663.metrics[&MetricId::MaxEnduranceCharges], 4.0, 1e-6);
-    let rep_59596 = eval_pack(
-        &pack,
-        with_passive(59596),
-        &[MetricId::CombinedDps, MetricId::EsOnBlock],
-    );
+    approx(rep_5663.metrics[&CombinedDps], 225.0, 1e-6);
+    approx(rep_5663.metrics[&MaxEnduranceCharges], 4.0, 1e-6);
+    let rep_59596 = eval_pack(&pack, with_passive(59596), &[CombinedDps, EsOnBlock]);
     assert!(rep_59596.complete);
-    approx(rep_59596.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
-    assert!(rep_59596.metrics[&MetricId::EsOnBlock] > 0.0);
+    approx(rep_59596.metrics[&CombinedDps], 225.0, 1e-6);
+    assert!(rep_59596.metrics[&EsOnBlock] > 0.0);
 
     // Wave 3 Batch 2: CharmActive gating, EnemyLowestElemRes, LifeFlaskRecoversEs, and crafted
     // `{suffix}X% increased Effect of Prefixes` jewel scaling + `Exceptional Ornate Plate` base.
@@ -2022,29 +1821,21 @@ Implicits: 0
     };
     let r_ch_off = eval_build(
         b_charm.clone(),
-        &[
-            MetricId::Armour,
-            MetricId::MovementSpeed,
-            MetricId::FlaskEsRecoveryMult,
-        ],
+        &[Armour, MovementSpeed, FlaskEsRecoveryMult],
     );
     assert!(r_ch_off.complete);
-    approx(r_ch_off.metrics[&MetricId::Armour], 1000.0, 1e-6);
-    approx(r_ch_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
-    approx(
-        r_ch_off.metrics[&MetricId::FlaskEsRecoveryMult],
-        100.0,
-        1e-6,
-    );
+    approx(r_ch_off.metrics[&Armour], 1000.0, 1e-6);
+    approx(r_ch_off.metrics[&MovementSpeed], 100.0, 1e-6);
+    approx(r_ch_off.metrics[&FlaskEsRecoveryMult], 100.0, 1e-6);
     let mut b_charm_on = b_charm;
     b_charm_on
         .scenario
         .conditions
         .insert(ConditionKey::CharmActive);
-    let r_ch_on = eval_build(b_charm_on, &[MetricId::Armour, MetricId::MovementSpeed]);
+    let r_ch_on = eval_build(b_charm_on, &[Armour, MovementSpeed]);
     assert!(r_ch_on.complete);
-    approx(r_ch_on.metrics[&MetricId::Armour], 2000.0, 1e-6);
-    approx(r_ch_on.metrics[&MetricId::MovementSpeed], 110.0, 1e-6);
+    approx(r_ch_on.metrics[&Armour], 2000.0, 1e-6);
+    approx(r_ch_on.metrics[&MovementSpeed], 110.0, 1e-6);
 
     let xml_pfx = skill_set_xml(
         "Witch",
@@ -2070,26 +1861,23 @@ Implicits: 0
         </ItemSet>
       </Items>"#,
     );
-    let rep_pfx = eval_xml(&xml_pfx, &[MetricId::MaxLife, MetricId::Armour]);
+    let rep_pfx = eval_xml(&xml_pfx, &[MaxLife, Armour]);
     assert!(
         rep_pfx.complete,
         "crafted prefix-effect jewel + Exceptional Ornate Plate must be complete: {:?}",
         rep_pfx.coverage_gate.unsupported
     );
     // Base Lv50 Witch Life is 642; +20 * 1.5 = +30 -> 672!
-    approx(rep_pfx.metrics[&MetricId::MaxLife], 672.0, 1e-6);
-    approx(rep_pfx.metrics[&MetricId::Armour], 500.0, 1e-6);
+    approx(rep_pfx.metrics[&MaxLife], 672.0, 1e-6);
+    approx(rep_pfx.metrics[&Armour], 500.0, 1e-6);
 
     // Codex Wave-2 P1 #4: `remnant_effect_+%` & `parried_magnitude_+%` MUST NOT pollute Rage,
     // and instead scale their own dedicated metrics (`RemnantEffectMult`, `ParryDebuffMult`).
-    for (pid, metric) in [
-        (21121_u32, MetricId::RemnantEffectMult),
-        (20414_u32, MetricId::ParryDebuffMult),
-    ] {
+    for (pid, metric) in [(21121_u32, RemnantEffectMult), (20414_u32, ParryDebuffMult)] {
         let mut b = with_passive(pid);
         b.scenario.vars.insert(ScenarioVar::Rage, 30.0);
-        let rep = eval_pack(&pack, b, &[MetricId::CombinedDps, metric]);
-        approx(rep.metrics[&MetricId::CombinedDps], 292.5, 1e-6);
+        let rep = eval_pack(&pack, b, &[CombinedDps, metric]);
+        approx(rep.metrics[&CombinedDps], 292.5, 1e-6);
         assert!(
             rep.metrics[&metric] > 100.0,
             "passive {pid} must scale its dedicated metric {metric:?}: got {}",
@@ -2108,7 +1896,7 @@ Implicits: 0
         )),
         ..Default::default()
     };
-    let r_sk_base = eval_pack(&pack, b_sq_conflict.clone(), &[MetricId::MinionMaxLife]);
+    let r_sk_base = eval_pack(&pack, b_sq_conflict.clone(), &[MinionMaxLife]);
     b_sq_conflict.packets.push(nonlocal_pkt(
         "import_squire_3_0",
         SourceDomain::Item {
@@ -2117,10 +1905,10 @@ Implicits: 0
         },
         &[("base_maximum_life", 100.0)],
     ));
-    let r_sk_with_sq = eval_pack(&pack, b_sq_conflict, &[MetricId::MinionMaxLife]);
+    let r_sk_with_sq = eval_pack(&pack, b_sq_conflict, &[MinionMaxLife]);
     approx(
-        r_sk_with_sq.metrics[&MetricId::MinionMaxLife],
-        r_sk_base.metrics[&MetricId::MinionMaxLife],
+        r_sk_with_sq.metrics[&MinionMaxLife],
+        r_sk_base.metrics[&MinionMaxLife],
         1e-6,
     );
     assert!(!r_sk_with_sq.complete);
@@ -2144,7 +1932,7 @@ Implicits: 0
                 id: gem.into(),
                 buffs: vec!["HeraldOfIcePlayer".into()],
             }],
-            &[MetricId::MaxLife],
+            &[MaxLife],
         );
         assert!(!report.complete);
         assert!(
@@ -2168,17 +1956,10 @@ Implicits: 0
             )],
             ..Default::default()
         },
-        &[MetricId::LifeRegen],
+        &[LifeRegen],
     );
-    approx(r_orphan_bs.metrics[&MetricId::LifeRegen], 0.0, 1e-6);
-    assert!(!r_orphan_bs.complete);
-    assert!(
-        r_orphan_bs
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "orphan_buff_support")
-    );
+    approx(r_orphan_bs.metrics[&LifeRegen], 0.0, 1e-6);
+    assert_rejected(&r_orphan_bs, |u| u.reason == "orphan_buff_support");
 }
 
 #[test]
@@ -2270,15 +2051,10 @@ Implicits: 0
         .unwrap()
         .build;
     assert_eq!(copy, build);
-    let metrics = [
-        MetricId::MaxLife,
-        MetricId::MaxMana,
-        MetricId::CombinedDps,
-        MetricId::FireRes,
-    ];
+    let metrics = [MaxLife, MaxMana, CombinedDps, FireRes];
     let eval = |b| eval_pack(&pack, b, &metrics).metrics;
     let expected = eval(build);
-    assert!(expected[&MetricId::CombinedDps] > 0.0);
+    assert!(expected[&CombinedDps] > 0.0);
     assert_eq!(eval(copy), expected);
 }
 
@@ -2319,22 +2095,18 @@ Implicits: 0
     let rep_pba = eval_pack(
         &pack,
         imp_pba.build,
-        &[
-            MetricId::MainHandAvgHit,
-            MetricId::PoisonDps,
-            MetricId::CombinedDps,
-        ],
+        &[MainHandAvgHit, PoisonDps, CombinedDps],
     );
-    approx(rep_pba.metrics[&MetricId::MainHandAvgHit], 0.0, 1e-9);
+    approx(rep_pba.metrics[&MainHandAvgHit], 0.0, 1e-9);
     // Obliterator Bow avg 70 * 2.74 (Set 0 lv20 bm) * 1.05 (5% crit) * 0.20 (poison) * 1.1 (dex/acc) -> ~44.31
     assert!(
-        rep_pba.metrics[&MetricId::PoisonDps] > 40.0,
+        rep_pba.metrics[&PoisonDps] > 40.0,
         "PoisonBurstArrow Set 2 must deal poison DPS via Set 0 base_multiplier, got {}",
-        rep_pba.metrics[&MetricId::PoisonDps]
+        rep_pba.metrics[&PoisonDps]
     );
     approx(
-        rep_pba.metrics[&MetricId::CombinedDps],
-        rep_pba.metrics[&MetricId::PoisonDps],
+        rep_pba.metrics[&CombinedDps],
+        rep_pba.metrics[&PoisonDps],
         1e-6,
     );
     assert!(
@@ -2373,17 +2145,13 @@ Implicits: 0
     let rep_d = eval_pack(
         &pack,
         imp_d.build,
-        &[
-            MetricId::CombinedAps,
-            MetricId::MainHandAvgHit,
-            MetricId::CombinedDps,
-        ],
+        &[CombinedAps, MainHandAvgHit, CombinedDps],
     );
-    approx(rep_d.metrics[&MetricId::CombinedAps], 8.0, 1e-6);
-    assert!(rep_d.metrics[&MetricId::MainHandAvgHit] > 200.0);
+    approx(rep_d.metrics[&CombinedAps], 8.0, 1e-6);
+    assert!(rep_d.metrics[&MainHandAvgHit] > 200.0);
     approx(
-        rep_d.metrics[&MetricId::CombinedDps],
-        rep_d.metrics[&MetricId::MainHandAvgHit] * 8.0,
+        rep_d.metrics[&CombinedDps],
+        rep_d.metrics[&MainHandAvgHit] * 8.0,
         1e-6,
     );
 
@@ -2636,7 +2404,7 @@ Implicits: 0
         .find_map(|p| p.provenance.reflection.as_ref())
         .unwrap();
     let session = Session::open_with_pack(b.clone(), pack.clone()).unwrap();
-    let metric = MetricId::MaxLife;
+    let metric = MaxLife;
     let both = session.eval(&[metric]);
     assert!(
         !both
@@ -2655,13 +2423,9 @@ Implicits: 0
     };
     let no_mirror = without(marker);
     let no_source = without(src);
-    assert!(
-        no_source
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_ring_duplicate_other_ring")
-    );
+    assert_rejected(&no_source, |u| {
+        u.stat_id == "local_ring_duplicate_other_ring"
+    });
     approx(
         both.metrics[&metric] - no_mirror.metrics[&metric],
         150.0,
@@ -2686,13 +2450,12 @@ Implicits: 0
         no_atziri.life_reserved_groups.clear();
         let mut no_atd = imp.build.clone();
         no_atd.radius_jewel_grants.clear();
-        let eval_hit =
-            |b| eval_pack(&pack, b, &[MetricId::MainHandAvgHit]).metrics[&MetricId::MainHandAvgHit];
+        let eval_hit = |b| eval_pack(&pack, b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
         let session = Session::open_with_pack(imp.build.clone(), Arc::clone(&pack)).unwrap();
         let batch = session
             .eval_batch(
                 &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
-                &[MetricId::MainHandAvgHit],
+                &[MainHandAvgHit],
             )
             .unwrap();
         for gid in [32763, 19955] {
@@ -2713,7 +2476,7 @@ Implicits: 0
             ));
             let report = Session::open_with_pack(build, Arc::new(partial))
                 .unwrap()
-                .eval(&[MetricId::MainHandAvgHit]);
+                .eval(&[MainHandAvgHit]);
             assert!(!report.complete);
             assert_eq!(
                 report
@@ -2759,18 +2522,16 @@ Implicits: 0
             b.packets
                 .push(passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)]));
         }
-        eval_pack(&pack, b, &[MetricId::MainHandAvgHit, MetricId::CombinedAps])
+        eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps])
     };
     let df_off = make_df(false, false, None);
     let df_on = make_df(true, false, None);
     let df_ci = make_df(true, true, None);
-    assert!(
-        df_on.metrics[&MetricId::MainHandAvgHit] > df_off.metrics[&MetricId::MainHandAvgHit] * 1.25
-    );
-    assert!(df_on.metrics[&MetricId::CombinedAps] > df_off.metrics[&MetricId::CombinedAps] * 1.20);
+    assert!(df_on.metrics[&MainHandAvgHit] > df_off.metrics[&MainHandAvgHit] * 1.25);
+    assert!(df_on.metrics[&CombinedAps] > df_off.metrics[&CombinedAps] * 1.20);
     approx(
-        df_ci.metrics[&MetricId::MainHandAvgHit],
-        df_off.metrics[&MetricId::MainHandAvgHit],
+        df_ci.metrics[&MainHandAvgHit],
+        df_off.metrics[&MainHandAvgHit],
         1e-6,
     );
 
@@ -2788,8 +2549,8 @@ Implicits: 0
             .any(|u| u.stat_id == "max_demon_form_stacks")
     );
     assert_eq!(
-        make_df(true, false, Some(0.)).metrics[&MetricId::MainHandAvgHit],
-        df_off.metrics[&MetricId::MainHandAvgHit]
+        make_df(true, false, Some(0.)).metrics[&MainHandAvgHit],
+        df_off.metrics[&MainHandAvgHit]
     );
 
     // TwisterPlayer periodic hit_rate_override (~1/0.66s = 1.515/s) differs from attack APS.
@@ -2800,17 +2561,13 @@ Implicits: 0
             skill_level: Some(("TwisterPlayer".into(), 20)),
             ..Default::default()
         },
-        &[
-            MetricId::MainHandAvgHit,
-            MetricId::CombinedAps,
-            MetricId::CombinedDps,
-        ],
+        &[MainHandAvgHit, CombinedAps, CombinedDps],
     );
-    let eff_rate = tw.metrics[&MetricId::CombinedDps] / tw.metrics[&MetricId::MainHandAvgHit];
+    let eff_rate = tw.metrics[&CombinedDps] / tw.metrics[&MainHandAvgHit];
     assert!(
-        (eff_rate - tw.metrics[&MetricId::CombinedAps]).abs() > 0.1,
+        (eff_rate - tw.metrics[&CombinedAps]).abs() > 0.1,
         "Twister hit_rate_override must decouple hit_dps rate ({eff_rate}) from cast APS ({})",
-        tw.metrics[&MetricId::CombinedAps]
+        tw.metrics[&CombinedAps]
     );
 }
 
@@ -3119,7 +2876,7 @@ Used when you become Frozen
     let mut b = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec))
         .unwrap()
         .build;
-    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MetricId::FlaskRecoveryMult]);
+    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[FlaskRecoveryMult]);
     let r = eval(&b);
     assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
     assert_eq!(r.flasks.len(), 3);
@@ -3133,7 +2890,7 @@ Used when you become Frozen
     let mana = r.flasks.iter().find(|f| f.mana > 0.0).unwrap();
     approx(mana.mana, 341.0, 1e-6);
     approx(mana.duration_seconds, 3.0, 1e-6);
-    approx(r.metrics[&MetricId::FlaskRecoveryMult], 100.0, 1e-6);
+    approx(r.metrics[&FlaskRecoveryMult], 100.0, 1e-6);
     let charm = r.flasks.iter().find(|f| f.trigger.is_some()).unwrap();
     approx(charm.duration_seconds, 3.6, 1e-6);
     assert!(!charm.triggered);
@@ -3196,7 +2953,7 @@ Used when you become Frozen
             .scenario
             .vars
             .insert(pobr_core::ScenarioVar::SecondsSinceManaFlaskUse, time);
-        let r = eval_pack(&pack, use_flask.clone(), &[MetricId::GuardPool]);
+        let r = eval_pack(&pack, use_flask.clone(), &[GuardPool]);
         assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
         let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
         approx(f.life, 34.1, 1e-6);
@@ -3205,19 +2962,13 @@ Used when you become Frozen
             f64::from(f.uses_from_full) * 1.25,
             1e-6,
         );
-        approx(r.metrics[&MetricId::GuardPool], guard, 1e-6);
+        approx(r.metrics[&GuardPool], guard, 1e-6);
     }
     b.equipped_bases
         .push((SlotKind::Flask, life.base_id.clone()));
     let duplicate = eval(&b);
     assert!(duplicate.flasks.iter().all(|f| f.base_id != life.base_id));
-    assert!(
-        duplicate
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_max_charges_+%")
-    );
+    assert_rejected(&duplicate, |u| u.stat_id == "local_max_charges_+%");
 }
 
 #[test]
@@ -3257,20 +3008,19 @@ fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
         if let Some(t) = time {
             b.scenario.vars.insert(SecondsSinceManaFlaskUse, t);
         }
-        let r = eval_pack(&pack, b.clone(), &[MetricId::CombinedDps]);
+        let r = eval_pack(&pack, b.clone(), &[CombinedDps]);
         assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
         let f = &r.flasks[0];
         assert_eq!(
             (f.charges_used, f.mana, f.on_use["charges_from_skill"]),
             (150, 0., 15.)
         );
-        approx(r.metrics[&MetricId::CombinedDps], 225. * bonus, 1e-6);
+        approx(r.metrics[&CombinedDps], 225. * bonus, 1e-6);
     }
 }
 
 #[test]
 fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
-    use MetricId::*;
     let Some((pack, _)) = load_pack() else { return };
     let curse = "TemporalChainsPlayer";
     let plating = "ScavengedPlatingPlayer";
@@ -3475,19 +3225,12 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     approx(ranged.buff_stats[ice][hit], 156.25 * 1.3 * 1.25, 1e-6);
     b.active_buff_supports.push((ghost.into(), area.into()));
     let invalid = session(&b).eval(metrics);
-    assert!(
-        invalid
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "base_skill_area_of_effect_+%")
-    );
+    assert_rejected(&invalid, |u| u.stat_id == "base_skill_area_of_effect_+%");
     assert!(!invalid.buff_stats[ghost].contains_key("area_mult"));
 }
 
 #[test]
 fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
-    use MetricId::*;
     let Some((pack, _)) = load_pack() else { return };
     let mut b = BuildSpec {
         active_buffs: [

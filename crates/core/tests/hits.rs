@@ -2,7 +2,11 @@
 //! non-recursive gain-as-extra, zero-floored penetration, and honest support gating.
 
 pub mod common;
-use common::{approx_strict as approx, eval_build, eval_pack, item_pkt, load_pack, passive_pkt};
+use MetricId::*;
+use common::{
+    approx_strict as approx, assert_rejected, eval_build, eval_pack, item_pkt, load_pack,
+    passive_pkt,
+};
 use std::sync::Arc;
 
 use pobr_core::{
@@ -27,9 +31,9 @@ fn physical_hit(id: &str, stats: &[(&str, f64)], expected: f64) {
         packets: vec![passive_pkt(id, stats)],
         ..Default::default()
     };
-    let r = eval_build(build, &[MetricId::MainHandAvgHit]);
+    let r = eval_build(build, &[MainHandAvgHit]);
     assert!(r.complete, "{id}: {:?}", r.coverage_gate);
-    approx(r.metrics[&MetricId::MainHandAvgHit], expected);
+    approx(r.metrics[&MainHandAvgHit], expected);
 }
 
 #[test]
@@ -93,9 +97,9 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
         )],
         ..Default::default()
     };
-    let r = eval_build(reverse, &[MetricId::MainHandAvgHit]);
+    let r = eval_build(reverse, &[MainHandAvgHit]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
+    approx(r.metrics[&MainHandAvgHit], 150.0);
 
     // 5. Over-100% skill conversion leaves 0 Phys for global conversion (not additive).
     physical_hit(
@@ -180,9 +184,9 @@ fn penetration_floors_at_zero_and_skips_non_positive_resist() {
             },
             ..Default::default()
         };
-        let r = eval_build(build, &[MetricId::MainHandAvgHit]);
+        let r = eval_build(build, &[MainHandAvgHit]);
         assert!(r.complete);
-        approx(r.metrics[&MetricId::MainHandAvgHit], expected);
+        approx(r.metrics[&MainHandAvgHit], expected);
     }
 }
 
@@ -220,16 +224,10 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ],
         ..Default::default()
     };
-    let r = eval_build(
-        ordering,
-        &[
-            MetricId::MainHandAvgHit,
-            MetricId::AllyInPresenceBonusDamage,
-        ],
-    );
+    let r = eval_build(ordering, &[MainHandAvgHit, AllyInPresenceBonusDamage]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::MainHandAvgHit], 190.0);
-    approx(r.metrics[&MetricId::AllyInPresenceBonusDamage], 18.0);
+    approx(r.metrics[&MainHandAvgHit], 190.0);
+    approx(r.metrics[&AllyInPresenceBonusDamage], 18.0);
 
     // local_weapon_no_physical_damage zeroes base phys AND local added phys,
     // while preserving local fire flat and global attack phys flat.
@@ -266,16 +264,10 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ],
         ..Default::default()
     };
-    let r = eval_build(
-        no_phys,
-        &[
-            MetricId::MainHandAvgHit,
-            MetricId::AllyInPresenceBonusDamage,
-        ],
-    );
+    let r = eval_build(no_phys, &[MainHandAvgHit, AllyInPresenceBonusDamage]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::MainHandAvgHit], 40.0);
-    approx(r.metrics[&MetricId::AllyInPresenceBonusDamage], 0.0);
+    approx(r.metrics[&MainHandAvgHit], 40.0);
+    approx(r.metrics[&AllyInPresenceBonusDamage], 0.0);
 }
 
 #[test]
@@ -298,9 +290,9 @@ fn close_combat_distance_ramp_and_heft_scales_only_max_physical() {
             },
             ..Default::default()
         };
-        let r = eval_build(cc, &[MetricId::MainHandAvgHit]);
+        let r = eval_build(cc, &[MainHandAvgHit]);
         assert!(r.complete, "unsupported: {:?}", r.coverage_gate.unsupported);
-        r.metrics[&MetricId::MainHandAvgHit]
+        r.metrics[&MainHandAvgHit]
     };
     approx(eval_cc(None), 100.0);
     approx(eval_cc(Some(10.0)), 130.0);
@@ -317,13 +309,13 @@ fn close_combat_distance_ramp_and_heft_scales_only_max_physical() {
         )],
         ..Default::default()
     };
-    let rh = eval_build(heft, &[MetricId::MainHandAvgHit]);
+    let rh = eval_build(heft, &[MainHandAvgHit]);
     assert!(
         rh.complete,
         "unsupported: {:?}",
         rh.coverage_gate.unsupported
     );
-    approx(rh.metrics[&MetricId::MainHandAvgHit], 122.5);
+    approx(rh.metrics[&MainHandAvgHit], 122.5);
 }
 
 #[test]
@@ -341,7 +333,7 @@ fn m2_monster_level_armour_reduces_physical_dps() {
     };
     let r1 = Session::open_with_pack(b_lvl1, Arc::clone(&pack))
         .expect("open lvl1")
-        .eval(&[MetricId::CombinedDps]);
+        .eval(&[CombinedDps]);
 
     let b_lvl80 = BuildSpec {
         scenario: ScenarioInput {
@@ -352,11 +344,11 @@ fn m2_monster_level_armour_reduces_physical_dps() {
     };
     let r80 = Session::open_with_pack(b_lvl80, Arc::clone(&pack))
         .expect("open lvl80")
-        .eval(&[MetricId::CombinedDps]);
+        .eval(&[CombinedDps]);
 
     assert!(r1.complete && r80.complete);
-    let dps1 = r1.metrics[&MetricId::CombinedDps];
-    let dps80 = r80.metrics[&MetricId::CombinedDps];
+    let dps1 = r1.metrics[&CombinedDps];
+    let dps80 = r80.metrics[&CombinedDps];
     assert!(
         dps80 < dps1,
         "level 80 monster armour must mitigate physical DPS: lvl80={dps80} >= lvl1={dps1}"
@@ -385,11 +377,7 @@ fn m2_skill_level_hit_and_aps_delta_multipliers() {
     };
     let rep_base = Session::open_with_pack(base_only, Arc::clone(&pack))
         .expect("open base only")
-        .eval(&[
-            MetricId::MainHandAvgHit,
-            MetricId::CombinedDps,
-            MetricId::CombinedAps,
-        ]);
+        .eval(&[MainHandAvgHit, CombinedDps, CombinedAps]);
 
     let build = BuildSpec {
         equipped_bases: vec![(SlotKind::WeaponMain, weapon_base.id.clone())],
@@ -398,30 +386,26 @@ fn m2_skill_level_hit_and_aps_delta_multipliers() {
     };
     let rep = Session::open_with_pack(build, Arc::clone(&pack))
         .expect("open base+skill")
-        .eval(&[
-            MetricId::MainHandAvgHit,
-            MetricId::CombinedDps,
-            MetricId::CombinedAps,
-        ]);
+        .eval(&[MainHandAvgHit, CombinedDps, CombinedAps]);
 
-    let base_hit = rep_base.metrics[&MetricId::MainHandAvgHit];
-    let skill_hit = rep.metrics[&MetricId::MainHandAvgHit];
+    let base_hit = rep_base.metrics[&MainHandAvgHit];
+    let skill_hit = rep.metrics[&MainHandAvgHit];
     assert!(
         (skill_hit / base_hit - 1.10).abs() < 1e-6,
         "expected 1.10x hit ratio, got {}",
         skill_hit / base_hit
     );
 
-    let base_aps = rep_base.metrics[&MetricId::CombinedAps];
-    let skill_aps = rep.metrics[&MetricId::CombinedAps];
+    let base_aps = rep_base.metrics[&CombinedAps];
+    let skill_aps = rep.metrics[&CombinedAps];
     assert!(
         (skill_aps / base_aps - 0.75).abs() < 1e-6,
         "expected 0.75x APS ratio, got {}",
         skill_aps / base_aps
     );
 
-    let base_dps = rep_base.metrics[&MetricId::CombinedDps];
-    let skill_dps = rep.metrics[&MetricId::CombinedDps];
+    let base_dps = rep_base.metrics[&CombinedDps];
+    let skill_dps = rep.metrics[&CombinedDps];
     assert!(
         (skill_dps / base_dps - 0.825 / 0.65).abs() < 1e-6,
         "expected culled 1.10*0.75/0.65 DPS ratio, got {}",
@@ -451,11 +435,9 @@ fn m2_armour_does_not_mitigate_gain_as_extra_elemental() {
         },
         ..Default::default()
     };
-    let rep = Session::open(build)
-        .expect("open")
-        .eval(&[MetricId::CombinedDps]);
+    let rep = Session::open(build).expect("open").eval(&[CombinedDps]);
     assert!(rep.complete);
-    let dps = rep.metrics[&MetricId::CombinedDps];
+    let dps = rep.metrics[&CombinedDps];
     assert!(
         (dps - 139.5).abs() < 1e-6,
         "expected 139.5 DPS (93.0 hit * 1.5 APS), got {dps}"
@@ -481,22 +463,15 @@ fn m2_unknown_packless_and_invalid_inputs_fail_closed() {
     // With pack: all 4 unknown refs fail closed.
     let rep = Session::open_with_pack(build.clone(), pack)
         .expect("open")
-        .eval(&[MetricId::CombinedDps]);
+        .eval(&[CombinedDps]);
     assert!(!rep.complete);
     assert_eq!(rep.coverage_gate.unsupported.len(), 4);
 
     // Without pack: unresolved pack refs must also fail closed (missing_game_pack).
     let rep_no_pack = Session::open(build)
         .expect("open packless")
-        .eval(&[MetricId::CombinedDps]);
-    assert!(!rep_no_pack.complete);
-    assert!(
-        rep_no_pack
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_game_pack")
-    );
+        .eval(&[CombinedDps]);
+    assert_rejected(&rep_no_pack, |u| u.reason == "missing_game_pack");
 
     // Negative / NaN multipliers fail closed.
     let bad = BuildSpec {
@@ -504,9 +479,7 @@ fn m2_unknown_packless_and_invalid_inputs_fail_closed() {
         skill_attack_speed_multiplier: Some(f64::NAN),
         ..Default::default()
     };
-    let rep_bad = Session::open(bad)
-        .expect("open bad")
-        .eval(&[MetricId::CombinedDps]);
+    let rep_bad = Session::open(bad).expect("open bad").eval(&[CombinedDps]);
     assert!(!rep_bad.complete);
 }
 
@@ -523,17 +496,17 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         )],
         ..Default::default()
     };
-    let r_off = eval_build(lucky_build.clone(), &[MetricId::MainHandAvgHit]);
+    let r_off = eval_build(lucky_build.clone(), &[MainHandAvgHit]);
     assert!(r_off.complete);
-    approx(r_off.metrics[&MetricId::MainHandAvgHit], 250.0);
+    approx(r_off.metrics[&MainHandAvgHit], 250.0);
 
     lucky_build
         .scenario
         .conditions
         .insert(ConditionKey::WhileSurrounded);
-    let r_on = eval_build(lucky_build, &[MetricId::MainHandAvgHit]);
+    let r_on = eval_build(lucky_build, &[MainHandAvgHit]);
     assert!(r_on.complete);
-    approx(r_on.metrics[&MetricId::MainHandAvgHit], 300.0);
+    approx(r_on.metrics[&MainHandAvgHit], 300.0);
 
     // PoE2 hit chance: base accuracy at level 90 (no class) = -6 + 6*90 = 534.
     // Adding +466 flat accuracy => 1000 vs enemy_evasion = 1000 => raw = 1250 / 1300 = 96.15% -> 96%.
@@ -555,13 +528,10 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         },
         ..Default::default()
     };
-    let ra = eval_build(
-        acc_build.clone(),
-        &[MetricId::MainHandAvgHit, MetricId::CritChance],
-    );
+    let ra = eval_build(acc_build.clone(), &[MainHandAvgHit, CritChance]);
     assert!(ra.complete);
-    approx(ra.metrics[&MetricId::MainHandAvgHit], 96.0);
-    approx(ra.metrics[&MetricId::CritChance], 0.096);
+    approx(ra.metrics[&MainHandAvgHit], 96.0);
+    approx(ra.metrics[&CritChance], 0.096);
 
     // Culling strike vs Unique (5% -> /0.95) vs Normal (35% -> /0.65).
     let mut cull = BuildSpec {
@@ -575,14 +545,14 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     cull.scenario
         .conditions
         .insert(ConditionKey::EnemyRareOrUnique);
-    let rc_u = eval_build(cull.clone(), &[MetricId::CombinedDps]);
+    let rc_u = eval_build(cull.clone(), &[CombinedDps]);
     assert!(rc_u.complete);
-    approx(rc_u.metrics[&MetricId::CombinedDps], 100.0);
+    approx(rc_u.metrics[&CombinedDps], 100.0);
 
     cull.scenario.conditions.clear();
-    let rc_n = eval_build(cull, &[MetricId::CombinedDps]);
+    let rc_n = eval_build(cull, &[CombinedDps]);
     assert!(rc_n.complete);
-    approx(rc_n.metrics[&MetricId::CombinedDps], 95.0 / 0.65);
+    approx(rc_n.metrics[&CombinedDps], 95.0 / 0.65);
 
     // Shield armour PerStat scaling (`attack_damage_+%_per_75_armour_or_evasion_on_shield`):
     // 300 shield armour => 4 steps * 10% = +40% inc attack damage => 100 -> 140.
@@ -611,14 +581,13 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         "Metadata/Items/Armours/Shields/ShieldStr1".into(),
         [300.0, 0.0, 0.0],
     ));
-    let rs = eval_build(ss, &[MetricId::MainHandAvgHit]);
+    let rs = eval_build(ss, &[MainHandAvgHit]);
     assert!(rs.complete);
-    approx(rs.metrics[&MetricId::MainHandAvgHit], 140.0);
+    approx(rs.metrics[&MainHandAvgHit], 140.0);
 }
 
 #[test]
 fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
-    use MetricId::*;
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         skill_level: Some(("LightningBoltPlayer".into(), 20)),
@@ -655,7 +624,6 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
 
 #[test]
 fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
-    use MetricId::*;
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         skill_level: Some(("LightningBoltPlayer".into(), 20)),
@@ -725,10 +693,10 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         packets: vec![passive_pkt("cd", &[("base_cooldown_speed_+%", 100.0)])],
         ..Default::default()
     };
-    let rc = eval_build(cd_build, &[MetricId::CombinedAps]);
+    let rc = eval_build(cd_build, &[CombinedAps]);
     assert!(rc.complete);
     let expected_cd_rate = 1.0 / ((0.5_f64 / 0.033).ceil() * 0.033);
-    approx(rc.metrics[&MetricId::CombinedAps], expected_cd_rate);
+    approx(rc.metrics[&CombinedAps], expected_cd_rate);
 
     // Crossbow reload cycle: 2.0 APS (0.5s shot) + 1000ms reload -> 1.5s cycle -> 0.6667/s.
     let xbow = BuildSpec {
@@ -743,9 +711,9 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         skill_reload_time_ms: Some(1000.0),
         ..Default::default()
     };
-    let rx = eval_build(xbow, &[MetricId::CombinedAps]);
+    let rx = eval_build(xbow, &[CombinedAps]);
     assert!(rx.complete);
-    approx(rx.metrics[&MetricId::CombinedAps], 1.0 / 1.5);
+    approx(rx.metrics[&CombinedAps], 1.0 / 1.5);
 
     // ExposureEffect + InvertEnemyRes (Rakiata's Flow) + IgnoreEnemyRes:
     // 100 fire dmg vs 50% enemy fire resist:
@@ -765,9 +733,9 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         },
         ..Default::default()
     };
-    let re = eval_build(exp_build, &[MetricId::MainHandAvgHit]);
+    let re = eval_build(exp_build, &[MainHandAvgHit]);
     assert!(re.complete);
-    approx(re.metrics[&MetricId::MainHandAvgHit], 80.0);
+    approx(re.metrics[&MainHandAvgHit], 80.0);
 
     let inv_build = BuildSpec {
         spell_base: Some(pobr_core::SpellSpec {
@@ -788,9 +756,9 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         },
         ..Default::default()
     };
-    let ri = eval_build(inv_build, &[MetricId::MainHandAvgHit]);
+    let ri = eval_build(inv_build, &[MainHandAvgHit]);
     assert!(ri.complete);
-    approx(ri.metrics[&MetricId::MainHandAvgHit], 150.0);
+    approx(ri.metrics[&MainHandAvgHit], 150.0);
 
     // ArmourAppliesToElem + partial ManaBeforeLife + Deflection strictly raise FireMaxHit / EHP.
     let base_surv = BuildSpec {
@@ -806,7 +774,7 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         },
         ..Default::default()
     };
-    let s0 = eval_build(base_surv.clone(), &[MetricId::FireMaxHit, MetricId::Ehp]);
+    let s0 = eval_build(base_surv.clone(), &[FireMaxHit, Ehp]);
     let mut boosted = base_surv;
     boosted.packets.push(passive_pkt(
         "def",
@@ -816,14 +784,14 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
             ("base_deflection_rating_%_of_evasion_rating", 100.0),
         ],
     ));
-    let s1 = eval_build(boosted, &[MetricId::FireMaxHit, MetricId::Ehp]);
+    let s1 = eval_build(boosted, &[FireMaxHit, Ehp]);
     assert!(
         s1.complete,
         "unsupported: {:?}",
         s1.coverage_gate.unsupported
     );
-    assert!(s1.metrics[&MetricId::FireMaxHit] > s0.metrics[&MetricId::FireMaxHit] * 1.5);
-    assert!(s1.metrics[&MetricId::Ehp] > s0.metrics[&MetricId::Ehp] * 1.5);
+    assert!(s1.metrics[&FireMaxHit] > s0.metrics[&FireMaxHit] * 1.5);
+    assert!(s1.metrics[&Ehp] > s0.metrics[&Ehp] * 1.5);
 }
 
 #[test]
@@ -859,17 +827,17 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         }
         b
     };
-    let r0_unslammed = eval_pack(&pack, sw_base(0, false), &[MetricId::MainHandAvgHit]);
+    let r0_unslammed = eval_pack(&pack, sw_base(0, false), &[MainHandAvgHit]);
     for (time, own, scale) in [(0.49, false, 0.2), (0.5, false, 1.), (0., true, 2.)] {
         let mut b = sw_base(0, own);
         b.scenario.vars.extend([
             (ScenarioVar::SecondsSinceShieldWallPlaced, time),
             (ScenarioVar::ShieldWallSegmentDamage, 100.),
         ]);
-        let r = eval_pack(&pack, b, &[MetricId::MainHandAvgHit]);
+        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
         approx(
-            r.metrics[&MetricId::MainHandAvgHit],
-            r0_unslammed.metrics[&MetricId::MainHandAvgHit] * scale,
+            r.metrics[&MainHandAvgHit],
+            r0_unslammed.metrics[&MainHandAvgHit] * scale,
         );
         approx(
             r.skill_use["segment_life_left"],
@@ -877,21 +845,21 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         );
         approx(r.skill_use["max_wall_span_m"], 14.);
     }
-    let r20_unslammed = eval_pack(&pack, sw_base(20, false), &[MetricId::MainHandAvgHit]);
-    let r0_slammed = eval_pack(&pack, sw_base(0, true), &[MetricId::MainHandAvgHit]);
-    let r20_slammed = eval_pack(&pack, sw_base(20, true), &[MetricId::MainHandAvgHit]);
-    assert!(r0_unslammed.metrics[&MetricId::MainHandAvgHit] > 0.0);
+    let r20_unslammed = eval_pack(&pack, sw_base(20, false), &[MainHandAvgHit]);
+    let r0_slammed = eval_pack(&pack, sw_base(0, true), &[MainHandAvgHit]);
+    let r20_slammed = eval_pack(&pack, sw_base(20, true), &[MainHandAvgHit]);
+    assert!(r0_unslammed.metrics[&MainHandAvgHit] > 0.0);
     approx(
-        r20_unslammed.metrics[&MetricId::MainHandAvgHit],
-        r0_unslammed.metrics[&MetricId::MainHandAvgHit],
+        r20_unslammed.metrics[&MainHandAvgHit],
+        r0_unslammed.metrics[&MainHandAvgHit],
     );
     approx(
-        r0_slammed.metrics[&MetricId::MainHandAvgHit],
-        r0_unslammed.metrics[&MetricId::MainHandAvgHit] * 2.0,
+        r0_slammed.metrics[&MainHandAvgHit],
+        r0_unslammed.metrics[&MainHandAvgHit] * 2.0,
     );
     approx(
-        r20_slammed.metrics[&MetricId::MainHandAvgHit],
-        r0_slammed.metrics[&MetricId::MainHandAvgHit] * 1.4,
+        r20_slammed.metrics[&MainHandAvgHit],
+        r0_slammed.metrics[&MainHandAvgHit] * 1.4,
     );
 
     // ShieldBlockPlayer off-hand damage comes from `constant_stats` (`per_5_shield_armour`).
@@ -901,11 +869,11 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         item_armour_overrides: vec![(SlotKind::Shield, shield_id, [1000.0, 0.0, 0.0, 25.0])],
         ..Default::default()
     };
-    let rsb = eval_pack(&pack, sb, &[MetricId::MainHandAvgHit]);
+    let rsb = eval_pack(&pack, sb, &[MainHandAvgHit]);
     assert!(
-        rsb.metrics[&MetricId::MainHandAvgHit] > 500.0,
+        rsb.metrics[&MainHandAvgHit] > 500.0,
         "expected ShieldBlockPlayer constant_stats off-hand damage > 500, got {}",
-        rsb.metrics[&MetricId::MainHandAvgHit]
+        rsb.metrics[&MainHandAvgHit]
     );
 
     // Multi-StatSet: GasArrowPlayer set 1 is GasDegen (`display_statset_no_hit_damage` -> 0 hit),
@@ -915,16 +883,16 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         skill_set_index: 1,
         ..Default::default()
     };
-    let rga1 = eval_pack(&pack, ga1, &[MetricId::MainHandAvgHit]);
-    approx(rga1.metrics[&MetricId::MainHandAvgHit], 0.0);
+    let rga1 = eval_pack(&pack, ga1, &[MainHandAvgHit]);
+    approx(rga1.metrics[&MainHandAvgHit], 0.0);
 
     let ga2 = BuildSpec {
         skill_level: Some(("GasArrowPlayer".into(), 20)),
         skill_set_index: 2,
         ..Default::default()
     };
-    let rga2 = eval_pack(&pack, ga2, &[MetricId::MainHandAvgHit]);
-    assert!(rga2.metrics[&MetricId::MainHandAvgHit] > 0.0);
+    let rga2 = eval_pack(&pack, ga2, &[MainHandAvgHit]);
+    assert!(rga2.metrics[&MainHandAvgHit] > 0.0);
 
     // RPN check: SupportCloseCombatPlayer requires Melee/Attack and must NOT apply to SparkPlayer.
     let spark_cc = BuildSpec {
@@ -936,7 +904,7 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         },
         ..Default::default()
     };
-    let rcc = eval_pack(&pack, spark_cc, &[MetricId::MainHandAvgHit]);
+    let rcc = eval_pack(&pack, spark_cc, &[MainHandAvgHit]);
     let rbase = eval_pack(
         &pack,
         BuildSpec {
@@ -947,19 +915,10 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
             },
             ..Default::default()
         },
-        &[MetricId::MainHandAvgHit],
+        &[MainHandAvgHit],
     );
-    assert!(!rcc.complete);
-    assert!(
-        rcc.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support")
-    );
-    approx(
-        rcc.metrics[&MetricId::MainHandAvgHit],
-        rbase.metrics[&MetricId::MainHandAvgHit],
-    );
+    assert_rejected(&rcc, |u| u.reason == "inapplicable_support");
+    approx(rcc.metrics[&MainHandAvgHit], rbase.metrics[&MainHandAvgHit]);
 }
 
 #[test]
@@ -976,17 +935,17 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     surr.scenario
         .vars
         .insert(pobr_core::ScenarioVar::NearbyEnemies, 1.0);
-    let r_off = eval_build(surr.clone(), &[MetricId::MainHandAvgHit]);
+    let r_off = eval_build(surr.clone(), &[MainHandAvgHit]);
     assert!(r_off.complete);
-    approx(r_off.metrics[&MetricId::MainHandAvgHit], 100.0);
+    approx(r_off.metrics[&MainHandAvgHit], 100.0);
 
     surr.packets.push(passive_pkt(
         "helm",
         &[("required_enemies_to_be_considered_surrounded_offset", -4.0)],
     ));
-    let r_on = eval_build(surr, &[MetricId::MainHandAvgHit]);
+    let r_on = eval_build(surr, &[MainHandAvgHit]);
     assert!(r_on.complete);
-    approx(r_on.metrics[&MetricId::MainHandAvgHit], 200.0);
+    approx(r_on.metrics[&MainHandAvgHit], 200.0);
 
     let Some(pack) = load_pack() else {
         return;
@@ -1001,14 +960,14 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
         .scenario
         .vars
         .insert(pobr_core::ScenarioVar::Rage, 30.0);
-    let rs0 = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+    let rs0 = eval_pack(&pack, sunder.clone(), &[MainHandAvgHit]);
     sunder
         .linked_supports
         .push("SupportRageforgedPlayerTwo".into());
-    let rs1 = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+    let rs1 = eval_pack(&pack, sunder.clone(), &[MainHandAvgHit]);
     approx(rs1.skill_use["expected_rage_left"], 23.);
     sunder.scenario.vars.insert(ScenarioVar::Rage, 9.);
-    let under = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+    let under = eval_pack(&pack, sunder.clone(), &[MainHandAvgHit]);
     approx(under.skill_use["expected_rage_left"], 9.);
     sunder.linked_supports = vec!["SupportMomentumPlayer".into()];
     for (moved, mult) in [(1.99, 1.), (2., 1.4)] {
@@ -1016,15 +975,15 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
             .scenario
             .vars
             .insert(ScenarioVar::MetresMovedDuringSkill, moved);
-        let hit = eval_pack(&pack, sunder.clone(), &[MetricId::MainHandAvgHit]);
+        let hit = eval_pack(&pack, sunder.clone(), &[MainHandAvgHit]);
         approx(
-            hit.metrics[&MetricId::MainHandAvgHit],
-            under.metrics[&MetricId::MainHandAvgHit] * mult,
+            hit.metrics[&MainHandAvgHit],
+            under.metrics[&MainHandAvgHit] * mult,
         );
     }
     approx(
-        rs1.metrics[&MetricId::MainHandAvgHit],
-        rs0.metrics[&MetricId::MainHandAvgHit] * 1.35,
+        rs1.metrics[&MainHandAvgHit],
+        rs0.metrics[&MainHandAvgHit] * 1.35,
     );
 
     // 3. Non-hit Chaos Spell DoT (ProfaneRitualPlayer) + Multi-StatSet attack/spell fallback
@@ -1038,11 +997,11 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
             skill_level: Some((eid.into(), lv)),
             ..Default::default()
         };
-        let r = eval_pack(&pack, b, &[MetricId::CombinedDps]);
+        let r = eval_pack(&pack, b, &[CombinedDps]);
         assert!(
-            r.metrics[&MetricId::CombinedDps] > 100.0,
+            r.metrics[&CombinedDps] > 100.0,
             "{eid} expected CombinedDps > 100, got {}",
-            r.metrics[&MetricId::CombinedDps]
+            r.metrics[&CombinedDps]
         );
     }
 }
@@ -1064,9 +1023,9 @@ fn codex_audit_regressions() {
         )],
         ..Default::default()
     };
-    let reg = eval_build(elem_gain, &[MetricId::CombinedDps]);
+    let reg = eval_build(elem_gain, &[CombinedDps]);
     assert!(reg.complete);
-    approx(reg.metrics[&MetricId::CombinedDps], 120.0);
+    approx(reg.metrics[&CombinedDps], 120.0);
 
     // #5 Melee physical support requires PHYS (must NOT scale 100% phys->fire converted hit);
     //    Pinpoint Crit More scales base 100% crit damage bonus (2.0 -> 1.70).
@@ -1088,10 +1047,10 @@ fn codex_audit_regressions() {
         )],
         ..Default::default()
     };
-    let rmc = eval_build(melee_conv, &[MetricId::MainHandAvgHit, MetricId::CritMult]);
+    let rmc = eval_build(melee_conv, &[MainHandAvgHit, CritMult]);
     assert!(rmc.complete);
-    approx(rmc.metrics[&MetricId::MainHandAvgHit], 780.0);
-    approx(rmc.metrics[&MetricId::CritMult], 1.70);
+    approx(rmc.metrics[&MainHandAvgHit], 780.0);
+    approx(rmc.metrics[&CritMult], 1.70);
 
     // #7 Forbid-damage flags cover DoT: base_deal_no_chaos_damage blocks poison;
     //    never_ignite blocks explicit base_ignite_dps.
@@ -1108,10 +1067,10 @@ fn codex_audit_regressions() {
         )],
         ..Default::default()
     };
-    let rfb = eval_build(no_chaos_psn, &[MetricId::PoisonDps, MetricId::IgniteDps]);
+    let rfb = eval_build(no_chaos_psn, &[PoisonDps, IgniteDps]);
     assert!(rfb.complete);
-    approx(rfb.metrics[&MetricId::PoisonDps], 0.0);
-    approx(rfb.metrics[&MetricId::IgniteDps], 0.0);
+    approx(rfb.metrics[&PoisonDps], 0.0);
+    approx(rfb.metrics[&IgniteDps], 0.0);
 
     // #8 Poison stack rate respects hit_chance and zero attack speed returns 0.0.
     let psn_base = BuildSpec {
@@ -1124,21 +1083,21 @@ fn codex_audit_regressions() {
     };
     let mut psn_low_hit = psn_base.clone();
     psn_low_hit.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
-    let r_low_1 = eval_build(psn_low_hit.clone(), &[MetricId::PoisonDps]);
+    let r_low_1 = eval_build(psn_low_hit.clone(), &[PoisonDps]);
     assert!(r_low_1.complete);
     // 1.0 APS * 0.05 hit_chance * 1.0 chance * 4.0s = 0.20 stacks -> 40.0 DPS (not 200.0!)
-    approx(r_low_1.metrics[&MetricId::PoisonDps], 40.0);
+    approx(r_low_1.metrics[&PoisonDps], 40.0);
     // Raising stack cap from 1 -> 2 when expected stacks = 0.20 must remain smooth (40.0).
     psn_low_hit.packets.push(passive_pkt(
         "cap",
         &[("number_of_additional_poison_stacks", 1.0)],
     ));
-    let r_low_2 = eval_build(psn_low_hit, &[MetricId::PoisonDps]);
-    approx(r_low_2.metrics[&MetricId::PoisonDps], 40.0);
+    let r_low_2 = eval_build(psn_low_hit, &[PoisonDps]);
+    approx(r_low_2.metrics[&PoisonDps], 40.0);
     let mut psn_zero_aps = psn_base;
     psn_zero_aps.skill_attack_speed_multiplier = Some(0.0);
-    let r_zero = eval_build(psn_zero_aps, &[MetricId::PoisonDps]);
-    approx(r_zero.metrics[&MetricId::PoisonDps], 0.0);
+    let r_zero = eval_build(psn_zero_aps, &[PoisonDps]);
+    approx(r_zero.metrics[&PoisonDps], 0.0);
 
     // #10 Unexecuted combat bindings fail closed; PhysTakenAs executes honestly.
     let unexec = BuildSpec {
@@ -1148,14 +1107,8 @@ fn codex_audit_regressions() {
         )],
         ..Default::default()
     };
-    let ru = eval_build(unexec, &[MetricId::ProjectileCount]);
-    assert!(!ru.complete);
-    assert!(
-        ru.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unexecuted_mod_key")
-    );
+    let ru = eval_build(unexec, &[ProjectileCount]);
+    assert_rejected(&ru, |u| u.reason == "unexecuted_mod_key");
 
     let shift = BuildSpec {
         base_life: 1000.0,
@@ -1168,9 +1121,9 @@ fn codex_audit_regressions() {
         )],
         ..Default::default()
     };
-    let rsh = eval_build(shift, &[MetricId::PhysMaxHit]);
+    let rsh = eval_build(shift, &[PhysMaxHit]);
     assert!(rsh.complete);
-    approx(rsh.metrics[&MetricId::PhysMaxHit], 4000.0);
+    approx(rsh.metrics[&PhysMaxHit], 4000.0);
 
     // #14 Partial ManaBeforeLife (50%, 500 mana, 0 ES) splits 100 chaos hit evenly (50 life taken).
     let mom_partial = BuildSpec {
@@ -1187,13 +1140,10 @@ fn codex_audit_regressions() {
         },
         ..Default::default()
     };
-    let rmom = eval_build(
-        mom_partial,
-        &[MetricId::ChaosLifeTaken, MetricId::ChaosMaxHit],
-    );
+    let rmom = eval_build(mom_partial, &[ChaosLifeTaken, ChaosMaxHit]);
     assert!(rmom.complete);
-    approx(rmom.metrics[&MetricId::ChaosLifeTaken], 50.0);
-    approx(rmom.metrics[&MetricId::ChaosMaxHit], 1500.0);
+    approx(rmom.metrics[&ChaosLifeTaken], 50.0);
+    approx(rmom.metrics[&ChaosMaxHit], 1500.0);
 
     // #15 CooldownRecovery More (-50%) halves cooldown-capped APS.
     let mut cd_base = BuildSpec {
@@ -1202,14 +1152,14 @@ fn codex_audit_regressions() {
         ..Default::default()
     };
     cd_base.weapons[0].base_aps = 5.0;
-    let r_cd0 = eval_build(cd_base.clone(), &[MetricId::CombinedAps]);
+    let r_cd0 = eval_build(cd_base.clone(), &[CombinedAps]);
     cd_base.packets.push(passive_pkt(
         "sw",
         &[("base_cooldown_speed_+%_final", -50.0)],
     ));
-    let r_cd1 = eval_build(cd_base, &[MetricId::CombinedAps]);
+    let r_cd1 = eval_build(cd_base, &[CombinedAps]);
     assert!(r_cd0.complete && r_cd1.complete);
-    assert!(r_cd1.metrics[&MetricId::CombinedAps] < r_cd0.metrics[&MetricId::CombinedAps] * 0.55);
+    assert!(r_cd1.metrics[&CombinedAps] < r_cd0.metrics[&CombinedAps] * 0.55);
 
     // #16 Per-socketed-rune random element gain works for 1 and 2 runes (no floor(runes/3)).
     for (runes, expected) in [(1.0, 130.0), (2.0, 160.0)] {
@@ -1225,9 +1175,9 @@ fn codex_audit_regressions() {
             ..Default::default()
         };
         rb.scenario.vars.insert(ScenarioVar::SocketedRunes, runes);
-        let rr = eval_build(rb, &[MetricId::MainHandAvgHit]);
+        let rr = eval_build(rb, &[MainHandAvgHit]);
         assert!(rr.complete);
-        approx(rr.metrics[&MetricId::MainHandAvgHit], expected);
+        approx(rr.metrics[&MainHandAvgHit], expected);
     }
 
     // Pack-backed Codex regressions (#1, #3, #6, #7, #12).
@@ -1246,19 +1196,14 @@ fn codex_audit_regressions() {
         },
         ..Default::default()
     };
-    let r_defy = eval_pack(&pack, defy.clone(), &[MetricId::MainHandAvgHit]);
-    approx(r_defy.metrics[&MetricId::MainHandAvgHit], 936.0);
-    assert!(!r_defy.complete);
-    assert!(
-        r_defy
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "skills_are_usable_without_mana_cost_while_surrounded")
-    );
+    let r_defy = eval_pack(&pack, defy.clone(), &[MainHandAvgHit]);
+    approx(r_defy.metrics[&MainHandAvgHit], 936.0);
+    assert_rejected(&r_defy, |u| {
+        u.stat_id == "skills_are_usable_without_mana_cost_while_surrounded"
+    });
     defy.scenario.conditions.clear();
-    let r_defy_off = eval_pack(&pack, defy, &[MetricId::MainHandAvgHit]);
-    approx(r_defy_off.metrics[&MetricId::MainHandAvgHit], 780.0);
+    let r_defy_off = eval_pack(&pack, defy, &[MainHandAvgHit]);
+    approx(r_defy_off.metrics[&MainHandAvgHit], 780.0);
 
     // #3 Real crossbow WeaponProps.reload_time_ms scales with reload_speed_+% and bolt count.
     let xbow = pack
@@ -1271,14 +1216,14 @@ fn codex_audit_regressions() {
         skip_base_implicits: true,
         ..Default::default()
     };
-    let r_xb0 = eval_pack(&pack, xb_base.clone(), &[MetricId::CombinedAps]);
+    let r_xb0 = eval_pack(&pack, xb_base.clone(), &[CombinedAps]);
     let mut xb_fast = xb_base.clone();
     xb_fast
         .packets
         .push(passive_pkt("rs", &[("reload_speed_+%", 100.0)]));
-    let r_xb1 = eval_pack(&pack, xb_fast, &[MetricId::CombinedAps]);
+    let r_xb1 = eval_pack(&pack, xb_fast, &[CombinedAps]);
     assert!(r_xb0.complete && r_xb1.complete);
-    assert!(r_xb1.metrics[&MetricId::CombinedAps] > r_xb0.metrics[&MetricId::CombinedAps] * 1.1);
+    assert!(r_xb1.metrics[&CombinedAps] > r_xb0.metrics[&CombinedAps] * 1.1);
 
     // #6 ReapPlayer lv20 preserves [400, 599] range so 30% Heft yields exact 589.35 (not 574.425).
     let reap = BuildSpec {
@@ -1289,8 +1234,8 @@ fn codex_audit_regressions() {
         )],
         ..Default::default()
     };
-    let r_reap = eval_pack(&pack, reap, &[MetricId::MainHandAvgHit]);
-    approx(r_reap.metrics[&MetricId::MainHandAvgHit], 589.35);
+    let r_reap = eval_pack(&pack, reap, &[MainHandAvgHit]);
+    approx(r_reap.metrics[&MainHandAvgHit], 589.35);
 
     // #7 ProfaneRitualPlayer linked with SupportBrutalityPlayerThree -> 0 Chaos DoT DPS.
     let prof_brut = BuildSpec {
@@ -1298,32 +1243,22 @@ fn codex_audit_regressions() {
         linked_supports: vec!["SupportBrutalityPlayerThree".into()],
         ..Default::default()
     };
-    let r_pb = eval_pack(&pack, prof_brut, &[MetricId::CombinedDps]);
-    approx(r_pb.metrics[&MetricId::CombinedDps], 0.0);
+    let r_pb = eval_pack(&pack, prof_brut, &[CombinedDps]);
+    approx(r_pb.metrics[&CombinedDps], 0.0);
 
     // #12 Enfeeble fails closed; Vulnerability reduces enemy_armour and consumes curse limit.
     let enf = BuildSpec {
         active_buffs: vec![("EnfeeblePlayer".into(), 20)],
         ..Default::default()
     };
-    let r_enf = eval_pack(&pack, enf.clone(), &[MetricId::CombinedDps]);
-    assert!(!r_enf.complete);
-    assert!(
-        r_enf
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmodeled_curse_stat")
-    );
+    let r_enf = eval_pack(&pack, enf.clone(), &[CombinedDps]);
+    assert_rejected(&r_enf, |u| u.reason == "unmodeled_curse_stat");
 
     let mut against_hit = enf;
     against_hit.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
-    let cursed = eval_pack(&pack, against_hit, &[MetricId::Ehp, MetricId::MaxLife]);
+    let cursed = eval_pack(&pack, against_hit, &[Ehp, MaxLife]);
     assert!(cursed.complete);
-    approx(
-        cursed.metrics[&MetricId::Ehp] * 0.71,
-        cursed.metrics[&MetricId::MaxLife],
-    );
+    approx(cursed.metrics[&Ehp] * 0.71, cursed.metrics[&MaxLife]);
 
     let vuln_base = BuildSpec {
         weapons: vec![weapon(SlotKind::WeaponMain, 1000.0, 1000.0)],
@@ -1333,15 +1268,15 @@ fn codex_audit_regressions() {
         },
         ..Default::default()
     };
-    let r_v0 = eval_pack(&pack, vuln_base.clone(), &[MetricId::MainHandAvgHit]);
+    let r_v0 = eval_pack(&pack, vuln_base.clone(), &[MainHandAvgHit]);
     let mut vuln_on = vuln_base;
     vuln_on.active_buffs = vec![
         ("VulnerabilityPlayer".into(), 20),
         ("FlammabilityPlayer".into(), 20),
     ];
-    let r_v1 = eval_pack(&pack, vuln_on, &[MetricId::MainHandAvgHit]);
+    let r_v1 = eval_pack(&pack, vuln_on, &[MainHandAvgHit]);
     assert!(r_v1.complete);
-    assert!(r_v1.metrics[&MetricId::MainHandAvgHit] > r_v0.metrics[&MetricId::MainHandAvgHit]);
+    assert!(r_v1.metrics[&MainHandAvgHit] > r_v0.metrics[&MainHandAvgHit]);
 }
 
 #[test]
@@ -1364,9 +1299,9 @@ fn codex_recheck_regressions() {
         ..Default::default()
     };
     crit_psn.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
-    let r_cp = eval_build(crit_psn, &[MetricId::PoisonDps]);
+    let r_cp = eval_build(crit_psn, &[PoisonDps]);
     assert!(r_cp.complete);
-    approx(r_cp.metrics[&MetricId::PoisonDps], 40.0);
+    approx(r_cp.metrics[&PoisonDps], 40.0);
 
     // #6 Unexecuted AilmentDuration (ignite) and ProjectileSpeed More fail closed.
     for stat in [
@@ -1378,7 +1313,7 @@ fn codex_recheck_regressions() {
                 packets: vec![passive_pkt("unexec", &[(stat, 25.0)])],
                 ..Default::default()
             },
-            &[MetricId::CombinedDps],
+            &[CombinedDps],
         );
         assert!(!r.complete, "{stat} must fail closed");
         assert!(
@@ -1415,7 +1350,7 @@ fn codex_recheck_regressions() {
             skill_level: Some(("LightningBoltPlayer".into(), 20)),
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     let lb_xbow = eval_pack(
         &pack,
@@ -1425,7 +1360,7 @@ fn codex_recheck_regressions() {
             skip_base_implicits: true,
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     assert!(
         lb_plain.complete && lb_xbow.complete,
@@ -1441,8 +1376,8 @@ fn codex_recheck_regressions() {
         -70.0,
     );
     approx(
-        lb_xbow.metrics[&MetricId::CombinedDps],
-        lb_plain.metrics[&MetricId::CombinedDps],
+        lb_xbow.metrics[&CombinedDps],
+        lb_plain.metrics[&CombinedDps],
     );
 
     let req_base = BuildSpec {
@@ -1451,45 +1386,31 @@ fn codex_recheck_regressions() {
         skip_base_implicits: true,
         ..Default::default()
     };
-    let r_req0 = eval_pack(
-        &pack,
-        req_base.clone(),
-        &[MetricId::CombinedDps, MetricId::CombinedAps],
-    );
+    let r_req0 = eval_pack(&pack, req_base.clone(), &[CombinedDps, CombinedAps]);
     let mut req_rs = req_base;
     req_rs
         .packets
         .push(passive_pkt("rs", &[("reload_speed_+%", 100.0)]));
-    let r_req1 = eval_pack(
-        &pack,
-        req_rs,
-        &[MetricId::CombinedDps, MetricId::CombinedAps],
-    );
-    approx(
-        r_req1.metrics[&MetricId::CombinedDps],
-        r_req0.metrics[&MetricId::CombinedDps],
-    );
-    approx(
-        r_req1.metrics[&MetricId::CombinedAps],
-        r_req0.metrics[&MetricId::CombinedAps],
-    );
+    let r_req1 = eval_pack(&pack, req_rs, &[CombinedDps, CombinedAps]);
+    approx(r_req1.metrics[&CombinedDps], r_req0.metrics[&CombinedDps]);
+    approx(r_req1.metrics[&CombinedAps], r_req0.metrics[&CombinedAps]);
 
     let xb_1 = BuildSpec {
         equipped_bases: vec![(SlotKind::WeaponMain, xbow_id)],
         skip_base_implicits: true,
         ..Default::default()
     };
-    let r_db0 = eval_pack(&pack, xb_1.clone(), &[MetricId::CombinedAps]);
+    let r_db0 = eval_pack(&pack, xb_1.clone(), &[CombinedAps]);
     let mut xb_2 = xb_1;
     xb_2.linked_supports
         .push("SupportDoubleBarrelPlayerThree".into());
-    let r_db1 = eval_pack(&pack, xb_2, &[MetricId::CombinedAps]);
+    let r_db1 = eval_pack(&pack, xb_2, &[CombinedAps]);
     assert!(r_db0.complete && r_db1.complete);
     assert!(
-        r_db1.metrics[&MetricId::CombinedAps] > r_db0.metrics[&MetricId::CombinedAps] * 1.2,
+        r_db1.metrics[&CombinedAps] > r_db0.metrics[&CombinedAps] * 1.2,
         "Double Barrel (+1 bolt) must increase crossbow APS: {} vs {}",
-        r_db1.metrics[&MetricId::CombinedAps],
-        r_db0.metrics[&MetricId::CombinedAps]
+        r_db1.metrics[&CombinedAps],
+        r_db0.metrics[&CombinedAps]
     );
 
     // #4 Unrecognized combat implicits on active skills must fail closed.
@@ -1509,7 +1430,7 @@ fn codex_recheck_regressions() {
                 skill_level: Some((skill_id.into(), 20)),
                 ..Default::default()
             },
-            &[MetricId::CombinedDps],
+            &[CombinedDps],
         );
         assert!(!r.complete, "{skill_id} must fail closed");
         assert!(
@@ -1530,7 +1451,7 @@ fn codex_recheck_regressions() {
             linked_supports: vec!["SupportChanceToFreezePlayer".into()],
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     assert!(!r_ctf.complete);
     assert!(
@@ -1560,10 +1481,10 @@ fn codex_recheck_regressions() {
             allocated_passives: vec![7936],
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     assert!(r_staff.complete);
-    approx(r_staff.metrics[&MetricId::CombinedDps], 392.0);
+    approx(r_staff.metrics[&CombinedDps], 392.0);
 
     let r_ga_psn = eval_pack(
         &pack,
@@ -1576,10 +1497,10 @@ fn codex_recheck_regressions() {
             )],
             ..Default::default()
         },
-        &[MetricId::PoisonChance],
+        &[PoisonChance],
     );
     assert!(r_ga_psn.complete);
-    approx(r_ga_psn.metrics[&MetricId::PoisonChance], 0.30);
+    approx(r_ga_psn.metrics[&PoisonChance], 0.30);
 
     // #8 Curse target level cap: ElementalWeaknessPlayer Lv1 (max level 20) does NOT apply vs enemy_level 82.
     let ew_lv1 = eval_pack(
@@ -1593,13 +1514,10 @@ fn codex_recheck_regressions() {
             },
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     assert!(ew_lv1.complete);
-    approx(
-        ew_lv1.metrics[&MetricId::CombinedDps],
-        lb_plain.metrics[&MetricId::CombinedDps],
-    );
+    approx(ew_lv1.metrics[&CombinedDps], lb_plain.metrics[&CombinedDps]);
 
     // #10 War Banner Lv20 applies accuracy buff (+50%) as well as +25% More attack dmg;
     //     Defiance Banner Lv20 surfaces unmodeled movement speed buff honestly.
@@ -1613,17 +1531,16 @@ fn codex_recheck_regressions() {
         },
         ..Default::default()
     };
-    let r_wb_off = eval_pack(&pack, wb.clone(), &[MetricId::MainHandAvgHit]);
+    let r_wb_off = eval_pack(&pack, wb.clone(), &[MainHandAvgHit]);
     wb.scenario.conditions.insert(ConditionKey::BannerPlanted);
-    let r_wb_on = eval_pack(&pack, wb, &[MetricId::MainHandAvgHit]);
+    let r_wb_on = eval_pack(&pack, wb, &[MainHandAvgHit]);
     assert!(r_wb_off.complete && r_wb_on.complete);
     // Without accuracy buff, +25% More dmg alone would yield exactly 1.25x; accuracy buff lifts it further.
     assert!(
-        r_wb_on.metrics[&MetricId::MainHandAvgHit]
-            > r_wb_off.metrics[&MetricId::MainHandAvgHit] * 1.35,
+        r_wb_on.metrics[&MainHandAvgHit] > r_wb_off.metrics[&MainHandAvgHit] * 1.35,
         "War Banner accuracy buff must lift AvgHit beyond 1.25x: off={} on={}",
-        r_wb_off.metrics[&MetricId::MainHandAvgHit],
-        r_wb_on.metrics[&MetricId::MainHandAvgHit]
+        r_wb_off.metrics[&MainHandAvgHit],
+        r_wb_on.metrics[&MainHandAvgHit]
     );
 
     let db = BuildSpec {
@@ -1634,16 +1551,11 @@ fn codex_recheck_regressions() {
         },
         ..Default::default()
     };
-    let r_db_unmod = eval_pack(&pack, db, &[MetricId::Armour]);
-    assert!(!r_db_unmod.complete);
-    assert!(
-        r_db_unmod
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmodeled_buff_stat"
-                && u.stat_id == "base_skill_buff_movement_speed_+%_to_apply")
-    );
+    let r_db_unmod = eval_pack(&pack, db, &[Armour]);
+    assert_rejected(&r_db_unmod, |u| {
+        u.reason == "unmodeled_buff_stat"
+            && u.stat_id == "base_skill_buff_movement_speed_+%_to_apply"
+    });
 
     // #11 Invalid skill_set_index (255) fails closed; pre-existing empty SourcePacket survives pack resolution.
     let bad_set = eval_pack(
@@ -1653,16 +1565,9 @@ fn codex_recheck_regressions() {
             skill_set_index: 255,
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
-    assert!(!bad_set.complete);
-    assert!(
-        bad_set
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unknown_skill_set_index")
-    );
+    assert_rejected(&bad_set, |u| u.reason == "unknown_skill_set_index");
 
     let empty_pkt_pack = eval_pack(
         &pack,
@@ -1676,16 +1581,9 @@ fn codex_recheck_regressions() {
             }],
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
-    assert!(!empty_pkt_pack.complete);
-    assert!(
-        empty_pkt_pack
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "empty_packet")
-    );
+    assert_rejected(&empty_pkt_pack, |u| u.reason == "empty_packet");
 
     // Codex 373c3d0a #3: TransiencePlayer Lv20 applies +17% CDR & +8% skill speed (350 -> 378 DPS, complete);
     //                    FulminationPlayer fails closed with unmodeled_buff_stat.
@@ -1696,7 +1594,7 @@ fn codex_recheck_regressions() {
             active_buffs: vec![("TransiencePlayer".into(), 20)],
             ..Default::default()
         },
-        &[MetricId::CombinedDps, MetricId::CombinedAps],
+        &[CombinedDps, CombinedAps],
     );
     assert!(
         r_trans.complete,
@@ -1704,8 +1602,8 @@ fn codex_recheck_regressions() {
         r_trans.coverage_gate.unsupported
     );
     approx(
-        r_trans.metrics[&MetricId::CombinedDps],
-        lb_plain.metrics[&MetricId::CombinedDps] * 1.08,
+        r_trans.metrics[&CombinedDps],
+        lb_plain.metrics[&CombinedDps] * 1.08,
     );
 
     let r_fulm = eval_pack(
@@ -1715,16 +1613,9 @@ fn codex_recheck_regressions() {
             active_buffs: vec![("FulminationPlayer".into(), 20)],
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
-    assert!(!r_fulm.complete);
-    assert!(
-        r_fulm
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmodeled_buff_stat")
-    );
+    assert_rejected(&r_fulm, |u| u.reason == "unmodeled_buff_stat");
 
     // Codex 373c3d0a #5: Non-support skill in linked_supports (`MeleeAtAnimationSpeedFire`) must fail closed
     //                    and NEVER apply its 40% phys->fire conversion to player.
@@ -1739,13 +1630,13 @@ fn codex_recheck_regressions() {
             },
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     assert!(!r_nonsup.complete);
-    approx(r_nonsup.metrics[&MetricId::CombinedDps], 1000.0);
-    assert!(r_nonsup.coverage_gate.unsupported.iter().any(|u| u.reason
-        == "non_support_linked_skill"
-        && u.stat_id == "MeleeAtAnimationSpeedFire"));
+    approx(r_nonsup.metrics[&CombinedDps], 1000.0);
+    assert_rejected(&r_nonsup, |u| {
+        u.reason == "non_support_linked_skill" && u.stat_id == "MeleeAtAnimationSpeedFire"
+    });
 
     // Codex 15200e9c #4 (core): TransiencePlayer quality 20 adds +5% CDR (22% vs 17% at Q0).
     let trans_cd = |q: u16| {
@@ -1762,17 +1653,17 @@ fn codex_recheck_regressions() {
                 },
                 ..Default::default()
             },
-            &[MetricId::CombinedAps],
+            &[CombinedAps],
         )
     };
     let r_tq0 = trans_cd(0);
     let r_tq20 = trans_cd(20);
     assert!(r_tq0.complete && r_tq20.complete);
     assert!(
-        r_tq20.metrics[&MetricId::CombinedAps] > r_tq0.metrics[&MetricId::CombinedAps],
+        r_tq20.metrics[&CombinedAps] > r_tq0.metrics[&CombinedAps],
         "Transience Q20 must increase CDR APS over Q0: q0={}, q20={}",
-        r_tq0.metrics[&MetricId::CombinedAps],
-        r_tq20.metrics[&MetricId::CombinedAps]
+        r_tq0.metrics[&CombinedAps],
+        r_tq20.metrics[&CombinedAps]
     );
 
     // Codex 0f0597eb #7: Non-defence local shield stats containing `armour_`
@@ -1786,7 +1677,7 @@ fn codex_recheck_regressions() {
         skip_base_implicits: true,
         ..Default::default()
     };
-    let r_sh0 = eval_pack(&pack, sh_base.clone(), &[MetricId::CombinedDps]);
+    let r_sh0 = eval_pack(&pack, sh_base.clone(), &[CombinedDps]);
     let mut sh_brk = sh_base.clone();
     sh_brk.packets.push(SourcePacket {
         instance_id: SourceInstanceId("sh_arm_break".into()),
@@ -1801,16 +1692,16 @@ fn codex_recheck_regressions() {
         }],
         provenance: Provenance::default(),
     });
-    let r_sh1 = eval_pack(&pack, sh_brk, &[MetricId::CombinedDps]);
-    approx(r_sh0.metrics[&MetricId::CombinedDps], 317.25);
-    approx(r_sh1.metrics[&MetricId::CombinedDps], 317.25);
+    let r_sh1 = eval_pack(&pack, sh_brk, &[CombinedDps]);
+    approx(r_sh0.metrics[&CombinedDps], 317.25);
+    approx(r_sh1.metrics[&CombinedDps], 317.25);
     let mut sh_slammed = sh_base;
     sh_slammed
         .scenario
         .conditions
         .insert(ConditionKey::ShieldWallSlammed);
-    let r_sh_slammed = eval_pack(&pack, sh_slammed, &[MetricId::CombinedDps]);
-    approx(r_sh_slammed.metrics[&MetricId::CombinedDps], 634.5);
+    let r_sh_slammed = eval_pack(&pack, sh_slammed, &[CombinedDps]);
+    approx(r_sh_slammed.metrics[&CombinedDps], 634.5);
 
     // Codex 15200e9c #6: Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
     //                    active `skill_level` must fail closed and NEVER boost DPS.
@@ -1821,17 +1712,11 @@ fn codex_recheck_regressions() {
             skill_level: Some(("SupportAddedChaosDamagePlayer".into(), 1)),
             ..Default::default()
         },
-        &[MetricId::CombinedDps],
+        &[CombinedDps],
     );
     assert!(!r_sup_active.complete);
-    approx(r_sup_active.metrics[&MetricId::CombinedDps], 1000.0);
-    assert!(
-        r_sup_active
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "support_as_active_skill")
-    );
+    approx(r_sup_active.metrics[&CombinedDps], 1000.0);
+    assert_rejected(&r_sup_active, |u| u.reason == "support_as_active_skill");
 
     // Codex 15200e9c #8: Single off-hand weapon build must report MainHandAvgHit = 0 (not off-hand's 150).
     let r_oh_only = eval_build(
@@ -1852,16 +1737,12 @@ fn codex_recheck_regressions() {
             }],
             ..Default::default()
         },
-        &[
-            MetricId::MainHandAps,
-            MetricId::MainHandAvgHit,
-            MetricId::OffHandAvgHit,
-        ],
+        &[MainHandAps, MainHandAvgHit, OffHandAvgHit],
     );
     assert!(r_oh_only.complete);
-    approx(r_oh_only.metrics[&MetricId::MainHandAps], 0.0);
-    approx(r_oh_only.metrics[&MetricId::MainHandAvgHit], 0.0);
-    approx(r_oh_only.metrics[&MetricId::OffHandAvgHit], 150.0);
+    approx(r_oh_only.metrics[&MainHandAps], 0.0);
+    approx(r_oh_only.metrics[&MainHandAvgHit], 0.0);
+    approx(r_oh_only.metrics[&OffHandAvgHit], 150.0);
 
     // Codex 373c3d0a #6: Local weapon mods on missing WeaponOff fail closed and NEVER grant bleed/phys;
     //                    dual-wielding keeps local bleed isolated to the owning weapon hand.
@@ -1884,21 +1765,17 @@ fn codex_recheck_regressions() {
                 }],
                 ..Default::default()
             },
-            &[MetricId::CombinedDps, MetricId::BleedChance],
+            &[CombinedDps, BleedChance],
         );
         assert!(
             !r_ghost.complete,
             "{stat} on missing WeaponOff must fail closed"
         );
-        approx(r_ghost.metrics[&MetricId::CombinedDps], 1000.0);
-        approx(r_ghost.metrics[&MetricId::BleedChance], 0.0);
-        assert!(
-            r_ghost
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "unexecuted_mod_key" && u.stat_id == stat)
-        );
+        approx(r_ghost.metrics[&CombinedDps], 1000.0);
+        approx(r_ghost.metrics[&BleedChance], 0.0);
+        assert_rejected(&r_ghost, |u| {
+            u.reason == "unexecuted_mod_key" && u.stat_id == stat
+        });
     }
 
     let r_dw_bleed = eval_build(
@@ -1923,11 +1800,11 @@ fn codex_recheck_regressions() {
             }],
             ..Default::default()
         },
-        &[MetricId::BleedDps],
+        &[BleedDps],
     );
     assert!(r_dw_bleed.complete);
     // Only off-hand (100 phys) has local 25% bleed -> 100 * 0.15 * 0.25 = 3.75 (NOT 37.5 from main hand!).
-    approx(r_dw_bleed.metrics[&MetricId::BleedDps], 3.75);
+    approx(r_dw_bleed.metrics[&BleedDps], 3.75);
 }
 
 #[test]
@@ -1950,10 +1827,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         ..Default::default()
     };
     base_poison.scenario.vars.insert(ScenarioVar::Rage, 20.0);
-    let r_p0 = eval_build(
-        base_poison.clone(),
-        &[MetricId::MainHandAvgHit, MetricId::PoisonDps],
-    );
+    let r_p0 = eval_build(base_poison.clone(), &[MainHandAvgHit, PoisonDps]);
     let mut with_dp = base_poison.clone();
     with_dp.packets.push(SourcePacket {
         instance_id: SourceInstanceId("deadly_poison".into()),
@@ -1972,17 +1846,14 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         ],
         provenance: Provenance::default(),
     });
-    let r_p1 = eval_build(with_dp, &[MetricId::MainHandAvgHit, MetricId::PoisonDps]);
+    let r_p1 = eval_build(with_dp, &[MainHandAvgHit, PoisonDps]);
     assert!(r_p0.complete && r_p1.complete);
     approx(
-        r_p1.metrics[&MetricId::MainHandAvgHit],
-        r_p0.metrics[&MetricId::MainHandAvgHit] * 0.70,
+        r_p1.metrics[&MainHandAvgHit],
+        r_p0.metrics[&MainHandAvgHit] * 0.70,
     );
     // Pre-HitDamage poison base unchanged, scaled +20% faster from 20 Rage (Tacati's Ire).
-    approx(
-        r_p1.metrics[&MetricId::PoisonDps],
-        r_p0.metrics[&MetricId::PoisonDps] * 1.20,
-    );
+    approx(r_p1.metrics[&PoisonDps], r_p0.metrics[&PoisonDps] * 1.20);
 
     // 2. Resolute Technique (`AlwaysHit` + `CannotCrit`) and `CritIgnorePositiveElemRes` +
     //    `attack_crit_chance_override_%`.
@@ -2008,12 +1879,12 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
             }],
             ..Default::default()
         },
-        &[MetricId::CritChance, MetricId::CombinedDps],
+        &[CritChance, CombinedDps],
     );
     assert!(r_rt.complete);
-    approx(r_rt.metrics[&MetricId::CritChance], 0.0);
+    approx(r_rt.metrics[&CritChance], 0.0);
     // AlwaysHit overrides 50k enemy evasion, CannotCrit removes crit -> exact 100.0 DPS.
-    approx(r_rt.metrics[&MetricId::CombinedDps], 100.0);
+    approx(r_rt.metrics[&CombinedDps], 100.0);
 
     let r_crit_ign = eval_build(
         BuildSpec {
@@ -2055,12 +1926,12 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
             }],
             ..Default::default()
         },
-        &[MetricId::MainHandAvgHit, MetricId::CritChance],
+        &[MainHandAvgHit, CritChance],
     );
     assert!(r_crit_ign.complete);
-    approx(r_crit_ign.metrics[&MetricId::CritChance], 0.50);
+    approx(r_crit_ign.metrics[&CritChance], 0.50);
     // 50% non-crit at 50% res (100 * 0.5 = 50) + 50% crit ignoring positive res (100 * 2.0 = 200) -> 125.
-    approx(r_crit_ign.metrics[&MetricId::MainHandAvgHit], 125.0);
+    approx(r_crit_ign.metrics[&MainHandAvgHit], 125.0);
 
     // 3. Pack-backed checks: BarragePlayer on Barrageable vs non-Barrageable + Point Blank on projectile +
     //    auto-derived SkillLifeCost feeding SupportAtaluiBloodlettingPlayer.
@@ -2096,11 +1967,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
                 scenario: sc,
                 ..Default::default()
             },
-            &[
-                MetricId::CombinedDps,
-                MetricId::MainHandAvgHit,
-                MetricId::CombinedAps,
-            ],
+            &[CombinedDps, MainHandAvgHit, CombinedAps],
         )
     };
     // IceShotPlayer is Barrageable: Q0 (2 repeats * 0.50) -> 2.00x; Q20 (2 repeats * 0.55) -> 2.10x;
@@ -2109,8 +1976,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     let r_b20 = barrage_eval("IceShotPlayer", 20, 0.0, false);
     let r_bf = barrage_eval("IceShotPlayer", 20, 3.0, true);
     let mult = |r: &pobr_core::EvalReport| {
-        r.metrics[&MetricId::CombinedDps]
-            / (r.metrics[&MetricId::MainHandAvgHit] * r.metrics[&MetricId::CombinedAps])
+        r.metrics[&CombinedDps] / (r.metrics[&MainHandAvgHit] * r.metrics[&CombinedAps])
     };
     approx(mult(&r_b0), 2.00);
     approx(mult(&r_b20), 2.10);
@@ -2133,11 +1999,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
             skip_base_implicits: true,
             ..Default::default()
         },
-        &[
-            MetricId::CombinedDps,
-            MetricId::MainHandAvgHit,
-            MetricId::CombinedAps,
-        ],
+        &[CombinedDps, MainHandAvgHit, CombinedAps],
     );
     approx(mult(&r_non_barrage), 1.0);
 
@@ -2166,12 +2028,11 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
                 }],
                 ..Default::default()
             },
-            &[MetricId::MainHandAvgHit],
+            &[MainHandAvgHit],
         )
     };
     approx(
-        pb_eval(20.0).metrics[&MetricId::MainHandAvgHit]
-            / pb_eval(70.0).metrics[&MetricId::MainHandAvgHit],
+        pb_eval(20.0).metrics[&MainHandAvgHit] / pb_eval(70.0).metrics[&MainHandAvgHit],
         1.20,
     );
 
@@ -2192,11 +2053,11 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
                     },
                     ..Default::default()
                 },
-                &[MetricId::MainHandAvgHit],
+                &[MainHandAvgHit],
             )
         };
-        let hit0 = eval_comet(false).metrics[&MetricId::MainHandAvgHit];
-        let hit1 = eval_comet(true).metrics[&MetricId::MainHandAvgHit];
+        let hit0 = eval_comet(false).metrics[&MainHandAvgHit];
+        let hit1 = eval_comet(true).metrics[&MainHandAvgHit];
         assert!(
             hit1 > hit0 * 1.05,
             "Atalui's Bloodletting with auto-derived SkillLifeCost must boost Comet hit: {hit0} -> {hit1}"
@@ -2227,16 +2088,14 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
                 },
                 ..Default::default()
             },
-            &[MetricId::IgniteChance, MetricId::IgniteDps],
+            &[IgniteChance, IgniteDps],
         )
     };
     let single = ign_eval(false);
     let sustained = ign_eval(true);
     assert!(sustained.complete);
-    assert!(
-        sustained.metrics[&MetricId::IgniteChance] > single.metrics[&MetricId::IgniteChance] * 5.0
-    );
-    assert!(sustained.metrics[&MetricId::IgniteDps] > single.metrics[&MetricId::IgniteDps] * 10.0);
+    assert!(sustained.metrics[&IgniteChance] > single.metrics[&IgniteChance] * 5.0);
+    assert!(sustained.metrics[&IgniteDps] > single.metrics[&IgniteDps] * 10.0);
 
     // 2. Beidat's Gaze/Will/Hand + Pain Attunement (requires BOTH OnLowLife AND BeenHitRecently)
     //    + Chaos Inoculation automatically implies OnFullLife.
@@ -2264,22 +2123,18 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
                 scenario: sc,
                 ..Default::default()
             },
-            &[
-                MetricId::MaxMana,
-                MetricId::Spirit,
-                MetricId::MainHandAvgHit,
-            ],
+            &[MaxMana, Spirit, MainHandAvgHit],
         )
     };
     let pa00 = eval_pa(false, false);
     let pa10 = eval_pa(true, false);
     let pa11 = eval_pa(true, true);
     assert!(pa11.complete);
-    approx(pa00.metrics[&MetricId::MaxMana], 300.0); // 100 + floor(1200/6)
-    approx(pa00.metrics[&MetricId::Spirit], 48.0); // floor(1200/25)
-    approx(pa00.metrics[&MetricId::MainHandAvgHit], 100.0);
-    approx(pa10.metrics[&MetricId::MainHandAvgHit], 100.0);
-    approx(pa11.metrics[&MetricId::MainHandAvgHit], 120.0);
+    approx(pa00.metrics[&MaxMana], 300.0); // 100 + floor(1200/6)
+    approx(pa00.metrics[&Spirit], 48.0); // floor(1200/25)
+    approx(pa00.metrics[&MainHandAvgHit], 100.0);
+    approx(pa10.metrics[&MainHandAvgHit], 100.0);
+    approx(pa11.metrics[&MainHandAvgHit], 120.0);
 
     let ci_full = eval_build(
         BuildSpec {
@@ -2293,10 +2148,10 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
             )],
             ..Default::default()
         },
-        &[MetricId::MainHandAvgHit],
+        &[MainHandAvgHit],
     );
     assert!(ci_full.complete);
-    approx(ci_full.metrics[&MetricId::MainHandAvgHit], 150.0);
+    approx(ci_full.metrics[&MainHandAvgHit], 150.0);
 
     // 3. Chernobog's Pillar + Turtle Charm (75% max block) + Lucky/Unlucky block chance.
     let blk = |luck: f64| {
@@ -2318,17 +2173,17 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
                 )],
                 ..Default::default()
             },
-            &[MetricId::BlockChance, MetricId::MainHandAvgHit],
+            &[BlockChance, MainHandAvgHit],
         )
     };
     let b0 = blk(0.0);
     let bl = blk(1.0);
     let bu = blk(-1.0);
     assert!(b0.complete && bl.complete && bu.complete);
-    approx(b0.metrics[&MetricId::BlockChance], 60.0);
-    approx(b0.metrics[&MetricId::MainHandAvgHit], 160.0); // 100 phys + 60% extra fire
-    approx(bl.metrics[&MetricId::BlockChance], 84.0); // 1 - 0.4^2 = 0.84
-    approx(bu.metrics[&MetricId::BlockChance], 36.0); // 0.6^2 = 0.36
+    approx(b0.metrics[&BlockChance], 60.0);
+    approx(b0.metrics[&MainHandAvgHit], 160.0); // 100 phys + 60% extra fire
+    approx(bl.metrics[&BlockChance], 84.0); // 1 - 0.4^2 = 0.84
+    approx(bu.metrics[&BlockChance], 36.0); // 0.6^2 = 0.36
 
     // 4. Leopold's Applause negative elem penetration floor (-50%) & partial Lucky roll (30%).
     let leo = eval_build(
@@ -2353,11 +2208,11 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
             )],
             ..Default::default()
         },
-        &[MetricId::MainHandAvgHit],
+        &[MainHandAvgHit],
     );
     assert!(leo.complete);
     // expected_roll_prob(100, 700, 0.30) = 400 + 600/6*0.30 = 430; res=-50% => *1.5 = 645.
-    approx(leo.metrics[&MetricId::MainHandAvgHit], 645.0);
+    approx(leo.metrics[&MainHandAvgHit], 645.0);
 }
 
 #[test]
@@ -2402,23 +2257,16 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
                 scenario: sc,
                 ..Default::default()
             },
-            &[
-                MetricId::MainHandAvgHit,
-                MetricId::PhysMaxHit,
-                MetricId::EvadeChance,
-            ],
+            &[MainHandAvgHit, PhysMaxHit, EvadeChance],
         )
     };
     let t0 = eval_tri(false);
     let t1 = eval_tri(true);
     assert!(t0.complete && t1.complete);
-    approx(t0.metrics[&MetricId::MainHandAvgHit], 80.0); // 20% fire res
-    approx(t1.metrics[&MetricId::MainHandAvgHit], 100.0); // 20% - 20% exposure = 0% res
-    approx(
-        t1.metrics[&MetricId::PhysMaxHit],
-        t0.metrics[&MetricId::PhysMaxHit] / 0.90,
-    );
-    assert!(t1.metrics[&MetricId::EvadeChance] > t0.metrics[&MetricId::EvadeChance]);
+    approx(t0.metrics[&MainHandAvgHit], 80.0); // 20% fire res
+    approx(t1.metrics[&MainHandAvgHit], 100.0); // 20% - 20% exposure = 0% res
+    approx(t1.metrics[&PhysMaxHit], t0.metrics[&PhysMaxHit] / 0.90);
+    assert!(t1.metrics[&EvadeChance] > t0.metrics[&EvadeChance]);
 
     // 2. Stone Skin toggle (`HasStoneSkin`) + Tailwind stacks (`TailwindStacks`, capped at 10).
     let eval_ss_tw = |ss: bool, tw: f64| {
@@ -2446,30 +2294,19 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
                 scenario: sc,
                 ..Default::default()
             },
-            &[
-                MetricId::MainHandAvgHit,
-                MetricId::CombinedAps,
-                MetricId::Evasion,
-                MetricId::PhysMaxHit,
-            ],
+            &[MainHandAvgHit, CombinedAps, Evasion, PhysMaxHit],
         )
     };
     let s0 = eval_ss_tw(false, 0.0);
     let s1 = eval_ss_tw(true, 15.0); // Tailwind clamps at 10 stacks (+20% atk speed, +100% eva)
     assert!(s0.complete && s1.complete);
     approx(
-        s1.metrics[&MetricId::MainHandAvgHit],
-        s0.metrics[&MetricId::MainHandAvgHit] * 1.15,
+        s1.metrics[&MainHandAvgHit],
+        s0.metrics[&MainHandAvgHit] * 1.15,
     );
-    approx(
-        s1.metrics[&MetricId::CombinedAps],
-        s0.metrics[&MetricId::CombinedAps] * 1.20,
-    );
-    approx(s1.metrics[&MetricId::Evasion], 2000.0);
-    approx(
-        s1.metrics[&MetricId::PhysMaxHit],
-        s0.metrics[&MetricId::PhysMaxHit] / 0.60,
-    );
+    approx(s1.metrics[&CombinedAps], s0.metrics[&CombinedAps] * 1.20);
+    approx(s1.metrics[&Evasion], 2000.0);
+    approx(s1.metrics[&PhysMaxHit], s0.metrics[&PhysMaxHit] / 0.60);
 
     // 3. Soulless Form (no inherent mana regen + 6% max life/s as mana regen), Indomitable Will
     //    (adds % max mana instead of max ES to stun threshold), Oasis (no charms + 30% more flask),
@@ -2517,23 +2354,23 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
             ..Default::default()
         },
         &[
-            MetricId::ManaRegen,
-            MetricId::StunThreshold,
-            MetricId::FlaskRecoveryMult,
-            MetricId::CharmUtilityMult,
-            MetricId::Armour,
-            MetricId::LightningRes,
-            MetricId::MainHandAvgHit,
+            ManaRegen,
+            StunThreshold,
+            FlaskRecoveryMult,
+            CharmUtilityMult,
+            Armour,
+            LightningRes,
+            MainHandAvgHit,
         ],
     );
     assert!(sf.complete);
-    approx(sf.metrics[&MetricId::ManaRegen], 120.0);
-    approx(sf.metrics[&MetricId::StunThreshold], 2500.0); // 2000 life + 50% of 1000 mana
-    approx(sf.metrics[&MetricId::FlaskRecoveryMult], 130.0);
-    approx(sf.metrics[&MetricId::CharmUtilityMult], 0.0);
-    approx(sf.metrics[&MetricId::Armour], 500.0); // 50 spirit * 10
-    approx(sf.metrics[&MetricId::LightningRes], 0.0); // player lightning res ignored
-    approx(sf.metrics[&MetricId::MainHandAvgHit], 160.0); // enemy lightning res = -60% => 1.6x
+    approx(sf.metrics[&ManaRegen], 120.0);
+    approx(sf.metrics[&StunThreshold], 2500.0); // 2000 life + 50% of 1000 mana
+    approx(sf.metrics[&FlaskRecoveryMult], 130.0);
+    approx(sf.metrics[&CharmUtilityMult], 0.0);
+    approx(sf.metrics[&Armour], 500.0); // 50 spirit * 10
+    approx(sf.metrics[&LightningRes], 0.0); // player lightning res ignored
+    approx(sf.metrics[&MainHandAvgHit], 160.0); // enemy lightning res = -60% => 1.6x
 }
 
 #[test]
@@ -2564,11 +2401,11 @@ fn passive_counts_scale_in_whole_steps_and_require_paired_caps() {
                 )],
                 ..Default::default()
             },
-            &[MetricId::MainHandAps, MetricId::ManaRegen],
+            &[MainHandAps, ManaRegen],
         );
         assert!(r.complete);
-        approx(r.metrics[&MetricId::MainHandAps], aps);
-        approx(r.metrics[&MetricId::ManaRegen], regen);
+        approx(r.metrics[&MainHandAps], aps);
+        approx(r.metrics[&ManaRegen], regen);
     }
     let reg = pobr_core::build_default_registry().unwrap();
     for stat in [
@@ -2615,43 +2452,34 @@ fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
             &pack,
             b,
             &[
-                MetricId::MainHandAvgHit,
-                MetricId::MainHandAps,
-                MetricId::AreaOfEffect,
-                MetricId::SkillDuration,
-                MetricId::StunThreshold,
+                MainHandAvgHit,
+                MainHandAps,
+                AreaOfEffect,
+                SkillDuration,
+                StunThreshold,
             ],
         );
         assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
         r.metrics
     };
     let plain = eval(false, 0.0, 0.0, 0.0);
-    approx(plain[&MetricId::MainHandAvgHit], 150.0);
+    approx(plain[&MainHandAvgHit], 150.0);
     let cries = eval(false, 2.0, 3.0, 0.0);
-    approx(cries[&MetricId::MainHandAvgHit], 246.0);
+    approx(cries[&MainHandAvgHit], 246.0);
     let no_sword = eval(false, 0.0, 0.0, 2.0);
-    approx(no_sword[&MetricId::MainHandAvgHit], 165.0);
-    approx(
-        no_sword[&MetricId::MainHandAps],
-        plain[&MetricId::MainHandAps],
-    );
-    approx(no_sword[&MetricId::AreaOfEffect], 108.0);
+    approx(no_sword[&MainHandAvgHit], 165.0);
+    approx(no_sword[&MainHandAps], plain[&MainHandAps]);
+    approx(no_sword[&AreaOfEffect], 108.0);
     let base = eval(true, 0.0, 0.0, 0.0);
     for (count, speed, area, duration, stun) in [
         (2.0, 1.04, 114.0, 116.0, 1.2),
         (15.0, 1.2, 170.0, 140.0, 2.0),
     ] {
         let m = eval(true, 0.0, 0.0, count);
-        approx(
-            m[&MetricId::MainHandAps],
-            base[&MetricId::MainHandAps] * speed,
-        );
-        approx(m[&MetricId::AreaOfEffect], area);
-        approx(m[&MetricId::SkillDuration], duration);
-        approx(
-            m[&MetricId::StunThreshold],
-            base[&MetricId::StunThreshold] * stun,
-        );
+        approx(m[&MainHandAps], base[&MainHandAps] * speed);
+        approx(m[&AreaOfEffect], area);
+        approx(m[&SkillDuration], duration);
+        approx(m[&StunThreshold], base[&StunThreshold] * stun);
     }
 }
 
@@ -2662,16 +2490,16 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
         FlaskRecoveryMult,
         FlaskManaRecoveryMult,
         CharmUtilityMult,
-        MetricId::FlaskLifeRecoveryRateMult,
-        MetricId::FlaskManaRecoveryRateMult,
-        MetricId::LifeFlaskChargesGainedMult,
-        MetricId::ManaFlaskChargesGainedMult,
-        MetricId::LifeFlaskChargesUsedMult,
-        MetricId::ManaFlaskChargesUsedMult,
-        MetricId::FlaskDurationMult,
-        MetricId::CharmChargesGainedMult,
-        MetricId::CharmChargesUsedMult,
-        MetricId::CharmDurationMult,
+        FlaskLifeRecoveryRateMult,
+        FlaskManaRecoveryRateMult,
+        LifeFlaskChargesGainedMult,
+        ManaFlaskChargesGainedMult,
+        LifeFlaskChargesUsedMult,
+        ManaFlaskChargesUsedMult,
+        FlaskDurationMult,
+        CharmChargesGainedMult,
+        CharmChargesUsedMult,
+        CharmDurationMult,
     ];
     let unsupported = [
         "local_charges_used_+%",
@@ -2719,11 +2547,11 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     approx(r.metrics[&FlaskRecoveryMult], 150.0);
     approx(r.metrics[&FlaskManaRecoveryMult], 115.0);
     approx(r.metrics[&CharmUtilityMult], 100.0);
-    approx(r.metrics[&MetricId::CharmChargesGainedMult], 150.0);
-    approx(r.metrics[&MetricId::CharmChargesUsedMult], 75.0);
-    approx(r.metrics[&MetricId::CharmDurationMult], 130.0);
-    approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 100.0);
-    approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
+    approx(r.metrics[&CharmChargesGainedMult], 150.0);
+    approx(r.metrics[&CharmChargesUsedMult], 75.0);
+    approx(r.metrics[&CharmDurationMult], 130.0);
+    approx(r.metrics[&FlaskLifeRecoveryRateMult], 100.0);
+    approx(r.metrics[&FlaskManaRecoveryRateMult], 100.0);
 
     let Some(pack) = load_pack() else { return };
     let r = eval_pack(
@@ -2740,15 +2568,15 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
         r.coverage_gate.unsupported[0].stat_id,
         "guard_flask_effect_+%"
     );
-    approx(r.metrics[&MetricId::LifeFlaskChargesGainedMult], 120.0);
-    approx(r.metrics[&MetricId::ManaFlaskChargesGainedMult], 115.0);
-    approx(r.metrics[&MetricId::LifeFlaskChargesUsedMult], 95.0);
-    approx(r.metrics[&MetricId::ManaFlaskChargesUsedMult], 91.0);
-    approx(r.metrics[&MetricId::FlaskDurationMult], 110.0);
+    approx(r.metrics[&LifeFlaskChargesGainedMult], 120.0);
+    approx(r.metrics[&ManaFlaskChargesGainedMult], 115.0);
+    approx(r.metrics[&LifeFlaskChargesUsedMult], 95.0);
+    approx(r.metrics[&ManaFlaskChargesUsedMult], 91.0);
+    approx(r.metrics[&FlaskDurationMult], 110.0);
     approx(r.metrics[&FlaskRecoveryMult], 120.0);
     approx(r.metrics[&FlaskManaRecoveryMult], 125.0);
-    approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 140.0);
-    approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
+    approx(r.metrics[&FlaskLifeRecoveryRateMult], 140.0);
+    approx(r.metrics[&FlaskManaRecoveryRateMult], 100.0);
 }
 
 #[test]
@@ -2773,14 +2601,14 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
             (MagicKillsDuringSkill, kills),
             (RareOrUniqueKillsDuringSkill, kills),
         ]);
-        let r = eval_pack(&pack, b, &[MetricId::CombinedDps, MetricId::CombinedAps]);
+        let r = eval_pack(&pack, b, &[CombinedDps, CombinedAps]);
         if hits == 0. {
-            assert_eq!(r.metrics[&MetricId::CombinedDps], 0.);
+            assert_eq!(r.metrics[&CombinedDps], 0.);
             assert_eq!(r.skill_use["frenzy_charges_needed"], 1.);
         } else {
             approx(r.skill_use["strikes_per_use"], hits);
             approx(
-                r.skill_use["seconds_per_use"] * r.metrics[&MetricId::CombinedAps],
+                r.skill_use["seconds_per_use"] * r.metrics[&CombinedAps],
                 hits,
             );
             if id == "EvisceratePlayer" {
@@ -2818,7 +2646,7 @@ fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
             ],
             ..Default::default()
         },
-        &[MetricId::ProjectileChains, MetricId::MainHandAvgHit],
+        &[ProjectileChains, MainHandAvgHit],
     );
     assert!(!r.complete);
     assert_eq!(
@@ -2829,8 +2657,8 @@ fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
             .collect::<Vec<_>>(),
         unsupported
     );
-    approx(r.metrics[&MetricId::ProjectileChains], 2.0);
-    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
+    approx(r.metrics[&ProjectileChains], 2.0);
+    approx(r.metrics[&MainHandAvgHit], 150.0);
 
     let Some(pack) = load_pack() else { return };
     let r = eval_pack(
@@ -2841,10 +2669,10 @@ fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
             linked_supports: vec!["SupportForkPlayer".into()],
             ..Default::default()
         },
-        &[MetricId::ProjectileChains],
+        &[ProjectileChains],
     );
     assert!(!r.complete);
-    approx(r.metrics[&MetricId::ProjectileChains], 0.0);
+    approx(r.metrics[&ProjectileChains], 0.0);
     for id in [
         "chance_to_fork_extra_projectile_%",
         "projectiles_fork",
@@ -2876,17 +2704,13 @@ fn pattern_tails_keep_skill_tags_modes_and_unknown_qualifiers() {
             )],
             ..Default::default()
         },
-        &[
-            MetricId::MainHandAps,
-            MetricId::MainHandAvgHit,
-            MetricId::CritMult,
-        ],
+        &[MainHandAps, MainHandAvgHit, CritMult],
     );
     assert!(!r.complete);
     assert_eq!(r.coverage_gate.unsupported.len(), 2);
-    approx(r.metrics[&MetricId::MainHandAps], 2.7);
-    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
-    approx(r.metrics[&MetricId::CritMult], 2.3);
+    approx(r.metrics[&MainHandAps], 2.7);
+    approx(r.metrics[&MainHandAvgHit], 150.0);
+    approx(r.metrics[&CritMult], 2.3);
 }
 
 #[test]
@@ -2912,11 +2736,11 @@ fn combat_mechanics_are_never_presentation_metadata() {
             ],
             ..BuildSpec::default()
         },
-        &[MetricId::MeleeRange],
+        &[MeleeRange],
     );
     assert_eq!(report.coverage_gate.unsupported.len(), ids.len());
     assert_eq!(report.coverage_gate.no_combat_slots, 0);
-    approx(report.metrics[&MetricId::MeleeRange], 3.0);
+    approx(report.metrics[&MeleeRange], 3.0);
 }
 
 #[test]
@@ -3035,7 +2859,6 @@ fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
 
 #[test]
 fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
-    use MetricId::*;
     let r = eval_build(
         BuildSpec {
             packets: vec![passive_pkt(

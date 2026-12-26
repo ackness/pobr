@@ -3,7 +3,9 @@
 //! about absent inputs.
 
 pub mod common;
-use common::{approx_eps as approx, eval_build, eval_pack, load_pack, passive_pkt};
+use common::{
+    approx_eps as approx, assert_rejected, eval_build, eval_pack, load_pack, passive_pkt,
+};
 
 use pobr_core::{BuildSpec, ConditionKey, MetricId, ScenarioInput};
 
@@ -15,13 +17,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         ..Default::default()
     };
     let rep = eval_build(no_acc.clone(), &[MetricId::EvadeChance]);
-    assert!(!rep.complete);
-    assert!(
-        rep.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_enemy_accuracy")
-    );
+    assert_rejected(&rep, |u| u.reason == "missing_enemy_accuracy");
 
     // Unrelated metric on the same build stays complete.
     let rep_life = eval_build(no_acc, &[MetricId::MaxLife]);
@@ -313,14 +309,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         ..Default::default()
     };
     let r_miss = eval_build(no_hit.clone(), &[MetricId::Ehp, MetricId::WorstMaxHit]);
-    assert!(!r_miss.complete);
-    assert!(
-        r_miss
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_enemy_hit_damage")
-    );
+    assert_rejected(&r_miss, |u| u.reason == "missing_enemy_hit_damage");
     // Elemental pool = 1200 at -60% res -> 1200 / 1.6 = 750.0 (Chaos has 0% campaign penalty -> 1100).
     approx(r_miss.metrics[&MetricId::WorstMaxHit], 750.0, 1e-6);
 
@@ -335,13 +324,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         ..Default::default()
     };
     let r_ea = eval_build(eva_no_acc, &[MetricId::Ehp]);
-    assert!(!r_ea.complete);
-    assert!(
-        r_ea.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_enemy_accuracy")
-    );
+    assert_rejected(&r_ea, |u| u.reason == "missing_enemy_accuracy");
 
     // Closed-form EHP check:
     // Life 1000, ES 0, Armour 10000, Block 20%, Evasion 4000 vs acc 1000 -> evade = 47.5%.
@@ -390,19 +373,8 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         ..Default::default()
     };
     let rb = eval_build(bad, &[MetricId::Ehp]);
-    assert!(!rb.complete);
-    assert!(
-        rb.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_enemy_accuracy")
-    );
-    assert!(
-        rb.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_enemy_hit_damage")
-    );
+    assert_rejected(&rb, |u| u.reason == "invalid_enemy_accuracy");
+    assert_rejected(&rb, |u| u.reason == "invalid_enemy_hit_damage");
 }
 
 #[test]
