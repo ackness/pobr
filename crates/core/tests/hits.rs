@@ -2601,3 +2601,119 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
     approx(sf.metrics[&MetricId::LightningRes], 0.0); // player lightning res ignored
     approx(sf.metrics[&MetricId::MainHandAvgHit], 160.0); // enemy lightning res = -60% => 1.6x
 }
+
+#[test]
+fn passive_counts_scale_in_whole_steps_and_require_paired_caps() {
+    use ScenarioVar as V;
+    for (attacks, missing, aps, regen) in [
+        (0.0, 0.0, 1.0, 12.0),
+        (2.0, 29.0, 1.06, 14.4),
+        (9.0, 100.0, 1.12, 24.0),
+    ] {
+        let r = Session::open(BuildSpec {
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            scenario: ScenarioInput {
+                vars: [
+                    (V::AttacksUsedRecently, attacks),
+                    (V::MissingManaPct, missing),
+                ]
+                .into(),
+                ..Default::default()
+            },
+            packets: vec![passive_pkt(
+                "steps",
+                &[
+                    ("attack_speed_+%_per_attack_used_recently_up_to_12%", 3.0),
+                    ("mana_regeneration_rate_+%_per_10%_missing_mana", 10.0),
+                ],
+            )],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::MainHandAps, MetricId::ManaRegen]);
+        assert!(r.complete);
+        approx(r.metrics[&MetricId::MainHandAps], aps);
+        approx(r.metrics[&MetricId::ManaRegen], regen);
+    }
+    let reg = pobr_core::build_default_registry().unwrap();
+    for stat in [
+        "sword_notable_attack_speed_+%_per_enemy_killed_recently_with_cap",
+        "sword_notable_attack_speed_+%_per_enemy_killed_recently_cap",
+        "life_recovery_rate_+%_per_5%_missing_life",
+        "missing_life_%_gained_as_life_before_hit",
+    ] {
+        let (effects, gate) = reg.bind_packet(&passive_pkt("partial", &[(stat, 5.0)]));
+        assert!(effects.is_empty());
+        assert_eq!(gate.unsupported[0].stat_id, stat);
+    }
+}
+
+#[test]
+fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
+    use ScenarioVar as V;
+    let Some(pack) = load_pack() else { return };
+    let sword = pack
+        .base_items
+        .iter()
+        .find(|b| b.weapon.is_some() && b.id.contains("Sword"))
+        .unwrap();
+    let eval = |sword_equipped, different, uses, count| {
+        let mut b = BuildSpec {
+            allocated_passives: vec![9187, 38053, 27290, 59263, 2814, 48925, 1352, 52684],
+            ..Default::default()
+        };
+        b.scenario.vars = [
+            (V::DifferentWarcriesUsedRecently, different),
+            (V::WarcriesUsedRecently, uses),
+            (V::EnemiesKilledRecently, count),
+            (V::EnemiesIgnitedLastEightSeconds, count),
+            (V::EnemiesFrozenLastEightSeconds, count),
+            (V::EnemyHitsTakenRecently, count),
+            (V::BlindedEnemiesInPresence, count),
+        ]
+        .into();
+        if sword_equipped {
+            b.equipped_bases
+                .push((SlotKind::WeaponMain, sword.id.clone()));
+        }
+        let r = Session::open_with_pack(b, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[
+                MetricId::MainHandAvgHit,
+                MetricId::MainHandAps,
+                MetricId::AreaOfEffect,
+                MetricId::SkillDuration,
+                MetricId::StunThreshold,
+            ]);
+        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        r.metrics
+    };
+    let plain = eval(false, 0.0, 0.0, 0.0);
+    approx(plain[&MetricId::MainHandAvgHit], 150.0);
+    let cries = eval(false, 2.0, 3.0, 0.0);
+    approx(cries[&MetricId::MainHandAvgHit], 246.0);
+    let no_sword = eval(false, 0.0, 0.0, 2.0);
+    approx(no_sword[&MetricId::MainHandAvgHit], 165.0);
+    approx(
+        no_sword[&MetricId::MainHandAps],
+        plain[&MetricId::MainHandAps],
+    );
+    approx(no_sword[&MetricId::AreaOfEffect], 108.0);
+    let base = eval(true, 0.0, 0.0, 0.0);
+    for (count, speed, area, duration, stun) in [
+        (2.0, 1.04, 114.0, 116.0, 1.2),
+        (15.0, 1.2, 170.0, 140.0, 2.0),
+    ] {
+        let m = eval(true, 0.0, 0.0, count);
+        approx(
+            m[&MetricId::MainHandAps],
+            base[&MetricId::MainHandAps] * speed,
+        );
+        approx(m[&MetricId::AreaOfEffect], area);
+        approx(m[&MetricId::SkillDuration], duration);
+        approx(
+            m[&MetricId::StunThreshold],
+            base[&MetricId::StunThreshold] * stun,
+        );
+    }
+}
