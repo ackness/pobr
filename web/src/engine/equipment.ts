@@ -15,7 +15,7 @@ import {
   type DecodedEquipment,
   type PaperSlotId,
 } from "./presets";
-import type { BuildPatch, BuildSpec, EvalReport, MetricId } from "./types";
+import type { SimulationPatch, BuildSpec, EvalReport, MetricId } from "./types";
 import type { Locale } from "../i18n/types";
 
 const resistances = ["fire_res", "cold_res", "lightning_res", "chaos_res"] as const;
@@ -160,7 +160,7 @@ export function equipmentProbe(engine: Engine, { slot, item }: Change) {
     [0, 1].some((i) => (spec.weapon_quality?.[i] ?? 0) !== (build.weapon_quality?.[i] ?? 0))
   )
     return { spec };
-  const patches: BuildPatch[] = [];
+  const patches: SimulationPatch[] = [];
   for (const p of build.packets ?? []) {
     if (matchesSlotPacket(p.instance_id, slot, previous))
       patches.push({ op: "remove_packet", instance_id: p.instance_id });

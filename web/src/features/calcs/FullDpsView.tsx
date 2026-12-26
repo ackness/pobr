@@ -3,7 +3,7 @@ import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
 import { useI18n } from "../../i18n";
 import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
-import { useAnalysis } from "./useAnalysis";
+import { useAnalysis } from "../../engine/useAnalysis";
 
 export function FullDpsView() {
   const { t } = useI18n();

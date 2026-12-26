@@ -1,9 +1,10 @@
+import { useManualAnalysis } from "./useAnalysis";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { API_BASE_STORAGE_KEY, HttpEngineAdapter, normalizeApiBase } from "./httpAdapter";
-import { applyPatchesToBuild, hasBuildContent, selectEvalMetrics } from "./presets";
+import { applyScenarioPatches, hasBuildContent, selectEvalMetrics } from "./presets";
 import {
-  type BuildPatch,
+  type ScenarioPatch,
   type SimulationPatch,
   type BuildSpec,
   type EngineAdapter,
@@ -30,43 +31,6 @@ function readInitialApiBase(): string {
   }
 }
 
-// The memoized request identifies the inputs, even before effect cleanup runs.
-export function useManualAnalysis<T>(request: ((signal: AbortSignal) => Promise<T>) | null) {
-  const controller = useRef<AbortController | null>(null);
-  const [result, setResult] = useState<{
-    request: typeof request;
-    pending: boolean;
-    data?: T;
-    error?: string;
-  }>();
-  useEffect(() => () => controller.current?.abort(), [request]);
-
-  const run = useCallback(async () => {
-    if (!request) return;
-    controller.current?.abort();
-    const ctrl = new AbortController();
-    controller.current = ctrl;
-    setResult({ request, pending: true });
-    try {
-      const data = await request(ctrl.signal);
-      if (!ctrl.signal.aborted) setResult({ request, pending: false, data });
-    } catch (err) {
-      if (!ctrl.signal.aborted) {
-        const error = err instanceof Error ? err.message : String(err);
-        setResult({ request, pending: false, error });
-      }
-    }
-  }, [request]);
-
-  const current = result?.request === request ? result : null;
-  return {
-    run,
-    pending: !!current?.pending,
-    data: current?.data ?? null,
-    error: current?.error ?? null,
-  };
-}
-
 export function useEvaluation(
   build: BuildSpec,
   stageKey: string,
@@ -89,7 +53,7 @@ export function useEvaluation(
   const [recentDeltas, setRecentDeltas] = useState<Partial<Record<MetricId, number>>>({});
   const [deltaRevision, setDeltaRevision] = useState(0);
 
-  const [whatIfPatches, setWhatIfPatches] = useState<BuildPatch[]>([]);
+  const [whatIfPatches, setWhatIfPatches] = useState<ScenarioPatch[]>([]);
 
   const evalSeq = useRef(0);
   const evalAbort = useRef<AbortController | null>(null);
@@ -250,7 +214,7 @@ export function useEvaluation(
     [adapter],
   );
 
-  const addWhatIfPatch = useCallback((patch: BuildPatch) => {
+  const addWhatIfPatch = useCallback((patch: ScenarioPatch) => {
     setWhatIfPatches((prev) => [...prev, patch]);
   }, []);
 
@@ -264,7 +228,7 @@ export function useEvaluation(
 
   const applyWhatIfToBaseline = useCallback(() => {
     if (whatIfPatches.length === 0) return;
-    commitBuild((prev) => applyPatchesToBuild(prev, whatIfPatches));
+    commitBuild((prev) => applyScenarioPatches(prev, whatIfPatches));
     clearWhatIfPatches();
   }, [whatIfPatches, commitBuild, clearWhatIfPatches]);
 

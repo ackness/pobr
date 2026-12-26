@@ -16,7 +16,7 @@ import {
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import {
   CONDITION_KEYS,
-  type BuildPatch,
+  type ScenarioPatch,
   type ConditionKey,
 } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -145,7 +145,7 @@ export function ScenarioPanel() {
 
   // What-If patch builder
   const [patchOp, setPatchOp] =
-    useState<BuildPatch["op"]>("set_condition");
+    useState<ScenarioPatch["op"]>("set_condition");
   const [patchKey, setPatchKey] = useState<string>("on_full_life");
   const [patchNum, setPatchNum] = useState("1");
   const [patchBool, setPatchBool] = useState(true);
@@ -196,15 +196,10 @@ export function ScenarioPanel() {
         var: patchKey,
         value: Number(patchNum) || 0,
       });
-    } else if (patchOp === "allocate_passive") {
+    } else {
       const id = Number(patchKey);
-      if (Number.isFinite(id) && id > 0) {
-        addWhatIfPatch({ op: "allocate_passive", graph_id: id });
-      }
-    } else if (patchOp === "deallocate_passive") {
-      const id = Number(patchKey);
-      if (Number.isFinite(id) && id > 0) {
-        addWhatIfPatch({ op: "deallocate_passive", graph_id: id });
+      if (Number.isInteger(id) && id > 0 && id <= 0xffff_ffff) {
+        addWhatIfPatch({ op: patchOp, graph_id: id });
       }
     }
   };
@@ -587,7 +582,7 @@ export function ScenarioPanel() {
               <select
                 value={patchOp}
                 onChange={(e) => {
-                  const op = e.target.value as BuildPatch["op"];
+                  const op = e.target.value as ScenarioPatch["op"];
                   setPatchOp(op);
                   if (op === "set_condition") setPatchKey("on_full_life");
                   else if (op === "set_scenario_var") setPatchKey("power_charges");

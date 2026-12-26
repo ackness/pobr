@@ -23,7 +23,7 @@ import { formatDelta, formatMetricValue } from "../../engine/format";
 import { ablate } from "../calcs/attribution";
 import { damageGroups, evaluateGroups } from "../calcs/fullDps";
 import { useSourceLabels } from "../calcs/sourceLabels";
-import { useAnalysis } from "../calcs/useAnalysis";
+import { useAnalysis } from "../../engine/useAnalysis";
 import type { MetricId } from "../../engine/types";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { isReward } from "../../engine/questRewards";
@@ -335,7 +335,7 @@ export function OverviewPanel() {
             >
               {t("overview.importBannerConfig")} ›
             </button>
-            {evalReport && evalReport.coverage_gate.unsupported.length > 0 ? (
+            {evalReport && !evalReport.complete ? (
               <button
                 type="button"
                 onClick={() => setActiveRoute("calcs")}
@@ -708,12 +708,12 @@ export function OverviewPanel() {
                   </div>
                   <div
                     className={`text-sm font-bold tabular-nums mt-0.5 ${
-                      evalReport.coverage_gate.unsupported.length > 0
+                      !evalReport.complete
                         ? "text-warning"
                         : "text-positive"
                     }`}
                   >
-                    {evalReport.coverage_gate.unsupported.length}
+                    {evalReport.coverage_gate.unsupported.length + evalReport.coverage_gate.ambiguous.length}
                   </div>
                 </div>
               </div>

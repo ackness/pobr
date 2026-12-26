@@ -4,7 +4,7 @@ import { formatDelta, formatMetricValue } from "../../engine/format";
 import { useI18n } from "../../i18n";
 import { ablate, ATTR_METRICS, CATEGORIES, type Source } from "./attribution";
 import type { useSourceLabels } from "./sourceLabels";
-import { useAnalysis } from "./useAnalysis";
+import { useAnalysis } from "../../engine/useAnalysis";
 
 export function AttributionView({
   labels,

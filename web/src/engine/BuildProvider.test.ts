@@ -329,6 +329,19 @@ test("What-If only displays results for the current patches, build and adapter",
     await act(async () => request.resolve(report));
     expect(ctx.whatIfReport).toBeNull();
     expect(ctx.whatIfLoading).toBe(false);
+    const original = ctx.build;
+    await act(async () => {
+      ctx.addWhatIfPatch({ op: "allocate_passive", graph_id: 1 });
+      ctx.addWhatIfPatch({ op: "set_condition", condition: "while_moving", active: true });
+      ctx.addWhatIfPatch({ op: "set_scenario_var", var: "rage", value: 12 });
+    });
+    await act(async () => ctx.applyWhatIfToBaseline());
+    expect(ctx.build.scenario?.vars?.rage).toBe(12);
+    expect(ctx.build.scenario?.conditions).toContain("while_moving");
+    expect(ctx.build.allocated_passives?.filter((n) => n === 1)).toEqual([1]);
+    expect(ctx.whatIfPatches).toEqual([]);
+    await act(async () => ctx.undo());
+    expect(ctx.build).toEqual(original);
   } finally {
     await close();
   }

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LoaderCircleIcon, RouteIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { useManualAnalysis } from "../../engine/useAnalysis";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import type { MetricId, TreeResult, TreeRow, TreeScope } from "../../engine/types";
+import type { MetricId, TreeScope } from "../../engine/types";
 import { useI18n } from "../../i18n";
 
 export interface TreePreview {
@@ -26,32 +27,29 @@ export function TreeOptimizer({
 }: Props) {
   const { t } = useI18n();
   const {
-    build, catalog, evalReport, evalLoading, evalError, planTree,
-    localizePassive, setPassiveNodes, notify,
+    evalCurrent, catalog, evalReport, evalLoading, evalError, planTree,
+    localizePassive, setPassiveNodes,
   } = useBuild();
   const [mode, setMode] = useState<"add" | "refund" | "swap">("add");
   const [budget, setBudget] = useState(10);
-  const [plan, setPlan] = useState<Extract<TreeResult, { mode: "route" }> | null>(null);
-  const [rows, setRows] = useState<TreeRow[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const request = useRef<AbortController | null>(null);
   const refund = mode === "refund";
   const swap = mode === "swap";
+  const request = useMemo(() => {
+    if (!catalog || !evalCurrent || evalReport?.metrics[metric] == null) return null;
+    const options = { metric, scope: { ...scope, protected_ids: [...filledSockets] } };
+    return (signal: AbortSignal) => planTree(
+      refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
+      signal,
+    );
+  }, [catalog, evalCurrent, evalReport, metric, scope, filledSockets, planTree, refund, budget, swap]);
+  const { data, run: calculate, pending: busy, error, clear: reset } = useManualAnalysis(request);
+  const plan = data?.mode === "route" ? data : null;
+  const rows = data?.mode === "refund" ? data.rows : null;
   const clear = () => {
-    request.current?.abort();
-    setBusy(false);
-    setRows(null);
-    setPlan(null);
+    reset();
     setPreview(null);
   };
-
-  useEffect(() => {
-    clear();
-    return () => {
-      request.current?.abort();
-      setPreview(null);
-    };
-  }, [build, evalReport, metric, mode, budget, scope, planTree, setPreview]);
+  useEffect(() => () => setPreview(null), [request, setPreview]);
 
   const selectCut = (ids: number[]) => {
     setPreview({ removed: ids, added: [] });
@@ -59,33 +57,13 @@ export function TreeOptimizer({
   };
 
   const run = async () => {
-    const baselineValue = evalReport?.metrics[metric];
-    if (!catalog || !evalReport || baselineValue === undefined) return;
-    clear();
-    const ctrl = new AbortController();
-    request.current = ctrl;
-    setBusy(true);
-    const options = { metric, scope: { ...scope, protected_ids: [...filledSockets] } };
-    try {
-      const result = await planTree(
-        refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
-        ctrl.signal,
-      );
-      if (ctrl.signal.aborted) return;
-      if (result.mode === "refund") {
-        setRows(result.rows);
-        if (result.rows.length) selectCut(result.rows[0].ids);
-      } else if (result.mode === "route") {
-        setPlan(result);
-        if (result.added.length) {
-          setPreview(result);
-          focus(result.steps[0].ids.at(-1)!);
-        }
-      }
-    } catch {
-      if (!ctrl.signal.aborted) notify(t("tree.planError"), "negative");
-    } finally {
-      if (!ctrl.signal.aborted) setBusy(false);
+    setPreview(null);
+    const result = await calculate();
+    if (result?.mode === "refund" && result.rows.length) {
+      selectCut(result.rows[0].ids);
+    } else if (result?.mode === "route" && result.added.length) {
+      setPreview(result);
+      focus(result.steps[0].ids.at(-1)!);
     }
   };
 
@@ -128,16 +106,16 @@ export function TreeOptimizer({
       ) : null}
       {mode !== "add" ? <p className="text-muted leading-relaxed">{t("tree.refundHint")}</p> : null}
       <Button variant="primary" className="w-full"
-        disabled={busy || evalLoading || Boolean(evalError) || !catalog || evalReport?.metrics[metric] == null || (mode !== "add" && scope.start_node == null)}
+        disabled={busy || evalLoading || Boolean(evalError) || !request || (mode !== "add" && scope.start_node == null)}
         onClick={() => void run()}>
         {busy ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <RouteIcon className="size-3.5" />}
         {busy ? t("tree.routeRunning") : t(runKey, { count: budget })}
       </Button>
       <div role="status" className="text-muted leading-relaxed">
-        {rows?.length === 0 || plan?.added.length === 0 ? t("tree.noPlan") :
+        {error ? t("tree.planError") : rows?.length === 0 || plan?.added.length === 0 ? t("tree.noPlan") :
           !busy && !preview && mode === "add" ? t("tree.routeEmpty") : null}
       </div>
-      {preview ? (
+      {preview && data ? (
         <div className="rounded-app-sm border border-primary/40 bg-accent/45 p-3 space-y-2">
           {plan ? (
             <>

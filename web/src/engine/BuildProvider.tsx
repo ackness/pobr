@@ -65,16 +65,16 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const { activeBuild, activeStage, activeStageRef, updateStage, commitBuild } = workspace;
   const build = activeStage.build;
   const importSummary = activeStage.importSummary ?? null;
-  const slotItemTexts = activeStage.slotItemTexts ?? {};
+  const slotItemTexts = useMemo(() => activeStage.slotItemTexts ?? {}, [activeStage.slotItemTexts]);
   const ascendancyName = activeStage.ascendancyName ?? importSummary?.ascendancy_name ?? "";
   const notes = activeStage.notes ?? "";
-  const skillGroups = activeStage.skillGroups ?? [];
+  const skillGroups = useMemo(() => activeStage.skillGroups ?? [], [activeStage.skillGroups]);
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
-  const vaultItems = activeStage.vaultItems ?? [];
-  const slotItemIds = activeStage.slotItemIds ?? {};
+  const vaultItems = useMemo(() => activeStage.vaultItems ?? [], [activeStage.vaultItems]);
+  const slotItemIds = useMemo(() => activeStage.slotItemIds ?? {}, [activeStage.slotItemIds]);
   const weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] =
     activeStage.weaponSetSlotIds ?? [{}, {}, {}];
-  const jewelSocketItemIds = activeStage.jewelSocketItemIds ?? {};
+  const jewelSocketItemIds = useMemo(() => activeStage.jewelSocketItemIds ?? {}, [activeStage.jewelSocketItemIds]);
   const weaponSetNodes = useMemo<[number[], number[], number[]]>(
     () => activeStage.weaponSetNodes ?? [[], [], []],
     [activeStage.weaponSetNodes],

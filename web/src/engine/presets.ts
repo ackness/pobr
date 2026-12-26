@@ -2,7 +2,7 @@ import type { Locale } from "../i18n/types";
 import type { TranslationKey } from "../i18n/locales/en";
 import {
   METRIC_IDS,
-  type BuildPatch,
+  type ScenarioPatch,
   type BuildSpec,
   type MetricId,
   type SlotKind,
@@ -463,68 +463,29 @@ export function setPaperSlotPacket(
   return next;
 }
 
-export function applyPatchesToBuild(
+export function applyScenarioPatches(
   build: BuildSpec,
-  patches: readonly BuildPatch[],
+  patches: readonly ScenarioPatch[],
 ): BuildSpec {
   const next = cloneBuildSpec(build);
   for (const patch of patches) {
-    if (patch.op === "equip_base") {
-      const list = [...(next.equipped_bases ?? [])];
-      const newGroup = inferSlotGroup(patch.slot, patch.base_id);
-      const idx = list.findIndex(
-        ([slot, bid]) =>
-          slot === patch.slot && inferSlotGroup(slot, bid) === newGroup,
-      );
-      if (idx >= 0) {
-        list[idx] = [patch.slot, patch.base_id];
-      } else {
-        list.push([patch.slot, patch.base_id]);
-      }
-      next.equipped_bases = list;
-    } else if (patch.op === "unequip_base") {
-      next.equipped_bases = (next.equipped_bases ?? []).filter(
-        ([slot]) => slot !== patch.slot,
-      );
-    } else if (patch.op === "allocate_passive") {
-      const set = new Set(next.allocated_passives ?? []);
-      set.add(patch.graph_id);
-      next.allocated_passives = [...set].sort((a, b) => a - b);
-    } else if (patch.op === "deallocate_passive") {
-      next.allocated_passives = (next.allocated_passives ?? []).filter(
-        (id) => id !== patch.graph_id,
-      );
-    } else if (patch.op === "set_condition") {
-      const scenario = { ...(next.scenario ?? {}) };
-      const set = new Set(scenario.conditions ?? []);
+    if ("graph_id" in patch) {
+      const nodes = new Set(next.allocated_passives);
+      if (patch.op === "allocate_passive") nodes.add(patch.graph_id);
+      else nodes.delete(patch.graph_id);
+      next.allocated_passives = [...nodes];
+      continue;
+    }
+    const scenario = (next.scenario ??= {});
+    if (patch.op === "set_condition") {
+      const set = new Set(scenario.conditions);
       if (patch.active) set.add(patch.condition);
       else set.delete(patch.condition);
       scenario.conditions = [...set];
-      next.scenario = scenario;
-    } else if (patch.op === "set_scenario_var") {
-      const scenario = { ...(next.scenario ?? {}) };
-      scenario.vars = { ...(scenario.vars ?? {}), [patch.var]: patch.value };
+    } else {
+      (scenario.vars ??= {})[patch.var] = patch.value;
       const charge = ["power_charges", "frenzy_charges", "endurance_charges"].indexOf(patch.var);
       if (next.use_max_charges && charge >= 0) next.use_max_charges[charge] = false;
-      next.scenario = scenario;
-    } else if (patch.op === "add_support") {
-      const list = [...(next.supports ?? [])].filter(
-        (sup) => sup.id !== patch.support.id,
-      );
-      list.push(patch.support);
-      next.supports = list;
-    } else if (patch.op === "remove_support") {
-      next.supports = (next.supports ?? []).filter((sup) => sup.id !== patch.id);
-    } else if (patch.op === "add_packet") {
-      const list = [...(next.packets ?? [])].filter(
-        (p) => p.instance_id !== patch.packet.instance_id,
-      );
-      list.push(patch.packet);
-      next.packets = list;
-    } else if (patch.op === "remove_packet") {
-      next.packets = (next.packets ?? []).filter(
-        (p) => p.instance_id !== patch.instance_id,
-      );
     }
   }
   return next;

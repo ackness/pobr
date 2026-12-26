@@ -8,7 +8,7 @@ import {
   occupiedSlots,
 } from "./equipment";
 import { assignBasesToPaperSlots, createBlankBuild, replaceSlotItem } from "./presets";
-import type { BuildPatch, BuildSpec, SourcePacket } from "./types";
+import type { SimulationPatch, BuildSpec, SourcePacket } from "./types";
 import { uniqueDrafts } from "./uniqueDrafts";
 import { parseTradeItems } from "./trade";
 import { parseRawItemText } from "./pobXmlMeta";
@@ -89,7 +89,7 @@ describe("equipment comparison", () => {
     );
     const ctx = {
       ...engine(build),
-      evalBatch: async (patches: BuildPatch[][]) => {
+      evalBatch: async (patches: SimulationPatch[][]) => {
         expect(patches).toEqual([
           [],
           [

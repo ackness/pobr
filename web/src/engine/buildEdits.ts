@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { Locale } from "../i18n/types";
-import { applyPatchesToBuild, cloneBuildSpec } from "./presets";
+import { applyScenarioPatches, cloneBuildSpec } from "./presets";
 import { setReward } from "./questRewards";
 import {
   type BuildSpec,
@@ -308,7 +308,7 @@ export function useBuildEdits(
 
       setScenarioVar: (key: string, value: number) => {
         commitBuild((prev) => {
-          const next = applyPatchesToBuild(prev, [{ op: "set_scenario_var", var: key, value }]);
+          const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value }]);
           if (value === 0) delete next.scenario?.vars?.[key];
           return next;
         });
@@ -316,7 +316,7 @@ export function useBuildEdits(
 
       setCondition: (condition: ConditionKey, active: boolean) => {
         commitBuild((prev) =>
-          applyPatchesToBuild(prev, [{ op: "set_condition", condition, active }]),
+          applyScenarioPatches(prev, [{ op: "set_condition", condition, active }]),
         );
       },
     };

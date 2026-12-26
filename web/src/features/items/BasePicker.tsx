@@ -6,7 +6,7 @@ import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId, isSquireSlot } from "../../engine/presets";
 import type { MetricId } from "../../engine/types";
-import { useManualAnalysis } from "../../engine/useEvaluation";
+import { useManualAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { PlanReportTable } from "../shared/PlanReportTable";

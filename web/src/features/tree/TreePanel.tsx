@@ -24,13 +24,13 @@ import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
 import { isVisibleTreeNode } from "../../engine/passiveGraph";
-import { useAnalysis } from "../calcs/useAnalysis";
+import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import {
   detectModLocale,
   parseRawItemText,
   type ParsedItemMeta,
 } from "../../engine/pobXmlMeta";
-import type { MetricId, TreeRow, TreeScope, UiPassiveNode, WhatIfReport } from "../../engine/types";
+import type { MetricId, TreeScope, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
 import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
@@ -129,10 +129,6 @@ export function TreePanel() {
   });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
   const [hoverDelta, setHoverDelta] = useState<{ path: number[]; report: WhatIfReport } | null>(null);
-  const [powerScan, setPowerScan] = useState<TreeRow[] | null>(null);
-  const [powerLoading, setPowerLoading] = useState(false);
-  const powerRequest = useRef<AbortController | null>(null);
-
   const [preview, setPreview] = useState<TreePreview | null>(null);
   const focusNode = (nodeId: number, radius?: number) =>
     setCameraCmd((c) => ({ seq: c.seq + 1, kind: "focusNode", nodeId, radius }));
@@ -208,11 +204,15 @@ export function TreePanel() {
   const { data: result, error: pathError } = useAnalysis(loadPaths);
   const graph = result?.mode === "paths" ? result : null;
 
-  useEffect(() => {
-    setPowerScan(null);
-    setPowerLoading(false);
-    return () => powerRequest.current?.abort();
-  }, [scope, planTree, metric, includeSmall]);
+  const powerQuery = useMemo(() => catalog
+    ? (signal: AbortSignal) => planTree({ mode: "power", scope, metric, include_small: includeSmall }, signal)
+    : null, [catalog, scope, planTree, metric, includeSmall]);
+  const { data: scan, run: scanPower, pending: powerLoading, error: powerError } = useManualAnalysis(powerQuery);
+  const powerScan = scan?.mode === "power" ? scan.rows : null;
+  const handleScanNodePower = () => {
+    setHeatmapOn(true);
+    void scanPower();
+  };
 
   const hoverPath = useMemo(() => {
     const node = hover?.node;
@@ -248,23 +248,6 @@ export function TreePanel() {
       for (const id of path) next.add(id);
     }
     setPassiveNodes([...next].sort((a, b) => a - b));
-  };
-
-  const handleScanNodePower = async () => {
-    if (!catalog || !evalReport) return;
-    const ctrl = new AbortController();
-    powerRequest.current = ctrl;
-    setPowerLoading(true);
-    try {
-      const scan = await planTree({ mode: "power", scope, metric, include_small: includeSmall }, ctrl.signal);
-      if (ctrl.signal.aborted || scan.mode !== "power") return;
-      setPowerScan(scan.rows);
-      setHeatmapOn(true);
-    } catch {
-      if (!ctrl.signal.aborted) notify(t("tree.planError"), "negative");
-    } finally {
-      if (!ctrl.signal.aborted) setPowerLoading(false);
-    }
   };
 
   // Allocated Attribute Travel Nodes & Jewel Sockets
@@ -458,7 +441,7 @@ export function TreePanel() {
     for (const row of powerScan) {
       if (row.per_point > 0) {
         scores.set(row.ids.at(-1)!, row.per_point);
-        if (rank <= 5) {
+        if (row.complete && rank <= 5) {
           ranks.set(row.ids.at(-1)!, rank);
           rank += 1;
         }
@@ -518,7 +501,7 @@ export function TreePanel() {
           />
         ) : null}
 
-        {pathError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
+        {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
 
         {/* Floating Top Overlay: Search + Heatmap + Sidebar Toggle */}
         <div className="absolute top-3 left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10">
@@ -624,8 +607,7 @@ export function TreePanel() {
               disabled={powerLoading}
               onClick={() => {
                 if (!powerScan || powerScores.size === 0) {
-                  setHeatmapOn(true);
-                  void handleScanNodePower();
+                  handleScanNodePower();
                 } else {
                   setHeatmapOn((v) => !v);
                 }
@@ -778,7 +760,6 @@ export function TreePanel() {
                 variant="danger"
                 onClick={() => {
                   setPassiveNodes([...allocated].filter(isReward));
-                  setPowerScan(null);
                 }}
               >
                 <Trash2Icon className="size-3.5" />
@@ -843,7 +824,6 @@ export function TreePanel() {
                   onChange={(e) => {
                     userPickedMetricRef.current = true;
                     setMetric(e.target.value as MetricId);
-                  setPowerScan(null);
                   }}
                   className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none cursor-pointer"
                 >
@@ -927,7 +907,7 @@ export function TreePanel() {
                             type="button"
                             className="text-xs font-semibold text-fg hover:text-primary truncate text-left cursor-pointer flex items-center gap-1.5 min-w-0"
                           >
-                            {idx < 5 && row.per_point > 0 ? (
+                            {row.complete && idx < 5 && row.per_point > 0 ? (
                               <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
                                 {idx + 1}
                               </span>

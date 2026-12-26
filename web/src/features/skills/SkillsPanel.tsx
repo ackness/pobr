@@ -20,7 +20,7 @@ import {
 import { isSupportCompatibleWithSkill } from "../../engine/catalog";
 import { formatMetricValue } from "../../engine/format";
 import type { ParsedGemMeta } from "../../engine/pobXmlMeta";
-import { useManualAnalysis } from "../../engine/useEvaluation";
+import { useManualAnalysis } from "../../engine/useAnalysis";
 import { PlanReportTable } from "../shared/PlanReportTable";
 import type { MetricId, UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";

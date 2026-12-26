@@ -471,21 +471,20 @@ export interface SupportSpec {
   packet: SourcePacket;
 }
 
-export type BuildPatch =
+export type ScenarioPatch =
+  | { op: "set_condition"; condition: ConditionKey; active: boolean }
+  | { op: "set_scenario_var"; var: string; value: number }
+  | { op: "allocate_passive"; graph_id: number }
+  | { op: "deallocate_passive"; graph_id: number };
+
+export type SimulationPatch =
+  | ScenarioPatch
   | { op: "add_packet"; packet: SourcePacket }
   | { op: "remove_packet"; instance_id: string }
   | { op: "add_support"; support: SupportSpec }
   | { op: "remove_support"; id: string }
-  | { op: "set_condition"; condition: ConditionKey; active: boolean }
-  | { op: "set_scenario_var"; var: string; value: number }
-  | { op: "allocate_passive"; graph_id: number }
-  | { op: "deallocate_passive"; graph_id: number }
   | { op: "equip_base"; slot: SlotKind; base_id: string }
-  | { op: "unequip_base"; slot: SlotKind };
-
-// These probes are never committed by the scenario editor.
-export type SimulationPatch =
-  | BuildPatch
+  | { op: "unequip_base"; slot: SlotKind }
   | {
       op: "set_skill_group";
       skill_level: [string, number];
