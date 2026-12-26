@@ -1855,4 +1855,257 @@ Implicits: 0
         );
         assert!(import_build_code(&encode_pob_xml(&xml_bad_ent), Some(&pack), Some(&dec)).is_err());
     }
+
+    // Codex f64ddece #2: Multiple `<AttributeOverride>` siblings must all participate in conflict detection.
+    for ovs in [
+        r#"<AttributeOverride strNodes="168"/><AttributeOverride intNodes="168"/>"#,
+        r#"<AttributeOverride intNodes="168"/><AttributeOverride strNodes="168"/>"#,
+    ] {
+        let xml_mo = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="168"><Overrides>{ovs}</Overrides></Spec></Tree>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&xml_mo), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
+        assert!(!rep.complete);
+        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
+        approx(rep.metrics[&MetricId::MaxMana], 264.0, 1e-6);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_attribute_override")
+        );
+    }
+
+    // Codex f64ddece #3: Missing or duplicate active set / spec selectors must return Err.
+    for bad_sel in [
+        r#"<Items activeItemSet="9"><ItemSet id="1"/><ItemSet id="2"/></Items>"#,
+        r#"<Items activeItemSet="1"><ItemSet id="1"/><ItemSet id="1"/></Items>"#,
+        r#"<Skills activeSkillSet="9"><SkillSet id="1"/><SkillSet id="2"/></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items>"#,
+        r#"<Config activeConfigSet="9"><ConfigSet id="1"/></Config><Items activeItemSet="1"><ItemSet id="1"/></Items>"#,
+        r#"<Tree activeSpec="9"><Spec nodes="7218"/><Spec nodes="6287"/></Tree><Items activeItemSet="1"><ItemSet id="1"/></Items>"#,
+        r#"<Tree><Spec nodes="7218"/><Spec nodes="6287"/></Tree><Items activeItemSet="1"><ItemSet id="1"/></Items>"#,
+    ] {
+        let xml_sel = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      {bad_sel}
+    </PathOfBuilding2>"#
+        );
+        assert!(
+            import_build_code(&encode_pob_xml(&xml_sel), Some(&pack), Some(&dec)).is_err(),
+            "expected Err for bad selector: {bad_sel}"
+        );
+    }
+
+    // Codex f64ddece #4: Main `<Skill set1="false" set2="false" set3="false">` must NOT execute.
+    let xml_all_sets_off = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills>
+        <Skill set1="false" set2="false" set3="false">
+          <Gem skillId="LightningBoltPlayer" level="20"/>
+          <Gem skillId="SupportAddedChaosDamagePlayer"/>
+        </Skill>
+        <Skill>
+          <Gem skillId="LightningBoltPlayer" level="20"/>
+        </Skill>
+      </Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_off =
+        import_build_code(&encode_pob_xml(xml_all_sets_off), Some(&pack), Some(&dec)).unwrap();
+    let rep_off = Session::open_with_pack(imp_off.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_off.complete);
+    approx(rep_off.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+
+    // Codex f64ddece #5: XML attribute whitespace normalization (`\t`/`\n`), pure `\r` item EOL,
+    //                    order-independent duplicate `<Slot name>`, and unknown `<Slot name>`.
+    for (slot_attr, cr) in [("Ring\t1", false), ("Ring\n1", false), ("Ring 1", true)] {
+        let item_body = if cr {
+            "Rarity: RARE\rTest Ring\rIron Ring\rImplicits: 0\r+20 to maximum Life"
+        } else {
+            "Rarity: RARE\nTest Ring\nIron Ring\nImplicits: 0\n+20 to maximum Life"
+        };
+        let xml_ws = format!(
+            "<PathOfBuilding2><Build level=\"50\" className=\"Witch\" mainSocketGroup=\"1\"/>\
+             <Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills>\
+             <Items activeItemSet=\"1\"><Item id=\"1\">{item_body}</Item>\
+             <ItemSet id=\"1\"><Slot name=\"{slot_attr}\" itemId=\"1\"/></ItemSet></Items></PathOfBuilding2>"
+        );
+        let imp = import_build_code(&encode_pob_xml(&xml_ws), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MaxLife]);
+        assert!(
+            rep.complete,
+            "slot={slot_attr:?} cr={cr} unsup={:?}",
+            rep.coverage_gate.unsupported
+        );
+        approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
+    }
+    for pair in [
+        r#"<Slot name="Ring 1" itemId="1"/><Slot name="Ring	1" itemId="2"/>"#,
+        r#"<Slot name="Ring	1" itemId="2"/><Slot name="Ring 1" itemId="1"/>"#,
+    ] {
+        let xml_dup_slot = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: RARE
+Ring A
+Iron Ring
+Implicits: 0
++20 to maximum Life</Item>
+        <Item id="2">Rarity: RARE
+Ring B
+Iron Ring
+Implicits: 0
++40 to maximum Life</Item>
+        <ItemSet id="1">{pair}</ItemSet>
+      </Items>
+    </PathOfBuilding2>"#
+        );
+        let imp =
+            import_build_code(&encode_pob_xml(&xml_dup_slot), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MaxLife]);
+        assert!(!rep.complete);
+        approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "duplicate_equip_slot")
+        );
+    }
+    let xml_unk_slot = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: RARE
+Ring A
+Iron Ring
+Implicits: 0
++20 to maximum Life</Item>
+        <ItemSet id="1"><Slot name="Imaginary Slot" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_us = import_build_code(&encode_pob_xml(xml_unk_slot), Some(&pack), Some(&dec)).unwrap();
+    assert!(
+        imp_us
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unknown_equip_slot")
+    );
+
+    // Codex f64ddece #6: Strict XML 1.0 edge cases (illegal comments, `]]>`, control chars,
+    //                    invalid PI targets, misplaced/empty XMLDecl) & valid Unicode tags (`<测试/>`).
+    for bad_xml in [
+        " <?xml version=\"1.0\"?><PathOfBuilding2><Build level=\"50\"/></PathOfBuilding2>",
+        "<?xml?><PathOfBuilding2><Build level=\"50\"/></PathOfBuilding2>",
+        "<?xml version=\"1.0\"?><?xml version=\"1.0\"?><PathOfBuilding2><Build level=\"50\"/></PathOfBuilding2>",
+        "<PathOfBuilding2><!--a---><Build level=\"50\"/></PathOfBuilding2>",
+        "<PathOfBuilding2><Build level=\"50\"/><Notes>a]]>b</Notes></PathOfBuilding2>",
+        "<PathOfBuilding2><Build level=\"50\"/><Notes>\u{0001}</Notes></PathOfBuilding2>",
+        "<PathOfBuilding2><Build level=\"50\"/><Notes>\u{FFFE}</Notes></PathOfBuilding2>",
+        "<PathOfBuilding2><??><Build level=\"50\"/></PathOfBuilding2>",
+        "<PathOfBuilding2><?1?><Build level=\"50\"/></PathOfBuilding2>",
+    ] {
+        assert!(
+            import_build_code(&encode_pob_xml(bad_xml), Some(&pack), Some(&dec)).is_err(),
+            "expected Err for invalid XML 1.0: {bad_xml:?}"
+        );
+    }
+    let xml_unicode = "<PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Notes><测试/></Notes>\
+        <Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills>\
+        <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>";
+    let imp_uni = import_build_code(&encode_pob_xml(xml_unicode), Some(&pack), Some(&dec)).unwrap();
+    let rep_uni = Session::open_with_pack(imp_uni.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    assert!(rep_uni.complete);
+    approx(rep_uni.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+
+    // Codex f64ddece #7 (XML attrs): Invalid gem `quality`, `corruptLevel`, `enabled`, and `0` indices fail closed.
+    for (gem_attrs, expected_reason) in [
+        (
+            r#"skillId="LightningBoltPlayer" level="20" quality="abc""#,
+            "invalid_gem_quality",
+        ),
+        (
+            r#"skillId="LightningBoltPlayer" level="20" quality="-1""#,
+            "invalid_gem_quality",
+        ),
+        (
+            r#"skillId="LightningBoltPlayer" level="20" quality="65536""#,
+            "invalid_gem_quality",
+        ),
+        (
+            r#"skillId="LightningBoltPlayer" level="20" corruptLevel="abc""#,
+            "invalid_gem_corrupt_level",
+        ),
+        (
+            r#"skillId="SupportAddedChaosDamagePlayer" level="1" enabled="bogus""#,
+            "invalid_gem_enabled",
+        ),
+    ] {
+        let extra = if expected_reason == "invalid_gem_enabled" {
+            r#"<Gem skillId="LightningBoltPlayer" level="20"/>"#
+        } else {
+            ""
+        };
+        let xml_ga = format!(
+            r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Skills><Skill>{extra}<Gem {gem_attrs}/></Skill></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#
+        );
+        let imp = import_build_code(&encode_pob_xml(&xml_ga), Some(&pack), Some(&dec)).unwrap();
+        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::CombinedDps]);
+        assert!(!rep.complete, "expected incomplete for {gem_attrs}");
+        assert!(
+            rep.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == expected_reason),
+            "expected {expected_reason}, got {:?}",
+            rep.coverage_gate.unsupported
+        );
+        if expected_reason == "invalid_gem_enabled" {
+            approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
+        }
+    }
+    let xml_zero_idx = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="0"/>
+      <Skills><Skill mainActiveSkill="0"><Gem skillId="LightningBoltPlayer" level="20"/></Skill></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_zi = import_build_code(&encode_pob_xml(xml_zero_idx), Some(&pack), Some(&dec)).unwrap();
+    assert!(
+        imp_zi
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_main_socket_group")
+            && imp_zi
+                .build
+                .import_unsupported
+                .iter()
+                .any(|u| u.reason == "invalid_main_active_skill")
+    );
 }

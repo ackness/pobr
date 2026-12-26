@@ -62,10 +62,6 @@ pub struct CsdRecord {
     pub branches: Vec<CsdBranch>,
 }
 
-fn is_false(b: &bool) -> bool {
-    !*b
-}
-
 /// Native skill/support stat set preserving authored, inherited, ignored, quality, and type-filter data.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -93,7 +89,7 @@ pub struct SkillStatSetRecord {
     pub added_skill_types: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added_minion_skill_types: Vec<String>,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
     pub ignore_minion_types: bool,
 }
 
@@ -129,10 +125,8 @@ impl GamePack {
         let pack: Self =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid game-pack json: {e}"))?;
         let m = &pack.meta;
-        let v = m.schema_version;
-        (v == PACK_SCHEMA_VERSION).ok_or_else(|| {
-            format!("unsupported game-pack schema_version: {v} (expected {PACK_SCHEMA_VERSION})")
-        })?;
+        (m.schema_version == PACK_SCHEMA_VERSION)
+            .ok_or_else(|| format!("unsupported game-pack schema_version: {}", m.schema_version))?;
         (!m.game_patch.is_empty()).ok_or("game-pack meta.game_patch must be non-empty")?;
         (m.realm == "international").ok_or_else(|| {
             format!(
@@ -140,32 +134,35 @@ impl GamePack {
                 m.realm
             )
         })?;
-        is_valid_sha256_hex(&m.facts_sha256)
-            .ok_or("game-pack meta.facts_sha256 must be a 64-char hex digest")?;
+        is_valid_sha256_hex(&m.facts_sha256).ok_or("invalid game-pack meta.facts_sha256")?;
         pack.csd
             .iter()
             .all(|c| c.lang.is_none())
-            .ok_or("game-pack csd must contain only canonical English (lang = null) records")?;
-        for mv in &pack.monster_varieties {
-            let ok = mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
-                && [
+            .ok_or("game-pack csd must have lang = null")?;
+        if let Some(mv) = pack.monster_varieties.iter().find(|mv| {
+            !mv.resists.iter().all(|&r| (-1000..=1000).contains(&r))
+                || [
                     mv.life_mult,
                     mv.damage_mult,
                     mv.attack_speed_ms,
                     mv.attack_crit_bp,
                 ]
                 .into_iter()
-                .all(|x| x >= 0);
-            ok.ok_or_else(|| format!("monster_variety `{}` has out-of-range fields", mv.id))?;
+                .any(|x| x < 0)
+        }) {
+            return Err(format!(
+                "monster_variety `{}` has out-of-range fields",
+                mv.id
+            ));
         }
         pack.monster_levels
             .iter()
             .all(|m| m.minion_damage.is_finite() && m.minion_damage >= 0.0)
-            .ok_or("game-pack monster_levels has non-finite or negative minion_damage")?;
+            .ok_or("invalid monster_levels minion_damage")?;
         pack.skill_sets
             .iter()
             .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
-            .ok_or("game-pack skill_sets has non-finite constant_stats")?;
+            .ok_or("non-finite skill_sets constant_stats")?;
         Ok(pack)
     }
 

@@ -769,6 +769,127 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                 .iter()
                 .any(|u| u.reason == "missing_game_pack")
         );
+
+        // Codex f64ddece #1: Nonexistent passive in `passive_variant_overrides` must NOT enter
+        // `ranked`, and duplicate/conflicting variant overrides must be order-independent & fail closed.
+        let bad_var_sess = Session::open_with_pack(
+            BuildSpec {
+                passive_variant_overrides: vec![(9_999_999, 7218)],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let rep_bv =
+            pobr_planner::rank_passives(&bad_var_sess, &[9_999_999, 7218], MetricId::MaxLife, 10);
+        assert!(!rep_bv.baseline_complete);
+        assert!(rep_bv.ranked.is_empty());
+        assert_eq!(rep_bv.incomplete.len(), 2);
+
+        let var_eval = |ovs: Vec<(u32, u32)>| {
+            Session::open_with_pack(
+                BuildSpec {
+                    allocated_passives: vec![168],
+                    passive_variant_overrides: ovs,
+                    ..Default::default()
+                },
+                Arc::clone(&pack),
+            )
+            .unwrap()
+            .eval(&[MetricId::MaxLife, MetricId::MaxMana])
+        };
+        for (ovs, expected_reason) in [
+            (
+                vec![(168, 7218), (168, 6287)],
+                "conflicting_variant_override",
+            ),
+            (
+                vec![(168, 6287), (168, 7218)],
+                "conflicting_variant_override",
+            ),
+            (
+                vec![(168, 9_999_999), (168, 7218)],
+                "conflicting_variant_override",
+            ),
+            (
+                vec![(168, 7218), (168, 9_999_999)],
+                "conflicting_variant_override",
+            ),
+            (vec![(168, 7218), (168, 7218)], "duplicate_variant_override"),
+        ] {
+            let r = var_eval(ovs);
+            assert!(!r.complete);
+            assert!((r.metrics[&MetricId::MaxLife] - 1000.0).abs() < 1e-6);
+            assert!((r.metrics[&MetricId::MaxMana] - 300.0).abs() < 1e-6);
+            assert!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.reason == expected_reason),
+                "expected {expected_reason}, got {:?}",
+                r.coverage_gate.unsupported
+            );
+        }
+        // Invalid unallocated attribute override & invalid jewel-anoint socket fail closed too.
+        let r_unalloc_bad_attr = Session::open_with_pack(
+            BuildSpec {
+                passive_attribute_choices: vec![(9_999_999, "str".into())],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+        assert!(!r_unalloc_bad_attr.complete);
+        let r_bad_anoint_sock = Session::open_with_pack(
+            BuildSpec {
+                socketed_jewel_anoints: vec![(7218, vec![168])],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap()
+        .eval(&[MetricId::MaxLife]);
+        assert!(!r_bad_anoint_sock.complete);
+        assert!(
+            r_bad_anoint_sock
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "non_jewel_socket_node")
+        );
+
+        // Codex f64ddece #7 (packless): Pack-dependent fields must fail closed without a pack.
+        for b in [
+            BuildSpec {
+                socketed_jewel_anoints: vec![(344, vec![7218])],
+                ..Default::default()
+            },
+            BuildSpec {
+                passive_variant_overrides: vec![(168, 7218)],
+                ..Default::default()
+            },
+            BuildSpec {
+                linked_support_levels: vec![("SupportAddedChaosDamagePlayer".into(), 20)],
+                ..Default::default()
+            },
+            BuildSpec {
+                active_buff_qualities: vec![("TransiencePlayer".into(), 20)],
+                ..Default::default()
+            },
+        ] {
+            let sess = Session::open(b).unwrap();
+            let r = sess.eval(&[MetricId::MaxLife]);
+            assert!(!r.complete);
+            assert!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.reason == "missing_game_pack")
+            );
+            let rp = pobr_planner::rank_passives(&sess, &[7218], MetricId::MaxLife, 5);
+            assert!(!rp.baseline_complete && rp.ranked.is_empty());
+        }
     }
 }
 

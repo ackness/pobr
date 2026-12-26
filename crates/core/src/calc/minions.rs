@@ -65,14 +65,13 @@ pub(super) fn evaluate_minion(
     );
     let style = if !m.skill_types.is_empty() {
         let mask = super::skill_types_to_mask(&m.skill_types);
-        if (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0 {
-            mask | if m.is_spell {
-                TagMask::SPELL
-            } else {
-                TagMask::ATTACK
-            }
+        let need = (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0;
+        mask | if !need {
+            TagMask::NONE
+        } else if m.is_spell {
+            TagMask::SPELL
         } else {
-            mask
+            TagMask::ATTACK
         }
     } else if m.is_spell {
         TagMask::SPELL | TagMask::AREA
@@ -105,12 +104,12 @@ pub(super) fn evaluate_minion(
             elem_dmgs[dt.idx()].max(0.0)
         };
         let ctx = base_ctx | TagMask::damage_ctx(dt);
-        let is_elem = matches!(
+        let elem = matches!(
             dt,
             DamageType::Fire | DamageType::Cold | DamageType::Lightning
         );
         if base <= 0.0
-            || (is_elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
+            || (elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
             || (dt == DamageType::Chaos && mv.flag(FlagId::DealNoChaosDamage, ctx))
         {
             continue;
@@ -122,10 +121,10 @@ pub(super) fn evaluate_minion(
             let pdr = super::hit::phys_pdr(build.scenario.enemy_armour.max(0.0), pre_mit);
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
-            let res = (build.scenario.enemy_resists[dt.idx()]
+            let r = (build.scenario.enemy_resists[dt.idx()]
                 + build.scenario.enemy_exposures[dt.idx()])
             .clamp(-200.0, 90.0);
-            (1.0 - res / 100.0).max(0.0)
+            (1.0 - r / 100.0).max(0.0)
         };
         avg_hit += (pre_mit * mit * ev.mult(ModKey::EnemyDamageTaken, ctx)).max(0.0);
     }

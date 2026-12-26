@@ -110,16 +110,15 @@ pub(super) fn evaluate_survival(
         (0..3).for_each(|i| defs[k][i] += v[i]);
     };
     if !build.resolved_slot_defences.is_empty() {
-        build
-            .resolved_slot_defences
-            .iter()
-            .for_each(|(s, id, v)| accum(*s, id, *v));
+        for (s, id, v) in &build.resolved_slot_defences {
+            accum(*s, id, *v);
+        }
     } else {
         for (s, id) in &build.equipped_bases {
             if let Some((_, _, v)) = build
                 .item_armour_overrides
                 .iter()
-                .find(|(o, i, _)| o == s && i == id)
+                .find(|x| x.0 == *s && x.1 == *id)
             {
                 accum(*s, id, [v[0], v[1], v[2]]);
             }
@@ -167,23 +166,23 @@ pub(super) fn evaluate_survival(
     };
     snap.max_life = max_life;
 
-    let slot_bonus = |sk, k, pairs: &[(f64, TM)], s: &StatSnapshot| {
+    let slot_bonus = |sk, k, idx: usize, s: &StatSnapshot| {
         let v = mods.view(TargetSel::Player, s);
-        pairs
-            .iter()
-            .map(|&(base, m)| base * v.eval(sk, m, 0.0) / 100.0)
-            .sum::<f64>()
-            * v.more(k, none)
+        let sum = [
+            (b[idx], TM::BODY_ARMOUR),
+            (sh[idx], TM::SHIELD),
+            (f[idx], TM::FOCUS),
+        ]
+        .into_iter()
+        .filter(|&(base, _)| base > 0.0)
+        .map(|(base, m)| base * v.eval(sk, m, 0.0) / 100.0)
+        .sum::<f64>();
+        sum * v.more(k, none)
     };
     let eff_base_es = build.base_es + conv_life;
-    let es_pairs = [
-        (b[2], TM::BODY_ARMOUR),
-        (sh[2], TM::SHIELD),
-        (f[2], TM::FOCUS),
-    ];
     let v2 = mods.view(TargetSel::Player, &snap);
     let raw_es = v2.eval(K::EnergyShield, none, eff_base_es)
-        + slot_bonus(K::SlotEsPct, K::EnergyShield, &es_pairs, &snap);
+        + slot_bonus(K::SlotEsPct, K::EnergyShield, 2, &snap);
     let (max_es, eb_mana) = if has_eb {
         (0.0, (eff_base_es + v2.base(K::EnergyShield, none)).max(0.0))
     } else {
@@ -191,31 +190,19 @@ pub(super) fn evaluate_survival(
     };
     snap.max_es = max_es;
     let base_mana = build.base_mana + snap.intelligence.max(0.0) * 2.0 + eb_mana;
-    let max_mana = if has_bm {
+    snap.max_mana = if has_bm {
         0.0
     } else {
         mods.view(TargetSel::Player, &snap)
             .eval(K::Mana, none, base_mana)
     };
-    snap.max_mana = max_mana;
-
-    let arm_b = slot_bonus(
-        K::SlotArmourPct,
-        K::Armour,
-        &[(b[0], TM::BODY_ARMOUR), (sh[0], TM::SHIELD)],
-        &snap,
-    );
-    let eva_b = slot_bonus(
-        K::SlotEvasionPct,
-        K::Evasion,
-        &[(b[1], TM::BODY_ARMOUR), (sh[1], TM::SHIELD)],
-        &snap,
-    );
+    let max_mana = snap.max_mana;
+    let arm_b = slot_bonus(K::SlotArmourPct, K::Armour, 0, &snap);
+    let eva_b = slot_bonus(K::SlotEvasionPct, K::Evasion, 1, &snap);
     let v_def = mods.view(TargetSel::Player, &snap);
     let (armour, evasion) = if has_ir {
-        let ir_base =
-            build.base_armour + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);
-        ((v_def.eval(K::Armour, none, ir_base) + arm_b).max(0.0), 0.0)
+        let ir = build.base_armour + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);
+        ((v_def.eval(K::Armour, none, ir) + arm_b).max(0.0), 0.0)
     } else {
         (
             (v_def.eval(K::Armour, none, build.base_armour) + arm_b).max(0.0),
@@ -301,19 +288,17 @@ pub(super) fn evaluate_survival(
     let phys_rem = (1.0 - shift_sum.min(1.0)).max(0.0);
     let phys_arm = if armour_for_elem { 0.0 } else { armour };
     let ovw = build.scenario.enemy_phys_overwhelm;
-    let phys_mit = |raw: f64| {
-        if raw <= 0.0 {
+    let split_hit = |dmg: [f64; 5]| {
+        let p = dmg[0] * phys_rem;
+        let pm = if p <= 0.0 {
             0.0
         } else {
-            raw * (1.0 - phys_dr_with_overwhelm(phys_arm, raw, base_pdr, ovw)) * dt_mult
-        }
-    };
-    let split_hit = |dmg: [f64; 5]| {
-        let nc = phys_mit(dmg[0] * phys_rem)
-            + (0..3)
-                .map(|i| elem_mit(dmg[i + 1] + dmg[0] * phys_shift[i], i))
-                .sum::<f64>();
-        (nc, elem_mit(dmg[4] + dmg[0] * phys_shift[3], 3))
+            p * (1.0 - phys_dr_with_overwhelm(phys_arm, p, base_pdr, ovw)) * dt_mult
+        };
+        let em: f64 = (0..3)
+            .map(|i| elem_mit(dmg[i + 1] + dmg[0] * phys_shift[i], i))
+            .sum();
+        (pm + em, elem_mit(dmg[4] + dmg[0] * phys_shift[3], 3))
     };
     let drain_ratio = |t: f64, p: f64| {
         if t <= 0.0 {
@@ -339,12 +324,12 @@ pub(super) fn evaluate_survival(
         }
         if hi.is_finite() {
             for _ in 0..50 {
-                let mid = (lo + hi) * 0.5;
-                *(if drain_h(mid) >= 1.0 {
-                    &mut hi
+                let m = (lo + hi) * 0.5;
+                if drain_h(m) >= 1.0 {
+                    hi = m
                 } else {
-                    &mut lo
-                }) = mid;
+                    lo = m
+                };
             }
         }
         hi
@@ -394,27 +379,24 @@ pub(super) fn evaluate_survival(
         .filter(|a| deflect_pct > 0.0 && evasion > 0.0 && a.is_finite() && *a >= 0.0)
         .map_or(1.0, |acc| {
             let r = evasion * deflect_pct / 100.0;
-            let ch = if acc == 0.0 {
+            1.0 - if acc == 0.0 {
                 1.0
             } else {
                 (r / (r + 4.0 * acc)).clamp(0.0, 1.0)
-            };
-            1.0 - ch * deflect_red
+            } * deflect_red
         });
     let ehp = build
         .scenario
         .enemy_hit_damage
         .filter(|d| d.iter().all(|v| v.is_finite() && *v >= 0.0) && d.iter().sum::<f64>() > 0.0)
         .and_then(|dmg| {
-            let evade_pct = evade_chance?;
             let (nc, ch) = split_hit(dmg);
-            let total_drain =
-                (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
-            let hit_prob = ((1.0 - evade_pct / 100.0) * (1.0 - block_chance / 100.0)).max(1e-9);
-            Some(if total_drain == 0.0 {
+            let drain = (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
+            let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - block_chance / 100.0)).max(1e-9);
+            Some(if drain == 0.0 {
                 f64::INFINITY
             } else {
-                (dmg.iter().sum::<f64>() / total_drain) / hit_prob
+                (dmg.iter().sum::<f64>() / drain) / hp
             })
         });
 

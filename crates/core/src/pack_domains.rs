@@ -59,7 +59,7 @@ pub struct BaseItemRecord {
 /// Per-level scaling row for a granted effect from `GrantedEffectsPerLevel` + primary `StatSetsPerLevel`.
 /// `base_multiplier`, `attack_crit_chance`, and `spell_crit_chance` are `None` when no matching
 /// primary stat-set-per-level row exists (never silently zeroed).
-fn is_zero<T: PartialEq + Default>(v: &T) -> bool {
+pub(crate) fn is_zero<T: PartialEq + Default>(v: &T) -> bool {
     *v == T::default()
 }
 

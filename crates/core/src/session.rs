@@ -260,9 +260,7 @@ impl Session {
         let total = n
             .checked_mul(m)
             .filter(|&c| c <= MAX_BATCH_CELLS)
-            .ok_or_else(|| {
-                format!("eval_batch cell budget exceeded ({n} x {m} > {MAX_BATCH_CELLS})")
-            })?;
+            .ok_or_else(|| format!("eval_batch cell budget exceeded ({n} x {m})"))?;
         let (mut values, mut complete, mut unsupported_counts) = (
             Vec::with_capacity(total),
             Vec::with_capacity(n),
@@ -279,9 +277,7 @@ impl Session {
                 let raw = project_metric(&out, metric, &cand)
                     .ok()
                     .filter(|v| v.is_finite());
-                if raw.is_none() {
-                    bad += 1;
-                }
+                bad += usize::from(raw.is_none());
                 values.push(raw.unwrap_or(0.0));
             }
             complete.push(out.resolved.coverage_gate.is_complete() && bad == 0);

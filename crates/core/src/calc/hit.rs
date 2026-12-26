@@ -31,26 +31,22 @@ pub(crate) struct ResolvedHit {
 /// Local flat added physical applies before local `% increased physical damage` and quality.
 /// When `no_phys` is set, weapon base and local physical are zeroed while non-physical flats remain.
 pub(crate) fn settle_weapon_base(
-    base_phys_min: f64,
-    base_phys_max: f64,
-    mut local_add_min: [f64; 5],
-    mut local_add_max: [f64; 5],
+    w: &super::WeaponSpec,
+    (mut lo, mut hi): ([f64; 5], [f64; 5]),
     local_phys_inc_pct: f64,
     quality_pct: f64,
     no_phys: bool,
 ) -> (f64, [f64; 5], [f64; 5]) {
-    let mult = (1.0 + local_phys_inc_pct / 100.0).max(0.0) * (1.0 + quality_pct.max(0.0) / 100.0);
-    let (wp_min, wp_max) = if no_phys {
+    let m = (1.0 + local_phys_inc_pct / 100.0).max(0.0) * (1.0 + quality_pct.max(0.0) / 100.0);
+    (lo[0], hi[0]) = if no_phys {
         (0.0, 0.0)
     } else {
         (
-            (base_phys_min + local_add_min[0]).max(0.0) * mult,
-            (base_phys_max + local_add_max[0]).max(0.0) * mult,
+            (w.base_phys_min + lo[0]).max(0.0) * m,
+            (w.base_phys_max + hi[0]).max(0.0) * m,
         )
     };
-    local_add_min[0] = wp_min;
-    local_add_max[0] = wp_max;
-    ((wp_min + wp_max) * 0.5, local_add_min, local_add_max)
+    ((lo[0] + hi[0]) * 0.5, lo, hi)
 }
 
 /// Runs a single simultaneous conversion phase reading strictly from `input`
@@ -132,9 +128,7 @@ pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
     }
 }
 
-/// Applies PoE2 resistance penetration with the standard zero floor:
-/// enemy resistance is clamped to `[-200, 90]` first; penetration lowers it only
-/// when above `0` and never pushes it below `0`.
+/// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
 pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
     let r = resist.clamp(-200.0, 90.0);
     if r > 0.0 {

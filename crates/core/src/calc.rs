@@ -395,7 +395,6 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
             0.65
         };
     }
-
     let combined_dps = if raw_dps.is_finite() {
         raw_dps
     } else {
@@ -440,23 +439,20 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
             SourceDomain::Item { slot, .. } | SourceDomain::Clipboard { slot, .. } => slot,
             _ => SlotKind::Unknown,
         };
-        let bit = |on, b| if on { b } else { 0 };
-        let pkt_flags = build
+        let b = |on, f| if on { f } else { 0 };
+        let pkt_flags = *build
             .packet_targets
             .get(&pkt.instance_id.0)
-            .copied()
-            .unwrap_or_else(|| {
-                if is_sup {
-                    PKT_SKILL_SRC
-                        | bit(!build.deals_no_damage, PKT_PLAYER)
-                        | bit(build.minion.is_some(), PKT_MINION)
-                } else {
-                    PKT_PLAYER
-                        | bit(
-                            matches!(pkt.domain, SourceDomain::Skill { .. }),
-                            PKT_SKILL_SRC,
-                        )
-                }
+            .unwrap_or(&if is_sup {
+                PKT_SKILL_SRC
+                    | b(!build.deals_no_damage, PKT_PLAYER)
+                    | b(build.minion.is_some(), PKT_MINION)
+            } else {
+                PKT_PLAYER
+                    | b(
+                        matches!(pkt.domain, SourceDomain::Skill { .. }),
+                        PKT_SKILL_SRC,
+                    )
             });
         let (bound, pkt_gate) = registry.bind_packet(pkt);
         gate.merge(pkt_gate);
@@ -469,14 +465,14 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
     }
     let mut active_skill_stats = BTreeMap::new();
     if let Some(ss) = &build.skill_set {
-        let ignored: BTreeSet<&str> = ss.ignored_stats.iter().map(String::as_str).collect();
-        for (sid, val) in &ss.inherited_stats {
-            if !ignored.contains(sid.as_str()) {
-                active_skill_stats.insert(sid.clone(), (*val, StatOrigin::Inherited));
+        let ign: BTreeSet<&str> = ss.ignored_stats.iter().map(String::as_str).collect();
+        for (k, v) in &ss.inherited_stats {
+            if !ign.contains(k.as_str()) {
+                active_skill_stats.insert(k.clone(), (*v, StatOrigin::Inherited));
             }
         }
-        for (sid, val) in &ss.authored_stats {
-            active_skill_stats.insert(sid.clone(), (*val, StatOrigin::Authored));
+        for (k, v) in &ss.authored_stats {
+            active_skill_stats.insert(k.clone(), (*v, StatOrigin::Authored));
         }
     }
     ResolvedBuild {
@@ -509,12 +505,12 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let (mut global_added_ranges, mut conversions, mut rally_ratios, mut unexecuted) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut push_unexec = |bound: &BoundEffect| {
+    let push_unexec = |u: &mut Vec<crate::rules::UnsupportedEntry>, bound: &BoundEffect| {
         let (sid, v) = bound
             .slot_values
             .first()
             .map_or(("", 0.0), |s| (&s.stat_id, s.value));
-        unexecuted.log(bound.instance_id.0.clone(), sid, v, "unexecuted_mod_key");
+        u.log(bound.instance_id.0.clone(), sid, v, "unexecuted_mod_key");
     };
 
     for (slot, pkt_flags, bound) in &resolved.effects {
@@ -534,6 +530,12 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 })
                 && !(build.deals_no_damage && (is_skill_src || t == TargetSel::SupportedSkill))
                 && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
+        };
+        let mut check_hit = |ok: bool| {
+            if to_minion || !ok {
+                push_unexec(&mut unexecuted, bound);
+            }
+            ok
         };
         match &bound.op {
             EffectOp::Mod {
@@ -565,7 +567,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                     other => k.is_executed_on(other, *m, *req),
                 };
                 if !ok {
-                    push_unexec(bound);
+                    push_unexec(&mut unexecuted, bound);
                     continue;
                 }
                 if let crate::rules::ValueExpr::BasePlusPerVar { var, .. } = expr {
@@ -598,7 +600,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                                 .into_iter()
                                 .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
                                 .for_each(|dt| lw.pen[dt.idx()] += ev),
-                            _ => push_unexec(bound),
+                            _ => push_unexec(&mut unexecuted, bound),
                         }
                     }
                 } else {
@@ -634,32 +636,26 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 max_slot,
                 tags,
             } => {
-                let min_v = slot_v(*min_slot);
-                let max_v = bound.slot_values.get(*max_slot).map_or(min_v, |s| s.value);
+                let lo = slot_v(*min_slot);
+                let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
                 if *t == TargetSel::SelfItem && has_weapon {
-                    if let (Some(lo), Some(hi)) = (
-                        eval_tags(min_v, tags, &init_snap),
-                        eval_tags(max_v, tags, &init_snap),
+                    if let (Some(a), Some(b)) = (
+                        eval_tags(lo, tags, &init_snap),
+                        eval_tags(hi, tags, &init_snap),
                     ) {
                         let lw = local_w.entry(*slot).or_default();
-                        lw.add_min[el.idx()] += lo;
-                        lw.add_max[el.idx()] += hi;
+                        lw.add_min[el.idx()] += a;
+                        lw.add_max[el.idx()] += b;
                     }
-                } else {
-                    let p_ok = hit_p_ok(*t, *req, true);
-                    if to_minion || !p_ok {
-                        push_unexec(bound);
-                    }
-                    if p_ok {
-                        global_added_ranges.push(AddedRangeEntry {
-                            req: *req,
-                            exc: *exc,
-                            element: *el,
-                            min: min_v,
-                            max: max_v,
-                            tags: tags.clone(),
-                        });
-                    }
+                } else if check_hit(hit_p_ok(*t, *req, true)) {
+                    global_added_ranges.push(AddedRangeEntry {
+                        req: *req,
+                        exc: *exc,
+                        element: *el,
+                        min: lo,
+                        max: hi,
+                        tags: tags.clone(),
+                    });
                 }
             }
             EffectOp::CrossActorSnapshot {
@@ -682,11 +678,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 is_gain,
                 tags,
             } => {
-                let p_ok = hit_p_ok(*t, *req, false);
-                if to_minion || !p_ok {
-                    push_unexec(bound);
-                }
-                if p_ok {
+                if check_hit(hit_p_ok(*t, *req, false)) {
                     conversions.push(ConvEntry {
                         is_skill_phase: *t == TargetSel::SupportedSkill,
                         req: *req,
@@ -717,15 +709,8 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 SlotKind::WeaponOff => build.weapon_quality[1],
                 _ => 0.0,
             };
-            let (settled_weapon_phys, base_min, base_max) = hit::settle_weapon_base(
-                w.base_phys_min,
-                w.base_phys_max,
-                lw.add_min,
-                lw.add_max,
-                lw.phys_pct,
-                qual,
-                lw.no_phys,
-            );
+            let (settled_weapon_phys, base_min, base_max) =
+                hit::settle_weapon_base(w, (lw.add_min, lw.add_max), lw.phys_pct, qual, lw.no_phys);
             SettledWeapon {
                 slot: w.slot,
                 settled_weapon_phys,
@@ -897,12 +882,11 @@ fn resolve_5elem_hit(
             (true, Some(src)) => conv.gains[src.idx()][c.to.idx()] += pct,
             (true, None) => conv.gain_all_as[c.to.idx()] += pct,
             (false, Some(src)) => {
-                let m = if c.is_skill_phase {
+                (if c.is_skill_phase {
                     &mut conv.skill
                 } else {
                     &mut conv.global
-                };
-                m[src.idx()][c.to.idx()] += pct;
+                })[src.idx()][c.to.idx()] += pct;
             }
             (false, None) => {}
         }
@@ -1049,7 +1033,7 @@ fn stage3_hand_hits(
         ignore_poison_cap: w.ignore_poison_cap,
         base_poison_dps: w.base_poison_dps,
     };
-    let hands: Vec<HandHit> = if let Some(sp) = &build.spell_base {
+    let hands = if let Some(sp) = &build.spell_base {
         let m = [
             sp.base_phys,
             sp.base_fire,
@@ -1081,7 +1065,6 @@ fn stage3_hand_hits(
             })
             .collect()
     };
-
     let post_hit_in = PostHitInput {
         can_hit: !hands.is_empty(),
         is_panel_mode: build.scenario.is_panel_mode,
@@ -1166,7 +1149,8 @@ fn stage4_rates(
         }
     }
 
-    let (mut trigger_rates, mut total_trigger_rate) = (BTreeMap::new(), 0.0_f64);
+    let mut trigger_rates = BTreeMap::new();
+    let mut total_trigger_rate = 0.0_f64;
     if let Some(first) = build.triggers.first() {
         let shared = first.source_trigger_rate.max(0.0);
         let caps: Vec<_> = build
@@ -1184,8 +1168,9 @@ fn stage4_rates(
             1.0
         };
         for (id, cap) in caps {
-            total_trigger_rate += cap * budget;
-            trigger_rates.insert(id.to_owned(), cap * budget);
+            let r = cap * budget;
+            total_trigger_rate += r;
+            trigger_rates.insert(id.to_owned(), r);
         }
     }
     Rates {

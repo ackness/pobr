@@ -182,10 +182,7 @@ impl ModStore {
         };
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
-        for e in list {
-            if !ctx.matches(e.req, e.exc) {
-                continue;
-            }
+        for e in list.iter().filter(|e| ctx.matches(e.req, e.exc)) {
             let Some(v) = eval_tags(e.val, &e.tags, snap) else {
                 continue;
             };
@@ -198,9 +195,7 @@ impl ModStore {
                 AggMode::Flag => {}
             }
         }
-        for &g in grouped.values() {
-            more *= 1.0 + g / 100.0;
-        }
+        grouped.values().for_each(|&g| more *= 1.0 + g / 100.0);
         (base, inc, more, ov)
     }
 

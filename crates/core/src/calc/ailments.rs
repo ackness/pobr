@@ -44,7 +44,7 @@ pub(super) fn compute_ailments_dot(
         let (_, inc, more, _) = p.agg(ModKey::AilmentFaster, c);
         (1.0 + inc / 100.0).max(0.01) * more.max(0.01)
     };
-    let chance_terms = |c| {
+    let ch3 = |c| {
         let (b, i, m, _) = p.agg(ModKey::AilmentChance, c);
         (b, i, m)
     };
@@ -52,9 +52,9 @@ pub(super) fn compute_ailments_dot(
         [ign_ctx, bld_ctx, psn_ctx, shk_ctx].map(|c| p.mult(ModKey::AilmentEffect, c));
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
     let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, skill_ctx);
-    let (ignite_terms, shock_terms) = (chance_terms(ign_ctx), chance_terms(shk_ctx));
-    let (bleed_base, bleed_inc, bleed_more) = chance_terms(bld_ctx);
-    let raw_poison = threshold_chance(0.0, None, 0.0, chance_terms(psn_ctx));
+    let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
+    let (bleed_base, bleed_inc, bleed_more) = ch3(bld_ctx);
+    let raw_poison = threshold_chance(0.0, None, 0.0, ch3(psn_ctx));
     let flag = |f| p.flag(f, skill_ctx);
     let [b2p, p2b, lit_ign, all_psn, psn_crit, no_elem, no_chaos] = [
         FlagId::BleedBecomesPoison,
@@ -176,14 +176,15 @@ pub(super) fn compute_ailments_dot(
         hit_ign
     };
     let chaos_dot_dps = if !no_chaos && build.base_chaos_dot_dps > 0.0 {
-        let dot_ctx = TagMask::CHAOS
-            | TagMask::DOT
-            | if build.spell_dmg_applies_to_dot {
-                TagMask::SPELL
-            } else {
-                TagMask::NONE
-            };
-        (build.base_chaos_dot_dps * p.mult(ModKey::Damage, dot_ctx) * chaos_res * chaos_dt_m)
+        let sp = if build.spell_dmg_applies_to_dot {
+            TagMask::SPELL
+        } else {
+            TagMask::NONE
+        };
+        (build.base_chaos_dot_dps
+            * p.mult(ModKey::Damage, TagMask::CHAOS | TagMask::DOT | sp)
+            * chaos_res
+            * chaos_dt_m)
             .max(0.0)
     } else {
         0.0

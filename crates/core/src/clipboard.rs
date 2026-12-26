@@ -124,7 +124,7 @@ impl ClipboardDecoder {
             .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_LINES} lines"))?;
         Ok(lines
             .into_iter()
-            .map(|line| self.decode_line(line, locale, slot))
+            .map(|l| self.decode_line(l, locale, slot))
             .collect())
     }
 
@@ -211,10 +211,10 @@ impl ClipboardDecoder {
                 .or_else(|| narrow(|c| !c.any_local))
                 .unwrap_or(matches),
             SlotKind::Charm => {
-                narrow(|c| c.stat_ids.iter().all(|id| id.contains("charm"))).unwrap_or(matches)
+                narrow(|c| c.stat_ids.iter().all(|i| i.contains("charm"))).unwrap_or(matches)
             }
             SlotKind::Flask => {
-                narrow(|c| c.stat_ids.iter().all(|id| !id.contains("charm"))).unwrap_or(matches)
+                narrow(|c| c.stat_ids.iter().all(|i| !i.contains("charm"))).unwrap_or(matches)
             }
             _ => narrow(|c| !c.any_local).unwrap_or(matches),
         };
@@ -253,32 +253,33 @@ fn pack_local_map(pack: &GamePack) -> BTreeMap<&str, bool> {
 }
 
 fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandidate> {
-    if candidates.len() < 2 || candidates.iter().any(|c| c.slots.len() != 1) {
+    let first = candidates.first().filter(|_| candidates.len() >= 2)?;
+    if candidates.iter().any(|c| c.slots.len() != 1) {
         return None;
     }
     let (stem, val, local) = (
-        canonical_stem(&candidates[0].stat_ids[0]),
-        candidates[0].slots[0].value,
-        candidates[0].any_local,
+        canonical_stem(&first.stat_ids[0]),
+        first.slots[0].value,
+        first.any_local,
     );
-    let same = |c: &DecodeCandidate| {
+    if !candidates.iter().all(|c| {
         canonical_stem(&c.stat_ids[0]) == stem
             && c.any_local == local
             && (c.slots[0].value - val).abs() < 1e-9
-    };
-    if !candidates.iter().all(same) {
+    }) {
         return None;
     }
-    let is_aux = |id: &str| {
-        "essence_|map_|virtual_|natures_sustenance_"
-            .split('|')
-            .any(|p| id.starts_with(p))
-    };
     let by = |f: fn(&str) -> bool| candidates.iter().find(|c| f(&c.stat_ids[0]));
     by(|s| s.starts_with("additional_"))
         .or_else(|| by(|s| s.starts_with("base_") && !s.ends_with("_from_equipment")))
-        .or_else(|| candidates.iter().find(|c| !is_aux(&c.stat_ids[0])))
-        .or_else(|| candidates.first())
+        .or_else(|| {
+            by(|id| {
+                !"essence_|map_|virtual_|natures_sustenance_"
+                    .split('|')
+                    .any(|p| id.starts_with(p))
+            })
+        })
+        .or(Some(first))
         .cloned()
 }
 
@@ -342,8 +343,8 @@ fn normalize_text(input: &str) -> String {
             out.push(c);
         }
     }
-    out.replace("\\n", " ")
-        .split_whitespace()
+    let out = out.replace("\\n", " ");
+    out.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()

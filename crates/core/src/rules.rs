@@ -107,24 +107,20 @@ impl TagMask {
 
     /// Single-element requirement bit (without `ELEM`).
     pub const fn element_req(dt: DamageType) -> Self {
-        [
-            Self::PHYS,
-            Self::FIRE,
-            Self::COLD,
-            Self::LIGHTNING,
-            Self::CHAOS,
-        ][dt.idx()]
+        Self(1 << (39 + dt.idx()))
     }
 
     /// Context mask for a specific `DamageType`; elemental types also set `ELEM`.
     pub const fn damage_ctx(dt: DamageType) -> Self {
-        [
-            Self::PHYS,
-            Self::FIRE.union(Self::ELEM),
-            Self::COLD.union(Self::ELEM),
-            Self::LIGHTNING.union(Self::ELEM),
-            Self::CHAOS,
-        ][dt.idx()]
+        let e = if matches!(
+            dt,
+            DamageType::Fire | DamageType::Cold | DamageType::Lightning
+        ) {
+            Self::ELEM.0
+        } else {
+            0
+        };
+        Self((1 << (39 + dt.idx())) | e)
     }
 }
 
@@ -738,7 +734,7 @@ impl BindingRegistry {
             }
         };
         for (pattern, ops) in &self.multi {
-            let matched: Option<Vec<usize>> = pattern
+            let idxs: Option<Vec<usize>> = pattern
                 .iter()
                 .map(|w| {
                     packet
@@ -748,7 +744,7 @@ impl BindingRegistry {
                         .position(|(i, s)| !consumed[i] && s.stat_id == *w)
                 })
                 .collect();
-            if let Some(idxs) = matched {
+            if let Some(idxs) = idxs {
                 let slots = idxs
                     .into_iter()
                     .map(|i| {
@@ -759,12 +755,11 @@ impl BindingRegistry {
                 emit(ops, slots);
             }
         }
-        for (idx, slot) in packet.slots.iter().enumerate() {
-            if consumed[idx] {
+        for (i, slot) in packet.slots.iter().enumerate() {
+            if consumed[i] {
                 continue;
             }
             if let Some(ops) = self.single.get(&slot.stat_id) {
-                consumed[idx] = true;
                 emit(ops, vec![slot.clone()]);
             } else {
                 gate.unsupported
