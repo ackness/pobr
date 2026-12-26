@@ -8,7 +8,6 @@ import {
   type SimulationPatch,
   type BuildSpec,
   type EngineAdapter,
-  type EvalReport,
   type HealthResponse,
   type MetricId,
   type PlanRequest,
@@ -39,21 +38,11 @@ export function useEvaluation(
 ) {
   const { locale } = useI18n();
   const [apiBase, setApiBaseState] = useState<string>(readInitialApiBase);
-  const [result, setResult] = useState<{
-    build: BuildSpec;
-    report: EvalReport;
-    adapter: EngineAdapter;
-  } | null>(null);
-  const [evalLoading, setEvalLoading] = useState(false);
-  const [evalError, setEvalError] = useState<string | null>(null);
-  const [lastEvalMs, setLastEvalMs] = useState<number | null>(null);
   const [recentDeltas, setRecentDeltas] = useState<Partial<Record<MetricId, number>>>({});
   const [deltaRevision, setDeltaRevision] = useState(0);
 
   const [whatIfPatches, setWhatIfPatches] = useState<ScenarioPatch[]>([]);
 
-  const evalSeq = useRef(0);
-  const evalAbort = useRef<AbortController | null>(null);
   const prevMetricsRef = useRef<{
     stageKey: string;
     metrics: Partial<Record<MetricId, number>>;
@@ -89,69 +78,40 @@ export function useEvaluation(
     }
   }, [apiBase, health.run]);
 
-  const runEval = useCallback(async () => {
-    if (!hasContent) {
-      setResult(null);
-      setEvalLoading(false);
-      setEvalError(null);
-      return;
-    }
-    evalAbort.current?.abort();
-    const controller = new AbortController();
-    evalAbort.current = controller;
-    const seq = ++evalSeq.current;
-    setEvalLoading(true);
-    setEvalError(null);
-    const t0 = performance.now();
-    try {
-      const metrics = selectEvalMetrics(build);
-      const report = await adapter.eval(build, metrics, controller.signal);
-      if (seq === evalSeq.current && !controller.signal.aborted) {
-        setLastEvalMs(Math.round(performance.now() - t0));
-        const prev = prevMetricsRef.current;
-        if (prev && prev.stageKey === stageKey) {
-          const deltas: Partial<Record<MetricId, number>> = {};
-          let changed = false;
-          for (const key of Object.keys(report.metrics) as MetricId[]) {
-            const curVal = report.metrics[key];
-            const prevVal = prev.metrics[key];
-            if (
-              typeof curVal === "number" &&
-              typeof prevVal === "number" &&
-              Math.abs(curVal - prevVal) > 1e-4
-            ) {
-              deltas[key] = curVal - prevVal;
-              changed = true;
-            }
-          }
-          if (changed) {
-            setRecentDeltas(deltas);
-            setDeltaRevision((r) => r + 1);
-          }
-        } else {
-          setRecentDeltas({});
-        }
-        prevMetricsRef.current = { stageKey, metrics: report.metrics };
-        setResult({ build, report, adapter });
-      }
-    } catch (err) {
-      if (seq === evalSeq.current && !controller.signal.aborted) {
-        setEvalError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (seq === evalSeq.current) setEvalLoading(false);
-    }
-  }, [adapter, build, hasContent, stageKey]);
+  const evalSpec = useCallback(
+    (spec: BuildSpec, signal?: AbortSignal) =>
+      adapter.eval(spec, selectEvalMetrics(spec), signal),
+    [adapter],
+  );
+
+  const request = useMemo(() => hasContent ? async (signal: AbortSignal) => {
+    const start = performance.now();
+    const report = await evalSpec(build, signal);
+    return { report, ms: Math.round(performance.now() - start), stageKey };
+  } : null, [build, evalSpec, hasContent, stageKey]);
+  const { run: runEval, data, error: evalError, pending } = useManualAnalysis(request);
+  const evalLoading = !!request && !data && evalError == null;
+  useEffect(() => {
+    if (!evalLoading || pending) return;
+    const timer = window.setTimeout(() => void runEval(), 80);
+    return () => window.clearTimeout(timer);
+  }, [runEval, evalLoading, pending]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void runEval();
-    }, 80);
-    return () => {
-      window.clearTimeout(timer);
-      evalAbort.current?.abort();
-    };
-  }, [runEval]);
+    if (!data) return;
+    const { metrics } = data.report;
+    const prev = prevMetricsRef.current;
+    const deltas: Partial<Record<MetricId, number>> = {};
+    if (prev?.stageKey === data.stageKey) {
+      for (const key of Object.keys(metrics) as MetricId[]) {
+        const cur = metrics[key], old = prev.metrics[key];
+        if (cur != null && old != null && Math.abs(cur - old) > 1e-4) deltas[key] = cur - old;
+      }
+    }
+    prevMetricsRef.current = { stageKey: data.stageKey, metrics };
+    setRecentDeltas(deltas);
+    if (Object.keys(deltas).length) setDeltaRevision((r) => r + 1);
+  }, [data]);
 
   const evalBatch = useCallback(
     async (patches: SimulationPatch[][], metrics: MetricId[], signal?: AbortSignal) => {
@@ -170,12 +130,6 @@ export function useEvaluation(
     (patches: SimulationPatch[], metrics: MetricId[], signal?: AbortSignal) =>
       adapter.whatIf(build, patches, metrics, signal),
     [adapter, build],
-  );
-
-  const evalSpec = useCallback(
-    (spec: BuildSpec, signal?: AbortSignal) =>
-      adapter.eval(spec, selectEvalMetrics(spec), signal),
-    [adapter],
   );
 
   const addWhatIfPatch = useCallback((patch: ScenarioPatch) => {
@@ -216,12 +170,11 @@ export function useEvaluation(
       engineMode,
       healthState,
       refreshHealth: health.run,
-      lastEvalMs,
+      lastEvalMs: data?.ms ?? null,
       hasContent,
       recentDeltas,
       deltaRevision,
-      evalReport: result?.report ?? null,
-      evalCurrent: result?.build === build && result.adapter === adapter,
+      evalReport: data?.report ?? null,
       evalLoading,
       evalError,
       runEval,

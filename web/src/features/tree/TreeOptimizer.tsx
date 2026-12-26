@@ -27,7 +27,7 @@ export function TreeOptimizer({
 }: Props) {
   const { t } = useI18n();
   const {
-    evalCurrent, catalog, evalReport, evalLoading, evalError, planTree,
+    catalog, evalReport, planTree,
     localizePassive, setPassiveNodes,
   } = useBuild();
   const [mode, setMode] = useState<"add" | "refund" | "swap">("add");
@@ -35,13 +35,13 @@ export function TreeOptimizer({
   const refund = mode === "refund";
   const swap = mode === "swap";
   const request = useMemo(() => {
-    if (!catalog || !evalCurrent || evalReport?.metrics[metric] == null) return null;
+    if (!catalog || evalReport?.metrics[metric] == null) return null;
     const options = { metric, scope: { ...scope, protected_ids: [...filledSockets] } };
     return (signal: AbortSignal) => planTree(
       refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
       signal,
     );
-  }, [catalog, evalCurrent, evalReport, metric, scope, filledSockets, planTree, refund, budget, swap]);
+  }, [catalog, evalReport, metric, scope, filledSockets, planTree, refund, budget, swap]);
   const { data, run: calculate, pending: busy, error, clear: reset } = useManualAnalysis(request);
   const plan = data?.mode === "route" ? data : null;
   const rows = data?.mode === "refund" ? data.rows : null;
@@ -106,7 +106,7 @@ export function TreeOptimizer({
       ) : null}
       {mode !== "add" ? <p className="text-muted leading-relaxed">{t("tree.refundHint")}</p> : null}
       <Button variant="primary" className="w-full"
-        disabled={busy || evalLoading || Boolean(evalError) || !request || (mode !== "add" && scope.start_node == null)}
+        disabled={busy || !request || (mode !== "add" && scope.start_node == null)}
         onClick={() => void run()}>
         {busy ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <RouteIcon className="size-3.5" />}
         {busy ? t("tree.routeRunning") : t(runKey, { count: budget })}

@@ -35,7 +35,7 @@ export function TopBar() {
     activeRoute, setActiveRoute, translateName,
     builds, activeBuildId, selectBuild, stages, activeStageId, selectStage,
     baseline, pinBaseline, clearBaseline,
-    hasContent, evalCurrent, evalError, evalLoading,
+    hasContent, evalReport,
     canUndo, canRedo, undo, redo,
   } = useBuild();
   const nav = useRef<HTMLElement>(null);
@@ -61,7 +61,7 @@ export function TopBar() {
     label: t(baseline ? "cmd.actionClearBaseline" : "cmd.actionPinBaseline"),
     icon: BookmarkIcon,
     run: baseline ? clearBaseline : () => pinBaseline(),
-    disabled: !baseline && (!hasContent || !evalCurrent || !!evalError || evalLoading),
+    disabled: !baseline && !evalReport,
   };
   const buildOptions = builds.map((b) => ({
     id: b.id, label: translateName(b.name),

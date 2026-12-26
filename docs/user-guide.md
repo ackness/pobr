@@ -18,6 +18,8 @@ The workspace saves locally. If saving fails, export important stages before clo
 
 **Skills** compares support gems against the selected skill group. Candidates with incomplete coverage appear separately. A warning counts newly unsupported effects even if a different unsupported effect was removed. **Items** lets you change equipment. **Tree** lets you edit passives and socket jewels. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
 
+In **Compare**, choose a saved stage or pin the current results. The table shows current values minus the reference. Each side keeps its own coverage warning. If a target calculation fails, retry it before reading the differences. Equipment differences count duplicate bases separately.
+
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 
 In **Tree → Jewels**, select a radius jewel. Violet circles show equipped ranges. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.

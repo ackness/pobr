@@ -48,6 +48,7 @@ export interface WorkspaceState {
 }
 
 export interface BaselineSnapshot {
+  complete: boolean;
   label: string;
   build: BuildSpec;
   metrics: Partial<Record<MetricId, number>>;

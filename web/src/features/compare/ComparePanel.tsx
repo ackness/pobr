@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useAnalysis } from "../../engine/useAnalysis";
 import { BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -34,7 +35,7 @@ interface CompareOption {
   id: string;
   label: string;
   build: BuildSpec;
-  cachedMetrics?: Partial<Record<MetricId, number>>;
+  cached?: Pick<EvalReport, "metrics" | "complete">;
 }
 
 export function ComparePanel() {
@@ -45,6 +46,7 @@ export function ComparePanel() {
     activeStageId,
     build,
     evalReport,
+    evalError,
     baseline,
     pinBaseline,
     evalSpec,
@@ -61,7 +63,7 @@ export function ComparePanel() {
         id: "__baseline__",
         label: t("compare.targetBaseline", { label: baseline.label }),
         build: baseline.build,
-        cachedMetrics: baseline.metrics,
+        cached: baseline,
       });
     }
     for (const b of builds) {
@@ -80,47 +82,16 @@ export function ComparePanel() {
       }
     }
     return out;
-  }, [baseline, builds, activeBuildId, activeStageId, t]);
+  }, [baseline, builds, activeBuildId, activeStageId, t, translateName]);
 
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
-  const [targetReport, setTargetReport] = useState<EvalReport | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const selected =
-    options.find((o) => o.id === selectedId) ?? options[0] ?? null;
-
-  useEffect(() => {
-    if (!selected) {
-      setTargetReport(null);
-      return;
-    }
-    if (selected.cachedMetrics) {
-      setTargetReport({
-        complete: true,
-        metrics: selected.cachedMetrics,
-        coverage_gate: {
-          modeled_slots: 0,
-          no_combat_slots: 0,
-          unsupported: [],
-          ambiguous: [],
-        },
-        active_skill_stats: {},
-        trigger_rates: {},
-      });
-      return;
-    }
-    const ctrl = new AbortController();
-    setLoading(true);
-    void evalSpec(selected.build, ctrl.signal)
-      .then((rep) => {
-        if (!ctrl.signal.aborted) setTargetReport(rep);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!ctrl.signal.aborted) setLoading(false);
-      });
-    return () => ctrl.abort();
-  }, [selected, evalSpec]);
+  const selected = options.find((o) => o.id === selectedId) ?? options[0];
+  const target = selected?.cached ? null : selected?.build;
+  const analysis = useAnalysis(useMemo(() =>
+    target ? (signal: AbortSignal) => evalSpec(target, signal) : null,
+    [target, evalSpec],
+  ));
+  const targetReport = selected?.cached ?? analysis.data;
 
   if (!selected) {
     return (
@@ -132,7 +103,7 @@ export function ComparePanel() {
           {t("compare.noTarget")}
         </p>
         <div className="flex items-center justify-center gap-2">
-          <Button variant="primary" size="sm" onClick={() => pinBaseline()}>
+          <Button variant="primary" size="sm" disabled={!evalReport} onClick={() => pinBaseline()}>
             <BookmarkIcon className="size-3.5" />
             {t("compare.pinNow")}
           </Button>
@@ -157,18 +128,14 @@ export function ComparePanel() {
   const addedPassives = [...curPassives].filter((id) => !refPassives.has(id));
   const removedPassives = [...refPassives].filter((id) => !curPassives.has(id));
 
-  const curBases = new Set(
-    (build.equipped_bases ?? []).map(([s, b]) => `${s}:${b}`),
-  );
-  const refBases = new Set(
-    (selected.build.equipped_bases ?? []).map(([s, b]) => `${s}:${b}`),
-  );
-  const addedBases = (build.equipped_bases ?? []).filter(
-    ([s, b]) => !refBases.has(`${s}:${b}`),
-  );
-  const removedBases = (selected.build.equipped_bases ?? []).filter(
-    ([s, b]) => !curBases.has(`${s}:${b}`),
-  );
+  // Remove one match at a time: both rings can have the same base.
+  const removedBases = [...(selected.build.equipped_bases ?? [])];
+  const addedBases = (build.equipped_bases ?? []).filter(([slot, base]) => {
+    const match = removedBases.findIndex(([s, b]) => slot === s && base === b);
+    if (match < 0) return true;
+    removedBases.splice(match, 1);
+    return false;
+  });
 
   return (
     <div className="space-y-5">
@@ -194,15 +161,23 @@ export function ComparePanel() {
               </option>
             ))}
           </select>
-          {loading ? (
+          {analysis.pending ? (
             <LoaderCircleIcon className="size-4 animate-spin text-primary" />
           ) : null}
         </div>
       </div>
 
+      {analysis.error && (
+        <div role="alert" className="flex items-center justify-between gap-3 text-negative text-sm">
+          <span className="wrap-anywhere">{t("compare.colTarget")} · {analysis.error}</span>
+          <Button size="sm" variant="outline" onClick={analysis.run}>{t("results.retry")}</Button>
+        </div>
+      )}
+      {evalError && <p role="alert" className="text-sm text-negative">{t("compare.colCurrent")} · {evalError}</p>}
+
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(20rem,0.9fr)] gap-5 items-start">
         {/* Metric Comparison Table */}
-        <section className="rounded-app border border-border bg-surface overflow-hidden">
+        <section className="rounded-app border border-border bg-surface overflow-x-auto">
           <table className="w-full border-collapse text-xs">
             <thead className="bg-surface-raised text-muted">
               <tr className="border-b border-border text-left">
@@ -211,9 +186,11 @@ export function ComparePanel() {
                 </th>
                 <th className="py-2.5 px-3 font-medium text-right">
                   {t("compare.colTarget")}
+                  {targetReport?.complete === false && <Badge variant="warning" className="ms-1">{t("plan.incomplete")}</Badge>}
                 </th>
                 <th className="py-2.5 px-3 font-medium text-right">
                   {t("compare.colCurrent")}
+                  {evalReport?.complete === false && <Badge variant="warning" className="ms-1">{t("plan.incomplete")}</Badge>}
                 </th>
                 <th className="py-2.5 px-3 font-medium text-right">
                   {t("compare.colDelta")}

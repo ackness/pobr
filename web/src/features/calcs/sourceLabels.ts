@@ -20,8 +20,7 @@ export function useSourceLabels(active: boolean) {
   const {
     build,
     catalog,
-    evalReport,
-    evalCurrent,
+    evalReport: report,
     slotItemIds,
     slotItemTexts,
     jewelSocketItemIds,
@@ -30,7 +29,6 @@ export function useSourceLabels(active: boolean) {
     localizeSkill,
     localizePassive,
   } = useBuild();
-  const report = evalCurrent ? evalReport : null;
   const index = useMemo(
     () =>
       active && report

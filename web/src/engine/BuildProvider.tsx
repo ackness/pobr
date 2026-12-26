@@ -142,7 +142,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       setBaseline({
         label: label || `${activeBuild.name} / ${activeStage.name}`,
         build: cloneBuildSpec(build),
-        metrics: { ...evalReport.metrics },
+        metrics: evalReport.metrics,
+        complete: evalReport.complete,
       });
       notify(t("results.baselinePinned"), "positive");
     },

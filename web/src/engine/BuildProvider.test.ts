@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
+import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
@@ -487,6 +488,52 @@ test("What-If only displays results for the current patches, build and adapter",
   }
 });
 
+const partialReport: EvalReport = {
+  complete: false,
+  metrics: { combined_dps: 1 },
+  coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+  active_skill_stats: {},
+  trigger_rates: {},
+};
+
+test("comparison keeps pinned coverage and hides stale or failed target results", async () => {
+  const { root, container, close } = createWorkbench();
+  let ctx!: ReturnType<typeof useBuild>;
+  function Probe() { ctx = useBuild(); return h(ComparePanel); }
+  const delayed = Promise.withResolvers<EvalReport>();
+  let compare = false;
+  const adapter = {
+    async health() { return { status: "ok" }; },
+    async eval() { return compare ? delayed.promise : partialReport; },
+  };
+  const select = (i: number) => act(async () => {
+    const target = container.querySelector("select")!;
+    target.value = target.options[i]!.value;
+    target.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  const firstMetric = () => container.querySelector("tbody td:nth-child(2)")?.textContent;
+  try {
+    await act(async () => root.render(h(I18nProvider, null, h(BuildProvider, { adapterOverride: adapter }, h(Probe)))));
+    await act(async () => ctx.setMainSkill("First"));
+    await act(async () => { await ctx.runEval(); });
+    await act(async () => ctx.pinBaseline());
+    await act(async () => ctx.duplicateStage());
+    await act(async () => { await ctx.runEval(); });
+    const pinned = firstMetric();
+    expect(pinned).toContain("1");
+    expect(container.querySelector("thead th:nth-child(2) span")).not.toBeNull();
+    compare = true;
+    await select(1);
+    expect(firstMetric()).not.toBe(pinned);
+    await act(async () => delayed.reject(new Error("comparison failed")));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("comparison failed");
+    expect(firstMetric()).not.toBe(pinned);
+    await select(0);
+    expect(firstMetric()).toBe(pinned);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  } finally { await close(); }
+});
+
 test("base rankings follow the paper slot, metric and build and keep incomplete rows separate", async () => {
   const { container, root, close } = createWorkbench();
   let ctx!: ReturnType<typeof useBuild>;
@@ -495,15 +542,7 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
   let signal: AbortSignal | undefined;
   const adapter = {
     async health() { return { status: "ok" }; },
-    async eval(): Promise<EvalReport> {
-      return {
-        complete: false,
-        metrics: { combined_dps: 1 },
-        coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
-        active_skill_stats: {},
-        trigger_rates: {},
-      };
-    },
+    async eval() { return partialReport; },
     plan(req: PlanRequest, abort?: AbortSignal) {
       plans.push(req);
       signal = abort;

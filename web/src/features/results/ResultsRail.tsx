@@ -118,7 +118,7 @@ export function ResultsRail() {
   const { t, locale } = useI18n();
   const {
     activeRoute, setActiveRoute, hasContent, build,
-    evalReport, evalCurrent, evalLoading, evalError, runEval,
+    evalReport: report, evalError, runEval,
     baseline, pinnedMetrics, togglePinMetric, recentDeltas,
     engineMode, healthState, refreshHealth, lastEvalMs,
   } = useBuild();
@@ -131,7 +131,6 @@ export function ResultsRail() {
     return () => wide.removeEventListener("change", reset);
   }, [activeRoute]);
 
-  const report = evalCurrent && !evalError && !evalLoading ? evalReport : null;
   const metrics = report?.metrics ?? {};
   const hero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0
     ? "minion_dps" : "combined_dps";
@@ -207,7 +206,7 @@ export function ResultsRail() {
     });
   }
 
-  const details = open && evalReport && !evalError && (
+  const details = open && hasContent && !evalError && (
     <div aria-busy={!report} className="space-y-3">
       {pinned.length > 0 && (
         <RailSection title={t("results.pinnedMetrics")}>{rows(pinned, true)}</RailSection>
