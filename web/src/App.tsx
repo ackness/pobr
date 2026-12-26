@@ -1,6 +1,7 @@
 import { lazy, useEffect, useRef, useState } from "react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
 import { AsyncPanel } from "./components/ui/AsyncPanel";
+import { Button } from "./components/ui/Button";
 import { looksLikePlanner } from "./engine/buildExchange";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
 import {
@@ -71,6 +72,8 @@ function WorkbenchShell() {
     activeRoute,
     setActiveRoute,
     importBuildCode,
+    saveError,
+    retrySave,
     toast,
     notify,
   } = useBuild();
@@ -150,6 +153,17 @@ function WorkbenchShell() {
       </a>
 
       <TopBar />
+
+      {saveError && (
+        <div role="alert" className="shrink-0 flex items-center justify-between gap-3 border-b border-warning/40 bg-surface px-3 py-2 text-xs text-warning">
+          {t(saveError === "read" ? "library.loadFailed" : "library.saveFailed")}
+          <Button size="sm" variant="outline" onClick={() => {
+            if (saveError === "write" || window.confirm(t("library.confirmReplace"))) retrySave();
+          }}>
+            {t(saveError === "read" ? "library.replaceSaved" : "results.retry")}
+          </Button>
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         <div

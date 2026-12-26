@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { isMainThread, Worker, workerData } from "node:worker_threads";
 import { Window } from "happy-dom";
 import { act, createElement } from "react";
-import { WORKBENCH_ROUTES } from "./engine/BuildProvider";
+import { ENEMY_TIER_SCENARIOS, WORKBENCH_ROUTES } from "./engine/BuildProvider";
 import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
 import { createBlankBuild } from "./engine/presets";
 import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
@@ -11,7 +11,7 @@ import { MESSAGES, formatMessage } from "./i18n";
 
 // The SDK binds shortcuts to the document at import, and the catalog caches its first request.
 if (isMainThread) {
-  for (const scenario of ["navigation and focus", "live stats and retry"]) {
+  for (const scenario of ["navigation and focus", "live stats and retry", "storage recovery"]) {
     test(`workbench: ${scenario}`, async () => {
       const worker = new Worker(import.meta.path, { workerData: scenario });
       expect(await once(worker, "exit")).toEqual([0]);
@@ -21,15 +21,20 @@ if (isMainThread) {
   const window = new Window({ width: 390, height: 844, url: "https://app.test/" });
   const { document } = window;
   const en = MESSAGES.en;
+  const recovery = workerData === "storage recovery";
   const withBuild = workerData === "live stats and retry";
   let failure = false;
   window.localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
-  if (withBuild) {
+  if (withBuild || recovery) {
     const stage = createBlankStage({ ...createBlankBuild(), skill_level: ["Test", 20] });
+    const build = { id: "a", name: "A", activeStageId: stage.id, stages: recovery ? [null, stage] : [stage] };
     window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
-      activeId: "a", builds: [{ id: "a", name: "A", activeStageId: stage.id, stages: [stage] }],
+      activeId: "a", builds: [build],
     }));
   }
+  const { getItem, setItem } = window.localStorage;
+  const stored = () => getItem(WORKSPACE_STORAGE_KEY)!;
+  const original = stored();
   Object.assign(window.HTMLElement.prototype, {
     showPopover() {}, hidePopover() {}, checkVisibility: () => true,
     getClientRects: () => [new window.DOMRect(0, 0, 20, 20)],
@@ -65,11 +70,62 @@ if (isMainThread) {
       key, [modifier]: mod, isComposing, bubbles: true, cancelable: true, composed: true,
     }));
   });
+  const selectMapping = async () => {
+    const tier = find("aside select");
+    await act(async () => {
+      tier.value = "mapping";
+      tier.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+    return tier;
+  };
   try {
     const rail = find("aside");
     const toggle = find('aside > [data-slot="collapsible-trigger"]');
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    if (withBuild) {
+    if (recovery) {
+      const notice = () => document.querySelector('[role="alert"]');
+      const retry = () => act(async () => notice()!.querySelector("button")!.click());
+      expect(stored()).toBe(original);
+      await act(async () => toggle.click());
+      const tier = await selectMapping();
+      window.confirm = () => false;
+      await retry();
+      expect(stored()).toBe(original);
+      let full = true;
+      Object.defineProperty(window.localStorage, "setItem", {
+        value(key: string, value: string) {
+          if (full && key === WORKSPACE_STORAGE_KEY) throw new DOMException("Full", "QuotaExceededError");
+          setItem(key, value);
+        },
+      });
+      window.confirm = () => true;
+      await retry();
+      expect(stored()).toBe(original);
+      await key("z", true);
+      expect(tier.value).toBe("boss");
+      full = false;
+      await retry();
+      expect(notice()).toBeNull();
+      const savedLevel = () => JSON.parse(stored()).builds[0].stages[0].build.scenario.enemy_level;
+      expect(savedLevel()).toBe(ENEMY_TIER_SCENARIOS.boss.enemy_level);
+      await key("y", true);
+      expect(savedLevel()).toBe(ENEMY_TIER_SCENARIOS.mapping.enemy_level);
+      const valid = stored();
+      for (const raw of ["", "{", '{"builds":[]}', null]) {
+        setItem(WORKSPACE_STORAGE_KEY, raw ?? valid);
+        if (raw === null) {
+          Object.defineProperty(window.localStorage, "getItem", {
+            value(key: string) {
+              if (key === WORKSPACE_STORAGE_KEY) throw new DOMException("Blocked", "SecurityError");
+              return getItem(key);
+            },
+          });
+        }
+        await act(async () => root.render(createElement(App, { key: raw ?? "blocked" })));
+        expect(notice()).not.toBeNull();
+        expect(stored()).toBe(raw ?? valid);
+      }
+    } else if (withBuild) {
       await act(async () => { await window.happyDOM.waitUntilComplete(); });
       const incomplete = formatMessage("en", "topbar.coverageIncomplete", { count: 1 });
       expect(rail.textContent).toContain(incomplete);
@@ -81,11 +137,7 @@ if (isMainThread) {
       expect(pin.getAttribute("aria-pressed")).toBe("true");
       expect(rail.textContent).toContain(en["results.pinnedMetrics"]);
       failure = true;
-      const tier = find("aside select");
-      await act(async () => {
-        tier.value = "mapping";
-        tier.dispatchEvent(new window.Event("change", { bubbles: true }));
-      });
+      const tier = await selectMapping();
       expect(rail.textContent).toContain(en["results.evaluating"]);
       expect(rail.textContent).not.toContain("1,234");
       await act(async () => { await window.happyDOM.waitUntilComplete(); });
