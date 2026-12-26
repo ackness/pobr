@@ -2,16 +2,16 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { handleImportRequest } from "./public/_worker.js";
+import { handleApiRequest } from "./public/_worker.js";
 
-function importProxyPlugin(): Plugin {
+function apiProxyPlugin(): Plugin {
   const middleware = (
     req: IncomingMessage,
     res: ServerResponse,
     next: () => void,
   ) => {
     const rawUrl = req.url ?? "";
-    if (!rawUrl.startsWith("/api/import/")) {
+    if (!rawUrl.startsWith("/api/import/") && !rawUrl.startsWith("/api/trade/")) {
       next();
       return;
     }
@@ -46,7 +46,7 @@ function importProxyPlugin(): Plugin {
               ? Buffer.concat(chunks)
               : undefined,
         });
-        const webRes = await handleImportRequest(webReq);
+        const webRes = await handleApiRequest(webReq);
         if (!webRes) {
           next();
           return;
@@ -60,7 +60,7 @@ function importProxyPlugin(): Plugin {
         res.setHeader("content-type", "application/json");
         res.end(
           JSON.stringify({
-            error: err instanceof Error ? err.message : "Import proxy error.",
+            error: err instanceof Error ? err.message : "API proxy error.",
           }),
         );
       }
@@ -68,7 +68,7 @@ function importProxyPlugin(): Plugin {
   };
 
   return {
-    name: "pobr-import-proxy",
+    name: "pobr-api-proxy",
     configureServer(server) {
       server.middlewares.use(middleware);
     },
@@ -79,7 +79,7 @@ function importProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), importProxyPlugin()],
+  plugins: [react(), tailwindcss(), apiProxyPlugin()],
   server: {
     port: 5173,
     proxy: {
