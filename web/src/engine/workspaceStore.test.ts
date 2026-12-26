@@ -217,26 +217,17 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
 
   test("replaces imported slot packets cleanly without double-counting and cleans PoE2 markup", () => {
     const base = createBlankBuild("Druid");
-    base.packets = [
-      {
-        instance_id: "import_item_17_1_1",
-        domain: { kind: "item", slot: "weapon_main" },
-        slots: [{ stat_id: "spell_damage_+%", value: 50, is_local: false }],
-        provenance: { entity_id: "import_item_17", origin: "authored" },
-      },
-      {
-        instance_id: "import_item_17_2_2",
-        domain: { kind: "item", slot: "weapon_main" },
-        slots: [{ stat_id: "cast_speed_+%", value: 20, is_local: false }],
-        provenance: { entity_id: "import_item_17", origin: "authored" },
-      },
-      {
-        instance_id: "import_item_5_1_1",
-        domain: { kind: "item", slot: "armour" },
-        slots: [{ stat_id: "base_maximum_life", value: 100, is_local: false }],
-        provenance: { entity_id: "import_item_5", origin: "authored" },
-      },
-    ];
+    const imported = [
+      ["import_item_17_1_1", "import_item_17", "weapon_main", "spell_damage_+%", 50],
+      ["import_item_17_2_2", "import_item_17", "weapon_main", "cast_speed_+%", 20],
+      ["import_item_5_1_1", "import_item_5", "armour", "base_maximum_life", 100],
+    ] as const;
+    base.packets = imported.map(([instance_id, entity_id, slot, stat_id, value]) => ({
+      instance_id,
+      domain: { kind: "item", slot },
+      slots: [{ stat_id, value, is_local: false }],
+      provenance: { entity_id, origin: "authored" },
+    }));
 
     const replaced = setPaperSlotPacket(
       base,
