@@ -36,7 +36,7 @@ function validLeague(s) {
     typeof s === "string" &&
     s.length <= 128 &&
     !!s.trim() &&
-    !/^[.]+$|[\/\\?#\x00-\x1f]/.test(s.trim())
+    !/^\s*\.+\s*$|[/\\?#\p{Cc}]/u.test(s)
   );
 }
 

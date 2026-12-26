@@ -81,6 +81,8 @@ describe("anonymous Trade2 proxy", () => {
         { category: "abc" },
         { league: ".." },
         { league: "x/y" },
+        { league: "x\u0000y" },
+        { league: "x\u007fy" },
         { stats: [{ id: "x", min: 2 }] },
         { price: { max: -5 } },
         { league: "a".repeat(20000) },
