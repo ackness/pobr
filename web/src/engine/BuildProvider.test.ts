@@ -10,8 +10,9 @@ import { SkillsPanel } from "../features/skills/SkillsPanel";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
+import { parseRawItemText } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
-import { WORKSPACE_STORAGE_KEY } from "./workspaceStore";
+import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
   CandidatePlanReport,
@@ -63,6 +64,8 @@ function createWorkbench() {
   return { container, root, button, close };
 }
 
+const stored = () => window.localStorage.getItem(WORKSPACE_STORAGE_KEY)!;
+
 function workspaceTabs() {
   const app = createWorkbench();
   const tabs: Record<string, ReturnType<typeof useBuild>> = {};
@@ -74,7 +77,17 @@ function workspaceTabs() {
   const open = (...ids: string[]) => act(async () => app.root.render(h(I18nProvider, null,
     ids.map((id) => h(BuildProvider, { key: id, adapterOverride }, h(Probe, { id }))),
   )));
-  return { ...app, tabs, open };
+  const { setItem } = window.localStorage;
+  const quotaFull = (full: boolean) => Object.defineProperty(window.localStorage, "setItem", {
+    configurable: true,
+    value: full ? () => { throw new DOMException("Full", "QuotaExceededError"); } : setItem,
+  });
+  const restore = (file: Blob) => act(async () => {
+    const picker = app.container.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!;
+    Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+    picker.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  return { ...app, tabs, open, restore, quotaFull };
 }
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
@@ -114,9 +127,110 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   }
 });
 
+test("undo and redo keep later notes and vault edits and ignore no-op changes", async () => {
+  const { open, tabs, close } = workspaceTabs();
+  try {
+    await open("a");
+    const item = parseRawItemText("item", "Rarity: NORMAL\nAxe");
+    await act(async () => {
+      tabs.a.updatePoolStats({ level: 20 });
+      tabs.a.setNotes("keep");
+      tabs.a.upsertVaultItem(item);
+      tabs.a.undo();
+    });
+    expect(tabs.a.build.level).toBe(1);
+    expect(tabs.a.notes).toBe("keep");
+    expect(tabs.a.vaultItems).toEqual([item]);
+    await act(async () => {
+      tabs.a.setNotes("new");
+      tabs.a.deleteVaultItem(item.id);
+      tabs.a.selectSkillGroup("missing");
+      tabs.a.redo();
+    });
+    expect(tabs.a.build.level).toBe(20);
+    expect(tabs.a.notes).toBe("new");
+    expect(tabs.a.vaultItems).toEqual([]);
+    await act(async () => {
+      tabs.a.replaceBuild(createBlankBuild(), "Imported");
+      tabs.a.setNotes("import notes");
+      tabs.a.undo();
+    });
+    expect(tabs.a.notes).toBe("new");
+    await act(async () => tabs.a.redo());
+    expect(tabs.a.notes).toBe("import notes");
+    await act(async () => {
+      tabs.a.setAscendancyName("Titan");
+      tabs.a.setClassName("Witch");
+      tabs.a.setAscendancyName("");
+      tabs.a.undo();
+    });
+    expect(tabs.a.ascendancyName).toBe("Titan");
+  } finally { await close(); }
+});
+
+test("malformed edits, partial recovery and failed replacements leave storage intact", async () => {
+  const { open, tabs, quotaFull, close } = workspaceTabs();
+  try {
+    await open("a");
+    const saved = stored();
+    const remote = JSON.parse(saved);
+    const [good] = remote.builds[0].stages;
+    const broken = { ...good.build, scenario: { conditions: [null] } };
+    await act(async () => tabs.a.replaceBuild(broken));
+    expect(tabs.a.saveError).toBe("write");
+    expect(stored()).toBe(saved);
+    await act(async () => tabs.a.undo());
+    // A corrupt duplicate must not hide the healthy stage that follows it.
+    remote.builds[0].stages.unshift({ ...good, build: broken });
+    const raw = JSON.stringify(remote);
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, raw);
+    await act(async () => tabs.a.setNotes("local"));
+    expect(tabs.a.saveError).toBe("read");
+    expect(tabs.a.notes).toBe("local");
+    expect(stored()).toBe(raw);
+    await open("b");
+    expect(tabs.b.stages).toEqual([good]);
+    expect(tabs.b.activeStageId).toBe(good.id);
+    expect(tabs.b.saveError).toBe("read");
+    quotaFull(true);
+    await act(async () => { expect(tabs.b.retrySave()).toBe(false); });
+    quotaFull(false);
+    await act(async () => tabs.b.setNotes("unsaved"));
+    expect(stored()).toBe(raw);
+    expect(tabs.b.saveError).toBe("read");
+    await act(async () => { tabs.b.retrySave(); });
+    expect(JSON.parse(stored()).builds[0].stages[0].notes).toBe("unsaved");
+  } finally { await close(); }
+});
+
+test.each(["local", "remote", "batched"])("a late restore preserves newer %s edits", async (kind) => {
+  const { open, tabs, restore, quotaFull, close } = workspaceTabs();
+  try {
+    await open("a");
+    await act(async () => tabs.a.updatePoolStats({ level: 42 }));
+    await open("a", "b");
+    window.confirm = () => true;
+    const read = Promise.withResolvers<string>();
+    await restore({ size: 1, text: () => read.promise } as Blob);
+    const id = kind === "remote" ? "b" : "a";
+    quotaFull(kind === "local"); // Local edits may not have reached storage.
+    if (kind !== "batched") await act(async () => tabs[id].setNotes(id));
+    quotaFull(false);
+    const saved = stored();
+    await act(async () => {
+      if (kind === "batched") tabs.a.setNotes(id);
+      read.resolve(workspaceBackup(createBlankWorkspace("late")));
+    });
+    if (kind === "batched") expect(JSON.parse(stored()).builds[0].stages[0].notes).toBe(id);
+    else expect(stored()).toBe(saved);
+    expect(tabs.a.build.level).toBe(42);
+    expect(tabs.a.canUndo).toBe(true);
+    expect(tabs[id].notes).toBe(id);
+  } finally { await close(); }
+});
+
 test("tabs merge independent edits and can back up unsaved changes after a conflict", async () => {
-  const { open, tabs, button, container, close } = workspaceTabs();
-  const stored = () => window.localStorage.getItem(WORKSPACE_STORAGE_KEY)!;
+  const { open, tabs, button, restore, quotaFull, close } = workspaceTabs();
   const download = spyOn(URL, "createObjectURL");
   try {
     await open("a");
@@ -142,21 +256,18 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
     expect(stored()).toBe(original);
     window.HTMLAnchorElement.prototype.click = () => {};
     await act(async () => button("workspace.backup").click());
-    const picker = container.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!;
-    Object.defineProperty(picker, "files", { get: () => [download.mock.calls[0][0]] });
     await act(async () => tabs.a.updatePoolStats({ level: 42 }));
-    const { setItem } = window.localStorage;
-    for (const action of ["cancel", "full", "restore"]) {
+    const attempt = async (action: "cancel" | "full" | "restore") => {
       window.confirm = () => action !== "cancel";
-      Object.defineProperty(window.localStorage, "setItem", {
-        configurable: true,
-        value: action === "full" ? () => { throw new DOMException("Full", "QuotaExceededError"); } : setItem,
-      });
-      await act(async () => { picker.dispatchEvent(new window.Event("change", { bubbles: true })); });
+      quotaFull(action === "full");
+      await restore(download.mock.calls[0][0] as Blob);
       expect(tabs.a.canUndo).toBe(action !== "restore");
       expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
       if (action !== "restore") expect(stored()).toBe(original);
-    }
+    };
+    await attempt("cancel");
+    await attempt("full");
+    await attempt("restore");
     await act(async () => tabs.b.createBuild("stale"));
     expect(tabs.b.saveError).toBe("conflict");
     expect(JSON.parse(stored()).builds[1].stages[1].notes).toBe("unsaved");
@@ -222,7 +333,7 @@ for (const [format, code, first, second, packet] of [
         skill_level: ["First", 20],
         weapon_quality: [15, 0],
         equipped_bases: [["weapon_main", "Axe"]],
-        packets: [{ instance_id: packet, slots: [] }],
+        packets: [{ instance_id: packet, domain: { kind: "item", slot: "weapon_main" }, slots: [] }],
         import_unsupported: [{ instance_id: packet, stat_id: "unknown", value: 1, reason: "unmatched_item_line" }],
         use_max_charges: [true, true, true],
         radius_jewel_grants: [[42, 840, true, "damage_+%", 5]],
@@ -299,6 +410,7 @@ for (const [format, code, first, second, packet] of [
       expect(ctx.slotItemIds.weapon1).toBe(second);
       expect(ctx.build.scenario?.conditions).toContain("weapon_set_two");
       expect(ctx.build.packets).toEqual([]);
+      expect(ctx.saveError).toBeNull();
       expect(ctx.build.import_unsupported).toEqual(format === "PoB2"
         ? [{ instance_id: "ui_slot:weapon1", stat_id: "item_lines", value: 1, reason: "unresolved_item_lines" }]
         : []);
@@ -344,7 +456,9 @@ for (const [format, code, first, second, packet] of [
       const checks = container.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
       expect(checks).toHaveLength(2);
       expect(checks[0].checked).toBe(format === "PoB2");
-      for (const check of checks) if (!check.checked) await act(async () => check.click());
+      await act(async () => {
+        for (const check of checks) if (!check.checked) check.click();
+      });
       expect(ctx.build).toBe(before);
       expect(ctx.skillGroups.every((g) => g.includeInFullDps)).toBe(true);
       expect(container.querySelector("tfoot td")?.textContent).toBe("200.0");
@@ -403,17 +517,17 @@ for (const [format, code, first, second, packet] of [
         expect(ctx.skillGroups).toHaveLength(2);
         expect(ctx.build.skill_level).toEqual(imported.build.skill_level);
         const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
-        const before = ctx.activeBuildId;
+        const previousId = ctx.activeBuildId;
         await act(async () => { await ctx.importBuildCode(new File([native], "Saved.json"), "new"); });
-        expect(ctx.activeBuildId).not.toBe(before);
+        expect(ctx.activeBuildId).not.toBe(previousId);
         expect(ctx.activeBuildName).toBe("Saved");
         expect(ctx.build.level).toBe(58);
         const delayed = Promise.withResolvers<string>();
         const pending = ctx.importBuildCode({ name: "Late.json", size: 5, text: () => delayed.promise } as File);
-        await act(async () => ctx.selectBuild(before));
+        await act(async () => ctx.selectBuild(previousId));
         delayed.resolve(native);
         await expect(pending).rejects.toThrow();
-        expect(ctx.activeBuildId).toBe(before);
+        expect(ctx.activeBuildId).toBe(previousId);
         expect(ctx.build.level).not.toBe(58);
       }
     } finally {
@@ -469,7 +583,7 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
     });
     expect(ctx.build.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_custom_mods", value: 2 });
     const applied = ctx.build;
-    for (const result of [[], [unmatched], [{ ...resolved, slots: [] }], null]) {
+    const preservesDraft = async (result: LineDecode[] | null) => {
       await submit("unknown");
       await act(async () => result ? request.resolve(result) : request.reject(new Error("offline")));
       expect(ctx.build).toBe(applied);
@@ -477,7 +591,11 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
       expect(draft().value).toBe("unknown");
       if (result) expect(ctx.toast?.tone).toBe("negative");
       else expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    }
+    };
+    await preservesDraft([]);
+    await preservesDraft([unmatched]);
+    await preservesDraft([{ ...resolved, slots: [] }]);
+    await preservesDraft(null);
     await submit("  ");
     expect(ctx.toast?.tone).toBe("positive");
     expect(ctx.customModsText).toBe("");
@@ -762,7 +880,8 @@ test("skill ranking sends all native links in one planner request without editin
     await act(async () => button("skills.rankAction").click());
     expect(plans).toHaveLength(1);
     expect(plans[0].kind).toBe("supports");
-    expect(plans[0].candidates.map((c) => (c as { gem: string }).gem).sort()).toEqual(["OtherSupport", "SupportTest"]);
+    const gems = plans[0].candidates.map((c) => (c as { gem: string }).gem);
+    expect(gems.toSorted()).toEqual(["OtherSupport", "SupportTest"]);
     expect(ctx.build).toBe(before);
   } finally {
     await close();
