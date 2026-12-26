@@ -6,7 +6,6 @@ import {
   type MetricId,
   type SlotKind,
   type SourcePacket,
-  type SupportSpec,
   type UiBaseItem,
   type UiSlotGroup,
 } from "./types";
@@ -19,6 +18,7 @@ export type PaperSlotId =
   | "ring1"
   | "bodyarmour"
   | "ring2"
+  | "ring3"
   | "gloves"
   | "belt"
   | "boots"
@@ -27,10 +27,22 @@ export type PaperSlotId =
   | "charm1"
   | "charm2"
   | "charm3"
+  | "charm4"
+  | "charm5"
   | "arm1"
   | "arm2"
   | "leg1"
-  | "leg2";
+  | "leg2"
+  | "squire_weapon1"
+  | "squire_weapon2"
+  | "squire_helmet"
+  | "squire_bodyarmour"
+  | "squire_gloves"
+  | "squire_boots";
+
+export function isSquireSlot(slot: PaperSlotId): boolean {
+  return slot.startsWith("squire_");
+}
 
 export interface PaperSlotMeta {
   id: PaperSlotId;
@@ -38,7 +50,7 @@ export interface PaperSlotMeta {
   allowedGroups: readonly UiSlotGroup[];
   labelKey: TranslationKey;
   shortLabel: string;
-  section: "body" | "utility" | "limb";
+  section: "body" | "utility" | "limb" | "squire" | "extra";
 }
 
 export const PAPER_SLOTS: readonly PaperSlotMeta[] = [
@@ -57,10 +69,19 @@ export const PAPER_SLOTS: readonly PaperSlotMeta[] = [
   { id: "charm2", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm2", shortLabel: "C2", section: "utility" },
   { id: "charm3", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm3", shortLabel: "C3", section: "utility" },
   { id: "flask2", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask2", shortLabel: "F2", section: "utility" },
+  { id: "ring3", engineSlot: "jewellery", allowedGroups: ["ring"], labelKey: "paper.ring3", shortLabel: "R3", section: "extra" },
+  { id: "charm4", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm4", shortLabel: "C4", section: "extra" },
+  { id: "charm5", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm5", shortLabel: "C5", section: "extra" },
   { id: "arm1", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm1", shortLabel: "Arm1", section: "limb" },
   { id: "arm2", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm2", shortLabel: "Arm2", section: "limb" },
   { id: "leg1", engineSlot: "armour", allowedGroups: ["leg"], labelKey: "paper.leg1", shortLabel: "Leg1", section: "limb" },
   { id: "leg2", engineSlot: "armour", allowedGroups: ["leg"], labelKey: "paper.leg2", shortLabel: "Leg2", section: "limb" },
+  { id: "squire_weapon1", engineSlot: "weapon_main", allowedGroups: ["weapon_main"], labelKey: "paper.squire_weapon1", shortLabel: "SW1", section: "squire" },
+  { id: "squire_helmet", engineSlot: "armour", allowedGroups: ["helmet"], labelKey: "paper.squire_helmet", shortLabel: "SHlm", section: "squire" },
+  { id: "squire_weapon2", engineSlot: "weapon_off", allowedGroups: ["shield", "focus", "quiver", "weapon_main"], labelKey: "paper.squire_weapon2", shortLabel: "SW2", section: "squire" },
+  { id: "squire_bodyarmour", engineSlot: "armour", allowedGroups: ["body"], labelKey: "paper.squire_bodyarmour", shortLabel: "SBdy", section: "squire" },
+  { id: "squire_gloves", engineSlot: "armour", allowedGroups: ["gloves"], labelKey: "paper.squire_gloves", shortLabel: "SGlv", section: "squire" },
+  { id: "squire_boots", engineSlot: "armour", allowedGroups: ["boots"], labelKey: "paper.squire_boots", shortLabel: "SBt", section: "squire" },
 ] as const;
 
 export const PAPER_SLOT_MAP = new Map<PaperSlotId, PaperSlotMeta>(
@@ -104,25 +125,6 @@ export function hasBuildContent(build: BuildSpec): boolean {
   );
 }
 
-export function buildSupportSpec(
-  id: string,
-  slots: Array<{ stat_id: string; value: number; is_local?: boolean }>,
-): SupportSpec {
-  return {
-    id,
-    packet: {
-      instance_id: `support:${id}`,
-      domain: { kind: "skill", effect_id: id, set_id: "support" },
-      slots: slots.map((slot) => ({
-        stat_id: slot.stat_id,
-        value: slot.value,
-        is_local: slot.is_local ?? false,
-      })),
-      provenance: { entity_id: id, origin: "authored" },
-    },
-  };
-}
-
 /**
  * Selects metrics safe to evaluate without causing spurious scenario missing-input errors.
  * `evade_chance` requires `enemy_accuracy`; `ehp` requires both `enemy_accuracy` and `enemy_hit_damage`.
@@ -146,12 +148,7 @@ export function cloneBuildSpec(build: BuildSpec): BuildSpec {
   return structuredClone(build);
 }
 
-export function shortBaseName(baseId: string): string {
-  const parts = baseId.split("/");
-  return parts[parts.length - 1] || baseId;
-}
-
-export function inferSlotGroup(
+function inferSlotGroup(
   slot: SlotKind,
   baseId: string,
   baseById?: ReadonlyMap<string, UiBaseItem>,
@@ -222,13 +219,13 @@ export function assignBasesToPaperSlots(
     } else if (group === "amulet") {
       claim(["amulet"], entry);
     } else if (group === "ring") {
-      claim(["ring1", "ring2"], entry);
+      claim(["ring1", "ring2", "ring3"], entry);
     } else if (group === "belt") {
       claim(["belt"], entry);
     } else if (group === "flask") {
       claim(["flask1", "flask2"], entry);
     } else if (group === "charm") {
-      claim(["charm1", "charm2", "charm3"], entry);
+      claim(["charm1", "charm2", "charm3", "charm4", "charm5"], entry);
     } else if (group === "arm") {
       claim(["arm1", "arm2"], entry);
     } else if (group === "leg") {
@@ -264,6 +261,8 @@ export function setPaperSlotBase(
   baseId: string,
   baseById?: ReadonlyMap<string, UiBaseItem>,
 ): BuildSpec {
+  // Squire gear lives in Minion packets (`ui_slot:squire_*`), never player's equipped_bases.
+  if (isSquireSlot(paperSlot)) return cloneBuildSpec(build);
   const next = cloneBuildSpec(build);
   const current = [...(next.equipped_bases ?? [])];
   const assigned = assignBasesToPaperSlots(current, baseById);
@@ -284,7 +283,11 @@ function matchesSlotPacket(
   importedItemId?: string,
 ): boolean {
   if (instanceId === `ui_slot:${paperSlot}`) return true;
-  if (importedItemId && instanceId.startsWith(`import_item_${importedItemId}_`)) {
+  if (
+    importedItemId &&
+    (instanceId.startsWith(`import_item_${importedItemId}_`) ||
+      instanceId.startsWith(`import_squire_${importedItemId}_`))
+  ) {
     return true;
   }
   return false;

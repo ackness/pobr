@@ -116,12 +116,12 @@ export function RawBuildPanel() {
 
         <div aria-live="polite" className="min-h-4 text-xs">
           {parseError && (
-            <p className="text-negative m-0 font-mono">
+            <p className="text-negative font-mono">
               {t("json.invalid", { error: parseError })}
             </p>
           )}
           {!parseError && statusMessage && (
-            <p className="text-positive m-0">{statusMessage}</p>
+            <p className="text-positive">{statusMessage}</p>
           )}
         </div>
 

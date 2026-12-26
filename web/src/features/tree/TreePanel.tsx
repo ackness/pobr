@@ -20,7 +20,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import { cleanPoeMarkup, formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import {
   isVisibleTreeNode,
   planMultiPointRoute,
@@ -67,6 +67,7 @@ export function TreePanel() {
     setClassName,
     localizePassive,
     localizeAscendancy,
+    translateMod,
     setPassiveNodes,
     setAttributeChoice,
     setJewelSocketPackets,
@@ -445,9 +446,9 @@ export function TreePanel() {
               ) : null}
             </div>
             {(hover.node.stats ?? []).length > 0 ? (
-              <ul className="m-0 p-0 list-none space-y-0.5 text-[11px] text-fg-subtle">
+              <ul className="p-0 list-none space-y-0.5 text-[11px] text-fg-subtle">
                 {hover.node.stats!.slice(0, 6).map((s, i) => (
-                  <li key={i}>{cleanPoeMarkup(s)}</li>
+                  <li key={i}>{translateMod(s)}</li>
                 ))}
               </ul>
             ) : null}
@@ -651,7 +652,7 @@ export function TreePanel() {
             evalReport &&
             !evalReport.complete &&
             evalReport.coverage_gate.unsupported.length > 0 ? (
-              <p className="text-[11px] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 m-0 leading-relaxed">
+              <p className="text-[11px] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
                 {t("tree.baselineUnmodeledHint", {
                   count: evalReport.coverage_gate.unsupported.length,
                 })}
@@ -715,7 +716,7 @@ export function TreePanel() {
                 </div>
 
                 {!routePlan ? (
-                  <p className="text-xs text-muted m-0 leading-relaxed">
+                  <p className="text-xs text-muted leading-relaxed">
                     {t("tree.routeEmpty")}
                   </p>
                 ) : (
@@ -925,7 +926,7 @@ export function TreePanel() {
                     ))}
                   </div>
                 ) : (
-                  <p className="text-xs text-muted m-0">{t("tree.powerDesc")}</p>
+                  <p className="text-xs text-muted">{t("tree.powerDesc")}</p>
                 )}
               </div>
             ) : null}
@@ -1024,7 +1025,7 @@ export function TreePanel() {
                     {t("tree.jewelSelect")} ({allocatedJewelSockets.length})
                   </div>
                   {allocatedJewelSockets.length === 0 ? (
-                    <p className="text-xs text-muted m-0">
+                    <p className="text-xs text-muted">
                       {t("passives.empty")}
                     </p>
                   ) : (

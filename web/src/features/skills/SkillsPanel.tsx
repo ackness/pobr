@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { isSupportCompatibleWithSkill } from "../../engine/catalog";
-import { cleanPoeMarkup, formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { cloneBuildSpec } from "../../engine/presets";
 import type { UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -32,13 +32,15 @@ interface RankedSupportRow {
 }
 
 export function SkillsPanel() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const manifest = useArtManifest();
   const {
     build,
     catalog,
     evalReport,
     localizeSkill,
+    localizeMinion,
+    translateSupport,
     skillGroups,
     activeSkillGroupId,
     selectSkillGroup,
@@ -259,10 +261,10 @@ export function SkillsPanel() {
     return (
       <div className="max-w-3xl mx-auto py-8 space-y-5">
         <div className="space-y-1">
-          <h1 className="text-xl font-semibold text-fg m-0">
+          <h1 className="text-xl font-semibold text-fg">
             {t("skills.emptyTitle")}
           </h1>
-          <p className="text-xs text-muted m-0">{t("skills.emptyDesc")}</p>
+          <p className="text-xs text-muted">{t("skills.emptyDesc")}</p>
         </div>
 
         <div className="rounded-app border border-border bg-surface p-4 space-y-3">
@@ -322,10 +324,10 @@ export function SkillsPanel() {
     <div className="space-y-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+          <h1 className="text-xl font-semibold text-fg tracking-tight">
             {t("skills.title")}
           </h1>
-          <p className="text-xs text-muted m-0 mt-1">{t("skills.description")}</p>
+          <p className="text-xs text-muted mt-1">{t("skills.description")}</p>
         </div>
       </div>
 
@@ -432,7 +434,8 @@ export function SkillsPanel() {
                               : mainGem?.nameSpec || grp.label || grp.id}
                           </div>
                           <div className="text-[11px] text-muted truncate">
-                            Lv.{mainGem?.level ?? 20} · {supCount} 辅
+                            Lv.{mainGem?.level ?? 20} · {supCount}{" "}
+                            {locale === "zh-TW" ? "輔" : locale === "en" ? "sup" : "辅"}
                             {grp.slot
                               ? ` · ${t("skills.grantedBy", { slot: grp.slot })}`
                               : ""}
@@ -481,7 +484,7 @@ export function SkillsPanel() {
 
           {/* Buffs / Auras / Curses */}
           <section className="rounded-app border border-border bg-surface p-3 space-y-2.5">
-            <h2 className="text-xs font-semibold text-fg m-0">
+            <h2 className="text-xs font-semibold text-fg">
               {t("skills.buffsTitle", { count: build.active_buffs?.length ?? 0 })}
             </h2>
             <Input
@@ -548,15 +551,18 @@ export function SkillsPanel() {
 
           {/* Minion Picker */}
           <section className="rounded-app border border-border bg-surface p-3 space-y-2.5">
-            <h2 className="text-xs font-semibold text-fg m-0">
+            <h2 className="text-xs font-semibold text-fg">
               {t("skills.minionsTitle")}
             </h2>
             {build.active_minion ? (
               <div className="flex items-center justify-between gap-2 rounded-app-sm border border-primary/35 bg-accent/40 px-2.5 py-2 text-xs">
                 <div className="min-w-0">
                   <div className="font-medium text-fg truncate">
-                    {catalog?.minionById.get(build.active_minion[0])?.name ??
-                      build.active_minion[0]}
+                    {localizeMinion(
+                      build.active_minion[0],
+                      catalog?.minionById.get(build.active_minion[0])?.name ??
+                        build.active_minion[0],
+                    )}
                   </div>
                   <div className="text-[11px] text-muted">
                     Lv.{build.active_minion[1]} · #{build.active_minion[2]}
@@ -571,7 +577,7 @@ export function SkillsPanel() {
                 </button>
               </div>
             ) : (
-              <p className="text-[11px] text-muted m-0">{t("skills.minionNone")}</p>
+              <p className="text-[11px] text-muted">{t("skills.minionNone")}</p>
             )}
             <Input
               value={minionQuery}
@@ -590,7 +596,9 @@ export function SkillsPanel() {
                     }}
                     className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-left hover:bg-surface-raised cursor-pointer"
                   >
-                    <span className="truncate text-fg">{m.name}</span>
+                    <span className="truncate text-fg">
+                      {localizeMinion(m.id, m.name)}
+                    </span>
                     <PlusIcon className="size-3 text-primary shrink-0" />
                   </button>
                 ))}
@@ -615,7 +623,7 @@ export function SkillsPanel() {
                 ) : null}
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-base font-semibold text-fg m-0 truncate">
+                    <h2 className="text-base font-semibold text-fg truncate">
                       {activeSkillId
                         ? localizeSkill(activeSkillId)
                         : t("overview.diagNoSkill")}
@@ -713,7 +721,7 @@ export function SkillsPanel() {
             {/* Linked Supports */}
             <div className="pt-3 border-t border-border space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-fg m-0">
+                <h3 className="text-xs font-semibold text-fg">
                   {t("skills.supportsTitle", { count: linkedList.length })}
                 </h3>
                 <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
@@ -728,7 +736,7 @@ export function SkillsPanel() {
               </div>
 
               {linkedList.length === 0 ? (
-                <p className="text-xs text-muted m-0">{t("skills.supportsEmpty")}</p>
+                <p className="text-xs text-muted">{t("skills.supportsEmpty")}</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                   {linkedList.map((supId) => {
@@ -759,7 +767,7 @@ export function SkillsPanel() {
                             </div>
                             {entry?.support_text ? (
                               <div className="text-[11px] text-muted truncate">
-                                {cleanPoeMarkup(entry.support_text)}
+                                {translateSupport(supId, entry.support_text)}
                               </div>
                             ) : null}
                           </div>
@@ -846,11 +854,11 @@ export function SkillsPanel() {
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-fg m-0 flex items-center gap-1.5">
+                <h2 className="text-sm font-semibold text-fg flex items-center gap-1.5">
                   <SparklesIcon className="size-4 text-primary" aria-hidden="true" />
                   {t("skills.plannerTitle")}
                 </h2>
-                <p className="text-xs text-muted m-0 mt-0.5">
+                <p className="text-xs text-muted mt-0.5">
                   {t("skills.plannerDesc")}
                 </p>
               </div>

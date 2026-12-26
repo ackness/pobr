@@ -158,7 +158,7 @@ pub fn import_build_code(
     if let Some(ck) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(eff_ws) {
         build.scenario.conditions.insert(*ck);
     }
-    let (raw_equipped, ring_pair, slot_jewels) =
+    let (raw_equipped, ring_pair, slot_jewels, squire_slots, equip_jewels) =
         parse_equipped_slots(active_item_set, eff_ws, &mut unsup);
     let (mut equipped_slots, mut seen_item_ids) = (Vec::new(), BTreeSet::new());
     for (slot, pat, id) in raw_equipped {
@@ -269,7 +269,29 @@ pub fn import_build_code(
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
         }
         sink.decode_item(
-            (raw, dslot, &id),
+            (raw, dslot, &id, false),
+            &hdr,
+            (&mut build.allocated_passives, &mut build.packets),
+        )?;
+    }
+    for (squire_slot, id) in squire_slots {
+        let Some(raw) = get_raw(&id, format!("squire_item:{id}"), sink.unsupported) else {
+            continue;
+        };
+        let hdr = extract_item_header_info(raw);
+        sink.decode_item(
+            (raw, squire_slot, &id, true),
+            &hdr,
+            (&mut build.allocated_passives, &mut build.packets),
+        )?;
+    }
+    for (eq_slot, id) in equip_jewels {
+        let Some(raw) = get_raw(&id, format!("equip_jewel:{id}"), sink.unsupported) else {
+            continue;
+        };
+        let hdr = extract_item_header_info(raw);
+        sink.decode_item(
+            (raw, eq_slot, &id, false),
             &hdr,
             (&mut build.allocated_passives, &mut build.packets),
         )?;
@@ -331,7 +353,7 @@ pub fn import_build_code(
         }
         let mut gids = Vec::new();
         let pkts = jewel_map.entry(nid).or_default();
-        sink.decode_item((raw, SlotKind::Jewel, &id), &hdr, (&mut gids, pkts))?;
+        sink.decode_item((raw, SlotKind::Jewel, &id, false), &hdr, (&mut gids, pkts))?;
         if !gids.is_empty() {
             jewel_anoints.entry(nid).or_default().extend(gids);
         }
@@ -465,7 +487,7 @@ impl<'a> ItemDecodeSink<'a> {
 
     fn decode_item(
         &mut self,
-        (raw_text, slot, item_id): (&str, SlotKind, &str),
+        (raw_text, slot, item_id, is_squire): (&str, SlotKind, &str, bool),
         hdr: &ItemHeaderInfo,
         (anoint_dst, out_packets): (&mut Vec<u32>, &mut Vec<SourcePacket>),
     ) -> Result<(), String> {
@@ -580,11 +602,17 @@ impl<'a> ItemDecodeSink<'a> {
         } else {
             clean_mods.as_str()
         };
-        let has_hdr = matches!(
-            slot,
-            SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
-        ) && hdr.def[..3].iter().any(|&v| v > 0.0);
-        let pfx = format!("import_item_{item_id}");
+        let has_hdr = !is_squire
+            && matches!(
+                slot,
+                SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
+            )
+            && hdr.def[..3].iter().any(|&v| v > 0.0);
+        let pfx = if is_squire {
+            format!("import_squire_{item_id}")
+        } else {
+            format!("import_item_{item_id}")
+        };
         self.decode_lines(
             mods_for_decoder,
             (slot, pfx.as_str(), "item_line"),
@@ -651,10 +679,32 @@ fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> bool {
     ok && (neg.is_empty() || !br.id.contains(neg))
 }
 
+fn parse_squire_slot(name: &str) -> Option<SlotKind> {
+    use SlotKind as S;
+    Some(match name {
+        "Squire Weapon 1" => S::WeaponMain,
+        "Squire Weapon 2" => S::WeaponOff,
+        "Squire Helmet" | "Squire Body Armour" | "Squire Gloves" | "Squire Boots" => S::Armour,
+        _ => return None,
+    })
+}
+
+fn is_equip_jewel_or_coin_slot(name: &str) -> Option<SlotKind> {
+    if name.contains(" Jewel Socket ") {
+        Some(SlotKind::Jewel)
+    } else if name.starts_with("Prospero's Coin") {
+        Some(SlotKind::Charm)
+    } else {
+        None
+    }
+}
+
 type EquippedSlots = (
     Vec<(SlotKind, &'static str, String)>,
     Option<(String, String)>,
     Vec<(Option<u32>, String)>,
+    Vec<(SlotKind, String)>,
+    Vec<(SlotKind, String)>,
 );
 
 fn parse_equipped_slots(
@@ -663,7 +713,7 @@ fn parse_equipped_slots(
     unsup: &mut Vec<UnsupportedEntry>,
 ) -> EquippedSlots {
     let Some(set) = active_set else {
-        return (Vec::new(), None, Vec::new());
+        return (Vec::new(), None, Vec::new(), Vec::new(), Vec::new());
     };
     let (mut raw_slots, mut counts) = (Vec::new(), BTreeMap::<&str, usize>::new());
     for n in set.children("Slot") {
@@ -687,7 +737,8 @@ fn parse_equipped_slots(
             unsup.log0(format!("slot_dup:{n}"), n, "duplicate_equip_slot");
         }
     }
-    let (mut slots, mut jewels, mut r1, mut r2) = (Vec::new(), Vec::new(), None, None);
+    let (mut slots, mut jewels, mut squire, mut eq_jewels, mut r1, mut r2) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None, None);
     for (n, id) in raw_slots {
         if let Some(rest) = n.strip_prefix("Jewel ") {
             jewels.push((rest.trim().parse::<u32>().ok(), id));
@@ -700,11 +751,15 @@ fn parse_equipped_slots(
                 r2 = Some(id.clone());
             }
             slots.push((s, p, id));
+        } else if let Some(s) = parse_squire_slot(n) {
+            squire.push((s, id));
+        } else if let Some(s) = is_equip_jewel_or_coin_slot(n) {
+            eq_jewels.push((s, id));
         } else {
             unsup.log0(format!("slot_unk:{n}:{id}"), n, "unknown_equip_slot");
         }
     }
-    (slots, r1.zip(r2), jewels)
+    (slots, r1.zip(r2), jewels, squire, eq_jewels)
 }
 
 fn parse_attribute_overrides(
@@ -1135,6 +1190,14 @@ fn parse_item_mods_and_anoints(
                 continue;
             }
             line = rest.trim_start();
+        }
+        if line.starts_with("Grants Skill:")
+            || line == "Requires no charge to use"
+            || line == "Cannot be used more than once per second"
+            || line.ends_with(" to Maximum Quality")
+            || (line.starts_with("Can roll ") && line.ends_with(" modifiers"))
+        {
+            continue;
         }
         if let Some(t) = line.strip_prefix("Allocates ").map(str::trim) {
             if !t.is_empty() {

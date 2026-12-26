@@ -2,7 +2,6 @@ import type { ComponentProps } from "react";
 import {
   Field as SdkField,
   FieldDescription as SdkFieldDescription,
-  FieldError as SdkFieldError,
   FieldLabel as SdkFieldLabel,
 } from "@ui-sdk/react/field";
 import { Input as SdkInput } from "@ui-sdk/react/input";
@@ -43,22 +42,7 @@ export function FieldDescription({
   return (
     <SdkFieldDescription
       className={cn(
-        "text-[11px] text-muted m-0 leading-relaxed",
-        typeof className === "string" ? className : undefined,
-      )}
-      {...props}
-    />
-  );
-}
-
-export function FieldError({
-  className,
-  ...props
-}: ComponentProps<typeof SdkFieldError>) {
-  return (
-    <SdkFieldError
-      className={cn(
-        "text-[11px] font-medium text-negative m-0",
+        "text-[11px] text-muted leading-relaxed",
         typeof className === "string" ? className : undefined,
       )}
       {...props}

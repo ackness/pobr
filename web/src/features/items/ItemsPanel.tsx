@@ -13,6 +13,7 @@ import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta } from "../../engine/format";
 import {
+  detectModLocale,
   parseRawItemText,
   type ItemRarity,
   type ParsedItemMeta,
@@ -21,6 +22,7 @@ import {
   PAPER_SLOT_MAP,
   assignBasesToPaperSlots,
   engineSlotForBase,
+  isSquireSlot,
   setPaperSlotBase,
   setPaperSlotPacket,
   type PaperSlotId,
@@ -43,6 +45,12 @@ const RARITY_DOT: Record<ItemRarity, string> = {
   UNIQUE: "bg-[var(--rarity-unique)]",
 };
 
+interface HoverAnchor {
+  slot: PaperSlotId;
+  left: number;
+  top: number;
+}
+
 export function ItemsPanel({
   incomingPaste,
   onConsumePaste,
@@ -57,6 +65,7 @@ export function ItemsPanel({
     catalog,
     evalReport,
     localizeBase,
+    translateName,
     slotItemTexts,
     vaultItems,
     slotItemIds,
@@ -75,7 +84,7 @@ export function ItemsPanel({
   } = useBuild();
 
   const [selectedSlot, setSelectedSlot] = useState<PaperSlotId>("weapon1");
-  const [hoveredSlot, setHoveredSlot] = useState<PaperSlotId | null>(null);
+  const [hoverAnchor, setHoverAnchor] = useState<HoverAnchor | null>(null);
   const [hoverPreviewOn, setHoverPreviewOn] = useState(true);
   const [activeTab, setActiveTab] = useState<InspectorTab>("details");
   const [baseSearch, setBaseSearch] = useState("");
@@ -84,6 +93,7 @@ export function ItemsPanel({
   const [tryOnResult, setTryOnResult] = useState<{
     itemId: string;
     dps: number;
+    minionDps: number;
     ehp: number;
     life: number;
     es: number;
@@ -106,6 +116,8 @@ export function ItemsPanel({
   const slotMeta = PAPER_SLOT_MAP.get(selectedSlot)!;
   const bound = bindings.get(selectedSlot);
   const boundVaultId = slotItemIds[selectedSlot];
+  const squireSelected = isSquireSlot(selectedSlot);
+
   const activeItemMeta: ParsedItemMeta = useMemo(() => {
     if (boundVaultId && vaultById.has(boundVaultId)) {
       return vaultById.get(boundVaultId)!;
@@ -119,7 +131,9 @@ export function ItemsPanel({
       id: `draft:${selectedSlot}`,
       rarity: "RARE",
       title: baseLabel,
-      baseName: bound ? (catalog?.baseById.get(bound.baseId)?.name ?? baseLabel) : baseLabel,
+      baseName: bound
+        ? (catalog?.baseById.get(bound.baseId)?.name ?? baseLabel)
+        : baseLabel,
       itemLevel: 82,
       quality: 0,
       runeCount: 0,
@@ -130,23 +144,58 @@ export function ItemsPanel({
       explicits: [],
       rawText: "",
     };
-  }, [boundVaultId, vaultById, slotItemTexts, selectedSlot, bound, localizeBase, t, slotMeta.labelKey, catalog]);
+  }, [
+    boundVaultId,
+    vaultById,
+    slotItemTexts,
+    selectedSlot,
+    bound,
+    localizeBase,
+    t,
+    slotMeta.labelKey,
+    catalog,
+  ]);
+
+  const handleHoverSlot = (slot: PaperSlotId | null, rect?: DOMRect) => {
+    if (!slot || slot === selectedSlot || !rect || !hoverPreviewOn) {
+      setHoverAnchor(null);
+      return;
+    }
+    const popW = 344;
+    const popH = 420;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+    const left =
+      rect.right + 14 + popW <= vw
+        ? rect.right + 14
+        : Math.max(12, rect.left - popW - 14);
+    const top = Math.max(16, Math.min(rect.top - 12, vh - popH - 16));
+    setHoverAnchor({ slot, left, top });
+  };
 
   // Hover preview item
   const hoveredItem = useMemo(() => {
-    if (!hoverPreviewOn || !hoveredSlot || hoveredSlot === selectedSlot) {
-      return null;
-    }
-    const vid = slotItemIds[hoveredSlot];
-    const b = bindings.get(hoveredSlot);
+    if (!hoverPreviewOn || !hoverAnchor) return null;
+    const slot = hoverAnchor.slot;
+    const vid = slotItemIds[slot];
+    const b = bindings.get(slot);
+    const engSlot = PAPER_SLOT_MAP.get(slot)?.engineSlot ?? "armour";
     if (vid && vaultById.has(vid)) {
-      return { item: vaultById.get(vid)!, baseId: b?.baseId };
+      return { item: vaultById.get(vid)!, baseId: b?.baseId, engineSlot: engSlot };
+    }
+    const raw = slotItemTexts[slot];
+    if (raw) {
+      return {
+        item: parseRawItemText(`hover:${slot}`, raw),
+        baseId: b?.baseId,
+        engineSlot: engSlot,
+      };
     }
     if (b) {
       const name = localizeBase(b.baseId);
       return {
         item: {
-          id: `hover:${hoveredSlot}`,
+          id: `hover:${slot}`,
           rarity: "NORMAL" as ItemRarity,
           title: name,
           baseName: name,
@@ -159,10 +208,19 @@ export function ItemsPanel({
           rawText: "",
         },
         baseId: b.baseId,
+        engineSlot: engSlot,
       };
     }
     return null;
-  }, [hoverPreviewOn, hoveredSlot, selectedSlot, slotItemIds, bindings, vaultById, localizeBase]);
+  }, [
+    hoverPreviewOn,
+    hoverAnchor,
+    slotItemIds,
+    slotItemTexts,
+    bindings,
+    vaultById,
+    localizeBase,
+  ]);
 
   // Filter catalog bases for selected slot
   const compatibleBases = useMemo(() => {
@@ -181,17 +239,19 @@ export function ItemsPanel({
       .slice(0, 60);
   }, [catalog, slotMeta.allowedGroups, baseSearch, localizeBase]);
 
-  // Filter vault items
+  // Filter vault items (matches both English original & localized names)
   const filteredVault = useMemo(() => {
     const q = vaultSearch.trim().toLowerCase();
     if (!q) return vaultItems;
     return vaultItems.filter(
       (i) =>
         i.title.toLowerCase().includes(q) ||
+        translateName(i.title).toLowerCase().includes(q) ||
         i.baseName.toLowerCase().includes(q) ||
+        translateName(i.baseName).toLowerCase().includes(q) ||
         i.explicits.some((l) => l.toLowerCase().includes(q)),
     );
-  }, [vaultItems, vaultSearch]);
+  }, [vaultItems, vaultSearch, translateName]);
 
   const findBaseIdForVaultItem = (item: ParsedItemMeta): string | null => {
     if (!catalog) return null;
@@ -220,15 +280,13 @@ export function ItemsPanel({
         ? engineSlotForBase(targetSlot, baseId, catalog?.baseById)
         : (PAPER_SLOT_MAP.get(targetSlot)?.engineSlot ?? "armour");
       const mods = [...item.implicits, ...item.explicits];
-      const modLocale = /[\u4e00-\u9fff]/.test(mods.join(""))
-        ? locale === "zh-TW"
-          ? "zh-TW"
-          : "zh-CN"
-        : "en";
+      const modLocale = detectModLocale(mods.join("\n"), locale);
       const decoded = mods.length
         ? await decodeItemText(mods.join("\n"), modLocale, engSlot)
         : [];
-      const slots = decoded.flatMap((d) => (d.status === "resolved" ? d.slots : []));
+      const slots = decoded.flatMap((d) =>
+        d.status === "resolved" ? d.slots : [],
+      );
       const replacedImportId = slotItemIds[targetSlot];
       let nextSpec = baseId
         ? setPaperSlotBase(build, targetSlot, baseId, catalog?.baseById)
@@ -256,6 +314,9 @@ export function ItemsPanel({
         dps:
           (after.metrics.combined_dps ?? 0) -
           (evalReport.metrics.combined_dps ?? 0),
+        minionDps:
+          (after.metrics.minion_dps ?? 0) -
+          (evalReport.metrics.minion_dps ?? 0),
         ehp: (after.metrics.ehp ?? 0) - (evalReport.metrics.ehp ?? 0),
         life:
           (after.metrics.max_life ?? 0) - (evalReport.metrics.max_life ?? 0),
@@ -281,12 +342,14 @@ export function ItemsPanel({
     const decoded = mods.length
       ? await decodeItemText(mods.join("\n"), modLocale, engSlot)
       : [];
-    const slots = decoded.flatMap((d) => (d.status === "resolved" ? d.slots : []));
+    const slots = decoded.flatMap((d) =>
+      d.status === "resolved" ? d.slots : [],
+    );
     applyDecodedSlotItem(targetSlot, baseId, item.rawText, slots, modLocale);
     upsertVaultItem({ ...item, assignedSlot: targetSlot }, targetSlot);
     setSelectedSlot(targetSlot);
     setTryOnResult(null);
-    notify(`${t("items.equipAction")}: ${item.title}`, "positive");
+    notify(`${t("items.equipAction")}: ${translateName(item.title)}`, "positive");
   };
 
   const handleRankSlotBases = () => {
@@ -306,13 +369,13 @@ export function ItemsPanel({
   const basePlanErr = planErrors.bases;
 
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+          <h1 className="text-xl font-semibold text-fg tracking-tight">
             {t("items.title")}
           </h1>
-          <p className="text-xs text-muted m-0 mt-1">{t("items.description")}</p>
+          <p className="text-xs text-muted mt-1">{t("items.description")}</p>
         </div>
 
         <label className="inline-flex items-center gap-2 text-xs text-fg-subtle cursor-pointer">
@@ -320,52 +383,62 @@ export function ItemsPanel({
           <input
             type="checkbox"
             checked={hoverPreviewOn}
-            onChange={(e) => setHoverPreviewOn(e.target.checked)}
+            onChange={(e) => {
+              setHoverPreviewOn(e.target.checked);
+              if (!e.target.checked) setHoverAnchor(null);
+            }}
             className="accent-[var(--primary)]"
           />
           <span>{t("items.hoverPreview")}</span>
         </label>
       </div>
 
+      {/* True Viewport-Clamped Floating Hover Tooltip */}
+      {hoveredItem && hoverAnchor ? (
+        <div
+          className="fixed z-50 pointer-events-none w-[21.5rem] shadow-[var(--shadow-lg)]"
+          style={{ left: hoverAnchor.left, top: hoverAnchor.top }}
+        >
+          <Poe2ItemFrame
+            item={hoveredItem.item}
+            baseId={hoveredItem.baseId}
+            engineSlot={hoveredItem.engineSlot}
+            localizedBaseName={
+              hoveredItem.baseId ? localizeBase(hoveredItem.baseId) : undefined
+            }
+            compact
+          />
+        </div>
+      ) : null}
+
       {/* Ultrawide 3-Column Adaptive Layout: PaperDoll | Inspector & Editor | Vault */}
       <div className="grid grid-cols-1 xl:grid-cols-[24rem_minmax(0,1fr)] 2xl:grid-cols-[24rem_minmax(0,1.2fr)_21rem] gap-5 items-start">
-        {/* Column 1: PaperDoll + Hover Preview */}
-        <div className="space-y-3 min-w-0">
+        {/* Column 1: PaperDoll + Squire PaperDoll */}
+        <div className="min-w-0">
           <PaperDoll
             selectedSlot={selectedSlot}
             onSelectSlot={(slot) => {
               setSelectedSlot(slot);
+              setHoverAnchor(null);
               setTryOnResult(null);
             }}
-            onHoverSlot={setHoveredSlot}
+            onHoverSlot={handleHoverSlot}
           />
-          {hoveredItem ? (
-            <div className="pointer-events-none">
-              <Poe2ItemFrame
-                item={hoveredItem.item}
-                baseId={hoveredItem.baseId}
-                localizedBaseName={
-                  hoveredItem.baseId
-                    ? localizeBase(hoveredItem.baseId)
-                    : undefined
-                }
-                compact
-              />
-            </div>
-          ) : null}
         </div>
 
         {/* Column 2: Selected Slot Inspector / Editor / Base Picker / Paste */}
-        <section className="rounded-app border border-border bg-surface p-4 space-y-4 min-w-0">
+        <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-4 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
             <div className="flex items-center gap-2 min-w-0">
               <Badge variant="primary">{t(slotMeta.labelKey)}</Badge>
               <span className="text-sm font-semibold text-fg truncate">
-                {bound || boundVaultId ? activeItemMeta.title : t("items.empty")}
+                {bound || boundVaultId || slotItemTexts[selectedSlot]
+                  ? translateName(activeItemMeta.title)
+                  : t("items.empty")}
               </span>
             </div>
 
-            {bound || boundVaultId ? (
+            {bound || boundVaultId || slotItemTexts[selectedSlot] ? (
               <Button
                 variant="danger"
                 size="sm"
@@ -378,7 +451,7 @@ export function ItemsPanel({
           </div>
 
           {/* Inspector Sub-Tabs */}
-          <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
+          <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
             {(
               [
                 ["details", "items.tabDetails"],
@@ -404,27 +477,28 @@ export function ItemsPanel({
 
           {/* Tab 1: Ornamental Details + Base Upgrade Ranker */}
           {activeTab === "details" ? (
-            <div className="space-y-5">
+            <div className="flex flex-col gap-5">
               {bound || boundVaultId || slotItemTexts[selectedSlot] ? (
-                <div className="max-w-md mx-auto">
+                <div className="max-w-lg mx-auto w-full">
                   <Poe2ItemFrame
                     item={activeItemMeta}
                     baseId={bound?.baseId}
+                    engineSlot={slotMeta.engineSlot}
                     localizedBaseName={
                       bound ? localizeBase(bound.baseId) : undefined
                     }
                   />
                 </div>
               ) : (
-                <div className="rounded-app-sm border border-dashed border-border p-6 text-center space-y-2">
-                  <p className="text-xs text-muted m-0">{t("items.empty")}</p>
+                <div className="rounded-app-sm border border-dashed border-border p-6 text-center flex flex-col items-center gap-3">
+                  <p className="text-xs text-muted">{t("items.empty")}</p>
                   <div className="flex items-center justify-center gap-2">
                     <Button
                       size="sm"
                       variant="primary"
-                      onClick={() => setActiveTab("bases")}
+                      onClick={() => setActiveTab(squireSelected ? "edit" : "bases")}
                     >
-                      {t("items.tabBases")}
+                      {t(squireSelected ? "items.tabEdit" : "items.tabBases")}
                     </Button>
                     <Button
                       size="sm"
@@ -437,71 +511,75 @@ export function ItemsPanel({
                 </div>
               )}
 
-              {/* Slot Base Upgrade Ranker */}
-              <div className="border-t border-border pt-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-semibold text-fg m-0 flex items-center gap-1.5">
-                      <SparklesIcon className="size-3.5 text-primary" />
-                      {t("items.plannerTitle")}
-                    </h3>
-                    <p className="text-[11px] text-muted m-0 mt-0.5">
-                      {t("items.plannerDesc")}
-                    </p>
+              {/* Slot Base Upgrade Ranker (player equipment slots only) */}
+              {!squireSelected ? (
+                <div className="border-t border-border pt-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-semibold text-fg flex items-center gap-1.5">
+                        <SparklesIcon className="size-3.5 text-primary" />
+                        {t("items.plannerTitle")}
+                      </h3>
+                      <p className="text-[11px] text-muted mt-0.5">
+                        {t("items.plannerDesc")}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label={t("items.targetMetric")}
+                        value={planMetric}
+                        onChange={(e) =>
+                          setPlanMetric(e.target.value as MetricId)
+                        }
+                        className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none"
+                      >
+                        <option value="combined_dps">
+                          {t("metric.combined_dps")}
+                        </option>
+                        <option value="ehp">{t("metric.ehp")}</option>
+                        <option value="armour">{t("metric.armour")}</option>
+                        <option value="evasion">{t("metric.evasion")}</option>
+                        <option value="max_es">{t("metric.max_es")}</option>
+                      </select>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={basePlanLoading}
+                        onClick={handleRankSlotBases}
+                      >
+                        {basePlanLoading ? (
+                          <LoaderCircleIcon className="size-3.5 animate-spin" />
+                        ) : null}
+                        {basePlanLoading
+                          ? t("items.ranking")
+                          : t("items.rankAction")}
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <select
-                      aria-label={t("items.targetMetric")}
-                      value={planMetric}
-                      onChange={(e) => setPlanMetric(e.target.value as MetricId)}
-                      className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none"
-                    >
-                      <option value="combined_dps">
-                        {t("metric.combined_dps")}
-                      </option>
-                      <option value="ehp">{t("metric.ehp")}</option>
-                      <option value="armour">{t("metric.armour")}</option>
-                      <option value="evasion">{t("metric.evasion")}</option>
-                      <option value="max_es">{t("metric.max_es")}</option>
-                    </select>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={basePlanLoading}
-                      onClick={handleRankSlotBases}
-                    >
-                      {basePlanLoading ? (
-                        <LoaderCircleIcon className="size-3.5 animate-spin" />
-                      ) : null}
-                      {basePlanLoading
-                        ? t("items.ranking")
-                        : t("items.rankAction")}
-                    </Button>
-                  </div>
+
+                  {basePlanErr ? (
+                    <p className="text-xs text-negative">{basePlanErr}</p>
+                  ) : null}
+
+                  {basePlanReport ? (
+                    <PlanReportTable
+                      report={basePlanReport}
+                      applyLabel={t("plan.equip")}
+                      formatCandidate={(id) => localizeBase(id)}
+                      baselineUnsupportedCount={
+                        evalReport?.coverage_gate.unsupported.length
+                      }
+                      onApply={(baseId) => {
+                        equipPaperSlotBase(selectedSlot, baseId);
+                        notify(
+                          `${t("items.equipAction")}: ${localizeBase(baseId)}`,
+                          "positive",
+                        );
+                      }}
+                    />
+                  ) : null}
                 </div>
-
-                {basePlanErr ? (
-                  <p className="text-xs text-negative m-0">{basePlanErr}</p>
-                ) : null}
-
-                {basePlanReport ? (
-                  <PlanReportTable
-                    report={basePlanReport}
-                    applyLabel={t("plan.equip")}
-                    formatCandidate={(id) => localizeBase(id)}
-                    baselineUnsupportedCount={
-                      evalReport?.coverage_gate.unsupported.length
-                    }
-                    onApply={(baseId) => {
-                      equipPaperSlotBase(selectedSlot, baseId);
-                      notify(
-                        `${t("items.equipAction")}: ${localizeBase(baseId)}`,
-                        "positive",
-                      );
-                    }}
-                  />
-                ) : null}
-              </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -517,7 +595,7 @@ export function ItemsPanel({
 
           {/* Tab 3: Searchable Catalog Base Picker */}
           {activeTab === "bases" ? (
-            <div className="space-y-3">
+            <div className="flex flex-col gap-3">
               <div className="relative">
                 <SearchIcon className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
@@ -596,9 +674,9 @@ export function ItemsPanel({
         </section>
 
         {/* Column 3: Item Vault with Live Try-On Delta */}
-        <section className="rounded-app border border-border bg-surface p-4 space-y-3 min-w-0 xl:col-span-2 2xl:col-span-1">
+        <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0 xl:col-span-2 2xl:col-span-1">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fg m-0">
+            <h2 className="text-sm font-semibold text-fg">
               {t("items.vaultTitle")} ({vaultItems.length})
             </h2>
           </div>
@@ -614,7 +692,7 @@ export function ItemsPanel({
           </div>
 
           {filteredVault.length === 0 ? (
-            <p className="text-xs text-muted m-0 py-4 leading-relaxed">
+            <p className="text-xs text-muted py-4 leading-relaxed">
               {t("items.vaultEmpty")}
             </p>
           ) : (
@@ -622,8 +700,10 @@ export function ItemsPanel({
               {filteredVault.map((item) => {
                 const isTryOn = tryOnResult?.itemId === item.id;
                 const loadingThis = tryOnLoadingId === item.id;
+                const localizedTitle = translateName(item.title);
+                const localizedBase = translateName(item.baseName);
                 return (
-                  <div key={item.id} className="py-2.5 space-y-1.5">
+                  <div key={item.id} className="py-2.5 flex flex-col gap-1.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
@@ -631,12 +711,12 @@ export function ItemsPanel({
                             className={`size-2 rounded-full shrink-0 ${RARITY_DOT[item.rarity]}`}
                           />
                           <span className="text-xs font-semibold text-fg truncate">
-                            {item.title}
+                            {localizedTitle}
                           </span>
                         </div>
                         <div className="text-[11px] text-muted truncate mt-0.5">
-                          {item.baseName}
-                          {item.assignedSlot
+                          {localizedBase}
+                          {item.assignedSlot && PAPER_SLOT_MAP.has(item.assignedSlot)
                             ? ` · ${t(PAPER_SLOT_MAP.get(item.assignedSlot)!.labelKey)}`
                             : ""}
                         </div>
@@ -653,18 +733,34 @@ export function ItemsPanel({
 
                     {isTryOn && tryOnResult ? (
                       <div className="rounded-app-sm border border-primary/35 bg-accent/45 px-2 py-1.5 text-[11px] flex flex-wrap gap-2 tabular-nums">
-                        <span>
-                          DPS:{" "}
-                          <strong
-                            className={
-                              tryOnResult.dps >= 0
-                                ? "text-positive"
-                                : "text-negative"
-                            }
-                          >
-                            {formatDelta(tryOnResult.dps, "combined_dps")}
-                          </strong>
-                        </span>
+                        {Math.abs(tryOnResult.minionDps) > 0.5 ||
+                        isSquireSlot(item.assignedSlot ?? selectedSlot) ? (
+                          <span>
+                            {t("metric.minion_dps")}:{" "}
+                            <strong
+                              className={
+                                tryOnResult.minionDps >= 0
+                                  ? "text-positive"
+                                  : "text-negative"
+                              }
+                            >
+                              {formatDelta(tryOnResult.minionDps, "minion_dps")}
+                            </strong>
+                          </span>
+                        ) : (
+                          <span>
+                            DPS:{" "}
+                            <strong
+                              className={
+                                tryOnResult.dps >= 0
+                                  ? "text-positive"
+                                  : "text-negative"
+                              }
+                            >
+                              {formatDelta(tryOnResult.dps, "combined_dps")}
+                            </strong>
+                          </span>
+                        )}
                         <span>
                           EHP:{" "}
                           <strong

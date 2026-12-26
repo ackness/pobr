@@ -6,7 +6,7 @@ export function SlotSymbol({
   slot: string;
   className?: string;
 }) {
-  const s = slot.toLowerCase();
+  const s = slot.toLowerCase().replace(/^squire_/, "");
   const path =
     s === "gems" || s.includes("jewel")
       ? "M12 3 3 10l9 11 9-11-9-7Zm-9 7h18M8 6l4 15 4-15"

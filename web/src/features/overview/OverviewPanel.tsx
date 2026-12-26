@@ -34,7 +34,7 @@ interface AblationRow {
 }
 
 export function OverviewPanel() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const manifest = useArtManifest();
   const {
     hasContent,
@@ -55,6 +55,7 @@ export function OverviewPanel() {
     localizeAscendancy,
     localizeBase,
     localizeSkill,
+    translateName,
     evalBatch,
     evalSpec,
     setActiveRoute,
@@ -154,11 +155,8 @@ export function OverviewPanel() {
         const engSlot = PAPER_SLOT_MAP.get(meta.assignedSlot)?.engineSlot;
         if (engSlot) coveredSlots.add(engSlot);
       }
-      const label = meta
-        ? slotLbl
-          ? `${meta.title} · ${slotLbl}`
-          : meta.title
-        : `Item #${itemId}`;
+      const title = meta ? translateName(meta.title) : `Item #${itemId}`;
+      const label = slotLbl ? `${title} · ${slotLbl}` : title;
       probes.push({
         key: `imp:${itemId}`,
         label,
@@ -173,9 +171,11 @@ export function OverviewPanel() {
     for (const pkt of standalonePackets.slice(0, 8)) {
       const slotKey = pkt.instance_id.replace(/^ui_slot:/, "");
       const metaSlot = PAPER_SLOT_MAP.get(slotKey as never);
+      const rawEntity = pkt.provenance.entity_id || slotKey;
+      const entityLabel = translateName(rawEntity);
       const label = metaSlot
-        ? `${pkt.provenance.entity_id || slotKey} · ${t(metaSlot.labelKey)}`
-        : pkt.provenance.entity_id || pkt.instance_id;
+        ? `${entityLabel} · ${t(metaSlot.labelKey)}`
+        : translateName(pkt.provenance.entity_id || pkt.instance_id);
       probes.push({
         key: `pkt:${pkt.instance_id}`,
         label,
@@ -350,10 +350,10 @@ export function OverviewPanel() {
         <div className="max-w-2xl w-full text-center space-y-6">
           <BrandMark className="size-12 mx-auto opacity-95" />
           <div className="space-y-2.5">
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-fg m-0">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-fg">
               {t("overview.emptyTitle")}
             </h1>
-            <p className="text-sm text-muted max-w-xl mx-auto leading-relaxed m-0">
+            <p className="text-sm text-muted max-w-xl mx-auto leading-relaxed">
               {t("overview.emptyDesc")}
             </p>
           </div>
@@ -437,7 +437,7 @@ export function OverviewPanel() {
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-fg m-0">
+            <h1 className="text-xl font-semibold tracking-tight text-fg">
               {activeBuildName}
             </h1>
             <Badge variant="outline">{activeStageName}</Badge>
@@ -445,7 +445,7 @@ export function OverviewPanel() {
               {t(`enemyTier.${enemyTier}` as TranslationKey)}
             </Badge>
           </div>
-          <p className="text-xs text-muted m-0 mt-1">
+          <p className="text-xs text-muted mt-1">
             {displayClass} · Lv.{build.level}
             {mainSkillId ? ` · ${localizeSkill(mainSkillId)}` : ""}
             {` · ${gearCount} ${t("paper.body")} · ${passiveCount} ${t("import.passivesLabel")}`}
@@ -619,7 +619,7 @@ export function OverviewPanel() {
         {/* Column 1: Actionable Bottlenecks + Per-Skill-Group DPS */}
         <div className="space-y-5 min-w-0">
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-fg m-0">
+            <h2 className="text-sm font-semibold text-fg">
               {t("overview.diagnosticsTitle")}
             </h2>
             {bottlenecks.length === 0 ? (
@@ -657,10 +657,10 @@ export function OverviewPanel() {
 
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
             <div>
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("overview.skillDamageTitle")}
               </h2>
-              <p className="text-xs text-muted m-0 mt-0.5">
+              <p className="text-xs text-muted mt-0.5">
                 {t("overview.skillDamageDesc")}
               </p>
             </div>
@@ -716,7 +716,8 @@ export function OverviewPanel() {
                               : mainGem?.nameSpec || grp.label || grp.id}
                           </span>
                           <span className="text-[11px] text-muted shrink-0">
-                            {grp.gems.filter((g) => g.isSupport && g.enabled).length} 辅
+                            {grp.gems.filter((g) => g.isSupport && g.enabled).length}{" "}
+                            {locale === "zh-TW" ? "輔" : locale === "en" ? "sup" : "辅"}
                           </span>
                         </div>
                         <span className="font-semibold text-primary tabular-nums shrink-0">
@@ -741,10 +742,10 @@ export function OverviewPanel() {
         <section className="rounded-app border border-border bg-surface p-4 space-y-3 min-w-0">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("overview.ablationTitle")}
               </h2>
-              <p className="text-xs text-muted m-0 mt-0.5">
+              <p className="text-xs text-muted mt-0.5">
                 {t("overview.ablationDesc")}
               </p>
             </div>
@@ -761,7 +762,7 @@ export function OverviewPanel() {
           </div>
 
           {ablationRows.length === 0 ? (
-            <p className="text-xs text-muted py-4 m-0">
+            <p className="text-xs text-muted py-4">
               {ablationLoading
                 ? t("overview.ablationRunning")
                 : t("overview.ablationEmpty")}
@@ -813,7 +814,7 @@ export function OverviewPanel() {
         <div className="space-y-5 min-w-0 xl:col-span-2 2xl:col-span-1">
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("results.coverageTitle")}
               </h2>
               <button
@@ -858,7 +859,7 @@ export function OverviewPanel() {
                 </div>
               </div>
             ) : null}
-            <p className="text-xs text-muted m-0 leading-relaxed">
+            <p className="text-xs text-muted leading-relaxed">
               {evalReport?.complete
                 ? t("results.coverageCompleteDesc")
                 : t("results.coverageIncompleteDesc")}
@@ -867,10 +868,10 @@ export function OverviewPanel() {
 
           {notes ? (
             <section className="rounded-app border border-border bg-surface p-4 space-y-2">
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("library.notesHeading")}
               </h2>
-              <p className="text-xs text-fg-subtle whitespace-pre-wrap m-0 leading-relaxed max-h-48 overflow-y-auto">
+              <p className="text-xs text-fg-subtle whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto">
                 {notes}
               </p>
             </section>

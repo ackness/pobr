@@ -165,13 +165,13 @@ export function PlanReportTable({
       </div>
 
       {!report.baseline_complete && baseUnsup > 0 ? (
-        <p className="text-[11px] text-warning bg-warning-bg/50 border border-warning/30 rounded-app-sm px-2.5 py-1.5 m-0">
+        <p className="text-[11px] text-warning bg-warning-bg/50 border border-warning/30 rounded-app-sm px-2.5 py-1.5">
           {t("tree.baselineUnmodeledHint", { count: baseUnsup })}
         </p>
       ) : null}
 
       {primaryRows.length === 0 ? (
-        <p className="text-xs text-muted m-0 py-3">{t("plan.noResults")}</p>
+        <p className="text-xs text-muted py-3">{t("plan.noResults")}</p>
       ) : (
         <CandidateRows
           rows={primaryRows}
@@ -189,7 +189,7 @@ export function PlanReportTable({
             <div className="text-xs font-medium text-warning">
               {t("plan.incompleteHeading", { count: trulyIncomplete.length })}
             </div>
-            <p className="text-[11px] text-muted m-0 mt-0.5">
+            <p className="text-[11px] text-muted mt-0.5">
               {t("plan.incompleteNotice")}
             </p>
           </div>

@@ -211,7 +211,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
           </button>
         ) : null}
 
-        <div className="inline-flex items-center rounded-app-sm border border-border bg-bg/70 p-0.5">
+        <div className="inline-flex items-center rounded-app-sm border border-border bg-bg/70 p-0.5 gap-0.5">
           {LOCALES.map((loc) => {
             const active = locale === loc;
             return (
@@ -222,8 +222,8 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
                 onClick={() => setLocale(loc)}
                 className={
                   active
-                    ? "px-1.5 py-0.5 rounded-[3px] bg-surface-raised text-fg text-[11px] font-semibold cursor-pointer"
-                    : "px-1.5 py-0.5 rounded-[3px] text-muted hover:text-fg text-[11px] cursor-pointer"
+                    ? "px-2 py-0.5 rounded-[3px] bg-primary text-primary-fg text-[11px] font-semibold cursor-pointer shadow-xs"
+                    : "px-2 py-0.5 rounded-[3px] text-muted hover:text-fg text-[11px] cursor-pointer transition-colors"
                 }
               >
                 {LOCALE_SHORT[loc]}

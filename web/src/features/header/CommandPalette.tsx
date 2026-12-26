@@ -200,7 +200,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-3">
           {groups.length === 0 ? (
-            <p className="text-xs text-muted text-center py-6 m-0">
+            <p className="text-xs text-muted text-center py-6">
               {t("cmd.empty")}
             </p>
           ) : (

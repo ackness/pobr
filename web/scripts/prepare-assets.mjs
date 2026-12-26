@@ -64,51 +64,291 @@ with zipfile.ZipFile(zip_path) as z:
   execFileSync("python3", ["-I", "-c", py, artZipPath, ART_DIR], { stdio: "inherit" });
 }
 
-function enrichZhCnLocale(localeZipPath, expectedSha) {
+function enrichLocalesFromZip(localeZipPath, expectedSha) {
   const raw = readFileSync(localeZipPath);
   const actualSha = createHash("sha256").update(raw).digest("hex");
   if (expectedSha && actualSha !== expectedSha) {
     throw new Error(`locale zip sha256 mismatch: expected ${expectedSha}, got ${actualSha}`);
   }
   const py = `
-import json, sys, zipfile
+import json, re, sys, zipfile
 zip_path, data_dir = sys.argv[1], sys.argv[2]
 zh_path = f"{data_dir}/locale-zh-CN.json"
+tw_path = f"{data_dir}/locale-zh-TW.json"
 cat_path = f"{data_dir}/ui-catalog.json"
-lp = json.load(open(zh_path, encoding="utf-8"))
+lp_cn = json.load(open(zh_path, encoding="utf-8"))
+lp_tw = json.load(open(tw_path, encoding="utf-8"))
 cat = json.load(open(cat_path, encoding="utf-8"))
-patch = lp["meta"]["game_patch"]
-prefix = f"data/{patch}/i18n/zh-CN/"
-with zipfile.ZipFile(zip_path) as z:
-    base_items = json.loads(z.read(prefix + "base_items.json"))
-    skills = json.loads(z.read(prefix + "skills.json"))
-    passive_names = json.loads(z.read(prefix + "passive_names.json"))
-    classes_doc = json.loads(z.read(prefix + "classes.json"))
+patch = lp_cn["meta"]["game_patch"]
+cn_pfx = f"data/{patch}/i18n/zh-CN/"
+tw_pfx = f"data/{patch}/i18n/zh-TW/"
 
-lp["base_items"] = dict(sorted(base_items.items()))
-lp["active_skills"] = dict(sorted(skills.items()))
-passives_map = {}
+def strip_markup(s):
+    if not isinstance(s, str): return ""
+    s = re.sub(r"\\[[^\\]|]+\\|([^\\]]+)\\]", r"\\1", s)
+    s = re.sub(r"\\[([^\\]]+)\\]", r"\\1", s)
+    return s.strip()
+
+with zipfile.ZipFile(zip_path) as z:
+    dt_cn = json.loads(z.read(cn_pfx + "display_texts.json"))
+    dt_tw = json.loads(z.read(tw_pfx + "display_texts.json"))
+    legacy_bases = json.loads(z.read(cn_pfx + "base_items.json"))
+    legacy_skills = json.loads(z.read(cn_pfx + "skills.json"))
+    legacy_passives = json.loads(z.read(cn_pfx + "passive_names.json"))
+    legacy_classes = json.loads(z.read(cn_pfx + "classes.json"))
+    stat_lines = json.loads(z.read(cn_pfx + "stat_lines.json"))
+    words_cn = json.loads(z.read(cn_pfx + "words.json"))
+
+scopes_cn = dt_cn.get("scopes", {})
+scopes_tw = dt_tw.get("scopes", {})
+
+# 1. Enrich locale-zh-CN.json with COMPLETE 1.0.1.2.2 display_texts.json scopes (zero Traditional leakage!)
+base_cn = dict(legacy_bases)
+for bid, pair in scopes_cn.get("BaseItemTypes.Name", {}).items():
+    if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+        base_cn[bid] = pair[1].strip()
+for bid, pair in scopes_cn.get("PoBR.BaseItemTypes.Name", {}).items():
+    if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+        base_cn[bid] = pair[1].strip()
+lp_cn["base_items"] = dict(sorted(base_cn.items()))
+
+# Active skills: map legacy skills.json, BaseItemTypes gem names, and same-English-name variants (e.g. MeleeSwordShieldPlayer -> Sword Slash)
+skills_cn = dict(legacy_skills)
+en_skill_to_cn = {}
+for sk in cat.get("skills", []):
+    aid = sk.get("active_id")
+    bid = sk.get("base_id")
+    if aid and aid not in skills_cn and bid and bid in base_cn:
+        skills_cn[aid] = base_cn[bid]
+    if aid and aid in skills_cn and sk.get("name"):
+        en_skill_to_cn.setdefault(sk["name"], skills_cn[aid])
+for sk in cat.get("skills", []):
+    aid = sk.get("active_id")
+    if aid and aid not in skills_cn and sk.get("name") in en_skill_to_cn:
+        skills_cn[aid] = en_skill_to_cn[sk["name"]]
+lp_cn["active_skills"] = dict(sorted(skills_cn.items()))
+
+# Passives: prefer official PassiveSkills.Name keyed by passive.key, fallback to passive_names by EN name
+passives_cn = {}
+p_scope = scopes_cn.get("PassiveSkills.Name", {})
 for p in cat.get("passives", []):
-    cn = passive_names.get(p.get("name", ""))
-    if cn and p.get("key"):
-        passives_map[p["key"]] = cn
-lp["passives"] = dict(sorted(passives_map.items()))
-asc_map = {}
-cn_asc = classes_doc.get("ascendancies", {})
-cn_cls = classes_doc.get("classes", {})
-for cl in cat.get("classes", []):
-    if cl["name"] in cn_cls:
-        asc_map[cl["name"]] = cn_cls[cl["name"]]
-    for a in cl.get("ascendancies", []):
-        if a["name"] in cn_asc:
-            asc_map[a["id"]] = cn_asc[a["name"]]
-            asc_map[a["name"]] = cn_asc[a["name"]]
-lp["ascendancies"] = dict(sorted(asc_map.items()))
+    key = p.get("key")
+    if not key:
+        continue
+    pair = p_scope.get(key)
+    val = pair[1].strip() if isinstance(pair, list) and len(pair) >= 2 and pair[1] else None
+    if not val:
+        val = legacy_passives.get(p.get("name", ""))
+    if val:
+        passives_cn[key] = val
+lp_cn["passives"] = dict(sorted(passives_cn.items()))
+
+# Classes & Ascendancies: official Characters.Name & Ascendancy.Name (includes Knight -> 骑士, Master at Arms -> 万兵之主!)
+asc_cn = {}
+for cid, pair in scopes_cn.get("Characters.Name", {}).items():
+    if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+        asc_cn[cid] = pair[1].strip()
+        if pair[0]: asc_cn[pair[0]] = pair[1].strip()
+for aid, pair in scopes_cn.get("Ascendancy.Name", {}).items():
+    if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+        asc_cn[aid] = pair[1].strip()
+        if pair[0]: asc_cn[pair[0]] = pair[1].strip()
+for k, v in legacy_classes.get("classes", {}).items():
+    asc_cn.setdefault(k, v)
+for k, v in legacy_classes.get("ascendancies", {}).items():
+    asc_cn.setdefault(k, v)
+lp_cn["ascendancies"] = dict(sorted(asc_cn.items()))
+
 with open(zh_path, "w", encoding="utf-8") as fh:
-    json.dump(lp, fh, ensure_ascii=False, separators=(",", ":"))
-print(f"zh-CN locale enriched: base_items={len(lp['base_items'])} active_skills={len(lp['active_skills'])} passives={len(lp['passives'])} ascendancies={len(lp['ascendancies'])}")
+    json.dump(lp_cn, fh, ensure_ascii=False, separators=(",", ":"))
+
+# Also ensure zh-TW ascendancies include English class/ascendancy name aliases (e.g. Knight -> 斷罪驍騎)
+tw_scopes = dt_tw.get("scopes", {})
+for sc in ("Ascendancy.Name", "Characters.Name"):
+    for key, pair in tw_scopes.get(sc, {}).items():
+        if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+            lp_tw["ascendancies"].setdefault(key, pair[1].strip())
+            if pair[0]:
+                lp_tw["ascendancies"].setdefault(pair[0].strip(), pair[1].strip())
+with open(f"{data_dir}/locale-zh-TW.json", "w", encoding="utf-8") as fh:
+    json.dump(lp_tw, fh, ensure_ascii=False, separators=(",", ":"))
+
+# 2. Build compact browser display dictionaries (display-zh-CN.json & display-zh-TW.json)
+#    for live translation of Unique names, Runes, Support texts, Minions, and EN item/passive mod lines!
+def build_display_pack(dt, words_extra, stat_line_rows):
+    entries = {}
+    for k, v in (words_extra or {}).items():
+        if k and isinstance(v, str) and v.strip():
+            entries[k] = v.strip()
+    for k, v in dt.get("entries", {}).items():
+        if k and isinstance(v, str) and v.strip():
+            entries[k] = strip_markup(v)
+    scopes = dt.get("scopes", {})
+    for sc in ("BaseItemTypes.Name", "Ascendancy.Name", "Characters.Name", "MonsterVarieties.Name", "PassiveSkills.Name"):
+        for pair in scopes.get(sc, {}).values():
+            if isinstance(pair, list) and len(pair) >= 2 and pair[0] and pair[1]:
+                entries.setdefault(pair[0].strip(), pair[1].strip())
+    monsters = {}
+    for mid, pair in scopes.get("MonsterVarieties.Name", {}).items():
+        if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+            monsters[mid] = pair[1].strip()
+    support_texts = {}
+    for sid, pair in scopes.get("GemEffects.SupportText", {}).items():
+        if isinstance(pair, list) and len(pair) >= 2 and pair[1]:
+            support_texts[sid] = strip_markup(pair[1])
+            if pair[0]:
+                entries[strip_markup(pair[0])] = strip_markup(pair[1])
+
+    # Build skeleton-indexed EN -> localized stat template map for single-line mod translation.
+    # Skeleton replaces {0}, {0:+d}, +{0}, or numeric tokens with '#' and lowercases for O(1) lookup.
+    num_or_ph = re.compile(r"[+-]?\\{\\d+(?::[^}]+)?\\}|[+-]?\\d+(?:\\.\\d+)?")
+    templates = {}
+    for row in stat_line_rows or []:
+        en_s = row.get("en")
+        tr_s = row.get("src")
+        if not en_s or not tr_s:
+            continue
+        en_lines = [l.strip() for l in en_s.splitlines() if l.strip()]
+        tr_lines = [l.strip() for l in tr_s.splitlines() if l.strip()]
+        pairs = [(en_s.strip(), tr_s.strip())]
+        if len(en_lines) == len(tr_lines) and len(en_lines) > 1:
+            pairs.extend(zip(en_lines, tr_lines))
+        for e_txt, t_txt in pairs:
+            e_clean = strip_markup(e_txt)
+            t_clean = strip_markup(t_txt)
+            if not e_clean or not t_clean:
+                continue
+            # Preserve exact literal lines directly in entries
+            if "{" not in e_clean and not re.search(r"\\d", e_clean):
+                entries.setdefault(e_clean, t_clean)
+                continue
+            # Convert literal numeric templates into {0}/{1} or keep {0}
+            skel = num_or_ph.sub("#", e_clean).lower()
+            if skel not in templates:
+                templates[skel] = t_clean
+
+    return {
+        "entries": entries,
+        "monsters": monsters,
+        "support_texts": support_texts,
+        "templates": templates,
+    }
+
+# Also derive zh-TW and supplementary zh-CN stat templates by pairing locale CSD entries by (ids, conditions)!
+lp_en = json.load(open(f"{data_dir}/locale-en.json", encoding="utf-8"))
+en_csd = {}
+for rec in lp_en.get("csd", []):
+    key = tuple(rec.get("ids", []))
+    for br in rec.get("branches", []):
+        txt = br.get("template")
+        if txt:
+            en_csd.setdefault((key, tuple(br.get("conditions", []))), txt)
+tw_stat_rows = []
+for rec in lp_tw.get("csd", []):
+    key = tuple(rec.get("ids", []))
+    for br in rec.get("branches", []):
+        en_t = en_csd.get((key, tuple(br.get("conditions", []))))
+        tw_t = br.get("template")
+        if en_t and tw_t:
+            tw_stat_rows.append({"en": en_t, "src": tw_t})
+# Also pair en -> zh-CN CSD for any lines missing in stat_lines.json
+cn_csd_rows = list(stat_lines)
+for rec in lp_cn.get("csd", []):
+    key = tuple(rec.get("ids", []))
+    for br in rec.get("branches", []):
+        en_t = en_csd.get((key, tuple(br.get("conditions", []))))
+        cn_t = br.get("template")
+        if en_t and cn_t:
+            cn_csd_rows.append({"en": en_t, "src": cn_t})
+
+disp_cn = build_display_pack(dt_cn, words_cn, cn_csd_rows)
+disp_tw = build_display_pack(dt_tw, None, tw_stat_rows)
+
+with open(f"{data_dir}/display-zh-CN.json", "w", encoding="utf-8") as fh:
+    json.dump(disp_cn, fh, ensure_ascii=False, separators=(",", ":"))
+with open(f"{data_dir}/display-zh-TW.json", "w", encoding="utf-8") as fh:
+    json.dump(disp_tw, fh, ensure_ascii=False, separators=(",", ":"))
+
+print(
+    f"zh-CN locale enriched: base_items={len(lp_cn['base_items'])} active_skills={len(lp_cn['active_skills'])} "
+    f"passives={len(lp_cn['passives'])} ascendancies={len(lp_cn['ascendancies'])}"
+)
+print(
+    f"display packs built: zh-CN(entries={len(disp_cn['entries'])}, templates={len(disp_cn['templates'])}, monsters={len(disp_cn['monsters'])}) "
+    f"zh-TW(entries={len(disp_tw['entries'])}, templates={len(disp_tw['templates'])})"
+)
 `;
   execFileSync("python3", ["-I", "-c", py, localeZipPath, DATA_DIR], { stdio: "inherit" });
+}
+
+/** Compiles a lean PoE2 item affix tier & tag lookup (`affix-tiers.json`) directly from `crafting/Mods.json`. */
+function buildAffixTierIndex(factsZipPath) {
+  const py = `
+import collections, json, sys, zipfile
+zip_path, data_dir = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(zip_path) as z:
+    mods = json.loads(z.read("crafting/Mods.json")).get("rows", [])
+    stats = json.loads(z.read("crafting/Stats.json")).get("rows", [])
+    tags = json.loads(z.read("facts/tables/Tags.json")).get("rows", [])
+
+stat_id_by_row = {r["_row"]: r["values"].get("Id", "") for r in stats}
+tag_id_by_row = {r["_row"]: r["values"].get("Id", "") for r in tags}
+
+# Group Domain=1 (item) Prefix(1)/Suffix(2) mods by (side, family, primary_stat) to rank T1..TN cleanly.
+groups = collections.defaultdict(list)
+for r in mods:
+    v = r["values"]
+    if v.get("Domain") != 1:
+        continue
+    gen = v.get("GenerationType")
+    if gen not in (1, 2):
+        continue
+    s1 = stat_id_by_row.get(v.get("Stat1"))
+    if not s1:
+        continue
+    # Skip unspawnable/0-weight test mods
+    sw = v.get("SpawnWeight_Values") or []
+    if not any(w > 0 for w in sw):
+        continue
+    side = "P" if gen == 1 else "S"
+    fams = tuple(v.get("Families") or [])
+    s1_min, s1_max = v.get("Stat1Min") or 0, v.get("Stat1Max") or 0
+    s2 = stat_id_by_row.get(v.get("Stat2"))
+    s2_min, s2_max = v.get("Stat2Min") or 0, v.get("Stat2Max") or 0
+    imptags = [tag_id_by_row.get(t, "") for t in (v.get("ImplicitTags") or []) if tag_id_by_row.get(t)]
+    groups[(side, fams, s1, s2 or "")].append({
+        "ilvl": v.get("Level") or 1,
+        "min": min(s1_min, s1_max),
+        "max": max(s1_min, s1_max),
+        "min2": min(s2_min, s2_max) if s2 else None,
+        "max2": max(s2_min, s2_max) if s2 else None,
+        "tags": imptags[:4],
+    })
+
+by_stat = collections.defaultdict(list)
+for (side, fams, s1, s2), rows in groups.items():
+    # Sort descending by magnitude so Tier 1 = strongest roll (exact PoE2 convention).
+    rows.sort(key=lambda x: (abs(x["max"]), abs(x["min"]), x["ilvl"]), reverse=True)
+    # Deduplicate identical roll ranges within the same family
+    uniq = []
+    seen = set()
+    for row in rows:
+        sig = (row["min"], row["max"], row["min2"], row["max2"])
+        if sig in seen:
+            continue
+        seen.add(sig)
+        uniq.append(row)
+    total = len(uniq)
+    for idx, row in enumerate(uniq, 1):
+        entry = [side, idx, total, row["min"], row["max"], row["ilvl"], row["tags"]]
+        by_stat[s1].append(entry)
+
+out_path = f"{data_dir}/affix-tiers.json"
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump({"stats": dict(sorted(by_stat.items()))}, fh, ensure_ascii=False, separators=(",", ":"))
+print(f"affix-tiers compiled: stats={len(by_stat)} entries={sum(len(v) for v in by_stat.values())}")
+`;
+  execFileSync("python3", ["-I", "-c", py, factsZipPath, DATA_DIR], { stdio: "inherit" });
 }
 
 const { values } = parseArgs({
@@ -156,10 +396,11 @@ if (values.facts) {
     ],
     { stdio: "inherit" },
   );
+  buildAffixTierIndex(factsPath);
 }
 
 if (values["locale-zip"]) {
-  enrichZhCnLocale(resolve(values["locale-zip"]), values["locale-sha256"]);
+  enrichLocalesFromZip(resolve(values["locale-zip"]), values["locale-sha256"]);
 }
 
 if (!values["skip-wasm"]) {

@@ -194,10 +194,10 @@ export function ScenarioPanel() {
     <div className="space-y-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+          <h1 className="text-xl font-semibold text-fg tracking-tight">
             {t("scenario.title")}
           </h1>
-          <p className="text-xs text-muted m-0 mt-1">
+          <p className="text-xs text-muted mt-1">
             {t("scenario.description")}
           </p>
         </div>
@@ -434,7 +434,7 @@ export function ScenarioPanel() {
 
           {/* Numeric Stacks & Charges */}
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-fg m-0">
+            <h2 className="text-sm font-semibold text-fg">
               {t("scenario.varsTitle")}
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
@@ -488,7 +488,7 @@ export function ScenarioPanel() {
                   key={headingKey}
                   className="rounded-app border border-border bg-surface p-4 space-y-2.5"
                 >
-                  <h2 className="text-sm font-semibold text-fg m-0">
+                  <h2 className="text-sm font-semibold text-fg">
                     {t(headingKey)}
                   </h2>
                   <div className="divide-y divide-border/60">
@@ -522,7 +522,7 @@ export function ScenarioPanel() {
       {/* TAB 2: Custom Modifiers */}
       {tab === "custom" ? (
         <section className="rounded-app border border-border bg-surface p-4 space-y-3 max-w-2xl">
-          <p className="text-xs text-muted m-0 leading-relaxed">
+          <p className="text-xs text-muted leading-relaxed">
             {t("scenario.customModsDesc")}
           </p>
           <Textarea
@@ -551,10 +551,10 @@ export function ScenarioPanel() {
       {tab === "whatif" ? (
         <section className="rounded-app border border-border bg-surface p-4 space-y-4">
           <div>
-            <h2 className="text-sm font-semibold text-fg m-0">
+            <h2 className="text-sm font-semibold text-fg">
               {t("scenario.whatIfTitle")}
             </h2>
-            <p className="text-xs text-muted m-0 mt-0.5">
+            <p className="text-xs text-muted mt-0.5">
               {t("scenario.whatIfDesc")}
             </p>
           </div>
@@ -683,11 +683,11 @@ export function ScenarioPanel() {
               </div>
             </div>
           ) : (
-            <p className="text-xs text-muted m-0">{t("scenario.noPatches")}</p>
+            <p className="text-xs text-muted">{t("scenario.noPatches")}</p>
           )}
 
           {whatIfError ? (
-            <p className="text-xs text-negative m-0">{whatIfError}</p>
+            <p className="text-xs text-negative">{whatIfError}</p>
           ) : null}
 
           {whatIfReport ? (

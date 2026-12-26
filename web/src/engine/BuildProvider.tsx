@@ -15,9 +15,17 @@ import {
   displayBaseName,
   displayPassiveName,
   displaySkillName,
+  loadAffixTiers,
+  loadDisplayPacks,
   loadLocaleNames,
   loadUiCatalog,
+  localizeMinionName,
+  translateDisplayName,
+  translateModLine,
+  translateSupportText,
+  type AffixTierIndex,
   type CatalogIndex,
+  type DisplayLocaleMaps,
   type LocaleNameMaps,
 } from "./catalog";
 import {
@@ -32,6 +40,7 @@ import {
   type ParsedSkillGroup,
 } from "./pobXmlMeta";
 import {
+  PAPER_SLOT_MAP,
   applyPatchesToBuild,
   clearPaperSlotBase,
   cloneBuildSpec,
@@ -58,12 +67,10 @@ import {
   type MetricId,
   type PlanKind,
   type PlanRequest,
-  type SampleBuild,
   type ScenarioSpec,
   type SlotKind,
   type SourcePacket,
   type SourceSlot,
-  type SupportSpec,
   type WhatIfReport,
 } from "./types";
 import { WasmEngineAdapter } from "./wasmAdapter";
@@ -175,10 +182,16 @@ interface BuildContextValue {
   /* Catalog & localization helpers */
   catalog: CatalogIndex | null;
   localeNames: LocaleNameMaps;
+  displayPacks: DisplayLocaleMaps;
+  affixTiers: AffixTierIndex | null;
   localizeBase: (baseId: string) => string;
   localizeSkill: (effectId: string) => string;
   localizePassive: (graphId: number) => string;
   localizeAscendancy: (ascId: string, fallback: string) => string;
+  localizeMinion: (minionId: string, fallback: string) => string;
+  translateName: (text: string) => string;
+  translateMod: (line: string) => string;
+  translateSupport: (effectId: string, fallback?: string) => string;
 
   /* Multi-build + Multi-stage workspace library & history */
   builds: SavedBuildEntry[];
@@ -241,7 +254,6 @@ interface BuildContextValue {
   build: BuildSpec;
   importSummary: ImportSummary | null;
   slotItemTexts: Record<string, string>;
-  setSlotItemText: (slotId: string, rawText: string | null) => void;
 
   /* Mutators */
   replaceBuild: (next: BuildSpec, name?: string) => void;
@@ -275,16 +287,6 @@ interface BuildContextValue {
     locale: Locale,
   ) => void;
   updateScenario: (patch: Partial<ScenarioSpec>) => void;
-  setEquippedBase: (slot: SlotKind, baseId: string) => void;
-  removeEquippedBase: (slot: SlotKind) => void;
-  addPassives: (ids: readonly number[]) => void;
-  removePassive: (id: number) => void;
-  addSupport: (support: SupportSpec) => void;
-  removeSupport: (id: string) => void;
-  updateSkillMultipliers: (patch: {
-    skill_base_multiplier?: number | null;
-    skill_attack_speed_multiplier?: number | null;
-  }) => void;
   updatePoolStats: (patch: {
     level?: number;
     base_life?: number;
@@ -296,8 +298,6 @@ interface BuildContextValue {
   setCondition: (condition: ConditionKey, active: boolean) => void;
 
   /* Evaluation, What-If, Planner, Item Decode */
-  sampleBuilds: SampleBuild[];
-  sampleBuildsLoading: boolean;
   evalReport: EvalReport | null;
   evalLoading: boolean;
   evalError: string | null;
@@ -423,9 +423,12 @@ export function BuildProvider({
     "zh-TW": {},
     "zh-CN": {},
   });
+  const [displayPacks, setDisplayPacks] = useState<DisplayLocaleMaps>({
+    "zh-CN": null,
+    "zh-TW": null,
+  });
+  const [affixTiers, setAffixTiers] = useState<AffixTierIndex | null>(null);
 
-  const [sampleBuilds, setSampleBuilds] = useState<SampleBuild[]>([]);
-  const [sampleBuildsLoading, setSampleBuildsLoading] = useState(false);
   const [healthState, setHealthState] = useState<HealthState>({
     status: "checking",
   });
@@ -518,13 +521,18 @@ export function BuildProvider({
 
   useEffect(() => {
     let alive = true;
-    void Promise.all([loadUiCatalog(), loadLocaleNames()]).then(
-      ([cat, names]) => {
-        if (!alive) return;
-        if (cat) setCatalog(cat);
-        setLocaleNames(names);
-      },
-    );
+    void Promise.all([
+      loadUiCatalog(),
+      loadLocaleNames(),
+      loadDisplayPacks(),
+      loadAffixTiers(),
+    ]).then(([cat, names, displays, tiers]) => {
+      if (!alive) return;
+      if (cat) setCatalog(cat);
+      setLocaleNames(names);
+      setDisplayPacks(displays);
+      if (tiers) setAffixTiers(tiers);
+    });
     return () => {
       alive = false;
     };
@@ -701,6 +709,24 @@ export function BuildProvider({
     (ascId: string, fallback: string) =>
       displayAscendancyName(ascId, fallback, locale, localeNames),
     [locale, localeNames],
+  );
+  const localizeMinion = useCallback(
+    (minionId: string, fallback: string) =>
+      localizeMinionName(minionId, fallback, locale, displayPacks),
+    [locale, displayPacks],
+  );
+  const translateName = useCallback(
+    (text: string) => translateDisplayName(text, locale, displayPacks),
+    [locale, displayPacks],
+  );
+  const translateMod = useCallback(
+    (line: string) => translateModLine(line, locale, displayPacks),
+    [locale, displayPacks],
+  );
+  const translateSupport = useCallback(
+    (effectId: string, fallback?: string) =>
+      translateSupportText(effectId, fallback, locale, displayPacks),
+    [locale, displayPacks],
   );
 
   /* ── Transactional Stage Updater with Undo/Redo ── */
@@ -1152,21 +1178,6 @@ export function BuildProvider({
     );
   }, []);
 
-  const setSlotItemText = useCallback(
-    (slotId: string, rawText: string | null) => {
-      updateStage(
-        (stage) => {
-          const nextTexts = { ...(stage.slotItemTexts ?? {}) };
-          if (rawText === null) delete nextTexts[slotId];
-          else nextTexts[slotId] = rawText;
-          return { ...stage, slotItemTexts: nextTexts };
-        },
-        { pushUndo: false },
-      );
-    },
-    [updateStage],
-  );
-
   /* ── Domain Build Mutators ── */
   const replaceBuild = useCallback(
     (next: BuildSpec, name?: string) => {
@@ -1513,7 +1524,7 @@ export function BuildProvider({
         }
         const engSlot = baseId
           ? engineSlotForBase(paperSlot, baseId, catalog?.baseById)
-          : "weapon_main";
+          : (PAPER_SLOT_MAP.get(paperSlot)?.engineSlot ?? "armour");
         const packet: SourcePacket | null =
           slots.length > 0
             ? {
@@ -1547,110 +1558,6 @@ export function BuildProvider({
         next.scenario = { ...(next.scenario ?? {}), ...patch };
         return next;
       });
-    },
-    [commitBuild],
-  );
-
-  const addSupport = useCallback(
-    (support: SupportSpec) => {
-      const cleanId = support.id.trim();
-      if (!cleanId) return;
-      commitBuild((prev) =>
-        applyPatchesToBuild(prev, [
-          {
-            op: "add_support",
-            support: {
-              id: cleanId,
-              packet: {
-                ...support.packet,
-                instance_id: support.packet.instance_id || `support:${cleanId}`,
-                domain: {
-                  ...support.packet.domain,
-                  effect_id: support.packet.domain.effect_id || cleanId,
-                },
-                provenance: {
-                  ...support.packet.provenance,
-                  entity_id: support.packet.provenance.entity_id || cleanId,
-                },
-              },
-            },
-          },
-        ]),
-      );
-    },
-    [commitBuild],
-  );
-
-  const removeSupport = useCallback(
-    (id: string) => {
-      commitBuild((prev) =>
-        applyPatchesToBuild(prev, [{ op: "remove_support", id }]),
-      );
-    },
-    [commitBuild],
-  );
-
-  const updateSkillMultipliers = useCallback(
-    (patch: {
-      skill_base_multiplier?: number | null;
-      skill_attack_speed_multiplier?: number | null;
-    }) => {
-      commitBuild((prev) => {
-        const next = cloneBuildSpec(prev);
-        if (patch.skill_base_multiplier !== undefined) {
-          next.skill_base_multiplier = patch.skill_base_multiplier;
-        }
-        if (patch.skill_attack_speed_multiplier !== undefined) {
-          next.skill_attack_speed_multiplier =
-            patch.skill_attack_speed_multiplier;
-        }
-        return next;
-      });
-    },
-    [commitBuild],
-  );
-
-  const setEquippedBase = useCallback(
-    (slot: SlotKind, baseId: string) => {
-      const clean = baseId.trim();
-      if (!clean) return;
-      commitBuild((prev) =>
-        applyPatchesToBuild(prev, [{ op: "equip_base", slot, base_id: clean }]),
-      );
-    },
-    [commitBuild],
-  );
-
-  const removeEquippedBase = useCallback(
-    (slot: SlotKind) => {
-      commitBuild((prev) =>
-        applyPatchesToBuild(prev, [{ op: "unequip_base", slot }]),
-      );
-    },
-    [commitBuild],
-  );
-
-  const addPassives = useCallback(
-    (ids: readonly number[]) => {
-      const valid = ids.filter((id) => Number.isInteger(id) && id >= 0);
-      if (valid.length === 0) return;
-      commitBuild((prev) =>
-        applyPatchesToBuild(
-          prev,
-          valid.map((graph_id) => ({ op: "allocate_passive", graph_id })),
-        ),
-      );
-    },
-    [commitBuild],
-  );
-
-  const removePassive = useCallback(
-    (graphId: number) => {
-      commitBuild((prev) =>
-        applyPatchesToBuild(prev, [
-          { op: "deallocate_passive", graph_id: graphId },
-        ]),
-      );
     },
     [commitBuild],
   );
@@ -1698,24 +1605,6 @@ export function BuildProvider({
     },
     [commitBuild],
   );
-
-  useEffect(() => {
-    if (!adapter.fetchSampleBuilds) {
-      setSampleBuilds([]);
-      return;
-    }
-    const controller = new AbortController();
-    setSampleBuildsLoading(true);
-    void adapter
-      .fetchSampleBuilds(controller.signal)
-      .then((list) => {
-        if (!controller.signal.aborted) setSampleBuilds(list);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setSampleBuildsLoading(false);
-      });
-    return () => controller.abort();
-  }, [adapter]);
 
   const decodeItemText = useCallback(
     async (text: string, itemLocale: Locale, slot: SlotKind) => {
@@ -1824,10 +1713,16 @@ export function BuildProvider({
       lastEvalMs,
       catalog,
       localeNames,
+      displayPacks,
+      affixTiers,
       localizeBase,
       localizeSkill,
       localizePassive,
       localizeAscendancy,
+      localizeMinion,
+      translateName,
+      translateMod,
+      translateSupport,
       builds: workspace.builds,
       activeBuildId: activeBuild.id,
       activeBuildName: activeBuild.name,
@@ -1877,7 +1772,6 @@ export function BuildProvider({
       build,
       importSummary,
       slotItemTexts,
-      setSlotItemText,
       replaceBuild,
       importBuildCode,
       setClassName,
@@ -1897,17 +1791,8 @@ export function BuildProvider({
       removePaperSlotBase,
       applyDecodedSlotItem,
       updateScenario,
-      setEquippedBase,
-      removeEquippedBase,
-      addPassives,
-      removePassive,
-      addSupport,
-      removeSupport,
-      updateSkillMultipliers,
       updatePoolStats,
       setCondition,
-      sampleBuilds,
-      sampleBuildsLoading,
       evalReport,
       evalLoading,
       evalError,
@@ -1943,10 +1828,16 @@ export function BuildProvider({
       lastEvalMs,
       catalog,
       localeNames,
+      displayPacks,
+      affixTiers,
       localizeBase,
       localizeSkill,
       localizePassive,
       localizeAscendancy,
+      localizeMinion,
+      translateName,
+      translateMod,
+      translateSupport,
       workspace.builds,
       activeBuild.id,
       activeBuild.name,
@@ -1996,7 +1887,6 @@ export function BuildProvider({
       build,
       importSummary,
       slotItemTexts,
-      setSlotItemText,
       replaceBuild,
       importBuildCode,
       setClassName,
@@ -2016,17 +1906,8 @@ export function BuildProvider({
       removePaperSlotBase,
       applyDecodedSlotItem,
       updateScenario,
-      setEquippedBase,
-      removeEquippedBase,
-      addPassives,
-      removePassive,
-      addSupport,
-      removeSupport,
-      updateSkillMultipliers,
       updatePoolStats,
       setCondition,
-      sampleBuilds,
-      sampleBuildsLoading,
       evalReport,
       evalLoading,
       evalError,

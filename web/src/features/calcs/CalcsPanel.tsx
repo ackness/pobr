@@ -66,10 +66,10 @@ export function CalcsPanel() {
     <div className="space-y-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+          <h1 className="text-xl font-semibold text-fg tracking-tight">
             {t("calcs.title")}
           </h1>
-          <p className="text-xs text-muted m-0 mt-1">{t("calcs.desc")}</p>
+          <p className="text-xs text-muted mt-1">{t("calcs.desc")}</p>
         </div>
 
         {evalReport ? (
@@ -141,7 +141,7 @@ export function CalcsPanel() {
                 key={sec.title}
                 className="rounded-app border border-border bg-surface p-4 space-y-2"
               >
-                <h2 className="text-sm font-semibold text-fg m-0">
+                <h2 className="text-sm font-semibold text-fg">
                   {sec.title}
                 </h2>
                 <div className="divide-y divide-border/60 text-xs">
@@ -166,7 +166,7 @@ export function CalcsPanel() {
           {/* Active Skill Stats Table */}
           {filteredSkillStats.length > 0 ? (
             <section className="rounded-app border border-border bg-surface p-4 space-y-2 xl:col-span-2 2xl:col-span-2">
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("results.activeStats")} ({filteredSkillStats.length})
               </h2>
               <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs font-mono">
@@ -226,7 +226,7 @@ export function CalcsPanel() {
 
           <section className="rounded-app border border-border bg-surface overflow-hidden">
             {filteredUnsupported.length === 0 ? (
-              <p className="text-xs text-muted p-4 m-0">
+              <p className="text-xs text-muted p-4">
                 {t("results.noUnsupported")}
               </p>
             ) : (

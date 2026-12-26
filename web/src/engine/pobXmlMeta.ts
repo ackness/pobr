@@ -1,15 +1,48 @@
 /**
  * Lightweight browser-native PoB2 XML metadata extractor (zero extra deps).
- * Uses native `DecompressionStream("deflate")` + `DOMParser` to preserve rich UI metadata
- * alongside `BuildSpec` without adding UI-only state to the Rust core kernel:
- *   - All skill groups (including secondary/utility skills, item-granted skills, levels, quality)
- *   - All equipped & vault items (rarity, name, base name, sockets/runes, ilvl, mods, raw text)
- *   - Character ascendancy, build notes, and weapon set selection
+ * Preserves rich UI item/skill metadata alongside `BuildSpec`:
+ *   - All skill groups (levels, quality, item-granted skills)
+ *   - All equipped, Squire, and vault items with properties, socketed Runes/Soul Cores,
+ *     and per-mod crafting/fractured/desecrated/enchant/rune tags
+ *   - Character ascendancy, build notes, and slot bindings (including Squire, Ring 3, Charm 4-5)
  */
 
+import type { Locale } from "../i18n/types";
 import type { PaperSlotId } from "./presets";
 
+/** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
+export function detectModLocale(text: string, fallback: Locale): Locale {
+  if (/物品種類:|品質:|護甲:|閃避值:|能量護盾:|需求:|最大生命.*傷害|護甲|閃避|能量護盾/.test(text)) {
+    return "zh-TW";
+  }
+  if (/[\u4e00-\u9fff]/.test(text)) {
+    return fallback === "zh-TW" ? "zh-TW" : "zh-CN";
+  }
+  return "en";
+}
+
 export type ItemRarity = "NORMAL" | "MAGIC" | "RARE" | "UNIQUE";
+export type ModSourceTag =
+  | "crafted"
+  | "fractured"
+  | "desecrated"
+  | "mutated"
+  | "rune"
+  | "enchant";
+
+export interface ParsedModLine {
+  raw: string;
+  text: string;
+  section: "rune" | "enchant" | "implicit" | "explicit";
+  sources: ModSourceTag[];
+  isBonded: boolean;
+  modTags: string[];
+}
+
+export interface ParsedItemProperty {
+  label: string;
+  value: string;
+}
 
 export interface ParsedGemMeta {
   skillId: string;
@@ -39,13 +72,17 @@ export interface ParsedItemMeta {
   baseName: string;
   itemLevel?: number;
   quality?: number;
+  levelReq?: number;
   sockets?: string;
   runeCount: number;
+  runes?: string[];
+  properties?: ParsedItemProperty[];
   corrupted: boolean;
   desecrated: boolean;
   fractured: boolean;
   implicits: string[];
   explicits: string[];
+  modLines?: ParsedModLine[];
   rawText: string;
   assignedSlot?: PaperSlotId;
 }
@@ -66,6 +103,8 @@ const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
   "Weapon 2": "weapon2",
   "Weapon 1 Swap": "weapon1",
   "Weapon 2 Swap": "weapon2",
+  "Weapon 1 Set 3": "weapon1",
+  "Weapon 2 Set 3": "weapon2",
   Helmet: "helmet",
   "Body Armour": "bodyarmour",
   Gloves: "gloves",
@@ -73,20 +112,36 @@ const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
   Amulet: "amulet",
   "Ring 1": "ring1",
   "Ring 2": "ring2",
+  "Ring 3": "ring3",
   Belt: "belt",
   "Flask 1": "flask1",
   "Flask 2": "flask2",
   "Charm 1": "charm1",
   "Charm 2": "charm2",
   "Charm 3": "charm3",
+  "Charm 4": "charm4",
+  "Charm 5": "charm5",
   "Arm 1": "arm1",
   "Arm 2": "arm2",
   "Leg 1": "leg1",
   "Leg 2": "leg2",
+  "Squire Weapon 1": "squire_weapon1",
+  "Squire Weapon 2": "squire_weapon2",
+  "Squire Helmet": "squire_helmet",
+  "Squire Body Armour": "squire_bodyarmour",
+  "Squire Gloves": "squire_gloves",
+  "Squire Boots": "squire_boots",
 };
 
+const PROPERTY_RE =
+  /^(Armour|Evasion(?: Rating)?|Energy Shield|Block(?: Chance)?|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to):\s*(.+)$/i;
+
 function decodeUrlSafeBase64(input: string): Uint8Array {
-  const clean = input.trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  const clean = input
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
   const pad = clean.length % 4 === 0 ? "" : "=".repeat(4 - (clean.length % 4));
   const bin = atob(clean + pad);
   const bytes = new Uint8Array(bin.length);
@@ -105,6 +160,39 @@ async function inflateZlib(bytes: Uint8Array): Promise<string> {
   return new TextDecoder("utf-8").decode(buf);
 }
 
+function parseModTags(raw: string): {
+  text: string;
+  sources: ModSourceTag[];
+  modTags: string[];
+} {
+  const sources: ModSourceTag[] = [];
+  const modTags: string[] = [];
+  let rest = raw.trim();
+  while (rest.startsWith("{")) {
+    const close = rest.indexOf("}");
+    if (close < 0) break;
+    const tag = rest.slice(1, close).trim();
+    const low = tag.toLowerCase();
+    if (
+      low === "crafted" ||
+      low === "fractured" ||
+      low === "desecrated" ||
+      low === "mutated" ||
+      low === "rune" ||
+      low === "enchant"
+    ) {
+      if (!sources.includes(low)) sources.push(low);
+    } else if (low.startsWith("tags:")) {
+      for (const t of tag.slice(5).split(",")) {
+        const cleanTag = t.trim();
+        if (cleanTag && !modTags.includes(cleanTag)) modTags.push(cleanTag);
+      }
+    }
+    rest = rest.slice(close + 1).trimStart();
+  }
+  return { text: rest.replace(/\{[^}]+\}/g, "").trim(), sources, modTags };
+}
+
 export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
   const lines = rawText
     .split(/\r?\n/)
@@ -114,12 +202,15 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
   let rarity: ItemRarity = "NORMAL";
   let itemLevel: number | undefined;
   let quality: number | undefined;
+  let levelReq: number | undefined;
   let sockets: string | undefined;
   let runeCount = 0;
   let corrupted = false;
   let desecrated = false;
   let fractured = false;
   let implicitCount = 0;
+  const runes: string[] = [];
+  const properties: ParsedItemProperty[] = [];
 
   const headerCandidates: string[] = [];
   let seenImplicitsMarker = false;
@@ -139,13 +230,27 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
       itemLevel = Number(line.match(/(\d+)/)?.[1]);
       continue;
     }
-    if (/^Quality:\s*\+?(\d+)/i.test(line)) {
+    if (/^LevelReq:\s*(\d+)/i.test(line) || /^Requires Level:\s*(\d+)/i.test(line)) {
+      levelReq = Number(line.match(/(\d+)/)?.[1]);
+      continue;
+    }
+    if (/^Quality(?:\s*\([^)]+\))?:\s*\+?(\d+)/i.test(line)) {
       quality = Number(line.match(/(\d+)/)?.[1]);
       continue;
     }
     if (/^Sockets:\s*/i.test(line)) {
       sockets = line.replace(/^Sockets:\s*/i, "").trim();
       runeCount = (sockets.match(/[SRGBAW]/gi) ?? []).length;
+      continue;
+    }
+    if (/^(?:Rune|Soul Core):\s*/i.test(line)) {
+      const rn = line.replace(/^(?:Rune|Soul Core):\s*/i, "").trim();
+      if (rn) runes.push(rn);
+      continue;
+    }
+    const propMatch = PROPERTY_RE.exec(line);
+    if (propMatch && !seenImplicitsMarker) {
+      properties.push({ label: propMatch[1]!, value: propMatch[2]!.trim() });
       continue;
     }
     if (/^Implicits:\s*(\d+)/i.test(line)) {
@@ -164,7 +269,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     if (
       !seenImplicitsMarker &&
       headerCandidates.length < 2 &&
-      !/^(Item Class:|Unique ID:|Armour:|Evasion|Energy Shield:|Block|Physical Damage:|Elemental Damage:|Critical|Attacks per Second:|Weapon Range:|Requirements:|Level:|Str:|Dex:|Int:|Variant:|Selected Variant:|Prefix:|Suffix:|Crafted:|Quality:|Sockets:|Item Level:|Radius:|Limited to:|--------|\{)/i.test(
+      !/^(Item Class:|Unique ID:|Requirements:|Level:|Str:|Dex:|Int:|Variant:|Selected Variant:|Prefix:|Suffix:|Crafted:|Quality|Sockets:|Item Level:|LevelReq:|--------|\{)/i.test(
         line,
       )
     ) {
@@ -180,18 +285,38 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
 
   const implicits: string[] = [];
   const explicits: string[] = [];
+  const modLines: ParsedModLine[] = [];
+
   if (modLinesStart >= 0) {
     const rawMods = lines
       .slice(modLinesStart)
-      .filter((l) => !/^Corrupted$/i.test(l) && !/^Mirrored$/i.test(l) && !l.startsWith("--------"));
+      .filter(
+        (l) =>
+          !/^Corrupted$/i.test(l) &&
+          !/^Mirrored$/i.test(l) &&
+          !l.startsWith("--------"),
+      );
     for (let i = 0; i < rawMods.length; i++) {
-      const m = rawMods[i]!;
-      if (/\{desecrated\}/i.test(m)) desecrated = true;
-      if (/\{fractured\}/i.test(m)) fractured = true;
-      const cleaned = m.replace(/\{[^}]+\}/g, "").trim();
-      if (!cleaned) continue;
-      if (i < implicitCount) implicits.push(cleaned);
-      else explicits.push(cleaned);
+      const raw = rawMods[i]!;
+      const { text, sources, modTags } = parseModTags(raw);
+      if (!text) continue;
+      if (sources.includes("desecrated")) desecrated = true;
+      if (sources.includes("fractured")) fractured = true;
+
+      const isBonded = /^Bonded:/i.test(text);
+      const isImpRange = i < implicitCount;
+      const section: ParsedModLine["section"] =
+        sources.includes("rune") || isBonded
+          ? "rune"
+          : sources.includes("enchant")
+            ? "enchant"
+            : isImpRange
+              ? "implicit"
+              : "explicit";
+
+      modLines.push({ raw, text, section, sources, isBonded, modTags });
+      if (isImpRange) implicits.push(text);
+      else explicits.push(text);
     }
   }
 
@@ -202,13 +327,17 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     baseName,
     itemLevel,
     quality,
+    levelReq,
     sockets,
-    runeCount,
+    runeCount: Math.max(runeCount, runes.length),
+    runes,
+    properties,
     corrupted,
     desecrated,
     fractured,
     implicits,
     explicits,
+    modLines,
     rawText,
   };
 }
@@ -282,7 +411,7 @@ export async function parsePob2CodeMetadata(
       });
     });
 
-    // Items & active ItemSet slot mapping
+    // Items & active ItemSet slot mapping (supports weaponSet 1/2/3, Ring 3, Charm 4-5, Squire slots)
     const itemsEl = doc.querySelector("Items");
     const activeItemSetId = itemsEl?.getAttribute("activeItemSet") ?? "1";
     const itemSets = [...(itemsEl?.querySelectorAll(":scope > ItemSet") ?? [])];
@@ -300,8 +429,9 @@ export async function parsePob2CodeMetadata(
       const name = s.getAttribute("name") ?? "";
       const itemId = s.getAttribute("itemId") ?? "";
       if (!name || !itemId || itemId === "0") continue;
-      if (weaponSet === 1 && name.includes("Swap")) continue;
-      if (weaponSet === 2 && (name === "Weapon 1" || name === "Weapon 2")) continue;
+      if (weaponSet === 1 && (name.includes("Swap") || name.includes("Set 3"))) continue;
+      if (weaponSet === 2 && !name.includes("Swap") && (name === "Weapon 1" || name === "Weapon 2" || name.includes("Set 3"))) continue;
+      if (weaponSet === 3 && !name.includes("Set 3") && (name === "Weapon 1" || name === "Weapon 2" || name.includes("Swap"))) continue;
       const paper = SLOT_NAME_TO_PAPER[name];
       if (paper && !slotItemIds[paper]) {
         slotItemIds[paper] = itemId;

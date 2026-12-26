@@ -185,7 +185,7 @@ export function ResultsRail() {
           <div className="text-xs font-semibold text-fg-subtle">
             {t("results.title")}
           </div>
-          <p className="text-xs text-muted m-0 leading-relaxed">
+          <p className="text-xs text-muted leading-relaxed">
             {t("results.emptyPrompt")}
           </p>
           <button
@@ -331,7 +331,7 @@ export function ResultsRail() {
             <div className="text-xs font-semibold text-negative">
               {t("results.errorTitle")}
             </div>
-            <p className="text-[11px] text-fg-subtle m-0 break-words">
+            <p className="text-[11px] text-fg-subtle break-words">
               {evalError}
             </p>
             <Button size="sm" variant="outline" onClick={() => void runEval()}>

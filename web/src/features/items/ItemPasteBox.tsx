@@ -6,10 +6,10 @@ import {
   LoaderCircleIcon,
 } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
+import { detectModLocale } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP, engineSlotForBase, type PaperSlotId } from "../../engine/presets";
 import type { LineDecode, SourceSlot, UiBaseItem } from "../../engine/types";
 import { useI18n } from "../../i18n";
-import type { Locale } from "../../i18n/types";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Badge } from "../../components/ui/Badge";
@@ -17,14 +17,6 @@ import { Button } from "../../components/ui/Button";
 
 const METADATA_LINE_RE =
   /^(Item Class:|Rarity:|Quality:|Armour:|Evasion Rating:|Energy Shield:|Block chance:|Physical Damage:|Elemental Damage:|Critical Hit Chance:|Attacks per Second:|Weapon Range:|Requirements:|Level:|Str:|Dex:|Int:|Sockets:|Item Level:|Corrupted|Mirrored|Unidentified|物品类别:|稀 有 度:|品质:|护甲:|闪避值:|能量护盾:|需求:|等级:|插槽:|物品等级:|已腐化|物品種類:|稀有度:|品質:)/i;
-
-function detectTextLocale(text: string, fallback: Locale): Locale {
-  if (/物品種類:|品質:|護甲:|閃避值:|能量護盾:|需求:/.test(text)) return "zh-TW";
-  if (/[\u4e00-\u9fff]/.test(text)) {
-    return fallback === "zh-TW" ? "zh-TW" : "zh-CN";
-  }
-  return "en";
-}
 
 function matchBaseFromPaste(
   rawText: string,
@@ -98,7 +90,7 @@ export function ItemPasteBox({
   const slotLabel = slotMeta ? t(slotMeta.labelKey) : selectedSlot;
 
   const detectedLocale = useMemo(
-    () => detectTextLocale(rawText, locale),
+    () => detectModLocale(rawText, locale),
     [rawText, locale],
   );
 
@@ -120,7 +112,7 @@ export function ItemPasteBox({
     setDecoding(true);
     setDecodeErr(null);
     try {
-      const lang = detectTextLocale(clean, locale);
+      const lang = detectModLocale(clean, locale);
       const base = catalog
         ? matchBaseFromPaste(clean, catalog.raw.bases, {
             en: localeNames.en.base_items,
@@ -260,7 +252,7 @@ export function ItemPasteBox({
       </div>
 
       {decodeErr ? (
-        <p role="alert" className="text-xs text-negative m-0">
+        <p role="alert" className="text-xs text-negative">
           {decodeErr}
         </p>
       ) : null}
@@ -285,7 +277,7 @@ export function ItemPasteBox({
             ) : null}
           </div>
 
-          <ul className="m-0 p-0 list-none space-y-1 max-h-36 overflow-y-auto">
+          <ul className="p-0 list-none space-y-1 max-h-36 overflow-y-auto">
             {decoded.map((line, i) => {
               if (line.status === "resolved") {
                 return (

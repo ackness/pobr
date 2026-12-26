@@ -7,6 +7,7 @@ import type { ItemRarity, ParsedItemMeta } from "../../engine/pobXmlMeta";
 import {
   PAPER_SLOTS,
   assignBasesToPaperSlots,
+  isSquireSlot,
   type PaperSlotId,
   type PaperSlotMeta,
 } from "../../engine/presets";
@@ -30,7 +31,7 @@ const RARITY_TEXT: Record<ItemRarity, string> = {
 interface PaperDollProps {
   selectedSlot: PaperSlotId;
   onSelectSlot: (slot: PaperSlotId) => void;
-  onHoverSlot?: (slot: PaperSlotId | null) => void;
+  onHoverSlot?: (slot: PaperSlotId | null, rect?: DOMRect) => void;
 }
 
 export function PaperDoll({
@@ -40,8 +41,18 @@ export function PaperDoll({
 }: PaperDollProps) {
   const { t } = useI18n();
   const manifest = useArtManifest();
-  const { build, catalog, localizeBase, vaultItems, slotItemIds } = useBuild();
+  const {
+    build,
+    catalog,
+    localizeBase,
+    translateName,
+    skillGroups,
+    vaultItems,
+    slotItemIds,
+    slotItemTexts,
+  } = useBuild();
   const [showLimbs, setShowLimbs] = useState(false);
+  const [showSquire, setShowSquire] = useState(false);
 
   const bindings = assignBasesToPaperSlots(
     build.equipped_bases,
@@ -51,10 +62,42 @@ export function PaperDoll({
     vaultItems.map((i) => [i.id, i]),
   );
 
-  const bodySlots = PAPER_SLOTS.filter((s) => s.section === "body");
-  const utilitySlots = PAPER_SLOTS.filter((s) => s.section === "utility");
+  const bodySlots = PAPER_SLOTS.filter(
+    (s) => s.section === "body" && s.id !== "ring3",
+  );
+  const ring3Meta = PAPER_SLOTS.find((s) => s.id === "ring3")!;
+  const hasRing3 = Boolean(
+    bindings.has("ring3") || slotItemIds.ring3 || slotItemTexts.ring3,
+  );
+
+  const baseUtilitySlots = PAPER_SLOTS.filter(
+    (s) =>
+      s.section === "utility" &&
+      (s.id !== "charm4" ||
+        bindings.has("charm4") ||
+        slotItemIds.charm4 ||
+        slotItemTexts.charm4) &&
+      (s.id !== "charm5" ||
+        bindings.has("charm5") ||
+        slotItemIds.charm5 ||
+        slotItemTexts.charm5),
+  );
   const limbSlots = PAPER_SLOTS.filter((s) => s.section === "limb");
-  const hasAnyLimb = limbSlots.some((s) => bindings.has(s.id));
+  const hasAnyLimb = limbSlots.some(
+    (s) => bindings.has(s.id) || slotItemIds[s.id] || slotItemTexts[s.id],
+  );
+
+  const squireSlots = PAPER_SLOTS.filter((s) => s.section === "squire");
+  const hasSquireSkill =
+    build.skill_level?.[0] === "SquireCompanionPlayer" ||
+    skillGroups.some((g) =>
+      g.gems.some((gem) => gem.skillId === "SquireCompanionPlayer"),
+    );
+  const hasAnySquireItem = squireSlots.some(
+    (s) => slotItemIds[s.id] || slotItemTexts[s.id],
+  );
+  const squireExpanded =
+    showSquire || hasSquireSkill || hasAnySquireItem || isSquireSlot(selectedSlot);
 
   const renderSlotCell = (meta: PaperSlotMeta, compact = false) => {
     const bound = bindings.get(meta.id);
@@ -71,10 +114,10 @@ export function PaperDoll({
     const rarity = itemMeta?.rarity;
     const displayName = itemMeta
       ? itemMeta.rarity === "UNIQUE" || itemMeta.rarity === "RARE"
-        ? itemMeta.title
+        ? translateName(itemMeta.title)
         : bound
           ? localizeBase(bound.baseId)
-          : itemMeta.title
+          : translateName(itemMeta.title)
       : bound
         ? localizeBase(bound.baseId)
         : null;
@@ -93,7 +136,9 @@ export function PaperDoll({
         type="button"
         data-slot={meta.id}
         onClick={() => onSelectSlot(meta.id)}
-        onMouseEnter={() => onHoverSlot?.(meta.id)}
+        onMouseEnter={(e) =>
+          onHoverSlot?.(meta.id, e.currentTarget.getBoundingClientRect())
+        }
         onMouseLeave={() => onHoverSlot?.(null)}
         className={`group relative rounded-app-sm border flex flex-col items-center justify-center p-1.5 text-center overflow-hidden cursor-pointer transition-all ${
           isSelected
@@ -150,24 +195,69 @@ export function PaperDoll({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       {/* Main PoE2 8×7 PaperDoll */}
       <div className="poe-paper-doll rounded-app border border-border bg-surface p-2.5">
         {bodySlots.map((meta) => renderSlotCell(meta))}
       </div>
 
-      {/* Utility Strip: Flask 1 | Charm 1-3 | Flask 2 */}
-      <div className="rounded-app border border-border bg-surface p-2.5 space-y-1.5">
+      {/* Extra Ring 3 (Ritualist / Unset Ring) when equipped */}
+      {hasRing3 ? (
+        <div className="rounded-app border border-border bg-surface p-2.5 flex flex-col gap-1.5">
+          <div className="text-[11px] font-medium text-muted">
+            {t("paper.ring3")}
+          </div>
+          <div className="grid grid-cols-1 min-h-[3.75rem]">
+            {renderSlotCell(ring3Meta, true)}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Utility Strip: Flask 1 | Charm 1-3 (+4/5 when equipped) | Flask 2 */}
+      <div className="rounded-app border border-border bg-surface p-2.5 flex flex-col gap-1.5">
         <div className="text-[11px] font-medium text-muted">
           {t("paper.utility")}
         </div>
-        <div className="grid grid-cols-5 gap-1.5 min-h-[4.25rem]">
-          {utilitySlots.map((meta) => renderSlotCell(meta, true))}
+        <div
+          className="grid gap-1.5 min-h-[4.25rem]"
+          style={{
+            gridTemplateColumns: `repeat(${baseUtilitySlots.length}, minmax(0, 1fr))`,
+          }}
+        >
+          {baseUtilitySlots.map((meta) => renderSlotCell(meta, true))}
         </div>
       </div>
 
+      {/* Companion / Summon Squire 6-Slot Equipment Grid */}
+      <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => setShowSquire((v) => !v)}
+          className="w-full flex items-center justify-between text-[11px] font-medium text-muted hover:text-fg cursor-pointer"
+        >
+          <span className="flex items-center gap-1.5">
+            <span>{t("paper.squire")}</span>
+            {hasAnySquireItem ? (
+              <span className="text-[10px] text-primary font-mono">
+                ({squireSlots.filter((s) => slotItemIds[s.id] || slotItemTexts[s.id]).length}/6)
+              </span>
+            ) : null}
+          </span>
+          {squireExpanded ? (
+            <ChevronDownIcon className="size-3.5" />
+          ) : (
+            <ChevronRightIcon className="size-3.5" />
+          )}
+        </button>
+        {squireExpanded ? (
+          <div className="grid grid-cols-3 gap-1.5 min-h-[8.5rem]">
+            {squireSlots.map((meta) => renderSlotCell(meta, true))}
+          </div>
+        ) : null}
+      </div>
+
       {/* Collapsible Ascendancy Limb Slots */}
-      <div className="rounded-app border border-border bg-surface px-2.5 py-2">
+      <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex flex-col gap-2">
         <button
           type="button"
           onClick={() => setShowLimbs((v) => !v)}
@@ -181,7 +271,7 @@ export function PaperDoll({
           )}
         </button>
         {showLimbs || hasAnyLimb ? (
-          <div className="grid grid-cols-4 gap-1.5 mt-2 min-h-[3.75rem]">
+          <div className="grid grid-cols-4 gap-1.5 min-h-[3.75rem]">
             {limbSlots.map((meta) => renderSlotCell(meta, true))}
           </div>
         ) : null}

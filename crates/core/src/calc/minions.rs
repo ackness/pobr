@@ -98,12 +98,12 @@ pub(super) fn evaluate_minion(
     let no_mit = m.base_damages.is_none() && m.damage_type.is_none();
     let mut avg_hit = 0.0_f64;
     for dt in DamageType::ALL {
+        let ctx = base_ctx | TagMask::damage_ctx(dt);
         let base = if m.deals_no_damage {
             0.0
         } else {
-            elem_dmgs[dt.idx()].max(0.0)
+            elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0)
         };
-        let ctx = base_ctx | TagMask::damage_ctx(dt);
         let elem = matches!(
             dt,
             DamageType::Fire | DamageType::Cold | DamageType::Lightning

@@ -119,10 +119,10 @@ export function ComparePanel() {
   if (!selected) {
     return (
       <div className="max-w-xl mx-auto py-12 text-center space-y-4">
-        <h1 className="text-xl font-semibold text-fg m-0">
+        <h1 className="text-xl font-semibold text-fg">
           {t("compare.title")}
         </h1>
-        <p className="text-xs text-muted m-0 leading-relaxed">
+        <p className="text-xs text-muted leading-relaxed">
           {t("compare.noTarget")}
         </p>
         <div className="flex items-center justify-center gap-2">
@@ -168,10 +168,10 @@ export function ComparePanel() {
     <div className="space-y-5">
       <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+          <h1 className="text-xl font-semibold text-fg tracking-tight">
             {t("compare.title")}
           </h1>
-          <p className="text-xs text-muted m-0 mt-1">{t("compare.desc")}</p>
+          <p className="text-xs text-muted mt-1">{t("compare.desc")}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -268,7 +268,7 @@ export function ComparePanel() {
         <div className="space-y-4">
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("compare.passivesDiff")}
               </h2>
               <div className="flex items-center gap-1.5">
@@ -284,7 +284,7 @@ export function ComparePanel() {
             </div>
 
             {addedPassives.length === 0 && removedPassives.length === 0 ? (
-              <p className="text-xs text-muted m-0">{t("compare.noDiff")}</p>
+              <p className="text-xs text-muted">{t("compare.noDiff")}</p>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto text-xs">
                 {addedPassives.map((id) => (
@@ -302,11 +302,11 @@ export function ComparePanel() {
           </section>
 
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-fg m-0">
+            <h2 className="text-sm font-semibold text-fg">
               {t("compare.itemsDiff")}
             </h2>
             {addedBases.length === 0 && removedBases.length === 0 ? (
-              <p className="text-xs text-muted m-0">{t("compare.noDiff")}</p>
+              <p className="text-xs text-muted">{t("compare.noDiff")}</p>
             ) : (
               <div className="space-y-1.5 text-xs">
                 {addedBases.map(([s, b], i) => (

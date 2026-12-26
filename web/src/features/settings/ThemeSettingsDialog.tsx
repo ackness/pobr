@@ -122,7 +122,7 @@ export function ThemeSettingsDialog() {
             </SegmentedControl>
           </Field>
 
-          <fieldset className="border-0 p-0 m-0 space-y-1.5">
+          <fieldset className="border-0 p-0 space-y-1.5">
             <legend className="text-xs font-medium text-fg-subtle mb-1">
               {t("settings.preset")}
             </legend>
@@ -150,7 +150,7 @@ export function ThemeSettingsDialog() {
                         {t(`settings.preset.${preset}`)}
                       </span>
                     </div>
-                    <p className="text-[11px] text-muted m-0 mt-1 leading-snug">
+                    <p className="text-[11px] text-muted mt-1 leading-snug">
                       {t(`settings.preset.${preset}.desc`)}
                     </p>
                   </button>
@@ -267,7 +267,7 @@ export function ThemeSettingsDialog() {
               <p
                 role="status"
                 aria-live="polite"
-                className="text-[11px] text-positive m-0"
+                className="text-[11px] text-positive"
               >
                 {endpointNotice}
               </p>

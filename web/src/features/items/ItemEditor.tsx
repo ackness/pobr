@@ -13,33 +13,23 @@ import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta } from "../../engine/format";
 import {
+  detectModLocale,
   type ItemRarity,
   type ParsedItemMeta,
 } from "../../engine/pobXmlMeta";
 import {
   PAPER_SLOT_MAP,
   engineSlotForBase,
+  isSquireSlot,
   setPaperSlotBase,
   setPaperSlotPacket,
   type PaperSlotId,
 } from "../../engine/presets";
 import type { LineDecode, SourceSlot } from "../../engine/types";
 import { useI18n } from "../../i18n";
-import type { Locale } from "../../i18n/types";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
 
 const RARITIES: readonly ItemRarity[] = ["NORMAL", "MAGIC", "RARE", "UNIQUE"];
-
-function detectLocaleForMods(lines: string[], fallback: Locale): Locale {
-  const joined = lines.join("\n");
-  if (/最大生命|抗性|護甲|閃避|能量護盾/.test(joined)) {
-    return fallback === "zh-TW" ? "zh-TW" : "zh-CN";
-  }
-  if (/[\u4e00-\u9fff]/.test(joined)) {
-    return fallback === "zh-TW" ? "zh-TW" : "zh-CN";
-  }
-  return "en";
-}
 
 function serializeItemRawText(meta: ParsedItemMeta): string {
   const lines: string[] = [`Rarity: ${meta.rarity}`];
@@ -52,8 +42,11 @@ function serializeItemRawText(meta: ParsedItemMeta): string {
     lines.push(meta.baseName);
   }
   if (meta.itemLevel) lines.push(`Item Level: ${meta.itemLevel}`);
+  if (meta.levelReq) lines.push(`LevelReq: ${meta.levelReq}`);
   if (meta.quality) lines.push(`Quality: +${meta.quality}%`);
   if (meta.sockets) lines.push(`Sockets: ${meta.sockets}`);
+  for (const r of meta.runes ?? []) lines.push(`Rune: ${r}`);
+  for (const p of meta.properties ?? []) lines.push(`${p.label}: ${p.value}`);
   lines.push(`Implicits: ${meta.implicits.length}`);
   for (const imp of meta.implicits) lines.push(imp);
   for (const exp of meta.explicits) lines.push(exp);
@@ -104,6 +97,7 @@ export function ItemEditor({
   const [pickedAmbiguous, setPickedAmbiguous] = useState<Record<number, number>>({});
   const [previewDelta, setPreviewDelta] = useState<{
     dps: number;
+    minionDps: number;
     ehp: number;
     life: number;
     es: number;
@@ -155,7 +149,7 @@ export function ItemEditor({
     [draftMeta.implicits, draftMeta.explicits],
   );
   const modLocale = useMemo(
-    () => detectLocaleForMods(allModLines, locale),
+    () => detectModLocale(allModLines.join("\n"), locale),
     [allModLines, locale],
   );
 
@@ -237,6 +231,9 @@ export function ItemEditor({
         dps:
           (after.metrics.combined_dps ?? 0) -
           (evalReport.metrics.combined_dps ?? 0),
+        minionDps:
+          (after.metrics.minion_dps ?? 0) -
+          (evalReport.metrics.minion_dps ?? 0),
         ehp: (after.metrics.ehp ?? 0) - (evalReport.metrics.ehp ?? 0),
         life:
           (after.metrics.max_life ?? 0) - (evalReport.metrics.max_life ?? 0),
@@ -491,6 +488,18 @@ export function ItemEditor({
         {/* Preview Delta + Save Actions */}
         {previewDelta ? (
           <div className="flex flex-wrap items-center gap-3 rounded-app-sm border border-primary/35 bg-accent/45 px-3 py-2 text-xs tabular-nums">
+            {isSquireSlot(slotId) || Math.abs(previewDelta.minionDps) > 0.5 ? (
+              <span>
+                {t("metric.minion_dps")}:{" "}
+                <strong
+                  className={
+                    previewDelta.minionDps >= 0 ? "text-positive" : "text-negative"
+                  }
+                >
+                  {formatDelta(previewDelta.minionDps, "minion_dps")}
+                </strong>
+              </span>
+            ) : null}
             <span>
               DPS:{" "}
               <strong
@@ -561,6 +570,7 @@ export function ItemEditor({
         <Poe2ItemFrame
           item={draftMeta}
           baseId={baseId}
+          engineSlot={PAPER_SLOT_MAP.get(slotId)?.engineSlot ?? "armour"}
           localizedBaseName={baseId ? localizeBase(baseId) : undefined}
         />
       </div>

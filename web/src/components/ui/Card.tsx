@@ -35,7 +35,7 @@ export function CardTitle({
   return (
     <h2
       className={cn(
-        "text-sm font-semibold tracking-[-0.01em] text-fg m-0",
+        "text-sm font-semibold tracking-[-0.01em] text-fg",
         className,
       )}
       {...props}
@@ -49,7 +49,7 @@ export function CardDescription({
 }: HTMLAttributes<HTMLParagraphElement>) {
   return (
     <p
-      className={cn("text-xs text-muted m-0 mt-0.5 leading-relaxed", className)}
+      className={cn("text-xs text-muted mt-0.5 leading-relaxed", className)}
       {...props}
     />
   );

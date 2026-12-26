@@ -21,7 +21,7 @@ export function DialogTitle({
   return (
     <SdkDialogTitle
       className={cn(
-        "text-base font-semibold text-fg m-0 tracking-[-0.01em]",
+        "text-base font-semibold text-fg tracking-[-0.01em]",
         typeof className === "string" ? className : undefined,
       )}
       {...props}
@@ -36,7 +36,7 @@ export function DialogDescription({
   return (
     <SdkDialogDescription
       className={cn(
-        "text-xs text-muted m-0 mt-1 leading-relaxed",
+        "text-xs text-muted mt-1 leading-relaxed",
         typeof className === "string" ? className : undefined,
       )}
       {...props}

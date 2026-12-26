@@ -1,4 +1,5 @@
 import type { Locale } from "../i18n/types";
+import { cleanPoeMarkup } from "./format";
 import type {
   UiBaseItem,
   UiCatalog,
@@ -12,6 +13,38 @@ interface LocaleNamesPack {
   passives?: Record<string, string>;
   active_skills?: Record<string, string>;
   ascendancies?: Record<string, string>;
+}
+
+export interface DisplayLocalePack {
+  entries: Record<string, string>;
+  monsters: Record<string, string>;
+  support_texts: Record<string, string>;
+  templates: Record<string, string>;
+}
+
+/** Tuple `[side, tier, total, min, max, ilvl, tags]` compiled from `crafting/Mods.json`. */
+export type AffixTierTuple = [
+  "P" | "S",
+  number,
+  number,
+  number,
+  number,
+  number,
+  string[],
+];
+
+export interface AffixTierIndex {
+  stats: Record<string, AffixTierTuple[]>;
+}
+
+export interface AffixTierMatch {
+  side: "P" | "S";
+  tier: number;
+  total: number;
+  min: number;
+  max: number;
+  ilvl: number;
+  tags: string[];
 }
 
 export interface CatalogIndex {
@@ -31,10 +64,19 @@ export interface LocaleNameMaps {
   "zh-CN": LocaleNamesPack;
 }
 
+export interface DisplayLocaleMaps {
+  "zh-CN": DisplayLocalePack | null;
+  "zh-TW": DisplayLocalePack | null;
+}
+
 let catalogPromise: Promise<CatalogIndex | null> | null = null;
 let cachedCatalog: CatalogIndex | null = null;
 let localeNamesPromise: Promise<LocaleNameMaps> | null = null;
 const cachedLocaleNames: LocaleNameMaps = { en: {}, "zh-TW": {}, "zh-CN": {} };
+let displayPacksPromise: Promise<DisplayLocaleMaps> | null = null;
+const cachedDisplayPacks: DisplayLocaleMaps = { "zh-CN": null, "zh-TW": null };
+let affixTiersPromise: Promise<AffixTierIndex | null> | null = null;
+let cachedAffixTiers: AffixTierIndex | null = null;
 
 export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
   const passiveById = new Map<number, UiPassiveNode>();
@@ -114,6 +156,50 @@ export function loadLocaleNames(): Promise<LocaleNameMaps> {
   return localeNamesPromise;
 }
 
+export function loadDisplayPacks(): Promise<DisplayLocaleMaps> {
+  if (displayPacksPromise) return displayPacksPromise;
+  if (typeof fetch !== "function" || typeof window === "undefined") {
+    return Promise.resolve(cachedDisplayPacks);
+  }
+  displayPacksPromise = Promise.all(
+    (["zh-CN", "zh-TW"] as const).map(async (lang) => {
+      try {
+        const res = await fetch(`/data/display-${lang}.json`);
+        if (!res.ok) return;
+        const parsed = (await res.json()) as DisplayLocalePack;
+        if (parsed && typeof parsed.entries === "object") {
+          cachedDisplayPacks[lang] = parsed;
+        }
+      } catch {
+        // Optional display pack missing.
+      }
+    }),
+  ).then(() => cachedDisplayPacks);
+  return displayPacksPromise;
+}
+
+export function loadAffixTiers(): Promise<AffixTierIndex | null> {
+  if (cachedAffixTiers) return Promise.resolve(cachedAffixTiers);
+  if (affixTiersPromise) return affixTiersPromise;
+  if (typeof fetch !== "function" || typeof window === "undefined") {
+    return Promise.resolve(null);
+  }
+  affixTiersPromise = fetch("/data/affix-tiers.json")
+    .then(async (res) => {
+      if (!res.ok) return null;
+      cachedAffixTiers = (await res.json()) as AffixTierIndex;
+      return cachedAffixTiers;
+    })
+    .catch(() => null);
+  return affixTiersPromise;
+}
+
+function localeFallbackOrder(locale: Locale): Locale[] {
+  if (locale === "zh-CN") return ["zh-CN", "zh-TW", "en"];
+  if (locale === "zh-TW") return ["zh-TW", "en"];
+  return ["en"];
+}
+
 function pickLocalized(
   locale: Locale,
   maps: LocaleNameMaps,
@@ -122,15 +208,9 @@ function pickLocalized(
   fallback: string,
 ): string {
   if (!key) return fallback;
-  const order: Locale[] =
-    locale === "zh-CN"
-      ? ["zh-CN", "zh-TW", "en"]
-      : locale === "zh-TW"
-        ? ["zh-TW", "en"]
-        : ["en"];
-  for (const lang of order) {
+  for (const lang of localeFallbackOrder(locale)) {
     const val = maps[lang][section]?.[key];
-    if (val) return val;
+    if (val) return val.trim();
   }
   return fallback;
 }
@@ -155,6 +235,11 @@ export function displayPassiveName(
   return pickLocalized(locale, maps, "passives", node?.key, fb);
 }
 
+/**
+ * Checks ALL maps of the active locale (`base_items` + `active_skills`) BEFORE falling back
+ * to another locale — preventing Traditional Chinese from leaking into `zh-CN` when a gem name
+ * lives in `zh-CN.base_items` while `zh-TW.active_skills` also has an entry.
+ */
 export function displaySkillName(
   skill: UiSkillEntry | undefined,
   effectId: string,
@@ -162,12 +247,21 @@ export function displaySkillName(
   maps: LocaleNameMaps,
 ): string {
   const fb = skill?.name || effectId;
-  if (skill?.is_support) {
-    return pickLocalized(locale, maps, "base_items", skill.base_id, fb);
+  for (const lang of localeFallbackOrder(locale)) {
+    const pack = maps[lang];
+    if (skill?.is_support) {
+      const hit = skill.base_id ? pack.base_items?.[skill.base_id] : undefined;
+      if (hit) return hit.trim();
+    } else {
+      const byBase = skill?.base_id ? pack.base_items?.[skill.base_id] : undefined;
+      if (byBase) return byBase.trim();
+      const byActive = skill?.active_id
+        ? pack.active_skills?.[skill.active_id]
+        : undefined;
+      if (byActive) return byActive.trim();
+    }
   }
-  const byActive = pickLocalized(locale, maps, "active_skills", skill?.active_id, "");
-  if (byActive) return byActive;
-  return pickLocalized(locale, maps, "base_items", skill?.base_id, fb);
+  return fb;
 }
 
 export function displayAscendancyName(
@@ -177,6 +271,182 @@ export function displayAscendancyName(
   maps: LocaleNameMaps,
 ): string {
   return pickLocalized(locale, maps, "ascendancies", ascId, fallback);
+}
+
+function activeDisplayPack(
+  locale: Locale,
+  packs: DisplayLocaleMaps,
+): DisplayLocalePack | null {
+  if (locale === "zh-CN") return packs["zh-CN"] ?? packs["zh-TW"];
+  if (locale === "zh-TW") return packs["zh-TW"];
+  return null;
+}
+
+/** Translates an English game entity title (Unique name, Rune, Base name, Skill name) cleanly. */
+export function translateDisplayName(
+  text: string,
+  locale: Locale,
+  packs: DisplayLocaleMaps,
+): string {
+  if (locale === "en" || !text) return text;
+  const pack = activeDisplayPack(locale, packs);
+  if (!pack) return text;
+  const clean = text.trim();
+  return pack.entries[clean] ?? text;
+}
+
+export function localizeMinionName(
+  minionId: string,
+  fallback: string,
+  locale: Locale,
+  packs: DisplayLocaleMaps,
+): string {
+  if (locale === "en") return fallback;
+  const pack = activeDisplayPack(locale, packs);
+  return pack?.monsters[minionId] ?? pack?.entries[fallback] ?? fallback;
+}
+
+export function translateSupportText(
+  effectId: string,
+  fallback: string | undefined,
+  locale: Locale,
+  packs: DisplayLocaleMaps,
+): string {
+  const cleanFb = fallback ? cleanPoeMarkup(fallback) : "";
+  if (locale === "en") return cleanFb;
+  const pack = activeDisplayPack(locale, packs);
+  if (!pack) return cleanFb;
+  if (pack.support_texts[effectId]) return pack.support_texts[effectId]!;
+  if (cleanFb && pack.entries[cleanFb]) return pack.entries[cleanFb]!;
+  return cleanFb;
+}
+
+const NUM_OR_RANGE_RE = /[+-]?\(\s*[+-]?\d+(?:\.\d+)?\s*-\s*[+-]?\d+(?:\.\d+)?\s*\)|[+-]?\d+(?:\.\d+)?/g;
+
+/**
+ * Translates an English PoE2 item mod line or passive stat line into official `zh-CN` / `zh-TW`
+ * using the compiled skeleton template table while preserving exact roll values & `(min-max)` ranges.
+ */
+export function translateModLine(
+  rawLine: string,
+  locale: Locale,
+  packs: DisplayLocaleMaps,
+): string {
+  const clean = cleanPoeMarkup(rawLine).trim();
+  if (!clean || locale === "en") return clean;
+  const pack = activeDisplayPack(locale, packs);
+  if (!pack) return clean;
+
+  // Handle "Bonded: <mod>" prefix cleanly
+  const bondedMatch = /^Bonded:\s*(.+)$/i.exec(clean);
+  if (bondedMatch) {
+    const prefix = locale === "zh-TW" ? "羈絆：" : "羁绊：";
+    return `${prefix}${translateModLine(bondedMatch[1]!, locale, packs)}`;
+  }
+
+  // Handle "Grants Skill: Level N <SkillName>" or "Grants Skill: <SkillName>"
+  const grantMatch = /^Grants Skill:\s*(?:Level\s+(\d+)\s+)?(.+)$/i.exec(clean);
+  if (grantMatch) {
+    const lv = grantMatch[1];
+    const skName = translateDisplayName(grantMatch[2]!.trim(), locale, packs);
+    if (locale === "zh-TW") {
+      return lv ? `賦予技能：等級 ${lv} ${skName}` : `賦予技能：${skName}`;
+    }
+    return lv ? `赋予技能：等级 ${lv} ${skName}` : `赋予技能：${skName}`;
+  }
+
+  // Handle "Allocates <Notable>"
+  const allocMatch = /^Allocates\s+(.+)$/i.exec(clean);
+  if (allocMatch) {
+    const notable = translateDisplayName(allocMatch[1]!.trim(), locale, packs);
+    return locale === "zh-TW" ? `配置 ${notable}` : `配置 ${notable}`;
+  }
+
+  // Exact entry lookup first
+  if (pack.entries[clean]) return pack.entries[clean]!;
+
+  // Extract numeric values or `(min-max)` ranges and match skeleton against `pack.templates`
+  const captured: string[] = [];
+  const skeleton = clean
+    .replace(NUM_OR_RANGE_RE, (tok) => {
+      captured.push(tok);
+      return "#";
+    })
+    .toLowerCase();
+
+  let tmpl = pack.templates[skeleton];
+  // Also try dropping leading '+' on first token (e.g. `+# to Strength` vs `# to Strength`)
+  if (!tmpl && skeleton.startsWith("+#")) {
+    tmpl = pack.templates[skeleton.slice(1)];
+  }
+  if (!tmpl && skeleton.startsWith("#")) {
+    tmpl = pack.templates[`+${skeleton}`];
+  }
+  if (!tmpl) return clean;
+
+  // Substitute `{0}`, `{0:+d}`, `{1}`, ... OR sequential numeric placeholders in template
+  if (/\{\d+(?::[^}]+)?\}/.test(tmpl)) {
+    return tmpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (m, idxStr: string, fmt?: string) => {
+      const val = captured[Number(idxStr)];
+      if (val === undefined) return m;
+      if (fmt?.includes("+") && !val.startsWith("+") && !val.startsWith("-")) {
+        return `+${val}`;
+      }
+      return val;
+    });
+  }
+  let cursor = 0;
+  return tmpl.replace(/[+-]?\d+(?:\.\d+)?/g, (m) => {
+    const val = captured[cursor++];
+    return val !== undefined ? val : m;
+  });
+}
+
+/** Matches a decoded `(statId, value)` against `affix-tiers.json` to find PoE2 Prefix/Suffix & Tier (T1..TN). */
+export function classifyAffixTier(
+  statId: string,
+  value: number,
+  tiers: AffixTierIndex | null,
+): AffixTierMatch | null {
+  if (!tiers) return null;
+  const list = tiers.stats[statId];
+  if (!list || list.length === 0) return null;
+
+  // Exact range match first (prefer higher-tier / narrower match)
+  let best: AffixTierTuple | null = null;
+  let bestSpan = Infinity;
+  for (const row of list) {
+    const [, , , min, max] = row;
+    if (value >= min && value <= max) {
+      const span = max - min;
+      if (!best || span < bestSpan || (span === bestSpan && row[1] < best[1])) {
+        best = row;
+        bestSpan = span;
+      }
+    }
+  }
+  // Nearest-range fallback (e.g. catalyst-scaled roll slightly above max)
+  if (!best) {
+    let bestDist = Infinity;
+    for (const row of list) {
+      const [, , , min, max] = row;
+      const dist = value < min ? min - value : value > max ? value - max : 0;
+      if (dist < bestDist) {
+        best = row;
+        bestDist = dist;
+      }
+    }
+  }
+  if (!best) return null;
+  return {
+    side: best[0],
+    tier: best[1],
+    total: best[2],
+    min: best[3],
+    max: best[4],
+    ilvl: best[5],
+    tags: best[6],
+  };
 }
 
 /** Evaluates PoE2 RPN skill-type filter matching `crates/core/src/resolve.rs`. */

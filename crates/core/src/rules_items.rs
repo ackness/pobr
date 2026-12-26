@@ -645,7 +645,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("offering_duration_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::OFFERING),
         ("offering_spells_effect_+%", K::BuffEffect, M::Inc, U::PercentPoints, TM::OFFERING),
         ("aura_effect_+%", K::BuffEffect, M::Inc, U::PercentPoints, TM::AURA),
-        ("presence_area_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("base_projectile_speed_+%", K::ProjectileSpeed, M::Inc, U::PercentPoints, TM::NONE),
         ("base_arrow_speed_+%", K::ProjectileSpeed, M::Inc, U::PercentPoints, TM::NONE),
         ("chance_to_fire_1_additional_projectile_%_with_rollover", K::Unmodeled, M::Base, U::PercentPoints, TM::NONE),
@@ -700,7 +699,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_slow_potency_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("debuff_time_passed_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("created_remnants_have_%_chance_to_duplicate_pick_up_results", K::Unmodeled, M::Base, U::PercentPoints, TM::NONE),
-        ("remnant_pickup_range_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("additional_maximum_infusion_stacks", K::Unmodeled, M::Base, U::Flat, TM::NONE),
         ("surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill", K::Unmodeled, M::Base, U::PercentPoints, TM::MINION),
         ("max_puppet_master_stacks_+", K::Unmodeled, M::Cap, U::Flat, TM::MINION),
@@ -1060,6 +1058,12 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_no_attribute_requirements",
         "global_equipment_no_attribute_requirements",
         "local_ring_duplicate_other_ring",
+        "presence_area_+%",
+        "unique_double_presence_radius",
+        "remnant_pickup_range_+%",
+        "local_flask_use_on_affected_by_freeze",
+        "local_flask_use_on_affected_by_slow",
+        "local_flask_use_on_killing_rare_or_unique_enemy",
     ];
     for &id in S0 {
         reg.register_single(id, vec![EffectOp::NoCombatEffect])?;

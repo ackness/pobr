@@ -121,10 +121,10 @@ export function BuildPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
         <div>
-          <h1 className="text-xl font-semibold text-fg m-0 tracking-tight">
+          <h1 className="text-xl font-semibold text-fg tracking-tight">
             {t("library.title")}
           </h1>
-          <p className="text-xs text-muted m-0 mt-1">{t("library.desc")}</p>
+          <p className="text-xs text-muted mt-1">{t("library.desc")}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={handleExportJson}>
@@ -147,11 +147,11 @@ export function BuildPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(22rem,0.9fr)] gap-6 items-start">
         {/* Left: Import + Stages + Character Setup + Notes */}
-        <div className="space-y-6 min-w-0">
+        <div className="flex flex-col gap-6 min-w-0">
           {/* Import BD */}
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-fg m-0">
+              <h2 className="text-sm font-semibold text-fg">
                 {t("library.importHeading")}
               </h2>
               <div className="flex items-center gap-1.5 text-xs">
@@ -190,7 +190,7 @@ export function BuildPage() {
               spellCheck={false}
             />
 
-            <p className="text-xs text-muted m-0">{t("library.importHint")}</p>
+            <p className="text-xs text-muted">{t("library.importHint")}</p>
 
             {importErr ? (
               <div
@@ -232,13 +232,13 @@ export function BuildPage() {
           </section>
 
           {/* Stages for current BD */}
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-fg m-0">
+                <h2 className="text-sm font-semibold text-fg">
                   {t("library.stagesHeading")}
                 </h2>
-                <p className="text-xs text-muted m-0 mt-0.5">
+                <p className="text-xs text-muted mt-0.5">
                   {t("library.editingStage", {
                     build: activeBuildName,
                     stage: activeStageName,
@@ -329,8 +329,8 @@ export function BuildPage() {
           </section>
 
           {/* Character setup (for building from scratch or editing class/asc/level) */}
-          <section className="rounded-app border border-border bg-surface p-4 space-y-4">
-            <h2 className="text-sm font-semibold text-fg m-0">
+          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-4">
+            <h2 className="text-sm font-semibold text-fg">
               {t("library.characterHeading")}
             </h2>
 
@@ -414,8 +414,8 @@ export function BuildPage() {
           </section>
 
           {/* Notes */}
-          <section className="rounded-app border border-border bg-surface p-4 space-y-2">
-            <h2 className="text-sm font-semibold text-fg m-0">
+          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3">
+            <h2 className="text-sm font-semibold text-fg">
               {t("library.notesHeading")}
             </h2>
             <Textarea
@@ -428,9 +428,9 @@ export function BuildPage() {
         </div>
 
         {/* Right: Saved Builds List */}
-        <section className="rounded-app border border-border bg-surface p-4 space-y-3 min-w-0">
+        <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fg m-0">
+            <h2 className="text-sm font-semibold text-fg">
               {t("library.savedHeading", { count: builds.length })}
             </h2>
           </div>

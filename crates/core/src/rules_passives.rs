@@ -648,6 +648,11 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
 
     // Minion & Companion stats (Family 2c)
     #[rustfmt::skip]
+    reg_all(reg, T::Player, &[
+        ("attack_damage_+%_while_ally_in_presence", K::Damage, M::Inc, U::PercentPoints, TM::ATTACK),
+        ("damage_+%_while_in_presence_of_companion", K::Damage, M::Inc, U::PercentPoints, TM::NONE),
+    ])?;
+    #[rustfmt::skip]
     reg_all(reg, T::Minion, &[
         ("companion_damage_+%", K::Damage, M::Inc, U::PercentPoints, TM::MINION),
         ("companion_attack_speed_+%", K::Speed, M::Inc, U::PercentPoints, TM::MINION),

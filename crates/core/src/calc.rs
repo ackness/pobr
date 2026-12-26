@@ -443,6 +443,11 @@ fn stage1_resolve(build: &BuildSpec, registry: &BindingRegistry) -> ResolvedBuil
                 PKT_SKILL_SRC
                     | b(!build.deals_no_damage, PKT_PLAYER)
                     | b(build.minion.is_some(), PKT_MINION)
+            } else if pkt.instance_id.0.starts_with("squire_")
+                || pkt.instance_id.0.starts_with("import_squire_")
+                || pkt.instance_id.0.starts_with("ui_slot:squire_")
+            {
+                PKT_MINION
             } else {
                 PKT_PLAYER
                     | b(
@@ -639,6 +644,21 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         lw.add_min[el.idx()] += a;
                         lw.add_max[el.idx()] += b;
                     }
+                } else if build.minion.is_some()
+                    && (matches!(*t, TargetSel::Minion | TargetSel::AlliesInPresence)
+                        || (to_m && !to_p && !is_src && matches!(*t, TargetSel::Player)))
+                {
+                    mods.add(
+                        TargetSel::Minion,
+                        ModKey::Damage,
+                        mod_store::ModEntry {
+                            mode: crate::rules::AggMode::Base,
+                            val: (lo + hi) * 0.5,
+                            req: *req | TagMask::damage_ctx(*el),
+                            exc: *exc,
+                            tags: tags.clone(),
+                        },
+                    );
                 } else if check_hit(hit_p_ok(*t, *req, true)) {
                     global_added_ranges.push(AddedRangeEntry {
                         req: *req,
