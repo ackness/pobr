@@ -13,6 +13,10 @@ For the Web workbench, pass `--ui-catalog web/public/data/ui-catalog.json` along
 
 Set `FACTS_ARCHIVE` to the input archive and `FACTS_SHA256` to the matching SHA-256 digest (see **Locked Inputs** in [`docs/stage1-experiment.md`](stage1-experiment.md) for the current reference digest). Use `--locale zh-CN:locale-zh-CN.json` to also compile a locale pack. Pass `--pack game-pack.json` to `./target/debug/pobr serve --stdio` before opening sessions that reference native game IDs. Load a matching locale pack for localized item text decoding.
 
+Rebuild older packs to include the per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
+
+Full evaluations return optional `flasks` entries indexed by `equipped_bases` position and `buff_stats` keyed by native effect ID. The latter includes linked effects on a uniquely identified granted skill. A `_mult` value of 100 means unchanged, `_pct` uses percentage points, `_seconds` measures time and `radius_m` uses metres. These details are separate from the compact batch metric array. An imported ring copy carries the modifier and source packet IDs in `provenance.reflection` so a removal invalidates the dependent bonuses. Reimport older PoB2 codes to populate this metadata.
+
 ## Try a session
 
 From the repository root, run the session fixture below. It opens a build with 300 base mana, raises the pool by adding a source packet in a what-if evaluation, and reads the baseline again.

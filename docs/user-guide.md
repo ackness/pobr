@@ -26,6 +26,10 @@ For a trial change, stage an operation in **Config** and select **Simulate What-
 
 ## Inspect damage and sources
 
+**Calcs → Metrics** shows each flask or charm starting at full charges. Select a single charm event in **Config** to see which equipped charms can trigger. This preview does not assume continuous uptime or apply a permanent damage bonus. Duplicate bases with indistinguishable modifiers appear in the coverage report.
+
+The linked skill details show each buff or granted skill separately. A Herald's elemental hit multiplier measures the contribution of its linked supports. It does not predict how often the Herald triggers. Cooldown recovery, curse delay and skill duration are separate values. When the base value is unavailable, the panel can show a multiplier alone.
+
 In **Calcs → Full DPS**, check the enabled damage groups to include. Imported PoB2 selections are preserved. Changing a checkbox leaves the calculated skill unchanged and supports undo and redo. The total sums the engine’s Combined DPS for the selected groups on the current weapon set. It excludes minion DPS and does not simulate rotations or shared ailment limits. Hit and ailment columns do not necessarily add up to Combined DPS.
 
 In **Calcs → Attribution**, expand an equipment slot, the passive tree, a support, a buff or a jewel to inspect resolved stats and unsupported inputs. Each delta is the engine’s result after removing that source alone, minus the current value. A negative delta means a loss. The tree comparison keeps occupied jewel sockets allocated. Effects can overlap, so do not sum these deltas. Sources without a removal operation show diagnostics only.

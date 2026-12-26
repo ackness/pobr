@@ -154,6 +154,7 @@ export function equipmentProbe(engine: Engine, { slot, item }: Change) {
   const shared = build.equipped_bases?.some(([s], i) => s === kind && i !== old?.index);
   if (
     isSquireSlot(slot) ||
+    kind === "flask" || kind === "charm" ||
     shared ||
     build.import_unsupported?.some((e) => matchesSlotPacket(e.instance_id, slot, previous)) ||
     (build.item_armour_overrides?.length ?? 0) !== (spec.item_armour_overrides?.length ?? 0) ||

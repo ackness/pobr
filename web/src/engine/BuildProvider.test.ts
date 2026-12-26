@@ -149,6 +149,12 @@ for (const [format, code, first, second, packet] of [
         evaluated.push(build);
         return {
           metrics: { combined_dps: 123.75 },
+          buff_stats: { Buff: { interval_seconds: 7.2142857, area_mult: 145 } },
+          flasks: [{
+            base_index: 1, base_id: "Charm", trigger: "freeze", triggered: true,
+            max_charges: 40, charges_used: 40, uses_from_full: 1, charges_per_minute: 0,
+            charge_gain_mult: 120, duration_seconds: 3, life: 0, mana: 0, instant_pct: 0,
+          }],
           source_stats: {
             "linked_support:0:SupportTest": [
               { stat_id: "support_stat", value: 25, is_local: false },
@@ -202,6 +208,10 @@ for (const [format, code, first, second, packet] of [
           linked_support_levels: [["SupportTest", 3]],
         });
       expect(ctx.evalReport?.metrics.combined_dps).toBe(123.75);
+      expect(container.textContent).toContain("7.21");
+      expect(container.textContent).toContain("145%");
+      expect(container.textContent).toContain("120%");
+      expect(container.textContent).toContain(MESSAGES.en["charm.freeze"]);
       await act(async () => ctx.undo());
       expect(ctx.build).toEqual(swapped);
       expect(ctx.activeSkillGroupId).toBe(ctx.skillGroups[0].id);

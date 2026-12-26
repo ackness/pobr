@@ -1,3 +1,5 @@
+export { CHARM_EVENTS } from "../../../packages/sdk/src/index";
+import type { CharmEvent, EvalReport as SdkReport } from "../../../packages/sdk/src/index";
 import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
 
 // Default evaluation subset used by selectEvalMetrics.
@@ -367,6 +369,7 @@ export const CONDITION_KEYS = [
 export type ConditionKey = (typeof CONDITION_KEYS)[number];
 
 export interface ScenarioSpec {
+  charm_event?: CharmEvent | null;
   enemy_level?: number;
   enemy_armour?: number;
   enemy_evasion?: number | null;
@@ -432,6 +435,7 @@ export interface BuildSpec {
   scenario?: ScenarioSpec;
   skill_base_multiplier?: number | null;
   skill_attack_speed_multiplier?: number | null;
+  flask_quality?: Record<string, number>;
   weapon_quality?: [number, number];
   [key: string]: unknown;
 }
@@ -515,7 +519,7 @@ export interface CoverageGate {
   ambiguous: string[];
 }
 
-export interface EvalReport {
+export interface EvalReport extends Pick<SdkReport, "flasks" | "buff_stats"> {
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;

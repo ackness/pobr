@@ -15,6 +15,7 @@ import {
 } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import {
+  CHARM_EVENTS,
   CONDITION_KEYS,
   type ScenarioPatch,
   type ConditionKey,
@@ -384,6 +385,22 @@ export function ScenarioPanel() {
           </div>
         ) : null}
       </section>
+
+      {tab === "options" && (sc.charm_event || build.equipped_bases?.some(([slot]) => slot === "charm")) && (
+        <label className="flex items-center gap-3 text-xs text-fg">
+          {t("scenario.charmEvent")}
+          <select
+            value={sc.charm_event ?? ""}
+            onChange={(e) => updateScenario({
+              charm_event: CHARM_EVENTS.find((id) => id === e.target.value) ?? null,
+            })}
+            className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5"
+          >
+            <option value="">{t("charm.none")}</option>
+            {CHARM_EVENTS.map((id) => <option key={id} value={id}>{t(`charm.${id}`)}</option>)}
+          </select>
+        </label>
+      )}
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">

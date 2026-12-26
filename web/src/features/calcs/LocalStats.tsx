@@ -1,0 +1,57 @@
+import { useBuild } from "../../engine/BuildProvider";
+import type { EvalReport } from "../../engine/types";
+import { useI18n } from "../../i18n";
+import type { TranslationKey } from "../../i18n/locales/en";
+
+export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
+  const { localizeSkill, localizeBase } = useBuild();
+  const { t, locale } = useI18n();
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+
+  function section(title: string, groups: [string, string, Record<string, number | string>][]) {
+    const rows = groups.flatMap(([id, name, stats]) => {
+      const entries = Object.entries(stats).flatMap(([key, value]) => {
+        const label = t(`local.${key}` as TranslationKey) ?? key;
+        const suffix = /_(pct|mult)$/.test(key) ? "%" : "";
+        const text = typeof value === "number" ? number.format(value) + suffix : value;
+        if (query && ![id, name, label, key, text].some((s) => s.toLowerCase().includes(query)))
+          return [];
+        return (
+          <div className="flex items-center justify-between gap-2 py-1" key={key}>
+            <dt className="text-fg-subtle" title={key}>{label}</dt>
+            <dd className="font-mono text-fg tabular-nums">{text}</dd>
+          </div>
+        );
+      });
+      return entries.length ? (
+        <div key={id} className="py-2">
+          <h3 className="text-primary font-semibold">{name}</h3>
+          <dl>{entries}</dl>
+        </div>
+      ) : [];
+    });
+    return rows.length ? (
+      <section className="rounded-app border border-border bg-surface p-4 space-y-2">
+        <h2 className="text-sm font-semibold text-fg">{title}</h2>
+        <div className="max-h-80 overflow-y-auto divide-y divide-border/60 text-xs">{rows}</div>
+      </section>
+    ) : null;
+  }
+
+  return <>
+    {section(t("local.flasks"), (report.flasks ?? []).map(
+      ({ base_index, base_id, trigger, triggered, life, mana, instant_pct, ...stats }) => [
+        `${base_index}:${base_id}`, localizeBase(base_id), {
+          ...stats,
+          ...(life ? { life } : {}),
+          ...(mana ? { mana } : {}),
+          ...(instant_pct ? { instant_pct } : {}),
+          ...(trigger ? { trigger: t(`charm.${trigger}`) + (triggered ? ` · ${t("local.triggered")}` : "") } : {}),
+        },
+      ],
+    ))}
+    {section(t("local.buffs"), Object.entries(report.buff_stats ?? {}).map(
+      ([id, stats]) => [id, localizeSkill(id), stats],
+    ))}
+  </>;
+}

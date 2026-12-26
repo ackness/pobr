@@ -315,6 +315,7 @@ export function setPaperSlotBase(
       ? "weapon_off"
       : engineSlotForBase(paperSlot, baseId, baseById));
   if (existing) {
+    if (next.flask_quality) delete next.flask_quality[existing.baseId];
     if (next.item_armour_overrides) {
       next.item_armour_overrides = next.item_armour_overrides.filter(
         ([s, oid]) => !(s === existing.slot && oid === existing.baseId),
@@ -396,6 +397,9 @@ export function replaceSlotItem(
     provenance: { entity_id: baseId ?? slot, origin: "authored", raw_text: rawText },
   };
   const result = setPaperSlotPacket(next, slot, packet, previousId);
+  if (baseId && (engineSlot === "flask" || engineSlot === "charm") && quality > 0) {
+    (result.flask_quality ??= {})[baseId] = quality;
+  }
   if (item.omitted) {
     (result.import_unsupported ??= []).push({
       instance_id: packet.instance_id,
@@ -428,6 +432,7 @@ export function clearPaperSlotBase(
   if (existing) {
     current.splice(existing.index, 1);
     next.equipped_bases = current;
+    if (next.flask_quality) delete next.flask_quality[existing.baseId];
     if (next.item_armour_overrides) {
       next.item_armour_overrides = next.item_armour_overrides.filter(
         ([s, oid]) => !(s === existing.slot && oid === existing.baseId),

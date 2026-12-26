@@ -37,6 +37,17 @@ const ring = "Metadata/Items/Rings/FourRing1";
 const ring2 = "Metadata/Items/Rings/FourRing2";
 
 describe("equipment comparison", () => {
+  test("replacing a white flask keeps its own quality and clears the old base", () => {
+    const old = "Metadata/Items/Flasks/FourFlaskLife1";
+    const baseId = "Metadata/Items/Flasks/FourFlaskLife9";
+    const build = createBlankBuild();
+    build.equipped_bases = [["flask", old]];
+    build.flask_quality = { [old]: 10 };
+    const next = replaceSlotItem(build, "flask1", undefined, undefined,
+      { baseId, quality: 20, rawText: "", slots: [], locale: "en" });
+    expect(next.flask_quality).toEqual({ [baseId]: 20 });
+    expect(build.flask_quality).toEqual({ [old]: 10 });
+  });
   test("drops exactly one ring including WeGame spirit and socket packets", () => {
     const build = createBlankBuild();
     build.equipped_bases = [

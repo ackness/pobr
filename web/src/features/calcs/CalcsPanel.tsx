@@ -5,6 +5,7 @@ import { Input } from "../../components/ui/Field";
 import { formatMetricValue } from "../../engine/format";
 import { FullDpsView } from "./FullDpsView";
 import { AttributionView } from "./AttributionView";
+import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
 import {
   COMBAT_METRICS,
@@ -35,7 +36,7 @@ function categorizeUnsupported(u: UnsupportedEntry): Exclude<CoverageFilter, "al
     return "parse";
   }
   const s = u.stat_id.toLowerCase();
-  if (s.includes("flask") || s.includes("charm")) {
+  if (/flask|charm|^local_(max_)?charges/.test(s) || u.reason.includes("flask")) {
     return "flask";
   }
   return "combat";
@@ -197,6 +198,7 @@ export function CalcsPanel() {
             );
           })}
 
+          {evalReport && <LocalStats report={evalReport} query={q} />}
           {/* Active Skill Stats Table */}
           {filteredSkillStats.length > 0 ? (
             <section className="rounded-app border border-border bg-surface p-4 space-y-2 xl:col-span-2 2xl:col-span-2">

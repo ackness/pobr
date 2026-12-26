@@ -176,7 +176,31 @@ export interface CoverageGate {
   ambiguous: string[];
 }
 
+export const CHARM_EVENTS = [
+  "freeze", "bleed", "poison", "ignite", "shock", "stun", "slow",
+  "fire_hit", "cold_hit", "lightning_hit", "chaos_hit", "rare_or_unique_kill", "curse",
+] as const;
+export type CharmEvent = (typeof CHARM_EVENTS)[number];
+
+export interface FlaskReport {
+  base_index: number;
+  base_id: string;
+  max_charges: number;
+  charges_used: number;
+  uses_from_full: number;
+  charges_per_minute: number;
+  charge_gain_mult: number;
+  duration_seconds: number;
+  life: number;
+  mana: number;
+  instant_pct: number;
+  trigger: CharmEvent | null;
+  triggered: boolean;
+}
+
 export interface EvalReport {
+  flasks?: FlaskReport[];
+  buff_stats?: Record<string, Record<string, number>>;
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;
