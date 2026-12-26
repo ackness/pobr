@@ -41,6 +41,8 @@ pub struct ArmourProps {
     pub energy_shield: i32,
     pub ward: i32,
     pub block: i32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub movement_speed_bp: i32,
 }
 
 /// Base item entry compiled from `BaseItemTypes.json` joined with weapon/armour tables.

@@ -1,4 +1,4 @@
-//! A stored use permits a burst but does not accelerate the next recharge.
+//! Skill-local modifiers evaluated for both the selected skill and other linked groups.
 use super::{ModKey as K, ModView, TagMask};
 
 #[derive(Debug, Clone, Copy)]
@@ -9,6 +9,13 @@ pub(crate) struct Cooldown {
 }
 
 impl ModView<'_> {
+    // Acceleration and movement lock govern the rest of the animation.
+    pub(super) fn opening_speed(self, ctx: TagMask, speed: f64, change: f64) -> f64 {
+        let penalty = self.mult(K::MovementPenalty, ctx);
+        speed * (1. + change.min(0.) * penalty / 100.).max(0.)
+    }
+
+    /// Stored uses permit a burst but do not accelerate the next recharge.
     pub(super) fn cooldown(
         self,
         ctx: TagMask,

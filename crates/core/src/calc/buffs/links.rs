@@ -148,6 +148,7 @@ fn local_mod(
                 has("Cooldown") || has("AffectedByCooldownRate") || added_cooldown
             }
             (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
+            (K::MovementPenalty, M::Inc | M::More) => has("UsableWhileMoving"),
             (K::Speed, M::Inc | M::More) => can_cast(set),
             (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
                 set.constant(BARRAGE_PER_CHARGE) > 0.

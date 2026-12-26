@@ -12,6 +12,27 @@ use crate::rules_items::{
 use crate::types::DamageType as D;
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (action, mask) in [
+        ("action", TM::NONE),
+        ("spells", TM::SPELL),
+        ("attacks", TM::ATTACK),
+        ("command_skill", TM::COMMAND),
+        ("fire_skills", TM::FIRE),
+        ("cold_skills", TM::COLD),
+        ("lightning_skills", TM::LIGHTNING),
+        ("chaos_skills", TM::CHAOS),
+    ] {
+        reg.register_single(
+            format!("movement_speed_penalty_+%_while_performing_{action}"),
+            vec![m(
+                T::Player,
+                K::MovementPenalty,
+                M::Inc,
+                U::PercentPoints,
+                mask,
+            )],
+        )?;
+    }
     for id in [
         "display_passive_attribute_text",
         "display_travellers_wisdom_extra_attribute_options",
@@ -270,7 +291,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("shade_maximum_life_+%", K::Life, INC, TM::MINION),
         ("shade_duration_+%", K::SkillDuration, INC, TM::MINION),
         ("warcries_have_minimum_10_power", K::WarcryPower, FLAT, TM::WARCRY),
-        ("ignore_armour_movement_penalties", K::MovementSpeed, INC, TM::NONE),
+        ("ignore_armour_movement_penalties", K::Flag(F::IgnoreArmourMovementPenalties), FLAG, TM::NONE),
         ("buff_time_passed_+%_only_buff_category", K::SkillDuration, INC, TM::NONE),
         ("chance_to_gain_3_additional_exerted_attacks_%", K::ExertedAttacks, INC, TM::WARCRY),
         ("recover_%_maximum_life_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::LIFE),
@@ -303,7 +324,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("cold_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("lightning_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("tactician_spirit_reservation_+%_final_for_permanent_buffs", K::ReservationEfficiency, MORE, TM::NONE),
-        ("deadeye_movement_speed_penalty_+%_final_while_performing_action", K::MovementSpeed, MORE, TM::NONE),
+        ("deadeye_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
+        ("movement_speed_penalty_+%_while_raising_shield", K::MovementPenalty, INC, TM::ACTIVE_BLOCK),
         ("marked_enemy_accuracy_rating_+%", K::Evasion, (M::Inc, U::NegatedPercent), TM::MARK),
         ("enemies_you_blind_have_critical_strike_chance_+%", K::CritDamageReduction, (M::Base, U::NegatedPercent), TM::BLIND),
         ("defend_with_%_of_armour_against_critical_hits", K::CritDamageReduction, PERCENT, TM::NONE),
@@ -436,14 +458,14 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_+%_against_enemies_with_fully_broken_armour", K::Damage, INC, TM::NONE, C::EnemyArmourBroken),
         ("spell_damage_+%_if_have_consumed_infusion_recently", K::Damage, INC, TM::SPELL, C::ConsumedInfusionRecently),
         ("skill_speed_+%_while_at_maximum_rage", K::Speed, INC, TM::NONE, C::AtMaxRage),
-        ("movement_velocity_+%_when_on_low_life", K::Speed, INC, TM::MOVE, C::OnLowLife),
+        ("movement_velocity_+%_when_on_low_life", K::MovementSpeed, INC, TM::NONE, C::OnLowLife),
         ("projectile_damage_+%_vs_enemies_within_2m_distance", K::Damage, INC, TM::PROJECTILE, C::EnemyCloseRange),
         ("critical_hit_damage_bonus_+%_vs_enemies_within_2m_distance", K::CritMult, PERCENT, TM::PROJECTILE, C::EnemyCloseRange),
         ("elemental_damage_with_attack_skills_+%_if_used_flask_in_past_8_seconds", K::Damage, INC, TM::ATTACK | TM::ELEM, C::UsedFlaskWithin(8)),
         ("attack_speed_+%_if_rare_or_unique_enemy_nearby", K::Speed, INC, TM::ATTACK, C::EnemyRareOrUnique),
         ("boosted_skills_%_chance_to_intimidate_on_hit", K::IntimidateChance, PERCENT, TM::NONE, C::EmpoweredAttack),
         ("effect_of_initimidate_applied_by_boosted_skills_+%", K::IntimidateEffect, INC, TM::NONE, C::EmpoweredAttack),
-        ("movement_speed_penalty_+%_while_raising_shield", K::MovementSpeed, (M::Inc, U::NegatedPercent), TM::NONE, C::RaisingShield),
+        ("movement_speed_penalty_+%_final_while_performing_action_if_green_support_count_highest", K::MovementPenalty, MORE, TM::NONE, C::MajorityGreenSupports),
         ("armour_+%_if_hit_enemy_with_melee_attack_recently", K::Armour, INC, TM::NONE, C::MeleeHitEnemyRecently),
         ("damage_+%_while_life_leeching", K::Damage, INC, TM::NONE, C::WhileLeeching),
         ("stone_skin_grants_attack_damage_+%_final_you_use_yourself", K::Damage, MORE, TM::ATTACK, C::HasStoneSkin),
@@ -623,6 +645,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem", K::Damage, TM::NONE, V::RedSupportsSocketed, 1.0, None),
         ("skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem", K::Speed, TM::NONE, V::GreenSupportsSocketed, 1.0, None),
         ("skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem", K::CritChance, TM::NONE, V::BlueSupportsSocketed, 1.0, None),
+        // Despite the native ID, the current client counts blocks in a ten-second window.
+        ("movement_speed_+%_for_4_seconds_on_block", K::MovementSpeed, TM::NONE, V::BlocksLastTenSeconds, 1., None),
         ("cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", K::Speed, TM::SPELL, V::UniqueSpellsCastRecently, 1.0, None),
         ("damage_+%_per_active_curse_on_self", K::Damage, TM::NONE, V::SelfCurses, 1.0, None),
     ];

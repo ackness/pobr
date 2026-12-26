@@ -72,6 +72,7 @@ const SCENARIO_VARS: readonly string[] = [
   "attacks_used_recently",
   "enemies_killed_recently",
   "enemy_hits_taken_recently",
+  "blocks_last_ten_seconds",
   "seconds_since_enemy_entered_presence",
   "seconds_since_enemy_hit_you",
   "seconds_since_es_recharge_start",

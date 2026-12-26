@@ -331,6 +331,22 @@ export const messages = {
   "cond.been_hit_recently": ["Been Hit Recently", "近期被击中过", "近期被擊中過"],
   "cond.blocked_recently": ["Blocked Recently", "近期格挡过", "近期格擋過"],
   "cond.dodge_rolled_recently": ["Dodge rolled recently", "近期翻滚过", "近期翻滾過"],
+  "cond.sprinting": ["Sprinting", "冲刺中", "衝刺中"],
+  "cond.majority_green_supports": [
+    "Green supports most numerous (including ties)",
+    "绿色辅助数量最多（含并列）",
+    "綠色輔助數量最多（含並列）",
+  ],
+  "cond.majority_red_supports": [
+    "Red supports most numerous (including ties)",
+    "红色辅助数量最多（含并列）",
+    "紅色輔助數量最多（含並列）",
+  ],
+  "cond.majority_blue_supports": [
+    "Blue supports most numerous (including ties)",
+    "蓝色辅助数量最多（含并列）",
+    "藍色輔助數量最多（含並列）",
+  ],
   "cond.while_moving": ["While Moving", "移动中", "移動中"],
   "cond.melee_hit_recently": ["Melee Hit Recently", "近期近战击中", "近期近戰擊中"],
   "cond.crit_recently": ["Crit Recently", "近期暴击过", "近期暴擊過"],
@@ -495,6 +511,7 @@ export const messages = {
     "时间留空表示未触发，填 0 表示刚刚发生。",
     "時間留空表示未觸發，填 0 表示剛剛發生。",
   ],
+  "var.blocks_last_ten_seconds": ["Blocks in the last 10 s", "过去 10 秒格挡次数", "過去 10 秒格擋次數"],
   "var.enemy_hits_taken_recently": ["Enemy hits taken recently", "近期受到敌人击中次数", "近期受到敵人擊中次數"],
   "var.blinded_enemies_in_presence": [
     "Blinded enemies in your presence",
@@ -1730,6 +1747,7 @@ export const messages = {
     "其他敌人的溅射击中总秒伤",
     "其他敵人的擴散擊中總秒傷",
   ],
+  "local.opening_movement_speed_pct": ["Movement at the start of use", "起手时移动速度", "起手時移動速度"],
   "local.required_glory": ["Glory required", "所需荣耀", "所需榮耀"],
   "local.cooldown_uses": ["Stored uses", "可储存使用次数", "可儲存使用次數"],
   "local.skill_use": ["One skill use", "单次技能使用", "單次技能使用"],

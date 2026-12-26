@@ -67,6 +67,7 @@ pub(crate) struct BuffInput {
     flames: [f64; 3],
     only_flame: Option<usize>,
     cast_ms: Option<f64>,
+    movement: Option<f64>,
     reservation_inc: f64,
     slow: Option<f64>,
     slower_expiry: Option<f64>,
@@ -177,6 +178,12 @@ impl BuffInput {
             flames,
             only_flame: None,
             cast_ms,
+            movement: has_ci(&set.skill_types, "UsableWhileMoving").then(|| {
+                stats
+                    .get(super::ACTION_MOVEMENT)
+                    .copied()
+                    .unwrap_or_default()
+            }),
             reservation_inc,
             slow: stats.get(SLOW).map(|v| -*v),
             slower_expiry: stats
@@ -342,6 +349,12 @@ impl BuffInput {
             put(
                 "reservation_efficiency_mult",
                 100. * p.mult_with_inc(K::ReservationEfficiency, tags, self.reservation_inc),
+            );
+        }
+        if let Some(change) = self.movement {
+            put(
+                "opening_movement_speed_pct",
+                p.opening_speed(tags, survival.movement_speed, change),
             );
         }
         if let Some(ms) = self.cast_ms {

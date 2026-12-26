@@ -46,6 +46,8 @@ For life reservations, each group uses its own gem quality and rounds up separat
 
 **One skill use** shows expected hits and time for a single charge sequence. Set whole charges in **Config** and count only enemies killed during that use. Eviscerate needs a frenzy charge to start. Flicker Strike can hit once without power charges. The sequence includes its opening action and excludes the time needed to regain charges. For Shield Wall, enter the wall's age when it breaks. Destruction by another source before 0.5 seconds reduces damage. Select **Shield Wall Slammed** when your own skill destroys it.
 
+**Movement Speed** applies armour and shield penalties before increases. **Movement at the start of use** applies the skill’s initial penalty to that result. Mobility reduces the penalty for its linked skill only. The value excludes acceleration later in the animation. **Sprinting** turns on sprint-specific modifiers without simulating the sprint animation.
+
 Hand ranges use each melee weapon’s own local rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
 
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. The interval shown in **Calcs** is the recharge time before rounding. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.

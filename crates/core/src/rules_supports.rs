@@ -83,6 +83,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_attack_skills_elemental_damage_+%_final", K::Damage, MORE, TM::ATTACK | TM::ELEM),
         ("support_melee_physical_damage_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_steel_infusion_elemental_damage_+%_final", K::Damage, MORE, TM::ELEM),
+        ("support_mobility_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
+        ("support_deliberation_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("support_mobility_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_deceleration_projectile_damage_+%_final", K::Damage, MORE, TM::PROJECTILE),
         ("support_spell_cascade_damage_+%_final", K::Damage, MORE, TM::SPELL),

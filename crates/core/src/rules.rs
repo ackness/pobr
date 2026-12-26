@@ -106,6 +106,8 @@ impl TagMask {
     pub const COMPANION: Self = Self(1 << 79);
     pub const STRIKE: Self = Self(1 << 80);
     pub const INSTANT: Self = Self(1 << 81);
+    pub const ACTIVE_BLOCK: Self = Self(1 << 82);
+    pub const COMMAND: Self = Self(1 << 83);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -197,6 +199,7 @@ pub enum ConditionKey {
     AffectedByHeraldIce,
     AffectedByHeraldThunder,
     WhileMoving,
+    Sprinting,
     MeleeHitRecently,
     CritRecently,
     EnemyMarked,
@@ -342,6 +345,7 @@ pub enum ScenarioVar {
     PriorMeleeAttacks,
     EnemiesKilledRecently,
     EnemyHitsTakenRecently,
+    BlocksLastTenSeconds,
     SecondsSinceEnemyEnteredPresence,
     SecondsSinceEnemyHitYou,
     SecondsSinceEsRechargeStart,
@@ -535,6 +539,7 @@ pub enum FlagId {
     ChaosInoculation,
     EldritchBattery,
     IronReflexes,
+    IgnoreArmourMovementPenalties,
     BloodMagic,
     MindOverMatter,
     LocalWeaponNoPhys,
@@ -722,6 +727,7 @@ pub enum ModKey {
     FissureChance,
     Thorns,
     MovementSpeed,
+    MovementPenalty,
     // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
     Damage,
     HitDamage,

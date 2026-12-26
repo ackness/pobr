@@ -29,6 +29,7 @@ use crate::rules::{
 };
 use crate::types::{DamageType, SlotKind, SourceDomain, SourcePacket, StatOrigin};
 
+pub(crate) const ACTION_MOVEMENT: &str = "movement_speed_+%_final_while_performing_action";
 pub const SERVER_TICK_S: f64 = 0.033;
 
 /// Generic spell hit baseline resolved from `GamePack.skill_levels` (`cast_time_ms` + `level_stats`).
@@ -149,6 +150,8 @@ pub struct BuildSpec {
     pub base_block_chance: f64,
     pub item_armour_overrides: Vec<(SlotKind, String, [f64; 4])>,
     #[serde(skip)]
+    pub armour_movement_bp: i32,
+    #[serde(skip)]
     pub resolved_slot_defences: Vec<(SlotKind, String, [f64; 3])>,
     pub skip_base_implicits: bool,
     pub passive_attribute_choices: Vec<(u32, String)>,
@@ -239,6 +242,7 @@ impl Default for BuildSpec {
             base_evasion: 0.0,
             base_block_chance: 0.0,
             item_armour_overrides: Vec::new(),
+            armour_movement_bp: 0,
             resolved_slot_defences: Vec::new(),
             skip_base_implicits: false,
             passive_attribute_choices: Vec::new(),
@@ -510,6 +514,13 @@ pub(crate) fn evaluate_pipeline(
         skill_use.insert("interval_seconds".into(), interval);
     }
     let player = actors.mods.view(TargetSel::Player, &snap);
+    if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
+        let tags = ctx | skill_elem_mask(&build.active_skill_types);
+        skill_use.insert(
+            "opening_movement_speed_pct".into(),
+            player.opening_speed(tags, survival.movement_speed, base),
+        );
+    }
     let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
     for hand in actors
         .settled_weapons
@@ -1145,6 +1156,8 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Slam" => TM::SLAM,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
+            "ActiveBlock" => TM::ACTIVE_BLOCK,
+            "CommandsMinions" => TM::COMMAND,
             "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,

@@ -946,7 +946,7 @@ impl<'a> ResolveCtx<'a> {
                         | "melee_conditional_step_distance"
                         | "spell_maximum_action_distance_+%"
                         | "attack_maximum_action_distance_+"
-                        | "movement_speed_+%_final_while_performing_action"
+                        | crate::calc::ACTION_MOVEMENT
                         | "movement_speed_acceleration_+%_per_second_while_performing_action"
                         | "movement_speed_while_performing_action_locked_duration_%"
                 ) {
@@ -1329,6 +1329,10 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut def = base.armour.map_or([0.0; 4], |a| {
+                self.out.armour_movement_bp = self
+                    .out
+                    .armour_movement_bp
+                    .saturating_add(a.movement_speed_bp);
                 [a.armour, a.evasion, a.energy_shield, a.block].map(|v| f64::from(v.max(0)))
             });
             let ov = self

@@ -236,6 +236,7 @@ impl StatSnapshot {
                     || has(C::EnemyElectrocuted)
             }
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyUnique),
+            C::WhileMoving => has(cond) || has(C::Sprinting),
             C::WhileLeeching => has(cond) || has(C::WhileManaLeeching),
             C::DualWielding => self.dual_wielding,
             C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,

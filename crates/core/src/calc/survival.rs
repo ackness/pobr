@@ -634,9 +634,17 @@ pub(super) fn evaluate_survival(
     });
 
     let vu = mods.view(TargetSel::Player, &snap);
-    let move_only_speed = vu.inc(K::Speed, TM::MOVE) - vu.inc(K::Speed, none);
-    let movement_speed = (100.0 + move_only_speed + vu.inc(K::MovementSpeed, none)).max(0.0)
-        * vu.more(K::MovementSpeed, none);
+    let base_speed = if vu.flag(F::IgnoreArmourMovementPenalties, none) {
+        100.
+    } else {
+        (100. + f64::from(build.armour_movement_bp) / 100.).max(0.)
+    };
+    let movement = if snap.has_cond(ConditionKey::Sprinting) {
+        TM::SPRINT
+    } else {
+        none
+    };
+    let movement_speed = base_speed * vu.mult(K::MovementSpeed, movement);
     let es_delay_speed = (1.0 - vu.inc(K::EsRechargeDelay, none) / 100.0).max(0.1);
     let es_recharge_delay = if !no_charms
         && snap.has_cond(ConditionKey::CharmActive)

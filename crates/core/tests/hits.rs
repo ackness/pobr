@@ -654,6 +654,61 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
 }
 
 #[test]
+fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
+    use MetricId::*;
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        skill_level: Some(("LightningBoltPlayer".into(), 20)),
+        active_buffs: vec![
+            ("ElementalWeaknessPlayer".into(), 20),
+            ("WarBannerPlayer".into(), 20),
+        ],
+        equipped_bases: vec![
+            (
+                SlotKind::Armour,
+                "Metadata/Items/Armours/BodyArmours/FourBodyInt1".into(),
+            ),
+            (
+                SlotKind::Shield,
+                "Metadata/Items/Armours/Shields/FourShieldStrDex1".into(),
+            ),
+        ],
+        packets: vec![passive_pkt(
+            "speed",
+            &[
+                ("base_movement_velocity_+%", 20.),
+                ("movement_speed_penalty_+%_while_performing_spells", -10.),
+            ],
+        )],
+        ..Default::default()
+    };
+    b.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    b.active_buff_supports = b
+        .active_buffs
+        .iter()
+        .map(|(id, _)| (id.clone(), "SupportMobilityPlayer".into()))
+        .collect();
+    let r = eval_pack(&pack, b.clone(), &[MovementSpeed]);
+    let run = 95.5 * 1.2;
+    let key = "opening_movement_speed_pct";
+    approx(r.metrics[&MovementSpeed], run);
+    approx(r.skill_use[key], run * (1. - 0.7 * 0.9));
+    approx(
+        r.buff_stats["ElementalWeaknessPlayer"][key],
+        run * (1. - 0.7 * 0.9 * 0.75),
+    );
+    approx(r.buff_stats["WarBannerPlayer"][key], run);
+    b.packets.push(passive_pkt(
+        "ignore",
+        &[("ignore_armour_movement_penalties", 1.)],
+    ));
+    approx(
+        eval_pack(&pack, b, &[MovementSpeed]).metrics[&MovementSpeed],
+        120.,
+    );
+}
+
+#[test]
 fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
     // Cooldown rate cap: 1000ms base cooldown with +100% cooldown recovery -> 0.5s -> snapped up
     // to 33ms tick (16 ticks = 0.528s -> ~1.8939/s), below weapon's 4.0 APS.

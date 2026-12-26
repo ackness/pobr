@@ -246,6 +246,7 @@ fn compile_base_items(
                     evasion: v.evasion,
                     energy_shield: v.energy_shield,
                     ward: v.ward,
+                    movement_speed_bp: v.movement_speed_bp,
                     block: shield_blocks.get(&bt).copied().unwrap_or(0),
                 },
             );
@@ -810,6 +811,8 @@ struct ArmourTypeRow {
     energy_shield: i32,
     #[serde(rename = "Ward", default)]
     ward: i32,
+    #[serde(rename = "IncreasedMovementSpeed", default)]
+    movement_speed_bp: i32,
 }
 
 #[derive(Deserialize)]
