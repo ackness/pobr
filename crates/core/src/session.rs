@@ -2,7 +2,7 @@
 //! Internal `ModStore` and intermediate stages remain strictly private.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -242,15 +242,17 @@ impl BatchEvalResult {
 /// Stateful build session exposing only the stable public primitives.
 #[derive(Debug, Clone)]
 pub struct Session {
-    registry: BindingRegistry,
+    registry: &'static BindingRegistry,
     build: BuildSpec,
     pack: Option<Arc<GamePack>>,
 }
 
 impl Session {
     fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
+        static RULES: LazyLock<Result<BindingRegistry, String>> =
+            LazyLock::new(build_default_registry);
         Ok(Self {
-            registry: build_default_registry()?,
+            registry: RULES.as_ref().map_err(Clone::clone)?,
             build,
             pack,
         })
@@ -306,11 +308,11 @@ impl Session {
                 let (eff, mut pu) = resolve_build_with_pack(b, pack);
                 extra.append(&mut pu);
                 inspect(&eff);
-                evaluate_pipeline(&eff, &self.registry)
+                evaluate_pipeline(&eff, self.registry)
             }
             None => {
                 inspect(b);
-                evaluate_pipeline(b, &self.registry)
+                evaluate_pipeline(b, self.registry)
             }
         };
         out.resolved.coverage_gate.unsupported.append(&mut extra);

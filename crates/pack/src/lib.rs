@@ -554,7 +554,7 @@ fn compile_game_pack_inner(
         &stat_by_row,
     )?;
 
-    let pack = GamePack {
+    let mut pack = GamePack {
         meta: PackMeta {
             schema_version: PACK_SCHEMA_VERSION,
             game_patch,
@@ -575,6 +575,7 @@ fn compile_game_pack_inner(
         jewel_slots,
         gem_effects,
     };
+    pack.sort_for_lookup();
     Ok((pack, csd_doc))
 }
 

@@ -15,6 +15,30 @@ fn load_pack() -> GamePack {
 }
 
 #[test]
+fn pack_lookups_are_independent_of_input_order() {
+    let mut pack = load_pack();
+    let node = pack.passives[0].clone();
+    let item = pack.base_items[0].clone();
+    let modifier = pack.mods[0].clone();
+    let skill = pack
+        .skill_sets
+        .iter()
+        .find(|s| s.is_primary)
+        .unwrap()
+        .clone();
+    pack.passives.reverse();
+    pack.base_items.reverse();
+    pack.mods.reverse();
+    pack.skill_sets.reverse();
+    pack.sort_for_lookup();
+    assert_eq!(pack.passive(node.graph_id), Some(&node));
+    assert_eq!(pack.base_item(&item.id), Some(&item));
+    assert_eq!(pack.item_mod(&modifier.id), Some(&modifier));
+    assert_eq!(pack.primary_skill_set(&skill.effect_id), Some(&skill));
+    assert!(pack.skill_set("nonexistent-effect", 0).is_none());
+}
+
+#[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
     assert_eq!(pack.meta.schema_version, 3);

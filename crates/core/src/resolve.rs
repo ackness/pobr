@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
-use crate::pack::{BaseItemRecord, GamePack, ModRecord, MonsterLevelRecord, PassiveNodeRecord};
+use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::rules::UnsupportedEntry;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
@@ -747,8 +747,7 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn resolve_passives(&mut self) {
-        let by_graph_id: BTreeMap<u32, &PassiveNodeRecord> =
-            self.pack.passives.iter().map(|n| (n.graph_id, n)).collect();
+        let pack = self.pack;
         let mut overrides = dedup_node_overrides(
             self.out.passive_variant_overrides.iter().copied(),
             (
@@ -761,9 +760,7 @@ impl<'a> ResolveCtx<'a> {
         );
         for (&gid, slot) in &mut overrides {
             let Some(ov) = *slot else { continue };
-            let bad = (!by_graph_id.contains_key(&gid))
-                .then_some(gid)
-                .or_else(|| (!by_graph_id.contains_key(&ov)).then_some(ov));
+            let bad = [gid, ov].into_iter().find(|&id| pack.passive(id).is_none());
             if let Some(id) = bad {
                 *slot = None;
                 let (i, s) = (format!("passive:{gid}"), format!("passive_graph_id:{id}"));
@@ -780,7 +777,7 @@ impl<'a> ResolveCtx<'a> {
                 let k = format!("{pfx}:{g}");
                 let r = if c > 1 {
                     "duplicate_jewel_socket"
-                } else if let Some(n) = by_graph_id.get(&g) {
+                } else if let Some(n) = pack.passive(g) {
                     if n.is_jewel_socket {
                         if allocated_set.contains(&g) {
                             ok.insert(g);
@@ -812,7 +809,7 @@ impl<'a> ResolveCtx<'a> {
         let a_ok = valid_sockets(&a_ids, "socket_jewel_anoint", self.unsup);
         for (s, gs) in self.out.socketed_jewel_anoints.clone() {
             for &ag in &gs {
-                if !by_graph_id.contains_key(&ag) {
+                if pack.passive(ag).is_none() {
                     let (i, st) = (
                         format!("socket_jewel_anoint:{s}:{ag}"),
                         format!("passive_graph_id:{ag}"),
@@ -824,34 +821,21 @@ impl<'a> ResolveCtx<'a> {
             if a_ok.contains(&s) {
                 unique.extend(
                     gs.into_iter()
-                        .filter(|&id| by_graph_id.contains_key(&id) && seen.insert(id)),
+                        .filter(|&id| pack.passive(id).is_some() && seen.insert(id)),
                 );
             }
         }
-        let bonus_pct: f64 = unique
-            .iter()
-            .filter_map(|id| {
-                by_graph_id.get(match overrides.get(id) {
-                    Some(ov) => ov.as_ref()?,
-                    None => id,
-                })
-            })
-            .flat_map(|n| &n.stats)
-            .filter(|(k, _)| k == "small_passives_effect_+%")
-            .map(|(_, v)| f64::from(*v))
-            .sum();
-        let phylactery_pct: f64 = unique
-            .iter()
-            .filter_map(|id| {
-                by_graph_id.get(match overrides.get(id) {
-                    Some(ov) => ov.as_ref()?,
-                    None => id,
-                })
-            })
-            .flat_map(|n| &n.stats)
-            .filter(|(k, _)| k == "phylactery_jewel_socket_effect_+%")
-            .map(|(_, v)| f64::from(*v))
-            .sum();
+        let stat_sum = |stat: &str| -> f64 {
+            unique
+                .iter()
+                .filter_map(|id| pack.passive(*overrides.get(id).map_or(Some(id), Option::as_ref)?))
+                .flat_map(|n| &n.stats)
+                .filter(|(k, _)| k == stat)
+                .map(|(_, v)| f64::from(*v))
+                .sum()
+        };
+        let bonus_pct = stat_sum("small_passives_effect_+%");
+        let phylactery_pct = stat_sum("phylactery_jewel_socket_effect_+%");
         // Effect modifiers also scale anointed nodes. Flat grants count allocated nodes only.
         let mut radius_bonus = BTreeMap::<u32, f64>::new();
         let mut rj_slots = Vec::new();
@@ -867,7 +851,7 @@ impl<'a> ResolveCtx<'a> {
                     "missing_passive_positions",
                 );
             };
-            let Some((x, y)) = by_graph_id.get(&sock_gid).and_then(|n| n.pos) else {
+            let Some((x, y)) = pack.passive(sock_gid).and_then(|n| n.pos) else {
                 missing(self.unsup);
                 continue;
             };
@@ -882,7 +866,7 @@ impl<'a> ResolveCtx<'a> {
                 if gid == sock_gid || (!scales && !allocated_set.contains(&gid)) {
                     continue;
                 }
-                let Some(node) = by_graph_id.get(&gid) else {
+                let Some(node) = pack.passive(gid) else {
                     continue;
                 };
                 if node.is_keystone
@@ -921,7 +905,7 @@ impl<'a> ResolveCtx<'a> {
                 Some(Some(ov)) => (*ov, true),
                 None => (gid, false),
             };
-            let Some(node) = by_graph_id.get(&eff_id) else {
+            let Some(node) = pack.passive(eff_id) else {
                 let (i, s) = (
                     format!("passive:{gid}"),
                     format!("passive_graph_id:{eff_id}"),
@@ -986,7 +970,7 @@ impl<'a> ResolveCtx<'a> {
                 self.unsup
                     .log(format!("attr_override:{gid}"), s, f64::from(gid), r);
             };
-            let Some(node) = by_graph_id.get(&gid) else {
+            let Some(node) = pack.passive(gid) else {
                 fail("unknown_passive_graph_id");
                 continue;
             };
@@ -1025,9 +1009,7 @@ impl<'a> ResolveCtx<'a> {
         let j_ok = valid_sockets(&j_ids, "socket_jewel", self.unsup);
         for (gid, pkts) in self.out.socketed_jewels.clone() {
             if j_ok.contains(&gid) {
-                let is_asc_sock = by_graph_id
-                    .get(&gid)
-                    .is_some_and(|n| n.ascendancy.is_some());
+                let is_asc_sock = pack.passive(gid).is_some_and(|n| n.ascendancy.is_some());
                 let j_mult = if is_asc_sock && phylactery_pct != 0.0 {
                     (1.0 + phylactery_pct / 100.0).max(0.0)
                 } else {
@@ -1063,10 +1045,6 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_equipped_bases(&mut self) {
         let pack = self.pack;
-        let bases_by_id: BTreeMap<&str, &BaseItemRecord> =
-            pack.base_items.iter().map(|b| (b.id.as_str(), b)).collect();
-        let mods_by_id: BTreeMap<&str, &ModRecord> =
-            pack.mods.iter().map(|m| (m.id.as_str(), m)).collect();
         let mut seen_weapon_slots = BTreeSet::new();
 
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
@@ -1098,7 +1076,7 @@ impl<'a> ResolveCtx<'a> {
             }
         };
         for (idx, (slot, base_id)) in self.out.equipped_bases.clone().into_iter().enumerate() {
-            let Some(base) = bases_by_id.get(base_id.as_str()) else {
+            let Some(base) = pack.base_item(&base_id) else {
                 fail_base(self.unsup, idx, base_id, "unknown_base_item_id");
                 continue;
             };
@@ -1197,7 +1175,7 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             for mod_id in &base.implicit_mods {
-                let Some(m) = mods_by_id.get(mod_id.as_str()) else {
+                let Some(m) = pack.item_mod(mod_id) else {
                     let i = format!("implicit:{idx}:{base_id}:{mod_id}");
                     self.unsup.log0(i, mod_id, "unknown_implicit_mod_id");
                     continue;

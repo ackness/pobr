@@ -343,7 +343,7 @@ pub fn export_planner_file(
         if !seen.insert(id) {
             continue;
         }
-        let Some(n) = pack.passives.iter().find(|n| n.graph_id == id) else {
+        let Some(n) = pack.passive(id) else {
             warnings.push(format!("Passive {id}"));
             continue;
         };

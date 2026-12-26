@@ -141,7 +141,7 @@ pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {
 impl GamePack {
     /// Deserializes a `GamePack` from JSON bytes, validating schema version and metadata.
     pub fn from_json_slice(bytes: &[u8]) -> Result<Self, String> {
-        let pack: Self =
+        let mut pack: Self =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid game-pack json: {e}"))?;
         let m = &pack.meta;
         (m.schema_version == PACK_SCHEMA_VERSION)
@@ -182,7 +182,38 @@ impl GamePack {
             .iter()
             .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
             .ok_or("non-finite skill_sets constant_stats")?;
+        pack.sort_for_lookup();
         Ok(pack)
+    }
+
+    /// Keep the vectors themselves as indexes. Stable order preserves duplicate priorities.
+    pub fn sort_for_lookup(&mut self) {
+        self.passives.sort_by_key(|n| n.graph_id);
+        self.base_items.sort_by(|a, b| a.id.cmp(&b.id));
+        self.mods.sort_by(|a, b| a.id.cmp(&b.id));
+        self.skill_sets
+            .sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
+    }
+
+    pub fn passive(&self, id: u32) -> Option<&PassiveNodeRecord> {
+        self.passives
+            .binary_search_by_key(&id, |n| n.graph_id)
+            .ok()
+            .map(|i| &self.passives[i])
+    }
+
+    pub fn base_item(&self, id: &str) -> Option<&BaseItemRecord> {
+        self.base_items
+            .binary_search_by(|b| b.id.as_str().cmp(id))
+            .ok()
+            .map(|i| &self.base_items[i])
+    }
+
+    pub fn item_mod(&self, id: &str) -> Option<&ModRecord> {
+        self.mods
+            .binary_search_by(|m| m.id.as_str().cmp(id))
+            .ok()
+            .map(|i| &self.mods[i])
     }
 
     pub fn find_skill_level(
@@ -203,17 +234,23 @@ impl GamePack {
             .map(|i| &self.skill_levels[i])
     }
 
+    fn effect_sets(&self, id: &str) -> &[SkillStatSetRecord] {
+        let start = self
+            .skill_sets
+            .partition_point(|s| s.effect_id.as_str() < id);
+        let rest = &self.skill_sets[start..];
+        &rest[..rest.partition_point(|s| s.effect_id == id)]
+    }
+
     pub fn primary_skill_set(&self, effect_id: &str) -> Option<&SkillStatSetRecord> {
-        self.skill_sets
-            .iter()
-            .find(|s| s.effect_id == effect_id && s.is_primary)
+        self.effect_sets(effect_id).iter().find(|s| s.is_primary)
     }
 
     pub fn skill_set(&self, effect_id: &str, set_index: u8) -> Option<&SkillStatSetRecord> {
-        self.skill_sets
-            .iter()
-            .find(|s| s.effect_id == effect_id && s.set_index == set_index)
-            .or_else(|| self.primary_skill_set(effect_id))
+        let sets = self.effect_sets(effect_id);
+        sets.iter()
+            .find(|s| s.set_index == set_index)
+            .or_else(|| sets.iter().find(|s| s.is_primary))
     }
 
     pub fn skill_level_slice(&self, effect_id: &str, set_index: u8) -> &[SkillLevelRecord] {

@@ -258,7 +258,6 @@ fn support_granted_level_bonus(item: &Value) -> u16 {
 struct LookupIndex<'a> {
     pack: &'a GamePack,
     decoder: &'a ClipboardDecoder,
-    base_by_id: BTreeMap<&'a str, &'a BaseItemRecord>,
     zh_base_ids: BTreeMap<&'a str, Vec<&'a str>>,
     zh_skill_ids: BTreeMap<&'a str, Vec<&'a str>>,
     zh_passive_gid: BTreeMap<&'a str, u32>,
@@ -273,8 +272,6 @@ impl<'a> LookupIndex<'a> {
         zh_cn: Option<&'a LocalePack>,
         decoder: &'a ClipboardDecoder,
     ) -> Self {
-        let base_by_id: BTreeMap<&str, &BaseItemRecord> =
-            pack.base_items.iter().map(|b| (b.id.as_str(), b)).collect();
         let passive_by_id: BTreeMap<&str, &PassiveNodeRecord> =
             pack.passives.iter().map(|p| (p.id.as_str(), p)).collect();
         let gem_effect_by_key: BTreeMap<&str, &str> = pack
@@ -310,7 +307,6 @@ impl<'a> LookupIndex<'a> {
         Self {
             pack,
             decoder,
-            base_by_id,
             zh_base_ids,
             zh_skill_ids,
             zh_passive_gid,
@@ -325,9 +321,9 @@ impl<'a> LookupIndex<'a> {
         if let Some(ids) = self.zh_base_ids.get(clean.as_str()) {
             let pick = ids
                 .iter()
-                .filter_map(|id| self.base_by_id.get(id).copied())
+                .filter_map(|id| self.pack.base_item(id))
                 .find(|b| slot_pat.is_empty() || b.id.contains(slot_pat))
-                .or_else(|| ids.iter().find_map(|id| self.base_by_id.get(id).copied()));
+                .or_else(|| ids.iter().find_map(|id| self.pack.base_item(id)));
             if pick.is_some() {
                 return pick;
             }
@@ -819,9 +815,7 @@ pub fn import_wegame_json(
 
     let enable_bonded = ascendancy_name.eq_ignore_ascii_case("Shaman")
         || build.allocated_passives.iter().any(|&g| {
-            pack.passives
-                .iter()
-                .find(|p| p.graph_id == g)
+            pack.passive(g)
                 .is_some_and(|p| p.id.to_ascii_lowercase().contains("bonded"))
         });
 
