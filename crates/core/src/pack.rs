@@ -96,6 +96,16 @@ pub struct SkillStatSetRecord {
     pub additional_granted_effects: Vec<String>,
 }
 
+impl SkillStatSetRecord {
+    pub fn life_reservation_per_spirit(&self) -> f64 {
+        self.constant_stats
+            .iter()
+            .filter(|(k, _)| k == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit")
+            .map(|(_, v)| *v / 100.0)
+            .sum()
+    }
+}
+
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GamePack {

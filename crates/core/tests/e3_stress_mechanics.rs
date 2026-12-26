@@ -480,6 +480,29 @@ fn skill_batches_project_hits_separately_and_keep_source_slots_on_the_baseline()
 }
 
 #[test]
+fn manual_charge_overrides_only_disable_the_edited_maximum() {
+    let mut session = Session::open(BuildSpec {
+        use_max_charges: [true; 3],
+        ..Default::default()
+    })
+    .unwrap();
+    for (i, var) in [
+        ScenarioVar::PowerCharges,
+        ScenarioVar::FrenzyCharges,
+        ScenarioVar::EnduranceCharges,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        session.apply_patch(&BuildPatch::SetScenarioVar { var, value: 0.0 });
+        assert_eq!(
+            session.build().use_max_charges,
+            std::array::from_fn(|j| j > i)
+        );
+    }
+}
+
+#[test]
 fn ablation_preserves_sibling_slots_and_removes_dependent_metadata() {
     let mut session = Session::open(BuildSpec {
         equipped_bases: vec![
@@ -493,6 +516,8 @@ fn ablation_preserves_sibling_slots_and_removes_dependent_metadata() {
         active_buff_supports: vec![("B".into(), "X".into())],
         socketed_jewels: vec![(42, vec![])],
         socketed_jewel_anoints: vec![(42, vec![11])],
+        radius_jewel_grants: vec![(42, 840, true, "damage_+%".into(), 5.0)],
+        life_reserved_groups: vec![("B".into(), 10, vec!["X".into()])],
         ..Default::default()
     })
     .unwrap();

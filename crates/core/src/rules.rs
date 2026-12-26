@@ -299,6 +299,14 @@ pub enum ScenarioVar {
     SelfCurses,
 }
 
+impl ScenarioVar {
+    pub(crate) const CHARGES: [Self; 3] = [
+        Self::PowerCharges,
+        Self::FrenzyCharges,
+        Self::EnduranceCharges,
+    ];
+}
+
 /// Aggregation semantics for numeric modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

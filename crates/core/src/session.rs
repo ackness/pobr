@@ -476,10 +476,12 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.active_buffs.retain(|(s, _)| s != id);
             build.active_buff_qualities.retain(|(s, _)| s != id);
             build.active_buff_supports.retain(|(s, _)| s != id);
+            build.life_reserved_groups.retain(|(s, ..)| s != id);
         }
         P::RemoveJewel { graph_id } => {
             build.socketed_jewels.retain(|(g, _)| g != graph_id);
             build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
+            build.radius_jewel_grants.retain(|(g, ..)| g != graph_id);
         }
         P::RemoveSquireWeapon { slot } => build.squire_weapons.retain(|w| w.slot != *slot),
         P::UnequipBaseAt { index } => {
@@ -509,6 +511,9 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             }
         }
         P::SetScenarioVar { var, value } => {
+            if let Some(i) = ScenarioVar::CHARGES.iter().position(|v| v == var) {
+                build.use_max_charges[i] = false;
+            }
             build.scenario.vars.insert(*var, *value);
         }
         P::AllocatePassive { graph_id } => {

@@ -2829,6 +2829,45 @@ Implicits: 0
         1e-6,
     );
 
+    for (support, expected) in [
+        (
+            "SupportManaFlarePlayer",
+            Some("TriggeredManaFlareAttackPlayer"),
+        ),
+        ("SupportDoedresUndoingPlayer", None),
+    ] {
+        let xml = xml_doedre
+            .replace("SupportDoedresUndoingPlayer", support)
+            .replace("mainActiveSkill=\"2\"", "mainActiveSkill=\"3\"");
+        let imported = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+        assert_eq!(
+            imported
+                .build
+                .skill_level
+                .as_ref()
+                .map(|(id, _)| id.as_str()),
+            expected
+        );
+        assert_eq!(
+            imported
+                .build
+                .import_unsupported
+                .iter()
+                .any(|u| u.reason == "invalid_main_active_skill"),
+            expected.is_none()
+        );
+    }
+    let xml = xml_doedre.replace("SupportDoedresUndoingPlayer", "SupportExecutePlayerThree");
+    let invalid = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
+    assert!(invalid.build.skill_level.is_none());
+    assert!(
+        invalid
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_main_active_skill")
+    );
+
     // 3. `mainActiveSkill="3"` inside a MetaSpellslinger group selects the 3rd gem (`ArcPlayer`).
     let xml_meta = r#"<PathOfBuilding2>
       <Build level="90" className="Sorceress" mainSocketGroup="1"/>
@@ -3046,9 +3085,47 @@ Implicits: 0
                 .eval(&[MetricId::MainHandAvgHit])
                 .metrics[&MetricId::MainHandAvgHit]
         };
+        let session = Session::open_with_pack(imp.build.clone(), Arc::clone(&pack)).unwrap();
+        let batch = session
+            .eval_batch(
+                &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
+                &[MetricId::MainHandAvgHit],
+            )
+            .unwrap();
+        for gid in [32763, 19955] {
+            let mut partial = (*pack).clone();
+            partial
+                .passives
+                .iter_mut()
+                .find(|n| n.graph_id == gid)
+                .unwrap()
+                .pos = None;
+            let mut build = imp.build.clone();
+            build.radius_jewel_grants.push((
+                32763,
+                840,
+                true,
+                "local_jewel_notable_passive_in_radius_effect_+%".into(),
+                10.0,
+            ));
+            let report = Session::open_with_pack(build, Arc::new(partial))
+                .unwrap()
+                .eval(&[MetricId::MainHandAvgHit]);
+            assert!(!report.complete);
+            assert_eq!(
+                report
+                    .coverage_gate
+                    .unsupported
+                    .iter()
+                    .filter(|u| u.reason == "missing_passive_positions")
+                    .count(),
+                2
+            );
+        }
         let hit_full = eval_hit(imp.build);
         let hit_no_ll = eval_hit(no_atziri);
         let hit_no_atd = eval_hit(no_atd);
+        approx(batch.metric(0, 0), hit_no_atd, 1e-6);
         // Execute III gives +30% more on Low Life -> hit_full / hit_no_ll == 1.30.
         approx(hit_full / hit_no_ll, 1.30, 1e-3);
         // Endless Blizzard (19955) is within Small radius (840) of socket 32763 -> Against the Darkness boosts hit.

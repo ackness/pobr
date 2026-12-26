@@ -429,17 +429,12 @@ pub(crate) fn resolve_build_with_pack(
     // Resolve `use{Power,Frenzy,Endurance}Charges` flags to actual max charge counts
     // (3 + max_*_charges from passives/items) before Eviscerate/Barrage consume them.
     for (ci, (stat, var)) in [
-        ("max_power_charges", crate::rules::ScenarioVar::PowerCharges),
-        (
-            "max_frenzy_charges",
-            crate::rules::ScenarioVar::FrenzyCharges,
-        ),
-        (
-            "max_endurance_charges",
-            crate::rules::ScenarioVar::EnduranceCharges,
-        ),
+        "max_power_charges",
+        "max_frenzy_charges",
+        "max_endurance_charges",
     ]
     .into_iter()
+    .zip(crate::rules::ScenarioVar::CHARGES)
     .enumerate()
     {
         if ctx.out.use_max_charges[ci] {
@@ -481,11 +476,7 @@ pub(crate) fn resolve_build_with_pack(
             let per_spirit_pct: f64 = others
                 .iter()
                 .filter_map(|s| pack.primary_skill_set(s))
-                .flat_map(|ss| &ss.constant_stats)
-                .filter(|(k, _)| {
-                    k == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
-                })
-                .map(|(_, v)| *v / 100.0)
+                .map(|ss| ss.life_reservation_per_spirit())
                 .sum();
             if per_spirit_pct <= 0.0 {
                 continue;
@@ -861,47 +852,65 @@ impl<'a> ResolveCtx<'a> {
             .filter(|(k, _)| k == "phylactery_jewel_socket_effect_+%")
             .map(|(_, v)| f64::from(*v))
             .sum();
-        // Precompute per-node Time-Lost Jewel effect bonuses (Notable/Small passives in radius).
-        let mut rad_small_bonus = BTreeMap::<u32, f64>::new();
-        let mut rad_notable_bonus = BTreeMap::<u32, f64>::new();
+        // Effect modifiers also scale anointed nodes. Flat grants count allocated nodes only.
+        let mut radius_bonus = BTreeMap::<u32, f64>::new();
+        let mut rj_slots = Vec::new();
         for &(sock_gid, radius, notable_only, ref sid, val) in &self.out.radius_jewel_grants {
-            if sid != "local_jewel_notable_passive_in_radius_effect_+%"
-                && sid != "local_jewel_small_passive_in_radius_effect_+%"
-            {
-                continue;
-            }
             if !allocated_set.contains(&sock_gid) {
                 continue;
             }
-            let Some(sock_pos) = by_graph_id.get(&sock_gid).and_then(|n| n.pos) else {
+            let missing = |u: &mut Vec<UnsupportedEntry>| {
+                u.log(
+                    format!("radius_jewel:{sock_gid}"),
+                    sid,
+                    val,
+                    "missing_passive_positions",
+                );
+            };
+            let Some((x, y)) = by_graph_id.get(&sock_gid).and_then(|n| n.pos) else {
+                missing(self.unsup);
                 continue;
             };
-            let rad_sq = i64::from(radius) * i64::from(radius);
+            let scales = matches!(
+                sid.as_str(),
+                "local_jewel_notable_passive_in_radius_effect_+%"
+                    | "local_jewel_small_passive_in_radius_effect_+%"
+            );
+            let mut count = 0u32;
+            let mut incomplete = false;
             for &gid in &unique {
-                if gid == sock_gid {
+                if gid == sock_gid || (!scales && !allocated_set.contains(&gid)) {
                     continue;
                 }
                 let Some(node) = by_graph_id.get(&gid) else {
                     continue;
                 };
-                if node.is_keystone || node.is_jewel_socket || node.ascendancy.is_some() {
+                if node.is_keystone
+                    || node.is_jewel_socket
+                    || node.ascendancy.is_some()
+                    || node.is_notable != notable_only
+                {
                     continue;
                 }
-                if node.is_notable != notable_only {
-                    continue;
-                }
-                let Some(npos) = node.pos else {
+                let Some((nx, ny)) = node.pos else {
+                    incomplete = true;
                     continue;
                 };
-                let dx = i64::from(npos.0) - i64::from(sock_pos.0);
-                let dy = i64::from(npos.1) - i64::from(sock_pos.1);
-                if dx * dx + dy * dy <= rad_sq {
-                    if notable_only {
-                        *rad_notable_bonus.entry(gid).or_insert(0.0) += val;
+                let (dx, dy) = (i64::from(nx.abs_diff(x)), i64::from(ny.abs_diff(y)));
+                let r = i64::from(radius);
+                if dx <= r && dy <= r && dx * dx + dy * dy <= r * r {
+                    if scales {
+                        *radius_bonus.entry(gid).or_default() += val;
                     } else {
-                        *rad_small_bonus.entry(gid).or_insert(0.0) += val;
+                        count += 1;
                     }
                 }
+            }
+            if incomplete {
+                missing(self.unsup);
+            }
+            if count > 0 {
+                rj_slots.push(global_slot(sid, val * f64::from(count)));
             }
         }
 
@@ -929,10 +938,10 @@ impl<'a> ResolveCtx<'a> {
                 && !has_s("display_passive_attribute_text");
             let is_notable = !is_ov && node.is_notable && node.ascendancy.is_none();
             let mult = if is_small {
-                let b = bonus_pct + rad_small_bonus.get(&gid).copied().unwrap_or(0.0);
+                let b = bonus_pct + radius_bonus.get(&gid).copied().unwrap_or(0.0);
                 (1.0 + b / 100.0).max(0.0)
             } else if is_notable {
-                let b = rad_notable_bonus.get(&gid).copied().unwrap_or(0.0);
+                let b = radius_bonus.get(&gid).copied().unwrap_or(0.0);
                 (1.0 + b / 100.0).max(0.0)
             } else {
                 1.0
@@ -1044,64 +1053,12 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
-        // Expand radius jewel grants (e.g. Against the Darkness) over allocated passives
-        // using Euclidean distance from `PassiveNodeRecord.pos`.
-        if !self.out.radius_jewel_grants.is_empty() {
-            let grants = self.out.radius_jewel_grants.clone();
-            let mut rj_slots: Vec<StatSlot> = Vec::new();
-            for (sock_gid, radius, notable_only, stat_id, val) in grants {
-                if stat_id == "local_jewel_notable_passive_in_radius_effect_+%"
-                    || stat_id == "local_jewel_small_passive_in_radius_effect_+%"
-                {
-                    continue;
-                }
-                if !j_ok.contains(&sock_gid) && !allocated_set.contains(&sock_gid) {
-                    continue;
-                }
-                let Some(sock_pos) = by_graph_id.get(&sock_gid).and_then(|n| n.pos) else {
-                    self.unsup.log(
-                        format!("radius_jewel:{sock_gid}"),
-                        &stat_id,
-                        val,
-                        "missing_passive_positions",
-                    );
-                    continue;
-                };
-                let rad_sq = i64::from(radius) * i64::from(radius);
-                let mut count = 0u32;
-                for &gid in &allocated_set {
-                    if gid == sock_gid {
-                        continue;
-                    }
-                    let Some(node) = by_graph_id.get(&gid) else {
-                        continue;
-                    };
-                    if node.is_keystone || node.is_jewel_socket || node.ascendancy.is_some() {
-                        continue;
-                    }
-                    if node.is_notable != notable_only {
-                        continue;
-                    }
-                    let Some(npos) = node.pos else {
-                        continue;
-                    };
-                    let dx = i64::from(npos.0) - i64::from(sock_pos.0);
-                    let dy = i64::from(npos.1) - i64::from(sock_pos.1);
-                    if dx * dx + dy * dy <= rad_sq {
-                        count += 1;
-                    }
-                }
-                if count > 0 {
-                    rj_slots.push(global_slot(&stat_id, val * f64::from(count)));
-                }
-            }
-            self.emit(
-                "radius_jewel_grants".into(),
-                SourceDomain::Passive,
-                rj_slots,
-                None,
-            );
-        }
+        self.emit(
+            "radius_jewel_grants".into(),
+            SourceDomain::Passive,
+            rj_slots,
+            None,
+        );
     }
 
     fn resolve_equipped_bases(&mut self) {

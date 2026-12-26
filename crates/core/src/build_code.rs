@@ -1378,7 +1378,7 @@ fn parse_pob_config(
                     6..=8 if b => sc.enemy_exposures[i - 5] = -20.0,
                     9..=11 if b => {
                         let ci = i - 9;
-                        let v = [V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges][ci];
+                        let v = V::CHARGES[ci];
                         if !explicit_charges[ci] {
                             sc.vars.insert(v, 3.0);
                             use_max_charges[ci] = true;
@@ -1395,10 +1395,7 @@ fn parse_pob_config(
             };
             if let Some(&(_, sv)) = VARS.iter().find(|&&(k, _)| k == name) {
                 sc.vars.insert(sv, v);
-                if let Some(ci) = [V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges]
-                    .iter()
-                    .position(|&x| x == sv)
-                {
+                if let Some(ci) = V::CHARGES.iter().position(|&x| x == sv) {
                     explicit_charges[ci] = true;
                     use_max_charges[ci] = false;
                 }
@@ -1862,35 +1859,6 @@ fn parse_skills(
         gems: Vec<ParsedGem>,
         missing: Vec<(String, &'static str)>,
     }
-    let support_granted_effects = |sup_id: &str| -> Vec<String> {
-        let Some(p) = pack else {
-            return Vec::new();
-        };
-        let Some(ss) = p.primary_skill_set(sup_id) else {
-            return Vec::new();
-        };
-        if !ss.additional_granted_effects.is_empty() {
-            return ss.additional_granted_effects.clone();
-        }
-        // Fallback for pre-repack GamePack JSONs that predate `additional_granted_effects`.
-        let fallback = if ss
-            .implicit_stats
-            .iter()
-            .any(|k| k == "spawn_doedre_toads_on_cursed_ground")
-        {
-            Some("ChaosFrogExplosionPlayer")
-        } else if sup_id == "SupportImpendingDoomPlayer" {
-            Some("DoomBlastPlayer")
-        } else if sup_id == "SupportImpendingDoomTwoPlayer" {
-            Some("DoomBlastPlayerTwo")
-        } else {
-            None
-        };
-        fallback
-            .filter(|id| p.primary_skill_set(id).is_some())
-            .map(|id| vec![id.to_owned()])
-            .unwrap_or_default()
-    };
     let mut skills = Vec::<SkillGroup>::new();
     for (gi, snode) in skill_set.children("Skill").enumerate() {
         let mut flag = |a: &str, d: bool| match snode.attr(a) {
@@ -2004,27 +1972,29 @@ fn parse_skills(
         let mut chosen = match main_idx.filter(|_| oob_main.is_none()) {
             Some(mi) if mi <= gems.len() => Some(mi - 1),
             // PoB2 counts support-granted sub-skills (e.g. Doedre's Undoing -> ChaosFrogExplosionPlayer) in mainActiveSkill.
-            Some(mi) if !gems.is_empty() && mi <= gems.len() + supports.len() => {
-                let extra_idx = mi - gems.len() - 1;
-                let granted: Vec<String> = supports
+            Some(mi) if !gems.is_empty() => {
+                let granted = supports
                     .iter()
-                    .flat_map(|(s, _)| support_granted_effects(s))
-                    .collect();
-                if let Some(sub_sid) = granted.get(extra_idx) {
-                    let parent = &gems[0];
+                    .filter_map(|(id, _)| pack?.primary_skill_set(id))
+                    .flat_map(|ss| &ss.additional_granted_effects)
+                    .nth(mi - gems.len() - 1);
+                if let Some(sid) = granted {
                     chosen_override = Some(ParsedGem {
-                        name: sub_sid.clone(),
-                        sid: sub_sid.clone(),
-                        level: parent.level,
+                        name: sid.clone(),
+                        sid: sid.clone(),
+                        level: gems[0].level,
                         quality: 0,
                         set_index: 0,
                         minion: None,
                     });
+                    Some(0)
+                } else {
+                    oob_main = Some(mi);
+                    None
                 }
-                Some(0)
             }
             Some(mi) => {
-                oob_main = (!gems.is_empty() || mi > 1).then_some(mi);
+                oob_main = (mi > 1).then_some(mi);
                 None
             }
             None => (oob_main.is_none() && !gems.is_empty()).then_some(0),
@@ -2089,11 +2059,8 @@ fn parse_skills(
         // Track persistent skill groups linked to life-instead-of-spirit reservation supports
         // independently of active_buffs so non-buff/canary skills still reserve life.
         let reserves_life = grp.supports.iter().any(|(s, _)| {
-            pack.and_then(|p| p.primary_skill_set(s)).is_some_and(|ss| {
-                ss.constant_stats.iter().any(|(k, _)| {
-                    k == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
-                })
-            })
+            pack.and_then(|p| p.primary_skill_set(s))
+                .is_some_and(|ss| ss.life_reservation_per_spirit() > 0.0)
         });
         if reserves_life && let Some(first_gem) = grp.gems.iter().find(|g| !g.sid.is_empty()) {
             let mut others: Vec<String> = grp.supports.iter().map(|(s, _)| s.clone()).collect();
