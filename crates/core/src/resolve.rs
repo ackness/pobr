@@ -2501,6 +2501,11 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut all_stats = buff_stats(ss, lv_rec, q);
+            for id in &ss.implicit_stats {
+                if !is_metadata_implicit(id) && !IGNORED_BUFF_STATS.split('|').any(|k| k == id) {
+                    all_stats.entry(id).or_insert(1.);
+                }
+            }
             let mut local = bonus.local;
             local.curse_inc = curse_effect + bonus.curse;
             if let Some(input) = BuffInput::new(ss, lv_rec, &mut all_stats, local, pack) {
@@ -2593,17 +2598,6 @@ impl<'a> ResolveCtx<'a> {
                     // Retaliation / secondary ground hit damage of the buff skill itself, not a player buff.
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
-                }
-            }
-            for imp in ss.implicit_stats.iter().filter(|i| {
-                !is_metadata_implicit(i) && !IGNORED_BUFF_STATS.split('|').any(|k| k == *i)
-            }) {
-                if is_curse {
-                    c_unmod.push((inst.clone(), imp.clone(), 1.0));
-                } else if imp == "igneous_shield_gain_endurance_charge_on_block" {
-                    slots.push(global_slot(imp.as_str(), 1.0));
-                } else {
-                    u.log(inst.clone(), imp, 1.0, "unmodeled_buff_stat");
                 }
             }
             let el = self.out.scenario.enemy_level;

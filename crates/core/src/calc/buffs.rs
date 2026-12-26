@@ -161,6 +161,7 @@ pub(crate) struct BuffInput {
     pub(super) barrage_per_charge: Option<f64>,
     demon_loss_per_minute: Option<f64>,
     demon_cap: Option<f64>,
+    cooldown_after_form: bool,
     radius: Option<f64>,
     area_per_stage: f64,
     knockback_per_stage: f64,
@@ -218,6 +219,11 @@ impl BuffInput {
             .contains_key(crate::resolve::DEMON_DAMAGE)
             .then(|| stats.remove("demon_form_life_loss_per_minute_per_stack"))
             .flatten();
+        let cooldown_after_form = demon_loss_per_minute.is_some()
+            && level.cooldown_ms > 0
+            && stats
+                .remove("demon_transformation_cooldown_does_not_tick")
+                .is_some();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -260,6 +266,7 @@ impl BuffInput {
             barrage_per_charge,
             demon_loss_per_minute,
             demon_cap: None,
+            cooldown_after_form,
             radius,
             area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
                 .unwrap_or_default(),
@@ -434,7 +441,7 @@ impl BuffInput {
                 && rate > 0.0
             {
                 // Demon Form only starts its cooldown when transformation ends.
-                let key = if self.demon_loss_per_minute.is_some() {
+                let key = if self.cooldown_after_form {
                     "cooldown_after_form_seconds"
                 } else {
                     "interval_seconds"

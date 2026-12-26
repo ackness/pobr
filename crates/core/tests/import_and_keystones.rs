@@ -2778,6 +2778,7 @@ Implicits: 0
     let capped = make_df(true, false, Some(15.));
     assert_eq!(capped.metrics, df_on.metrics);
     let form = &capped.buff_stats["DemonFormPlayer"];
+    approx(form["cooldown_after_form_seconds"], 15., 1e-6);
     approx(form["life_loss_per_second"], 1112. / 6., 1e-6);
     approx(form["net_life_per_second"], -1112. / 6., 1e-6);
     assert!(
