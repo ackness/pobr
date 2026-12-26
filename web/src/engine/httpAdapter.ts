@@ -1,4 +1,5 @@
 import type {
+  BatchEvalResult,
   SimulationPatch,
   BuildSpec,
   CandidatePlanReport,
@@ -73,76 +74,69 @@ export class HttpEngineAdapter implements EngineAdapter {
     return (await response.json()) as T;
   }
 
-  async health(signal?: AbortSignal): Promise<HealthResponse> {
+  private async post<T>(path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+    return this.requestJson<T>(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  health(signal?: AbortSignal): Promise<HealthResponse> {
     return this.requestJson<HealthResponse>("/health", {
       method: "GET",
       signal,
     });
   }
 
-  async eval(
+  eval(
     build: BuildSpec,
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<EvalReport> {
-    return this.requestJson<EvalReport>("/api/eval", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ build, metrics }),
-      signal,
-    });
+    return this.post("/api/eval", { build, metrics }, signal);
   }
 
-  async whatIf(
+  evalBatch(
+    build: BuildSpec,
+    patches: SimulationPatch[][],
+    metrics: MetricId[],
+    signal?: AbortSignal,
+  ): Promise<BatchEvalResult> {
+    return this.post("/api/eval-batch", { build, patches, metrics }, signal);
+  }
+
+  whatIf(
     build: BuildSpec,
     patches: SimulationPatch[],
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<WhatIfReport> {
-    return this.requestJson<WhatIfReport>("/api/what-if", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ build, patches, metrics }),
-      signal,
-    });
+    return this.post("/api/what-if", { build, patches, metrics }, signal);
   }
 
-  async plan(
+  plan(
     req: PlanRequest,
     signal?: AbortSignal,
   ): Promise<CandidatePlanReport> {
-    return this.requestJson<CandidatePlanReport>("/api/plan", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(req),
-      signal,
-    });
+    return this.post("/api/plan", req, signal);
   }
 
-  async importBuildCode(
+  importBuildCode(
     code: string,
     signal?: AbortSignal,
   ): Promise<ImportedBuild> {
-    return this.requestJson<ImportedBuild>("/api/import-code", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code }),
-      signal,
-    });
+    return this.post("/api/import-code", { code }, signal);
   }
 
-  async decodeItemText(
+  decodeItemText(
     text: string,
     locale: "en" | "zh-CN" | "zh-TW",
     slot: SlotKind,
     signal?: AbortSignal,
   ): Promise<LineDecode[]> {
-    return this.requestJson<LineDecode[]>("/api/decode-item", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text, locale, slot }),
-      signal,
-    });
+    return this.post("/api/decode-item", { text, locale, slot }, signal);
   }
 
   async fetchSampleBuilds(signal?: AbortSignal): Promise<SampleBuild[]> {

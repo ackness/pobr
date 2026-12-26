@@ -1,5 +1,6 @@
 import type { BuildDocument, PlannerExport, PlannerImport } from "./buildExchange";
 
+// Default evaluation subset used by selectEvalMetrics.
 export const METRIC_IDS = [
   "combined_dps",
   "combined_aps",
@@ -67,25 +68,145 @@ export const METRIC_IDS = [
   "guard_pool",
   "life_on_kill",
   "life_on_block",
-] as const;
+] as const satisfies readonly MetricId[];
 
+// Generated from core by bun scripts/sync-metric-ids.ts.
 export type MetricId =
+  | "combined_dps"
   | "hit_dps"
-  | (typeof METRIC_IDS)[number]
+  | "combined_aps"
+  | "main_hand_aps"
+  | "off_hand_aps"
+  | "main_hand_avg_hit"
+  | "off_hand_avg_hit"
+  | "projectile_count"
+  | "ignite_mult"
+  | "ignite_dps"
+  | "bleed_dps"
+  | "poison_dps"
+  | "shock_effect"
+  | "ignite_chance"
+  | "bleed_chance"
+  | "poison_chance"
+  | "shock_chance"
+  | "total_trigger_rate"
+  | "max_life"
+  | "max_mana"
+  | "max_es"
+  | "armour"
+  | "evasion"
+  | "fire_res"
+  | "cold_res"
+  | "lightning_res"
+  | "chaos_res"
+  | "phys_max_hit"
+  | "fire_max_hit"
+  | "cold_max_hit"
+  | "lightning_max_hit"
+  | "chaos_max_hit"
+  | "worst_max_hit"
+  | "ehp"
+  | "crit_chance"
+  | "crit_mult"
+  | "life_regen"
+  | "mana_regen"
+  | "evade_chance"
+  | "block_chance"
   | "chaos_es_absorbed"
   | "chaos_life_taken"
   | "ally_in_presence_bonus_damage"
-  | "ally_out_of_presence_bonus_damage";
+  | "ally_out_of_presence_bonus_damage"
+  | "minion_dps"
+  | "minion_max_life"
+  | "minion_aps"
+  | "minion_elem_resist"
+  | "minion_chaos_resist"
+  | "minion_life_regen"
+  | "minion_glory_gen_mult"
+  | "minion_rage_regen"
+  | "spirit"
+  | "movement_speed"
+  | "area_of_effect"
+  | "skill_duration"
+  | "skill_duration_sec"
+  | "mana_cost_efficiency"
+  | "es_recharge_delay"
+  | "stun_threshold"
+  | "ailment_threshold"
+  | "freeze_threshold"
+  | "max_rage"
+  | "crit_damage_reduction"
+  | "life_recoup"
+  | "mana_recoup"
+  | "life_leech_amount"
+  | "stun_buildup"
+  | "freeze_buildup"
+  | "armour_break_amount"
+  | "slow_potency"
+  | "max_ward"
+  | "thorns_damage"
+  | "reservation_efficiency"
+  | "flask_recovery_mult"
+  | "flask_mana_recovery_mult"
+  | "flask_es_recovery_mult"
+  | "flask_charges_per_min"
+  | "flask_instant_pct"
+  | "flask_charge_on_kill_chance"
+  | "charm_utility_mult"
+  | "charm_life_recovery"
+  | "charm_mana_recovery"
+  | "charm_spirit_duration"
+  | "charm_ignite_dps"
+  | "guard_pool"
+  | "life_on_kill"
+  | "mana_on_kill"
+  | "life_on_block"
+  | "mana_on_block"
+  | "es_on_block"
+  | "life_gain_on_hit"
+  | "warcry_recovery_pct"
+  | "banner_recovery_pct"
+  | "es_regen"
+  | "self_ailment_duration_mult"
+  | "self_ailment_avoidance"
+  | "self_immunity_count"
+  | "curse_effect_on_self"
+  | "blind_effect"
+  | "rage_on_hit"
+  | "warcry_power_mult"
+  | "exerted_attacks"
+  | "glory_gen_mult"
+  | "meta_energy_gen_mult"
+  | "projectile_chains"
+  | "mark_effect_mult"
+  | "remnant_effect_mult"
+  | "mana_remnant_gain"
+  | "archon_effect_mult"
+  | "parry_debuff_mult"
+  | "fissure_chance"
+  | "max_frenzy_charges"
+  | "max_power_charges"
+  | "max_endurance_charges"
+  | "charge_gen_chance"
+  | "enemy_unlucky_damage_chance"
+  | "intimidate_chance"
+  | "intimidate_effect_mult"
+  | "combo_infusion_bonus"
+  | "melee_range"
+  | "cooldown_uses"
+  | "bleed_duration"
+  | "shock_duration"
+  | "freeze_duration";
 
-export const PRIMARY_METRICS: readonly MetricId[] = [
+export const PRIMARY_METRICS = [
   "combined_dps",
   "ehp",
   "max_life",
   "max_es",
   "max_mana",
-];
+] as const satisfies readonly MetricId[];
 
-export const COMBAT_METRICS: readonly MetricId[] = [
+export const COMBAT_METRICS = [
   "combined_aps",
   "main_hand_avg_hit",
   "off_hand_avg_hit",
@@ -97,9 +218,9 @@ export const COMBAT_METRICS: readonly MetricId[] = [
   "poison_dps",
   "shock_effect",
   "total_trigger_rate",
-];
+] as const satisfies readonly MetricId[];
 
-export const DEFENCE_METRICS: readonly MetricId[] = [
+export const DEFENCE_METRICS = [
   "armour",
   "evasion",
   "evade_chance",
@@ -122,9 +243,9 @@ export const DEFENCE_METRICS: readonly MetricId[] = [
   "lightning_max_hit",
   "chaos_max_hit",
   "worst_max_hit",
-];
+] as const satisfies readonly MetricId[];
 
-export const UTILITY_METRICS: readonly MetricId[] = [
+export const UTILITY_METRICS = [
   "spirit",
   "movement_speed",
   "max_rage",
@@ -136,16 +257,16 @@ export const UTILITY_METRICS: readonly MetricId[] = [
   "freeze_buildup",
   "armour_break_amount",
   "slow_potency",
-];
+] as const satisfies readonly MetricId[];
 
-export const MINION_METRICS: readonly MetricId[] = [
+export const MINION_METRICS = [
   "minion_dps",
   "minion_max_life",
   "minion_aps",
   "minion_elem_resist",
   "minion_chaos_resist",
   "minion_life_regen",
-];
+] as const satisfies readonly MetricId[];
 
 export const SLOT_KINDS = [
   "weapon_main",

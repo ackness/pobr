@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { syncMetricIds } from "../../../scripts/sync-metric-ids.ts";
 import { createWasmClient, type PobrWasmBindings } from "./index";
 
 function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
@@ -106,6 +107,10 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
 }
 
 describe("@pobr/sdk", () => {
+  test("SDK and standalone web metric types match core", () => {
+    syncMetricIds();
+  });
+
   test("forwards pack, session, planner, and close calls cleanly", () => {
     const { bindings, calls } = createFakeBindings();
     const client = createWasmClient(bindings);

@@ -76,6 +76,37 @@ describe("HttpEngineAdapter", () => {
     });
   });
 
+  test("preserves batch rows, metric order, coverage and cancellation", async () => {
+    const signal = new AbortController().signal;
+    const patches = [[], [{ op: "allocate_passive" as const, graph_id: 22104 }]];
+    const result = {
+      metric_ids: ["max_life", "freeze_duration"], values: [1080, 0, 1210, 0],
+      complete: [true, false], unsupported_counts: [0, 1],
+    };
+    const adapter = new HttpEngineAdapter("", async (input, init) => {
+      expect(String(input)).toBe("/api/eval-batch");
+      expect(init?.method).toBe("POST");
+      expect(init?.signal).toBe(signal);
+      expect(JSON.parse(String(init?.body))).toEqual({
+        build: SAMPLE_BUILD, patches, metrics: result.metric_ids,
+      });
+      return Response.json(result);
+    });
+    const report = await adapter.evalBatch(SAMPLE_BUILD, patches, ["max_life", "freeze_duration"], signal);
+    expect(report).toEqual(result);
+  });
+
+  test("sends text, locale and slot to /api/decode-item without a build", async () => {
+    const lines = [{ status: "unmatched", raw_line: "測試" }];
+    const adapter = new HttpEngineAdapter("", async (input, init) => {
+      expect(String(input)).toBe("/api/decode-item");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ text: "測試", locale: "zh-TW", slot: "armour" });
+      return Response.json(lines);
+    });
+    expect(await adapter.decodeItemText("測試", "zh-TW", "armour")).toEqual(lines);
+  });
+
   test("serializes POST /api/what-if with BuildPatch op tags", async () => {
     let capturedBody = "";
     const mockReport: WhatIfReport = {

@@ -8,11 +8,21 @@ import {
   createWasmClient,
   type MetricId,
   type PobrWasmBindings,
-  type SlotKind,
+  LOCALE_CODES,
+  SLOT_KINDS,
 } from "../../../packages/sdk/src/index.ts";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_TOP_K = 0xffff_ffff;
+
+const POST_ROUTES = new Set([
+  "/api/import-code",
+  "/api/decode-item",
+  "/api/eval",
+  "/api/eval-batch",
+  "/api/what-if",
+  "/api/plan",
+]);
 
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
@@ -90,8 +100,7 @@ export function createWorkerHandler(
   const client = createWasmClient(bindings);
 
   return async (request: Request): Promise<Response> => {
-    const url = new URL(request.url);
-    const { pathname } = url;
+    const { pathname } = new URL(request.url);
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -104,106 +113,81 @@ export function createWorkerHandler(
       return jsonResponse({ status: "ok", runtime: "pobr-edge-worker" });
     }
 
-    if (pathname === "/api/import-code") {
-      if (request.method !== "POST") {
-        return errorResponse(405, "method_not_allowed", "POST required", {
-          allow: "POST, OPTIONS",
-        });
-      }
-      const body = await readJsonBody(request);
-      if (body instanceof Response) {
-        return body;
-      }
-      if (typeof body.code !== "string" || body.code.trim().length === 0) {
-        return errorResponse(400, "bad_request", "missing `code` string");
-      }
-      try {
-        return jsonResponse(client.importBuildCode(body.code));
-      } catch (err) {
-        return errorResponse(400, "bad_request", `importBuildCode failed: ${String(err)}`);
-      }
+    if (!POST_ROUTES.has(pathname)) {
+      return errorResponse(404, "not_found", `unknown route ${pathname}`);
     }
+    if (request.method !== "POST") {
+      return errorResponse(405, "method_not_allowed", "POST required", { allow: "POST, OPTIONS" });
+    }
+    const body = await readJsonBody(request);
+    if (body instanceof Response) return body;
 
-    if (pathname === "/api/eval" || pathname === "/api/what-if" || pathname === "/api/plan") {
-      if (request.method !== "POST") {
-        return errorResponse(405, "method_not_allowed", "POST required", {
-          allow: "POST, OPTIONS",
-        });
+    let session;
+    let operation = "openSession";
+    try {
+      if (pathname === "/api/import-code") {
+        if (typeof body.code !== "string" || !body.code.trim()) {
+          return errorResponse(400, "bad_request", "missing `code` string");
+        }
+        operation = "importBuildCode";
+        return jsonResponse(client.importBuildCode(body.code));
       }
-      const body = await readJsonBody(request);
-      if (body instanceof Response) {
-        return body;
+      if (pathname === "/api/decode-item") {
+        const locale = LOCALE_CODES.find((code) => code === body.locale);
+        const slot = SLOT_KINDS.find((kind) => kind === body.slot);
+        if (typeof body.text !== "string" || !body.text.trim() || !locale || !slot) {
+          return errorResponse(400, "bad_request", "expected non-empty `text`, valid `locale` and `slot`");
+        }
+        operation = "decodeItemText";
+        return jsonResponse(client.decodeItemText(body.text, locale, slot));
       }
-      if (
-        !("build" in body) ||
-        body.build === null ||
-        typeof body.build !== "object" ||
-        Array.isArray(body.build)
-      ) {
+      if (!body.build || typeof body.build !== "object" || Array.isArray(body.build)) {
         return errorResponse(400, "bad_request", "missing `build` object");
       }
-
-      let session;
-      try {
-        session = client.openSession(body.build);
-      } catch (err) {
-        return errorResponse(400, "bad_request", `openSession failed: ${String(err)}`);
-      }
-
-      try {
-        if (pathname === "/api/eval") {
-          const metrics = parseMetricsField(body.metrics);
-          if (metrics instanceof Response) return metrics;
-          return jsonResponse(session.eval(metrics));
-        }
-
-        if (pathname === "/api/what-if") {
-          if (!Array.isArray(body.patches)) {
-            return errorResponse(400, "bad_request", "missing `patches` array");
-          }
-          const metrics = parseMetricsField(body.metrics);
-          if (metrics instanceof Response) return metrics;
-          return jsonResponse(session.whatIf(body.patches, metrics));
-        }
-
-        const kind = body.kind;
-        const metric = (body.metric ?? "combined_dps") as MetricId;
-        if (typeof metric !== "string" || metric.length === 0) {
-          return errorResponse(400, "bad_request", "`metric` must be a non-empty string");
-        }
-        const topK = parseTopKField(body.top_k);
-        if (topK instanceof Response) return topK;
-        if (!Array.isArray(body.candidates)) {
-          return errorResponse(400, "bad_request", "missing `candidates` array");
-        }
-        if (kind === "supports") {
-          return jsonResponse(session.planSupports(body.candidates, metric, topK));
-        }
-        if (kind === "passives") {
-          return jsonResponse(session.planPassives(body.candidates as number[], metric, topK));
-        }
-        if (kind === "bases") {
-          if (typeof body.slot !== "string" || body.slot.length === 0) {
-            return errorResponse(400, "bad_request", "plan bases requires `slot`");
-          }
-          return jsonResponse(
-            session.planBaseItems(
-              body.slot as SlotKind,
-              body.candidates as string[],
-              metric,
-              topK,
-            ),
-          );
-        }
-        return errorResponse(400, "bad_request", "unknown plan `kind` (supports|passives|bases)");
-      } catch (err) {
-        return errorResponse(400, "eval_error", String(err));
-      } finally {
-        session.close();
-      }
+      session = client.openSession(body.build);
+    } catch (err) {
+      return errorResponse(400, "bad_request", `${operation} failed: ${String(err)}`);
     }
 
-    return errorResponse(404, "not_found", `unknown route ${pathname}`);
+    try {
+      if (pathname !== "/api/plan") {
+        const metrics = parseMetricsField(body.metrics);
+        if (metrics instanceof Response) return metrics;
+        if (pathname === "/api/eval") return jsonResponse(session.eval(metrics));
+        const { patches } = body;
+        if (!Array.isArray(patches)) {
+          return errorResponse(400, "bad_request", "missing `patches` array");
+        }
+        if (pathname === "/api/what-if") return jsonResponse(session.whatIf(patches, metrics));
+        if (!patches.every(Array.isArray)) {
+          return errorResponse(400, "bad_request", "`patches` must be an array of arrays");
+        }
+        return jsonResponse(session.evalBatch(patches, metrics));
+      }
+
+      const { kind, candidates } = body;
+      const metric = (body.metric ?? "combined_dps") as MetricId;
+      if (typeof metric !== "string" || metric.length === 0) {
+        return errorResponse(400, "bad_request", "`metric` must be a non-empty string");
+      }
+      const topK = parseTopKField(body.top_k);
+      if (topK instanceof Response) return topK;
+      if (!Array.isArray(candidates)) {
+        return errorResponse(400, "bad_request", "missing `candidates` array");
+      }
+      if (kind === "supports") return jsonResponse(session.planSupports(candidates, metric, topK));
+      if (kind === "passives") return jsonResponse(session.planPassives(candidates, metric, topK));
+      if (kind === "bases") {
+        const slot = SLOT_KINDS.find((kind) => kind === body.slot);
+        if (!slot) return errorResponse(400, "bad_request", "plan bases requires a valid `slot`");
+        return jsonResponse(session.planBaseItems(slot, candidates, metric, topK));
+      }
+      return errorResponse(400, "bad_request", "unknown plan `kind` (supports|passives|bases)");
+    } catch (err) {
+      return errorResponse(400, "eval_error", String(err));
+    } finally {
+      session.close();
+    }
   };
 }
 
