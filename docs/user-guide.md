@@ -6,13 +6,19 @@
 2. In **Overview**, select **Import PoB2**, paste the code, and choose **Import & Evaluate**.
 3. Review the class, main skill, and unmatched item line count in the import summary. Check the results rail for the calculated metrics and **Coverage Gate** for missing mechanics.
 
-Use the workbench with a configured engine. If it shows **Offline** or HTTP 503, open **Theme & Layout** and check **Engine API Endpoint**. Leave it blank when the workbench and API share an origin. Reference builds appear when the preview host provides them.
+For local calculations, leave **Theme & Layout → Engine API Endpoint** blank. This runs the WASM engine. The optional HTTP adapter does not provide batch evaluation.
 
 ## Edit and compare
 
 **Skills** exposes skill multipliers and support candidates. **Items & Bases** edits base-item IDs, and **Passives** edits node IDs. In **Config**, set the enemy and combat conditions for the encounter you want to compare.
 
 For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**. **JSON → Export .json** downloads the editor buffer as written; select **Revert** first if you want to export the currently applied `BuildSpec`.
+
+## Inspect damage and sources
+
+In **Calcs → Full DPS**, check the enabled damage groups to include. Imported PoB2 selections are preserved. Changing a checkbox leaves the calculated skill unchanged and supports undo and redo. The total sums the engine’s Combined DPS for the selected groups on the current weapon set. It excludes minion DPS and does not simulate rotations or shared ailment limits. Hit and ailment columns do not necessarily add up to Combined DPS.
+
+In **Calcs → Attribution**, expand an equipment slot, the passive tree, a support, a buff or a jewel to inspect resolved stats and unsupported inputs. Each delta is the engine’s result after removing that source alone, minus the current value. A negative delta means a loss. The tree comparison keeps occupied jewel sockets allocated. Effects can overlap, so do not sum these deltas. Sources without a removal operation show diagnostics only.
 
 ## Read calculation coverage
 

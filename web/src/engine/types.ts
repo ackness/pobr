@@ -68,6 +68,7 @@ export const METRIC_IDS = [
 ] as const;
 
 export type MetricId =
+  | "hit_dps"
   | (typeof METRIC_IDS)[number]
   | "chaos_es_absorbed"
   | "chaos_life_taken"
@@ -338,6 +339,24 @@ export type BuildPatch =
   | { op: "equip_base"; slot: SlotKind; base_id: string }
   | { op: "unequip_base"; slot: SlotKind };
 
+// These probes are never committed by the scenario editor.
+export type SimulationPatch =
+  | BuildPatch
+  | {
+      op: "set_skill_group";
+      skill_level: [string, number];
+      skill_quality: number;
+      skill_set_index: number;
+      linked_supports: string[];
+      linked_support_levels: Array<[string, number]>;
+      active_minion?: BuildSpec["active_minion"];
+      has_squire: boolean;
+    }
+  | { op: "remove_linked_support" | "remove_buff"; id: string }
+  | { op: "remove_jewel"; graph_id: number }
+  | { op: "unequip_base_at"; index: number }
+  | { op: "remove_squire_weapon"; slot: SlotKind };
+
 export interface UnsupportedEntry {
   instance_id: string;
   stat_id: string;
@@ -356,6 +375,7 @@ export interface EvalReport {
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;
+  source_stats?: Record<string, SourceSlot[]>;
   active_skill_stats: Record<string, [number, string]>;
   trigger_rates: Record<string, number>;
 }
@@ -461,13 +481,13 @@ export interface EngineAdapter {
   ): Promise<EvalReport>;
   evalBatch?(
     build: BuildSpec,
-    patches: BuildPatch[][],
+    patches: SimulationPatch[][],
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<BatchEvalResult>;
   whatIf(
     build: BuildSpec,
-    patches: BuildPatch[],
+    patches: SimulationPatch[],
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<WhatIfReport>;

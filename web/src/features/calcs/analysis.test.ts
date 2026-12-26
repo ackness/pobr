@@ -1,0 +1,250 @@
+import { expect, mock, test } from "bun:test";
+import { createBlankBuild } from "../../engine/presets";
+import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
+import type { EvalReport, SimulationPatch } from "../../engine/types";
+import { ablate, inspectSources } from "./attribution";
+import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
+
+const gem = {
+  skillId: "First",
+  nameSpec: "",
+  level: 19,
+  quality: 17,
+  enabled: true,
+  statSetIndex: 2,
+  isSupport: false,
+};
+const group: ParsedSkillGroup = {
+  id: "A",
+  label: "",
+  enabled: true,
+  mainActiveSkill: 1,
+  includeInFullDps: true,
+  gems: [gem],
+};
+const signal = new AbortController().signal;
+
+test("Full DPS batches selected groups once, preserves gem settings and respects engine metric order and coverage", async () => {
+  const groups = damageGroups(
+    [
+      group,
+      { ...group, id: "off", enabled: false },
+      { ...group, id: "disabled", gems: [{ ...gem, enabled: false }] },
+      { ...group, id: "unchecked", includeInFullDps: false },
+      {
+        ...group,
+        id: "B",
+        mainActiveSkill: 2,
+        gems: [
+          gem,
+          { ...gem, skillId: "Second", level: 21 },
+          { ...gem, skillId: "S", isSupport: true, level: 3 },
+          { ...gem, skillId: "T", isSupport: true, enabled: false },
+        ],
+      },
+      { ...group, id: "aura", gems: [{ ...gem, skillId: "Aura" }] },
+    ],
+    { skillById: new Map([["Aura", { types: ["Aura"] }]]) },
+  );
+  expect(groups.map((g) => g.group.id)).toEqual(["A", "unchecked", "B"]);
+  const batch = mock(async () => ({
+    metric_ids: [...DPS_COLUMNS].reverse(),
+    values: [205.5, 4, 3, 2, 100, 91.25, 0, 0, 1, 80],
+    complete: [true, false],
+    unsupported_counts: [0, 2],
+  }));
+  const result = await fullDps(createBlankBuild(), groups, batch, signal);
+  expect(batch).toHaveBeenCalledTimes(1);
+  expect(batch.mock.calls[0][0]).toMatchObject([
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["First", 19],
+        skill_quality: 17,
+        skill_set_index: 2,
+        linked_supports: [],
+      },
+    ],
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["Second", 21],
+        linked_supports: ["S"],
+        linked_support_levels: [["S", 3]],
+      },
+    ],
+  ]);
+  expect(result).toEqual({
+    rows: [
+      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0 },
+      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2 },
+    ],
+    total: 296.75,
+    complete: false,
+  });
+});
+
+test("no selection, missing batch API and malformed rows never produce a zero or partial sum", async () => {
+  const batch = mock(async () => null);
+  const build = createBlankBuild();
+  expect(await fullDps(build, [], batch, signal)).toBeNull();
+  expect(batch).not.toHaveBeenCalled();
+  const groups = damageGroups([group], null);
+  expect(await fullDps(build, groups, batch, signal)).toBeNull();
+  expect(
+    await fullDps(
+      build,
+      groups,
+      async () => ({
+        metric_ids: [...DPS_COLUMNS],
+        values: [1],
+        complete: [true],
+        unsupported_counts: [0],
+      }),
+      signal,
+    ),
+  ).toBeNull();
+});
+
+const stat = { stat_id: "life", value: 27, is_local: false };
+const packet = (instance_id: string) => ({
+  instance_id,
+  domain: { kind: "item" },
+  slots: [stat],
+  provenance: { entity_id: "x", origin: "authored" },
+});
+const report: EvalReport = {
+  complete: false,
+  metrics: { combined_dps: 333, max_life: 500 },
+  coverage_gate: {
+    modeled_slots: 4,
+    no_combat_slots: 0,
+    ambiguous: [],
+    unsupported: [
+      {
+        instance_id: "import_item_18_3",
+        stat_id: "unmatched line",
+        value: 0,
+        reason: "unmatched_item_line",
+      },
+      {
+        instance_id: "buff_support:Buff:S",
+        stat_id: "life",
+        value: 27,
+        reason: "unmodeled_buff_support",
+      },
+      {
+        instance_id: "wg_item:1:Ring:unm:1",
+        stat_id: "missing",
+        value: 0,
+        reason: "unmatched_item_line",
+      },
+      { instance_id: "scenario", stat_id: "threshold", value: 0, reason: "invalid" },
+    ],
+  },
+  active_skill_stats: {},
+  trigger_rates: {},
+  source_stats: Object.fromEntries(
+    [
+      "import_item_18_2",
+      "implicit:1:Ring:base",
+      "passive:7:node",
+      "passive:8:anoint",
+      "linked_support:0:S",
+      "buff_support:Buff:S",
+      "jewel",
+    ].map((id) => [id, [stat]]),
+  ),
+};
+
+test("source probes isolate sibling rings, preserve occupied sockets and pass through signed what-if deltas", async () => {
+  const { sources, byInstance } = inspectSources(
+    {
+      catalog: null,
+      slotItemIds: { ring1: "18", ring2: "wg_eq_2" },
+      jewelSocketItemIds: { 42: "17" },
+      build: {
+        ...createBlankBuild(),
+        equipped_bases: [
+          ["jewellery", "/Rings/A"],
+          ["jewellery", "/Rings/B"],
+        ],
+        packets: [
+          packet("import_item_18_2"),
+          packet("wg_item:1:Ring:local"),
+          packet("wg_spirit:1:Ring"),
+        ],
+        allocated_passives: [7, 42],
+        socketed_jewels: [[42, [packet("jewel")]]],
+        socketed_jewel_anoints: [[42, [8]]],
+        linked_supports: ["S"],
+        active_buffs: [["Buff", 20]],
+        active_buff_supports: [["Buff", "S"]],
+      },
+    },
+    report,
+  );
+  const ring1 = byInstance.get("import_item_18_3")!;
+  expect(ring1.id).toBe("ring1");
+  expect(ring1.patches).toEqual([
+    { op: "unequip_base_at", index: 0 },
+    { op: "remove_packet", instance_id: "import_item_18_2" },
+  ]);
+  const ring2 = byInstance.get("wg_item:1:Ring:unm:1")!;
+  expect(ring2).toBe(byInstance.get("implicit:1:Ring:base"));
+  expect(ring2.patches).toEqual([
+    { op: "unequip_base_at", index: 1 },
+    { op: "remove_packet", instance_id: "wg_item:1:Ring:local" },
+    { op: "remove_packet", instance_id: "wg_spirit:1:Ring" },
+  ]);
+  expect(byInstance.get("passive:7:node")?.patches).toEqual([
+    { op: "deallocate_passive", graph_id: 7 },
+  ]);
+  expect(byInstance.get("passive:8:anoint")).toBe(byInstance.get("jewel"));
+  expect(byInstance.get("jewel")?.patches).toEqual([{ op: "remove_jewel", graph_id: 42 }]);
+  expect(byInstance.get("linked_support:0:S")?.patches).toEqual([
+    { op: "remove_linked_support", id: "S" },
+  ]);
+  const buff = byInstance.get("buff_support:Buff:S")!;
+  expect(buff.stats).toHaveLength(1);
+  expect(buff.stats[0].reason).toBe("unmodeled_buff_support");
+  expect(buff.patches).toEqual([{ op: "remove_buff", id: "Buff" }]);
+  const preview = mock(async (patches: SimulationPatch[]) => ({
+    complete: false,
+    coverage_gate: report.coverage_gate,
+    deltas: [
+      {
+        metric: "max_life",
+        before: 500,
+        after: patches === ring1.patches ? 473 : 500,
+        delta: patches === ring1.patches ? -27 : 0,
+        pct_change: patches === ring1.patches ? -5.4 : 0,
+      },
+    ],
+  }));
+  const result = await ablate(sources, report, preview, signal);
+  expect(preview).toHaveBeenCalledTimes(6);
+  expect(preview).toHaveBeenCalledWith(ring1.patches, ["combined_dps", "max_life"], signal);
+  expect(result.get(ring1)?.deltas[0].delta).toBe(-27);
+  expect(result.get(ring1)?.complete).toBe(false);
+  expect(result.has(byInstance.get("scenario")!)).toBe(false);
+});
+
+test("cancelling attribution stops queued probes even if an adapter finishes the first request", async () => {
+  const controller = new AbortController();
+  const { sources } = inspectSources(
+    {
+      build: { ...createBlankBuild(), linked_supports: ["A", "B"] },
+      catalog: null,
+      slotItemIds: {},
+      jewelSocketItemIds: {},
+    },
+    report,
+  );
+  const preview = mock(async () => {
+    controller.abort();
+    return { complete: false, deltas: [], coverage_gate: report.coverage_gate };
+  });
+  await expect(ablate(sources, report, preview, controller.signal)).rejects.toThrow();
+  expect(preview).toHaveBeenCalledTimes(1);
+});

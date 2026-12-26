@@ -5,6 +5,7 @@
 
 export type MetricId =
   | "combined_dps"
+  | "hit_dps"
   | "combined_aps"
   | "main_hand_aps"
   | "off_hand_aps"
@@ -82,6 +83,7 @@ export interface EvalReport {
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;
+  source_stats?: Record<string, Array<{ stat_id: string; value: number; is_local: boolean }>>;
   active_skill_stats: Record<string, [number, string]>;
   trigger_rates: Record<string, number>;
 }

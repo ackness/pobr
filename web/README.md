@@ -7,7 +7,7 @@ Self-contained React 19 + Tailwind CSS v4 + `@ui-sdk/react` workbench for the Po
 - `src/styles/globals.css` — `@ui-sdk/core/layer.css` above `@import "tailwindcss"`, semantic CSS custom properties for `slate-amber`, `zinc`, and `emerald-studio` (dark & light), density/radius scales, accent hue override, and `prefers-reduced-motion`.
 - `src/theme/` — Pure normalization helpers (`theme.ts`) and `ThemeProvider` persisting mode, preset, density, radius, and accent hue to `localStorage`.
 - `src/i18n/` — Typed dictionaries for `en`, `zh-CN`, and `zh-TW`, `I18nProvider` syncing `document.documentElement.lang`, and parity tests.
-- `src/engine/` — Standalone serde-matched domain types (`types.ts`), PoE2 starter presets (`presets.ts`), `HttpEngineAdapter` (`httpAdapter.ts`), and `BuildProvider` driving `/health`, `/api/eval`, `/api/what-if`, and `/api/plan`.
+- `src/engine/` — Standalone serde-matched domain types (`types.ts`), PoE2 starter presets (`presets.ts`), `BuildProvider` and its workspace, equipment, skill and evaluation hooks. The default WASM worker provides batch evaluation and source stats. A configured endpoint selects `HttpEngineAdapter`.
 - `src/components/ui/` — Thin shadcn-style wrappers around `@ui-sdk/react` subpath entries (`button`, `tabs`, `select`, `switch`, `dialog`, `field`, `input`, `textarea`, `segmented-control`, `separator`).
 - `src/features/` — Decoupled panels: `header/TopBar`, `settings/ThemeSettingsDialog`, `results/ResultsRail` (KPIs + honest `CoverageGate`), `items/ItemsPanel`, `passives/PassivesPanel`, `scenario/ScenarioPanel` (CoW `BuildPatch` simulator), `json/RawBuildPanel`, and shared `PlanReportTable`.
 
@@ -18,7 +18,7 @@ pnpm install
 pnpm run dev        # Vite dev server (proxies /api and /health to 127.0.0.1:8787)
 pnpm run typecheck  # tsc --noEmit
 pnpm run build      # typecheck + production Vite bundle
-bun test            # unit tests (i18n, theme, httpAdapter)
+bun test            # unit and DOM tests, including imports, history, calculations and i18n
 ```
 
 To target a remote or non-proxied backend at runtime, open **Theme & Layout** in the top bar and set **Engine API Endpoint**.

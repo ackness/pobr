@@ -104,7 +104,8 @@ pub fn eval_session(session_id: u32, metrics_json: &str) -> Result<String, JsErr
             .sessions
             .get(&session_id)
             .ok_or_else(|| to_js_err(format!("unknown session {session_id}")))?;
-        serde_json::to_string(&sess.eval(&metrics)).map_err(|e| to_js_err(e.to_string()))
+        serde_json::to_string(&sess.eval_with_sources(&metrics))
+            .map_err(|e| to_js_err(e.to_string()))
     })
 }
 

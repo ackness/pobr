@@ -11,13 +11,14 @@ use crate::pack::GamePack;
 use crate::resolve::{UnsupLog, has_unresolved_pack_refs, resolve_build_with_pack};
 use crate::rules::{BindingRegistry, ConditionKey, CoverageGate, ScenarioVar};
 use crate::rules_items::build_default_registry;
-use crate::types::{SourceInstanceId, SourcePacket, StatOrigin};
+use crate::types::{SourceInstanceId, SourcePacket, StatOrigin, StatSlot};
 
 /// Strongly-typed public metric identifiers (replaces 348-field `OutputTable`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MetricId {
     CombinedDps,
+    HitDps,
     CombinedAps,
     MainHandAps,
     OffHandAps,
@@ -148,6 +149,31 @@ pub enum MetricId {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BuildPatch {
+    SetSkillGroup {
+        skill_level: (String, u16),
+        skill_quality: u16,
+        skill_set_index: u8,
+        linked_supports: Vec<String>,
+        linked_support_levels: Vec<(String, u16)>,
+        active_minion: Option<(String, u16, u8)>,
+        has_squire: bool,
+    },
+    RemoveLinkedSupport {
+        id: String,
+    },
+    RemoveBuff {
+        id: String,
+    },
+    RemoveJewel {
+        graph_id: u32,
+    },
+    /// Unlike UnequipBase, remove only one occurrence (e.g. the second ring).
+    UnequipBaseAt {
+        index: usize,
+    },
+    RemoveSquireWeapon {
+        slot: crate::types::SlotKind,
+    },
     AddPacket {
         packet: SourcePacket,
     },
@@ -189,6 +215,9 @@ pub struct EvalReport {
     pub complete: bool,
     pub metrics: BTreeMap<MetricId, f64>,
     pub coverage_gate: CoverageGate,
+    /// Resolved input slots, only requested by the interactive inspection view.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_stats: BTreeMap<String, Vec<StatSlot>>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub trigger_rates: BTreeMap<String, f64>,
 }
@@ -233,7 +262,7 @@ impl Session {
         Self::init(build, Some(pack))
     }
 
-    fn eval_build(&self, build: &BuildSpec) -> StageOutputs {
+    fn eval_build(&self, build: &BuildSpec, inspect: impl FnOnce(&BuildSpec)) -> StageOutputs {
         let (mut extra, b, sc) = (Vec::new(), build, &build.scenario);
         for (opt, stat) in [
             (b.skill_base_multiplier, "skill_base_multiplier"),
@@ -276,9 +305,13 @@ impl Session {
             Some(pack) => {
                 let (eff, mut pu) = resolve_build_with_pack(b, pack);
                 extra.append(&mut pu);
+                inspect(&eff);
                 evaluate_pipeline(&eff, &self.registry)
             }
-            None => evaluate_pipeline(b, &self.registry),
+            None => {
+                inspect(b);
+                evaluate_pipeline(b, &self.registry)
+            }
         };
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
@@ -295,7 +328,26 @@ impl Session {
     }
 
     pub fn eval(&self, metrics: &[MetricId]) -> EvalReport {
-        let mut out = self.eval_build(&self.build);
+        self.eval_report(metrics, false)
+    }
+
+    pub fn eval_with_sources(&self, metrics: &[MetricId]) -> EvalReport {
+        self.eval_report(metrics, true)
+    }
+
+    fn eval_report(&self, metrics: &[MetricId], include_sources: bool) -> EvalReport {
+        let mut source_stats = BTreeMap::new();
+        let mut out = self.eval_build(&self.build, |resolved| {
+            if include_sources {
+                for p in resolved
+                    .packets
+                    .iter()
+                    .chain(resolved.supports.iter().map(|s| &s.packet))
+                {
+                    source_stats.insert(p.instance_id.0.clone(), p.slots.clone());
+                }
+            }
+        });
         let mut map = BTreeMap::new();
         for &m in metrics {
             let val = project_metric(&out, m, &self.build)
@@ -315,6 +367,7 @@ impl Session {
             map.insert(m, val);
         }
         EvalReport {
+            source_stats,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,
             coverage_gate: out.resolved.coverage_gate,
@@ -346,7 +399,7 @@ impl Session {
             patch_set
                 .iter()
                 .for_each(|p| apply_patch_to_build(&mut cand, p));
-            let out = self.eval_build(&cand);
+            let out = self.eval_build(&cand, |_| {});
             let mut bad = 0usize;
             for &metric in metrics {
                 let raw = project_metric(&out, metric, &cand)
@@ -396,6 +449,54 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
 fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     use BuildPatch as P;
     match patch {
+        P::SetSkillGroup {
+            skill_level,
+            skill_quality,
+            skill_set_index,
+            linked_supports,
+            linked_support_levels,
+            active_minion,
+            has_squire,
+        } => {
+            build.skill_level = Some(skill_level.clone());
+            build.skill_quality = *skill_quality;
+            build.skill_set_index = *skill_set_index;
+            build.linked_supports.clone_from(linked_supports);
+            build
+                .linked_support_levels
+                .clone_from(linked_support_levels);
+            build.active_minion.clone_from(active_minion);
+            build.has_squire = *has_squire;
+        }
+        P::RemoveLinkedSupport { id } => {
+            build.linked_supports.retain(|s| s != id);
+            build.linked_support_levels.retain(|(s, _)| s != id);
+        }
+        P::RemoveBuff { id } => {
+            build.active_buffs.retain(|(s, _)| s != id);
+            build.active_buff_qualities.retain(|(s, _)| s != id);
+            build.active_buff_supports.retain(|(s, _)| s != id);
+        }
+        P::RemoveJewel { graph_id } => {
+            build.socketed_jewels.retain(|(g, _)| g != graph_id);
+            build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
+        }
+        P::RemoveSquireWeapon { slot } => build.squire_weapons.retain(|w| w.slot != *slot),
+        P::UnequipBaseAt { index } => {
+            if *index < build.equipped_bases.len() {
+                let base = build.equipped_bases.remove(*index);
+                if !build.equipped_bases.contains(&base) {
+                    build
+                        .item_armour_overrides
+                        .retain(|(s, id, _)| (*s, id) != (base.0, &base.1));
+                }
+                match base.0 {
+                    crate::types::SlotKind::WeaponMain => build.weapon_quality[0] = 0.0,
+                    crate::types::SlotKind::WeaponOff => build.weapon_quality[1] = 0.0,
+                    _ => {}
+                }
+            }
+        }
         P::AddPacket { packet } => build.packets.push(packet.clone()),
         P::RemovePacket { instance_id } => build.packets.retain(|p| &p.instance_id != instance_id),
         P::AddSupport { support } => build.supports.push(support.clone()),
@@ -459,6 +560,7 @@ fn project_metric(
     };
     let val = match metric {
         MetricId::CombinedDps => out.combined_dps,
+        MetricId::HitDps => out.hit_dps,
         MetricId::CombinedAps => out.rates.combined_aps,
         MetricId::MainHandAps => hand_aps(S::WeaponMain),
         MetricId::OffHandAps => hand_aps(S::WeaponOff),

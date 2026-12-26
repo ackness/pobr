@@ -1,5 +1,5 @@
 import type {
-  BuildPatch,
+  SimulationPatch,
   BuildSpec,
   CandidatePlanReport,
   EngineAdapter,
@@ -95,7 +95,7 @@ export class HttpEngineAdapter implements EngineAdapter {
 
   async whatIf(
     build: BuildSpec,
-    patches: BuildPatch[],
+    patches: SimulationPatch[],
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<WhatIfReport> {

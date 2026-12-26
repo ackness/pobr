@@ -386,6 +386,7 @@ pub(crate) struct StageOutputs {
     pub ailments: AilmentsDot,
     pub survival: Survival,
     pub minion: MinionSummary,
+    pub hit_dps: f64,
     pub combined_dps: f64,
 }
 
@@ -410,7 +411,8 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
         [mh, oh] => (mh.hit.avg_hit + oh.hit.avg_hit) * rates.combined_aps,
         [h, ..] => h.hit.avg_hit * rates.combined_aps,
     };
-    let mut raw_dps = hit_dps * hits.shotgun_mult
+    let hit_dps = hit_dps * hits.shotgun_mult;
+    let mut raw_dps = hit_dps
         + ailments.ignite_dps
         + ailments.bleed_dps
         + ailments.poison_dps
@@ -446,6 +448,7 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
         ailments,
         survival,
         minion,
+        hit_dps,
         combined_dps,
     }
 }

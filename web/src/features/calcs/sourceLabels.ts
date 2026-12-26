@@ -1,0 +1,60 @@
+import { useMemo } from "react";
+import { useBuild } from "../../engine/BuildProvider";
+import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
+import { useI18n } from "../../i18n";
+import { inspectSources, type Source } from "./attribution";
+
+const REASON_LABELS: Record<string, [string, string, string]> = {
+  unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
+  unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
+  unmodeled_buff_support: ["Buff support", "常驻增益辅助", "常駐增益輔助"],
+  unmodeled_buff_stat: ["Buff mechanic", "常驻增益机制", "常駐增益機制"],
+  unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
+  unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
+  ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],
+};
+
+export function useSourceLabels(active: boolean) {
+  const { t, locale } = useI18n();
+  const {
+    build,
+    catalog,
+    evalReport,
+    evalCurrent,
+    slotItemIds,
+    jewelSocketItemIds,
+    vaultItems,
+    translateName,
+    localizeSkill,
+    localizePassive,
+  } = useBuild();
+  const report = evalCurrent ? evalReport : null;
+  const index = useMemo(
+    () =>
+      active && report
+        ? inspectSources({ build, catalog, slotItemIds, jewelSocketItemIds }, report)
+        : null,
+    [active, report, build, catalog, slotItemIds, jewelSocketItemIds],
+  );
+  const vault = useMemo(() => new Map(vaultItems.map((item) => [item.id, item])), [vaultItems]);
+  function label({ category, id, itemId }: Source) {
+    const item = itemId ? vault.get(itemId) : undefined;
+    const title = item ? ` · ${translateName(item.title)}` : "";
+    if (category === "gear") return t(PAPER_SLOT_MAP.get(id as PaperSlotId)!.labelKey) + title;
+    if (category === "jewels" && /^\d+$/.test(id))
+      return t("tree.jewelSocketTitle", { id }) + title;
+    if (category === "tree") return t("calcs.tree");
+    if (category === "supports" || category === "buffs") return localizeSkill(id);
+    if (id.startsWith("active_skill:")) return localizeSkill(id.split(":")[1]);
+    return id;
+  }
+  function instanceLabel(id: string) {
+    const node = /^passive:(\d+)/.exec(id);
+    if (node) return localizePassive(Number(node[1]));
+    const s = index?.byInstance.get(id);
+    return s ? label(s) : id;
+  }
+  const reason = (key: string) =>
+    REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
+  return { index, report, label, instanceLabel, reason };
+}
