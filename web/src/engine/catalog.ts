@@ -213,6 +213,15 @@ export function loadDisplayPacks(): Promise<DisplayLocaleMaps> {
         if (!res.ok) return;
         const parsed = (await res.json()) as DisplayLocalePack;
         if (parsed && typeof parsed.entries === "object") {
+          // Normalize `{:+d}` / `{0}` tokens in template keys so `#`-skeleton lookups hit them.
+          const extra: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed.templates ?? {})) {
+            if (k.includes("{")) {
+              const norm = k.replace(/\{[^}]+\}/g, "#").toLowerCase();
+              if (!parsed.templates[norm]) extra[norm] = v;
+            }
+          }
+          Object.assign(parsed.templates, extra);
           cachedDisplayPacks[lang] = parsed;
         }
       } catch {
@@ -380,25 +389,33 @@ export function displayPassiveName(
  * to another locale — preventing Traditional Chinese from leaking into `zh-CN` when a gem name
  * lives in `zh-CN.base_items` while `zh-TW.active_skills` also has an entry.
  */
+function cleanSkillLabel(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s*[:：]\s*\{\d+\}\s*$/g, "")
+    .replace(/\s*\{\d+\}\s*/g, "")
+    .trim();
+}
+
 export function displaySkillName(
   skill: UiSkillEntry | undefined,
   effectId: string,
   locale: Locale,
   maps: LocaleNameMaps,
 ): string {
-  const fb = skill?.name || effectId;
+  const fb = cleanSkillLabel(skill?.name || effectId);
   for (const lang of localeFallbackOrder(locale)) {
     const pack = maps[lang];
     if (skill?.is_support) {
       const hit = skill.base_id ? pack.base_items?.[skill.base_id] : undefined;
-      if (hit) return hit.trim();
+      if (hit) return cleanSkillLabel(hit);
     } else {
       const byBase = skill?.base_id ? pack.base_items?.[skill.base_id] : undefined;
-      if (byBase) return byBase.trim();
+      if (byBase) return cleanSkillLabel(byBase);
       const byActive = skill?.active_id
         ? pack.active_skills?.[skill.active_id]
         : undefined;
-      if (byActive) return byActive.trim();
+      if (byActive) return cleanSkillLabel(byActive);
     }
   }
   return fb;
@@ -422,7 +439,7 @@ function activeDisplayPack(
   return null;
 }
 
-/** Translates an English game entity title (Unique name, 2-word Rare name, Rune, Base, Skill) cleanly. */
+/** Translates an English game entity title (Unique, Magic, 2-word Rare, Rune, Base, Skill) cleanly. */
 export function translateDisplayName(
   text: string,
   locale: Locale,
@@ -433,6 +450,15 @@ export function translateDisplayName(
   if (!pack) return text;
   const clean = text.trim();
   if (pack.entries[clean]) return pack.entries[clean]!;
+  // Compound unique/item title: e.g. `Prospero's Coin - Lead me through Grace`
+  const dashIdx = clean.indexOf(" - ");
+  if (dashIdx > 0) {
+    const left = clean.slice(0, dashIdx).trim();
+    const right = clean.slice(dashIdx + 3).trim();
+    const tl = translateDisplayName(left, locale, packs);
+    const tr = translateDisplayName(right, locale, packs);
+    if (tl !== left || tr !== right) return `${tl} - ${tr}`;
+  }
   // Translate 2-word English Rare item names via official `rare_words.json` (e.g. `Sol Breaker` -> `日象 坏甲者`)
   const rw = pack.rare_words;
   if (rw && /^[A-Z][a-z']+\s+[A-Z][a-z']+$/.test(clean)) {
@@ -440,6 +466,29 @@ export function translateDisplayName(
     const t1 = w1 ? rw[w1] : undefined;
     const t2 = w2 ? rw[w2] : undefined;
     if (t1 && t2) return `${t1} ${t2}`;
+  }
+  // Translate Magic item titles: `[Prefix] <BaseName> [of ...]` (e.g. Flasks, Charms, Jewels)
+  let rest = clean;
+  let sufZh = "";
+  const sufMatch = /\s+(of\s+.+)$/.exec(rest);
+  if (sufMatch && pack.entries[sufMatch[1]!]) {
+    sufZh = pack.entries[sufMatch[1]!]!;
+    rest = rest.slice(0, sufMatch.index).trim();
+  }
+  if (pack.entries[rest]) {
+    return sufZh ? `${sufZh}${pack.entries[rest]}` : pack.entries[rest]!;
+  }
+  const words = rest.split(/\s+/);
+  for (const splitAt of [1, 2]) {
+    if (words.length > splitAt) {
+      const pre = words.slice(0, splitAt).join(" ");
+      const base = words.slice(splitAt).join(" ");
+      const preZh = pack.entries[pre] ?? rw?.[pre];
+      const baseZh = pack.entries[base];
+      if (preZh && baseZh) {
+        return `${sufZh}${preZh}${baseZh}`;
+      }
+    }
   }
   return text;
 }
@@ -510,6 +559,37 @@ export function translateModLine(
     const notable = translateDisplayName(allocMatch[1]!.trim(), locale, packs);
     return locale === "zh-TW" ? `配置 ${notable}` : `配置 ${notable}`;
   }
+
+  // Handle radius jewel grants & keystone allocation lines cleanly
+  const radiusAllocMatch = /^Passives in Radius of (.+) can be Allocated$/i.exec(clean);
+  if (radiusAllocMatch) {
+    const ks = translateDisplayName(radiusAllocMatch[1]!.trim(), locale, packs);
+    return locale === "zh-TW"
+      ? `${ks} 範圍內的天賦無需連接即可配置`
+      : `${ks} 范围内的天赋无需连接即可配置`;
+  }
+  const radiusGrantMatch = /^(Notable|Small) Passive Skills in Radius also grant (.+)$/i.exec(clean);
+  if (radiusGrantMatch) {
+    const kindZh =
+      radiusGrantMatch[1]!.toLowerCase() === "notable"
+        ? locale === "zh-TW"
+          ? "核心天賦"
+          : "核心天赋"
+        : locale === "zh-TW"
+          ? "小型天賦"
+          : "小型天赋";
+    const inner = translateModLine(radiusGrantMatch[2]!.trim(), locale, packs);
+    return locale === "zh-TW"
+      ? `範圍內的${kindZh}額外賦予：${inner}`
+      : `范围内的${kindZh}额外赋予：${inner}`;
+  }
+  const fixedUiMods: Record<string, [string, string]> = {
+    "twice corrupted": ["双重腐化", "雙重腐化"],
+    "requires no charge to use": ["使用时无需充能", "使用時無需充能"],
+    "cannot be used more than once per second": ["每秒最多使用一次", "每秒最多使用一次"],
+  };
+  const fixedHit = fixedUiMods[clean.toLowerCase()];
+  if (fixedHit) return locale === "zh-TW" ? fixedHit[1] : fixedHit[0];
 
   // Exact entry lookup first
   if (pack.entries[clean]) return pack.entries[clean]!;

@@ -480,14 +480,20 @@ export function ItemsPanel({
             <div className="flex flex-col gap-5">
               {bound || boundVaultId || slotItemTexts[selectedSlot] ? (
                 <div className="max-w-lg mx-auto w-full">
-                  <Poe2ItemFrame
-                    item={activeItemMeta}
-                    baseId={bound?.baseId}
-                    engineSlot={slotMeta.engineSlot}
-                    localizedBaseName={
-                      bound ? localizeBase(bound.baseId) : undefined
-                    }
-                  />
+                  {(() => {
+                    const resolvedBaseId =
+                      bound?.baseId ?? findBaseIdForVaultItem(activeItemMeta) ?? undefined;
+                    return (
+                      <Poe2ItemFrame
+                        item={activeItemMeta}
+                        baseId={resolvedBaseId}
+                        engineSlot={slotMeta.engineSlot}
+                        localizedBaseName={
+                          resolvedBaseId ? localizeBase(resolvedBaseId) : undefined
+                        }
+                      />
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="rounded-app-sm border border-dashed border-border p-6 text-center flex flex-col items-center gap-3">
@@ -587,7 +593,7 @@ export function ItemsPanel({
           {activeTab === "edit" ? (
             <ItemEditor
               slotId={selectedSlot}
-              baseId={bound?.baseId}
+              baseId={bound?.baseId ?? findBaseIdForVaultItem(activeItemMeta) ?? undefined}
               initialMeta={activeItemMeta}
               onSaved={() => setActiveTab("details")}
             />

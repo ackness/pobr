@@ -223,6 +223,16 @@ export interface ScenarioSpec {
   [key: string]: unknown;
 }
 
+export interface WeaponSpec {
+  slot: SlotKind;
+  base_phys_min: number;
+  base_phys_max: number;
+  base_aps: number;
+  base_crit_pct: number;
+  ignore_poison_cap?: boolean;
+  base_poison_dps?: number;
+}
+
 export interface BuildSpec {
   level: number;
   class_name?: string;
@@ -248,6 +258,8 @@ export interface BuildSpec {
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
   active_minion?: [string, number, number] | null;
+  squire_weapons?: WeaponSpec[];
+  has_squire?: boolean;
   packets?: SourcePacket[];
   supports?: SupportSpec[];
   scenario?: ScenarioSpec;

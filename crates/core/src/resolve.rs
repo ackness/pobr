@@ -23,23 +23,62 @@ const BUFF_STAT_MAP: &str = concat!(
     "skill_speed_+%:skill_speed_+%|",
     "total_maximum_energy_shield_+:base_maximum_energy_shield|",
     "life_regeneration_rate_per_minute:base_life_regeneration_rate_per_minute|",
+    "ailment_threshold_+%_final:ailment_threshold_+%|",
+    "flask_charge_per_min:generate_x_charges_for_any_flask_per_minute|",
     "additional_maximum_all_elemental_resistances_%:additional_maximum_all_elemental_resistances_%"
 );
 const DIRECT_BUFF_STATS: &str = concat!(
     "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
+    "pyromantic_pact_all_damage_%_to_gain_as_fire_to_grant_to_non_channelling_spells_per_100_current_mana|",
     "charge_mastery_skill_speed_+%_with_frenzy_charges|",
     "charge_mastery_crit_chance_+%_with_power_charges|",
     "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges|",
     "wind_dancer_evasion_rating_+%_final_per_stage|",
     "scavenged_plating_armour_+%_final_per_stack|",
-    "trinity_damage_+%_final_to_grant_per_50_resonance"
+    "trinity_damage_+%_final_to_grant_per_50_resonance|",
+    "trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant|",
+    "base_reservation_efficiency_+%|aura_effect_+%|remnant_effect_+%|remnant_pickup_range_+%|",
+    "scavenged_plating_thorns_minimum_physical_damage|scavenged_plating_thorns_maximum_physical_damage|",
+    "skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final|",
+    "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
+    "skill_base_rage_effect_+%_to_apply|ceaseless_rage_base_rage_regeneration_per_minute|",
+    "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply|",
+    "breach_flame_chaos_addition_%|breach_flame_life_leech_%|breach_flame_mana_leech_%|",
+    "skill_time_of_need_gain_x_life|ward_remnants_gain_per_globe|mana_remnants_mana_gain_per_globe|",
+    "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
+    "active_skill_chill_effect_+%_final|active_skill_hit_damage_freeze_multiplier_+%_final"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
     "skill_desired_amount_override|skill_specific_stat_description_mode|",
     "active_skill_requires_X_glory|active_skill_generates_mp_%_glory_per_attack_hit|",
     "glory_generated_from_unique_monsters_+%_final|",
-    "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display"
+    "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display|",
+    "base_remnant_duration_ms|base_cooldown_modifiable_repeat_interval_ms|",
+    "cooldown_recovery_modifiers_also_apply_to_repeat_interval|ghost_dance_max_stacks|",
+    "wind_dancer_stages_gained_every_x_ms|herald_of_ash_overkill_threshold_%|",
+    "herald_of_thunder_storm_max_hits|consume_frenzy_power_and_endurance_charge_every_x_ms|",
+    "mana_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
+    "mana_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
+    "ward_remnants_chance_to_spawn_orb_on_killing_enemy_%|",
+    "ward_remnants_chance_to_spawn_remnant_on_immobilise_%|",
+    "ward_remnants_spawn_remnant_on_immobilise_cooldown_ms|",
+    "breach_flame_spawn_radius|breach_flame_spawn_rate_ms|breach_walk_base_visibility_range|",
+    "base_deal_no_damage_over_time|maximum_number_of_arctic_armour_stationary_stacks|",
+    "infusion_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
+    "infusion_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
+    "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
+    "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|",
+    "base_active_skill_buff_stack_gain_frequency_ms"
+);
+const BUFF_SUP_PLAYER_MAP: &str = concat!(
+    "support_clarity_mana_regeneration_rate_+%:mana_regeneration_rate_+%|",
+    "support_vitality_life_regeneration_rate_per_minute_%:life_regeneration_rate_per_minute_%|",
+    "support_cannibalism_recover_%_maximum_life_on_kill:recover_%_maximum_life_on_kill|",
+    "support_tempered_valour_%_armour_to_apply_to_elemental_damage:armour_%_applies_to_fire_cold_lightning_damage|",
+    "support_tempered_valour_deflection_rating_%_of_evasion_rating:base_deflection_rating_%_of_evasion_rating|",
+    "support_precision_accuracy_rating_+%:accuracy_rating_+%|",
+    "support_herbalism_flask_life_recovery_+%:flask_life_to_recover_+%"
 );
 
 const OFF_HAND_SHIELD_STATS: [&str; 6] = [
@@ -130,6 +169,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_support_levels.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
+        || !build.active_buff_supports.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
 }
@@ -345,6 +385,9 @@ pub(crate) fn resolve_build_with_pack(
         } else {
             ctx.resolve_minion(m_bonus);
         }
+    } else if ctx.out.minion.is_none() && (ctx.out.has_squire || !ctx.out.squire_weapons.is_empty())
+    {
+        ctx.resolve_squire();
     }
     if let Some(enemy_level) = build.scenario.enemy_level {
         ctx.resolve_monster_level(enemy_level);
@@ -1063,6 +1106,9 @@ impl<'a> ResolveCtx<'a> {
             });
         } else if is_no_dmg_set(selected_set) || chaos_dot_pm > 0.0 {
             out.deals_no_damage = true;
+            if rec.cast_time_ms > 0 {
+                out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
+            }
         } else {
             match rec.base_multiplier {
                 Some(bm) => {
@@ -1144,12 +1190,76 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            // Skills with an inherent poison burst secondary set (e.g. Poisonburst Arrow) always poison on hit.
+            if let Some(sec) = (set_i == 0).then(|| pack.skill_set(eid, 1)).flatten()
+                && sec
+                    .implicit_stats
+                    .iter()
+                    .any(|k| k == "display_fake_attack_hit_poison")
+            {
+                out.skill_can_poison = true;
+                slots.push(global_slot("base_chance_to_poison_on_hit_%", 100.0));
+                if sec
+                    .implicit_stats
+                    .iter()
+                    .any(|k| k == "poison_duration_is_skill_duration")
+                    && let Some(&(_, dur_ms)) = sec
+                        .constant_stats
+                        .iter()
+                        .find(|(k, _)| k == "base_skill_effect_duration")
+                    && dur_ms > 2000.0
+                {
+                    slots.push(global_slot(
+                        "poison_duration_+%",
+                        (dur_ms / 2000.0 - 1.0) * 100.0,
+                    ));
+                }
+            }
             let q = i64::from(i32::from(out.skill_quality).saturating_add(bonus_q).max(0));
             if q > 0 {
                 slots.extend(set.quality_stats.iter().filter_map(|(sid, pm)| {
                     let qv = (q * i64::from(*pm) / 1000) as f64;
                     (qv != 0.0).then(|| global_slot(sid, qv))
                 }));
+            }
+            // Stat-driven multi-flicker cadence (Eviscerate): 1 normal windup + N strikes at boosted flicker speed.
+            if slots
+                .iter()
+                .any(|s| s.stat_id == "eviscerate_attack_speed_+%_final_while_flickering")
+            {
+                let per_charge: f64 = slots
+                    .iter()
+                    .filter(|s| {
+                        s.stat_id == "eviscerate_number_of_flickers_per_frenzy_charges_consumed"
+                    })
+                    .map(|s| s.value)
+                    .sum();
+                let charges = out
+                    .scenario
+                    .vars
+                    .get(&crate::rules::ScenarioVar::FrenzyCharges)
+                    .copied()
+                    .unwrap_or(1.0)
+                    .max(1.0);
+                let strikes = (per_charge.max(1.0) * charges).max(1.0);
+                let mut per_flicker_dmg = 0.0_f64;
+                for sl in &mut slots {
+                    if sl.stat_id == "eviscerate_attack_speed_+%_final_while_flickering" {
+                        let flicker_mult = (1.0 + sl.value / 100.0).max(0.01);
+                        let avg_more_speed = strikes / (1.0 + strikes / flicker_mult);
+                        sl.value = (avg_more_speed - 1.0) * 100.0;
+                    } else if sl.stat_id == "skill_kill_zone_damage_+%_final_per_flicker" {
+                        per_flicker_dmg += sl.value;
+                        sl.value = 0.0;
+                    }
+                }
+                if per_flicker_dmg > 0.0 && strikes > 1.0 {
+                    slots.push(global_slot(
+                        "active_skill_damage_+%_final",
+                        (strikes - 1.0) * per_flicker_dmg * 0.5,
+                    ));
+                }
+                slots.retain(|s| s.stat_id != "skill_kill_zone_damage_+%_final_per_flicker");
             }
             let id = format!("active_skill:{eid}:{level}");
             self.emit_skill(id, set, slots, None);
@@ -1260,6 +1370,53 @@ impl<'a> ResolveCtx<'a> {
             spec.damage_type = Some(D::Physical);
         }
         self.out.minion = Some(spec);
+    }
+
+    fn resolve_squire(&mut self) {
+        let pack = self.pack;
+        let sq_lvl = u16::from(self.out.level).saturating_sub(1).clamp(1, 100);
+        let ml = pack
+            .monster_levels
+            .binary_search_by_key(&sq_lvl, |m| m.level)
+            .ok()
+            .map(|i| &pack.monster_levels[i]);
+        let var =
+            find_minion_variety(pack, "Metadata/Monsters/Companions/SquirePlayerSummoned").ok();
+        let life_mult = var.map_or(0.10, |v| f64::from(v.life_mult.max(0)) / 100.0);
+        let crit_bp = var.map_or(500.0, |v| f64::from(v.attack_crit_bp));
+        let base_str_life = pack
+            .find_skill_level("SquireCompanionPlayer", 0, 20)
+            .and_then(|r| {
+                r.level_stats
+                    .iter()
+                    .find_map(|(k, v)| (k == "additional_all_attributes").then(|| f64::from(*v)))
+            })
+            .unwrap_or(0.0)
+            * 2.0;
+        let base_life =
+            ml.map_or(500.0, |m| f64::from(m.ally_life.max(0)) * life_mult) + base_str_life;
+        let is_main = self
+            .out
+            .skill_level
+            .as_ref()
+            .is_some_and(|(eid, _)| eid == "SquireCompanionPlayer");
+        self.out.minion = Some(crate::calc::MinionSpec {
+            // Unarmed Squire baseline (overridden by `squire_weapons` whenever Squire Weapon 1/2 is equipped).
+            base_damage: 4.0,
+            base_aps: 1.2,
+            base_life,
+            base_crit_pct: crit_bp / 100.0,
+            base_elem_resist: 30.0,
+            damage_type: Some(crate::types::DamageType::Physical),
+            skill_types: vec![
+                "Attack".into(),
+                "Melee".into(),
+                "Minion".into(),
+                "Companion".into(),
+            ],
+            is_secondary: !is_main,
+            ..Default::default()
+        });
     }
 
     fn resolve_linked_supports(&mut self) {
@@ -1399,8 +1556,65 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_active_buffs(&mut self, banner_meta: [f64; 5]) {
         let pack = self.pack;
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
-        if self.out.active_buffs.is_empty() && self.out.active_buff_qualities.is_empty() {
+        if self.out.active_buffs.is_empty()
+            && self.out.active_buff_qualities.is_empty()
+            && self.out.active_buff_supports.is_empty()
+        {
             return;
+        }
+        let mut buff_sup_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (bf, sup) in &self.out.active_buff_supports {
+            buff_sup_map
+                .entry(bf.clone())
+                .or_default()
+                .push(sup.clone());
+        }
+        // Persistent player-granting supports linked to active buffs/auras emit player stats directly.
+        let mut emitted_buff_sups = BTreeSet::<String>::new();
+        let mut extra_curse_eff = 0.0_f64;
+        for (bf, sups) in &buff_sup_map {
+            let is_curse_bf = pack
+                .primary_skill_set(bf)
+                .is_some_and(|s| has_ci(&s.skill_types, "AppliesCurse"));
+            for sup in sups {
+                let Some(sset) = pack.primary_skill_set(sup) else {
+                    continue;
+                };
+                if !emitted_buff_sups.insert(format!("{bf}:{sup}")) {
+                    continue;
+                }
+                let lv_s = pack
+                    .find_skill_level(sup, 0, 1)
+                    .or_else(|| pack.skill_level_slice(sup, 0).first())
+                    .map_or(&[][..], |r| r.level_stats.as_slice());
+                let mut player_slots = Vec::new();
+                for (sid, val) in sset
+                    .constant_stats
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), *v))
+                    .chain(lv_s.iter().map(|(k, v)| (k.as_str(), f64::from(*v))))
+                    .filter(|(_, v)| *v != 0.0)
+                {
+                    if is_curse_bf && sid == "curse_effect_+%" {
+                        extra_curse_eff += val;
+                        continue;
+                    }
+                    if let Some((_, dst)) = BUFF_SUP_PLAYER_MAP
+                        .split('|')
+                        .filter_map(|p| p.split_once(':'))
+                        .find(|&(k, _)| k == sid)
+                    {
+                        player_slots.push(global_slot(dst, val));
+                    }
+                }
+                if !player_slots.is_empty() {
+                    let dom = SourceDomain::Skill {
+                        effect_id: sup.clone(),
+                        set_id: sset.set_id.clone(),
+                    };
+                    self.emit(format!("buff_support:{bf}:{sup}"), dom, player_slots, None);
+                }
+            }
         }
         type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
         let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
@@ -1438,14 +1652,51 @@ impl<'a> ResolveCtx<'a> {
             0.0
         };
         let (curse_mult, curse_limit) = if has_any("AppliesCurse") {
-            let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
+            let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%") + extra_curse_eff;
             let cl = strip_stat_sum(&mut self.out.packets, "number_of_additional_curses_allowed");
             ((1.0 + ce / 100.0).max(0.0), (1.0 + cl).max(0.0) as usize)
         } else {
             (1.0, 1)
         };
 
-        for (eff, lvl) in self.out.active_buffs.clone() {
+        for (eff, base_lvl) in self.out.active_buffs.clone() {
+            let mut lvl = base_lvl;
+            let mut q_bonus = 0u16;
+            if let Some(sups) = buff_sup_map.get(&eff)
+                && let Some(bss) = pack.primary_skill_set(&eff)
+            {
+                for sup in sups {
+                    let Some(sset) = pack.primary_skill_set(sup) else {
+                        continue;
+                    };
+                    for (sid, v) in &sset.constant_stats {
+                        match sid.as_str() {
+                            "supported_active_skill_gem_level_+" => {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_fire_skill_gem_level_+"
+                                if has_ci(&bss.skill_types, "Fire") =>
+                            {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_cold_skill_gem_level_+"
+                                if has_ci(&bss.skill_types, "Cold") =>
+                            {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_lightning_skill_gem_level_+"
+                                if has_ci(&bss.skill_types, "Lightning") =>
+                            {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_active_skill_gem_quality_%" => {
+                                q_bonus = q_bonus.saturating_add((*v).max(0.0) as u16)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
             let inst = format!("active_buff:{eff}:{lvl}");
             let u = &mut *self.unsup;
             if let Some(prev) = seen.insert(eff.clone(), lvl) {
@@ -1523,7 +1774,13 @@ impl<'a> ResolveCtx<'a> {
             let (mut slots, mut c_res, mut c_arm, mut c_max, mut c_unmod) =
                 (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
             let mut all_stats = BTreeMap::<&str, f64>::new();
-            let q = i64::from(qual_map.get(&eff).copied().unwrap_or(0));
+            let q = i64::from(
+                qual_map
+                    .get(&eff)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(q_bonus),
+            );
             for (k, v) in ss
                 .constant_stats
                 .iter()
@@ -1570,6 +1827,11 @@ impl<'a> ResolveCtx<'a> {
                             "curse_delay_duration_ms"
                                 | "base_skill_effect_duration"
                                 | "active_skill_base_area_of_effect_radius"
+                                | "curse_effect_+%"
+                                | "base_skill_debuff_action_speed_+%_final_to_inflict"
+                                | "base_temporal_chains_other_buff_time_passed_+%_to_apply"
+                                | "curse_repulsion_applies_X_fragility"
+                                | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
                         ) || sid.starts_with("movement_speed_") => {}
                         _ => c_unmod.push((inst.clone(), sid.to_owned(), val)),
                     }
@@ -1604,11 +1866,9 @@ impl<'a> ResolveCtx<'a> {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
             }
-            for imp in ss
-                .implicit_stats
-                .iter()
-                .filter(|i| !is_metadata_implicit(i))
-            {
+            for imp in ss.implicit_stats.iter().filter(|i| {
+                !is_metadata_implicit(i) && !IGNORED_BUFF_STATS.split('|').any(|k| k == *i)
+            }) {
                 if is_curse {
                     c_unmod.push((inst.clone(), imp.clone(), 1.0));
                 } else {

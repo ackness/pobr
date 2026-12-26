@@ -27,9 +27,11 @@ pub(crate) struct StatSnapshot {
     pub helmet_es: f64,
     pub body_armour: f64,
     pub body_evasion: f64,
+    pub body_es: f64,
     pub shield_armour: f64,
     pub shield_evasion: f64,
     pub focus_es: f64,
+    pub minion_max_life: f64,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
     pub conditions: BTreeSet<ConditionKey>,
@@ -72,10 +74,12 @@ impl StatSnapshot {
             S::HelmetEs => self.helmet_es,
             S::BodyArmour => self.body_armour,
             S::BodyEvasion => self.body_evasion,
+            S::BodyEs => self.body_es,
             S::ShieldArmour => self.shield_armour,
             S::ShieldEvasion => self.shield_evasion,
             S::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
             S::FocusEs => self.focus_es,
+            S::MinionMaxLife => self.minion_max_life,
         }
     }
 

@@ -23,6 +23,8 @@ pub struct MinionSpec {
     pub is_spell: bool,
     pub skill_types: Vec<String>,
     pub deals_no_damage: bool,
+    /// True for a background companion (e.g. secondary Summon Squire) that should not absorb main-skill supports.
+    pub is_secondary: bool,
 }
 
 impl Default for MinionSpec {
@@ -39,6 +41,7 @@ impl Default for MinionSpec {
             is_spell: false,
             skill_types: Vec::new(),
             deals_no_damage: false,
+            is_secondary: false,
         }
     }
 }
@@ -59,10 +62,6 @@ pub(super) fn evaluate_minion(
     let Some(m) = &build.minion else {
         return MinionSummary::default();
     };
-    let (mv, ev) = (
-        actors.mods.view(TargetSel::Minion, snap),
-        actors.mods.view(TargetSel::Enemy, snap),
-    );
     let style = if !m.skill_types.is_empty() {
         let mask = super::skill_types_to_mask(&m.skill_types);
         let need = (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0;
@@ -79,23 +78,57 @@ pub(super) fn evaluate_minion(
         TagMask::ATTACK | TagMask::MELEE
     };
     let base_ctx = TagMask::MINION | style;
+    let init_mv = actors.mods.view(TargetSel::Minion, snap);
+    let bonus_str = init_mv.eval(ModKey::Strength, base_ctx, 0.0).max(0.0);
+    let max_life = init_mv
+        .eval(
+            ModKey::Life,
+            base_ctx,
+            m.base_life.max(0.0) + bonus_str * 2.0,
+        )
+        .max(0.0);
+    let mut msnap = snap.clone();
+    msnap.minion_max_life = max_life;
+    let (mv, ev) = (
+        actors.mods.view(TargetSel::Minion, &msnap),
+        actors.mods.view(TargetSel::Enemy, &msnap),
+    );
+    let use_squire_w = !actors.settled_squire_weapons.is_empty()
+        && crate::resolve::has_ci(&m.skill_types, "Companion");
+    let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
+        let n = actors.settled_squire_weapons.len() as f64;
+        let (mut dmgs, mut aps_sum, mut crit_sum, mut pen, mut cm) =
+            ([0.0; 5], 0.0, 0.0, [0.0; 5], 0.0);
+        for w in &actors.settled_squire_weapons {
+            for i in 0..5 {
+                dmgs[i] += (w.base_min[i] + w.base_max[i]) * 0.5 / n;
+                pen[i] += w.lw.pen[i] / n;
+            }
+            aps_sum += w.local_aps / n;
+            crit_sum += w.base_crit_pct / n;
+            cm += w.lw.crit_mult / n;
+        }
+        (dmgs, aps_sum, crit_sum, pen, cm)
+    } else {
+        let dmgs = m.base_damages.unwrap_or_else(|| {
+            let mut a = [0.0; 5];
+            a[m.damage_type.unwrap_or(DamageType::Physical).idx()] = m.base_damage.max(0.0);
+            a
+        });
+        (dmgs, m.base_aps, m.base_crit_pct, [0.0; 5], 0.0)
+    };
     let crit_chance = if mv.flag(FlagId::CannotCrit, base_ctx) {
         0.0
     } else {
-        (m.base_crit_pct.max(0.0) * mv.mult(ModKey::CritChance, base_ctx) / 100.0).clamp(0.0, 1.0)
+        (base_crit_pct.max(0.0) * mv.mult(ModKey::CritChance, base_ctx) / 100.0).clamp(0.0, 1.0)
     };
-    let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0) / 100.0).max(1.0);
+    let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0 + local_cm) / 100.0).max(1.0);
     let crit_factor = if build.scenario.apply_crit_average && crit_chance > 0.0 {
         1.0 + crit_chance * (crit_mult - 1.0)
     } else {
         1.0
     };
-    let elem_dmgs = m.base_damages.unwrap_or_else(|| {
-        let mut a = [0.0; 5];
-        a[m.damage_type.unwrap_or(DamageType::Physical).idx()] = m.base_damage.max(0.0);
-        a
-    });
-    let no_mit = m.base_damages.is_none() && m.damage_type.is_none();
+    let no_mit = !use_squire_w && m.base_damages.is_none() && m.damage_type.is_none();
     let mut avg_hit = 0.0_f64;
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);
@@ -121,15 +154,17 @@ pub(super) fn evaluate_minion(
             let pdr = super::hit::phys_pdr(build.scenario.enemy_armour.max(0.0), pre_mit);
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
+            let pen = mv.base(ModKey::Penetration, ctx) + local_pen[dt.idx()];
             let r = (build.scenario.enemy_resists[dt.idx()]
-                + build.scenario.enemy_exposures[dt.idx()])
-            .clamp(-200.0, 90.0);
+                + build.scenario.enemy_exposures[dt.idx()]
+                - pen)
+                .clamp(-200.0, 90.0);
             (1.0 - r / 100.0).max(0.0)
         };
         avg_hit += (pre_mit * mit * ev.mult(ModKey::EnemyDamageTaken, ctx)).max(0.0);
     }
 
-    let mut aps = m.base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
+    let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {
@@ -139,9 +174,7 @@ pub(super) fn evaluate_minion(
     let fire_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Fire);
     MinionSummary {
         dps: avg_hit * aps,
-        max_life: mv
-            .eval(ModKey::Life, base_ctx, m.base_life.max(0.0))
-            .max(0.0),
+        max_life,
         aps,
         elem_resist: mv
             .eval(ModKey::Resist, fire_ctx, m.base_elem_resist)

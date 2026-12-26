@@ -3,7 +3,11 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { SlotSymbol } from "../../components/shared/SlotSymbol";
 import { useBuild } from "../../engine/BuildProvider";
-import type { ItemRarity, ParsedItemMeta } from "../../engine/pobXmlMeta";
+import {
+  parseRawItemText,
+  type ItemRarity,
+  type ParsedItemMeta,
+} from "../../engine/pobXmlMeta";
 import {
   PAPER_SLOTS,
   assignBasesToPaperSlots,
@@ -89,6 +93,8 @@ export function PaperDoll({
 
   const squireSlots = PAPER_SLOTS.filter((s) => s.section === "squire");
   const hasSquireSkill =
+    Boolean(build.has_squire) ||
+    Boolean(build.squire_weapons?.length) ||
     build.skill_level?.[0] === "SquireCompanionPlayer" ||
     skillGroups.some((g) =>
       g.gems.some((gem) => gem.skillId === "SquireCompanionPlayer"),
@@ -102,21 +108,35 @@ export function PaperDoll({
   const renderSlotCell = (meta: PaperSlotMeta, compact = false) => {
     const bound = bindings.get(meta.id);
     const vaultId = slotItemIds[meta.id];
-    const itemMeta = vaultId ? vaultById.get(vaultId) : undefined;
+    const rawSlotText = slotItemTexts[meta.id];
+    const itemMeta = vaultId
+      ? vaultById.get(vaultId)
+      : rawSlotText
+        ? parseRawItemText(`slot:${meta.id}`, rawSlotText)
+        : undefined;
     const isSelected = selectedSlot === meta.id;
     const label = t(meta.labelKey);
+    const inferredBaseId =
+      bound?.baseId ??
+      (itemMeta?.baseName && catalog
+        ? catalog.raw.bases.find(
+            (b) =>
+              !b.id.includes("Gamble") &&
+              b.name.toLowerCase() === itemMeta.baseName.toLowerCase(),
+          )?.id
+        : undefined);
 
     const sprite = resolveItemSprite(
       manifest,
-      bound?.baseId,
+      inferredBaseId,
       itemMeta?.rarity === "UNIQUE" ? itemMeta.title : itemMeta?.baseName,
     );
     const rarity = itemMeta?.rarity;
     const displayName = itemMeta
       ? itemMeta.rarity === "UNIQUE" || itemMeta.rarity === "RARE"
         ? translateName(itemMeta.title)
-        : bound
-          ? localizeBase(bound.baseId)
+        : inferredBaseId
+          ? localizeBase(inferredBaseId)
           : translateName(itemMeta.title)
       : bound
         ? localizeBase(bound.baseId)

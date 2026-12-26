@@ -380,6 +380,7 @@ export const zhTW: TranslationDict = {
   "items.tryOn": "試穿",
   "items.saveChanges": "儲存並套用",
   "items.ilvl": "物品等級",
+  "items.levelReq": "需求等級",
   "items.rarity": "稀有度",
   "items.implicits": "固有",
   "items.explicits": "外延",

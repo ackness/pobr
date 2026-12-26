@@ -509,7 +509,8 @@ export function Poe2ItemFrame({
                 <span className="text-fg font-mono">{item.itemLevel}</span>
                 {item.levelReq ? (
                   <span className="ml-2">
-                    Lv.<span className="text-fg font-mono">{item.levelReq}</span>
+                    {t("items.levelReq")}:{" "}
+                    <span className="text-fg font-mono">{item.levelReq}</span>
                   </span>
                 ) : null}
               </div>
@@ -529,9 +530,32 @@ export function Poe2ItemFrame({
               </div>
             ))}
             {item.sockets ? (
-              <div>
-                {t("items.socketedRunes").split("与")[0]}:{" "}
-                <span className="text-fg font-mono">{item.sockets}</span>
+              <div className="flex items-center gap-1.5">
+                <span>{t("items.socketsLabel")}:</span>
+                <span className="inline-flex items-center gap-0.5">
+                  {item.sockets
+                    .trim()
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .map((_, i) =>
+                      runeFrame ? (
+                        <ArtSprite
+                          key={i}
+                          manifest={manifest}
+                          frame={runeFrame}
+                          size={12}
+                        />
+                      ) : (
+                        <span
+                          key={i}
+                          className="size-2 rounded-full bg-primary/80 border border-black"
+                        />
+                      ),
+                    )}
+                </span>
+                <span className="text-fg font-mono">
+                  {item.sockets.trim().split(/\s+/).filter(Boolean).length}
+                </span>
               </div>
             ) : null}
           </div>

@@ -844,3 +844,145 @@ fn codex_minion_and_pack_validation_regressions() {
     approx(r_mm_sup.metrics[&MetricId::MinionDps], 277.725);
     approx(r_mm_sup.metrics[&MetricId::MinionMaxLife], 1489.4);
 }
+
+#[test]
+fn squire_companion_xml_import_and_equipment_calculation() {
+    let Some(pack_path) = std::env::var_os("POBR_NEXT_PACK") else {
+        return;
+    };
+    let pack = std::sync::Arc::new(
+        pobr_core::GamePack::from_json_slice(&std::fs::read(pack_path).unwrap()).unwrap(),
+    );
+    let decoder = pobr_core::ClipboardDecoder::from_pack(&pack);
+
+    // 1. Real PoB2-style XML with Knight `SquireCompanionPlayer`, `Squire Weapon 1` (Holy Longsword),
+    //    and `Squire Body Armour` (+100 Life, +40 Strength, +30% Fire Res) must calculate Squire DPS/Life/Res
+    //    without polluting Player DPS!
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1">
+        <Gem skillId="MeleePlayer" level="20" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1">
+        <Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Player Blade
+Holy Longsword
+Quality: 20
+Implicits: 0
+100% increased Physical Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Squire Greatsword
+Holy Longsword
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+20% increased Attack Speed
+Adds 20 to 40 Physical Damage
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Squire Plate
+Vaal Cuirass
+Armour: 800
+Implicits: 0
++100 to maximum Life
++40 to Strength
++30% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1" weaponSet="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Squire Weapon 1" itemId="2"/>
+      <Slot name="Squire Body Armour" itemId="3"/>
+    </ItemSet>
+  </Items>
+</PathOfBuilding2>"#;
+
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+    let encode = |x: &str| {
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+        z.write_all(x.as_bytes()).unwrap();
+        let bytes = z.finish().unwrap();
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for ch in bytes.chunks(3) {
+            let b0 = ch[0] as u32;
+            let b1 = ch.get(1).copied().unwrap_or(0) as u32;
+            let b2 = ch.get(2).copied().unwrap_or(0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(B64[((n >> 18) & 63) as usize] as char);
+            out.push(B64[((n >> 12) & 63) as usize] as char);
+            if ch.len() > 1 {
+                out.push(B64[((n >> 6) & 63) as usize] as char);
+            }
+            if ch.len() > 2 {
+                out.push(B64[(n & 63) as usize] as char);
+            }
+        }
+        out
+    };
+
+    let imp = pobr_core::import_build_code(&encode(xml), Some(&pack), Some(&decoder)).unwrap();
+    assert!(
+        imp.build.has_squire,
+        "SquireCompanionPlayer + Squire slots must set has_squire"
+    );
+    assert_eq!(
+        imp.build.squire_weapons.len(),
+        1,
+        "Squire Weapon 1 must populate squire_weapons"
+    );
+
+    let metrics = [
+        MetricId::CombinedDps,
+        MetricId::MinionDps,
+        MetricId::MinionMaxLife,
+        MetricId::MinionAps,
+        MetricId::MinionElemResist,
+    ];
+    let r_full = Session::open_with_pack(imp.build.clone(), std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&metrics);
+
+    // Baseline without Squire gear: player DPS MUST stay identical; Squire DPS, Life, APS, Resist MUST all increase with gear!
+    let mut no_gear = imp.build.clone();
+    no_gear.squire_weapons.clear();
+    no_gear
+        .packets
+        .retain(|p| !p.instance_id.0.starts_with("import_squire_"));
+    let r_bare = Session::open_with_pack(no_gear, std::sync::Arc::clone(&pack))
+        .unwrap()
+        .eval(&metrics);
+
+    approx(
+        r_full.metrics[&MetricId::CombinedDps],
+        r_bare.metrics[&MetricId::CombinedDps],
+    );
+    assert!(
+        r_full.metrics[&MetricId::MinionDps] > r_bare.metrics[&MetricId::MinionDps] * 3.0,
+        "Squire rare weapon must strongly boost Squire DPS: bare={} full={}",
+        r_bare.metrics[&MetricId::MinionDps],
+        r_full.metrics[&MetricId::MinionDps]
+    );
+    approx(r_bare.metrics[&MetricId::MinionAps], 1.2);
+    approx(r_full.metrics[&MetricId::MinionAps], 1.5);
+    // +100 Life + 40*2 Str = +180 flat Life on Squire!
+    approx(
+        r_full.metrics[&MetricId::MinionMaxLife] - r_bare.metrics[&MetricId::MinionMaxLife],
+        180.0,
+    );
+    // Base 30% + 30% all elem res = 60% Squire elemental resist!
+    approx(r_bare.metrics[&MetricId::MinionElemResist], 30.0);
+    approx(r_full.metrics[&MetricId::MinionElemResist], 60.0);
+}

@@ -188,6 +188,7 @@ export function ItemEditor({
 
   const [decoded, setDecoded] = useState<LineDecode[]>([]);
   const [decoding, setDecoding] = useState(false);
+  const [showRawEn, setShowRawEn] = useState(false);
   const [pickedAmbiguous, setPickedAmbiguous] = useState<Record<number, number>>({});
   const [previewDelta, setPreviewDelta] = useState<{
     dps: number;
@@ -211,9 +212,12 @@ export function ItemEditor({
     setRunes(initialMeta.runes ?? []);
     setImplicits(extracted.imp);
     setExplicits(extracted.exp);
+    setShowRawEn(false);
     setPreviewDelta(null);
     setPickedModId(null);
   }, [initialMeta.id, slotId, initialMeta]);
+
+  const localizeInputs = locale !== "en" && !showRawEn;
 
   const cleanImp = useMemo(
     () => implicits.filter((l) => l.trim().length > 0),
@@ -320,6 +324,9 @@ export function ItemEditor({
 
   // Filter official PoE2 craftable affixes for the active slot + Prefix/Suffix + Tag + search
   const normalizedSlotKey = slotId.replace(/^squire_/, "");
+  const isSceptreBase =
+    (baseName || "").toLowerCase().includes("sceptre") ||
+    (baseId || "").includes("/Sceptres/");
   const filteredCraftMods = useMemo<CraftModEntry[]>(() => {
     const q = craftQuery.trim().toLowerCase();
     return craftMods
@@ -329,6 +336,14 @@ export function ItemEditor({
           !m.slots.includes(normalizedSlotKey) &&
           !normalizedSlotKey.startsWith("flask") &&
           !normalizedSlotKey.startsWith("charm")
+        ) {
+          return false;
+        }
+        // Sceptre-only presence/ally mods clutter sword/mace/bow craft pickers
+        if (
+          !isSceptreBase &&
+          (normalizedSlotKey === "weapon1" || normalizedSlotKey === "weapon2") &&
+          /^Allies in your Presence/i.test(m.en)
         ) {
           return false;
         }
@@ -343,7 +358,7 @@ export function ItemEditor({
         );
       })
       .slice(0, 40);
-  }, [craftMods, normalizedSlotKey, craftSide, craftTag, craftQuery]);
+  }, [craftMods, normalizedSlotKey, isSceptreBase, craftSide, craftTag, craftQuery]);
 
   const pickedMod = useMemo(
     () =>
@@ -501,30 +516,27 @@ export function ItemEditor({
           ))}
         </div>
 
-        {/* Name + Base */}
+        {/* Name + Base (100% localized in zh-CN/zh-TW unless viewing raw EN) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <label className="flex flex-col gap-1 text-xs text-muted">
-            <span className="flex items-center justify-between gap-2">
-              <span>{t("items.editTitle")}</span>
-              {locale !== "en" && translateName(title) !== title ? (
-                <span className="text-[11px] text-primary/90 truncate">
-                  {translateName(title)}
-                </span>
-              ) : null}
-            </span>
-            <Input value={title} onValueChange={setTitle} />
+            <span>{t("items.editTitle")}</span>
+            <Input
+              value={localizeInputs ? translateName(title) : title}
+              onValueChange={setTitle}
+            />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted">
-            <span className="flex items-center justify-between gap-2">
-              <span>{t("items.editBase")}</span>
-              {locale !== "en" &&
-              (baseId ? localizeBase(baseId) : translateName(baseName)) !== baseName ? (
-                <span className="text-[11px] text-fg-subtle truncate">
-                  {baseId ? localizeBase(baseId) : translateName(baseName)}
-                </span>
-              ) : null}
-            </span>
-            <Input value={baseName} onValueChange={setBaseName} />
+            <span>{t("items.editBase")}</span>
+            <Input
+              value={
+                localizeInputs
+                  ? baseId && baseName === initialMeta.baseName
+                    ? localizeBase(baseId)
+                    : translateName(baseName)
+                  : baseName
+              }
+              onValueChange={setBaseName}
+            />
           </label>
         </div>
 
@@ -837,36 +849,47 @@ export function ItemEditor({
 
         {/* Implicit / Rune Mod Lines */}
         <div className="flex flex-col gap-1.5">
-          <div className="text-xs font-semibold text-fg-subtle">
-            {t("items.editImplicits")}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-fg-subtle">
+              {t("items.editImplicits")}
+            </span>
+            {locale !== "en" ? (
+              <button
+                type="button"
+                onClick={() => setShowRawEn((v) => !v)}
+                className="px-1.5 py-0.5 rounded-[3px] border border-border bg-bg/60 text-[10px] text-muted hover:text-fg hover:border-primary/50 cursor-pointer"
+              >
+                {showRawEn ? t("items.showTranslated") : t("items.showOriginal")}
+              </button>
+            ) : null}
           </div>
           {implicits.map((line, i) => {
-            const tr = locale !== "en" ? translateMod(line.replace(/^\{[^}]+\}/g, "")) : "";
+            const prefixMatch = /^((?:\{[^}]+\}\s*)+)/.exec(line);
+            const prefix = prefixMatch ? prefixMatch[1]! : "";
+            const stripped = line.slice(prefix.length).trim();
+            const shown = localizeInputs ? translateMod(stripped) : line;
             return (
-              <div key={i} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1.5">
-                  <Input
-                    value={line}
-                    onValueChange={(val) =>
-                      setImplicits((prev) =>
-                        prev.map((x, idx) => (idx === i ? val : x)),
-                      )
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setImplicits((prev) => prev.filter((_, idx) => idx !== i))
-                    }
-                    aria-label={t("skills.remove")}
-                    className="size-8 shrink-0 inline-flex items-center justify-center rounded-app-sm border border-border text-muted hover:text-negative cursor-pointer"
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </button>
-                </div>
-                {tr && tr !== line.replace(/^\{[^}]+\}/g, "").trim() ? (
-                  <div className="text-[11px] text-[#9eb6ff]/85 pl-1">{tr}</div>
-                ) : null}
+              <div key={i} className="flex items-center gap-1.5">
+                <Input
+                  value={shown}
+                  onValueChange={(val) =>
+                    setImplicits((prev) =>
+                      prev.map((x, idx) =>
+                        idx === i ? (localizeInputs ? `${prefix}${val}` : val) : x,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setImplicits((prev) => prev.filter((_, idx) => idx !== i))
+                  }
+                  aria-label={t("skills.remove")}
+                  className="size-8 shrink-0 inline-flex items-center justify-center rounded-app-sm border border-border text-muted hover:text-negative cursor-pointer"
+                >
+                  <Trash2Icon className="size-3.5" />
+                </button>
               </div>
             );
           })}
@@ -897,7 +920,7 @@ export function ItemEditor({
           </div>
         </div>
 
-        {/* Explicit Mod Lines (with inline Craft/Fractured/Desecrated selector + Chinese preview) */}
+        {/* Explicit Mod Lines (inline Craft/Fractured/Desecrated selector, pure localized text by default) */}
         <div className="flex flex-col gap-1.5">
           <div className="text-xs font-semibold text-fg-subtle">
             {t("items.editExplicits")}
@@ -905,52 +928,47 @@ export function ItemEditor({
           {explicits.map((line, i) => {
             const st = getModStatus(line);
             const stripped = line.replace(/^\{[^}]+\}/g, "").trim();
-            const tr = locale !== "en" ? translateMod(stripped) : "";
+            const shown = localizeInputs ? translateMod(stripped) : stripped;
             return (
-              <div key={i} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={st}
-                    onChange={(e) =>
-                      setExplicits((prev) =>
-                        prev.map((x, idx) =>
-                          idx === i
-                            ? cycleModStatus(x, e.target.value as CraftStatus)
-                            : x,
-                        ),
-                      )
-                    }
-                    className="h-[var(--control-h)] w-16 shrink-0 rounded-app-sm border border-border bg-bg px-1 text-[11px] text-fg-subtle outline-none"
-                  >
-                    <option value="">{t("items.statusNormal")}</option>
-                    <option value="crafted">{t("items.crafted")}</option>
-                    <option value="fractured">{t("items.fractured")}</option>
-                    <option value="desecrated">{t("items.desecrated")}</option>
-                  </select>
-                  <Input
-                    value={stripped}
-                    onValueChange={(val) =>
-                      setExplicits((prev) =>
-                        prev.map((x, idx) =>
-                          idx === i ? (st ? `{${st}}${val}` : val) : x,
-                        ),
-                      )
-                    }
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExplicits((prev) => prev.filter((_, idx) => idx !== i))
-                    }
-                    aria-label={t("skills.remove")}
-                    className="size-8 shrink-0 inline-flex items-center justify-center rounded-app-sm border border-border text-muted hover:text-negative cursor-pointer"
-                  >
-                    <Trash2Icon className="size-3.5" />
-                  </button>
-                </div>
-                {tr && tr !== stripped ? (
-                  <div className="text-[11px] text-[#8ea5ff]/85 pl-[4.4rem]">{tr}</div>
-                ) : null}
+              <div key={i} className="flex items-center gap-1.5">
+                <select
+                  value={st}
+                  onChange={(e) =>
+                    setExplicits((prev) =>
+                      prev.map((x, idx) =>
+                        idx === i
+                          ? cycleModStatus(x, e.target.value as CraftStatus)
+                          : x,
+                      ),
+                    )
+                  }
+                  className="h-[var(--control-h)] w-16 shrink-0 rounded-app-sm border border-border bg-bg px-1 text-[11px] text-fg-subtle outline-none"
+                >
+                  <option value="">{t("items.statusNormal")}</option>
+                  <option value="crafted">{t("items.crafted")}</option>
+                  <option value="fractured">{t("items.fractured")}</option>
+                  <option value="desecrated">{t("items.desecrated")}</option>
+                </select>
+                <Input
+                  value={shown}
+                  onValueChange={(val) =>
+                    setExplicits((prev) =>
+                      prev.map((x, idx) =>
+                        idx === i ? (st ? `{${st}}${val}` : val) : x,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExplicits((prev) => prev.filter((_, idx) => idx !== i))
+                  }
+                  aria-label={t("skills.remove")}
+                  className="size-8 shrink-0 inline-flex items-center justify-center rounded-app-sm border border-border text-muted hover:text-negative cursor-pointer"
+                >
+                  <Trash2Icon className="size-3.5" />
+                </button>
               </div>
             );
           })}
@@ -1000,7 +1018,17 @@ export function ItemEditor({
                 </Badge>
               ) : null}
             </div>
-            <span className="font-mono text-[10px] text-muted">{modLocale}</span>
+            <span className="text-[10px] text-muted">
+              {modLocale === "zh-CN"
+                ? "简体中文"
+                : modLocale === "zh-TW"
+                  ? "繁體中文"
+                  : locale === "en"
+                    ? "English"
+                    : locale === "zh-TW"
+                      ? "英文原文解析"
+                      : "英文原文解析"}
+            </span>
           </div>
 
           {decoded.some((d) => d.status === "ambiguous") ? (
@@ -1050,7 +1078,7 @@ export function ItemEditor({
               </span>
             ) : null}
             <span>
-              DPS:{" "}
+              {t("metric.combined_dps")}:{" "}
               <strong
                 className={
                   previewDelta.dps >= 0 ? "text-positive" : "text-negative"
@@ -1060,7 +1088,7 @@ export function ItemEditor({
               </strong>
             </span>
             <span>
-              EHP:{" "}
+              {t("metric.ehp")}:{" "}
               <strong
                 className={
                   previewDelta.ehp >= 0 ? "text-positive" : "text-negative"

@@ -261,9 +261,31 @@ export function setPaperSlotBase(
   baseId: string,
   baseById?: ReadonlyMap<string, UiBaseItem>,
 ): BuildSpec {
-  // Squire gear lives in Minion packets (`ui_slot:squire_*`), never player's equipped_bases.
-  if (isSquireSlot(paperSlot)) return cloneBuildSpec(build);
   const next = cloneBuildSpec(build);
+  // Squire gear lives in `squire_weapons` + `ui_slot:squire_*` packets, never player's equipped_bases.
+  if (isSquireSlot(paperSlot)) {
+    next.has_squire = true;
+    if (paperSlot === "squire_weapon1" || paperSlot === "squire_weapon2") {
+      const wSlot: SlotKind =
+        paperSlot === "squire_weapon1" ? "weapon_main" : "weapon_off";
+      const list = [...(next.squire_weapons ?? [])].filter(
+        (w) => w.slot !== wSlot,
+      );
+      const w = baseById?.get(baseId)?.weapon;
+      if (w) {
+        const [damageMin, damageMax, critBp, speedMs] = w;
+        list.push({
+          slot: wSlot,
+          base_phys_min: damageMin,
+          base_phys_max: damageMax,
+          base_aps: speedMs > 0 ? 1000 / speedMs : 1.0,
+          base_crit_pct: critBp / 100,
+        });
+      }
+      next.squire_weapons = list;
+    }
+    return next;
+  }
   const current = [...(next.equipped_bases ?? [])];
   const assigned = assignBasesToPaperSlots(current, baseById);
   const existing = assigned.get(paperSlot);
@@ -300,6 +322,13 @@ export function clearPaperSlotBase(
   importedItemId?: string,
 ): BuildSpec {
   const next = cloneBuildSpec(build);
+  if (paperSlot === "squire_weapon1" || paperSlot === "squire_weapon2") {
+    const wSlot: SlotKind =
+      paperSlot === "squire_weapon1" ? "weapon_main" : "weapon_off";
+    next.squire_weapons = (next.squire_weapons ?? []).filter(
+      (w) => w.slot !== wSlot,
+    );
+  }
   const current = [...(next.equipped_bases ?? [])];
   const assigned = assignBasesToPaperSlots(current, baseById);
   const existing = assigned.get(paperSlot);
@@ -328,6 +357,7 @@ export function setPaperSlotPacket(
   );
   if (packet && packet.slots.length > 0) {
     list.push({ ...packet, instance_id: instId });
+    if (isSquireSlot(paperSlot)) next.has_squire = true;
   }
   next.packets = list;
   return next;

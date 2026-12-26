@@ -49,7 +49,9 @@ pub struct ImportedBuild {
 #[derive(Debug, Default)]
 struct ItemHeaderInfo {
     def: [f64; 4],
+    spirit: f64,
     quality: f64,
+    corrupted: bool,
     catalyst: String,
     catalyst_quality: f64,
     selected_variant: Option<u32>,
@@ -220,12 +222,16 @@ pub fn import_build_code(
             None
         }
     };
-    let mut total_socketed_runes = 0usize;
+    let (mut total_socketed_runes, mut corrupted_items, mut grand_spectrums) =
+        (0usize, 0usize, 0usize);
     for (slot, base_pat, id) in equipped_slots {
         let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
             continue;
         };
         let (hdr, mut dslot) = (extract_item_header_info(raw), slot);
+        if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
+            corrupted_items += 1;
+        }
         if let Some(p) = pack {
             if let Some(br) = sink.resolve_base(p, raw, false, format!("slot_base:{id}")) {
                 if !base_matches_pat(br, base_pat) {
@@ -278,7 +284,27 @@ pub fn import_build_code(
         let Some(raw) = get_raw(&id, format!("squire_item:{id}"), sink.unsupported) else {
             continue;
         };
+        build.has_squire = true;
         let hdr = extract_item_header_info(raw);
+        if squire_slot.is_weapon()
+            && let Some(p) = pack
+            && let Some(br) = sink.resolve_base(p, raw, false, format!("squire_base:{id}"))
+            && let Some(w) = &br.weapon
+        {
+            let q = 1.0 + hdr.quality.max(0.0) / 100.0;
+            build.squire_weapons.push(crate::calc::WeaponSpec {
+                slot: squire_slot,
+                base_phys_min: f64::from(w.damage_min) * q,
+                base_phys_max: f64::from(w.damage_max) * q,
+                base_aps: if w.speed_ms > 0 {
+                    1000.0 / f64::from(w.speed_ms)
+                } else {
+                    1.0
+                },
+                base_crit_pct: f64::from(w.crit_chance) / 100.0,
+                ..Default::default()
+            });
+        }
         sink.decode_item(
             (raw, squire_slot, &id, true),
             &hdr,
@@ -290,6 +316,12 @@ pub fn import_build_code(
             continue;
         };
         let hdr = extract_item_header_info(raw);
+        if hdr.corrupted {
+            corrupted_items += 1;
+        }
+        if raw.contains("Grand Spectrum") {
+            grand_spectrums += 1;
+        }
         sink.decode_item(
             (raw, eq_slot, &id, false),
             &hdr,
@@ -344,6 +376,12 @@ pub fn import_build_code(
             continue;
         };
         let hdr = extract_item_header_info(raw);
+        if hdr.corrupted {
+            corrupted_items += 1;
+        }
+        if raw.contains("Grand Spectrum") {
+            grand_spectrums += 1;
+        }
         if let Some(p) = pack
             && sink
                 .resolve_base(p, raw, true, format!("socket_jewel_base:{nid}:{id}"))
@@ -360,6 +398,18 @@ pub fn import_build_code(
     }
     build.socketed_jewels = jewel_map.into_iter().collect();
     build.socketed_jewel_anoints = jewel_anoints.into_iter().collect();
+    if corrupted_items > 0 {
+        build
+            .scenario
+            .vars
+            .insert(ScenarioVar::CorruptedItems, corrupted_items as f64);
+    }
+    if grand_spectrums > 0 {
+        build
+            .scenario
+            .vars
+            .insert(ScenarioVar::GrandSpectrumCount, grand_spectrums as f64);
+    }
 
     if !quest_lines.is_empty() {
         let q = quest_lines.join("\n");
@@ -498,6 +548,7 @@ impl<'a> ItemDecodeSink<'a> {
                     .passives
                     .iter()
                     .find(|n| (n.is_notable || n.is_keystone) && n.name.eq_ignore_ascii_case(t))
+                    .or_else(|| p.passives.iter().find(|n| n.name.eq_ignore_ascii_case(t)))
             {
                 if !anoint_dst.contains(&n.graph_id) {
                     anoint_dst.push(n.graph_id);
@@ -602,12 +653,11 @@ impl<'a> ItemDecodeSink<'a> {
         } else {
             clean_mods.as_str()
         };
-        let has_hdr = !is_squire
-            && matches!(
-                slot,
-                SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
-            )
-            && hdr.def[..3].iter().any(|&v| v > 0.0);
+        let has_hdr = (matches!(
+            slot,
+            SlotKind::Armour | SlotKind::Shield | SlotKind::WeaponOff
+        ) && hdr.def.iter().any(|&v| v > 0.0))
+            || hdr.spirit > 0.0;
         let pfx = if is_squire {
             format!("import_squire_{item_id}")
         } else {
@@ -623,16 +673,18 @@ impl<'a> ItemDecodeSink<'a> {
 }
 
 fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
-    const RULES: [&str; 3] = [
+    const RULES: [&str; 4] = [
         "physical_damage_reduction_rating|local_base_armour|armour_and_|armour_evasion_",
         "evasion_rating|local_base_evasion|evasion_and_|armour_and_evasion|armour_evasion_",
         "local_energy_shield|_and_energy_shield",
+        "local_block_chance|local_additional_block_chance",
     ];
     s.starts_with("local_")
-        && RULES
-            .iter()
-            .enumerate()
-            .any(|(i, ks)| h.def[i] > 0.0 && ks.split('|').any(|k| s.contains(k)))
+        && ((h.spirit > 0.0 && s == "local_spirit_+%")
+            || RULES
+                .iter()
+                .enumerate()
+                .any(|(i, ks)| h.def[i] > 0.0 && ks.split('|').any(|k| s.contains(k))))
 }
 
 fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
@@ -1013,9 +1065,18 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(0.0)
     };
+    let mut past_header = false;
     for line in raw_text.lines().map(str::trim) {
+        if line == "Corrupted" || line == "Twice Corrupted" {
+            info.corrupted = true;
+            continue;
+        }
+        if past_header {
+            continue;
+        }
         if line == "--------" || line.starts_with("Implicits:") {
-            break;
+            past_header = true;
+            continue;
         }
         let Some((key, val)) = line.split_once(':') else {
             continue;
@@ -1026,6 +1087,7 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Evasion Rating" | "Evasion" => info.def[1] = parse_val(v),
             "Energy Shield" => info.def[2] = parse_val(v),
             "Block Chance" => info.def[3] = parse_val(v),
+            "Spirit" => info.spirit = parse_val(v),
             "Quality" => info.quality = parse_val(v),
             "Catalyst" => info.catalyst = v.to_ascii_lowercase(),
             "CatalystQuality" => info.catalyst_quality = parse_val(v),
@@ -1421,6 +1483,8 @@ fn parse_skills(
         }
         let mut chosen = match main_idx.filter(|_| oob_main.is_none()) {
             Some(mi) if mi <= gems.len() => Some(mi - 1),
+            // PoB2 counts support-granted sub-skills (e.g. Doedre's Undoing on Despair) in mainActiveSkill.
+            Some(mi) if !gems.is_empty() && mi <= gems.len() + supports.len() => Some(0),
             Some(mi) => {
                 oob_main = (!gems.is_empty() || mi > 1).then_some(mi);
                 None
@@ -1479,7 +1543,7 @@ fn parse_skills(
         for (mi, (name, r)) in grp.missing.iter().enumerate() {
             unsup.log0(format!("missing_gem:{i}:{mi}"), name, *r);
         }
-        let (is_main_grp, mut grp_has_buff) = (Some(i) == chosen_idx, false);
+        let (is_main_grp, mut grp_buffs) = (Some(i) == chosen_idx, Vec::new());
         if is_main_grp && grp.oob_main.is_some() {
             continue;
         }
@@ -1489,6 +1553,12 @@ fn parse_skills(
             .iter()
             .filter(|g| !g.sid.is_empty() && !(is_main_grp && g.sid == main_sid))
         {
+            if gem.sid == "SquireCompanionPlayer" {
+                build.has_squire = true;
+            }
+            if matches!(gem.sid.as_str(), "ThornsPlayer" | "EnemyExplode") {
+                continue;
+            }
             let Some(p) = pack else {
                 let k = format!("secondary_skill:{i}:{}", gem.sid);
                 unsup.log(k, &gem.sid, f64::from(gem.level), "missing_game_pack");
@@ -1520,7 +1590,7 @@ fn parse_skills(
             if !(is_typed || has_stat) {
                 continue;
             }
-            grp_has_buff = true;
+            grp_buffs.push(eff_id.clone());
             if let Some(&prev) = seen_buffs.get(&eff_id) {
                 if prev != (gem.level, gem.quality) {
                     let k = format!("duplicate_buff:{i}:{eff_id}");
@@ -1543,14 +1613,17 @@ fn parse_skills(
         }
         if !is_main_grp && let Some(p) = pack {
             for (si, (sup, _)) in grp.supports.iter().enumerate() {
-                let r = if p.primary_skill_set(sup).is_none() {
-                    "unknown_linked_support"
-                } else if grp_has_buff {
-                    "unmodeled_buff_support"
-                } else {
-                    continue;
-                };
-                unsup.log0(format!("secondary_support:{i}:{si}:{sup}"), sup, r);
+                if p.primary_skill_set(sup).is_none() {
+                    unsup.log0(
+                        format!("secondary_support:{i}:{si}:{sup}"),
+                        sup,
+                        "unknown_linked_support",
+                    );
+                } else if !grp_buffs.is_empty() {
+                    for bf in &grp_buffs {
+                        build.active_buff_supports.push((bf.clone(), sup.clone()));
+                    }
+                }
             }
         }
     }
@@ -1567,6 +1640,9 @@ fn parse_skills(
             }
         } else if let Some(c) = chosen_gem(g) {
             if !c.sid.is_empty() {
+                if c.sid == "SquireCompanionPlayer" {
+                    build.has_squire = true;
+                }
                 build.skill_level = Some((c.sid.clone(), c.level));
             }
             (build.skill_quality, build.skill_set_index) = (c.quality, c.set_index);

@@ -378,6 +378,7 @@ export const en = {
   "items.tryOn": "Preview",
   "items.saveChanges": "Apply Edits",
   "items.ilvl": "Item Level",
+  "items.levelReq": "Req Lv",
   "items.rarity": "Rarity",
   "items.implicits": "Implicit",
   "items.explicits": "Explicit",

@@ -256,21 +256,70 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
     if candidates.iter().any(|c| c.slots.len() != 1) {
         return None;
     }
-    // Exact semantic synonym pairs with identical CSD wording in PoE2 1.0.1.2.2
-    const EXACT_SYNONYMS: &[(&str, &str)] = &[
+    // Identical stat_id + value duplicated across CSD branches (e.g. fire_damage_resistance_%_when_on_low_life)
+    if candidates.iter().all(|c| {
+        c.stat_ids[0] == first.stat_ids[0] && (c.slots[0].value - first.slots[0].value).abs() < 1e-9
+    }) {
+        return Some(first.clone());
+    }
+    // Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
+    const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
+        (
+            "recover_%_maximum_life_on_kill",
+            &["maximum_life_%_lost_on_kill"],
+        ),
         (
             "recover_%_maximum_mana_on_kill",
-            "maximum_mana_%_gained_on_kill",
+            &["maximum_mana_%_gained_on_kill"],
         ),
         (
             "local_flask_recovers_instantly",
-            "local_flask_recovery_amount_%_to_recover_instantly",
+            &["local_flask_recovery_amount_%_to_recover_instantly"],
+        ),
+        (
+            "enemies_in_presence_are_blinded",
+            &["enemies_in_presence_are_blinded_by_the_wendigo"],
+        ),
+        (
+            "base_armour_%_applies_to_lightning_damage",
+            &["base_armour_applies_to_lightning_damage"],
+        ),
+        (
+            "base_enemy_critical_strike_chance_+%_against_self",
+            &["enemy_critical_strike_chance_+%_against_self_20_times_value"],
+        ),
+        (
+            "hand_wraps_evasion_rating_and_energy_shield_+%_final",
+            &["evasion_rating_and_energy_shield_+%_final_from_killstreak"],
+        ),
+        (
+            "life_lost_%_per_minute_nonlethal",
+            &["life_degeneration_%_per_minute_not_in_grace"],
+        ),
+        (
+            "oracle_maximum_mana_+%_final",
+            &["vivisection_maximum_mana_+%_final"],
+        ),
+        (
+            "berserker_damage_+%_final",
+            &["doedre_aura_damage_+%_final", "vivisection_damage_+%_final"],
+        ),
+        (
+            "oracle_maximum_life_+%_final",
+            &[
+                "monster_life_+%_final_from_rarity",
+                "monster_life_+%_final_from_map",
+                "maximum_life_+%_final_from_caster_weapon_runic_ward_socketable",
+                "titan_maximum_life_+%_final",
+                "unique_jewel_reserved_blood_maximum_life_+%_final",
+                "vivisection_maximum_life_+%_final",
+            ],
         ),
     ];
-    for &(preferred, alias) in EXACT_SYNONYMS {
+    for &(preferred, aliases) in EXACT_SYNONYMS {
         if candidates
             .iter()
-            .all(|c| c.stat_ids[0] == preferred || c.stat_ids[0] == alias)
+            .all(|c| c.stat_ids[0] == preferred || aliases.contains(&c.stat_ids[0].as_str()))
             && let Some(hit) = candidates.iter().find(|c| c.stat_ids[0] == preferred)
         {
             return Some(hit.clone());

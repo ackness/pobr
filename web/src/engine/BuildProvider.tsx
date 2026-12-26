@@ -1541,6 +1541,13 @@ export function BuildProvider({
         const prevItemId = stage.slotItemIds?.[paperSlot];
         const nextSlots = { ...(stage.slotItemIds ?? {}) };
         delete nextSlots[paperSlot];
+        const nextTexts = { ...(stage.slotItemTexts ?? {}) };
+        if (paperSlot.startsWith("squire_")) {
+          const base = catalog?.baseById.get(clean);
+          nextTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? clean}\nImplicits: 0`;
+        } else {
+          delete nextTexts[paperSlot];
+        }
         const stripped = setPaperSlotPacket(
           stage.build,
           paperSlot,
@@ -1550,6 +1557,7 @@ export function BuildProvider({
         return {
           ...stage,
           slotItemIds: nextSlots,
+          slotItemTexts: nextTexts,
           build: setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById),
         };
       });
@@ -1591,14 +1599,30 @@ export function BuildProvider({
     ) => {
       const parsedMeta = parseRawItemText(createEntryId("itm"), rawText);
       parsedMeta.assignedSlot = paperSlot;
+      const inferredBaseId =
+        baseId ??
+        (parsedMeta.baseName && catalog
+          ? catalog.raw.bases.find(
+              (b) =>
+                !b.id.includes("Gamble") &&
+                (b.name.toLowerCase() === parsedMeta.baseName.toLowerCase() ||
+                  localizeBase(b.id).toLowerCase() ===
+                    parsedMeta.baseName.toLowerCase()),
+            )?.id ?? null
+          : null);
       updateStage((stage) => {
         const prevItemId = stage.slotItemIds?.[paperSlot];
         let next = stage.build;
-        if (baseId) {
-          next = setPaperSlotBase(next, paperSlot, baseId, catalog?.baseById);
+        if (inferredBaseId) {
+          next = setPaperSlotBase(
+            next,
+            paperSlot,
+            inferredBaseId,
+            catalog?.baseById,
+          );
         }
-        const engSlot = baseId
-          ? engineSlotForBase(paperSlot, baseId, catalog?.baseById)
+        const engSlot = inferredBaseId
+          ? engineSlotForBase(paperSlot, inferredBaseId, catalog?.baseById)
           : (PAPER_SLOT_MAP.get(paperSlot)?.engineSlot ?? "armour");
         const packet: SourcePacket | null =
           slots.length > 0
@@ -1623,7 +1647,7 @@ export function BuildProvider({
         };
       });
     },
-    [catalog, updateStage],
+    [catalog, localizeBase, updateStage],
   );
 
   const updateScenario = useCallback(
@@ -1686,9 +1710,33 @@ export function BuildProvider({
       if (!adapter.decodeItemText) {
         throw new Error("Item text decoding requires WASM worker or compatible API");
       }
+      const lines = text.split("\n");
+      const cjkIdx: number[] = [];
+      const enIdx: number[] = [];
+      lines.forEach((line, i) => {
+        if (!line.trim()) return;
+        if (/[\u4e00-\u9fff]/.test(line)) cjkIdx.push(i);
+        else enIdx.push(i);
+      });
+      if (cjkIdx.length > 0 && enIdx.length > 0) {
+        const cjkLoc: Locale =
+          itemLocale === "zh-TW" ? "zh-TW" : locale === "zh-TW" ? "zh-TW" : "zh-CN";
+        const [enRes, cjkRes] = await Promise.all([
+          adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot),
+          adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot),
+        ]);
+        const merged: LineDecode[] = new Array(lines.length);
+        enIdx.forEach((orig, k) => {
+          if (enRes[k]) merged[orig] = enRes[k]!;
+        });
+        cjkIdx.forEach((orig, k) => {
+          if (cjkRes[k]) merged[orig] = cjkRes[k]!;
+        });
+        return merged.filter(Boolean);
+      }
       return adapter.decodeItemText(text, itemLocale, slot);
     },
-    [adapter],
+    [adapter, locale],
   );
 
   const evalBatch = useCallback(

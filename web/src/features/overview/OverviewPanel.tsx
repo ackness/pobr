@@ -93,7 +93,18 @@ export function OverviewPanel() {
         try {
           const r = await evalSpec(spec, ctrl.signal);
           if (!alive) return;
-          out[grp.id] = r.metrics.combined_dps ?? 0;
+          const entry = catalog?.skillById.get(mainGem.skillId);
+          const isMinionSkill =
+            entry?.types?.some((ty) => ty === "Minion" || ty === "Companion") ||
+            mainGem.skillId === "SquireCompanionPlayer" ||
+            mainGem.skillId.includes("TameBeast");
+          const cDps = r.metrics.combined_dps ?? 0;
+          out[grp.id] =
+            cDps >= 1
+              ? cDps
+              : isMinionSkill
+                ? (r.metrics.minion_dps ?? 0)
+                : cDps;
         } catch {
           if (!alive) return;
         }
@@ -112,7 +123,12 @@ export function OverviewPanel() {
       setAblationRows([]);
       return;
     }
-    const baseDps = evalReport.metrics.combined_dps ?? 0;
+    const dpsMetric: MetricId =
+      (evalReport.metrics.combined_dps ?? 0) < 1 &&
+      (evalReport.metrics.minion_dps ?? 0) > 0
+        ? "minion_dps"
+        : "combined_dps";
+    const baseDps = evalReport.metrics[dpsMetric] ?? 0;
     const baseEhp = evalReport.metrics.ehp ?? 0;
     const baseLife = evalReport.metrics.max_life ?? 0;
 
@@ -208,7 +224,7 @@ export function OverviewPanel() {
     try {
       const res = await evalBatch(
         probes.map((p) => p.patches),
-        ["combined_dps", "ehp", "max_life"],
+        [dpsMetric, "ehp", "max_life"],
         signal,
       );
       if (!res || signal?.aborted) return;
@@ -259,7 +275,12 @@ export function OverviewPanel() {
       ctrl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasContent, evalReport?.metrics.combined_dps, evalReport?.metrics.ehp]);
+  }, [
+    hasContent,
+    evalReport?.metrics.combined_dps,
+    evalReport?.metrics.minion_dps,
+    evalReport?.metrics.ehp,
+  ]);
 
   const metrics = evalReport?.metrics ?? {};
 
@@ -701,8 +722,11 @@ export function OverviewPanel() {
                   const mainGem =
                     grp.gems.find((g) => !g.isSupport && g.skillId) ?? grp.gems[0];
                   const active = grp.id === activeSkillGroupId;
+                  const activeDps = useMinionHero
+                    ? (metrics.minion_dps ?? 0)
+                    : (metrics.combined_dps ?? 0);
                   const dps = active
-                    ? (metrics.combined_dps ?? groupDps[grp.id] ?? 0)
+                    ? (activeDps || groupDps[grp.id] || 0)
                     : (groupDps[grp.id] ?? 0);
                   const pct = maxGroupDps > 0 ? Math.min(100, (dps / maxGroupDps) * 100) : 0;
                   const entry = mainGem?.skillId

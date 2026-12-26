@@ -7,6 +7,9 @@ import {
   evalSkillTypeRpn,
   findPassivePath,
   isSupportCompatibleWithSkill,
+  translateDisplayName,
+  translateModLine,
+  type DisplayLocaleMaps,
   type LocaleNameMaps,
 } from "./catalog";
 import type { UiCatalog } from "./types";
@@ -151,5 +154,45 @@ describe("catalog index, RPN, BFS path, and localization", () => {
     expect(displayPassiveName(index.passiveById.get(3), 3, "zh-CN", MINI_LOCALES)).toBe("沉重打击");
     expect(displaySkillName(index.skillById.get("LightningBoltPlayer"), "LightningBoltPlayer", "zh-CN", MINI_LOCALES)).toBe("閃電箭矢");
     expect(displaySkillName(index.skillById.get("SupportControlledDestructionPlayer"), "SupportControlledDestructionPlayer", "zh-TW", MINI_LOCALES)).toBe("精準破壞");
+  });
+
+  test("cleans {0} skill placeholders and translates magic titles and radius mods", () => {
+    const compSkill = {
+      id: "SummonBeastPlayer",
+      active_id: "summon_beast",
+      name: "Companion: {0}",
+      color: 2,
+      types: ["Minion"],
+    };
+    const maps: LocaleNameMaps = {
+      ...MINI_LOCALES,
+      "zh-CN": { ...MINI_LOCALES["zh-CN"], active_skills: { summon_beast: "伙伴：{0}" } },
+    };
+    expect(displaySkillName(compSkill, "SummonBeastPlayer", "zh-CN", maps)).toBe("伙伴");
+    expect(displaySkillName(compSkill, "SummonBeastPlayer", "en", maps)).toBe("Companion");
+
+    const disp: DisplayLocaleMaps = {
+      "zh-CN": {
+        entries: {
+          Seething: "沸腾的",
+          "Ultimate Life Flask": "终极生命药剂",
+          "of the Abundant": "充足之",
+          "Iron Reflexes": "霸体",
+        },
+        monsters: {},
+        support_texts: {},
+        templates: { "#% increased maximum life": "生命上限提高 {0}%" },
+      },
+      "zh-TW": null,
+    };
+    expect(
+      translateDisplayName("Seething Ultimate Life Flask of the Abundant", "zh-CN", disp),
+    ).toBe("充足之沸腾的终极生命药剂");
+    expect(
+      translateModLine("Passives in Radius of Iron Reflexes can be Allocated", "zh-CN", disp),
+    ).toBe("霸体 范围内的天赋无需连接即可配置");
+    expect(
+      translateModLine("Notable Passive Skills in Radius also grant 10% increased maximum Life", "zh-CN", disp),
+    ).toBe("范围内的核心天赋额外赋予：生命上限提高 10%");
   });
 });

@@ -92,12 +92,11 @@ impl TagMask {
     pub const AXE: Self = Self(1 << 67);
     pub const WAND: Self = Self(1 << 68);
     pub const MARTIAL_WEAPON: Self = Self(1 << 69);
+    pub const RAGE: Self = Self(1 << 70);
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
-    /// Offering..Thorns (17..=20), Chill (52), Sprint..Archon (54..=55), Crush (57), Daze..Onslaught (59..=60).
-    pub const UNMODELED_TAGS: Self = Self(
-        (0b1111u128 << 17) | (1u128 << 52) | (0b11u128 << 54) | (1u128 << 57) | (0b11u128 << 59),
-    );
+    /// Offering (17), Crush (57), Daze..Onslaught (59..=60).
+    pub const UNMODELED_TAGS: Self = Self((1u128 << 17) | (1u128 << 57) | (0b11u128 << 59));
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -235,6 +234,8 @@ pub enum ScenarioVar {
     CriticalWeaknessStacks,
     SocketedRunes,
     NearbyEnemies,
+    CorruptedItems,
+    GrandSpectrumCount,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -314,10 +315,12 @@ pub enum StatRef {
     HelmetEs,
     BodyArmour,
     BodyEvasion,
+    BodyEs,
     ShieldArmour,
     ShieldEvasion,
     ShieldArmourOrEvasion,
     FocusEs,
+    MinionMaxLife,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -391,6 +394,10 @@ pub enum FlagId {
     CannotBleed,
     CrossbowNoAmmo,
     GiantsBlood,
+    UnwaveringStance,
+    ZealotsOath,
+    HexMaster,
+    AvatarOfFire,
 }
 
 /// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
@@ -403,6 +410,7 @@ pub enum ModKey {
     Life,
     Mana,
     EnergyShield,
+    Ward,
     Spirit,
     MaxRage,
     Strength,
@@ -413,6 +421,7 @@ pub enum ModKey {
     Armour,
     Evasion,
     BlockChance,
+    MaxBlock,
     Resist,
     MaxResist,
     PhysDamageReduction,
@@ -423,6 +432,7 @@ pub enum ModKey {
     DeflectedDamagePct,
     ManaBeforeLife,
     LifeToEsPct,
+    LifeToArmourPerChaosRes,
     SlotArmourPct,
     SlotEvasionPct,
     SlotEsPct,
@@ -434,6 +444,7 @@ pub enum ModKey {
     LifeRegen,
     LifeRegenPct,
     ManaRegen,
+    ManaRecoveryRate,
     EsRechargeDelay,
     LifeRecoup,
     ManaRecoup,
@@ -442,6 +453,9 @@ pub enum ModKey {
     ManaOnKillPct,
     FlaskRecovery,
     CharmUtility,
+    ReservationEfficiency,
+    ResourceGen,
+    Thorns,
     MovementSpeed,
     // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
     Damage,
@@ -450,6 +464,7 @@ pub enum ModKey {
     ReloadSpeed,
     CrossbowBolts,
     ExtraProjectileChance,
+    AftershockChance,
     CritChance,
     BaseCritChance,
     CritMult,
@@ -495,12 +510,15 @@ pub enum ModKey {
 impl ModKey {
     pub const fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         if matches!(self, Self::Unmodeled)
-            || matches!(mode, AggMode::Cap)
+            || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
             || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
-            || (matches!(mode, AggMode::Override) && !matches!(self, Self::CrossbowBolts))
-            || (matches!(self, Self::BuffEffect)
-                && !(matches!(mode, AggMode::Inc) && req.0 == TagMask::ARCANE_SURGE.0))
+            || (matches!(mode, AggMode::Override)
+                && !matches!(
+                    self,
+                    Self::CrossbowBolts | Self::EnergyShield | Self::BaseCritChance
+                ))
+            || (matches!(self, Self::BuffEffect) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::AilmentDuration)
                 && (req.0
@@ -515,7 +533,36 @@ impl ModKey {
         }
         match target {
             TargetSel::Enemy => matches!(self, Self::EnemyDamageTaken),
-            TargetSel::Minion | TargetSel::AlliesInPresence => {
+            TargetSel::Minion => {
+                matches!(
+                    self,
+                    Self::Damage
+                        | Self::Speed
+                        | Self::Life
+                        | Self::Strength
+                        | Self::CritChance
+                        | Self::CritMult
+                        | Self::Penetration
+                        | Self::AreaOfEffect
+                        | Self::SkillDuration
+                        | Self::MovementSpeed
+                        | Self::ResourceGen
+                        | Self::ReservationEfficiency
+                        | Self::AilmentChance
+                        | Self::AilmentEffect
+                        | Self::StunBuildup
+                        | Self::ArmourBreakAmount
+                        | Self::SlowPotency
+                        | Self::CooldownRecovery
+                        | Self::DamageTaken
+                        | Self::Flag(
+                            FlagId::DealNoElementalDamage
+                                | FlagId::DealNoChaosDamage
+                                | FlagId::CannotCrit
+                        )
+                ) || (matches!(self, Self::Resist) && (req.0 & TagMask::CHAOS.0) == 0)
+            }
+            TargetSel::AlliesInPresence => {
                 matches!(
                     self,
                     Self::Damage
@@ -524,7 +571,17 @@ impl ModKey {
                         | Self::CritChance
                         | Self::CritMult
                         | Self::AreaOfEffect
+                        | Self::SkillDuration
                         | Self::MovementSpeed
+                        | Self::ResourceGen
+                        | Self::ReservationEfficiency
+                        | Self::AilmentChance
+                        | Self::AilmentEffect
+                        | Self::StunBuildup
+                        | Self::ArmourBreakAmount
+                        | Self::SlowPotency
+                        | Self::CooldownRecovery
+                        | Self::DamageTaken
                         | Self::Flag(
                             FlagId::DealNoElementalDamage
                                 | FlagId::DealNoChaosDamage
@@ -796,6 +853,10 @@ impl BindingRegistry {
         {
             if let Some(ops) = self.single.get(&slot.stat_id) {
                 emit(ops, vec![slot.clone()]);
+            } else if let Some(ops) =
+                crate::rules_patterns::resolve_pattern_stat(&slot.stat_id, &self.single)
+            {
+                emit(&ops, vec![slot.clone()]);
             } else {
                 gate.unsupported
                     .log(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");

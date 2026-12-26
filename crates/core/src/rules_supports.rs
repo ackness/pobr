@@ -156,7 +156,7 @@ pub(crate) fn register_conversion_and_support_families(
         ("active_skill_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
         ("active_skill_electrocutes_as_though_dealt_damage_+%_final", T::SupportedSkill, K::Unmodeled, M::More, U::PercentPoints, TM::SHOCK),
         ("number_of_additional_projectiles", T::Player, K::Unmodeled, M::Base, U::Flat, TM::NONE),
-        ("number_of_chains", T::Player, K::Unmodeled, M::Base, U::Flat, TM::NONE),
+        ("number_of_chains", T::Player, K::ResourceGen, M::Base, U::Flat, TM::PROJECTILE),
         ("base_skill_effect_duration", T::SupportedSkill, K::Unmodeled, M::Base, U::Milliseconds, TM::NONE),
         ("base_secondary_skill_effect_duration", T::SupportedSkill, K::Unmodeled, M::Base, U::Milliseconds, TM::NONE),
         // Key PoE2 support gems (Family 4)
@@ -372,6 +372,22 @@ pub(crate) fn register_conversion_and_support_families(
             M::More,
             U::PercentPoints,
             TM::PROJECTILE,
+            vec![Tag::DistanceRamp {
+                near: 35.0,
+                far: 70.0,
+                near_mult: 0.0,
+                far_mult: 1.0,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "arrow_critical_strike_damage_+%_max_as_distance_travelled_increases",
+        vec![mt(
+            T::Player,
+            K::CritMult,
+            M::Base,
+            U::PercentPoints,
+            TM::PROJECTILE | TM::BOW,
             vec![Tag::DistanceRamp {
                 near: 35.0,
                 far: 70.0,

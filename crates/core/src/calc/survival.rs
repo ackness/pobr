@@ -41,6 +41,11 @@ pub(crate) struct Survival {
     pub life_recoup: f64,
     pub mana_recoup: f64,
     pub life_leech_amount: f64,
+    pub max_ward: f64,
+    pub thorns_damage: f64,
+    pub reservation_efficiency: f64,
+    pub flask_recovery_mult: f64,
+    pub charm_utility_mult: f64,
 }
 
 fn phys_dr_with_overwhelm(armour: f64, hit: f64, base_pdr_pct: f64, ovw_pct: f64) -> f64 {
@@ -139,9 +144,10 @@ pub(super) fn evaluate_survival(
     (
         snap.body_armour,
         snap.body_evasion,
+        snap.body_es,
         snap.helmet_armour,
         snap.helmet_es,
-    ) = (b[0], b[1], h[0], h[2]);
+    ) = (b[0], b[1], b[2], h[0], h[2]);
     (snap.shield_armour, snap.shield_evasion, snap.focus_es) = (sh[0], sh[1], f[2]);
 
     let none = TM::NONE;
@@ -149,13 +155,14 @@ pub(super) fn evaluate_survival(
         .view(TargetSel::Player, &snap)
         .base(K::SurroundedOffset, none);
     let v0 = mods.view(TargetSel::Player, &snap);
-    let [has_ci, has_eb, has_ir, has_bm, has_mom, has_gb] = [
+    let [has_ci, has_eb, has_ir, has_bm, has_mom, has_gb, has_us] = [
         F::ChaosInoculation,
         F::EldritchBattery,
         F::IronReflexes,
         F::BloodMagic,
         F::MindOverMatter,
         F::GiantsBlood,
+        F::UnwaveringStance,
     ]
     .map(|f| v0.flag(f, none));
     let (cls_str, cls_dex, cls_int) = class_base_attributes(&build.class_name);
@@ -177,11 +184,25 @@ pub(super) fn evaluate_survival(
     } else {
         0.0
     };
-    let max_life = if has_ci {
+    let mut max_life = if has_ci {
         1.0
     } else {
         ((total_base_life - conv_life) * (1.0 + life_inc / 100.0) * life_more).max(1.0)
     };
+    let life_to_armour_rate = v1.eval(K::LifeToArmourPerChaosRes, none, 0.0).max(0.0);
+    let mut extra_base_armour = 0.0_f64;
+    if !has_ci && life_to_armour_rate > 0.0 {
+        let ch_ctx = TM::damage_ctx(D::Chaos);
+        let mut ch_res = v1.eval(K::Resist, ch_ctx, 0.0);
+        if v1.flag(F::ChaosResistDoubled, none) {
+            ch_res *= 2.0;
+        }
+        ch_res = ch_res.min((75.0 + v1.eval(K::MaxResist, ch_ctx, 0.0)).clamp(0.0, 90.0));
+        let frac = (life_to_armour_rate * ch_res.max(0.0) / 100.0).clamp(0.0, 0.99);
+        let converted = max_life * frac;
+        max_life = (max_life - converted).max(1.0);
+        extra_base_armour = converted * 2.0;
+    }
     snap.max_life = max_life;
 
     let slot_bonus = |sk, k, idx: usize, s: &StatSnapshot| {
@@ -220,12 +241,13 @@ pub(super) fn evaluate_survival(
         slot_bonus(K::SlotEvasionPct, K::Evasion, 1, &snap),
     );
     let v_def = mods.view(TargetSel::Player, &snap);
+    let base_arm_total = build.base_armour + extra_base_armour;
     let (armour, evasion) = if has_ir {
-        let ir = build.base_armour + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);
+        let ir = base_arm_total + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);
         ((v_def.eval(K::Armour, none, ir) + arm_b).max(0.0), 0.0)
     } else {
         (
-            (v_def.eval(K::Armour, none, build.base_armour) + arm_b).max(0.0),
+            (v_def.eval(K::Armour, none, base_arm_total) + arm_b).max(0.0),
             (v_def.eval(K::Evasion, none, build.base_evasion) + eva_b).max(0.0),
         )
     };
@@ -378,12 +400,19 @@ pub(super) fn evaluate_survival(
     };
     let base_mr = max_mana * INHERENT_MANA_REGEN_FRAC_PS;
     let mom_m = if has_mom { 0.5 } else { 1.0 };
-    let mana_regen = (v.eval(K::ManaRegen, none, base_mr) * mom_m * as_mult).max(0.0);
+    let mana_rec_rate = v.mult(K::ManaRecoveryRate, none);
+    let mana_regen =
+        (v.eval(K::ManaRegen, none, base_mr) * mom_m * as_mult * mana_rec_rate).max(0.0);
 
-    let evade_chance = compute_evade_chance(evasion, build.scenario.enemy_accuracy);
+    let evade_chance = if has_us {
+        Some(0.0)
+    } else {
+        compute_evade_chance(evasion, build.scenario.enemy_accuracy)
+    };
+    let block_cap = (INHERENT_BLOCK_CHANCE_MAX + v.base(K::MaxBlock, none)).clamp(0.0, 75.0);
     let block_chance = v
         .eval(K::BlockChance, none, build.base_block_chance)
-        .clamp(0.0, INHERENT_BLOCK_CHANCE_MAX);
+        .clamp(0.0, block_cap);
     let deflect_pct = v.eval(K::DeflectionFromEvasion, none, 0.0).max(0.0);
     let deflect_red = (0.40 + v.eval(K::DeflectedDamagePct, none, 0.0) / 100.0).clamp(0.0, 0.90);
     snap.block_chance = block_chance;
@@ -422,13 +451,19 @@ pub(super) fn evaluate_survival(
         * vu.more(K::MovementSpeed, none);
     let es_delay_speed = (1.0 - vu.inc(K::EsRechargeDelay, none) / 100.0).max(0.1);
     let es_recharge_delay = 4.0 / es_delay_speed;
-    let stun_threshold = vu.eval(K::StunThreshold, none, max_life).max(0.0);
+    let stun_threshold =
+        vu.eval(K::StunThreshold, none, max_life).max(0.0) * if has_us { 2.0 } else { 1.0 };
     let ailment_threshold = vu.eval(K::AilmentThreshold, none, max_life).max(0.0);
     let max_rage = vu.eval(K::MaxRage, none, 30.0).max(0.0);
     let crit_damage_reduction = vu.eval(K::CritDamageReduction, none, 0.0).clamp(0.0, 100.0);
     let life_recoup = vu.eval(K::LifeRecoup, TM::PHYS, 0.0).max(0.0);
     let mana_recoup = vu.eval(K::ManaRecoup, none, 0.0).max(0.0);
     let life_leech_amount = 100.0 * vu.mult(K::LifeLeechAmount, TM::LIFE);
+    let max_ward = vu.eval(K::Ward, none, 0.0).max(0.0);
+    let thorns_damage = vu.eval(K::Thorns, TM::THORNS, 0.0).max(0.0);
+    let reservation_efficiency = 100.0 * vu.mult(K::ReservationEfficiency, none);
+    let flask_recovery_mult = 100.0 * vu.mult(K::FlaskRecovery, TM::FLASK | TM::LIFE);
+    let charm_utility_mult = 100.0 * vu.mult(K::CharmUtility, TM::CHARM);
 
     (
         Survival {
@@ -457,6 +492,11 @@ pub(super) fn evaluate_survival(
             life_recoup,
             mana_recoup,
             life_leech_amount,
+            max_ward,
+            thorns_damage,
+            reservation_efficiency,
+            flask_recovery_mult,
+            charm_utility_mult,
         },
         snap,
     )

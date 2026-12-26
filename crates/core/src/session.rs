@@ -82,6 +82,11 @@ pub enum MetricId {
     FreezeBuildup,
     ArmourBreakAmount,
     SlowPotency,
+    MaxWard,
+    ThornsDamage,
+    ReservationEfficiency,
+    FlaskRecoveryMult,
+    CharmUtilityMult,
 }
 
 /// Incremental CoW patch applied inside `Session::eval_batch` or `Session::apply_patch`.
@@ -470,6 +475,11 @@ fn project_metric(
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount => out.hits.armour_break_amount,
         MetricId::SlowPotency => out.hits.slow_potency,
+        MetricId::MaxWard => out.survival.max_ward,
+        MetricId::ThornsDamage => out.survival.thorns_damage,
+        MetricId::ReservationEfficiency => out.survival.reservation_efficiency,
+        MetricId::FlaskRecoveryMult => out.survival.flask_recovery_mult,
+        MetricId::CharmUtilityMult => out.survival.charm_utility_mult,
     };
     Ok(val)
 }
