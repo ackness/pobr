@@ -2852,3 +2852,33 @@ fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
         );
     }
 }
+
+#[test]
+fn pattern_tails_keep_skill_tags_modes_and_unknown_qualifiers() {
+    let r = Session::open(BuildSpec {
+        active_skill_types: vec!["Projectile".into()],
+        packets: vec![passive_pkt(
+            "tails",
+            &[
+                ("projectile_attack_speed_+%", 20.0),
+                ("projectile_attack_speed_+%_final", 50.0),
+                ("projectile_cast_speed_+%", 100.0),
+                ("projectile_critical_hit_damage_+%", 30.0),
+                ("forked_projectile_damage_+%_final", 40.0),
+                ("projectile_accuracy_rating_+%_final", 10.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[
+        MetricId::MainHandAps,
+        MetricId::MainHandAvgHit,
+        MetricId::CritMult,
+    ]);
+    assert!(!r.complete);
+    assert_eq!(r.coverage_gate.unsupported.len(), 2);
+    approx(r.metrics[&MetricId::MainHandAps], 2.7);
+    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
+    approx(r.metrics[&MetricId::CritMult], 2.3);
+}

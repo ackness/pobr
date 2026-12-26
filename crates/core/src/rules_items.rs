@@ -9,16 +9,7 @@ use crate::rules::{
 use crate::types::DamageType as D;
 
 pub(crate) fn m(target: T, key: K, mode: M, unit: U, req: TM) -> EffectOp {
-    EffectOp::Mod {
-        target,
-        key,
-        mode,
-        unit,
-        req,
-        exc: TM::NONE,
-        expr: ValueExpr::Slot(0),
-        tags: Vec::new(),
-    }
+    mt(target, key, mode, unit, req, Vec::new())
 }
 
 pub(crate) fn mt(target: T, key: K, mode: M, unit: U, req: TM, tags: Vec<Tag>) -> EffectOp {
