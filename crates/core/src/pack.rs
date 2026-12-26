@@ -188,6 +188,12 @@ impl GamePack {
 
     /// Keep the vectors themselves as indexes. Stable order preserves duplicate priorities.
     pub fn sort_for_lookup(&mut self) {
+        self.skill_levels.sort_by(|a, b| {
+            a.effect_id
+                .cmp(&b.effect_id)
+                .then(a.set_index.cmp(&b.set_index))
+                .then(a.level.cmp(&b.level))
+        });
         self.passives.sort_by_key(|n| n.graph_id);
         self.base_items.sort_by(|a, b| a.id.cmp(&b.id));
         self.mods.sort_by(|a, b| a.id.cmp(&b.id));

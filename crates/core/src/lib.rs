@@ -18,6 +18,7 @@ mod rules_passives;
 mod rules_patterns;
 mod rules_supports;
 pub mod session;
+mod session_store;
 pub mod types;
 pub mod wegame;
 
@@ -45,6 +46,7 @@ pub use rules::{
 };
 pub use rules_items::build_default_registry;
 pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};
+pub use session_store::SessionStore;
 pub use types::{
     DamageType, LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
     StatOrigin, StatSlot,

@@ -166,6 +166,7 @@ version = "0.1.0-exp.1"
 dependencies = [
  "pobr-core",
  "pobr-planner",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

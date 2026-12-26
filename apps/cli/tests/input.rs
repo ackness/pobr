@@ -42,6 +42,17 @@ fn rejects_bad_arguments_before_loading_inputs_or_running_commands() {
 }
 
 #[test]
+fn rejects_documents_and_typos_instead_of_calculating_default_values() {
+    for build in [r#"{"base_lfie":1234}"#, r#"{"name":"plan","passives":[]}"#] {
+        let out = run(&["calc", "--compact", "--build", build]);
+        assert_eq!(out.status.code(), Some(3));
+        assert!(out.stdout.is_empty());
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["error"]["kind"], "decode");
+    }
+}
+
+#[test]
 fn evaluates_partial_build_with_global_options_before_or_after_command() {
     for args in [
         ["--compact", "calc", "--build", r#"{"base_life":1234}"#],

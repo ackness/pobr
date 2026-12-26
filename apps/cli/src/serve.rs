@@ -1,15 +1,13 @@
 //! Persistent NDJSON `pobr serve --stdio` server isomorphic to `pobr-wasm`.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use pobr_core::{
-    BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, GamePack, LocaleCode, LocalePack,
-    MetricId, Session, SlotKind, decode_build_code, export_build_code, export_planner_file,
-    import_build_code, import_planner_file, import_wegame_json,
+    BuildDocument, BuildPatch, BuildSpec, LocaleCode, MetricId, SessionStore, SlotKind,
+    decode_build_code, export_build_code, export_planner_file, import_planner_file,
+    import_wegame_json,
 };
 use pobr_planner::tree::{TreeRequest, plan_tree};
 use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_supports, what_if};
@@ -104,49 +102,19 @@ struct StdioResp {
     error: Option<String>,
 }
 
-#[derive(Default)]
-struct ServeState {
-    pack: Option<Arc<GamePack>>,
-    locales: Vec<LocalePack>,
-    decoder: Option<ClipboardDecoder>,
-    sessions: BTreeMap<u32, Session>,
-    next_id: u32,
+fn read_data(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
 }
 
-impl ServeState {
-    fn load_pack_path(&mut self, path: &Path) -> Result<Value, String> {
-        let bytes = fs::read(path).map_err(|e| format!("read pack {}: {e}", path.display()))?;
-        let pack = GamePack::from_json_slice(&bytes)?;
-        let meta = serde_json::to_value(&pack.meta).map_err(|e| e.to_string())?;
-        self.locales.clear();
-        self.decoder = Some(ClipboardDecoder::from_pack(&pack));
-        self.pack = Some(Arc::new(pack));
-        Ok(meta)
-    }
-
-    fn load_locale_pack_path(&mut self, path: &Path) -> Result<Value, String> {
-        let pack = self
-            .pack
-            .as_ref()
-            .ok_or_else(|| "load_pack must be called before load_locale_pack".to_owned())?;
-        let bytes =
-            fs::read(path).map_err(|e| format!("read locale pack {}: {e}", path.display()))?;
-        let lp = LocalePack::from_json_slice(&bytes)?;
-        let meta = serde_json::to_value(&lp.meta).map_err(|e| e.to_string())?;
-        let mut refs: Vec<&LocalePack> = self.locales.iter().collect();
-        refs.push(&lp);
-        let decoder = ClipboardDecoder::from_pack_with_locales(pack, &refs)?;
-        self.locales.push(lp);
-        self.decoder = Some(decoder);
-        Ok(meta)
-    }
+fn value(result: impl Serialize) -> Result<Value, String> {
+    serde_json::to_value(result).map_err(|e| e.to_string())
 }
 
 pub(crate) fn cmd_serve(pack_path: Option<PathBuf>) -> Result<(), CliErr> {
-    let mut state = ServeState::default();
+    let mut state = SessionStore::default();
     if let Some(p) = &pack_path {
-        state
-            .load_pack_path(p)
+        read_data(p)
+            .and_then(|bytes| state.load_pack(&bytes))
             .map_err(|e| CliErr::new(EXIT_DATA, "data", e))?;
     }
 
@@ -166,20 +134,9 @@ pub(crate) fn cmd_serve(pack_path: Option<PathBuf>) -> Result<(), CliErr> {
         }
         let oversized = raw.len() > MAX_STDIO_LINE_BYTES && !raw.ends_with(b"\n");
         if oversized {
-            let mut discard = Vec::new();
-            while reader
-                .by_ref()
-                .take(8192)
-                .read_until(b'\n', &mut discard)
-                .map_err(|e| CliErr::new(1, "io", e.to_string()))?
-                > 0
-            {
-                let done = discard.ends_with(b"\n");
-                discard.clear();
-                if done {
-                    break;
-                }
-            }
+            reader
+                .skip_until(b'\n')
+                .map_err(|e| CliErr::new(1, "io", e.to_string()))?;
         }
         let resp = if oversized || raw.len() > MAX_STDIO_LINE_BYTES {
             StdioResp {
@@ -203,7 +160,7 @@ pub(crate) fn cmd_serve(pack_path: Option<PathBuf>) -> Result<(), CliErr> {
     Ok(())
 }
 
-fn handle_stdio_line(line: &str, state: &mut ServeState) -> StdioResp {
+fn handle_stdio_line(line: &str, state: &mut SessionStore) -> StdioResp {
     let req: StdioReq = match serde_json::from_str(line) {
         Ok(r) => r,
         Err(e) => {
@@ -214,98 +171,59 @@ fn handle_stdio_line(line: &str, state: &mut ServeState) -> StdioResp {
             };
         }
     };
-    let en = state.locales.iter().find(|l| l.meta.lang == "en");
-    let pack = || {
-        state
-            .pack
-            .as_deref()
-            .ok_or_else(|| "pack not loaded".to_owned())
-    };
-    let decoder = || {
-        state
-            .decoder
-            .as_ref()
-            .ok_or_else(|| "pack decoder not ready".to_owned())
-    };
     let res: Result<Value, String> = match req {
-        StdioReq::LoadPack { path } => state.load_pack_path(Path::new(&path)),
-        StdioReq::LoadLocalePack { path } => state.load_locale_pack_path(Path::new(&path)),
-        StdioReq::OpenSession { build } => {
-            let opened = if let Some(pack) = &state.pack {
-                Session::open_with_pack(*build, Arc::clone(pack))
-            } else {
-                Session::open(*build)
-            };
-            opened.map(|s| {
-                state.next_id = state.next_id.wrapping_add(1).max(1);
-                state.sessions.insert(state.next_id, s);
-                json!({"session_id": state.next_id})
-            })
-        }
+        StdioReq::LoadPack { path } => read_data(Path::new(&path))
+            .and_then(|b| state.load_pack(&b))
+            .and_then(value),
+        StdioReq::LoadLocalePack { path } => read_data(Path::new(&path))
+            .and_then(|b| state.load_locale(&b))
+            .and_then(value),
+        StdioReq::OpenSession { build } => state.open(*build).map(|id| json!({"session_id": id})),
         StdioReq::ApplyPatch { session_id, patch } => state
-            .sessions
-            .get_mut(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
-            .map(|s| {
-                s.apply_patch(&patch);
-                json!({"applied": true})
-            }),
+            .apply(session_id, &patch)
+            .map(|()| json!({"applied": true})),
         StdioReq::Eval {
             session_id,
             metrics,
-        } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
-            .map(|s| serde_json::to_value(s.eval(&metrics)).unwrap()),
+        } => state.get(session_id).and_then(|s| value(s.eval(&metrics))),
         StdioReq::EvalBatch {
             session_id,
             patches,
             metrics,
         } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
+            .get(session_id)
             .and_then(|s| s.eval_batch(&patches, &metrics))
-            .map(|b| serde_json::to_value(b).unwrap()),
+            .and_then(value),
         StdioReq::WhatIf {
             session_id,
             patches,
             metrics,
         } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
-            .map(|s| serde_json::to_value(what_if(s, &patches, &metrics)).unwrap()),
+            .get(session_id)
+            .and_then(|s| value(what_if(s, &patches, &metrics))),
         StdioReq::PlanSupports {
             session_id,
             candidates,
             metric,
             top_k,
         } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
-            .map(|s| serde_json::to_value(rank_supports(s, &candidates, metric, top_k)).unwrap()),
+            .get(session_id)
+            .and_then(|s| value(rank_supports(s, &candidates, metric, top_k))),
         StdioReq::PlanTree {
             session_id,
             request,
         } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
+            .get(session_id)
             .and_then(|s| plan_tree(s, *request))
-            .and_then(|tree| serde_json::to_value(tree).map_err(|e| e.to_string())),
+            .and_then(value),
         StdioReq::PlanPassives {
             session_id,
             candidates,
             metric,
             top_k,
         } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
-            .map(|s| serde_json::to_value(rank_passives(s, &candidates, metric, top_k)).unwrap()),
+            .get(session_id)
+            .and_then(|s| value(rank_passives(s, &candidates, metric, top_k))),
         StdioReq::PlanBaseItems {
             session_id,
             slot,
@@ -313,43 +231,31 @@ fn handle_stdio_line(line: &str, state: &mut ServeState) -> StdioResp {
             metric,
             top_k,
         } => state
-            .sessions
-            .get(&session_id)
-            .ok_or_else(|| format!("unknown session {session_id}"))
-            .map(|s| {
-                serde_json::to_value(rank_base_items(s, slot, &candidates, metric, top_k)).unwrap()
-            }),
+            .get(session_id)
+            .and_then(|s| value(rank_base_items(s, slot, &candidates, metric, top_k))),
         StdioReq::DecodeItem { text, locale, slot } => state
-            .decoder
-            .as_ref()
-            .ok_or_else(|| "pack not loaded (--pack or load_pack required)".into())
+            .decoder()
             .and_then(|d| d.decode_block(&text, locale, slot))
-            .map(|v| serde_json::to_value(v).unwrap()),
-        StdioReq::DecodeCode { code } => {
-            decode_build_code(&code).map(|v| serde_json::to_value(v).unwrap())
-        }
-        StdioReq::ImportBuildCode { code } => {
-            import_build_code(&code, state.pack.as_deref(), state.decoder.as_ref())
-                .map(|v| serde_json::to_value(v).unwrap())
-        }
-        StdioReq::ExportBuildCode(doc) => pack()
-            .and_then(|p| export_build_code(*doc, p, en, decoder()?))
+            .and_then(value),
+        StdioReq::DecodeCode { code } => decode_build_code(&code).and_then(value),
+        StdioReq::ImportBuildCode { code } => state.import_code(&code).and_then(value),
+        StdioReq::ExportBuildCode(doc) => state
+            .pack()
+            .and_then(|p| export_build_code(*doc, p, state.locale("en"), state.decoder()?))
             .map(Value::String),
-        StdioReq::ImportPlannerFile { json } => pack()
-            .and_then(|p| import_planner_file(&json, p, en))
-            .map(|v| json!(v)),
-        StdioReq::ExportPlannerFile(doc) => pack()
-            .and_then(|p| export_planner_file(*doc, p, en))
-            .map(|v| json!(v)),
-        StdioReq::ImportWegame { json } => {
-            let zh_cn = state.locales.iter().find(|l| l.meta.lang == "zh-CN");
-            pack()
-                .and_then(|p| import_wegame_json(&json, p, zh_cn, decoder()?))
-                .map(|v| json!(v))
-        }
-        StdioReq::CloseSession { session_id } => {
-            Ok(json!({"closed": state.sessions.remove(&session_id).is_some()}))
-        }
+        StdioReq::ImportPlannerFile { json } => state
+            .pack()
+            .and_then(|p| import_planner_file(&json, p, state.locale("en")))
+            .and_then(value),
+        StdioReq::ExportPlannerFile(doc) => state
+            .pack()
+            .and_then(|p| export_planner_file(*doc, p, state.locale("en")))
+            .and_then(value),
+        StdioReq::ImportWegame { json } => state
+            .pack()
+            .and_then(|p| import_wegame_json(&json, p, state.locale("zh-CN"), state.decoder()?))
+            .and_then(value),
+        StdioReq::CloseSession { session_id } => Ok(json!({"closed": state.close(session_id)})),
     };
     match res {
         Ok(v) => StdioResp {

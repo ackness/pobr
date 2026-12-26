@@ -200,7 +200,6 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             })?;
         }
     }
-    out.sort_by_key(|n| n.graph_id);
     Ok(out)
 }
 
@@ -472,12 +471,6 @@ fn compile_skill_levels(
             }
         }
     }
-    out.sort_by(|a, b| {
-        a.effect_id
-            .cmp(&b.effect_id)
-            .then(a.set_index.cmp(&b.set_index))
-            .then(a.level.cmp(&b.level))
-    });
     Ok(out)
 }
 

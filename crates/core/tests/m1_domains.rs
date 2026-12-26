@@ -26,11 +26,17 @@ fn pack_lookups_are_independent_of_input_order() {
         .find(|s| s.is_primary)
         .unwrap()
         .clone();
+    let level = pack.skill_levels[0].clone();
+    pack.skill_levels.reverse();
     pack.passives.reverse();
     pack.base_items.reverse();
     pack.mods.reverse();
     pack.skill_sets.reverse();
     pack.sort_for_lookup();
+    assert_eq!(
+        pack.find_skill_level(&level.effect_id, level.set_index, level.level),
+        Some(&level)
+    );
     assert_eq!(pack.passive(node.graph_id), Some(&node));
     assert_eq!(pack.base_item(&item.id), Some(&item));
     assert_eq!(pack.item_mod(&modifier.id), Some(&modifier));
@@ -296,4 +302,45 @@ fn planner_v1_ids_hints_and_invalid_files() {
         bad[key] = value;
         assert!(import(&bad.to_string()).is_err(), "accepted {key}");
     }
+}
+
+#[test]
+fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
+    let mut store = pobr_core::SessionStore::default();
+    let pack = fs::read(env::var("POBR_NEXT_PACK").unwrap()).unwrap();
+    let tw = fs::read(env::var("POBR_NEXT_LOCALE_TW").unwrap()).unwrap();
+    assert!(store.load_locale(&tw).is_err());
+    store.load_pack(&pack).unwrap();
+    let id = store.open(BuildSpec::default()).unwrap();
+    let original = store.get(id).unwrap().pack().unwrap().clone();
+    store.load_locale(&tw).unwrap();
+    let decode = |store: &pobr_core::SessionStore| {
+        store.decoder().unwrap().decode_line(
+            "增加20%攻擊速度",
+            LocaleCode::ZhTw,
+            SlotKind::WeaponMain,
+        )
+    };
+    let mut replacement = LocalePack::from_json_slice(&tw).unwrap();
+    replacement.csd.clear();
+    let valid = serde_json::to_vec(&replacement).unwrap();
+    replacement.meta.game_patch = "mismatch".into();
+    assert!(
+        store
+            .load_locale(&serde_json::to_vec(&replacement).unwrap())
+            .is_err()
+    );
+    assert!(matches!(decode(&store), LineDecode::Resolved(_)));
+    store.load_locale(&valid).unwrap();
+    assert!(matches!(decode(&store), LineDecode::Unmatched { .. }));
+    store.load_pack(&pack).unwrap();
+    assert!(store.locale("zh-TW").is_none());
+    assert!(std::sync::Arc::ptr_eq(
+        &original,
+        store.get(id).unwrap().pack().unwrap()
+    ));
+    assert!(!std::ptr::eq(original.as_ref(), store.pack().unwrap()));
+    assert!(store.close(id));
+    assert!(store.get(id).is_err());
+    assert!(!store.close(id));
 }

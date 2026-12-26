@@ -80,18 +80,27 @@ impl ClipboardDecoder {
         pack: &GamePack,
         locales: &[&crate::LocalePack],
     ) -> Result<Self, String> {
-        let (mut decoder, local_map) = (Self::from_pack(pack), pack_local_map(pack));
+        let mut decoder = Self::from_pack(pack);
         for lp in locales {
-            lp.validate_against(pack)?;
-            let loc = match lp.meta.lang.as_str() {
-                "en" => LocaleCode::En,
-                "zh-CN" => LocaleCode::ZhCn,
-                "zh-TW" => LocaleCode::ZhTw,
-                other => return Err(format!("unsupported locale-pack lang '{other}'")),
-            };
-            decoder.add_locale_templates(loc, &lp.csd, &local_map);
+            decoder.add_locale(pack, lp)?;
         }
         Ok(decoder)
+    }
+
+    pub(crate) fn add_locale(
+        &mut self,
+        pack: &GamePack,
+        lp: &crate::LocalePack,
+    ) -> Result<(), String> {
+        lp.validate_against(pack)?;
+        let loc = match lp.meta.lang.as_str() {
+            "en" => LocaleCode::En,
+            "zh-CN" => LocaleCode::ZhCn,
+            "zh-TW" => LocaleCode::ZhTw,
+            other => return Err(format!("unsupported locale-pack lang '{other}'")),
+        };
+        self.add_locale_templates(loc, &lp.csd, &pack_local_map(pack));
+        Ok(())
     }
 
     pub fn add_locale_templates(
@@ -397,7 +406,9 @@ fn compile_csd_record(
         {
             continue;
         }
-        if let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl) {
+        if let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl)
+            && placeholder_indices.iter().all(|&i| i < rec.ids.len())
+        {
             out.push(CompiledTemplate {
                 ids: rec.ids.clone(),
                 is_local: is_local.clone(),
@@ -468,7 +479,11 @@ fn match_template(tpl: &CompiledTemplate, norm: &str) -> Option<Vec<f64>> {
     if tpl.placeholder_indices.is_empty() {
         return rest.is_empty().then(Vec::new);
     }
-    let mut values = vec![0.0; tpl.placeholder_indices.iter().copied().max().unwrap_or(0) + 1];
+    // Numeric-first templates share an empty prefix. Reject suffix misses before allocating.
+    if !rest.ends_with(tpl.literals.last()?.as_str()) {
+        return None;
+    }
+    let mut values = vec![0.0; *tpl.placeholder_indices.iter().max()? + 1];
     for (pos, &slot_idx) in tpl.placeholder_indices.iter().enumerate() {
         let next_lit = &tpl.literals[pos + 1];
         let num_str = if next_lit.is_empty() {
