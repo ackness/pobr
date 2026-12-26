@@ -607,9 +607,6 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_base_stun_duration_+%", K::StunBuildup, M::Inc, U::PercentPoints, TM::NONE),
         ("local_hit_damage_stun_multiplier_+%", K::StunBuildup, M::Inc, U::PercentPoints, TM::NONE),
     ])?;
-    reg.register_single("local_additional_attack_chain_chance_%", vec![
-        mt(T::Player, K::ProjectileChains, M::Base, U::Flat, TM::ATTACK | TM::PROJECTILE, vec![Tag::Scale(0.01)]),
-    ])?;
     // PoB2 already bakes socketed augment scaling into exported `{rune}` lines; avoid double-scaling.
     reg.register_single("local_socketed_items_effect_+%", vec![EffectOp::NoCombatEffect])?;
     reg.register_single("local_display_socketed_gems_damage_+%_final_while_on_low_life", vec![mc(T::SelfItem, K::Unmodeled, M::More, U::PercentPoints, TM::NONE, C::OnLowLife)])?;
@@ -728,12 +725,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("melee_attacks_number_of_additional_projectiles", K::ExtraProjectileChance, M::Base, U::Flat, TM::MELEE),
         ("grenade_skill_number_of_additional_projectiles", K::ExtraProjectileChance, M::Base, U::Flat, TM::GRENADE),
         ("spell_skills_fire_2_additional_projectiles_final_chance_%", K::ExtraProjectileChance, M::Base, U::PercentPoints, TM::SPELL),
-        ("base_chance_to_pierce_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("projectile_base_number_of_targets_to_pierce", K::ProjectileChains, M::Base, U::Flat, TM::PROJECTILE),
-        ("base_additional_chain_chance_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("projectile_chance_to_chain_1_extra_time_from_terrain_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("chance_to_fork_extra_projectile_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
-        ("projectile_chance_to_fork_%", K::ProjectileChains, M::Base, U::PercentPoints, TM::PROJECTILE),
         ("your_slam_aftershock_chance_%", K::AftershockChance, M::Base, U::PercentPoints, TM::SLAM),
         ("armour_break_amount_+%", K::ArmourBreakAmount, M::Inc, U::PercentPoints, TM::NONE),
         ("broken_armour_and_sundered_armour_debuff_effect_+%", K::ArmourBreakAmount, M::Inc, U::PercentPoints, TM::NONE),
@@ -969,7 +960,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("leech_%_blood_loss_of_target_on_kill", K::LifeLeechAmount, M::Inc, U::PercentPoints, TM::LIFE),
         ("titan_maximum_life_+%_final", K::Life, M::More, U::PercentPoints, TM::NONE),
         ("base_intimidate_effect_+%", K::IntimidateEffect, M::Inc, U::PercentPoints, TM::NONE),
-        ("arrow_base_number_of_targets_to_pierce", K::ProjectileChains, M::Base, U::Flat, TM::BOW | TM::PROJECTILE),
     ])?;
     reg.register_single(
         "resolute_technique",

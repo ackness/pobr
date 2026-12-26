@@ -445,7 +445,6 @@ pub(crate) fn resolve_pattern_stat(
                 | "you_have_packleader_buff"
                 | "eviscerate_number_of_flickers_per_frenzy_charges_consumed"
                 | "each_arrow_fired_gains_random_perdandus_prefix"
-                | "support_fork_forked_projectile_damage_+%_final"
                 | "is_source_of_chaining_lightning_damage"
                 | "link_skills_grant_random_linked_minion_rare_monster_mods_on_kill_centiseconds"
         )

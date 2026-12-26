@@ -488,7 +488,6 @@ pub enum FlagId {
     AvatarOfFire,
     ManaRegenToManaFlask,
     LifeFlaskRecoversEs,
-    ProjectilesFork,
     CannotFreeze,
     NoExtraCritDamageTaken,
     AlwaysLowLife,

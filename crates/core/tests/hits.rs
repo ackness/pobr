@@ -2788,3 +2788,67 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     approx(r.metrics[&MetricId::FlaskLifeRecoveryRateMult], 140.0);
     approx(r.metrics[&MetricId::FlaskManaRecoveryRateMult], 100.0);
 }
+
+#[test]
+fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
+    let unsupported = [
+        "projectiles_fork",
+        "projectile_chance_to_fork_%",
+        "chance_to_fork_extra_projectile_%",
+        "support_fork_forked_projectile_damage_+%_final",
+        "always_pierce",
+        "base_chance_to_pierce_%",
+        "projectile_base_number_of_targets_to_pierce",
+        "arrow_base_number_of_targets_to_pierce",
+        "base_additional_chain_chance_%",
+        "local_additional_attack_chain_chance_%",
+        "projectile_chance_to_chain_1_extra_time_from_terrain_%",
+    ];
+    let r = Session::open(BuildSpec {
+        active_skill_types: vec!["Projectile".into()],
+        packets: vec![
+            passive_pkt("chains", &[("number_of_chains", 2.0)]),
+            passive_pkt("other", &unsupported.map(|s| (s, 25.0))),
+        ],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::ProjectileChains, MetricId::MainHandAvgHit]);
+    assert!(!r.complete);
+    assert_eq!(
+        r.coverage_gate
+            .unsupported
+            .iter()
+            .map(|u| u.stat_id.as_str())
+            .collect::<Vec<_>>(),
+        unsupported
+    );
+    approx(r.metrics[&MetricId::ProjectileChains], 2.0);
+    approx(r.metrics[&MetricId::MainHandAvgHit], 150.0);
+
+    let Some(pack) = load_pack() else { return };
+    let r = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![9151],
+            skill_level: Some(("SparkPlayer".into(), 20)),
+            linked_supports: vec!["SupportForkPlayer".into()],
+            ..Default::default()
+        },
+        pack,
+    )
+    .unwrap()
+    .eval(&[MetricId::ProjectileChains]);
+    assert!(!r.complete);
+    approx(r.metrics[&MetricId::ProjectileChains], 0.0);
+    for id in [
+        "chance_to_fork_extra_projectile_%",
+        "projectiles_fork",
+        "support_fork_forked_projectile_damage_+%_final",
+    ] {
+        assert!(
+            r.coverage_gate.unsupported.iter().any(|u| u.stat_id == id),
+            "{:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+}

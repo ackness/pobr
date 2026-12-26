@@ -878,30 +878,8 @@ pub(crate) fn register_conversion_and_support_families(
         )?;
     }
     reg.register_single(
-        "projectiles_fork",
-        vec![mflag(
-            T::SupportedSkill,
-            F::ProjectilesFork,
-            TM::PROJECTILE,
-            vec![],
-        )],
-    )?;
-    reg.register_single(
         "never_freeze",
         vec![mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![])],
-    )?;
-    reg.register_single(
-        "always_pierce",
-        vec![EffectOp::Mod {
-            target: T::SupportedSkill,
-            key: K::ProjectileChains,
-            mode: M::Base,
-            unit: U::Flat,
-            req: TM::PROJECTILE,
-            exc: TM::NONE,
-            expr: crate::rules::ValueExpr::Const(1.0),
-            tags: vec![],
-        }],
     )?;
     reg.register_single(
         "projectiles_nova",
