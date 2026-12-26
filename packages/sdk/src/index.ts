@@ -201,6 +201,7 @@ export interface FlaskReport {
 export interface EvalReport {
   flasks?: FlaskReport[];
   buff_stats?: Record<string, Record<string, number>>;
+  self_effects?: Record<string, Record<string, number>>;
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;

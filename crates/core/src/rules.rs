@@ -100,6 +100,16 @@ impl TagMask {
     pub const ENDURANCE: Self = Self(1 << 73);
     pub const HERALD: Self = Self(1 << 74);
     pub const GLORY: Self = Self(1 << 75);
+    pub const NON_DAMAGING_AILMENT: Self = Self(1 << 76);
+
+    pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
+        ("chill", Self::CHILL),
+        ("freeze", Self::FREEZE),
+        ("ignite", Self::IGNITE),
+        ("shock", Self::SHOCK),
+        ("bleed", Self::BLEED),
+        ("poison", Self::POISON),
+    ];
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
     /// Offering (17), Crush (57), Daze..Onslaught (59..=60).
@@ -569,6 +579,9 @@ pub enum ModKey {
     WardFromBodyDef,
     FreezeThreshold,
     SelfAilmentDuration,
+    SelfAilmentEffect,
+    StunRecovery,
+    SlowEffectOnSelf,
     SelfAilmentAvoidance,
     SelfImmunity,
     // Recovery & utility
@@ -968,6 +981,16 @@ impl BindingRegistry {
     }
     pub(crate) fn single_ops(&self, id: &str) -> Option<&[EffectOp]> {
         self.single.get(id).map(Vec::as_slice)
+    }
+    pub(crate) fn grants_player_buff(&self, id: &str) -> bool {
+        matches!(
+            self.single_ops(id),
+            Some([EffectOp::Mod {
+                target: TargetSel::Player,
+                key: ModKey::SelfAilmentDuration | ModKey::Damage,
+                ..
+            }])
+        ) && id.contains("_spirit_cost_")
     }
     pub fn single_count(&self) -> usize {
         self.single.len()

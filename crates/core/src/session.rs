@@ -247,6 +247,8 @@ pub struct EvalReport {
     pub flasks: Vec<crate::FlaskReport>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub buff_stats: BTreeMap<String, BTreeMap<String, f64>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub self_effects: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 /// Compact batch evaluation output for planners, `what-if`, `verify`, and `ablate`.
@@ -411,6 +413,7 @@ impl Session {
             map.insert(m, val);
         }
         EvalReport {
+            self_effects: out.self_effects(),
             source_stats,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,

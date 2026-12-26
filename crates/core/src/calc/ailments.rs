@@ -7,6 +7,8 @@
 //!   chances.
 //! - `FlagId::AllDamageCanPoison` lets all 5 damage types contribute to Poison base hit.
 
+use std::collections::BTreeMap;
+
 use super::mod_store::StatSnapshot;
 use super::{ActorInputs, AilmentsDot, BuildSpec, HandHits, Rates};
 use crate::rules::{FlagId, ModKey, ScenarioVar, TagMask, TargetSel};
@@ -313,5 +315,38 @@ pub(super) fn compute_ailments_dot(
         shock_duration,
         freeze_duration,
         charm_ignite_dps,
+    }
+}
+
+impl super::StageOutputs {
+    // A chill modifier cannot affect freeze, nor does stun recovery shorten ailments.
+    pub(crate) fn self_effects(&self) -> BTreeMap<String, BTreeMap<String, f64>> {
+        use {ModKey as K, TagMask as T};
+        let p = self.actors.mods.view(TargetSel::Player, &self.snapshot);
+        let mut rows = BTreeMap::<String, BTreeMap<String, f64>>::new();
+        let mut put = |name: &str, key: &str, value, neutral| {
+            if value != neutral {
+                rows.entry(name.to_owned())
+                    .or_default()
+                    .insert(key.to_owned(), value);
+            }
+        };
+        for (name, tag) in T::AILMENTS {
+            let category = match tag {
+                T::BLEED | T::POISON => T::DAMAGING_AILMENT,
+                T::IGNITE => T::DAMAGING_AILMENT | T::ELEM,
+                _ => T::NON_DAMAGING_AILMENT | T::ELEM,
+            };
+            let ctx = tag | category | T::AILMENT;
+            let mult = |k| 100. * p.mult(k, ctx);
+            put(name, "duration_mult", mult(K::SelfAilmentDuration), 100.);
+            put(name, "effect_mult", mult(K::SelfAilmentEffect), 100.);
+            let avoid = p.base(K::SelfAilmentAvoidance, ctx).clamp(0., 100.);
+            put(name, "avoidance_pct", avoid, 0.);
+        }
+        let mult = |k| 100. * p.mult(k, T::NONE);
+        put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
+        put("slow", "effect_mult", mult(K::SlowEffectOnSelf), 100.);
+        rows
     }
 }

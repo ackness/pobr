@@ -3765,6 +3765,18 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         RemnantEffectMult,
     ];
     let base = session(&b).eval(metrics);
+    let mut solo = b.clone();
+    solo.linked_supports
+        .push("SupportUhtredExodusPlayer".into());
+    let higher = session(&solo).eval(metrics);
+    assert!(higher.complete && higher.metrics[&CombinedDps] > base.metrics[&CombinedDps]);
+    solo.linked_supports
+        .push("SupportRapidCastingPlayerTwo".into());
+    approx(
+        session(&solo).eval(metrics).metrics[&CombinedDps],
+        base.metrics[&CombinedDps] * 1.2,
+        1e-6,
+    );
     b.active_buff_supports = [
         (curse, area),
         (curse, "SupportRitualisticCursePlayer"),
@@ -3887,6 +3899,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         active_buff_qualities: vec![("BlinkReservationPlayer".into(), 20)],
         active_buff_supports: [
             ("GhostDancePlayer", "SupportDirestrikePlayerTwo"),
+            ("GhostDancePlayer", "SupportCoolheadedPlayer"),
             ("BlinkReservationPlayer", "SupportCooldownRecoveryPlayerTwo"),
             ("BlinkReservationPlayer", "SupportSecondWindPlayerTwo"),
             ("WindDancerPlayer", "SupportMagnifiedAreaPlayerTwo"),
@@ -3901,6 +3914,9 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
             slots: [
                 ("presence_area_+%", 20.),
                 ("unique_double_presence_radius", 1.),
+                ("self_elemental_status_duration_-%", 20.),
+                ("base_avoid_chill_%", 35.),
+                ("chill_effectiveness_on_self_+%", -25.),
             ]
             .map(|(id, value)| StatSlot {
                 stat_id: id.into(),
@@ -3946,6 +3962,12 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         ],
         metrics,
     );
+    assert_eq!(r.self_effects["ignite"]["duration_mult"], 40.);
+    assert_eq!(r.self_effects["chill"]["duration_mult"], 80.);
+    assert_eq!(r.self_effects["chill"]["effect_mult"], 75.);
+    assert_eq!(r.self_effects["chill"]["avoidance_pct"], 35.);
+    assert!(!r.self_effects.contains_key("poison"));
+    assert_eq!(removed.self_effects["ignite"]["duration_mult"], 80.);
     assert!(boosted.metrics[&CombinedDps] > r.metrics[&CombinedDps]);
     approx(removed.metrics[&CombinedDps], r.metrics[&CombinedDps], 1e-6);
 }

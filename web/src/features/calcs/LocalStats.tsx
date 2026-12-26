@@ -50,6 +50,9 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
         },
       ],
     ))}
+    {section(t("local.self_effects"), Object.entries(report.self_effects ?? {}).map(
+      ([id, stats]) => [id, t(`charm.${id}` as TranslationKey), stats],
+    ))}
     {section(t("local.buffs"), Object.entries(report.buff_stats ?? {}).map(
       ([id, stats]) => [id, localizeSkill(id), stats],
     ))}

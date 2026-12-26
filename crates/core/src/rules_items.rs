@@ -51,6 +51,7 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     register_attribute_pool_and_defence(&mut reg)?;
     register_local_item_stats(&mut reg)?;
     register_offence_and_skill_stats(&mut reg)?;
+    register_self_ailments(&mut reg)?;
     register_recovery_and_utility_stats(&mut reg)?;
     register_minion_and_ally_stats(&mut reg)?;
     register_conditional_and_scaling_stats(&mut reg)?;
@@ -59,6 +60,43 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     crate::rules_passives::register_passive_and_defence_rules(&mut reg)?;
     crate::rules_supports::register_supports(&mut reg)?;
     Ok(reg)
+}
+
+fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (name, tag) in TM::AILMENTS {
+        let mut bind =
+            |id, key, mode, unit| reg.register_single(id, vec![m(T::Player, key, mode, unit, tag)]);
+        bind(
+            format!("base_avoid_{name}_%"),
+            K::SelfAilmentAvoidance,
+            M::Base,
+            U::PercentPoints,
+        )?;
+        if matches!(tag, TM::BLEED | TM::POISON) {
+            bind(
+                format!("self_{name}_duration_+%"),
+                K::SelfAilmentDuration,
+                M::Inc,
+                U::PercentPoints,
+            )?;
+            continue;
+        }
+        bind(
+            format!("base_self_{name}_duration_-%"),
+            K::SelfAilmentDuration,
+            M::Inc,
+            U::NegatedPercent,
+        )?;
+        if tag != TM::CHILL {
+            bind(
+                format!("support_{name}_protection_spirit_cost_{name}_duration_on_self_+%_final"),
+                K::SelfAilmentDuration,
+                M::More,
+                U::PercentPoints,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[rustfmt::skip]
@@ -109,7 +147,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("stun_threshold_+%", K::StunThreshold, M::Inc, U::PercentPoints, TM::NONE),
         ("ailment_threshold_+", K::AilmentThreshold, M::Base, U::Flat, TM::NONE),
         ("ailment_threshold_+%", K::AilmentThreshold, M::Inc, U::PercentPoints, TM::NONE),
-        ("avoid_all_elemental_status_%", K::AilmentThreshold, M::Base, U::PercentPoints, TM::AILMENT),
+        ("avoid_all_elemental_status_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::ELEM),
         ("base_avoid_stun_%", K::StunThreshold, M::Base, U::PercentPoints, TM::NONE),
         ("chaos_damage_taken_over_time_+%", K::DamageTaken, M::Inc, U::PercentPoints, TM::CHAOS),
         ("curse_effect_on_self_+%", K::CurseEffectOnSelf, M::Inc, U::PercentPoints, TM::NONE),
@@ -334,7 +372,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("archon_effect_on_you_+%", K::ArchonEffect, M::Inc, U::PercentPoints, TM::ARCHON),
         ("archon_effect_on_you_+%_final_from_passive", K::ArchonEffect, M::More, U::PercentPoints, TM::ARCHON),
         ("arcane_surge_effect_on_self_+%", K::BuffEffect, M::Inc, U::PercentPoints, TM::ARCANE_SURGE),
-        ("base_slow_potency_+%", K::SlowPotency, M::Inc, U::PercentPoints, TM::NONE),
+        ("base_slow_potency_+%", K::SlowEffectOnSelf, M::Inc, U::PercentPoints, TM::NONE),
         ("debuff_time_passed_+%", K::SkillDuration, M::Inc, U::PercentPoints, TM::NONE),
         ("created_remnants_have_%_chance_to_duplicate_pick_up_results", K::DuplicateRemnantPickupChance, M::Base, U::PercentPoints, TM::NONE),
         ("additional_maximum_infusion_stacks", K::ComboInfusionBonus, M::Base, U::Flat, TM::NONE),
@@ -381,17 +419,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("local_non_unique_item_explicit_prefix_mod_magnitudes_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("local_rune_effect_+%", K::Unmodeled, M::Inc, U::PercentPoints, TM::NONE),
         ("local_additional_charm_slots", K::Unmodeled, M::Base, U::Flat, TM::CHARM),
-        ("base_avoid_chill_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::CHILL),
-        ("base_avoid_freeze_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::FREEZE),
-        ("base_avoid_ignite_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::IGNITE),
-        ("base_avoid_shock_%", K::SelfAilmentAvoidance, M::Base, U::PercentPoints, TM::SHOCK),
-        ("base_self_chill_duration_-%", K::SelfAilmentDuration, M::Inc, U::NegatedPercent, TM::CHILL),
-        ("base_self_freeze_duration_-%", K::SelfAilmentDuration, M::Inc, U::NegatedPercent, TM::FREEZE),
-        ("base_self_ignite_duration_-%", K::SelfAilmentDuration, M::Inc, U::NegatedPercent, TM::IGNITE),
-        ("base_self_shock_duration_-%", K::SelfAilmentDuration, M::Inc, U::NegatedPercent, TM::SHOCK),
         ("base_all_ailment_duration_on_self_+%", K::SelfAilmentDuration, M::Inc, U::PercentPoints, TM::AILMENT),
-        ("self_bleed_duration_+%", K::SelfAilmentDuration, M::Inc, U::PercentPoints, TM::BLEED),
-        ("self_poison_duration_+%", K::SelfAilmentDuration, M::Inc, U::PercentPoints, TM::POISON),
         ("cannot_be_poisoned", K::SelfImmunity, M::Base, U::Flat, TM::POISON),
         ("base_immune_to_chill", K::SelfImmunity, M::Base, U::Flat, TM::CHILL),
         ("base_cannot_be_frozen", K::SelfImmunity, M::Base, U::Flat, TM::FREEZE),

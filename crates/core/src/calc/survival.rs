@@ -725,9 +725,9 @@ pub(super) fn evaluate_survival(
     };
     let self_ail_ctx =
         TM::AILMENT | TM::CHILL | TM::FREEZE | TM::IGNITE | TM::SHOCK | TM::BLEED | TM::POISON;
-    let self_ailment_duration_mult = 100.0 * vu.mult(K::SelfAilmentDuration, self_ail_ctx);
+    let self_ailment_duration_mult = 100.0 * vu.mult(K::SelfAilmentDuration, TM::AILMENT);
     let self_ailment_avoidance = vu
-        .eval(K::SelfAilmentAvoidance, self_ail_ctx, 0.0)
+        .eval(K::SelfAilmentAvoidance, TM::AILMENT | TM::ELEM, 0.0)
         .clamp(0.0, 100.0);
     let self_immunity_count = vu.base(K::SelfImmunity, self_ail_ctx).max(0.0);
     let curse_effect_on_self = (100.0 + vu.inc(K::CurseEffectOnSelf, none)).max(0.0);

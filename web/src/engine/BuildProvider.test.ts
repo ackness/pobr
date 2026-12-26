@@ -149,6 +149,7 @@ for (const [format, code, first, second, packet] of [
         evaluated.push(build);
         return {
           metrics: { combined_dps: 123.75 },
+          self_effects: { chill: { duration_mult: 58, avoidance_pct: 31 } },
           buff_stats: { Buff: { interval_seconds: 7.2142857, area_mult: 145 } },
           flasks: [{
             base_index: 1, base_id: "Charm", trigger: "freeze", triggered: true,
@@ -211,6 +212,8 @@ for (const [format, code, first, second, packet] of [
       expect(container.textContent).toContain("7.21");
       expect(container.textContent).toContain("145%");
       expect(container.textContent).toContain("120%");
+      expect(container.textContent).toContain("58%");
+      expect(container.textContent).toContain("31%");
       expect(container.textContent).toContain(MESSAGES.en["charm.freeze"]);
       await act(async () => ctx.undo());
       expect(ctx.build).toEqual(swapped);

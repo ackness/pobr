@@ -675,6 +675,15 @@ fn eval_skill_type_rpn(types: &BTreeSet<&str>, tokens: &[String], empty_val: boo
     stack.into_iter().any(|b| b)
 }
 
+fn other_supports_required(id: &str) -> Option<usize> {
+    match id.strip_prefix("supported_active_skill_gem_level_+_if_")? {
+        "no_other_supports" => Some(0),
+        "one_other_support" => Some(1),
+        "two_other_supports" => Some(2),
+        _ => None,
+    }
+}
+
 fn gem_lv_matches(stem: &str, has: &dyn Fn(&str) -> bool) -> Option<bool> {
     const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
     const ELEMS: &str = "fire|cold|lightning|chaos|physical";
@@ -2216,11 +2225,18 @@ impl<'a> ResolveCtx<'a> {
                 fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
                 continue;
             }
-            let slots = collect_skill_slots(set, lv_stats, false);
+            let mut slots = collect_skill_slots(set, lv_stats, false);
             if slots.is_empty() {
                 fl(self.unsup, idx, &sid, 0.0, "empty_support_effect");
                 continue;
             }
+            slots.retain_mut(|slot| {
+                let Some(required) = other_supports_required(&slot.stat_id) else {
+                    return true;
+                };
+                slot.stat_id = "supported_active_skill_gem_level_+".into();
+                all_sets.len() == required + 1
+            });
             let id = format!("linked_support:{idx}:{sid}");
             self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
         }
@@ -2297,8 +2313,10 @@ impl<'a> ResolveCtx<'a> {
                         continue;
                     }
                     match id {
-                        "support_attack_damage_spirit_cost_attack_damage_+%_on_low_life"
-                            if eligible && has("Persistent") && has("Buff") =>
+                        _ if eligible
+                            && has("Persistent")
+                            && has("Buff")
+                            && self.registry.grants_player_buff(id) =>
                         {
                             if global_supports.insert(sup) {
                                 player.push(slot);
@@ -2318,13 +2336,10 @@ impl<'a> ResolveCtx<'a> {
                         "supported_active_skill_gem_quality_%" => {
                             bonus.quality = bonus.quality.saturating_add(v as u16)
                         }
-                        "supported_active_skill_gem_level_+_if_two_other_supports"
-                            if count != 3 => {}
-                        "supported_active_skill_gem_level_+_if_one_other_support" if count != 2 => {
-                        }
-                        "supported_active_skill_gem_level_+_if_two_other_supports"
-                        | "supported_active_skill_gem_level_+_if_one_other_support" => {
-                            bonus.level = bonus.level.saturating_add(v as u16)
+                        _ if eligible && let Some(required) = other_supports_required(id) => {
+                            if count == required + 1 {
+                                bonus.level = bonus.level.saturating_add(v as u16)
+                            }
                         }
                         "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                             if self.out.life_reserved_groups.iter().any(
