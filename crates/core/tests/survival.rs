@@ -2,30 +2,10 @@
 //! block chance & PoE2 50% inherent cap, life/mana regen, explicit-scenario EHP, and honesty
 //! about absent inputs.
 
-use std::env;
-use std::fs;
-use std::sync::Arc;
+mod common;
+use common::{eval_pack, load_pack, passive_pkt};
 
-use pobr_core::{
-    BuildSpec, ConditionKey, GamePack, MetricId, Provenance, ScenarioInput, Session, SourceDomain,
-    SourceInstanceId, SourcePacket, StatSlot,
-};
-
-fn pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
-    SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Passive,
-        slots: stats
-            .iter()
-            .map(|(s, v)| StatSlot {
-                stat_id: (*s).into(),
-                value: *v,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    }
-}
+use pobr_core::{BuildSpec, ConditionKey, MetricId, ScenarioInput, Session};
 
 fn approx(actual: f64, expected: f64, eps: f64) {
     assert!(
@@ -105,13 +85,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
 
 #[test]
 fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
-    let Ok(pack_path) = env::var("POBR_NEXT_PACK") else {
-        return;
-    };
-    let pack = Arc::new(
-        GamePack::from_json_slice(&fs::read(&pack_path).expect("read game-pack"))
-            .expect("parse game-pack"),
-    );
+    let Some(pack) = load_pack() else { return };
     let m90 = pack
         .monster_levels
         .iter()
@@ -127,9 +101,7 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
         },
         ..Default::default()
     };
-    let rp = Session::open_with_pack(pack_build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::EvadeChance]);
+    let rp = eval_pack(&pack, pack_build, &[MetricId::EvadeChance]);
     assert!(rp.complete);
     approx(rp.metrics[&MetricId::EvadeChance], expected_pack, 1e-6);
 
@@ -143,9 +115,7 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
         },
         ..Default::default()
     };
-    let ro = Session::open_with_pack(override_build, pack)
-        .unwrap()
-        .eval(&[MetricId::EvadeChance]);
+    let ro = eval_pack(&pack, override_build, &[MetricId::EvadeChance]);
     assert!(ro.complete);
     approx(
         ro.metrics[&MetricId::EvadeChance],
@@ -191,7 +161,7 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
     // Base 25% + 5% additional = 30%, * (1 + 20% inc) = 36%.
     let base_build = BuildSpec {
         base_block_chance: 25.0,
-        packets: vec![pkt(
+        packets: vec![passive_pkt(
             "blk",
             &[
                 ("additional_block_%", 5.0),
@@ -224,7 +194,7 @@ fn life_and_mana_regen_scaling() {
     let build = BuildSpec {
         base_life: 1000.0,
         base_mana: 1000.0,
-        packets: vec![pkt(
+        packets: vec![passive_pkt(
             "regen",
             &[
                 ("base_life_regeneration_rate_per_minute", 600.0),
@@ -357,7 +327,7 @@ fn flask_recovery_rate_is_independent_of_amount_and_resource() {
         FlaskRecoveryMult,
     };
     let r = Session::open(BuildSpec {
-        packets: vec![pkt(
+        packets: vec![passive_pkt(
             "rates",
             &[
                 ("flask_mana_recovery_rate_+%", 20.0),

@@ -1,6 +1,8 @@
 //! Regression tests for PoB2 import isolation, passive attachments, skill level bounds,
 //! clipboard crit scaling, and PoE2 defence Keystones (CI / EB / IR / MoM).
 
+mod common;
+use common::{eval_pack, passive_pkt};
 use std::sync::Arc;
 
 use pobr_core::{
@@ -13,20 +15,11 @@ fn encode_pob_xml(xml: &str) -> String {
     pobr_core::build_export::encode_pob_xml(xml).unwrap()
 }
 
-fn load_pack() -> Option<(Arc<GamePack>, ClipboardDecoder)> {
-    let path = match std::env::var("POBR_NEXT_PACK") {
-        Ok(p) => p,
-        Err(std::env::VarError::NotPresent) => return None,
-        Err(e) => panic!("failed to read POBR_NEXT_PACK env var: {e}"),
-    };
-    let bytes = std::fs::read(&path)
-        .unwrap_or_else(|e| panic!("failed to read POBR_NEXT_PACK at {path}: {e}"));
-    let pack = Arc::new(
-        GamePack::from_json_slice(&bytes)
-            .unwrap_or_else(|e| panic!("failed to parse POBR_NEXT_PACK at {path}: {e}")),
-    );
-    let dec = ClipboardDecoder::from_pack(&pack);
-    Some((pack, dec))
+fn load_pack() -> Option<(Arc<GamePack>, Arc<ClipboardDecoder>)> {
+    static DECODER: std::sync::OnceLock<Arc<ClipboardDecoder>> = std::sync::OnceLock::new();
+    let pack = common::load_pack()?;
+    let decoder = DECODER.get_or_init(|| Arc::new(ClipboardDecoder::from_pack(&pack)));
+    Some((pack, decoder.clone()))
 }
 
 fn approx(a: f64, b: f64, tol: f64) {
@@ -35,24 +28,10 @@ fn approx(a: f64, b: f64, tol: f64) {
 
 #[test]
 fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
-    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Passive,
-        slots: stats
-            .iter()
-            .map(|&(s, v)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    };
-
     // Flag value 0 must NOT activate Chaos Inoculation.
     let ci_zero = BuildSpec {
         base_life: 500.0,
-        packets: vec![pkt("z", &[("keystone_chaos_inoculation", 0.0)])],
+        packets: vec![passive_pkt("z", &[("keystone_chaos_inoculation", 0.0)])],
         ..BuildSpec::default()
     };
     let r0 = Session::open(ci_zero).unwrap().eval(&[MetricId::MaxLife]);
@@ -62,7 +41,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
     let ci = BuildSpec {
         base_life: 500.0,
         base_es: 200.0,
-        packets: vec![pkt("ci", &[("keystone_chaos_inoculation", 1.0)])],
+        packets: vec![passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)])],
         scenario: ScenarioInput {
             incoming_chaos_hit: 100.0,
             ..Default::default()
@@ -86,7 +65,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         base_mana: 300.0,
         base_es: 100.0,
         base_evasion: 100.0,
-        packets: vec![pkt(
+        packets: vec![passive_pkt(
             "ks",
             &[
                 ("keystone_eldritch_battery", 1.0),
@@ -174,24 +153,11 @@ Implicits: 1
 
 #[test]
 fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_rules() {
-    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Passive,
-        slots: stats
-            .iter()
-            .map(|&(s, v)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    };
     // 1200 base life, 5% Life->ES (= 60 base ES), +25% inc ES -> 1140 Life, 75 ES.
     let conv = BuildSpec {
         base_life: 1200.0,
         base_es: 0.0,
-        packets: vec![pkt(
+        packets: vec![passive_pkt(
             "l2e",
             &[
                 ("maximum_life_%_to_convert_to_maximum_energy_shield", 5.0),
@@ -215,9 +181,7 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
         active_buffs: vec![("PurityOfFirePlayer".into(), 20)],
         ..BuildSpec::default()
     };
-    let ra = Session::open_with_pack(b_aura.clone(), Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::FireRes]);
+    let ra = eval_pack(&pack, b_aura.clone(), &[MetricId::FireRes]);
     assert!(ra.complete);
     assert!(
         ra.metrics[&MetricId::FireRes] > 0.0,
@@ -226,9 +190,7 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
     );
 
     b_aura.active_buffs = vec![("NonExistentBuffPlayer".into(), 1)];
-    let ru = Session::open_with_pack(b_aura, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::FireRes]);
+    let ru = eval_pack(&pack, b_aura, &[MetricId::FireRes]);
     assert!(!ru.complete, "unknown active_buff must fail closed");
 
     let xml_cat = r#"<PathOfBuilding2>
@@ -254,9 +216,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp = import_build_code(&encode_pob_xml(xml_cat), Some(&pack), Some(&dec)).unwrap();
     assert_eq!(imp.build.skill_level, Some(("SparkPlayer".into(), 19)));
-    let rc = Session::open_with_pack(imp.build, pack)
-        .unwrap()
-        .eval(&[MetricId::FireRes]);
+    let rc = eval_pack(&pack, imp.build, &[MetricId::FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
     approx(rc.metrics[&MetricId::FireRes], 58.0, 1e-6);
 }
@@ -264,20 +224,6 @@ Implicits: 0
 #[test]
 fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
     use pobr_core::{ConditionKey, ScenarioVar, SlotKind, SpellSpec, WeaponSpec};
-
-    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
-        instance_id: SourceInstanceId(id.into()),
-        domain: SourceDomain::Passive,
-        slots: stats
-            .iter()
-            .map(|&(s, v)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: false,
-            })
-            .collect(),
-        provenance: Provenance::default(),
-    };
 
     // 1. CriticalWeakness adds +1%/stack (cap 10) to TOTAL crit (unscaled by crit_inc).
     let mut cw_build = BuildSpec {
@@ -290,7 +236,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
             ignore_poison_cap: false,
             base_poison_dps: 0.0,
         }],
-        packets: vec![pkt("crit", &[("critical_strike_chance_+%", 100.0)])],
+        packets: vec![passive_pkt("crit", &[("critical_strike_chance_+%", 100.0)])],
         ..BuildSpec::default()
     };
     cw_build
@@ -313,7 +259,10 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
             base_crit_pct: 5.0,
             ..Default::default()
         }),
-        packets: vec![pkt("as_eff", &[("arcane_surge_effect_on_self_+%", 100.0)])],
+        packets: vec![passive_pkt(
+            "as_eff",
+            &[("arcane_surge_effect_on_self_+%", 100.0)],
+        )],
         ..BuildSpec::default()
     };
     as_build
@@ -339,7 +288,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
             ignore_poison_cap: false,
             base_poison_dps: 0.0,
         }],
-        packets: vec![pkt(
+        packets: vec![passive_pkt(
             "poi",
             &[
                 ("non_skill_base_physical_damage_%_to_gain_as_chaos", 100.0),
@@ -380,14 +329,12 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
     let meta_build = BuildSpec {
         base_life: 1000.0,
         packets: vec![
-            pkt("b_only", &[("banner_aura_effect_+%", 20.0)]),
-            pkt("q_only", &[("quiver_mod_effect_+%", 15.0)]),
+            passive_pkt("b_only", &[("banner_aura_effect_+%", 20.0)]),
+            passive_pkt("q_only", &[("quiver_mod_effect_+%", 15.0)]),
         ],
         ..BuildSpec::default()
     };
-    let r_meta = Session::open_with_pack(meta_build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let r_meta = eval_pack(&pack, meta_build, &[MetricId::MaxLife]);
     assert!(
         r_meta.complete,
         "single-slot meta-stat packets must prune cleanly: {:?}",
@@ -518,9 +465,7 @@ Allocates Cooked</Item>
         skill_level: Some(("ShieldWallPlayer".into(), 20)),
         ..BuildSpec::default()
     };
-    let r_ns = Session::open_with_pack(no_shield, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let r_ns = eval_pack(&pack, no_shield, &[MetricId::CombinedDps]);
     approx(r_ns.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
 
     let shield_id = pack
@@ -559,12 +504,8 @@ Allocates Cooked</Item>
         }],
         provenance: Provenance::default(),
     });
-    let r_sh1 = Session::open_with_pack(shield_only, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
-    let r_sh2 = Session::open_with_pack(shield_with_mh, pack)
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let r_sh1 = eval_pack(&pack, shield_only, &[MetricId::CombinedDps]);
+    let r_sh2 = eval_pack(&pack, shield_with_mh, &[MetricId::CombinedDps]);
     assert!(r_sh1.metrics[&MetricId::CombinedDps] > 0.0);
     approx(
         r_sh2.metrics[&MetricId::CombinedDps],
@@ -614,7 +555,7 @@ Iron Greatsword
     };
 
     let imported =
-        import_build_code(&code, pack.as_deref(), decoder.as_ref()).expect("import succeeds");
+        import_build_code(&code, pack.as_deref(), decoder.as_deref()).expect("import succeeds");
     assert!((1..=100).contains(&imported.summary.level));
     assert!(!imported.summary.class_name.is_empty());
     assert_eq!(imported.build.level, imported.summary.level);
@@ -703,9 +644,11 @@ Grants +999 Imaginary Unicorn Power
         "expected unmatched_item_line in import_unsupported, got {:?}",
         imported.build.import_unsupported
     );
-    let rep = Session::open_with_pack(imported.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps, MetricId::MaxLife]);
+    let rep = eval_pack(
+        &pack,
+        imported.build,
+        &[MetricId::CombinedDps, MetricId::MaxLife],
+    );
     assert!(!rep.complete);
     assert!(
         rep.coverage_gate
@@ -736,9 +679,7 @@ Grants +999 Imaginary Unicorn Power
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_a = import_build_code(&encode_pob_xml(xml_sec_skill), Some(&pack), Some(&dec)).unwrap();
-    let rep_a = Session::open_with_pack(imp_a.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_a = eval_pack(&pack, imp_a.build, &[MetricId::CombinedDps]);
     assert!(!rep_a.complete);
     assert!(
         rep_a
@@ -764,9 +705,7 @@ Grants +999 Imaginary Unicorn Power
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_b = import_build_code(&encode_pob_xml(xml_sec_sup), Some(&pack), Some(&dec)).unwrap();
-    let rep_b = Session::open_with_pack(imp_b.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_b = eval_pack(&pack, imp_b.build, &[MetricId::CombinedDps]);
     assert!(!rep_b.complete);
     assert!(
         rep_b
@@ -791,9 +730,7 @@ Grants +999 Imaginary Unicorn Power
     </PathOfBuilding2>"#;
     let imp_c =
         import_build_code(&encode_pob_xml(xml_missing_item), Some(&pack), Some(&dec)).unwrap();
-    let rep_c = Session::open_with_pack(imp_c.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_c = eval_pack(&pack, imp_c.build, &[MetricId::MaxLife]);
     assert!(!rep_c.complete);
     assert!(
         rep_c
@@ -865,9 +802,7 @@ Implicits: 0
         "MAGIC flask base must resolve cleanly: {:?}",
         imp_e.build.equipped_bases
     );
-    let rep_e = Session::open_with_pack(imp_e.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_e = eval_pack(&pack, imp_e.build, &[MetricId::CombinedDps]);
     assert!(!rep_e.complete);
     approx(rep_e.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
     assert!(
@@ -908,9 +843,7 @@ Implicits: 0
             .iter()
             .any(|(id, lv)| id == "ElementalConfluxPlayer" && *lv == 20)
     );
-    let rep_cfx = Session::open_with_pack(imp_cfx.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_cfx = eval_pack(&pack, imp_cfx.build, &[MetricId::CombinedDps]);
     assert!(!rep_cfx.complete);
     assert!(rep_cfx.coverage_gate.unsupported.iter().any(|u| {
         u.reason == "unmodeled_buff_stat"
@@ -940,9 +873,7 @@ Implicits: 0
                 vec![("TransiencePlayer".into(), q)]
             );
         }
-        Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedAps])
+        eval_pack(&pack, imp.build, &[MetricId::CombinedAps])
     };
     let r_tr0 = import_trans(0);
     let r_tr20 = import_trans(20);
@@ -981,9 +912,7 @@ Implicits: 0
         Some(&dec),
     )
     .unwrap();
-    let rep_jn = Session::open_with_pack(imp_jn.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_jn = eval_pack(&pack, imp_jn.build, &[MetricId::CombinedDps]);
     assert!(!rep_jn.complete);
     assert!(
         rep_jn
@@ -1023,9 +952,7 @@ Implicits: 0
             imp.build.active_buffs.iter().any(|(id, _)| id == buff_id),
             "{buff_id} must be imported into active_buffs"
         );
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "{buff_id} must fail closed");
         assert!(
             rep.coverage_gate
@@ -1049,9 +976,7 @@ Implicits: 0
     </PathOfBuilding2>";
     let imp_nl1 =
         import_build_code(&encode_pob_xml(xml_nl_missing), Some(&pack), Some(&dec)).unwrap();
-    let rep_nl1 = Session::open_with_pack(imp_nl1.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_nl1 = eval_pack(&pack, imp_nl1.build, &[MetricId::CombinedDps]);
     assert!(!rep_nl1.complete);
     assert!(
         rep_nl1
@@ -1077,9 +1002,7 @@ Implicits: 0
         imp_nl2.build.linked_supports,
         vec!["SupportAddedChaosDamagePlayer"]
     );
-    let rep_nl2 = Session::open_with_pack(imp_nl2.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_nl2 = eval_pack(&pack, imp_nl2.build, &[MetricId::CombinedDps]);
     assert!(rep_nl2.complete);
     approx(rep_nl2.metrics[&MetricId::CombinedDps], 462.0, 1e-6);
 
@@ -1104,9 +1027,7 @@ Implicits: 0
     let imp_dup =
         import_build_code(&encode_pob_xml(xml_dup_buff), Some(&pack), Some(&dec)).unwrap();
     assert!(imp_dup.build.active_buff_qualities.is_empty());
-    let rep_dup = Session::open_with_pack(imp_dup.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedAps]);
+    let rep_dup = eval_pack(&pack, imp_dup.build, &[MetricId::CombinedAps]);
     assert!(!rep_dup.complete);
     assert!(
         rep_dup
@@ -1139,9 +1060,7 @@ Implicits: 0
             imp.build.skill_level.as_ref().map(|(_, l)| *l),
             Some(raw_lv)
         );
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MinionDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MinionDps]);
         assert!(!rep.complete, "XML level={raw_lv} must fail closed");
         approx(rep.metrics[&MetricId::MinionDps], 0.0, 1e-9);
         assert!(
@@ -1185,9 +1104,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_bs =
         import_build_code(&encode_pob_xml(xml_bad_slots), Some(&pack), Some(&dec)).unwrap();
-    let rep_bs = Session::open_with_pack(imp_bs.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::Armour, MetricId::MaxLife]);
+    let rep_bs = eval_pack(&pack, imp_bs.build, &[MetricId::Armour, MetricId::MaxLife]);
     assert!(!rep_bs.complete);
     approx(rep_bs.metrics[&MetricId::Armour], 0.0, 1e-9);
     // Lv50 Witch + node 7218 baseline is 658 (NOT 678 with Ruby!).
@@ -1221,9 +1138,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_wd = import_build_code(&encode_pob_xml(xml_ws_dis), Some(&pack), Some(&dec)).unwrap();
     assert!(imp_wd.build.linked_supports.is_empty());
-    let rep_wd = Session::open_with_pack(imp_wd.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_wd = eval_pack(&pack, imp_wd.build, &[MetricId::CombinedDps]);
     assert!(rep_wd.complete);
     approx(rep_wd.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1240,9 +1155,7 @@ Implicits: 0
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_wl = import_build_code(&encode_pob_xml(xml_ws_lv), Some(&pack), Some(&dec)).unwrap();
-    let rep_wl = Session::open_with_pack(imp_wl.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MinionDps]);
+    let rep_wl = eval_pack(&pack, imp_wl.build, &[MetricId::MinionDps]);
     assert!(!rep_wl.complete);
     approx(rep_wl.metrics[&MetricId::MinionDps], 0.0, 1e-9);
 
@@ -1260,9 +1173,7 @@ Implicits: 0
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_ms = import_build_code(&encode_pob_xml(xml_ms999), Some(&pack), Some(&dec)).unwrap();
-    let rep_ms = Session::open_with_pack(imp_ms.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MinionDps]);
+    let rep_ms = eval_pack(&pack, imp_ms.build, &[MetricId::MinionDps]);
     assert!(!rep_ms.complete);
     approx(rep_ms.metrics[&MetricId::MinionDps], 0.0, 1e-9);
     assert!(
@@ -1289,9 +1200,7 @@ Implicits: 0
         </PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "support level={bad_slv} must fail closed");
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
         assert!(
@@ -1324,9 +1233,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_cg =
         import_build_code(&encode_pob_xml(xml_charm_gem), Some(&pack), Some(&dec)).unwrap();
-    let rep_cg = Session::open_with_pack(imp_cg.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_cg = eval_pack(&pack, imp_cg.build, &[MetricId::MaxLife]);
     assert!(!rep_cg.complete);
     approx(rep_cg.metrics[&MetricId::MaxLife], 642.0, 1e-6);
     assert!(
@@ -1358,9 +1265,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_sj =
         import_build_code(&encode_pob_xml(xml_slot_jewel), Some(&pack), Some(&dec)).unwrap();
-    let rep_sj = Session::open_with_pack(imp_sj.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_sj = eval_pack(&pack, imp_sj.build, &[MetricId::MaxLife]);
     assert!(!rep_sj.complete);
     approx(rep_sj.metrics[&MetricId::MaxLife], 658.0, 1e-6);
     assert!(
@@ -1401,9 +1306,7 @@ Implicits: 0
       </Items>
     </PathOfBuilding2>"#;
     let imp_ds = import_build_code(&encode_pob_xml(xml_dup_sock), Some(&pack), Some(&dec)).unwrap();
-    let rep_ds = Session::open_with_pack(imp_ds.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_ds = eval_pack(&pack, imp_ds.build, &[MetricId::MaxLife]);
     assert!(!rep_ds.complete);
     approx(rep_ds.metrics[&MetricId::MaxLife], 662.0, 1e-6);
     assert!(
@@ -1429,9 +1332,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_gt =
         import_build_code(&encode_pob_xml(xml_gt_disabled), Some(&pack), Some(&dec)).unwrap();
-    let rep_gt = Session::open_with_pack(imp_gt.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_gt = eval_pack(&pack, imp_gt.build, &[MetricId::CombinedDps]);
     assert!(rep_gt.complete);
     approx(rep_gt.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1448,9 +1349,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_gt9 =
         import_build_code(&encode_pob_xml(xml_gt_lvl999), Some(&pack), Some(&dec)).unwrap();
-    let rep_gt9 = Session::open_with_pack(imp_gt9.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_gt9 = eval_pack(&pack, imp_gt9.build, &[MetricId::CombinedDps]);
     assert!(!rep_gt9.complete);
     approx(rep_gt9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     assert!(
@@ -1476,9 +1375,7 @@ Implicits: 0
         </PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&x), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "statSetIndex={bad_ssi} must fail closed");
         approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
         assert!(
@@ -1499,9 +1396,7 @@ Implicits: 0
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_nil = import_build_code(&encode_pob_xml(xml_nil_ssi), Some(&pack), Some(&dec)).unwrap();
-    let rep_nil = Session::open_with_pack(imp_nil.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_nil = eval_pack(&pack, imp_nil.build, &[MetricId::CombinedDps]);
     assert!(rep_nil.complete);
     approx(rep_nil.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1547,9 +1442,7 @@ Implicits: 0
             Some(&dec),
         )
         .unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 662.0, 1e-6);
         assert!(
@@ -1568,9 +1461,7 @@ Implicits: 0
         Some(&dec),
     )
     .unwrap();
-    let rep_same = Session::open_with_pack(imp_same.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_same = eval_pack(&pack, imp_same.build, &[MetricId::MaxLife]);
     assert!(rep_same.complete);
     approx(rep_same.metrics[&MetricId::MaxLife], 662.0, 1e-6);
 
@@ -1588,9 +1479,7 @@ Implicits: 0
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_ad = import_build_code(&encode_pob_xml(xml_apos_dis), Some(&pack), Some(&dec)).unwrap();
-    let rep_ad = Session::open_with_pack(imp_ad.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_ad = eval_pack(&pack, imp_ad.build, &[MetricId::CombinedDps]);
     assert!(rep_ad.complete);
     approx(rep_ad.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1606,9 +1495,7 @@ Implicits: 0
       <Items activeItemSet="1"><ItemSet id="1"/></Items>
     </PathOfBuilding2>"#;
     let imp_a9 = import_build_code(&encode_pob_xml(xml_apos_999), Some(&pack), Some(&dec)).unwrap();
-    let rep_a9 = Session::open_with_pack(imp_a9.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_a9 = eval_pack(&pack, imp_a9.build, &[MetricId::CombinedDps]);
     assert!(!rep_a9.complete);
     approx(rep_a9.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     assert!(
@@ -1648,9 +1535,11 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     </PathOfBuilding2>"#;
     let imp_cc =
         import_build_code(&encode_pob_xml(xml_comment_cdata), Some(&pack), Some(&dec)).unwrap();
-    let rep_cc = Session::open_with_pack(imp_cc.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps, MetricId::MaxLife]);
+    let rep_cc = eval_pack(
+        &pack,
+        imp_cc.build,
+        &[MetricId::CombinedDps, MetricId::MaxLife],
+    );
     assert!(rep_cc.complete);
     approx(rep_cc.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     approx(rep_cc.metrics[&MetricId::MaxLife], 662.0, 1e-6);
@@ -1674,9 +1563,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         );
         let imp =
             import_build_code(&encode_pob_xml(&xml_close_ws), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
@@ -1705,9 +1592,7 @@ Implicits: 0
         Some(&dec),
     )
     .unwrap();
-    let rep_sc = Session::open_with_pack(imp_sc.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife]);
+    let rep_sc = eval_pack(&pack, imp_sc.build, &[MetricId::MaxLife]);
     assert!(!rep_sc.complete);
     approx(rep_sc.metrics[&MetricId::MaxLife], 642.0, 1e-6);
     assert!(
@@ -1755,9 +1640,7 @@ Implicits: 0
     </PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&xml_ws), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 612.15, 1e-6);
     }
@@ -1792,9 +1675,7 @@ Implicits: 0
             pair.0, pair.1, pair.2, pair.3
         );
         let imp = import_build_code(&encode_pob_xml(&xml_dup_id), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         assert!(
@@ -1819,9 +1700,7 @@ Implicits: 0
     </PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&xml_ent), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
@@ -1850,9 +1729,7 @@ Implicits: 0
     </PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&xml_mo), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife, MetricId::MaxMana]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife, MetricId::MaxMana]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         approx(rep.metrics[&MetricId::MaxMana], 264.0, 1e-6);
@@ -1901,9 +1778,7 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_off =
         import_build_code(&encode_pob_xml(xml_all_sets_off), Some(&pack), Some(&dec)).unwrap();
-    let rep_off = Session::open_with_pack(imp_off.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_off = eval_pack(&pack, imp_off.build, &[MetricId::CombinedDps]);
     assert!(rep_off.complete);
     approx(rep_off.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -1922,9 +1797,7 @@ Implicits: 0
              <ItemSet id=\"1\"><Slot name=\"{slot_attr}\" itemId=\"1\"/></ItemSet></Items></PathOfBuilding2>"
         );
         let imp = import_build_code(&encode_pob_xml(&xml_ws), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
         assert!(
             rep.complete,
             "slot={slot_attr:?} cr={cr} unsup={:?}",
@@ -1957,9 +1830,7 @@ Implicits: 0
         );
         let imp =
             import_build_code(&encode_pob_xml(&xml_dup_slot), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         assert!(
@@ -2012,9 +1883,7 @@ Implicits: 0
         <Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills>\
         <Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>";
     let imp_uni = import_build_code(&encode_pob_xml(xml_unicode), Some(&pack), Some(&dec)).unwrap();
-    let rep_uni = Session::open_with_pack(imp_uni.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let rep_uni = eval_pack(&pack, imp_uni.build, &[MetricId::CombinedDps]);
     assert!(rep_uni.complete);
     approx(rep_uni.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
 
@@ -2054,9 +1923,7 @@ Implicits: 0
     </PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&xml_ga), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(!rep.complete, "expected incomplete for {gem_attrs}");
         assert!(
             rep.coverage_gate
@@ -2155,9 +2022,7 @@ Implicits: 0
             Some(&dec),
         )
         .unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
         assert!(
             rep.complete,
             "ws={ws} slots={slots} unsup={:?}",
@@ -2185,9 +2050,7 @@ Implicits: 0
         ),
     ] {
         let imp = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 0.0, 1e-9);
         assert!(
@@ -2225,9 +2088,7 @@ Implicits: 0
           </Items></PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MaxLife]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::MaxLife]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::MaxLife], 642.0, 1e-6);
         assert!(
@@ -2264,9 +2125,7 @@ Implicits: 0
           <Items activeItemSet="1"><ItemSet id="1"/></Items></PathOfBuilding2>"#
         );
         let imp = import_build_code(&encode_pob_xml(&xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(!rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
         assert!(
@@ -2295,9 +2154,7 @@ Implicits: 0
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><PathOfBuilding2><Build level=\"50\" className=\"Witch\"/><Skills><Skill><Gem skillId=\"LightningBoltPlayer\" level=\"20\"/></Skill></Skills><Items activeItemSet=\"1\"><ItemSet id=\"1\"/></Items></PathOfBuilding2>",
     ] {
         let imp = import_build_code(&encode_pob_xml(ok_xml), Some(&pack), Some(&dec)).unwrap();
-        let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+        let rep = eval_pack(&pack, imp.build, &[MetricId::CombinedDps]);
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
@@ -2325,12 +2182,8 @@ Implicits: 0
             "SupportCurseEffectPlayer".into(),
         ),
     ];
-    let r_base = Session::open_with_pack(b_base, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps, MetricId::LifeRegen]);
-    let r_sup = Session::open_with_pack(b_sup, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps, MetricId::LifeRegen]);
+    let r_base = eval_pack(&pack, b_base, &[MetricId::CombinedDps, MetricId::LifeRegen]);
+    let r_sup = eval_pack(&pack, b_sup, &[MetricId::CombinedDps, MetricId::LifeRegen]);
     assert!(
         r_sup.metrics[&MetricId::CombinedDps] > r_base.metrics[&MetricId::CombinedDps],
         "Heightened Curse on active_buff_supports must increase DPS: base={}, sup={}",
@@ -2347,30 +2200,28 @@ Implicits: 0
     // Codex Wave-2 P1 #1: Unknown damage qualifiers (`body_armour_grants_thorns_damage_+%`, `hazard_damage_+%`)
     // MUST NOT fall through to global player damage.
     for pid in [20195_u32, 11015] {
-        let rep = Session::open_with_pack(
+        let rep = eval_pack(
+            &pack,
             BuildSpec {
                 allocated_passives: vec![pid],
                 ..Default::default()
             },
-            Arc::clone(&pack),
-        )
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+            &[MetricId::CombinedDps],
+        );
         approx(rep.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
         assert!(!rep.complete, "passive {pid} must fail closed");
     }
 
     // Codex Wave-2 P1 #2: Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
     // MUST NOT bind to ConditionKey::Always.
-    let r_blind_off = Session::open_with_pack(
+    let r_blind_off = eval_pack(
+        &pack,
         BuildSpec {
             allocated_passives: vec![4467],
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[MetricId::CombinedDps]);
+        &[MetricId::CombinedDps],
+    );
     approx(r_blind_off.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
     assert!(r_blind_off.complete);
     let mut b_blind_on = BuildSpec {
@@ -2381,25 +2232,22 @@ Implicits: 0
         .scenario
         .conditions
         .insert(pobr_core::ConditionKey::EnemyBlinded);
-    let r_blind_on = Session::open_with_pack(b_blind_on, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::CombinedDps]);
+    let r_blind_on = eval_pack(&pack, b_blind_on, &[MetricId::CombinedDps]);
     approx(r_blind_on.metrics[&MetricId::CombinedDps], 258.75, 1e-6);
     assert!(r_blind_on.complete);
 
-    let r_gem_off = Session::open_with_pack(
+    let r_gem_off = eval_pack(
+        &pack,
         BuildSpec {
             allocated_passives: vec![32976],
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[
-        MetricId::MaxLife,
-        MetricId::MaxMana,
-        MetricId::MovementSpeed,
-    ]);
+        &[
+            MetricId::MaxLife,
+            MetricId::MaxMana,
+            MetricId::MovementSpeed,
+        ],
+    );
     approx(r_gem_off.metrics[&MetricId::MaxLife], 1000.0, 1e-6);
     approx(r_gem_off.metrics[&MetricId::MaxMana], 300.0, 1e-6);
     approx(r_gem_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
@@ -2412,53 +2260,52 @@ Implicits: 0
         .scenario
         .vars
         .insert(pobr_core::ScenarioVar::RedSupportsSocketed, 10.0);
-    let r_gem_on = Session::open_with_pack(b_gem_on, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[
+    let r_gem_on = eval_pack(
+        &pack,
+        b_gem_on,
+        &[
             MetricId::MaxLife,
             MetricId::MaxMana,
             MetricId::MovementSpeed,
-        ]);
+        ],
+    );
     approx(r_gem_on.metrics[&MetricId::MaxLife], 1050.0, 1e-6);
     approx(r_gem_on.metrics[&MetricId::MaxMana], 300.0, 1e-6);
     approx(r_gem_on.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
 
     // Codex Wave-2 P1 #3: Still-unmodeled passive 21453 must fail closed; newly modeled 5663
     // (`MaxEnduranceCharges`: 3 -> 4) & 59596 (`EsOnBlock`: 0 -> >0) execute on dedicated metrics.
-    let rep_21453 = Session::open_with_pack(
+    let rep_21453 = eval_pack(
+        &pack,
         BuildSpec {
             allocated_passives: vec![21453],
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[MetricId::CombinedDps]);
+        &[MetricId::CombinedDps],
+    );
     assert!(
         !rep_21453.complete,
         "unmodeled passive 21453 must stay incomplete"
     );
-    let rep_5663 = Session::open_with_pack(
+    let rep_5663 = eval_pack(
+        &pack,
         BuildSpec {
             allocated_passives: vec![5663],
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[MetricId::CombinedDps, MetricId::MaxEnduranceCharges]);
+        &[MetricId::CombinedDps, MetricId::MaxEnduranceCharges],
+    );
     assert!(rep_5663.complete);
     approx(rep_5663.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
     approx(rep_5663.metrics[&MetricId::MaxEnduranceCharges], 4.0, 1e-6);
-    let rep_59596 = Session::open_with_pack(
+    let rep_59596 = eval_pack(
+        &pack,
         BuildSpec {
             allocated_passives: vec![59596],
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[MetricId::CombinedDps, MetricId::EsOnBlock]);
+        &[MetricId::CombinedDps, MetricId::EsOnBlock],
+    );
     assert!(rep_59596.complete);
     approx(rep_59596.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
     assert!(rep_59596.metrics[&MetricId::EsOnBlock] > 0.0);
@@ -2547,9 +2394,7 @@ Implicits: 0
       </Items>
     </PathOfBuilding2>"#;
     let imp_pfx = import_build_code(&encode_pob_xml(xml_pfx), Some(&pack), Some(&dec)).unwrap();
-    let rep_pfx = Session::open_with_pack(imp_pfx.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MaxLife, MetricId::Armour]);
+    let rep_pfx = eval_pack(&pack, imp_pfx.build, &[MetricId::MaxLife, MetricId::Armour]);
     assert!(
         rep_pfx.complete,
         "crafted prefix-effect jewel + Exceptional Ornate Plate must be complete: {:?}",
@@ -2570,9 +2415,7 @@ Implicits: 0
             ..Default::default()
         };
         b.scenario.vars.insert(pobr_core::ScenarioVar::Rage, 30.0);
-        let rep = Session::open_with_pack(b, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::CombinedDps, metric]);
+        let rep = eval_pack(&pack, b, &[MetricId::CombinedDps, metric]);
         approx(rep.metrics[&MetricId::CombinedDps], 292.5, 1e-6);
         assert!(
             rep.metrics[&metric] > 100.0,
@@ -2592,9 +2435,7 @@ Implicits: 0
         )),
         ..Default::default()
     };
-    let r_sk_base = Session::open_with_pack(b_sq_conflict.clone(), Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MinionMaxLife]);
+    let r_sk_base = eval_pack(&pack, b_sq_conflict.clone(), &[MetricId::MinionMaxLife]);
     b_sq_conflict.packets.push(pobr_core::SourcePacket {
         instance_id: pobr_core::SourceInstanceId("import_squire_3_0".into()),
         domain: pobr_core::SourceDomain::Item {
@@ -2608,9 +2449,7 @@ Implicits: 0
         }],
         provenance: pobr_core::Provenance::default(),
     });
-    let r_sk_with_sq = Session::open_with_pack(b_sq_conflict, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[MetricId::MinionMaxLife]);
+    let r_sk_with_sq = eval_pack(&pack, b_sq_conflict, &[MetricId::MinionMaxLife]);
     approx(
         r_sk_with_sq.metrics[&MetricId::MinionMaxLife],
         r_sk_base.metrics[&MetricId::MinionMaxLife],
@@ -2652,7 +2491,8 @@ Implicits: 0
     }
 
     // Codex Wave-2 P1 #6: Orphan `active_buff_supports` MUST NOT emit Vitality II life regen.
-    let r_orphan_bs = Session::open_with_pack(
+    let r_orphan_bs = eval_pack(
+        &pack,
         BuildSpec {
             active_buff_supports: vec![(
                 "HeraldOfAshPlayer".into(),
@@ -2660,10 +2500,8 @@ Implicits: 0
             )],
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[MetricId::LifeRegen]);
+        &[MetricId::LifeRegen],
+    );
     approx(r_orphan_bs.metrics[&MetricId::LifeRegen], 0.0, 1e-6);
     assert!(!r_orphan_bs.complete);
     assert!(
@@ -2772,12 +2610,7 @@ Implicits: 0
         MetricId::CombinedDps,
         MetricId::FireRes,
     ];
-    let eval = |b| {
-        Session::open_with_pack(b, Arc::clone(&pack))
-            .unwrap()
-            .eval(&metrics)
-            .metrics
-    };
+    let eval = |b| eval_pack(&pack, b, &metrics).metrics;
     let expected = eval(build);
     assert!(expected[&MetricId::CombinedDps] > 0.0);
     assert_eq!(eval(copy), expected);
@@ -2816,13 +2649,15 @@ Implicits: 0
         Some(("PoisonBurstArrowPlayer".into(), 20))
     );
     assert_eq!(imp_pba.build.skill_set_index, 1);
-    let rep_pba = Session::open_with_pack(imp_pba.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[
+    let rep_pba = eval_pack(
+        &pack,
+        imp_pba.build,
+        &[
             MetricId::MainHandAvgHit,
             MetricId::PoisonDps,
             MetricId::CombinedDps,
-        ]);
+        ],
+    );
     approx(rep_pba.metrics[&MetricId::MainHandAvgHit], 0.0, 1e-9);
     // Obliterator Bow avg 70 * 2.74 (Set 0 lv20 bm) * 1.05 (5% crit) * 0.20 (poison) * 1.1 (dex/acc) -> ~44.31
     assert!(
@@ -2868,13 +2703,15 @@ Implicits: 0
             .iter()
             .any(|(id, _)| id == "DespairPlayer")
     );
-    let rep_d = Session::open_with_pack(imp_d.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[
+    let rep_d = eval_pack(
+        &pack,
+        imp_d.build,
+        &[
             MetricId::CombinedAps,
             MetricId::MainHandAvgHit,
             MetricId::CombinedDps,
-        ]);
+        ],
+    );
     approx(rep_d.metrics[&MetricId::CombinedAps], 8.0, 1e-6);
     assert!(rep_d.metrics[&MetricId::MainHandAvgHit] > 200.0);
     approx(
@@ -3190,12 +3027,8 @@ Implicits: 0
         no_atziri.life_reserved_groups.clear();
         let mut no_atd = imp.build.clone();
         no_atd.radius_jewel_grants.clear();
-        let eval_hit = |b| {
-            Session::open_with_pack(b, Arc::clone(&pack))
-                .unwrap()
-                .eval(&[MetricId::MainHandAvgHit])
-                .metrics[&MetricId::MainHandAvgHit]
-        };
+        let eval_hit =
+            |b| eval_pack(&pack, b, &[MetricId::MainHandAvgHit]).metrics[&MetricId::MainHandAvgHit];
         let session = Session::open_with_pack(imp.build.clone(), Arc::clone(&pack)).unwrap();
         let batch = session
             .eval_batch(
@@ -3270,9 +3103,7 @@ Implicits: 0
                 provenance: Provenance::default(),
             });
         }
-        Session::open_with_pack(b, Arc::clone(&pack))
-            .unwrap()
-            .eval(&[MetricId::MainHandAvgHit, MetricId::CombinedAps])
+        eval_pack(&pack, b, &[MetricId::MainHandAvgHit, MetricId::CombinedAps])
     };
     let df_off = make_df(false, false);
     let df_on = make_df(true, false);
@@ -3288,7 +3119,8 @@ Implicits: 0
     );
 
     // TwisterPlayer periodic hit_rate_override (~1/0.66s = 1.515/s) differs from attack APS.
-    let tw = Session::open_with_pack(
+    let tw = eval_pack(
+        &pack,
         BuildSpec {
             weapons: vec![pobr_core::WeaponSpec {
                 slot: SlotKind::WeaponMain,
@@ -3301,14 +3133,12 @@ Implicits: 0
             skill_level: Some(("TwisterPlayer".into(), 20)),
             ..Default::default()
         },
-        Arc::clone(&pack),
-    )
-    .unwrap()
-    .eval(&[
-        MetricId::MainHandAvgHit,
-        MetricId::CombinedAps,
-        MetricId::CombinedDps,
-    ]);
+        &[
+            MetricId::MainHandAvgHit,
+            MetricId::CombinedAps,
+            MetricId::CombinedDps,
+        ],
+    );
     let eff_rate = tw.metrics[&MetricId::CombinedDps] / tw.metrics[&MetricId::MainHandAvgHit];
     assert!(
         (eff_rate - tw.metrics[&MetricId::CombinedAps]).abs() > 0.1,
@@ -3638,11 +3468,7 @@ Used when you become Frozen
     let mut b = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec))
         .unwrap()
         .build;
-    let eval = |b: &BuildSpec| {
-        Session::open_with_pack(b.clone(), pack.clone())
-            .unwrap()
-            .eval(&[MetricId::FlaskRecoveryMult])
-    };
+    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MetricId::FlaskRecoveryMult]);
     let r = eval(&b);
     assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
     assert_eq!(r.flasks.len(), 3);
@@ -4067,7 +3893,7 @@ Implicits: 1
             .map(|s| s.value)
             .collect();
         assert_eq!(life, [expected, 14.]);
-        let r = Session::open_with_pack(b, pack.clone()).unwrap().eval(&[]);
+        let r = eval_pack(&pack, b, &[]);
         assert_eq!(
             r.complete, supported,
             "{line} {:?}",
