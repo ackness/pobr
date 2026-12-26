@@ -480,6 +480,23 @@ fn skill_batches_project_hits_separately_and_keep_source_slots_on_the_baseline()
 }
 
 #[test]
+fn build_input_rejects_foreign_documents_and_misspellings() {
+    for invalid in [
+        r#"{"name":"plan","passives":[]}"#,
+        r#"{"build":{"base_life":12345}}"#,
+        r#"{"level":75,"base_lfie":12345}"#,
+    ] {
+        assert!(serde_json::from_str::<BuildSpec>(invalid).is_err());
+    }
+    let b: BuildSpec = serde_json::from_str(r#"{"base_life":12345}"#).unwrap();
+    approx(b.base_life, 12345.0);
+    assert_eq!(
+        serde_json::from_value::<BuildSpec>(serde_json::to_value(&b).unwrap()).unwrap(),
+        b
+    );
+}
+
+#[test]
 fn manual_charge_overrides_only_disable_the_edited_maximum() {
     let mut session = Session::open(BuildSpec {
         use_max_charges: [true; 3],

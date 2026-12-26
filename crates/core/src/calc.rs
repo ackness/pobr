@@ -116,7 +116,7 @@ pub struct SupportSpec {
 
 /// Minimal complete build specification consumed by `Session`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct BuildSpec {
     pub level: u8,
     pub class_name: String,
