@@ -97,6 +97,11 @@ function syncGroupBuffsToBuild(
       if (index >= 0) groups.splice(index, 1);
     }
     if (current) groups.push(current);
+    // A meta gem can own the reservation even when its socketed curses own the buffs.
+    const qualities = (next.active_buff_qualities ?? []).filter(([id]) => id !== previous?.[0] && id !== current?.[0]);
+    const owner = current && newGroup?.gems.find((g) => g.enabled && g.skillId === current[0]);
+    if (owner?.quality) qualities.push([owner.skillId, owner.quality]);
+    next.active_buff_qualities = qualities;
   }
   if (!editBuffs) return next;
   const affectedIds = new Set<string>([

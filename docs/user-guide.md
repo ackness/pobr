@@ -14,6 +14,8 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 ## Edit and compare
 
+The workspace saves locally. If saving fails, export important stages before closing the tab and retry after freeing space. Unreadable saved data stays intact until you confirm replacement. **Config → Custom** reports skipped lines. If no line can be decoded, the previous modifiers stay in place.
+
 **Skills** compares support gems against the selected skill group. Candidates with incomplete coverage appear separately. A warning counts newly unsupported effects even if a different unsupported effect was removed. **Items** lets you change equipment. **Tree** lets you edit passives and socket jewels. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
@@ -28,7 +30,7 @@ For a trial change, stage an operation in **Config** and select **Simulate What-
 
 ## Inspect damage and sources
 
-For life-dependent defences, set **Missing unreserved life (%)** in **Config**. Enter 0 for full available life. A blank value leaves modifiers requiring the missing amount unresolved. Life before a hit includes recovery triggered before that hit. Recovery on reaching low life is a separate one-time amount before the missing-life cap. Its cooldown starts after activation.
+For life reservations, each group uses its own gem quality and rounds up separately. **Life before enemy hit** reflects the remaining pool. For life-dependent defences, set **Missing unreserved life (%)** in **Config**. Enter 0 for full available life. A blank value leaves modifiers requiring the missing amount unresolved. Life before a hit includes recovery triggered before that hit. Recovery on reaching low life is a separate one-time amount before the missing-life cap. Its cooldown starts after activation.
 
 **Calcs → Metrics** shows each flask or charm starting at full charges. In **Config**, choose a charm event or enter seconds since a flask use. Leave the time blank to preview a full-charge use without activating Guard or Bloodwell. Enter 0 for the instant of use. Charges gained from a skill assume an empty flask and the specified upfront life cost. Expected uses include the chance to conserve charges. Duplicate bases with indistinguishable modifiers appear in the coverage report.
 

@@ -168,6 +168,7 @@ pub(crate) struct BuffInput {
     flames: [f64; 3],
     only_flame: Option<usize>,
     cast_ms: Option<f64>,
+    reservation_inc: f64,
     slow: Option<f64>,
     slower_expiry: Option<f64>,
 }
@@ -202,6 +203,9 @@ impl BuffInput {
             "breach_flame_chaos_addition_%",
         ]
         .map(take);
+        let reservation_inc = stats
+            .remove("base_reservation_efficiency_+%")
+            .unwrap_or_default();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -228,6 +232,7 @@ impl BuffInput {
             (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
         if !remnants
             && local.count == 0
+            && reservation_inc == 0.
             && [radius, duration, interval, delay, cast_ms]
                 .iter()
                 .all(Option::is_none)
@@ -254,6 +259,7 @@ impl BuffInput {
             flames,
             only_flame: None,
             cast_ms,
+            reservation_inc,
             slow: stats.get(SLOW).map(|v| -*v),
             slower_expiry: stats
                 .get("base_temporal_chains_other_buff_time_passed_+%_to_apply")
@@ -296,6 +302,12 @@ impl BuffInput {
             put(
                 "supported_elemental_hit_mult",
                 100.0 * hit.mult(K::Damage, tags),
+            );
+        }
+        if self.reservation_inc != 0. {
+            put(
+                "reservation_efficiency_mult",
+                100. * p.mult_with_inc(K::ReservationEfficiency, tags, self.reservation_inc),
             );
         }
         if let Some(ms) = self.cast_ms {

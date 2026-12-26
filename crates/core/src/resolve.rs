@@ -38,7 +38,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "scavenged_plating_armour_+%_final_per_stack|",
     "trinity_damage_+%_final_to_grant_per_50_resonance|",
     "trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant|",
-    "base_reservation_efficiency_+%|aura_effect_+%|remnant_effect_+%|remnant_pickup_range_+%|",
+    "aura_effect_+%|remnant_effect_+%|remnant_pickup_range_+%|",
     "scavenged_plating_thorns_minimum_physical_damage|scavenged_plating_thorns_maximum_physical_damage|",
     "skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final|",
     "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
@@ -468,105 +468,24 @@ pub(crate) fn resolve_build_with_pack(
     .enumerate()
     {
         if ctx.out.use_max_charges[ci] {
-            let bonus: f64 = ctx
-                .out
-                .packets
-                .iter()
-                .flat_map(|p| &p.slots)
-                .filter(|s| s.stat_id == stat)
-                .map(|s| s.value)
-                .sum();
+            let bonus = packet_sum(&ctx.out.packets, stat);
             ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
         }
     }
-    // Derive automatic OnLowLife from persistent Life reservation (Atziri's Communion
-    // reserving 0.66% max Life per Spirit, plus Infernalist Beidat nodes reserving 33% Life;
-    // PoE2 LowPoolThreshold = 35%).
-    let has_chaos_inoc = ctx
-        .out
-        .packets
-        .iter()
-        .flat_map(|p| &p.slots)
-        .any(|s| s.stat_id == "keystone_chaos_inoculation" && s.value > 0.0);
-    if !has_chaos_inoc {
-        let sum_stat = |id| packet_sum(&ctx.out.packets, id);
-        let mut total_life_res_pct =
-            sum_stat("life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%");
-        let base_eff = sum_stat("base_reservation_efficiency_+%")
-            + sum_stat("base_life_reservation_efficiency_+%");
-        for (skill_id, lv, others) in &ctx.out.life_reserved_groups {
-            let per_spirit_pct: f64 = others
-                .iter()
-                .filter_map(|s| pack.primary_skill_set(s))
-                .map(|ss| ss.life_reservation_per_spirit())
-                .sum();
-            if per_spirit_pct <= 0.0 {
-                continue;
-            }
-            let Some(ss) = pack.primary_skill_set(skill_id) else {
-                continue;
-            };
-            let is_blasphemy = has_ci(&ss.skill_types, "IsBlasphemy");
-            let mut spirit_flat = if is_blasphemy {
-                let curses = others
-                    .iter()
-                    .filter(|s| {
-                        pack.primary_skill_set(s)
-                            .is_some_and(|cs| has_ci(&cs.skill_types, "AppliesCurse"))
-                    })
-                    .count()
-                    .max(1);
-                60.0 * curses as f64
+    if packet_sum(&ctx.out.packets, "keystone_chaos_inoculation") == 0. {
+        let b = &mut ctx.out;
+        b.life_reservations.clear();
+        for (id, level, links) in &b.life_reserved_groups {
+            if let Some(pct) = life_reservation(b, pack, id, *level, links) {
+                b.life_reservations.push(pct);
             } else {
-                pack.find_skill_level(skill_id, 0, *lv)
-                    .or_else(|| pack.skill_level_slice(skill_id, 0).first())
-                    .map_or(0.0, |r| f64::from(r.spirit_reservation.max(0)))
-            };
-            let mut res_mult = 1.0_f64;
-            for sup in others {
-                if let Some(sl) = pack
-                    .find_skill_level(sup, 0, 1)
-                    .or_else(|| pack.skill_level_slice(sup, 0).first())
-                {
-                    if sl.spirit_reservation > 0 {
-                        spirit_flat += f64::from(sl.spirit_reservation);
-                    }
-                    if sl.reservation_multiplier > 0 && sl.reservation_multiplier != 100 {
-                        res_mult *= f64::from(sl.reservation_multiplier) / 100.0;
-                    }
-                }
+                ctx.unsup.log(
+                    "reservation",
+                    id,
+                    f64::from(*level),
+                    "invalid_life_reservation_group",
+                );
             }
-            if spirit_flat <= 0.0 {
-                continue;
-            }
-            let mut eff = base_eff;
-            if has_ci(&ss.skill_types, "Herald") {
-                eff += sum_stat("reservation_efficiency_+%_of_herald_skills");
-            }
-            if has_ci(&ss.skill_types, "Aura") {
-                eff += sum_stat("reservation_efficiency_+%_of_aura_skills");
-            }
-            if has_ci(&ss.skill_types, "Meta") {
-                eff += sum_stat("reservation_efficiency_+%_of_meta_skills");
-            }
-            let pct =
-                (spirit_flat * per_spirit_pct * res_mult / (1.0 + eff / 100.0).max(0.01)).max(0.0);
-            total_life_res_pct += pct;
-        }
-        ctx.out.reserved_life_pct = total_life_res_pct.clamp(0., 100.);
-        if total_life_res_pct >= 100. {
-            ctx.unsup.log(
-                "reservation",
-                "reserved_life_pct",
-                total_life_res_pct,
-                "insufficient_life_to_reserve",
-            );
-        }
-        if ctx.out.reserved_life_pct >= 65. {
-            ctx.out
-                .scenario
-                .conditions
-                .insert(crate::rules::ConditionKey::OnLowLife);
         }
     }
     let (p_bonus, p_q_bonus, m_bonus) = ctx.strip_gem_level_bonuses();
@@ -712,6 +631,68 @@ fn gem_lv_matches(stem: &str, has: &dyn Fn(&str) -> bool) -> Option<bool> {
     }
 }
 
+// A reservation belongs to its gem group. Its quality cannot raise the efficiency of another group.
+fn life_reservation(
+    build: &BuildSpec,
+    pack: &GamePack,
+    id: &str,
+    level: u16,
+    links: &[String],
+) -> Option<f64> {
+    let set = pack.primary_skill_set(id)?;
+    let mut spirit = f64::from(pack.find_skill_level(id, 0, level)?.spirit_reservation);
+    let mut convert = 0.;
+    let mut mult = 1.;
+    let mut quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
+        i64::from(build.skill_quality)
+    } else {
+        build
+            .active_buff_qualities
+            .iter()
+            .find(|(k, _)| k == id)
+            .map_or(0, |(_, v)| i64::from(*v))
+    };
+    for link in links {
+        let s = pack.primary_skill_set(link)?;
+        if !s.is_support {
+            if has_ci(&s.skill_types, "AppliesCurse") {
+                spirit += set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
+            }
+            continue;
+        }
+        convert += s.life_reservation_per_spirit();
+        let lv = pack.skill_level_slice(link, 0).first()?;
+        spirit += f64::from(lv.spirit_reservation);
+        if lv.reservation_multiplier > 0 {
+            mult *= f64::from(lv.reservation_multiplier) / 100.;
+        }
+        quality += s.constant("supported_active_skill_gem_quality_%") as i64;
+    }
+    let stat = |key| packet_sum(&build.packets, key);
+    let mut eff =
+        stat("base_reservation_efficiency_+%") + stat("base_life_reservation_efficiency_+%");
+    eff += set
+        .quality(quality)
+        .filter(|(k, _)| *k == "base_reservation_efficiency_+%")
+        .map(|(_, v)| v)
+        .sum::<f64>();
+    for (ty, stat_id) in [
+        ("Herald", "reservation_efficiency_+%_of_herald_skills"),
+        ("Aura", "reservation_efficiency_+%_of_aura_skills"),
+        ("Meta", "reservation_efficiency_+%_of_meta_skills"),
+        ("Minion", "reservation_efficiency_+%_of_minion_skills"),
+    ] {
+        if has_ci(&set.skill_types, ty) {
+            eff += stat(stat_id);
+        }
+    }
+    if !has_ci(&set.skill_types, "Minion") {
+        eff += stat("reservation_efficiency_+%_of_non_minion_skills");
+    }
+    (spirit > 0. && convert > 0. && eff > -100.)
+        .then(|| spirit * convert * mult / (1. + eff / 100.))
+}
+
 fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
     packets
         .iter()
@@ -737,12 +718,7 @@ fn buff_stats<'a>(
                 .iter()
                 .map(|(k, v)| (k.as_str(), f64::from(*v))),
         )
-        .chain(
-            ss.quality_stats
-                .iter()
-                .filter(|_| q > 0)
-                .map(|(k, pm)| (k.as_str(), (q * i64::from(*pm) / 1000) as f64)),
-        )
+        .chain(ss.quality(q))
     {
         *all_stats.entry(k).or_insert(0.0) += v;
     }
@@ -1896,12 +1872,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let q = i64::from(i32::from(out.skill_quality).saturating_add(bonus_q).max(0));
-            if q > 0 {
-                slots.extend(set.quality_stats.iter().filter_map(|(sid, pm)| {
-                    let qv = (q * i64::from(*pm) / 1000) as f64;
-                    (qv != 0.0).then(|| global_slot(sid, qv))
-                }));
-            }
+            slots.extend(set.quality(q).map(|(sid, v)| global_slot(sid, v)));
             // Stat-driven multi-flicker cadence (Eviscerate): 1 normal windup + N strikes at boosted flicker speed.
             if slots
                 .iter()
@@ -2707,7 +2678,9 @@ impl<'a> ResolveCtx<'a> {
         }
 
         for (id, q) in qual_map {
-            if !seen.contains_key(&id) {
+            if !seen.contains_key(&id)
+                && !self.out.life_reserved_groups.iter().any(|(s, ..)| s == &id)
+            {
                 let r = if pack.primary_skill_set(&id).is_none() {
                     "unknown_active_buff"
                 } else {

@@ -135,7 +135,7 @@ pub struct BuildSpec {
     pub base_life: f64,
     pub base_mana: f64,
     #[serde(skip)]
-    pub reserved_life_pct: f64,
+    pub life_reservations: Vec<f64>,
     pub base_es: f64,
     pub base_armour: f64,
     pub base_evasion: f64,
@@ -224,7 +224,7 @@ impl Default for BuildSpec {
             class_name: String::new(),
             base_life: 1000.0,
             base_mana: 300.0,
-            reserved_life_pct: 0.,
+            life_reservations: Vec::new(),
             base_es: 0.0,
             base_armour: 0.0,
             base_evasion: 0.0,

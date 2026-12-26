@@ -997,6 +997,7 @@ export const en = {
   "local.slow_magnitude_pct": "Slow before enemy modifiers",
   "local.slower_expiry_pct": "Slower expiry of other effects",
   "local.blind_effect_mult": "Blind magnitude",
+  "local.reservation_efficiency_mult": "Reservation efficiency",
   "local.required_glory": "Glory required",
   "local.cooldown_uses": "Stored uses",
   "local.flasks": "Flasks and charms at full charges",

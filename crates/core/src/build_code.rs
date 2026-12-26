@@ -2169,6 +2169,15 @@ fn parse_skills(
                 || p.find_skill_level(&eff_id, 0, gem.level)
                     .is_some_and(|r| r.level_stats.iter().any(|(k, _)| is_buff_stat(k)));
             if !(is_typed || has_stat) {
+                if reserves_life
+                    && gem.quality > 0
+                    && build
+                        .life_reserved_groups
+                        .last()
+                        .is_some_and(|(s, ..)| s == &eff_id)
+                {
+                    build.active_buff_qualities.push((eff_id, gem.quality));
+                }
                 continue;
             }
             grp_buffs.push(eff_id.clone());

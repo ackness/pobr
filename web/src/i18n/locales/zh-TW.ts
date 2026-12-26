@@ -999,6 +999,7 @@ export const zhTW: TranslationDict = {
   "local.slow_magnitude_pct": "緩速幅度（敵方修正前）",
   "local.slower_expiry_pct": "其他效果消退減緩",
   "local.blind_effect_mult": "致盲幅度",
+  "local.reservation_efficiency_mult": "保留效用",
   "local.required_glory": "所需榮耀",
   "local.cooldown_uses": "可儲存使用次數",
   "local.flasks": "滿充能藥劑與護符",

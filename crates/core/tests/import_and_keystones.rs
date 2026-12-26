@@ -3286,6 +3286,27 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         RemnantEffectMult,
     ];
     let base = session(&b).eval(metrics);
+    let mut reserved = BuildSpec {
+        active_buffs: vec![(ghost.into(), 20)],
+        active_buff_qualities: vec![(ghost.into(), 20)],
+        life_reserved_groups: vec![(
+            ghost.into(),
+            20,
+            vec!["SupportAtzirisCommunionPlayer".into()],
+        )],
+        packets: vec![passive_pkt(
+            "non-minion",
+            &[("reservation_efficiency_+%_of_non_minion_skills", 10.)],
+        )],
+        ..Default::default()
+    };
+    for (quality, available) in [(20, 847.), (0, 820.)] {
+        reserved.active_buff_qualities[0].1 = quality;
+        let r = session(&reserved).eval(&[LifeBeforeHit, ReservationEfficiency]);
+        assert!(r.complete);
+        assert_eq!(r.metrics[&LifeBeforeHit], available);
+        approx(r.metrics[&ReservationEfficiency], 110., 1e-6);
+    }
     let mut delayed = b.clone();
     delayed
         .packets

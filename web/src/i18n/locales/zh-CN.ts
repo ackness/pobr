@@ -999,6 +999,7 @@ export const zhCN: TranslationDict = {
   "local.slow_magnitude_pct": "减速强度（敌方修正前）",
   "local.slower_expiry_pct": "其他效果消退减缓",
   "local.blind_effect_mult": "致盲强度",
+  "local.reservation_efficiency_mult": "保留效率",
   "local.required_glory": "所需荣耀",
   "local.cooldown_uses": "可储存使用次数",
   "local.flasks": "满充能药剂与护符",

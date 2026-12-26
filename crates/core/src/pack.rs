@@ -99,12 +99,23 @@ pub struct SkillStatSetRecord {
 }
 
 impl SkillStatSetRecord {
-    pub fn life_reservation_per_spirit(&self) -> f64 {
+    pub(crate) fn constant(&self, id: &str) -> f64 {
         self.constant_stats
             .iter()
-            .filter(|(k, _)| k == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit")
-            .map(|(_, v)| *v / 100.0)
+            .filter(|(k, _)| k == id)
+            .map(|(_, v)| v)
             .sum()
+    }
+
+    pub(crate) fn quality(&self, q: i64) -> impl Iterator<Item = (&str, f64)> {
+        self.quality_stats.iter().filter_map(move |(k, pm)| {
+            let value = q * i64::from(*pm) / 1000;
+            (value != 0).then_some((k.as_str(), value as f64))
+        })
+    }
+
+    pub fn life_reservation_per_spirit(&self) -> f64 {
+        self.constant("skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit") / 100.
     }
 }
 

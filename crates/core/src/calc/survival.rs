@@ -240,6 +240,26 @@ pub(super) fn evaluate_survival(
         extra_base_armour = converted * 2.0;
     }
     snap.max_life = max_life;
+    let reserved = if has_ci {
+        0.
+    } else {
+        mods.view(TargetSel::Player, &snap)
+            .reserved_life(&build.life_reservations)
+    };
+    if reserved >= max_life {
+        use crate::resolve::UnsupLog;
+        gate.unsupported.log(
+            "reservation",
+            "reserved_life",
+            reserved,
+            "insufficient_life_to_reserve",
+        );
+    }
+    let unreserved = (max_life - reserved).max(0.);
+    let missing = unreserved * snap.var(crate::ScenarioVar::MissingLifePct) / 100.;
+    if unreserved - missing <= max_life * 0.35 {
+        snap.conditions.insert(ConditionKey::OnLowLife);
+    }
 
     let slot_bonus = |sk, k, idx: usize, s: &StatSnapshot| {
         let v = mods.view(TargetSel::Player, s);
@@ -355,9 +375,6 @@ pub(super) fn evaluate_survival(
     } else {
         (v.eval(K::ManaBeforeLife, none, 0.0) / 100.0).clamp(0.0, 1.0)
     };
-    // Reserving life changes the spendable pool, never the maximum used to scale recovery.
-    let unreserved = max_life * (1. - build.reserved_life_pct / 100.);
-    let missing = unreserved * snap.var(crate::ScenarioVar::MissingLifePct) / 100.;
     let before = v
         .base(K::MissingLifeRecoveredBeforeHit, none)
         .clamp(0., 100.);

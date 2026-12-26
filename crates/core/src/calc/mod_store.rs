@@ -344,6 +344,15 @@ impl<'a> ModView<'a> {
     pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).2
     }
+    pub(super) fn reserved_life(self, groups: &[f64]) -> f64 {
+        // Each reservation costs whole life, rounded up separately.
+        self.entries(ModKey::LifeReservedPct, TagMask::NONE)
+            .filter_map(|e| eval_tags(e.val, &e.tags, self.snap))
+            .chain(groups.iter().copied())
+            .map(|pct| (self.snap.max_life * pct / 100. - 1e-9).ceil().max(0.))
+            .sum()
+    }
+
     pub(crate) fn incoming_mult(self, ctx: TagMask) -> f64 {
         let scale = self.mult(ModKey::DamageTaken, ctx);
         if self.flag(FlagId::RunicInflux, TagMask::NONE) {

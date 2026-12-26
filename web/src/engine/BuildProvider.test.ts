@@ -272,7 +272,9 @@ for (const [format, code, first, second, packet] of [
         await act(async () => ctx.toggleSkillGroupEnabled(secondGroup));
         await act(async () => ctx.toggleSkillGroupEnabled(secondGroup));
         expect(ctx.build.life_reserved_groups).toEqual([["Second", 20, ["SupportTest"]]]);
+        expect(ctx.build.active_buff_qualities).toContainEqual(["Second", 17]);
         await act(async () => ctx.removeSkillGroup(secondGroup));
+        expect(ctx.build.active_buff_qualities).not.toContainEqual(["Second", 17]);
         expect(ctx.build.life_reserved_groups).toEqual([]);
 
         const native = JSON.stringify({ ...createBlankBuild(), level: 58 });

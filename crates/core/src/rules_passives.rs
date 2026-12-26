@@ -185,6 +185,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("recoup_speed_+%", K::LifeRecoup, M::Inc, U::PercentPoints, TM::NONE),
         ("base_mana_leech_amount_+%", K::LifeLeechAmount, M::Inc, U::PercentPoints, TM::MANA),
         ("recover_%_maximum_life_over_10_seconds_on_reaching_low_life_once_per_30_seconds", K::LowLifeRecovery, M::Base, U::PercentPoints,TM::NONE),
+        ("life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%", K::LifeReservedPct, M::Base, U::PercentPoints, TM::NONE),
         ("life_recovery_rate_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::LIFE),
         ("mana_recovery_rate_+%", K::RecoveryRate, M::Inc, U::PercentPoints, TM::MANA),
         ("energy_shield_gained_on_block", K::BlockRecovery, M::Base, U::Flat, TM::ES),

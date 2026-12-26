@@ -610,6 +610,7 @@ pub enum ModKey {
     EsRegenFromEvasion,
     ManaRegen,
     RecoveryRate,
+    LifeReservedPct,
     MissingLifeRecoveredBeforeHit,
     LowLifeRecovery,
     EsRechargeDelay,
