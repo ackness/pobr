@@ -194,6 +194,27 @@ fn compile_game_pack_inner(
     for path in consumed {
         member_bytes.insert(path, verify_member(zip, root_manifest, path)?);
     }
+    if root_manifest
+        .files
+        .contains_key("facts/tables/AttributeRequirements.json")
+    {
+        member_bytes.insert(
+            "facts/tables/AttributeRequirements.json",
+            verify_member(
+                zip,
+                root_manifest,
+                "facts/tables/AttributeRequirements.json",
+            )?,
+        );
+    }
+    if let Some(tree_path) = root_manifest.files.keys().find(|p| {
+        p.starts_with("passive-tree/tree-reference/official-tree-") && p.ends_with(".json")
+    }) {
+        member_bytes.insert(
+            "passive-tree/tree-reference/official-tree.json",
+            verify_member(zip, root_manifest, tree_path)?,
+        );
+    }
 
     let stats_table: TableDoc<StatRow> = serde_json::from_slice(&member_bytes[consumed[0]])
         .map_err(|e| format!("parse Stats.json: {e}"))?;

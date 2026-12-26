@@ -108,6 +108,22 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
         }
     };
 
+    let node_positions: BTreeMap<u32, (i32, i32)> = members
+        .get("passive-tree/tree-reference/official-tree.json")
+        .map(|bytes| -> Result<BTreeMap<u32, (i32, i32)>, String> {
+            let doc: OfficialTreeDoc = serde_json::from_slice(bytes)
+                .map_err(|e| format!("failed to parse official-tree.json: {e}"))?;
+            let mut m = BTreeMap::new();
+            for (k, node) in doc.nodes {
+                if let (Ok(gid), Some(x), Some(y)) = (k.parse::<u32>(), node.x, node.y) {
+                    m.insert(gid, (x.round() as i32, y.round() as i32));
+                }
+            }
+            Ok(m)
+        })
+        .transpose()?
+        .unwrap_or_default();
+
     let mut out = Vec::with_capacity(passives_doc.default_graph_instances.len());
     let mut graph_ids = BTreeSet::new();
     for inst in passives_doc.default_graph_instances {
@@ -137,6 +153,7 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             ascendancy: resolve_ascendancy(ps)?,
             connections: inst.connections,
             stats,
+            pos: node_positions.get(&inst.graph_id).copied(),
         });
     }
     for (&row, ps) in &ps_by_row {
@@ -170,6 +187,7 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             ascendancy: resolve_ascendancy(ps)?,
             connections: Vec::new(),
             stats,
+            pos: node_positions.get(&gid).copied(),
         });
     }
     for node in &out {
@@ -243,6 +261,19 @@ fn compile_base_items(
         }
     }
 
+    let mut req_strs: BTreeMap<usize, u16> = BTreeMap::new();
+    if members.contains_key("facts/tables/AttributeRequirements.json") {
+        let req_doc: TableDoc<AttrReqRow> =
+            parse_member(members, "facts/tables/AttributeRequirements.json")?;
+        for r in req_doc.rows {
+            if let Some(bt) = r.values.base_item_type
+                && r.values.req_str > 0
+            {
+                req_strs.insert(bt, r.values.req_str);
+            }
+        }
+    }
+
     let mut out = Vec::with_capacity(base_doc.rows.len());
     for r in base_doc.rows {
         let v = r.values;
@@ -267,6 +298,7 @@ fn compile_base_items(
             implicit_mods,
             weapon: weapons.get(&r.row).copied(),
             armour: armours.get(&r.row).copied(),
+            req_str: req_strs.get(&r.row).copied().unwrap_or(0),
         });
     }
     Ok(out)
@@ -401,6 +433,8 @@ fn compile_skill_levels(
             stored_uses: v.stored_uses,
             cost_multiplier: v.cost_multiplier,
             base_mana_cost,
+            spirit_reservation: v.reservation,
+            reservation_multiplier: v.reservation_multiplier,
             base_multiplier: primary_vals.map(|t| t.0),
             attack_crit_chance: primary_vals.map(|t| t.1),
             spell_crit_chance: primary_vals.map(|t| t.2),
@@ -428,6 +462,8 @@ fn compile_skill_levels(
                     stored_uses: v.stored_uses,
                     cost_multiplier: v.cost_multiplier,
                     base_mana_cost,
+                    spirit_reservation: v.reservation,
+                    reservation_multiplier: v.reservation_multiplier,
                     base_multiplier: Some(vals.0),
                     attack_crit_chance: Some(vals.1),
                     spell_crit_chance: Some(vals.2),
@@ -689,6 +725,28 @@ struct ShieldTypeRow {
 }
 
 #[derive(Deserialize)]
+struct OfficialTreeDoc {
+    #[serde(default)]
+    nodes: BTreeMap<String, OfficialTreeNode>,
+}
+
+#[derive(Deserialize)]
+struct OfficialTreeNode {
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct AttrReqRow {
+    #[serde(rename = "BaseItemType", default)]
+    base_item_type: Option<usize>,
+    #[serde(rename = "ReqStr", default)]
+    req_str: u16,
+}
+
+#[derive(Deserialize)]
 struct ArmourTypeRow {
     #[serde(rename = "BaseItemType", default)]
     base_item_type: Option<usize>,
@@ -722,6 +780,10 @@ struct GeplRow {
     cost_multiplier: i32,
     #[serde(rename = "CostAmounts", default)]
     cost_amounts: Vec<i32>,
+    #[serde(rename = "Reservation", default)]
+    reservation: i32,
+    #[serde(rename = "ReservationMultiplier", default)]
+    reservation_multiplier: i32,
 }
 
 #[derive(Deserialize)]

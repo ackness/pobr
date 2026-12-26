@@ -182,7 +182,16 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub fixed_trigger_rate: Option<f64>,
     #[serde(skip)]
+    pub hit_rate_override: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub life_reserved_groups: Vec<(String, u16, Vec<String>)>,
+    /// Radius jewel grants `(socket_graph_id, radius, notable_only, stat_id, value)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radius_jewel_grants: Vec<(u32, u16, bool, String, f64)>,
+    #[serde(default)]
     pub use_max_charges: [bool; 3],
+    #[serde(skip)]
+    pub boots_gloves_helmet_req_str: f64,
     #[serde(skip)]
     pub base_chaos_dot_dps: f64,
     #[serde(skip)]
@@ -254,7 +263,11 @@ impl Default for BuildSpec {
             deals_no_damage: false,
             deals_no_hit_damage: false,
             fixed_trigger_rate: None,
+            hit_rate_override: None,
+            life_reserved_groups: Vec::new(),
+            radius_jewel_grants: Vec::new(),
             use_max_charges: [false; 3],
+            boots_gloves_helmet_req_str: 0.0,
             base_chaos_dot_dps: 0.0,
             spell_dmg_applies_to_dot: false,
             packet_targets: BTreeMap::new(),
@@ -411,13 +424,17 @@ pub(crate) fn evaluate_pipeline(build: &BuildSpec, registry: &BindingRegistry) -
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
     let minion = minions::evaluate_minion(build, &actors, &snap);
-    let hit_dps = match hits.hands.as_slice() {
-        [] => 0.0,
-        [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
-            mh.hit.avg_hit * rates.per_hand_aps[0] + oh.hit.avg_hit * rates.per_hand_aps[1]
+    let hit_dps = if let Some(rate) = build.hit_rate_override {
+        hits.hands.iter().map(|h| h.hit.avg_hit).sum::<f64>() * rate
+    } else {
+        match hits.hands.as_slice() {
+            [] => 0.0,
+            [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
+                mh.hit.avg_hit * rates.per_hand_aps[0] + oh.hit.avg_hit * rates.per_hand_aps[1]
+            }
+            [mh, oh] => (mh.hit.avg_hit + oh.hit.avg_hit) * rates.combined_aps,
+            [h, ..] => h.hit.avg_hit * rates.combined_aps,
         }
-        [mh, oh] => (mh.hit.avg_hit + oh.hit.avg_hit) * rates.combined_aps,
-        [h, ..] => h.hit.avg_hit * rates.combined_aps,
     };
     let mut raw_dps = hit_dps * hits.shotgun_mult
         + ailments.ignite_dps
@@ -1114,14 +1131,19 @@ fn resolve_5elem_hit(
         .copied()
         .fold(f64::INFINITY, f64::min);
 
-    let (mut damaging_hit, mut total_hit) = ([0.0_f64; 5], 0.0_f64);
+    let (mut damaging_hit, mut damaging_min, mut damaging_max, mut total_hit) =
+        ([0.0_f64; 5], [0.0_f64; 5], [0.0_f64; 5], 0.0_f64);
     for dt in DamageType::ALL {
         let i = dt.idx();
         if post_min[i] <= 0.0 && post_max[i] <= 0.0 {
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let lucky = p.flag(FlagId::LuckyDamage, dt_ctx);
+        let luck_frac = if p.flag(FlagId::LuckyDamage, dt_ctx) {
+            1.0
+        } else {
+            (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
+        };
         let (_, dmg_inc, dmg_more, _) = p.agg(ModKey::Damage, dt_ctx);
         let common = (1.0 + (dmg_inc + proj_speed_dmg_inc) / 100.0).max(0.0)
             * dmg_more
@@ -1129,7 +1151,9 @@ fn resolve_5elem_hit(
             * skill_base_mult;
         let smin = (post_min[i] * common).max(0.0);
         let smax = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(smin);
-        let scaled = hit::expected_roll(smin, smax, lucky);
+        let scaled = hit::expected_roll_prob(smin, smax, luck_frac);
+        damaging_min[i] = smin;
+        damaging_max[i] = smax;
         damaging_hit[i] = scaled;
         // Hit-only damage multipliers (e.g. Deadly Poison / Stronger Ignites / Deep Cuts `-30%`
         // less Hit damage) scale actual hit damage without cutting ailment base hits.
@@ -1184,9 +1208,15 @@ fn resolve_5elem_hit(
             } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
                 0.0
             } else {
-                hit::apply_penetration(
+                let pen_floor = if is_elem && p.flag(FlagId::ElemPenBelowZero, dt_ctx) {
+                    -50.0
+                } else {
+                    0.0
+                };
+                hit::apply_penetration_floor(
                     raw_res,
                     p.eval(ModKey::Penetration, dt_ctx, 0.0) + hand.lw.pen[i],
+                    pen_floor,
                 )
             };
             if is_elem && p.flag(FlagId::IgnorePositiveElemRes, dt_ctx) {
@@ -1233,6 +1263,8 @@ fn resolve_5elem_hit(
             total_hit * hit_chance
         },
         damaging_hit,
+        damaging_min,
+        damaging_max,
         hit_chance,
         crit_chance: pre_crit * hit_chance,
         crit_mult,

@@ -1153,6 +1153,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             C::OnLowLife,
         ),
         (
+            "attack_speed_+%_if_used_flask_in_past_8_seconds",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::DuringFlask,
+        ),
+        (
             "surrounded_area_of_effect_+%",
             K::AreaOfEffect,
             M::Inc,
@@ -1364,6 +1371,189 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             U::PercentPoints,
             TM::NONE,
             C::WhileLeeching,
+        )],
+    )?;
+    // Wave 4: Beidat's Gaze/Hand/Will, Pain Attunement (PoE2 1.0), Chernobog's Pillar,
+    // block overrides & luck, Str-req armour, negative elem pen, partial Lucky rolls,
+    // close-range / flask / rare-nearby / presence resistance stats.
+    for (id, key) in [
+        ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana),
+        (
+            "ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life",
+            K::EnergyShield,
+        ),
+        (
+            "ascendancy_beidats_will_spirit_+_per_X_maximum_life",
+            K::Spirit,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mt(
+                T::Player,
+                key,
+                M::Base,
+                U::Flat,
+                TM::NONE,
+                vec![Tag::InvPerStat { stat: SR::MaxLife }],
+            )],
+        )?;
+    }
+    reg.register_single(
+        "keystone_pain_attunement",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::Damage,
+            mode: M::More,
+            expr: crate::rules::ValueExpr::Const(20.0),
+            unit: U::PercentPoints,
+            req: TM::NONE,
+            exc: TM::NONE,
+            tags: vec![
+                Tag::Cond(C::OnLowLife, false),
+                Tag::Cond(C::BeenHitRecently, false),
+            ],
+        }],
+    )?;
+    for (id, div) in [
+        (
+            "non_skill_all_damage_%_to_gain_as_fire_+_per_1%_attack_block_chance",
+            1.0,
+        ),
+        (
+            "non_skill_all_damage_%_to_gain_as_fire_+_per_2%_attack_block_chance",
+            2.0,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to: crate::types::DamageType::Fire,
+                pct_slot: 0,
+                is_gain: true,
+                tags: vec![Tag::PerStat {
+                    stat: SR::BlockChance,
+                    div,
+                    cap: None,
+                }],
+            }],
+        )?;
+    }
+    reg.register_single(
+        "maximum_block_chance_override",
+        vec![m(
+            T::Player,
+            K::MaxBlock,
+            M::Override,
+            U::PercentPoints,
+            TM::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "base_block_chance_luck",
+        vec![m(T::Player, K::BlockChanceLuck, M::Base, U::Flat, TM::NONE)],
+    )?;
+    reg.register_single(
+        "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+        vec![mt(
+            T::Player,
+            K::Armour,
+            M::Base,
+            U::Flat,
+            TM::NONE,
+            vec![Tag::PercentStat {
+                stat: SR::BootsGlovesHelmetReqStr,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "elemental_penetration_can_go_down_to_override",
+        vec![m(
+            T::Player,
+            K::Flag(F::ElemPenBelowZero),
+            M::Flag,
+            U::Flat,
+            TM::ELEM,
+        )],
+    )?;
+    reg.register_single(
+        "chance_for_extra_damage_roll_%",
+        vec![m(
+            T::Player,
+            K::ExtraDamageRollChance,
+            M::Base,
+            U::PercentPoints,
+            TM::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "chance_for_extra_damage_roll_with_lightning_damage_%",
+        vec![m(
+            T::Player,
+            K::ExtraDamageRollChance,
+            M::Base,
+            U::PercentPoints,
+            TM::LIGHTNING,
+        )],
+    )?;
+    for (id, key, mode, req, cond) in [
+        (
+            "projectile_damage_+%_vs_enemies_within_2m_distance",
+            K::Damage,
+            M::Inc,
+            TM::PROJECTILE,
+            C::EnemyCloseRange,
+        ),
+        (
+            "critical_hit_damage_bonus_+%_vs_enemies_within_2m_distance",
+            K::CritMult,
+            M::Base,
+            TM::PROJECTILE,
+            C::EnemyCloseRange,
+        ),
+        (
+            "elemental_damage_with_attack_skills_+%_if_used_flask_in_past_8_seconds",
+            K::Damage,
+            M::Inc,
+            TM::ATTACK | TM::ELEM,
+            C::DuringFlask,
+        ),
+        (
+            "attack_speed_+%_if_rare_or_unique_enemy_nearby",
+            K::Speed,
+            M::Inc,
+            TM::ATTACK,
+            C::EnemyRareOrUnique,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mc(T::Player, key, mode, U::PercentPoints, req, cond)],
+        )?;
+    }
+    reg.register_single(
+        "enemies_in_presence_have_fire_resistance_%",
+        vec![m(
+            T::Enemy,
+            K::EnemyResist,
+            M::Base,
+            U::PercentPoints,
+            TM::FIRE,
+        )],
+    )?;
+    reg.register_single(
+        "enemies_in_presence_have_no_chaos_resistance",
+        vec![m(
+            T::Player,
+            K::Flag(F::IgnoreEnemyRes),
+            M::Flag,
+            U::Flat,
+            TM::CHAOS,
         )],
     )?;
 

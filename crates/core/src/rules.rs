@@ -280,6 +280,8 @@ pub enum ScenarioVar {
     BlueSupportsSocketed,
     SkillLifeCost,
     Combo,
+    PurpleFlames,
+    DemonFlameStacks,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -369,6 +371,7 @@ pub enum StatRef {
     ShieldEvasion,
     ShieldArmourOrEvasion,
     FocusEs,
+    BootsGlovesHelmetReqStr,
     MinionMaxLife,
 }
 
@@ -459,6 +462,7 @@ pub enum FlagId {
     EnemyLowestElemRes,
     IgnorePositiveElemRes,
     CritIgnorePositiveElemRes,
+    ElemPenBelowZero,
     BrokenArmourAppliesToFire,
     ChaosCanFreeze,
     FlaskAlwaysActive,
@@ -509,6 +513,7 @@ pub enum ModKey {
     CritDamageReduction,
     CurseEffectOnSelf,
     BlockDamageTakenPct,
+    BlockChanceLuck,
     EsBypassPct,
     ChaosDrFromEvasion,
     ArmourToElemPerLowRes,
@@ -568,6 +573,7 @@ pub enum ModKey {
     Damage,
     HitDamage,
     DamageMax,
+    ExtraDamageRollChance,
     BarrageRepeats,
     BarrageRepeatDamage,
     LifeCostDamagePct,
@@ -633,7 +639,10 @@ impl ModKey {
             || (matches!(mode, AggMode::Override)
                 && !matches!(
                     self,
-                    Self::CrossbowBolts | Self::EnergyShield | Self::BaseCritChance
+                    Self::CrossbowBolts
+                        | Self::EnergyShield
+                        | Self::BaseCritChance
+                        | Self::MaxBlock
                 ))
             || (matches!(self, Self::BuffEffect)
                 && (!matches!(mode, AggMode::Inc | AggMode::More)

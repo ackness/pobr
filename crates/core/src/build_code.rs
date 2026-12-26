@@ -46,6 +46,20 @@ pub struct ImportedBuild {
     pub summary: ImportSummary,
 }
 
+type RadiusJewelGrant = (u32, u16, bool, String, f64);
+type ItemDecodeOutputs<'a> = (
+    &'a mut Vec<u32>,
+    &'a mut Vec<SourcePacket>,
+    &'a mut Vec<RadiusJewelGrant>,
+);
+type ParsedPobConfig = (
+    crate::calc::ScenarioInput,
+    bool,
+    Vec<String>,
+    [bool; 3],
+    bool,
+);
+
 #[derive(Debug, Default)]
 struct ItemHeaderInfo {
     def: [f64; 4],
@@ -56,6 +70,7 @@ struct ItemHeaderInfo {
     catalyst_quality: f64,
     selected_variant: Option<u32>,
     filled_sockets: usize,
+    radius: u16,
 }
 
 const ITEM_HEADER_KEYS: &str = concat!(
@@ -144,7 +159,7 @@ pub fn import_build_code(
         }
     }
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"), false)?;
-    let (scenario, enable_bonded_mods, quest_lines, use_max_charges) =
+    let (scenario, enable_bonded_mods, quest_lines, use_max_charges, in_demon_form) =
         parse_pob_config(&root, &mut unsup)?;
     let mut build = BuildSpec {
         level: decoded.level,
@@ -158,28 +173,42 @@ pub fn import_build_code(
         scenario,
         ..BuildSpec::default()
     };
-    let (main_skill_name, eff_ws) = parse_skills(&root, active_item_set, pack, &mut build)?;
+    let (main_skill_name, eff_ws) =
+        parse_skills(&root, active_item_set, pack, in_demon_form, &mut build)?;
     if let Some(ck) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(eff_ws) {
         build.scenario.conditions.insert(*ck);
     }
-    let (raw_equipped, ring_pair, slot_jewels, squire_slots, equip_jewels) =
-        parse_equipped_slots(active_item_set, eff_ws, &mut unsup);
+    let (
+        raw_equipped,
+        (ring1_id, ring2_id),
+        slot_jewels,
+        squire_slots,
+        equip_jewels,
+        active_flasks,
+    ) = parse_equipped_slots(active_item_set, eff_ws, &mut unsup);
     let (mut equipped_slots, mut seen_item_ids) = (Vec::new(), BTreeSet::new());
     for (slot, pat, id) in raw_equipped {
         if !seen_item_ids.insert(id.clone()) {
             log_item_err(&mut unsup, "slot_item_dup", &id, "duplicate_item_ref");
         } else {
-            equipped_slots.push((slot, pat, id));
+            let ring_num = if ring1_id.as_deref() == Some(id.as_str()) {
+                Some(1u8)
+            } else if ring2_id.as_deref() == Some(id.as_str()) {
+                Some(2u8)
+            } else {
+                None
+            };
+            equipped_slots.push((slot, pat, id, ring_num));
         }
     }
     let item_ok = |id: &str| items_by_id.get(id).and_then(|r| r.as_deref().ok());
-    if let Some((r1, r2)) = ring_pair
+    if let (Some(r1), Some(r2)) = (ring1_id, ring2_id)
         && r1 != r2
     {
         let kt = |id: &str| item_ok(id).is_some_and(|t| t.contains("Reflects opposite Ring"));
         if kt(&r1) != kt(&r2) {
-            let pick = if kt(&r1) { r2 } else { r1 };
-            equipped_slots.push((SlotKind::Jewellery, "/Rings/", pick));
+            let (pick, mirror_num) = if kt(&r1) { (r2, 1u8) } else { (r1, 2u8) };
+            equipped_slots.push((SlotKind::Jewellery, "/Rings/", pick, Some(mirror_num)));
         }
     }
 
@@ -226,7 +255,8 @@ pub fn import_build_code(
     };
     let (mut total_socketed_runes, mut corrupted_items, mut grand_spectrums) =
         (0usize, 0usize, 0usize);
-    for (slot, base_pat, id) in equipped_slots {
+    let mut ring_pkt_ranges: [Vec<(usize, usize)>; 2] = [Vec::new(), Vec::new()];
+    for (slot, base_pat, id, ring_num) in equipped_slots {
         let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
             continue;
         };
@@ -259,8 +289,38 @@ pub fn import_build_code(
                     .unwrap_or(slot);
                 }
                 build.equipped_bases.push((slot, br.id.clone()));
+                if slot == SlotKind::Flask && active_flasks.contains(&id) {
+                    build.scenario.conditions.insert(ConditionKey::DuringFlask);
+                    if br.id.contains("FlaskLife") {
+                        build
+                            .scenario
+                            .conditions
+                            .insert(ConditionKey::UsedLifeFlaskRecently);
+                    }
+                    if br.id.contains("FlaskMana") {
+                        build
+                            .scenario
+                            .conditions
+                            .insert(ConditionKey::UsedManaFlaskRecently);
+                    }
+                }
             }
         } else {
+            if slot == SlotKind::Flask && active_flasks.contains(&id) {
+                build.scenario.conditions.insert(ConditionKey::DuringFlask);
+                if raw.contains("Life Flask") {
+                    build
+                        .scenario
+                        .conditions
+                        .insert(ConditionKey::UsedLifeFlaskRecently);
+                }
+                if raw.contains("Mana Flask") {
+                    build
+                        .scenario
+                        .conditions
+                        .insert(ConditionKey::UsedManaFlaskRecently);
+                }
+            }
             (build.base_armour, build.base_evasion, build.base_es) = (
                 build.base_armour + hdr.def[0],
                 build.base_evasion + hdr.def[1],
@@ -276,11 +336,50 @@ pub fn import_build_code(
         if hdr.quality > 0.0 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff) {
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
         }
+        let pkt_start = build.packets.len();
         sink.decode_item(
-            (raw, dslot, &id, false),
+            (raw, dslot, &id, false, None),
             &hdr,
-            (&mut build.allocated_passives, &mut build.packets),
+            (
+                &mut build.allocated_passives,
+                &mut build.packets,
+                &mut build.radius_jewel_grants,
+            ),
         )?;
+        if let Some(rn @ (1 | 2)) = ring_num {
+            let pkt_end = build.packets.len();
+            if pkt_end > pkt_start {
+                ring_pkt_ranges[usize::from(rn - 1)].push((pkt_start, pkt_end));
+            }
+        }
+    }
+    // Apply Ingenuity ring-effect bonuses to equipped Ring 1 / Ring 2 packets.
+    let (mut r1_eff, mut r2_eff) = (0.0_f64, 0.0_f64);
+    for p in &build.packets {
+        for s in &p.slots {
+            match s.stat_id.as_str() {
+                "equipped_ring1_effect_of_bonuses_+%" => r1_eff += s.value,
+                "equipped_ring2_effect_of_bonuses_+%" => r2_eff += s.value,
+                _ => {}
+            }
+        }
+    }
+    for (idx, eff) in [(0usize, r1_eff), (1usize, r2_eff)] {
+        if eff != 0.0 {
+            let mult = (1.0 + eff / 100.0).max(0.0);
+            for &(lo, hi) in &ring_pkt_ranges[idx] {
+                for p in &mut build.packets[lo..hi] {
+                    for s in &mut p.slots {
+                        let scaled = s.value * mult;
+                        s.value = if (s.value - s.value.round()).abs() < 1e-9 {
+                            (scaled + scaled.signum() * 1e-9).trunc()
+                        } else {
+                            scaled
+                        };
+                    }
+                }
+            }
+        }
     }
     for (squire_slot, id) in squire_slots {
         let Some(raw) = get_raw(&id, format!("squire_item:{id}"), sink.unsupported) else {
@@ -308,11 +407,31 @@ pub fn import_build_code(
             });
         }
         sink.decode_item(
-            (raw, squire_slot, &id, true),
+            (raw, squire_slot, &id, true, None),
             &hdr,
-            (&mut build.allocated_passives, &mut build.packets),
+            (
+                &mut build.allocated_passives,
+                &mut build.packets,
+                &mut build.radius_jewel_grants,
+            ),
         )?;
     }
+    let (mut has_ruby, mut has_emerald, mut has_sapphire) = (false, false, false);
+    let mut record_jewel_color = |raw: &str, base_name: Option<&str>| {
+        let mut hit = |n: &str| {
+            let t = n.trim();
+            has_ruby |= t == "Ruby" || t.ends_with(" Ruby");
+            has_emerald |= t == "Emerald" || t.ends_with(" Emerald");
+            has_sapphire |= t == "Sapphire" || t.ends_with(" Sapphire");
+        };
+        if let Some(bn) = base_name {
+            hit(bn);
+        } else {
+            for line in raw.lines().take(5) {
+                hit(line);
+            }
+        }
+    };
     for (eq_slot, id) in equip_jewels {
         let Some(raw) = get_raw(&id, format!("equip_jewel:{id}"), sink.unsupported) else {
             continue;
@@ -324,10 +443,17 @@ pub fn import_build_code(
         if raw.contains("Grand Spectrum") {
             grand_spectrums += 1;
         }
+        if eq_slot == SlotKind::Jewel {
+            record_jewel_color(raw, None);
+        }
         sink.decode_item(
-            (raw, eq_slot, &id, false),
+            (raw, eq_slot, &id, false, None),
             &hdr,
-            (&mut build.allocated_passives, &mut build.packets),
+            (
+                &mut build.allocated_passives,
+                &mut build.packets,
+                &mut build.radius_jewel_grants,
+            ),
         )?;
     }
     if total_socketed_runes > 0 {
@@ -384,19 +510,43 @@ pub fn import_build_code(
         if raw.contains("Grand Spectrum") {
             grand_spectrums += 1;
         }
-        if let Some(p) = pack
-            && sink
-                .resolve_base(p, raw, true, format!("socket_jewel_base:{nid}:{id}"))
-                .is_none()
-        {
-            continue;
+        let mut jewel_base_name: Option<&str> = None;
+        if let Some(p) = pack {
+            let Some(br) = sink.resolve_base(p, raw, true, format!("socket_jewel_base:{nid}:{id}"))
+            else {
+                continue;
+            };
+            jewel_base_name = Some(br.name.as_str());
         }
+        record_jewel_color(raw, jewel_base_name);
         let mut gids = Vec::new();
         let pkts = jewel_map.entry(nid).or_default();
-        sink.decode_item((raw, SlotKind::Jewel, &id, false), &hdr, (&mut gids, pkts))?;
+        sink.decode_item(
+            (raw, SlotKind::Jewel, &id, false, Some(nid)),
+            &hdr,
+            (&mut gids, pkts, &mut build.radius_jewel_grants),
+        )?;
         if !gids.is_empty() {
             jewel_anoints.entry(nid).or_default().extend(gids);
         }
+    }
+    if has_ruby && has_emerald {
+        build
+            .scenario
+            .conditions
+            .insert(ConditionKey::HasRubyEmerald);
+    }
+    if has_emerald && has_sapphire {
+        build
+            .scenario
+            .conditions
+            .insert(ConditionKey::HasEmeraldSapphire);
+    }
+    if has_ruby && has_sapphire {
+        build
+            .scenario
+            .conditions
+            .insert(ConditionKey::HasRubySapphire);
     }
     build.socketed_jewels = jewel_map.into_iter().collect();
     build.socketed_jewel_anoints = jewel_anoints.into_iter().collect();
@@ -544,9 +694,15 @@ impl<'a> ItemDecodeSink<'a> {
 
     fn decode_item(
         &mut self,
-        (raw_text, slot, item_id, is_squire): (&str, SlotKind, &str, bool),
+        (raw_text, slot, item_id, is_squire, socket_node): (
+            &str,
+            SlotKind,
+            &str,
+            bool,
+            Option<u32>,
+        ),
         hdr: &ItemHeaderInfo,
-        (anoint_dst, out_packets): (&mut Vec<u32>, &mut Vec<SourcePacket>),
+        (anoint_dst, out_packets, radius_grants): ItemDecodeOutputs<'_>,
     ) -> Result<(), String> {
         let (clean_mods, anoints) = parse_item_mods_and_anoints(raw_text, hdr, self.bonded);
         for t in &anoints {
@@ -578,7 +734,8 @@ impl<'a> ItemDecodeSink<'a> {
         };
         let filtered_mods;
         let mods_for_decoder = if let Some(pack) = self.pack {
-            let (has_sl, main_sn) = (self.has_skill_level, self.main_skill_name);
+            let (has_sl, main_sn, dec_ref) =
+                (self.has_skill_level, self.main_skill_name, self.decoder);
             let (mut legacy_pct, mut legacies, mut uniq, mut rem) = (
                 0.0_f64,
                 Vec::<&[(String, i32)]>::new(),
@@ -638,6 +795,23 @@ impl<'a> ItemDecodeSink<'a> {
                         "prism",
                         vec![global_slot("all_skill_gem_level_+", f64::from(n))],
                     );
+                } else if let Some(nid) = socket_node
+                    && hdr.radius > 0
+                    && let Some((notable_only, rest)) = t
+                        .strip_prefix("Notable Passive Skills in Radius also grant ")
+                        .map(|r| (true, r))
+                        .or_else(|| {
+                            t.strip_prefix("Small Passive Skills in Radius also grant ")
+                                .map(|r| (false, r))
+                        })
+                    && let Some(dec) = dec_ref
+                    && let Ok(mut decoded) = dec.decode_block(rest, LocaleCode::En, SlotKind::Jewel)
+                    && decoded.len() == 1
+                    && let LineDecode::Resolved(cand) = decoded.remove(0)
+                {
+                    for s in cand.slots {
+                        radius_grants.push((nid, hdr.radius, notable_only, s.stat_id, s.value));
+                    }
                 } else {
                     rem.push(line);
                 }
@@ -764,10 +938,11 @@ fn is_equip_jewel_or_coin_slot(name: &str) -> Option<SlotKind> {
 
 type EquippedSlots = (
     Vec<(SlotKind, &'static str, String)>,
-    Option<(String, String)>,
+    (Option<String>, Option<String>),
     Vec<(Option<u32>, String)>,
     Vec<(SlotKind, String)>,
     Vec<(SlotKind, String)>,
+    BTreeSet<String>,
 );
 
 fn parse_equipped_slots(
@@ -776,9 +951,17 @@ fn parse_equipped_slots(
     unsup: &mut Vec<UnsupportedEntry>,
 ) -> EquippedSlots {
     let Some(set) = active_set else {
-        return (Vec::new(), None, Vec::new(), Vec::new(), Vec::new());
+        return (
+            Vec::new(),
+            (None, None),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            BTreeSet::new(),
+        );
     };
-    let (mut raw_slots, mut counts) = (Vec::new(), BTreeMap::<&str, usize>::new());
+    let (mut raw_slots, mut counts, mut active_flasks) =
+        (Vec::new(), BTreeMap::<&str, usize>::new(), BTreeSet::new());
     for n in set.children("Slot") {
         let Some(id) = n.attr("itemId").filter(|i| !i.is_empty() && *i != "0") else {
             continue;
@@ -792,6 +975,9 @@ fn parse_equipped_slots(
         }
         if !name.starts_with("Jewel ") {
             *counts.entry(name).or_insert(0) += 1;
+        }
+        if name.starts_with("Flask ") && n.attr("active") == Some("true") {
+            active_flasks.insert(id.to_owned());
         }
         raw_slots.push((name, id.to_owned()));
     }
@@ -822,7 +1008,7 @@ fn parse_equipped_slots(
             unsup.log0(format!("slot_unk:{n}:{id}"), n, "unknown_equip_slot");
         }
     }
-    (slots, r1.zip(r2), jewels, squire, eq_jewels)
+    (slots, (r1, r2), jewels, squire, eq_jewels, active_flasks)
 }
 
 fn parse_attribute_overrides(
@@ -883,16 +1069,16 @@ fn parse_attribute_overrides(
 fn parse_pob_config(
     root: &XmlNode<'_>,
     unsup: &mut Vec<UnsupportedEntry>,
-) -> Result<(crate::calc::ScenarioInput, bool, Vec<String>, [bool; 3]), String> {
+) -> Result<ParsedPobConfig, String> {
     use {ConditionKey as C, ScenarioVar as V};
     let mut sc = crate::calc::ScenarioInput {
         base_resistance_penalty: -60.0,
         apply_crit_average: true,
         ..Default::default()
     };
-    let (mut bonded, mut quest_lines) = (false, Vec::new());
+    let (mut bonded, mut quest_lines, mut in_demon_form) = (false, Vec::new(), true);
     let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"), true)? else {
-        return Ok((sc, bonded, quest_lines, [false; 3]));
+        return Ok((sc, bonded, quest_lines, [false; 3], in_demon_form));
     };
     const CONDS: &[(&str, C)] = &[
         ("conditionCritRecently", C::CritRecently),
@@ -938,11 +1124,13 @@ fn parse_pob_config(
         ("multiplierRage", V::Rage),
         ("windDancerStacks", V::WindDancerStacks),
         ("multiplierNearbyEnemies", V::NearbyEnemies),
+        ("purpleFlameStacks", V::PurpleFlames),
+        ("demonFormStacks", V::DemonFlameStacks),
     ];
     const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
     const EXTRA_NUM: &str =
         "resistancePenalty|multiplierNearbyRareOrUniqueEnemies|enemyCriticalWeaknessStacks";
-    const EXTRA_BOOL: &str = "enableBondedMods|conditionEnemyCriticalWeakness|conditionEnemyIgnited|conditionEnemyChilled|conditionEnemyShocked|conditionEnemyFrozen|conditionEnemyFireExposure|conditionEnemyColdExposure|conditionEnemyLightningExposure|usePowerCharges|useFrenzyCharges|useEnduranceCharges";
+    const EXTRA_BOOL: &str = "enableBondedMods|conditionEnemyCriticalWeakness|conditionEnemyIgnited|conditionEnemyChilled|conditionEnemyShocked|conditionEnemyFrozen|conditionEnemyFireExposure|conditionEnemyColdExposure|conditionEnemyLightningExposure|usePowerCharges|useFrenzyCharges|useEnduranceCharges|inDemonForm";
     let in_l = |s: &str, n: &str| s.split('|').any(|k| k == n);
     let is_num =
         |n: &str| VARS.iter().any(|&(k, _)| k == n) || in_l(ENEMY_KEYS, n) || in_l(EXTRA_NUM, n);
@@ -1033,6 +1221,7 @@ fn parse_pob_config(
                             use_max_charges[ci] = true;
                         }
                     }
+                    12 => in_demon_form = b,
                     _ => {}
                 }
             }
@@ -1097,7 +1286,7 @@ fn parse_pob_config(
         sc.vars
             .insert(V::CriticalWeaknessStacks, cw_stacks.unwrap_or(10.0));
     }
-    Ok((sc, bonded, quest_lines, use_max_charges))
+    Ok((sc, bonded, quest_lines, use_max_charges, in_demon_form))
 }
 
 fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
@@ -1136,6 +1325,15 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Catalyst" => info.catalyst = v.to_ascii_lowercase(),
             "CatalystQuality" => info.catalyst_quality = parse_val(v),
             "Selected Variant" => info.selected_variant = v.parse().ok(),
+            "Radius" => {
+                info.radius = match v {
+                    "Small" => 840,
+                    "Medium" => 1092,
+                    "Large" => 1260,
+                    "Very Large" => 1512,
+                    _ => 0,
+                };
+            }
             "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => info.filled_sockets += 1,
             _ => {}
         }
@@ -1353,6 +1551,8 @@ fn parse_item_mods_and_anoints(
             || line == "Cannot be used more than once per second"
             || line.ends_with(" to Maximum Quality")
             || (line.starts_with("Can roll ") && line.ends_with(" modifiers"))
+            || (line.starts_with("Passives in Radius of ")
+                && line.contains("can be Allocated without being connected"))
             || line
                 .strip_prefix("Allocates ")
                 .and_then(|rest| rest.strip_suffix(" Jewel sockets"))
@@ -1446,6 +1646,7 @@ fn parse_skills(
     root: &XmlNode<'_>,
     active_item_set: Option<&XmlNode<'_>>,
     pack: Option<&GamePack>,
+    in_demon_form: bool,
     build: &mut BuildSpec,
 ) -> Result<(String, usize), String> {
     let items_node = root.unique_child("Items")?;
@@ -1722,6 +1923,24 @@ fn parse_skills(
         if is_main_grp && grp.oob_main.is_some() {
             continue;
         }
+        // Track persistent skill groups linked to SupportAtzirisCommunionPlayer (Life reservation
+        // instead of Spirit) independently of active_buffs so non-buff/canary skills still reserve life.
+        if grp
+            .supports
+            .iter()
+            .any(|(s, _)| s == "SupportAtzirisCommunionPlayer")
+            && let Some(first_gem) = grp.gems.iter().find(|g| !g.sid.is_empty())
+        {
+            let mut others: Vec<String> = grp.supports.iter().map(|(s, _)| s.clone()).collect();
+            for g in &grp.gems {
+                if !g.sid.is_empty() && g.sid != first_gem.sid {
+                    others.push(g.sid.clone());
+                }
+            }
+            build
+                .life_reserved_groups
+                .push((first_gem.sid.clone(), first_gem.level, others));
+        }
         let main_sid = chosen_gem(grp).map_or("", |c| c.sid.as_str());
         for gem in grp
             .gems
@@ -1760,10 +1979,12 @@ fn parse_skills(
                     .constant_stats
                     .iter()
                     .any(|(k, _)| k == "empower_barrage_base_number_of_barrage_repeats");
+            let is_demon_form = in_demon_form && eff_id == "DemonFormPlayer";
             let is_typed = t("Herald")
                 || t("AppliesCurse")
                 || t("Banner")
                 || is_barrage_buff
+                || is_demon_form
                 || (t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
                 || (t("Buff") && t("Persistent") && !t("CreatesMinion") && !t("Meta"));
             let has_stat = ss.constant_stats.iter().any(|(k, _)| is_buff_stat(k))

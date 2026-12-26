@@ -194,15 +194,19 @@ pub(super) fn evaluate_survival(
     snap.surrounded_offset = mods
         .view(TargetSel::Player, &snap)
         .base(K::SurroundedOffset, none);
-    let (all_ll, flk_alw) = {
+    let (all_ll, flk_alw, ci_flag) = {
         let vf = mods.view(TargetSel::Player, &snap);
         (
             vf.flag(F::AlwaysLowLife, none),
             vf.flag(F::FlaskAlwaysActive, none),
+            vf.flag(F::ChaosInoculation, none),
         )
     };
     snap.always_low_life = all_ll;
     snap.flask_always_active = flk_alw;
+    if ci_flag {
+        snap.conditions.insert(ConditionKey::OnFullLife);
+    }
     let v0 = mods.view(TargetSel::Player, &snap);
     let [has_ci, has_eb, has_ir, has_bm, has_mom, has_gb, has_us] = [
         F::ChaosInoculation,
@@ -487,10 +491,23 @@ pub(super) fn evaluate_survival(
     } else {
         compute_evade_chance(evasion, build.scenario.enemy_accuracy)
     };
-    let block_cap = (INHERENT_BLOCK_CHANCE_MAX + v.base(K::MaxBlock, none)).clamp(0.0, 75.0);
-    let block_chance = v
+    let (max_blk_base, _, _, max_blk_ov) = v.agg(K::MaxBlock, none);
+    let block_cap = max_blk_ov
+        .unwrap_or(INHERENT_BLOCK_CHANCE_MAX + max_blk_base)
+        .clamp(0.0, 75.0);
+    let raw_block = v
         .eval(K::BlockChance, none, build.base_block_chance)
         .clamp(0.0, block_cap);
+    let blk_luck = v.base(K::BlockChanceLuck, none);
+    let block_chance = if blk_luck > 0.0 {
+        let p = raw_block / 100.0;
+        (1.0 - (1.0 - p) * (1.0 - p)) * 100.0
+    } else if blk_luck < 0.0 {
+        let p = raw_block / 100.0;
+        (p * p) * 100.0
+    } else {
+        raw_block
+    };
     let deflect_ev_pct = v.eval(K::DeflectionFromEvasion, none, 0.0).max(0.0);
     let deflect_arm_pct = v.eval(K::DeflectionFromArmour, none, 0.0).max(0.0);
     let deflect_rating = evasion * deflect_ev_pct / 100.0 + armour * deflect_arm_pct / 100.0;

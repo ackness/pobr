@@ -413,6 +413,40 @@ pub(crate) fn register_conversion_and_support_families(
         )],
     )?;
     reg.register_single(
+        "support_medveds_felling_attack_speed_+%_per_5_rage",
+        vec![mt(
+            T::SupportedSkill,
+            K::Speed,
+            M::Inc,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::PerVar {
+                var: V::Rage,
+                div: 5.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "demon_form_spell_damage_+%_final_per_stack",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::SPELL,
+            vec![Tag::PerVar {
+                var: V::DemonFlameStacks,
+                div: 1.0,
+                cap: None,
+            }],
+        )],
+    )?;
+    reg.register_single(
+        "demon_form_grants_cast_speed_+%",
+        vec![m(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::SPELL)],
+    )?;
+    reg.register_single(
         "empower_barrage_base_number_of_barrage_repeats",
         vec![m(T::Player, K::BarrageRepeats, M::Base, U::Flat, TM::NONE)],
     )?;

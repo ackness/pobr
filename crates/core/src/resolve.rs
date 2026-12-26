@@ -59,7 +59,9 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_mana_degeneration_per_minute|",
     "empower_barrage_base_number_of_barrage_repeats|",
     "empower_barrage_number_of_barrage_repeats_per_frenzy_charge|",
-    "empower_barrage_damage_-%_final_with_repeated_projectiles"
+    "empower_barrage_damage_-%_final_with_repeated_projectiles|",
+    "demon_form_spell_damage_+%_final_per_stack|",
+    "demon_form_grants_cast_speed_+%"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
@@ -94,6 +96,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "skill_withering_presence_frequency_ms|active_skill_ignite_proliferation_delay_ms|",
     "flamewalker_ignite_proliferation_radius|base_active_skill_buff_stack_gain_frequency_ms|",
     "active_skill_ignore_setting_aim_stance|",
+    "demon_form_life_loss_per_minute_per_stack|demon_transformation_cooldown_does_not_tick|",
     "base_osm_duration|empowered_barrage_maximum_cooldown_ms|empower_barrage_cooldown_%_of_attack_time|",
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
     "movement_speed_while_performing_action_locked_duration_%"
@@ -211,6 +214,8 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
+        || !build.life_reserved_groups.is_empty()
+        || !build.radius_jewel_grants.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
 }
@@ -362,6 +367,7 @@ pub(crate) fn resolve_build_with_pack(
         || !build.passive_variant_overrides.is_empty()
         || !build.socketed_jewels.is_empty()
         || !build.socketed_jewel_anoints.is_empty()
+        || !build.radius_jewel_grants.is_empty()
     {
         ctx.resolve_passives();
     }
@@ -425,6 +431,99 @@ pub(crate) fn resolve_build_with_pack(
                 .map(|s| s.value)
                 .sum();
             ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
+        }
+    }
+    // Derive automatic OnLowLife from persistent Life reservation (Atziri's Communion
+    // reserving 0.66% max Life per Spirit, plus Infernalist Beidat nodes reserving 33% Life;
+    // PoE2 LowPoolThreshold = 35%).
+    let has_chaos_inoc = ctx
+        .out
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .any(|s| s.stat_id == "keystone_chaos_inoculation" && s.value > 0.0);
+    if !has_chaos_inoc {
+        let sum_stat = |id: &str| -> f64 {
+            ctx.out
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .filter(|s| s.stat_id == id)
+                .map(|s| s.value)
+                .sum()
+        };
+        let mut total_life_res_pct =
+            sum_stat("life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%");
+        let base_eff = sum_stat("base_reservation_efficiency_+%")
+            + sum_stat("base_life_reservation_efficiency_+%");
+        for (skill_id, lv, others) in &ctx.out.life_reserved_groups {
+            let per_spirit_pct: f64 = others
+                .iter()
+                .filter_map(|s| pack.primary_skill_set(s))
+                .flat_map(|ss| &ss.constant_stats)
+                .filter(|(k, _)| {
+                    k == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
+                })
+                .map(|(_, v)| *v / 100.0)
+                .sum();
+            if per_spirit_pct <= 0.0 {
+                continue;
+            }
+            let Some(ss) = pack.primary_skill_set(skill_id) else {
+                continue;
+            };
+            let is_blasphemy = has_ci(&ss.skill_types, "IsBlasphemy");
+            let mut spirit_flat = if is_blasphemy {
+                let curses = others
+                    .iter()
+                    .filter(|s| {
+                        pack.primary_skill_set(s)
+                            .is_some_and(|cs| has_ci(&cs.skill_types, "AppliesCurse"))
+                    })
+                    .count()
+                    .max(1);
+                60.0 * curses as f64
+            } else {
+                pack.find_skill_level(skill_id, 0, *lv)
+                    .or_else(|| pack.skill_level_slice(skill_id, 0).first())
+                    .map_or(0.0, |r| f64::from(r.spirit_reservation.max(0)))
+            };
+            let mut res_mult = 1.0_f64;
+            for sup in others {
+                if let Some(sl) = pack
+                    .find_skill_level(sup, 0, 1)
+                    .or_else(|| pack.skill_level_slice(sup, 0).first())
+                {
+                    if sl.spirit_reservation > 0 {
+                        spirit_flat += f64::from(sl.spirit_reservation);
+                    }
+                    if sl.reservation_multiplier > 0 && sl.reservation_multiplier != 100 {
+                        res_mult *= f64::from(sl.reservation_multiplier) / 100.0;
+                    }
+                }
+            }
+            if spirit_flat <= 0.0 {
+                continue;
+            }
+            let mut eff = base_eff;
+            if has_ci(&ss.skill_types, "Herald") {
+                eff += sum_stat("reservation_efficiency_+%_of_herald_skills");
+            }
+            if has_ci(&ss.skill_types, "Aura") {
+                eff += sum_stat("reservation_efficiency_+%_of_aura_skills");
+            }
+            if has_ci(&ss.skill_types, "Meta") {
+                eff += sum_stat("reservation_efficiency_+%_of_meta_skills");
+            }
+            let pct =
+                (spirit_flat * per_spirit_pct * res_mult / (1.0 + eff / 100.0).max(0.01)).max(0.0);
+            total_life_res_pct += pct;
+        }
+        if total_life_res_pct > 0.0 && 100.0 - total_life_res_pct <= 35.0 {
+            ctx.out
+                .scenario
+                .conditions
+                .insert(crate::rules::ConditionKey::OnLowLife);
         }
     }
     let (p_bonus, p_q_bonus, m_bonus) = ctx.strip_gem_level_bonuses();
@@ -843,6 +942,59 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
+        // Expand radius jewel grants (e.g. Against the Darkness) over allocated passives
+        // using Euclidean distance from `PassiveNodeRecord.pos`.
+        if !self.out.radius_jewel_grants.is_empty() {
+            let grants = self.out.radius_jewel_grants.clone();
+            let mut rj_slots: Vec<StatSlot> = Vec::new();
+            for (sock_gid, radius, notable_only, stat_id, val) in grants {
+                if !j_ok.contains(&sock_gid) && !allocated_set.contains(&sock_gid) {
+                    continue;
+                }
+                let Some(sock_pos) = by_graph_id.get(&sock_gid).and_then(|n| n.pos) else {
+                    self.unsup.log(
+                        format!("radius_jewel:{sock_gid}"),
+                        &stat_id,
+                        val,
+                        "missing_passive_positions",
+                    );
+                    continue;
+                };
+                let rad_sq = i64::from(radius) * i64::from(radius);
+                let mut count = 0u32;
+                for &gid in &allocated_set {
+                    if gid == sock_gid {
+                        continue;
+                    }
+                    let Some(node) = by_graph_id.get(&gid) else {
+                        continue;
+                    };
+                    if node.is_keystone || node.is_jewel_socket || node.ascendancy.is_some() {
+                        continue;
+                    }
+                    if node.is_notable != notable_only {
+                        continue;
+                    }
+                    let Some(npos) = node.pos else {
+                        continue;
+                    };
+                    let dx = i64::from(npos.0) - i64::from(sock_pos.0);
+                    let dy = i64::from(npos.1) - i64::from(sock_pos.1);
+                    if dx * dx + dy * dy <= rad_sq {
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    rj_slots.push(global_slot(&stat_id, val * f64::from(count)));
+                }
+            }
+            self.emit(
+                "radius_jewel_grants".into(),
+                SourceDomain::Passive,
+                rj_slots,
+                None,
+            );
+        }
     }
 
     fn resolve_equipped_bases(&mut self) {
@@ -915,8 +1067,27 @@ impl<'a> ResolveCtx<'a> {
                     .resolved_slot_defences
                     .push((slot, base.id.clone(), [d0, d1, d2]));
             }
+            if base.req_str > 0
+                && slot == SlotKind::Armour
+                && (base.id.contains("/Boots/")
+                    || base.id.contains("/Gloves/")
+                    || base.id.contains("/Helmets/"))
+            {
+                self.out.boots_gloves_helmet_req_str += f64::from(base.req_str);
+            }
             if eff_blk > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
-                let final_blk = if ov.is_some_and(|v| v[3] > 0.0) {
+                let shield_blk_override = self
+                    .out
+                    .packets
+                    .iter()
+                    .flat_map(|p| &p.slots)
+                    .find(|s| {
+                        s.stat_id == "block_chance_from_equipped_shield_is_%" && s.value > 0.0
+                    })
+                    .map(|s| s.value);
+                let final_blk = if let Some(ov_blk) = shield_blk_override {
+                    ov_blk
+                } else if ov.is_some_and(|v| v[3] > 0.0) {
                     eff_blk
                 } else {
                     let (mut f, mut i) = (0.0, 0.0);
@@ -1312,6 +1483,7 @@ impl<'a> ResolveCtx<'a> {
         {
             let mut life_instead_pct = 0.0_f64;
             let mut blood_magic = false;
+            let mut sanguimancy = false;
             let mut cost_eff_inc = 0.0_f64;
             let mut cost_more = 1.0_f64;
             for p in &out.packets {
@@ -1319,6 +1491,9 @@ impl<'a> ResolveCtx<'a> {
                     match s.stat_id.as_str() {
                         "base_skill_cost_life_instead_of_mana_%" => life_instead_pct += s.value,
                         "keystone_blood_magic" if s.value != 0.0 => blood_magic = true,
+                        "skill_cost_base_life_equal_to_base_mana" if s.value != 0.0 => {
+                            sanguimancy = true
+                        }
                         "base_mana_cost_-%" | "base_mana_cost_efficiency_+%" => {
                             cost_eff_inc += s.value
                         }
@@ -1333,7 +1508,9 @@ impl<'a> ResolveCtx<'a> {
             if blood_magic {
                 life_instead_pct = 100.0;
             }
-            if life_instead_pct > 0.0 {
+            let total_life_frac =
+                (life_instead_pct / 100.0).min(1.0) + if sanguimancy { 1.0 } else { 0.0 };
+            if total_life_frac > 0.0 {
                 let mut sup_cost_mult = 1.0_f64;
                 for sup in &out.linked_supports {
                     if let Some(sl) = pack
@@ -1349,8 +1526,8 @@ impl<'a> ResolveCtx<'a> {
                     * sup_cost_mult
                     * eff_mult
                     * cost_more
-                    * (life_instead_pct / 100.0).min(1.0))
-                .round();
+                    * total_life_frac)
+                    .round();
                 if life_cost > 0.0 {
                     out.scenario
                         .vars
@@ -1373,6 +1550,35 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            // Periodic-hit skills (Twister, Ball Lightning, Tornado, Firestorm, Solar Orb, etc.)
+            // report hit DPS at `1000 / hit_interval_ms` while preserving attack/cast Speed.
+            const HIT_INTERVAL_MS_STATS: &[&str] = &[
+                "twister_hit_interval_ms",
+                "ball_lightning_base_hit_frequency_ms",
+                "rain_of_arrows_delay_per_arrow",
+                "solaris_spear_pulse_delay_ms",
+                "overcharged_spear_base_frequency_ms",
+                "lightning_storm_hit_frequency_ms",
+                "volcano_fires_projectiles_every_x_ms",
+                "tornado_base_damage_interval_ms",
+                "fire_storm_fireball_delay_ms",
+                "base_galvanic_field_beam_delay_ms",
+                "solar_orb_base_pulse_frequency_ms",
+            ];
+            let mut hit_interval_ms = None;
+            slots.retain(|s| {
+                if HIT_INTERVAL_MS_STATS.contains(&s.stat_id.as_str()) {
+                    if s.value > 0.0 && hit_interval_ms.is_none() {
+                        hit_interval_ms = Some(s.value);
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            if let Some(ms) = hit_interval_ms {
+                out.hit_rate_override = Some(1000.0 / ms);
+            }
             for (i, e) in ["fire", "cold", "lightning", "chaos"]
                 .into_iter()
                 .enumerate()
@@ -1912,7 +2118,30 @@ impl<'a> ResolveCtx<'a> {
             (1.0, 1)
         };
 
+        let sum_player_stat = |pkts: &[SourcePacket], id: &str| -> f64 {
+            pkts.iter()
+                .flat_map(|p| &p.slots)
+                .filter(|s| s.stat_id == id)
+                .map(|s| s.value)
+                .sum()
+        };
+        let has_ci_buff = sum_player_stat(&self.out.packets, "keystone_chaos_inoculation") > 0.0;
+        let only_red_blue_flames = sum_player_stat(
+            &self.out.packets,
+            "can_only_spawn_red_flame_of_chayula_remnants",
+        ) > 0.0
+            || sum_player_stat(
+                &self.out.packets,
+                "can_only_spawn_blue_flame_of_chayula_remnants",
+            ) > 0.0;
+        let base_remnant_eff = sum_player_stat(&self.out.packets, "remnant_effect_+%");
+        let demon_no_cap = sum_player_stat(&self.out.packets, "demon_form_has_no_max_stacks") > 0.0;
+        let demon_cap = sum_player_stat(&self.out.packets, "max_demon_form_stacks");
+
         for (eff, base_lvl) in self.out.active_buffs.clone() {
+            if eff == "DemonFormPlayer" && has_ci_buff {
+                continue;
+            }
             let mut lvl = base_lvl;
             let mut q_bonus = 0u16;
             let mut sup_aura_eff = 0.0_f64;
@@ -1921,6 +2150,7 @@ impl<'a> ResolveCtx<'a> {
             if let Some(sups) = buff_sup_map.get(&eff)
                 && let Some(bss) = pack.primary_skill_set(&eff)
             {
+                let sup_cnt = sups.len();
                 for sup in sups {
                     let Some(sset) = pack.primary_skill_set(sup) else {
                         continue;
@@ -1928,6 +2158,16 @@ impl<'a> ResolveCtx<'a> {
                     for (sid, v) in &sset.constant_stats {
                         match sid.as_str() {
                             "supported_active_skill_gem_level_+" => {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_active_skill_gem_level_+_if_two_other_supports"
+                                if sup_cnt == 3 =>
+                            {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_active_skill_gem_level_+_if_one_other_support"
+                                if sup_cnt == 2 =>
+                            {
                                 lvl = lvl.saturating_add((*v).max(0.0) as u16)
                             }
                             "supported_fire_skill_gem_level_+"
@@ -2079,6 +2319,7 @@ impl<'a> ResolveCtx<'a> {
             {
                 *all_stats.entry(k).or_insert(0.0) += v;
             }
+            let buff_rem_eff = all_stats.get("remnant_effect_+%").copied().unwrap_or(0.0);
             let u = &mut *self.unsup;
             for (sid, val) in all_stats.into_iter().filter(|(_, v)| *v != 0.0) {
                 let body = sid
@@ -2146,13 +2387,42 @@ impl<'a> ResolveCtx<'a> {
                     {
                         *v = v.clamp(0.0, 300.0);
                     }
+                    if sid == "demon_form_spell_damage_+%_final_per_stack" {
+                        let entry = self
+                            .out
+                            .scenario
+                            .vars
+                            .entry(V::DemonFlameStacks)
+                            .or_insert(10.0);
+                        if !demon_no_cap && demon_cap > 0.0 {
+                            *entry = entry.clamp(0.0, demon_cap);
+                        }
+                    }
                     let eff_val =
                         if sid == "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" {
                             val * charge_eff_mult
+                        } else if sid == "breach_flame_chaos_addition_%" {
+                            if only_red_blue_flames {
+                                0.0
+                            } else {
+                                let stacks = self
+                                    .out
+                                    .scenario
+                                    .vars
+                                    .get(&V::PurpleFlames)
+                                    .copied()
+                                    .unwrap_or(10.0)
+                                    .clamp(0.0, 10.0);
+                                let rem_mult =
+                                    (1.0 + (base_remnant_eff + buff_rem_eff) / 100.0).max(0.0);
+                                (val * rem_mult).floor() * stacks
+                            }
                         } else {
                             val
                         };
-                    slots.push(global_slot(sid, eff_val));
+                    if eff_val != 0.0 {
+                        slots.push(global_slot(sid, eff_val));
+                    }
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }

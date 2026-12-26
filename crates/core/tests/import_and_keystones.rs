@@ -7,8 +7,9 @@ use std::sync::Arc;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use pobr_core::{
-    BuildPatch, BuildSpec, ClipboardDecoder, GamePack, MetricId, Provenance, ScenarioInput,
-    Session, SourceDomain, SourceInstanceId, SourcePacket, StatSlot, import_build_code,
+    BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, GamePack, MetricId, Provenance,
+    ScenarioInput, Session, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
+    import_build_code,
 };
 
 fn encode_pob_xml(xml: &str) -> String {
@@ -2777,4 +2778,287 @@ Implicits: 0
     </PathOfBuilding2>"#;
     let imp_m = import_build_code(&encode_pob_xml(xml_meta), Some(&pack), Some(&dec)).unwrap();
     assert_eq!(imp_m.build.skill_level, Some(("ArcPlayer".into(), 20)));
+}
+
+#[test]
+fn wave4_atziri_low_life_demon_form_breach_ingenuity_radius_jewels_and_tri_color() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+
+    // 1. Atziri's Communion reserves Life -> auto OnLowLife, Ingenuity scales Ring 1 & mirrored
+    //    Ring 2 (Kalandra's Touch), active Flask enables DuringFlask/UsedLifeFlaskRecently,
+    //    From Nothing is structural, Against the Darkness expands over Euclidean Small radius,
+    //    and Ruby+Emerald+Sapphire jewels set tri-color conditions.
+    let xml = r#"<PathOfBuilding2>
+      <Build level="90" className="Ranger" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="32763,52216,32683,19955">
+        <Sockets>
+          <Socket nodeId="32763" itemId="5"/>
+          <Socket nodeId="52216" itemId="6"/>
+        </Sockets>
+      </Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="IceShotPlayer" level="20" quality="20" enabled="true"/>
+          <Gem skillId="SupportExecutePlayerThree" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="HeraldOfIcePlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAtzirisCommunionPlayer" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="HeraldOfThunderPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAtzirisCommunionPlayer" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="GhostDancePlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAtzirisCommunionPlayer" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="WindDancerPlayer" level="20" enabled="true"/>
+          <Gem skillId="SupportAtzirisCommunionPlayer" level="1" enabled="true"/>
+        </Skill>
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="IntoTheBreachPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Test Bow
+Warmonger Bow
+Quality: 20
+Implicits: 0
+Adds 100 to 100 Physical Damage
+        </Item>
+        <Item id="2">
+Rarity: RARE
+Test Ring
+Ruby Ring
+Implicits: 0
++100 to maximum Life
+        </Item>
+        <Item id="3">
+Rarity: UNIQUE
+Kalandra's Touch
+Ring
+Implicits: 0
+Reflects opposite Ring
+        </Item>
+        <Item id="4">
+Rarity: UNIQUE
+Ingenuity
+Utility Belt
+Implicits: 0
+25% increased bonuses gained from left Equipped Ring
+50% increased bonuses gained from right Equipped Ring
+        </Item>
+        <Item id="5">
+Rarity: UNIQUE
+Against the Darkness
+Time-Lost Diamond
+Radius: Small
+Implicits: 0
+Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Fire Damage
+        </Item>
+        <Item id="6">
+Rarity: UNIQUE
+From Nothing
+Diamond
+Implicits: 0
+Passives in Radius of Chaos Inoculation can be Allocated
+without being connected to your tree
+        </Item>
+        <Item id="7">
+Rarity: RARE
+Red Gem
+Ruby
+Implicits: 0
++10 to maximum Life
+        </Item>
+        <Item id="8">
+Rarity: RARE
+Green Gem
+Emerald
+Implicits: 0
++10 to maximum Life
+        </Item>
+        <Item id="9">
+Rarity: RARE
+Blue Gem
+Sapphire
+Implicits: 0
++10 to maximum Life
+        </Item>
+        <Item id="10">
+Rarity: MAGIC
+Abundant Ultimate Life Flask
+Implicits: 0
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Weapon 1" itemId="1"/>
+          <Slot name="Ring 1" itemId="2"/>
+          <Slot name="Ring 2" itemId="3"/>
+          <Slot name="Belt" itemId="4"/>
+          <Slot name="Flask 1" itemId="10" active="true"/>
+          <Slot name="Body Armour Jewel Socket 1" itemId="7"/>
+          <Slot name="Body Armour Jewel Socket 2" itemId="8"/>
+          <Slot name="Body Armour Jewel Socket 3" itemId="9"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec)).unwrap();
+    // From Nothing must produce zero unmatched_item_line; Against the Darkness is parsed into radius_jewel_grants.
+    assert!(
+        !imp.build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unmatched_item_line"),
+        "unexpected unmatched_item_line: {:?}",
+        imp.build.import_unsupported
+    );
+    assert_eq!(imp.build.radius_jewel_grants.len(), 1);
+    assert!(
+        imp.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::DuringFlask)
+    );
+    assert!(
+        imp.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::UsedLifeFlaskRecently)
+    );
+    assert!(
+        imp.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::HasRubyEmerald)
+    );
+    assert!(
+        imp.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::HasEmeraldSapphire)
+    );
+    assert!(
+        imp.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::HasRubySapphire)
+    );
+    // Ingenuity scaled Ring 1 (+100 -> +125) and mirrored Ring 2 (+100 -> +150) = +275 total life from rings.
+    let ring_life: f64 = imp
+        .build
+        .packets
+        .iter()
+        .filter(|p| p.instance_id.0.starts_with("import_item_2_"))
+        .flat_map(|p| &p.slots)
+        .filter(|s| s.stat_id == "base_maximum_life")
+        .map(|s| s.value)
+        .sum();
+    approx(ring_life, 275.0, 1e-6);
+
+    // When pack has spirit_reservation & passive pos, verify Atziri OnLowLife and Against the Darkness DPS boost.
+    let has_v4_pack = pack
+        .find_skill_level("HeraldOfIcePlayer", 0, 20)
+        .is_some_and(|l| l.spirit_reservation > 0)
+        && pack
+            .passives
+            .iter()
+            .any(|n| n.graph_id == 32763 && n.pos.is_some());
+    if has_v4_pack {
+        let mut no_atziri = imp.build.clone();
+        no_atziri.life_reserved_groups.clear();
+        let mut no_atd = imp.build.clone();
+        no_atd.radius_jewel_grants.clear();
+        let eval_hit = |b| {
+            Session::open_with_pack(b, Arc::clone(&pack))
+                .unwrap()
+                .eval(&[MetricId::MainHandAvgHit])
+                .metrics[&MetricId::MainHandAvgHit]
+        };
+        let hit_full = eval_hit(imp.build);
+        let hit_no_ll = eval_hit(no_atziri);
+        let hit_no_atd = eval_hit(no_atd);
+        // Execute III gives +30% more on Low Life -> hit_full / hit_no_ll == 1.30.
+        approx(hit_full / hit_no_ll, 1.30, 1e-3);
+        // Endless Blizzard (19955) is within Small radius (840) of socket 32763 -> Against the Darkness boosts hit.
+        assert!(
+            hit_full > hit_no_atd,
+            "Against the Darkness must boost hit: {hit_no_atd} -> {hit_full}"
+        );
+    }
+
+    // 2. DemonFormPlayer default 10 stacks boosts spell damage & cast speed, respects inDemonForm=false,
+    //    and skips when Chaos Inoculation is allocated; TwisterPlayer uses periodic hit_rate_override.
+    let make_df = |in_df: bool, ci: bool| {
+        let mut b = BuildSpec {
+            skill_level: Some(("ArcPlayer".into(), 20)),
+            active_buffs: if in_df {
+                vec![("DemonFormPlayer".into(), 20)]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        };
+        if ci {
+            b.packets.push(SourcePacket {
+                instance_id: SourceInstanceId("ci".into()),
+                domain: SourceDomain::Passive,
+                slots: vec![StatSlot {
+                    stat_id: "keystone_chaos_inoculation".into(),
+                    value: 1.0,
+                    is_local: false,
+                }],
+                provenance: Provenance::default(),
+            });
+        }
+        Session::open_with_pack(b, Arc::clone(&pack))
+            .unwrap()
+            .eval(&[MetricId::MainHandAvgHit, MetricId::CombinedAps])
+    };
+    let df_off = make_df(false, false);
+    let df_on = make_df(true, false);
+    let df_ci = make_df(true, true);
+    assert!(
+        df_on.metrics[&MetricId::MainHandAvgHit] > df_off.metrics[&MetricId::MainHandAvgHit] * 1.25
+    );
+    assert!(df_on.metrics[&MetricId::CombinedAps] > df_off.metrics[&MetricId::CombinedAps] * 1.20);
+    approx(
+        df_ci.metrics[&MetricId::MainHandAvgHit],
+        df_off.metrics[&MetricId::MainHandAvgHit],
+        1e-6,
+    );
+
+    // TwisterPlayer periodic hit_rate_override (~1/0.66s = 1.515/s) differs from attack APS.
+    let tw = Session::open_with_pack(
+        BuildSpec {
+            weapons: vec![pobr_core::WeaponSpec {
+                slot: SlotKind::WeaponMain,
+                base_phys_min: 100.0,
+                base_phys_max: 100.0,
+                base_aps: 2.0,
+                base_crit_pct: 5.0,
+                ..Default::default()
+            }],
+            skill_level: Some(("TwisterPlayer".into(), 20)),
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[
+        MetricId::MainHandAvgHit,
+        MetricId::CombinedAps,
+        MetricId::CombinedDps,
+    ]);
+    let eff_rate = tw.metrics[&MetricId::CombinedDps] / tw.metrics[&MetricId::MainHandAvgHit];
+    assert!(
+        (eff_rate - tw.metrics[&MetricId::CombinedAps]).abs() > 0.1,
+        "Twister hit_rate_override must decouple hit_dps rate ({eff_rate}) from cast APS ({})",
+        tw.metrics[&MetricId::CombinedAps]
+    );
 }

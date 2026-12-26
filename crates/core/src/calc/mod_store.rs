@@ -34,6 +34,7 @@ pub(crate) struct StatSnapshot {
     pub shield_armour: f64,
     pub shield_evasion: f64,
     pub focus_es: f64,
+    pub boots_gloves_helmet_req_str: f64,
     pub minion_max_life: f64,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
@@ -54,6 +55,7 @@ impl StatSnapshot {
             armour: build.base_armour,
             evasion: build.base_evasion,
             block_chance: build.base_block_chance,
+            boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
             dual_wielding: build.weapons.len() >= 2,
             conditions: build.scenario.conditions.clone(),
             vars: build.scenario.vars.clone(),
@@ -89,6 +91,7 @@ impl StatSnapshot {
             S::ShieldEvasion => self.shield_evasion,
             S::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
             S::FocusEs => self.focus_es,
+            S::BootsGlovesHelmetReqStr => self.boots_gloves_helmet_req_str,
             S::MinionMaxLife => self.minion_max_life,
         }
     }

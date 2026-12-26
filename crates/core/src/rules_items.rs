@@ -1438,6 +1438,17 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "ritual_of_power_maximum_number_of_rituals",
         "support_momentum_distance_travelled_to_gain_momentum",
         "max_demon_form_stacks",
+        // Consumed in resolve.rs / build_code.rs for life reservation, life cost, shield block,
+        // and Ingenuity ring-effect scaling.
+        "can_only_spawn_purple_flame_of_chayula_remnants",
+        "can_only_spawn_red_flame_of_chayula_remnants",
+        "can_only_spawn_blue_flame_of_chayula_remnants",
+        "demon_form_has_no_max_stacks",
+        "life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%",
+        "skill_cost_base_life_equal_to_base_mana",
+        "block_chance_from_equipped_shield_is_%",
+        "equipped_ring1_effect_of_bonuses_+%",
+        "equipped_ring2_effect_of_bonuses_+%",
     ];
     for &id in S0 {
         reg.register_single(id, vec![EffectOp::NoCombatEffect])?;

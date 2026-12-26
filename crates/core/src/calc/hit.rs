@@ -22,6 +22,9 @@ pub(crate) struct ResolvedHit {
     pub avg_hit: f64,
     /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
     pub damaging_hit: [f64; 5],
+    /// Scaled pre-mitigation per-type `[min, max]` rolls indexed by `DamageType::idx()`.
+    pub damaging_min: [f64; 5],
+    pub damaging_max: [f64; 5],
     pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
@@ -92,14 +95,16 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
     final_base
 }
 
-/// Expected roll over `[min, max]`: `(min + max) / 2` normally, `(min + 2 * max) / 3` when Lucky.
-pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
+/// Expected roll over `[min, max]` with probability `luck_frac` in `[0, 1]` of rolling twice
+/// and taking the higher value (`(min + max)/2` at 0, `(min + 2*max)/3` at 1).
+pub(crate) fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
     let (lo, hi) = (min.min(max).max(0.0), min.max(max).max(0.0));
-    if lucky {
-        (lo + 2.0 * hi) / 3.0
-    } else {
-        (lo + hi) * 0.5
-    }
+    (lo + hi) * 0.5 + (hi - lo) / 6.0 * luck_frac.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
+    expected_roll_prob(min, max, if lucky { 1.0 } else { 0.0 })
 }
 
 /// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
@@ -128,14 +133,21 @@ pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
     }
 }
 
-/// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
-pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
+/// Applies PoE2 resistance penetration down to `floor` (`0.0` normally, `-50.0` with
+/// `elemental_penetration_can_go_down_to_override`).
+pub(crate) fn apply_penetration_floor(resist: f64, pen: f64, floor: f64) -> f64 {
     let r = resist.clamp(-200.0, 90.0);
-    if r > 0.0 {
-        (r - pen.max(0.0)).max(0.0)
+    if r > floor {
+        (r - pen.max(0.0)).max(floor)
     } else {
         r
     }
+}
+
+/// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
+#[cfg(test)]
+pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
+    apply_penetration_floor(resist, pen, 0.0)
 }
 
 #[cfg(test)]

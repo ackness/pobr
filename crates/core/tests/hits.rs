@@ -2251,3 +2251,167 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         );
     }
 }
+
+#[test]
+fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_partial_lucky() {
+    use pobr_core::SpellSpec;
+
+    // 1. Sustained PoE2 Ignite (`apply_crit_average: true` + threshold) stacks Flammability over 8s
+    //    and picks the strongest Ignite roll & crit chance over 5s duration.
+    let ign_eval = |crit_avg: bool| {
+        Session::open(BuildSpec {
+            spell_base: Some(SpellSpec {
+                base_min: Some([0.0, 100.0, 0.0, 0.0, 0.0]),
+                base_max: Some([0.0, 900.0, 0.0, 0.0, 0.0]),
+                base_cast_rate: 2.0, // 2 casts/sec -> 16 Flammability hits over 8s, 10 Ignite hits over 5s
+                base_crit_pct: 20.0,
+                ..Default::default()
+            }),
+            scenario: ScenarioInput {
+                enemy_ailment_threshold: Some(10_000.0),
+                apply_crit_average: crit_avg,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::IgniteChance, MetricId::IgniteDps])
+    };
+    let single = ign_eval(false);
+    let sustained = ign_eval(true);
+    assert!(sustained.complete);
+    assert!(
+        sustained.metrics[&MetricId::IgniteChance] > single.metrics[&MetricId::IgniteChance] * 5.0
+    );
+    assert!(sustained.metrics[&MetricId::IgniteDps] > single.metrics[&MetricId::IgniteDps] * 10.0);
+
+    // 2. Beidat's Gaze/Will/Hand + Pain Attunement (requires BOTH OnLowLife AND BeenHitRecently)
+    //    + Chaos Inoculation automatically implies OnFullLife.
+    let pkt = |id: &str, stats: &[(&str, f64)]| SourcePacket {
+        instance_id: SourceInstanceId(id.into()),
+        domain: SourceDomain::Passive,
+        slots: stats
+            .iter()
+            .map(|&(k, v)| StatSlot {
+                stat_id: k.into(),
+                value: v,
+                is_local: false,
+            })
+            .collect(),
+        provenance: Provenance::default(),
+    };
+    let eval_pa = |ll: bool, hit_rec: bool| {
+        let mut sc = ScenarioInput::default();
+        if ll {
+            sc.conditions.insert(ConditionKey::OnLowLife);
+        }
+        if hit_rec {
+            sc.conditions.insert(ConditionKey::BeenHitRecently);
+        }
+        Session::open(BuildSpec {
+            base_life: 1200.0,
+            base_mana: 100.0,
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![pkt(
+                "beidat_pa",
+                &[
+                    ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", 6.0),
+                    ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", 25.0),
+                    ("keystone_pain_attunement", 1.0),
+                ],
+            )],
+            scenario: sc,
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[
+            MetricId::MaxMana,
+            MetricId::Spirit,
+            MetricId::MainHandAvgHit,
+        ])
+    };
+    let pa00 = eval_pa(false, false);
+    let pa10 = eval_pa(true, false);
+    let pa11 = eval_pa(true, true);
+    assert!(pa11.complete);
+    approx(pa00.metrics[&MetricId::MaxMana], 300.0); // 100 + floor(1200/6)
+    approx(pa00.metrics[&MetricId::Spirit], 48.0); // floor(1200/25)
+    approx(pa00.metrics[&MetricId::MainHandAvgHit], 100.0);
+    approx(pa10.metrics[&MetricId::MainHandAvgHit], 100.0);
+    approx(pa11.metrics[&MetricId::MainHandAvgHit], 120.0);
+
+    let ci_full = Session::open(BuildSpec {
+        weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+        packets: vec![pkt(
+            "ci_full",
+            &[
+                ("keystone_chaos_inoculation", 1.0),
+                ("attack_damage_+%_when_on_full_life", 50.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit]);
+    assert!(ci_full.complete);
+    approx(ci_full.metrics[&MetricId::MainHandAvgHit], 150.0);
+
+    // 3. Chernobog's Pillar + Turtle Charm (75% max block) + Lucky/Unlucky block chance.
+    let blk = |luck: f64| {
+        Session::open(BuildSpec {
+            base_block_chance: 40.0,
+            weapons: vec![weapon(SlotKind::WeaponMain, 100.0, 100.0)],
+            packets: vec![pkt(
+                "blk",
+                &[
+                    ("maximum_block_chance_override", 75.0),
+                    ("block_chance_+%", 50.0), // 40 * 1.5 = 60% (above default 50% cap!)
+                    ("base_block_chance_luck", luck),
+                    (
+                        "non_skill_all_damage_%_to_gain_as_fire_+_per_1%_attack_block_chance",
+                        1.0,
+                    ),
+                ],
+            )],
+            ..Default::default()
+        })
+        .unwrap()
+        .eval(&[MetricId::BlockChance, MetricId::MainHandAvgHit])
+    };
+    let b0 = blk(0.0);
+    let bl = blk(1.0);
+    let bu = blk(-1.0);
+    assert!(b0.complete && bl.complete && bu.complete);
+    approx(b0.metrics[&MetricId::BlockChance], 60.0);
+    approx(b0.metrics[&MetricId::MainHandAvgHit], 160.0); // 100 phys + 60% extra fire
+    approx(bl.metrics[&MetricId::BlockChance], 84.0); // 1 - 0.4^2 = 0.84
+    approx(bu.metrics[&MetricId::BlockChance], 36.0); // 0.6^2 = 0.36
+
+    // 4. Leopold's Applause negative elem penetration floor (-50%) & partial Lucky roll (30%).
+    let leo = Session::open(BuildSpec {
+        spell_base: Some(SpellSpec {
+            base_min: Some([0.0, 0.0, 0.0, 100.0, 0.0]),
+            base_max: Some([0.0, 0.0, 0.0, 700.0, 0.0]),
+            base_cast_rate: 1.0,
+            ..Default::default()
+        }),
+        scenario: ScenarioInput {
+            enemy_resists: [0.0, 0.0, 0.0, 10.0, 0.0],
+            ..Default::default()
+        },
+        packets: vec![pkt(
+            "leo_lucky",
+            &[
+                ("base_reduce_enemy_lightning_resistance_%", 80.0), // clamps at -50% (not 0%, not -70%)
+                ("elemental_penetration_can_go_down_to_override", 1.0),
+                ("chance_for_extra_damage_roll_with_lightning_damage_%", 30.0),
+            ],
+        )],
+        ..Default::default()
+    })
+    .unwrap()
+    .eval(&[MetricId::MainHandAvgHit]);
+    assert!(leo.complete);
+    // expected_roll_prob(100, 700, 0.30) = 400 + 600/6*0.30 = 430; res=-50% => *1.5 = 645.
+    approx(leo.metrics[&MetricId::MainHandAvgHit], 645.0);
+}
