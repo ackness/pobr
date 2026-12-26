@@ -1,6 +1,51 @@
 //! Skill-local modifiers evaluated for both the selected skill and other linked groups.
 use super::{FlagId as F, ModKey as K, ModView, TagMask as T, UnsupLog};
+use crate::SkillLevelRecord;
 use std::collections::BTreeMap;
+
+/// Times and speed modifiers belong to one linked skill, never to the actor's other skills.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SkillCosts {
+    mana: i32,
+    other: Vec<(String, i32)>,
+    speed: T,
+    free: bool,
+    rage_delay: f64,
+    bound: usize,
+}
+
+impl SkillLevelRecord {
+    pub(crate) fn has_cost(&self) -> bool {
+        self.base_mana_cost > 0 || !self.other_costs.is_empty()
+    }
+
+    pub(crate) fn costs(&self) -> SkillCosts {
+        SkillCosts {
+            mana: self.base_mana_cost,
+            other: self.other_costs.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+impl SkillCosts {
+    pub(crate) fn bind(&mut self, id: &str, value: f64) -> bool {
+        let ongoing = || self.other.iter().any(|(k, _)| k.ends_with("PerMinute"));
+        match id {
+            "no_cost" if value == 1. => self.free = true,
+            "cast_speed_modifiers_apply_to_over_time_cost" if ongoing() => self.speed = T::SPELL,
+            "attack_speed_modifiers_apply_to_over_time_cost" if ongoing() => self.speed = T::ATTACK,
+            "channelled_skill_suppress_ongoing_rage_cost_for_first_X_ms"
+                if self.other.iter().any(|(k, _)| k == "RagePerMinute") =>
+            {
+                self.rage_delay += value / 1000.;
+            }
+            _ => return false,
+        }
+        self.bound += 1;
+        true
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Cooldown {
@@ -23,23 +68,45 @@ impl ModView<'_> {
     pub(super) fn costs(
         self,
         ctx: T,
-        base_mana: i32,
+        native: &SkillCosts,
         support: f64,
         life_override: Option<f64>,
         source: &str,
         gate: &mut crate::CoverageGate,
     ) -> BTreeMap<String, f64> {
         let ctx = self.mana_context(ctx);
-        let factor = (support * 10_000. + 1e-8).floor() / 10_000.;
-        let base = |resource: T, native: f64| {
-            ((native + self.base(K::BaseCost, ctx | resource)) * factor + 1e-8).floor()
-        };
-        let mana = base(T::MANA, f64::from(base_mana));
-        let life = base(T::LIFE, 0.);
         let mut out = BTreeMap::new();
-        if mana == 0. && life == 0. && life_override.is_none() {
+        gate.modeled_slots += native.bound;
+        if native.free {
             return out;
         }
+        // Keep ongoing amounts in integer units per minute until the final projection.
+        let mut amounts = [[0.; 5]; 2];
+        amounts[0][0] = f64::from(native.mana) + self.base(K::BaseCost, ctx | T::MANA);
+        amounts[0][1] = self.base(K::BaseCost, ctx | T::LIFE);
+        for (id, value) in &native.other {
+            let rate = id.strip_suffix("PerMinute");
+            let kind = rate.unwrap_or(id);
+            let pct = kind.strip_suffix("Percent");
+            let (idx, pool) = match pct.unwrap_or(kind) {
+                "Mana" => (0, self.snap.max_mana),
+                "Life" => (1, self.snap.max_life),
+                "ES" => (2, self.snap.max_es),
+                "Ward" if pct.is_none() => (3, 0.),
+                "Rage" if pct.is_none() => (4, 0.),
+                _ => {
+                    gate.unsupported
+                        .log(source, id, f64::from(*value), "unknown_cost_type");
+                    continue;
+                }
+            };
+            amounts[usize::from(rate.is_some())][idx] +=
+                f64::from(*value) * if pct.is_some() { pool / 100. } else { 1. };
+        }
+        if native.rage_delay > 0. {
+            out.insert("rage_cost_delay_seconds".into(), native.rage_delay);
+        }
+        let factor = (support * 10_000. + 1e-8).floor() / 10_000.;
         let fraction = if self.flag(F::BloodMagic, ctx) {
             1.
         } else {
@@ -47,47 +114,82 @@ impl ModView<'_> {
         };
         let extra = self.base(K::ExtraCost, ctx | T::LIFE) / 100.
             + f64::from(self.flag(F::MatchManaCostWithLife, ctx));
-        let life = life + (mana * fraction).round() + (mana * extra).round();
-        let ward = (life + mana) * self.base(K::ExtraCost, ctx | T::WARD) / 100.;
-        // Increases change whole units. Efficiency divides the remaining cost.
-        let mut cost = |resource: T, amount: f64, name: &str| {
-            if amount <= 0. {
-                return 0.;
+        for (i, bases) in amounts.into_iter().enumerate() {
+            let upfront = i == 0;
+            let override_life = life_override.filter(|_| upfront);
+            if bases == [0.; 5] && override_life.is_none() {
+                continue;
             }
-            let tags = ctx | resource;
-            let (flat, inc, more, _) = self.agg(K::Cost, tags);
-            let efficiency = self.mult(K::CostEfficiency, tags);
-            if efficiency <= 0. {
-                gate.unsupported
-                    .log0(source, name, "non_positive_cost_efficiency");
-                return 0.;
-            }
-            let change = |value: f64, pct: f64| {
-                let delta = value * pct / 100.;
-                (value + (delta + delta.signum() * 1e-8).trunc()).max(0.)
+            let [mana, life, es, ward, rage] = bases.map(|v| (v * factor + 1e-8).floor());
+            let life = life + (mana * fraction).round() + (mana * extra).round();
+            let ward =
+                ward + ((life + mana) * self.base(K::ExtraCost, ctx | T::WARD) / 100.).round();
+            let speed = if upfront || native.speed == T::NONE {
+                1.
+            } else {
+                self.action_speed(ctx | native.speed, native.speed == T::SPELL)
             };
-            let adjusted = change(change(amount, inc), (more - 1.) * 100.);
-            ((adjusted / efficiency).round() + flat).max(0.)
-        };
-        let mana = (cost(T::MANA, mana, "mana_cost") * (1. - fraction)).floor();
-        let life = life_override
-            .unwrap_or_else(|| cost(T::LIFE, life, "life_cost"))
-            .max(0.);
-        out.insert("mana_cost".into(), mana);
-        if life > 0. || life_override.is_some() {
-            out.insert("life_cost".into(), life);
-        }
-        if ward > 0. {
-            out.insert("ward_cost".into(), cost(T::WARD, ward.round(), "ward_cost"));
-        }
-        let taken = self.base(K::SelfHitFromManaCost, ctx);
-        if taken > 0. {
-            out.insert(
-                "physical_damage_from_mana_cost".into(),
-                (mana * taken / 100.).floor(),
-            );
+            for (resource, name, amount) in [
+                (T::MANA, "mana_cost", mana),
+                (T::LIFE, "life_cost", life),
+                (T::ES, "es_cost", es),
+                (T::WARD, "ward_cost", ward),
+                (T::RAGE, "rage_cost", rage),
+            ] {
+                let manual = override_life.filter(|_| resource == T::LIFE);
+                if amount <= 0. && manual.is_none() && !(upfront && resource == T::MANA) {
+                    continue;
+                }
+                let mut value = manual
+                    .unwrap_or_else(|| {
+                        self.adjusted_cost(ctx | resource, amount, source, name, gate)
+                    })
+                    .max(0.);
+                if resource == T::MANA {
+                    value = (value * (1. - fraction)).floor();
+                    let taken = self.base(K::SelfHitFromManaCost, ctx);
+                    if upfront && taken > 0. {
+                        out.insert(
+                            "physical_damage_from_mana_cost".into(),
+                            (value * taken / 100.).floor(),
+                        );
+                    }
+                }
+                if upfront {
+                    out.insert(name.into(), value);
+                } else {
+                    out.insert(format!("{name}_per_second"), value * speed / 60.);
+                }
+            }
         }
         out
+    }
+
+    // Increases change whole units. Efficiency divides the remaining cost.
+    fn adjusted_cost(
+        self,
+        tags: T,
+        amount: f64,
+        source: &str,
+        name: &str,
+        gate: &mut crate::CoverageGate,
+    ) -> f64 {
+        if amount <= 0. {
+            return 0.;
+        }
+        let (flat, inc, more, _) = self.agg(K::Cost, tags);
+        let efficiency = self.mult(K::CostEfficiency, tags);
+        if efficiency <= 0. {
+            gate.unsupported
+                .log0(source, name, "non_positive_cost_efficiency");
+            return 0.;
+        }
+        let change = |value: f64, pct: f64| {
+            let delta = value * pct / 100.;
+            (value + (delta + delta.signum() * 1e-8).trunc()).max(0.)
+        };
+        let adjusted = change(change(amount, inc), (more - 1.) * 100.);
+        ((adjusted / efficiency).round() + flat).max(0.)
     }
 
     // Acceleration and movement lock govern the rest of the animation.

@@ -191,7 +191,7 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub skill_stored_uses: u16,
     #[serde(skip)]
-    pub skill_mana_cost: Option<i32>,
+    pub skill_costs: Option<skill::SkillCosts>,
     #[serde(skip)]
     pub skill_cost_multiplier: f64,
     #[serde(skip)]
@@ -287,7 +287,7 @@ impl Default for BuildSpec {
             skill_added_attack_time_ms: None,
             skill_cooldown_ms: None,
             skill_stored_uses: 0,
-            skill_mana_cost: None,
+            skill_costs: None,
             skill_cost_multiplier: 1.,
             skill_reload_time_ms: None,
             skill_base_cast_rate: None,

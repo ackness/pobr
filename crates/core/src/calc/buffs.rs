@@ -60,7 +60,7 @@ pub(crate) struct BuffInput {
     innate_knockback: bool,
     glory: Option<f64>,
     uses: u16,
-    mana_cost: i32,
+    costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
     interval: Option<f64>,
     delay: Option<f64>,
@@ -119,6 +119,11 @@ impl BuffInput {
             && stats
                 .remove("demon_transformation_cooldown_does_not_tick")
                 .is_some();
+        let costs = level.has_cost().then(|| {
+            let mut costs = level.costs();
+            stats.retain(|id, v| !costs.bind(id, *v));
+            costs
+        });
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -147,7 +152,7 @@ impl BuffInput {
             && demon_loss_per_minute.is_none()
             && barrage_per_charge.is_none()
             && !remnants
-            && level.base_mana_cost == 0
+            && !level.has_cost()
             && local.count == 0
             && reservation_inc == 0.
             && [radius, duration, interval, delay, cast_ms]
@@ -173,7 +178,7 @@ impl BuffInput {
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
             glory: stat("active_skill_requires_X_glory"),
             uses: level.stored_uses,
-            mana_cost: level.base_mana_cost,
+            costs,
             duration,
             interval,
             delay,
@@ -349,10 +354,10 @@ impl BuffInput {
                 100.0 * hit.mult(K::Damage, tags),
             );
         }
-        if self.mana_cost > 0 {
+        if let Some(costs) = &self.costs {
             let cost = p.costs(
                 tags,
-                self.mana_cost,
+                costs,
                 l.cost_multiplier.unwrap_or(1.),
                 None,
                 &self.id,

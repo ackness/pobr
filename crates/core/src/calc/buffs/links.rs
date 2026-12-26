@@ -149,7 +149,7 @@ fn local_mod(
             (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => pack
                 .skill_level_slice(&set.effect_id, 0)
                 .iter()
-                .any(|r| r.base_mana_cost > 0),
+                .any(crate::SkillLevelRecord::has_cost),
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
             (K::CooldownTime, M::Base) => added_cooldown && !has("Cooldown") && roll > 0.,

@@ -334,6 +334,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("warcry_cooldown_speed_+%", K::CooldownRecovery, INC, TM::WARCRY),
         ("base_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::MANA),
         ("base_spell_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::SPELL | TM::MANA),
+        ("base_ward_cost_efficiency_+%", K::CostEfficiency, INC, TM::WARD),
         ("base_rage_cost_efficiency_+%", K::CostEfficiency, INC, TM::RAGE),
         ("attack_mana_cost_+%", K::Cost, INC, TM::ATTACK | TM::MANA),
         ("base_mana_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),

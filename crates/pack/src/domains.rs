@@ -6,7 +6,7 @@ use pobr_core::{
 };
 use serde::Deserialize;
 
-use crate::TableDoc;
+use crate::{GrantedEffectRow, TableDoc, TypeIdRow};
 
 pub(crate) struct CompiledDomains {
     pub passives: Vec<PassiveNodeRecord>,
@@ -33,24 +33,14 @@ pub(crate) use augments::base_inputs;
 pub(crate) fn compile_domains(
     members: &BTreeMap<&str, Vec<u8>>,
     mod_ids_by_row: &BTreeMap<usize, String>,
-    effect_ids_by_row: &BTreeMap<usize, String>,
-    cast_time_by_effect_row: &BTreeMap<usize, u32>,
-    mana_cost_idx_by_effect_row: &BTreeMap<usize, usize>,
-    stat_sets_by_effect_row: &BTreeMap<usize, Vec<(u8, usize)>>,
+    effects: &BTreeMap<usize, GrantedEffectRow>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<CompiledDomains, String> {
     let passives = compile_passives(members)?;
     let base_items = compile_base_items(members, mod_ids_by_row)?;
-    let skill_levels = compile_skill_levels(
-        members,
-        effect_ids_by_row,
-        cast_time_by_effect_row,
-        mana_cost_idx_by_effect_row,
-        stat_sets_by_effect_row,
-        stat_by_row,
-    )?;
+    let skill_levels = compile_skill_levels(members, effects, stat_by_row)?;
     let monster_levels = compile_monster_levels(members)?;
-    let monster_varieties = compile_monster_varieties(members, effect_ids_by_row)?;
+    let monster_varieties = compile_monster_varieties(members, effects)?;
     let minion_level_scaling = compile_minion_level_scaling(members)?;
     Ok(CompiledDomains {
         passives,
@@ -366,12 +356,15 @@ type SsplEntry = (i32, i32, i32, Vec<(String, i32)>);
 
 fn compile_skill_levels(
     members: &BTreeMap<&str, Vec<u8>>,
-    effect_ids_by_row: &BTreeMap<usize, String>,
-    cast_time_by_effect_row: &BTreeMap<usize, u32>,
-    mana_cost_idx_by_effect_row: &BTreeMap<usize, usize>,
-    stat_sets_by_effect_row: &BTreeMap<usize, Vec<(u8, usize)>>,
+    effects: &BTreeMap<usize, GrantedEffectRow>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<Vec<SkillLevelRecord>, String> {
+    let types: TableDoc<TypeIdRow> = parse_member(members, "facts/tables/CostTypes.json")?;
+    let costs: BTreeMap<_, _> = types
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.id))
+        .collect();
     let gepl_doc: TableDoc<GeplRow> =
         parse_member(members, "facts/tables/GrantedEffectsPerLevel.json")?;
     let sspl_doc: TableDoc<SsplRow> =
@@ -457,77 +450,61 @@ fn compile_skill_levels(
                 r.row
             ));
         };
-        let effect_id = effect_ids_by_row.get(&ge_row).ok_or_else(|| {
+        let effect = effects.get(&ge_row).ok_or_else(|| {
             format!(
                 "GrantedEffectsPerLevel.json row {} references unknown GrantedEffect row {ge_row}",
                 r.row
             )
         })?;
-        let cast_time_ms = cast_time_by_effect_row.get(&ge_row).copied().unwrap_or(0);
-        let base_mana_cost = mana_cost_idx_by_effect_row
-            .get(&ge_row)
-            .and_then(|&idx| v.cost_amounts.get(idx).copied())
-            .unwrap_or(0);
-        let sets = stat_sets_by_effect_row
-            .get(&ge_row)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-
-        // Always emit primary set_index = 0, plus any additional stat sets with SSPL rows.
-        let primary_ss = sets.iter().find(|&&(idx, _)| idx == 0).map(|&(_, sr)| sr);
-        let primary_vals = primary_ss.and_then(|sr| sspl_map.get(&(sr, ge_row, level)));
-        seen_keys
-            .insert((effect_id.clone(), 0u8, level))
-            .ok_or_else(|| format!("duplicate skill_level ({effect_id}, set=0, {level})"))?;
-        out.push(SkillLevelRecord {
-            effect_id: effect_id.clone(),
-            set_index: 0,
-            level,
-            attack_speed_multiplier: v.attack_speed_multiplier,
-            attack_time_ms: v.attack_time,
-            added_attack_time_ms: v.unknown6,
-            cast_time_ms,
-            cooldown_ms: v.cooldown,
-            stored_uses: v.stored_uses,
-            cost_multiplier: v.cost_multiplier,
-            base_mana_cost,
-            spirit_reservation: v.reservation,
-            reservation_multiplier: v.reservation_multiplier,
-            base_multiplier: primary_vals.map(|t| t.0),
-            attack_crit_chance: primary_vals.map(|t| t.1),
-            spell_crit_chance: primary_vals.map(|t| t.2),
-            level_stats: primary_vals.map_or_else(Vec::new, |t| t.3.clone()),
-        });
-        for &(set_index, sr) in sets {
-            if set_index == 0 {
+        let effect_id = &effect.id;
+        if effect.cost_types.len() != v.cost_amounts.len() {
+            return Err(format!(
+                "CostTypes and CostAmounts differ for {effect_id} level {level}"
+            ));
+        }
+        let mut base_mana_cost = 0;
+        let mut other_costs = Vec::new();
+        for (ty, amount) in effect.cost_types.iter().zip(v.cost_amounts) {
+            let id = costs
+                .get(ty)
+                .ok_or_else(|| format!("{effect_id} references unknown CostTypes row {ty}"))?;
+            if id == "Mana" {
+                base_mana_cost = amount;
+            } else if amount != 0 {
+                other_costs.push((id.clone(), amount));
+            }
+        }
+        // Every level has a primary row. Additional sets require their own level stats.
+        for (set_index, sr) in effect.sets() {
+            let vals = sr.and_then(|sr| sspl_map.get(&(sr, ge_row, level)));
+            if set_index != 0 && vals.is_none() {
                 continue;
             }
-            if let Some(vals) = sspl_map.get(&(sr, ge_row, level)) {
-                seen_keys
-                    .insert((effect_id.clone(), set_index, level))
-                    .ok_or_else(|| {
-                        format!("duplicate skill_level ({effect_id}, set={set_index}, {level})")
-                    })?;
-                out.push(SkillLevelRecord {
-                    effect_id: effect_id.clone(),
-                    set_index,
-                    level,
-                    attack_speed_multiplier: v.attack_speed_multiplier,
-                    attack_time_ms: v.attack_time,
-                    added_attack_time_ms: v.unknown6,
-                    cast_time_ms,
-                    cooldown_ms: v.cooldown,
-                    stored_uses: v.stored_uses,
-                    cost_multiplier: v.cost_multiplier,
-                    base_mana_cost,
-                    spirit_reservation: v.reservation,
-                    reservation_multiplier: v.reservation_multiplier,
-                    base_multiplier: Some(vals.0),
-                    attack_crit_chance: Some(vals.1),
-                    spell_crit_chance: Some(vals.2),
-                    level_stats: vals.3.clone(),
-                });
+            if !seen_keys.insert((effect_id, set_index, level)) {
+                return Err(format!(
+                    "duplicate skill_level ({effect_id}, set={set_index}, {level})"
+                ));
             }
+            out.push(SkillLevelRecord {
+                effect_id: effect_id.clone(),
+                set_index,
+                level,
+                attack_speed_multiplier: v.attack_speed_multiplier,
+                attack_time_ms: v.attack_time,
+                added_attack_time_ms: v.unknown6,
+                cast_time_ms: effect.cast_time,
+                cooldown_ms: v.cooldown,
+                stored_uses: v.stored_uses,
+                cost_multiplier: v.cost_multiplier,
+                base_mana_cost,
+                other_costs: other_costs.clone(),
+                spirit_reservation: v.reservation,
+                reservation_multiplier: v.reservation_multiplier,
+                base_multiplier: vals.map(|t| t.0),
+                attack_crit_chance: vals.map(|t| t.1),
+                spell_crit_chance: vals.map(|t| t.2),
+                level_stats: vals.map_or_else(Vec::new, |t| t.3.clone()),
+            });
         }
     }
     Ok(out)
@@ -569,7 +546,7 @@ fn compile_monster_levels(
 
 fn compile_monster_varieties(
     members: &BTreeMap<&str, Vec<u8>>,
-    effect_ids_by_row: &BTreeMap<usize, String>,
+    effects: &BTreeMap<usize, GrantedEffectRow>,
 ) -> Result<Vec<MonsterVarietyRecord>, String> {
     let res_doc: TableDoc<MonsterResRow> =
         parse_member(members, "facts/tables/MonsterResistances.json")?;
@@ -616,13 +593,13 @@ fn compile_monster_varieties(
         }
         let mut granted_effects = Vec::with_capacity(v.granted_effects.len());
         for ge in v.granted_effects {
-            let eff_id = effect_ids_by_row.get(&ge).ok_or_else(|| {
+            let effect = effects.get(&ge).ok_or_else(|| {
                 format!(
                     "MonsterVarieties.json row {} ({}) references unknown GrantedEffect row {ge}",
                     r.row, v.id
                 )
             })?;
-            granted_effects.push(eff_id.clone());
+            granted_effects.push(effect.id.clone());
         }
         let resists = v
             .monster_type

@@ -713,6 +713,39 @@ fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
 }
 
 #[test]
+fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
+    let Some(pack) = load_pack() else { return };
+    let run = |id: &str| {
+        eval_pack(
+            &pack,
+            BuildSpec {
+                base_life: 1000.,
+                skill_level: Some((id.into(), 20)),
+                active_buffs: vec![("CurseOfRepulsionPlayer".into(), 20)],
+                packets: vec![passive_pkt(
+                    "speed",
+                    &[
+                        ("base_cast_speed_+%", 20.),
+                        ("base_ward_cost_efficiency_+%", 100.),
+                    ],
+                )],
+                ..Default::default()
+            },
+            &[MaxLife],
+        )
+    };
+    let v = run("VolcanoPlayer");
+    approx(v.skill_use["mana_cost"], 73.);
+    approx(v.skill_use["mana_cost_per_second"], 3680. * 1.2 / 60.);
+    approx(v.buff_stats["CurseOfRepulsionPlayer"]["ward_cost"], 16.);
+    approx(run("BitterDeadPlayer").skill_use["ward_cost"], 30.);
+    approx(run("ExsanguinatePlayer").skill_use["life_cost"], 50.);
+    let rampage = run("BearRampagePlayer");
+    approx(rampage.skill_use["rage_cost_per_second"], 4.);
+    approx(rampage.skill_use["rage_cost_delay_seconds"], 2.5);
+}
+
+#[test]
 fn current_mana_and_high_mana_scale_their_own_spell_effects() {
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {

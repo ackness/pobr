@@ -375,7 +375,7 @@ impl ModStore {
 pub(crate) struct ModView<'a> {
     store: &'a ModStore,
     target: TargetSel,
-    snap: &'a StatSnapshot,
+    pub(super) snap: &'a StatSnapshot,
     local: Option<&'a ModStore>,
 }
 

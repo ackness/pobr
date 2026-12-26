@@ -1757,7 +1757,6 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
-        out.skill_mana_cost = Some(rec.base_mana_cost);
         out.skill_attack_speed_multiplier =
             Some((1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0));
         out.skill_added_attack_time_ms =
@@ -1875,6 +1874,9 @@ impl<'a> ResolveCtx<'a> {
                     slots.push(global_slot(id, value));
                 }
             }
+            let mut costs = rec.costs();
+            slots.retain(|s| !costs.bind(&s.stat_id, s.value));
+            out.skill_costs = Some(costs);
             let id = format!("active_skill:{eid}:{level}");
             self.emit_skill(
                 id,

@@ -342,12 +342,12 @@ pub(super) fn evaluate_survival(
         snap.intimidate_pct = 10. * p.mult(K::IntimidateEffect, none);
     }
     // Upfront costs depend on settled pools and feed both flasks and hit damage.
-    if let Some(mana) = build.skill_mana_cost {
+    if let Some(costs) = &build.skill_costs {
         let ctx = super::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
         let var = crate::ScenarioVar::SkillLifeCost;
         snap.costs = mods.view(TargetSel::Player, &snap).costs(
             ctx,
-            mana,
+            costs,
             build.skill_cost_multiplier,
             snap.vars.get(&var).copied(),
             "active_skill",

@@ -99,6 +99,9 @@ pub struct SkillLevelRecord {
     pub cost_multiplier: i32,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub base_mana_cost: i32,
+    /// Non-zero costs keyed by the native CostTypes ID, in the client's original units.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_costs: Vec<(String, i32)>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub spirit_reservation: i32,
     #[serde(default, skip_serializing_if = "is_zero")]

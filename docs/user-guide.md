@@ -40,7 +40,7 @@ For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage 
 
 ## Inspect damage and sources
 
-**One skill use** shows upfront costs. A support's cost multiplier applies to its linked group. Life and mana use separate efficiency divisors after conversion. Leave **Upfront skill life cost** blank to calculate it automatically or enter an explicit amount, including zero. The same value drives bonuses based on life spent and flask charge generation.
+**One skill use** separates upfront and ongoing costs. Each support scales its own linked group. Only skills that explicitly scale ongoing cost with attack or cast speed use that modifier. Channelling can delay the first Rage payment. Life and mana use separate efficiency divisors after conversion. Leave **Upfront skill life cost** blank to calculate it automatically or enter an explicit amount, including zero. The same value drives bonuses based on life spent and flask charge generation.
 
 **Missing mana (%)** controls current mana. Pyromantic Pact uses full mana by default and doubles its own effects at 65% mana or higher. Its extra fire damage counts full hundreds of current mana. Archmage uses maximum mana. Both exclude channelling skills.
 

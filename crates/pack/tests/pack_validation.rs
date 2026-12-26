@@ -97,6 +97,7 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         "facts/tables/ArmourTypes.json",
         "facts/tables/BaseItemTypes.json",
         "facts/tables/ComponentCharges.json",
+        "facts/tables/CostTypes.json",
         "facts/tables/DefaultMonsterStats.json",
         "facts/tables/Flasks.json",
         "facts/tables/GrantedEffectQualityStats.json",

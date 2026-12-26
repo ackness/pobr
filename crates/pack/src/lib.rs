@@ -197,6 +197,7 @@ fn compile_game_pack_inner(
         "facts/tables/SoulCoreStats.json",
         "facts/tables/SoulCoreStatCategories.json",
         "facts/tables/MinionType.json",
+        "facts/tables/CostTypes.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -390,32 +391,14 @@ fn compile_game_pack_inner(
         Ok(out)
     };
 
-    let mut effect_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
-    let mut cast_time_by_effect_row: BTreeMap<usize, u32> = BTreeMap::new();
-    let mut mana_cost_idx_by_effect_row: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut stat_sets_by_effect_row: BTreeMap<usize, Vec<(u8, usize)>> = BTreeMap::new();
+    let mut effects = BTreeMap::new();
     let mut skill_sets = Vec::new();
     let mut pack_types = BTreeMap::new();
     for row in ge_table.rows {
         let ge = row.values;
-        effect_ids_by_row.insert(row.row, ge.id.clone());
-        cast_time_by_effect_row.insert(row.row, ge.cast_time);
-        if let Some(pos) = ge.cost_types.iter().position(|&ct| ct == 0) {
-            mana_cost_idx_by_effect_row.insert(row.row, pos);
+        if ge.additional_stat_sets.len() > u8::MAX as usize {
+            return Err(format!("too many additional stat sets on {}", ge.id));
         }
-        let mut refs: Vec<(u8, usize, bool)> = Vec::new();
-        if let Some(primary) = ge.stat_set {
-            refs.push((0, primary, true));
-        }
-        for (i, add) in ge.additional_stat_sets.into_iter().enumerate() {
-            if let Ok(idx) = u8::try_from(i + 1) {
-                refs.push((idx, add, false));
-            }
-        }
-        stat_sets_by_effect_row.insert(
-            row.row,
-            refs.iter().map(|&(idx, sr, _)| (idx, sr)).collect(),
-        );
         let sup_allowed = if ge.is_support {
             resolve_type_list(&ge.allowed_active_skill_types, &ge.id)?
         } else {
@@ -437,7 +420,9 @@ fn compile_game_pack_inner(
             Vec::new()
         };
 
-        for (set_index, set_row, is_primary) in refs {
+        for (set_index, set_row) in ge.sets() {
+            let Some(set_row) = set_row else { continue };
+            let is_primary = set_index == 0;
             let ss = gss_by_row.get(&set_row).ok_or_else(|| {
                 format!(
                     "GrantedEffects.json row {} (`{}`) references unknown GrantedEffectStatSet row {set_row}",
@@ -542,6 +527,7 @@ fn compile_game_pack_inner(
                 additional_granted_effects: Vec::new(),
             });
         }
+        effects.insert(row.row, ge);
     }
 
     // Compile item CSD description records across en / zh-CN / zh-TW groups, preserving negate.
@@ -564,15 +550,8 @@ fn compile_game_pack_inner(
         &member_bytes["facts/tables/ActiveSkills.json"],
         &member_bytes["facts/tables/GrantedEffects.json"],
     )?;
-    let compiled_domains = domains::compile_domains(
-        &member_bytes,
-        &mod_ids_by_row,
-        &effect_ids_by_row,
-        &cast_time_by_effect_row,
-        &mana_cost_idx_by_effect_row,
-        &stat_sets_by_effect_row,
-        &stat_by_row,
-    )?;
+    let compiled_domains =
+        domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
 
     for set in skill_sets.iter_mut().filter(|s| s.is_primary) {
         if let Some(extra) = additional_by_ge.get(&set.effect_id) {
@@ -740,6 +719,15 @@ struct GrantedEffectRow {
     ignore_minion_types: bool,
     #[serde(rename = "CostTypes", default)]
     cost_types: Vec<usize>,
+}
+
+impl GrantedEffectRow {
+    fn sets(&self) -> impl Iterator<Item = (u8, Option<usize>)> {
+        std::iter::once(self.stat_set)
+            .chain(self.additional_stat_sets.iter().copied().map(Some))
+            .enumerate()
+            .map(|(i, row)| (i as u8, row))
+    }
 }
 
 #[derive(Deserialize)]
