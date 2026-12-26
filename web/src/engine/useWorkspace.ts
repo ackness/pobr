@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { createBlankBuild } from "./presets";
 import { type BuildSpec, type ImportSummary } from "./types";
@@ -6,80 +6,101 @@ import {
   createBlankStage,
   createBlankWorkspace,
   createEntryId,
+  downloadJson,
   loadWorkspace,
   pushHistory,
   saveWorkspace,
   stepRedo,
   stepUndo,
+  workspaceBackup,
   type BuildStageEntry,
   type HistoryStack,
+  type SaveError,
   type SavedBuildEntry,
+  type WorkspaceSnapshot,
+  type WorkspaceState,
 } from "./workspaceStore";
+
+const emptyHistory: HistoryStack<BuildStageEntry> = { past: [], future: [] };
+
+function current(workspace: WorkspaceState) {
+  const activeBuild = workspace.builds.find((b) => b.id === workspace.activeId)!;
+  const activeStage = activeBuild.stages.find((s) => s.id === activeBuild.activeStageId)!;
+  return { activeBuild, activeStage };
+}
 
 export function useWorkspace() {
   const { t } = useI18n();
   const [initial] = useState(() => loadWorkspace(t("library.defaultStageName")));
-  const [workspace, setWorkspace] = useState(initial.workspace);
-  const [saveError, setSaveError] = useState<"read" | "write" | null>(
-    initial.readFailed ? "read" : null,
-  );
-  const [history, setHistory] = useState<HistoryStack<BuildStageEntry>>({
-    past: [],
-    future: [],
-  });
-  const activeBuild = useMemo(
-    () => workspace.builds.find((b) => b.id === workspace.activeId) ?? workspace.builds[0]!,
-    [workspace],
-  );
-  const activeStage = useMemo(
-    () =>
-      activeBuild.stages.find((s) => s.id === activeBuild.activeStageId) ??
-      activeBuild.stages[0]!,
-    [activeBuild],
-  );
+  const synced = useRef<WorkspaceSnapshot>(initial);
+  const [{ workspace, history }, setSession] = useState({ workspace: initial.workspace, history: emptyHistory });
+  const [saveError, setSaveError] = useState<SaveError | null>(initial.readFailed ? "read" : null);
+  const { activeBuild, activeStage } = current(workspace);
+  const activeStageRef = useRef(activeStage);
+  useLayoutEffect(() => { activeStageRef.current = activeStage; }, [activeStage]);
 
-  const activeStageRef = useRef<BuildStageEntry>(activeStage);
-  activeStageRef.current = activeStage;
+  // Library changes and undo can be batched. Only the same stage keeps its history.
+  const setWorkspace = useCallback((update: (ws: WorkspaceState) => WorkspaceState) => {
+    setSession((prev) => {
+      const workspace = update(prev.workspace);
+      const before = current(prev.workspace).activeStage;
+      const after = current(workspace).activeStage;
+      const same = workspace.activeId === prev.workspace.activeId &&
+        before.id === after.id && before.build === after.build;
+      return { workspace, history: same ? prev.history : emptyHistory };
+    });
+  }, []);
 
-  const paused = saveError === "read";
-  const save = useCallback(() => {
-    if (!paused) setSaveError(saveWorkspace(workspace) ? null : "write");
-  }, [workspace, paused]);
-  useEffect(save, [save]);
+  const paused = saveError === "read" || saveError === "conflict";
+  const save = useCallback((next: WorkspaceState, replace = false) => {
+    const saved = saveWorkspace(synced.current, next, replace);
+    if (typeof saved === "string") {
+      if (next === workspace) setSaveError(saved);
+      return false;
+    }
+    synced.current = saved;
+    setSaveError(null);
+    if (saved.workspace !== workspace) setWorkspace(() => saved.workspace);
+    return true;
+  }, [workspace, setWorkspace]);
 
-  /* ── Transactional Stage Updater with Full-Stage Undo/Redo (Build + Slots + Vault + Skills + Jewels) ── */
+  useEffect(() => {
+    if (!paused && (synced.current.raw === null || synced.current.workspace !== workspace)) {
+      save(workspace);
+    }
+  }, [workspace, paused, save]);
+
+  const edit = useCallback((change: typeof stepUndo<BuildStageEntry>, buildName?: string) => {
+    setSession((prev) => {
+      const { workspace, history } = prev;
+      const { activeBuild, activeStage } = current(workspace);
+      const step = change(history, activeStage);
+      if (!step) return prev;
+      const updatedAt = Date.now();
+      const next = {
+        ...activeBuild,
+        name: buildName ?? activeBuild.name,
+        updatedAt,
+        stages: activeBuild.stages.map((s) =>
+          s === activeStage ? { ...step.next, name: s.name, updatedAt } : s,
+        ),
+      };
+      return {
+        workspace: { ...workspace, builds: workspace.builds.map((b) => b === activeBuild ? next : b) },
+        history: step.stack,
+      };
+    });
+  }, []);
+
   const updateStage = useCallback(
     (
       updater: (stage: BuildStageEntry) => BuildStageEntry,
       opts?: { pushUndo?: boolean; buildName?: string },
-    ) => {
-      if (opts?.pushUndo !== false) {
-        const snapshot = structuredClone(activeStageRef.current);
-        setHistory((h) => pushHistory(h, snapshot));
-      }
-      setWorkspace((ws) => {
-        const curBuild = ws.builds.find((b) => b.id === ws.activeId) ?? ws.builds[0]!;
-        const curStage =
-          curBuild.stages.find((s) => s.id === curBuild.activeStageId) ?? curBuild.stages[0]!;
-        const nextStage = updater(curStage);
-        return {
-          ...ws,
-          builds: ws.builds.map((b) =>
-            b.id === curBuild.id
-              ? {
-                  ...b,
-                  updatedAt: Date.now(),
-                  ...(opts?.buildName !== undefined ? { name: opts.buildName } : {}),
-                  stages: b.stages.map((s) =>
-                    s.id === curStage.id ? { ...nextStage, updatedAt: Date.now() } : s,
-                  ),
-                }
-              : b,
-          ),
-        };
-      });
-    },
-    [],
+    ) => edit((stack, stage) => ({
+      stack: opts?.pushUndo === false ? stack : pushHistory(stack, stage),
+      next: updater(stage),
+    }), opts?.buildName),
+    [edit],
   );
 
   const commitBuild = useCallback(
@@ -99,19 +120,8 @@ export function useWorkspace() {
     [updateStage],
   );
 
-  const undo = useCallback(() => {
-    const stepped = stepUndo(history, structuredClone(activeStageRef.current));
-    if (!stepped) return;
-    setHistory(stepped.stack);
-    updateStage(() => stepped.next, { pushUndo: false });
-  }, [history, updateStage]);
-
-  const redo = useCallback(() => {
-    const stepped = stepRedo(history, structuredClone(activeStageRef.current));
-    if (!stepped) return;
-    setHistory(stepped.stack);
-    updateStage(() => stepped.next, { pushUndo: false });
-  }, [history, updateStage]);
+  const undo = useCallback(() => edit(stepUndo), [edit]);
+  const redo = useCallback(() => edit(stepRedo), [edit]);
 
   return {
     activeBuild,
@@ -122,9 +132,9 @@ export function useWorkspace() {
     workspace,
     setWorkspace,
     saveError,
-    retrySave: paused ? () => setSaveError(null) : save,
+    retrySave: () => save(workspace, paused),
+    save,
     history,
-    setHistory,
     undo,
     redo,
   };
@@ -138,8 +148,8 @@ export function useLibrary(
     setWorkspace,
     saveError,
     retrySave,
+    save,
     history,
-    setHistory,
     undo,
     redo,
     updateStage,
@@ -147,14 +157,18 @@ export function useLibrary(
   resetAnalysis: () => void,
 ) {
   const { t } = useI18n();
-  const selectBuild = useCallback(
-    (id: string) => {
-      setWorkspace((ws) => (ws.builds.some((b) => b.id === id) ? { ...ws, activeId: id } : ws));
-      setHistory({ past: [], future: [] });
-      resetAnalysis();
-    },
-    [resetAnalysis],
-  );
+  useEffect(resetAnalysis, [activeBuild.id, activeStage.id, resetAnalysis]);
+
+  const changeBuild = useCallback((change: (b: SavedBuildEntry) => SavedBuildEntry, id?: string) => {
+    setWorkspace((ws) => ({
+      ...ws,
+      builds: ws.builds.map((b) => b.id === (id ?? ws.activeId) ? change(b) : b),
+    }));
+  }, [setWorkspace]);
+
+  const selectBuild = useCallback((id: string) => {
+    setWorkspace((ws) => (ws.builds.some((b) => b.id === id) ? { ...ws, activeId: id } : ws));
+  }, [setWorkspace]);
 
   const insertBuild = useCallback((stage: BuildStageEntry, name: string) => {
     const id = createEntryId("bd");
@@ -166,8 +180,7 @@ export function useLibrary(
       stages: [stage],
     };
     setWorkspace((ws) => ({ activeId: id, builds: [entry, ...ws.builds] }));
-    setHistory({ past: [], future: [] });
-  }, []);
+  }, [setWorkspace]);
   const createBuild = useCallback(
     (name?: string, className = "Warrior") => {
       const stage = createBlankStage(
@@ -175,9 +188,8 @@ export function useLibrary(
         t("library.defaultStageName"),
       );
       insertBuild(stage, name?.trim() || `BD ${Date.now().toString().slice(-3)}`);
-      resetAnalysis();
     },
-    [t, insertBuild, resetAnalysis],
+    [t, insertBuild],
   );
   const duplicateBuild = useCallback((id: string) => {
     setWorkspace((ws) => {
@@ -191,111 +203,62 @@ export function useLibrary(
       };
       return { activeId: copy.id, builds: [copy, ...ws.builds] };
     });
-    setHistory({ past: [], future: [] });
-  }, []);
+  }, [setWorkspace]);
 
   const renameBuild = useCallback((id: string, name: string) => {
     const clean = name.trim();
-    if (!clean) return;
-    setWorkspace((ws) => ({
-      ...ws,
-      builds: ws.builds.map((b) =>
-        b.id === id ? { ...b, name: clean, updatedAt: Date.now() } : b,
-      ),
-    }));
-  }, []);
+    if (clean) changeBuild((b) => ({ ...b, name: clean, updatedAt: Date.now() }), id);
+  }, [changeBuild]);
 
   const deleteBuild = useCallback(
     (id: string) => {
       setWorkspace((ws) => {
-        if (ws.builds.length <= 1) return createBlankWorkspace(t("library.defaultStageName"));
         const remaining = ws.builds.filter((b) => b.id !== id);
+        if (!remaining.length) return createBlankWorkspace(t("library.defaultStageName"));
         const activeId = ws.activeId === id ? remaining[0]!.id : ws.activeId;
         return { activeId, builds: remaining };
       });
-      setHistory({ past: [], future: [] });
     },
-    [t],
+    [t, setWorkspace],
   );
 
-  const selectStage = useCallback(
-    (stageId: string) => {
-      setWorkspace((ws) => ({
-        ...ws,
-        builds: ws.builds.map((b) =>
-          b.id === ws.activeId && b.stages.some((s) => s.id === stageId)
-            ? { ...b, activeStageId: stageId }
-            : b,
-        ),
-      }));
-      setHistory({ past: [], future: [] });
-      resetAnalysis();
-    },
-    [resetAnalysis],
-  );
+  const selectStage = useCallback((id: string) => {
+    changeBuild((b) => b.stages.some((s) => s.id === id) ? { ...b, activeStageId: id } : b);
+  }, [changeBuild]);
 
   const appendStage = useCallback(
     (duplicate: boolean, name?: string) => {
-      setWorkspace((ws) => ({
-        ...ws,
-        builds: ws.builds.map((b) => {
-          if (b.id !== ws.activeId) return b;
-          const cur = b.stages.find((s) => s.id === b.activeStageId) ?? b.stages[0]!;
-
-          const label = name?.trim() || t("library.stageIndex", { index: b.stages.length + 1 });
-          const fresh: BuildStageEntry = duplicate
-            ? {
-                ...structuredClone(cur),
-                id: createEntryId("stg"),
-                name: label,
-                updatedAt: Date.now(),
-              }
-            : {
-                ...createBlankStage(createBlankBuild(cur.build.class_name || "Warrior"), label),
-                ascendancyName: cur.ascendancyName ?? "",
-              };
-          return {
-            ...b,
-            activeStageId: fresh.id,
-            stages: [...b.stages, fresh],
-            updatedAt: Date.now(),
-          };
-        }),
-      }));
-      setHistory({ past: [], future: [] });
-      if (!duplicate) resetAnalysis();
+      changeBuild((b) => {
+        const cur = b.stages.find((s) => s.id === b.activeStageId)!;
+        const label = name?.trim() || t("library.stageIndex", { index: b.stages.length + 1 });
+        const fresh = duplicate
+          ? { ...structuredClone(cur), id: createEntryId("stg"), name: label, updatedAt: Date.now() }
+          : {
+              ...createBlankStage(createBlankBuild(cur.build.class_name || "Warrior"), label),
+              ascendancyName: cur.ascendancyName ?? "",
+            };
+        return { ...b, activeStageId: fresh.id, stages: [...b.stages, fresh], updatedAt: fresh.updatedAt };
+      });
     },
-    [t, resetAnalysis],
+    [t, changeBuild],
   );
   const createStage = useCallback((name?: string) => appendStage(false, name), [appendStage]);
   const duplicateStage = useCallback((name?: string) => appendStage(true, name), [appendStage]);
   const renameStage = useCallback((stageId: string, name: string) => {
     const clean = name.trim();
-    if (!clean) return;
-    setWorkspace((ws) => ({
-      ...ws,
-      builds: ws.builds.map((b) =>
-        b.id === ws.activeId
-          ? {
-              ...b,
-              stages: b.stages.map((s) => (s.id === stageId ? { ...s, name: clean } : s)),
-            }
-          : b,
-      ),
+    if (clean) changeBuild((b) => ({
+      ...b,
+      stages: b.stages.map((s) => s.id === stageId ? { ...s, name: clean } : s),
     }));
-  }, []);
+  }, [changeBuild]);
 
   const deleteStage = useCallback((stageId: string) => {
-    setWorkspace((ws) => ({
-      ...ws,
-      builds: ws.builds.map((b) => {
-        if (b.id !== ws.activeId || b.stages.length <= 1) return b;
-        const rem = b.stages.filter((s) => s.id !== stageId);
-        const activeStageId = b.activeStageId === stageId ? rem[0]!.id : b.activeStageId;
-        return { ...b, activeStageId, stages: rem };
-      }),
-    }));
-  }, []);
+    changeBuild((b) => {
+      if (b.stages.length <= 1) return b;
+      const stages = b.stages.filter((s) => s.id !== stageId);
+      return { ...b, stages, activeStageId: b.activeStageId === stageId ? stages[0]!.id : b.activeStageId };
+    });
+  }, [changeBuild]);
 
   /* ── Stage Rich Metadata Mutators ── */
   const setAscendancyName = useCallback(
@@ -317,6 +280,12 @@ export function useLibrary(
     library: {
       saveError,
       retrySave,
+      downloadWorkspace: () => downloadJson(workspaceBackup(workspace), "pobr-workspace.json"),
+      restoreWorkspace: (next: WorkspaceState) => {
+        if (!save(next, true)) return false;
+        resetAnalysis();
+        return true;
+      },
       builds: workspace.builds,
       activeBuildId: activeBuild.id,
       activeBuildName: activeBuild.name,

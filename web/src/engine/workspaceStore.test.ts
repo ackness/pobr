@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createBlankStage,
+  createBlankWorkspace,
   MAX_HISTORY,
+  MAX_WORKSPACE_BYTES,
   pushHistory,
+  readWorkspaceBackup,
   stepRedo,
   stepUndo,
+  workspaceBackup,
   type HistoryStack,
 } from "./workspaceStore";
 import {
@@ -17,6 +22,24 @@ import {
 } from "./presets";
 import { cleanPoeMarkup, formatDelta, formatMetricValue } from "./format";
 import { parseRawItemText } from "./pobXmlMeta";
+
+test("workspace backups round-trip all stages and reject partial or oversized input", async () => {
+  const ws = createBlankWorkspace("A");
+  const build = ws.builds[0], stage = build.stages[0];
+  const other = createBlankStage(createBlankBuild(), "B");
+  other.vaultItems = [parseRawItemText("item", "Rarity: NORMAL\nAxe")];
+  build.stages.push(other);
+  const json = workspaceBackup(ws);
+  const read = (text: string) => readWorkspaceBackup(new Blob([text]));
+  expect(await read(json)).toEqual(ws);
+  expect(await read(JSON.stringify(stage.build))).toBeNull();
+  expect(await read(JSON.stringify({ ...JSON.parse(json), version: 2 }))).toBeNull();
+  expect(await readWorkspaceBackup({ size: MAX_WORKSPACE_BYTES + 1, text: async () => json } as Blob)).toBeNull();
+  for (const invalid of [stage, null, { ...other, build: {} }, { ...other, vaultItems: [null] }]) {
+    build.stages[1] = invalid as typeof stage;
+    expect(await read(workspaceBackup(ws))).toBeNull();
+  }
+});
 
 describe("workspaceStore history stack", () => {
   test("supports undo/redo and truncates future on new edit", () => {

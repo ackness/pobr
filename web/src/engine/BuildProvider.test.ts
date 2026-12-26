@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
+import { BuildPage } from "../features/build/BuildPage";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
@@ -9,6 +10,7 @@ import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { createBlankBuild } from "./presets";
+import { WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
   CandidatePlanReport,
@@ -59,6 +61,109 @@ function createWorkbench() {
   }
   return { container, root, button, close };
 }
+
+function workspaceTabs() {
+  const app = createWorkbench();
+  const tabs: Record<string, ReturnType<typeof useBuild>> = {};
+  const adapterOverride = { async health() { return { status: "ok" }; } };
+  function Probe({ id }: { id: string }) {
+    tabs[id] = useBuild();
+    return id === "a" ? h(BuildPage) : null;
+  }
+  const open = (...ids: string[]) => act(async () => app.root.render(h(I18nProvider, null,
+    ids.map((id) => h(BuildProvider, { key: id, adapterOverride }, h(Probe, { id }))),
+  )));
+  return { ...app, tabs, open };
+}
+
+test("workspace changes keep undo and redo with the active build and stage", async () => {
+  const { open, tabs, container, close } = workspaceTabs();
+  const remove = (index: number) => container.querySelectorAll<HTMLButtonElement>(
+    `button[aria-label="${MESSAGES.en["library.delete"]}"]`,
+  )[index].click();
+  try {
+    await open("a");
+    const first = tabs.a.activeStageId;
+    await act(async () => tabs.a.createStage("B"));
+    await act(async () => {
+      tabs.a.updatePoolStats({ level: 20 });
+      tabs.a.updatePoolStats({ level: 30 });
+      tabs.a.undo();
+    });
+    expect(tabs.a.build.level).toBe(20);
+    window.confirm = () => false;
+    await act(async () => remove(1));
+    expect(tabs.a.canUndo && tabs.a.canRedo).toBe(true);
+    window.confirm = () => true;
+    await act(async () => { remove(1); tabs.a.redo(); });
+    expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
+    expect(tabs.a.activeStageId).toBe(first);
+    expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
+    expect(tabs.a.build.level).toBe(1);
+    await act(async () => tabs.a.updatePoolStats({ level: 42 }));
+    await act(async () => { tabs.a.duplicateBuild(tabs.a.activeBuildId); tabs.a.undo(); });
+    expect(tabs.a.build.level).toBe(42);
+    expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
+    await act(async () => tabs.a.deleteBuild(tabs.a.activeBuildId));
+    window.confirm = () => false;
+    await act(async () => remove(0));
+    expect(tabs.a.build.level).toBe(42);
+  } finally {
+    await close();
+  }
+});
+
+test("tabs merge independent edits and can back up unsaved changes after a conflict", async () => {
+  const { open, tabs, button, container, close } = workspaceTabs();
+  const stored = () => window.localStorage.getItem(WORKSPACE_STORAGE_KEY)!;
+  const download = spyOn(URL, "createObjectURL");
+  try {
+    await open("a");
+    const first = tabs.a.activeStageId;
+    await act(async () => tabs.a.createStage("B"));
+    await open("a", "b");
+    await act(async () => tabs.a.selectStage(first));
+    await act(async () => tabs.a.setNotes("first"));
+    await act(async () => tabs.b.setNotes("second"));
+    expect(tabs.b.stages.map((s) => s.notes)).toEqual(["first", "second"]);
+    await act(async () => tabs.a.createBuild("new"));
+    expect(JSON.parse(stored()).builds[1].stages[1].notes).toBe("second");
+    await act(async () => tabs.b.setNotes("changed"));
+    expect(tabs.b.builds).toHaveLength(2);
+    const original = stored();
+    await act(async () => {
+      tabs.a.selectBuild(tabs.b.activeBuildId);
+      tabs.a.selectStage(tabs.b.activeStageId);
+      tabs.a.setNotes("conflict");
+    });
+    expect(tabs.a.saveError).toBe("conflict");
+    await act(async () => tabs.a.setNotes("unsaved"));
+    expect(stored()).toBe(original);
+    window.HTMLAnchorElement.prototype.click = () => {};
+    await act(async () => button("workspace.backup").click());
+    const picker = container.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!;
+    Object.defineProperty(picker, "files", { get: () => [download.mock.calls[0][0]] });
+    await act(async () => tabs.a.updatePoolStats({ level: 42 }));
+    const { setItem } = window.localStorage;
+    for (const action of ["cancel", "full", "restore"]) {
+      window.confirm = () => action !== "cancel";
+      Object.defineProperty(window.localStorage, "setItem", {
+        configurable: true,
+        value: action === "full" ? () => { throw new DOMException("Full", "QuotaExceededError"); } : setItem,
+      });
+      await act(async () => { picker.dispatchEvent(new window.Event("change", { bubbles: true })); });
+      expect(tabs.a.canUndo).toBe(action !== "restore");
+      expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
+      if (action !== "restore") expect(stored()).toBe(original);
+    }
+    await act(async () => tabs.b.createBuild("stale"));
+    expect(tabs.b.saveError).toBe("conflict");
+    expect(JSON.parse(stored()).builds[1].stages[1].notes).toBe("unsaved");
+  } finally {
+    download.mockRestore();
+    await close();
+  }
+});
 
 const gem = (skillId: string, level: number, quality = 0, isSupport = false) => ({
   skillId, nameSpec: skillId, level, quality, isSupport, enabled: true, statSetIndex: 1,

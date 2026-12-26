@@ -41,6 +41,17 @@ export const en = {
   "topbar.pasteDetectedBuild": "Build imported",
   "topbar.pasteDetectedItem": "Detected PoE2 item in clipboard — opened Items paste box",
 
+  "workspace.deleteStage": "Delete stage “{name}”? This can’t be undone.",
+  "workspace.deleteBuild": "Delete “{name}” and all its stages? This can’t be undone.",
+  "workspace.conflict": "Another tab changed these builds. Autosave is paused. Back up this tab before reloading to use the saved version.",
+  "workspace.confirmReplace": "Replace all builds saved in this browser with this tab’s workspace? Changes from other tabs will be lost.",
+  "workspace.backup": "Back up workspace",
+  "workspace.restore": "Restore backup…",
+  "workspace.invalidBackup": "Choose a valid PoBR workspace backup (.json, up to {limit} MiB).",
+  "workspace.confirmRestore": "Restore all builds from this backup ({count})? This replaces every build, stage and item vault in this browser, including unsaved edits in this tab.",
+  "workspace.restoreFailed": "Couldn’t save the backup in this browser. Your workspace is unchanged.",
+  "workspace.restored": "Workspace restored.",
+
   /* Build Library Page (`build` route) */
   "library.title": "Build Library",
   "library.desc": "Use stages to track leveling, midgame, and endgame snapshots for every build.",

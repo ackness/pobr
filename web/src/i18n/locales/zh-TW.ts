@@ -43,6 +43,17 @@ export const zhTW: TranslationDict = {
   "topbar.pasteDetectedBuild": "已匯入構築",
   "topbar.pasteDetectedItem": "偵測到 PoE2 裝備文字，已開啟裝備貼上區",
 
+  "workspace.deleteStage": "確定要刪除階段「{name}」嗎？刪除後無法復原。",
+  "workspace.deleteBuild": "確定要刪除流派「{name}」及其所有階段嗎？刪除後無法復原。",
+  "workspace.conflict": "其他分頁已變更流派，自動儲存已暫停。請先備份此頁的工作區，再重新整理頁面載入已儲存的版本。",
+  "workspace.confirmReplace": "要以此頁的工作區覆寫瀏覽器中儲存的所有流派嗎？其他分頁的變更將會遺失。",
+  "workspace.backup": "備份工作區",
+  "workspace.restore": "還原備份…",
+  "workspace.invalidBackup": "請選擇有效的 PoBR 工作區備份（.json，最大 {limit} MiB）。",
+  "workspace.confirmRestore": "要還原備份中的 {count} 個流派嗎？此操作會覆寫瀏覽器中的所有流派、階段和物品庫，包括此頁尚未儲存的變更。",
+  "workspace.restoreFailed": "瀏覽器無法儲存這份備份，目前的工作區未變更。",
+  "workspace.restored": "已還原工作區。",
+
   /* Build Library Page (`build` route) */
   "library.title": "流派庫",
   "library.desc": "用階段分別保存拓荒、過渡和畢業配裝。",

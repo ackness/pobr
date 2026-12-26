@@ -43,6 +43,17 @@ export const zhCN: TranslationDict = {
   "topbar.pasteDetectedBuild": "构筑已导入",
   "topbar.pasteDetectedItem": "检测到 PoE2 装备文本，已打开装备粘贴区",
 
+  "workspace.deleteStage": "确定要删除阶段“{name}”吗？删除后无法撤销。",
+  "workspace.deleteBuild": "确定要删除构筑“{name}”及其全部阶段吗？删除后无法撤销。",
+  "workspace.conflict": "其他标签页已更改构筑，自动保存已暂停。请先备份此页的工作区，再刷新页面载入已保存的版本。",
+  "workspace.confirmReplace": "要用此页的工作区覆盖浏览器中保存的全部构筑吗？其他标签页的更改将丢失。",
+  "workspace.backup": "备份工作区",
+  "workspace.restore": "恢复备份…",
+  "workspace.invalidBackup": "请选择有效的 PoBR 工作区备份（.json，最大 {limit} MiB）。",
+  "workspace.confirmRestore": "要恢复备份中的 {count} 个构筑吗？此操作会覆盖浏览器中的全部构筑、阶段和物品库，包括此页尚未保存的更改。",
+  "workspace.restoreFailed": "浏览器无法保存这份备份，当前工作区未更改。",
+  "workspace.restored": "工作区已恢复。",
+
   /* Build Library Page (`build` route) */
   "library.title": "BD 库",
   "library.desc": "用阶段分别保存开荒、过渡和毕业配装。",

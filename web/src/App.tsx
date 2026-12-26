@@ -54,6 +54,12 @@ const NOTICE_TONES = {
   warning: "border-warning/40 text-warning",
 };
 
+const SAVE_ERRORS = {
+  read: "library.loadFailed",
+  write: "library.saveFailed",
+  conflict: "workspace.conflict",
+} as const;
+
 function readStoredRailWidth(): number {
   if (typeof window === "undefined") return LEFT_RAIL_DEFAULT;
   try {
@@ -74,6 +80,7 @@ function WorkbenchShell() {
     importBuildCode,
     saveError,
     retrySave,
+    downloadWorkspace,
     toast,
     notify,
   } = useBuild();
@@ -155,13 +162,15 @@ function WorkbenchShell() {
       <TopBar />
 
       {saveError && (
-        <div role="alert" className="shrink-0 flex items-center justify-between gap-3 border-b border-warning/40 bg-surface px-3 py-2 text-xs text-warning">
-          {t(saveError === "read" ? "library.loadFailed" : "library.saveFailed")}
+        <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 border-b border-warning/40 bg-surface px-3 py-2 text-xs text-warning">
+          <span className="flex-1 basis-64">{t(SAVE_ERRORS[saveError])}</span>
           <Button size="sm" variant="outline" onClick={() => {
-            if (saveError === "write" || window.confirm(t("library.confirmReplace"))) retrySave();
+            if (saveError === "write" || window.confirm(t(saveError === "conflict"
+              ? "workspace.confirmReplace" : "library.confirmReplace"))) retrySave();
           }}>
-            {t(saveError === "read" ? "library.replaceSaved" : "results.retry")}
+            {t(saveError === "write" ? "results.retry" : "library.replaceSaved")}
           </Button>
+          <Button size="sm" onClick={downloadWorkspace}>{t("workspace.backup")}</Button>
         </div>
       )}
 
