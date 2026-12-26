@@ -23,6 +23,16 @@ mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.
 
 Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L20) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
 
+### Sessions and diagnostics
+
+CLI and WASM share [SessionStore](../crates/core/src/session_store.rs). Loading a game pack clears locale data for future imports. Existing sessions retain their pack until closed. Loading the same language again replaces its templates. When constructing a pack directly in Rust, call `sort_for_lookup()` after editing indexed tables. The pack compiler and JSON loader do this automatically.
+
+Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields are rejected. For build documents, use the matching import operation. For native support ranking, supply candidates such as `[{"gem":"SupportAddedChaosDamagePlayer"}]`. Use `buffs` for persistent effects or pass explicit support packets. A ranking requires complete baseline and candidate evaluations. Unknown or inapplicable links remain visible in the diagnostics.
+
+The Worker accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
+
+Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`. Charge generation uses charges per minute. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
+
 ### Plan passive paths and refunds
 
 Open a session with a game pack. Send `plan_tree` over stdio, call `session.planTree(request)` in the SDK, or POST `{ "kind": "tree", "build": ..., "request": ... }` to `/api/plan`. Supply the class start IDs and selected class and ascendancy starts from the matching UI catalog. Include all three weapon sets and any filled sockets known only to the editor in `scope.weapon_sets` and `scope.protected_ids`.
@@ -31,7 +41,7 @@ Open a session with a game pack. Send `plan_tree` over stdio, call `session.plan
 {"op":"plan_tree","session_id":1,"request":{"scope":{"class_starts":[44683,47175,50459,50986,54447,61525],"start_node":47175},"mode":"route","metric":"max_life","budget":5,"reallocate":false}}
 ```
 
-[TreeAction](../crates/planner/src/tree/mod.rs) also supports `paths` for hover paths and bridge checks, `power` for gain per point, and `refund` for connected cuts. Routes with `reallocate` spend exactly the refunded budget or return an empty plan. A comparison requires complete baseline and candidate evaluations to be marked complete.
+[TreeAction](../crates/planner/src/tree/mod.rs) also supports `paths` for hover paths and bridge checks, `power` for gain per point, and `refund` for connected cuts. Routes with `reallocate` spend exactly the refunded budget or return an empty plan.
 
 ### Exchange an active stage
 

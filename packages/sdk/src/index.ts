@@ -274,6 +274,15 @@ export interface ImportSummary {
 export interface ImportedBuild {
   build: Record<string, unknown>;
   summary: ImportSummary;
+  meta: Record<string, unknown> & {
+    mainSocketGroup: number;
+    activeWeaponSet: 1 | 2 | 3;
+    hasNativeInputs: boolean;
+    skillGroups: Record<string, unknown>[];
+    weaponSetNodes: [number[], number[], number[]];
+    slotItemIds?: Record<string, string>;
+    vaultItems?: Record<string, string>;
+  };
 }
 
 export interface WhatIfReport {

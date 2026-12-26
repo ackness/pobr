@@ -35,6 +35,7 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
         values: [150],
         complete: [true],
         unsupported_counts: [0],
+        added_unsupported_counts: [0],
       });
     },
     whatIf: (id, patchesJson, metricsJson) => {
@@ -90,6 +91,7 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
       calls.push(`importBuildCode:${code}`);
       return JSON.stringify({
         build: { level: 89 },
+        meta: { mainSocketGroup: 1, activeWeaponSet: 2, skillGroups: [], hasNativeInputs: false, weaponSetNodes: [[], [], []] },
         summary: {
           level: 89,
           class_name: "Warrior",
@@ -141,7 +143,9 @@ describe("@pobr/sdk", () => {
     const imported = client.importBuildCode("eJxtest");
     expect(imported.summary.class_name).toBe("Warrior");
     expect(imported.summary.main_skill).toBe("Infernal Step");
+    expect(imported.meta.activeWeaponSet).toBe(2);
+    expect(session.evalBatch([[]], ["combined_dps"]).added_unsupported_counts).toEqual([0]);
     expect(session.close()).toBe(true);
-    expect(calls.length).toBe(9);
+    expect(calls.length).toBe(10);
   });
 });

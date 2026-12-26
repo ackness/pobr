@@ -6,7 +6,7 @@
 2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Choose **Open .build or JSON** to read a local file.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
-For local calculations, leave **Theme & Layout → Engine API Endpoint** blank. This runs the WASM engine. The optional HTTP adapter does not provide batch evaluation.
+For local calculations, leave **Theme & Layout → Engine API Endpoint** blank. This runs the WASM engine. The optional HTTP adapter also supports batch evaluation, item decoding and tree planning. It sends the build and requests to the configured endpoint.
 
 With the local WASM engine, **Copy PoB2 code** shares the current stage including notes, skill groups, equipment text, jewel sockets, passive choices and encounter settings. PoBR stores extra calculation inputs in a `PoBR` XML section. Other tools may discard that section when saving. Use English item text for interoperability with PoB2.
 
@@ -14,7 +14,7 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 ## Edit and compare
 
-**Skills** exposes skill multipliers and support candidates. **Items** lets you change equipment. **Tree** lets you edit passives and socket jewels. In **Config**, set the enemy and combat conditions for the encounter you want to compare.
+**Skills** compares support gems against the selected skill group. Candidates with incomplete coverage appear separately. A warning counts newly unsupported effects even if a different unsupported effect was removed. **Items** lets you change equipment. **Tree** lets you edit passives and socket jewels. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 

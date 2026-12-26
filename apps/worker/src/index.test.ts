@@ -162,7 +162,7 @@ describe("@pobr/worker", () => {
     const metrics = ["max_life", "freeze_duration"];
     const result = {
       metric_ids: metrics, values: [1000, 0, 1050, 0],
-      complete: [true, false], unsupported_counts: [0, 1],
+      complete: [true, false], unsupported_counts: [0, 1], added_unsupported_counts: [0, 1],
     };
     bindings.evalBatch = (id, rows, ids) => {
       expect(id).toBe(1);
