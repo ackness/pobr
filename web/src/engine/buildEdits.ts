@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { Locale } from "../i18n/types";
 import { applyPatchesToBuild, cloneBuildSpec } from "./presets";
+import { setReward } from "./questRewards";
 import {
   type BuildSpec,
   type ConditionKey,
@@ -235,6 +236,10 @@ export function useBuildEdits(
         edit((next) => {
           next.active_minion = minion;
         });
+      },
+
+      changeReward: (id: number, effect?: number) => {
+        commitBuild((prev) => setReward(prev, id, effect));
       },
 
       setPassiveNodes: (nodes: number[], attrChoices?: Array<[number, string]>) => {

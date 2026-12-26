@@ -22,7 +22,9 @@ import {
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 
-type ConfigTab = "options" | "custom" | "whatif";
+import { QuestRewards } from "./QuestRewards";
+
+type ConfigTab = "options" | "rewards" | "custom" | "whatif";
 
 const ENEMY_TIERS: readonly EnemyTierId[] = [
   "mapping",
@@ -382,6 +384,7 @@ export function ScenarioPanel() {
         {(
           [
             ["options", "scenario.tabOptions"],
+            ["rewards", "scenario.tabRewards"],
             ["custom", "scenario.tabCustom"],
             ["whatif", "scenario.tabWhatIf"],
           ] as const
@@ -400,6 +403,8 @@ export function ScenarioPanel() {
           </button>
         ))}
       </div>
+
+      {tab === "rewards" ? <QuestRewards /> : null}
 
       {/* TAB 1: Categorized Conditions & Scenario Vars */}
       {tab === "options" ? (

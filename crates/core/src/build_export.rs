@@ -135,6 +135,21 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             num(key, n)
         }
     }
+    for (id, key) in [
+        (34570u32, "questAct 1ClearfellBeira"),
+        (46213, "questAct 1FreythornKing In The Mists"),
+        (17386, "questAct 1Ogham ManorCandlemass"),
+        (49308, "questAct 2Spires of DesharSisters of Garukhan Shrine"),
+        (14354, "questAct 3Azak BogIgnagduk"),
+        (49123, "questAct 3Jiquani's MachinariumBlackjaw"),
+        (9654, "questAct 4Eye of HinekoraSilent Hall"),
+        (48343, "questInterlude 2Khari CrossingMolten Shrine"),
+        (55625, "questInterlude 3Kriar VillageLythara"),
+    ] {
+        if !b.allocated_passives.contains(&id) {
+            write!(xml, r#"<Input name="{}" boolean="false"/>"#, esc(key)).unwrap();
+        }
+    }
     xml.push_str("</ConfigSet></Config>");
 }
 

@@ -16,6 +16,12 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 **Skills** exposes skill multipliers and support candidates. **Items & Bases** edits base-item IDs, and **Passives** edits node IDs. In **Config**, set the enemy and combat conditions for the encounter you want to compare.
 
+In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
+
+In **Tree → Jewels**, select a radius jewel. Violet circles show equipped ranges. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.
+
+In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook boons or choose one effect per quest. Imported choices use the same controls. PoB2 configuration sets default omitted campaign checkboxes to on when the tree has no reward nodes. Clearing the tree preserves these rewards.
+
 For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**. **JSON → Export .json** downloads the editor buffer as written; select **Revert** first if you want to export the currently applied `BuildSpec`.
 
 ## Inspect damage and sources

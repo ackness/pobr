@@ -107,6 +107,7 @@ export interface WeaponSetHandSlots {
 }
 
 export interface ParsedBuildMeta {
+  questInputs?: import("./questRewards").QuestInput[];
   className: string;
   ascendancyName: string;
   level: number;
@@ -528,7 +529,17 @@ export async function parsePob2CodeMetadata(
       items.push(parsed);
     }
 
+    const config = doc.querySelector("Config");
+    const activeId = config?.getAttribute("activeConfigSet");
+    const sets = [...(config?.querySelectorAll(":scope > ConfigSet") ?? [])];
+    const active = sets.find((set) => set.getAttribute("id") === activeId) ?? sets[0] ?? config;
+    const questInputs = active ? [...active.querySelectorAll(':scope > Input[name^="quest"]')].map((input) => ({
+      name: input.getAttribute("name")!,
+      checked: input.getAttribute("boolean") === "true",
+      text: input.getAttribute("string") ?? "",
+    })) : undefined;
     return {
+      questInputs,
       className,
       ascendancyName,
       level,

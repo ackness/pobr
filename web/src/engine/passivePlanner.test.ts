@@ -6,6 +6,8 @@ import {
   isVisibleTreeNode,
   planMultiPointRoute,
   scanNodePower,
+  safeRefundBranches,
+  scanRefunds,
   type EvalBatchFn,
 } from "./passivePlanner";
 import type { UiPassiveNode } from "./types";
@@ -218,5 +220,115 @@ describe("passivePlanner filtering and multi-point optimization", () => {
     });
     expect(scan.rows.some((r) => r.node.kind === "jewel_socket")).toBe(false);
     expect(scan.rows.some((r) => r.node.id === 501 || r.node.id === 502)).toBe(false);
+  });
+});
+
+describe("connected main-tree refunds", () => {
+  const mockBatch: EvalBatchFn = async (lists, metric_ids) => {
+    const scores: Record<number, number> = { 10: 5, 11: 1, 20: 2, 21: 1, 22: 30, 23: 40, 910: 999 };
+    return {
+      metric_ids,
+      values: lists.map((patches) => patches.reduce((value, patch) => {
+        if (patch.op === "allocate_passive") return value + scores[patch.graph_id];
+        if (patch.op === "deallocate_passive") return value - scores[patch.graph_id];
+        throw Error("unexpected patch");
+      }, 100)),
+      complete: lists.map(() => true),
+      unsupported_counts: lists.map(() => 0),
+    };
+  };
+  const options = {
+    passiveById: makeGraph(), allocated: new Set([10, 11, 20, 21]),
+    startNode: 1, activeAscId: "Warrior1", metric: "max_life" as const,
+    baselineValue: 100, baselineUnsupported: 0, evalBatch: mockBatch,
+  };
+
+  test("cuts bridges as a unit, excluding class, ascendancy, quest and isolated nodes", () => {
+    const graph = makeGraph();
+    graph.set(34570, { ...graph.get(11)!, id: 34570 });
+    graph.get(10)!.out!.push(34570);
+    const allocated = new Set([1, 10, 20, 22, 901, 910, 34570]);
+    expect(safeRefundBranches(graph, allocated, 1)).toEqual([[10, 20], [20]]);
+    expect(safeRefundBranches(graph, allocated, 1, new Set([20]))).toEqual([]);
+    expect(safeRefundBranches(graph, allocated)).toEqual([]);
+    expect(safeRefundBranches(graph, allocated, 901)).toEqual([]);
+  });
+
+  test("alternate paths keep downstream nodes connected, then a second cut must be recomputed", () => {
+    const graph = makeGraph();
+    graph.get(11)!.out!.push(21);
+    graph.get(21)!.out!.push(11);
+    const cuts = safeRefundBranches(graph, options.allocated, 1);
+    expect(cuts).toContainEqual([20]);
+    expect(cuts).toContainEqual([11]);
+    expect(safeRefundBranches(graph, new Set([10, 20, 21]), 1)).toContainEqual([20, 21]);
+  });
+
+  test("inactive weapon sets retain their shared bridge and cannot be refunded", () => {
+    const cuts = safeRefundBranches(makeGraph(), new Set([10, 11, 20, 21]), 1, undefined, [[11], [22]]);
+    expect(cuts).toEqual([]);
+  });
+
+  test("ranks by loss per refunded point, preserves coverage and cancellation", async () => {
+    const rows = await scanRefunds(options);
+    expect(rows.map((row) => row.ids)).toEqual([[11], [21], [20, 21], [10, 11, 20, 21]]);
+    expect(rows[2].perPoint).toBe(-1.5);
+    expect(await scanRefunds({ ...options, signal: AbortSignal.abort() })).toEqual([]);
+  });
+
+  test("combines independent refunds and evaluates the entire swap against the original build", async () => {
+    const graph = makeGraph();
+    graph.get(10)!.out!.push(22);
+    graph.get(22)!.out!.push(10, 23);
+    graph.get(23)!.out!.push(22);
+    const plan = await planMultiPointRoute({
+      ...options, passiveById: graph, reallocate: true, budget: 2,
+    });
+    expect(plan.refunded).toEqual([11, 21]);
+    expect(plan.refundDelta).toBe(-2);
+    expect(plan.allNodes).toEqual([22, 23]);
+    expect(plan.totalDelta).toBe(68);
+    expect(plan.projectedValue).toBe(168);
+    expect([...options.allocated]).toEqual([10, 11, 20, 21]);
+  });
+
+  test("a branch can fund travel with zero immediate gain, without buying back refunds", async () => {
+    const graph = makeGraph();
+    graph.get(10)!.out!.push(24);
+    graph.set(24, { ...graph.get(21)!, id: 24, out: [10, 25] });
+    graph.set(25, { ...graph.get(22)!, id: 25, out: [24] });
+    const plan = await planMultiPointRoute({
+      ...options, allocated: new Set([10, 20, 21]), passiveById: graph, reallocate: true, budget: 2,
+      evalBatch: async (lists, metrics) => {
+        const res = (await mockBatch(lists, metrics))!;
+        res.values = lists.map((list) => {
+          const removed = list.filter((p) => p.op === "deallocate_passive").map((p) => p.graph_id);
+          const added = list.filter((p) => p.op === "allocate_passive").map((p) => p.graph_id);
+          expect(added.some((id) => removed.includes(id))).toBe(false);
+          return 100 - removed.length + (added.includes(25) ? 20 : 0);
+        });
+        return res;
+      },
+    });
+    expect(new Set(plan.refunded)).toEqual(new Set([20, 21]));
+    expect(plan.allNodes).toEqual([24, 25]);
+    expect(plan.totalDelta).toBe(18);
+  });
+
+  test("no partial, unsupported, or non-improving swap is proposed", async () => {
+    for (const budget of [2, 5]) {
+      const plan = await planMultiPointRoute({ ...options, budget, reallocate: true });
+      expect(plan.refunded).toEqual([]);
+      expect(plan.pointsUsed).toBe(0);
+    }
+    const plan = await planMultiPointRoute({
+      ...options, budget: 1, reallocate: true,
+      evalBatch: async (lists, metrics) => {
+        const res = (await mockBatch(lists, metrics))!;
+        res.unsupported_counts = lists.map((list) => Number(list.some((p) => p.op === "allocate_passive")));
+        return res;
+      },
+    });
+    expect(plan.pointsUsed).toBe(0);
   });
 });

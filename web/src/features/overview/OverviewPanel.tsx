@@ -23,6 +23,7 @@ import {
 import { formatDelta, formatMetricValue } from "../../engine/format";
 import { PAPER_SLOT_MAP } from "../../engine/presets";
 import type { BuildPatch, MetricId } from "../../engine/types";
+import { isReward } from "../../engine/questRewards";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
@@ -432,7 +433,7 @@ export function OverviewPanel() {
     ? localizeAscendancy(ascendancyName, ascendancyName)
     : localizeAscendancy(build.class_name ?? "Warrior", build.class_name ?? "Warrior");
   const mainSkillId = build.skill_level?.[0];
-  const passiveCount = build.allocated_passives?.length ?? 0;
+  const passiveCount = build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;
   const gearCount = build.equipped_bases?.length ?? 0;
   const supportCount =
     (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);

@@ -13,6 +13,7 @@ import {
 import { type EngineAdapter, type ImportedBuild } from "./types";
 import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
+import { importQuestInputs } from "./questRewards";
 
 export async function importStage(
   rawInput: string,
@@ -89,7 +90,11 @@ export async function importStage(
 
   // Fill only absent enemy accuracy/hit/ailment_threshold from Boss tier so EHP & Evade Chance
   // compute immediately out-of-the-box without overriding any explicit PoB2 XML config values.
-  const stage = createBlankStage(result.build, stageName);
+  const importedBuild =
+    xmlMeta?.questInputs && !xmlMeta.hasNativeInputs
+      ? importQuestInputs(result.build, xmlMeta.questInputs)
+      : result.build;
+  const stage = createBlankStage(importedBuild, stageName);
   const sc = { ...(stage.build.scenario ?? {}) };
   const bossDef = ENEMY_TIER_SCENARIOS.boss;
   sc.enemy_accuracy ??= bossDef.enemy_accuracy;

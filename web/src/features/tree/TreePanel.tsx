@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangleIcon,
-  CheckCircle2Icon,
   CompassIcon,
   CrosshairIcon,
   FlameIcon,
@@ -19,13 +17,14 @@ import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
+import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
+import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
-import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { formatDelta, formatPct } from "../../engine/format";
 import {
   isVisibleTreeNode,
-  planMultiPointRoute,
+  safeRefundBranches,
   scanNodePower,
-  type MultiPointRoutePlan,
   type NodePowerScanResult,
 } from "../../engine/passivePlanner";
 import {
@@ -35,6 +34,8 @@ import {
 } from "../../engine/pobXmlMeta";
 import type { MetricId, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import { JewelCoverage } from "./JewelCoverage";
+import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
 import { Poe2ItemFrame } from "../items/Poe2ItemFrame";
 import {
   TreeCanvas,
@@ -46,7 +47,6 @@ import {
 
 type SidebarTab = "power" | "route" | "attr";
 
-const BUDGET_PRESETS = [5, 10, 15, 20] as const;
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_DEFAULT = 396;
 const TREE_SIDE_MIN = 280;
@@ -77,6 +77,7 @@ export function TreePanel() {
     localizeAscendancy,
     translateName,
     translateMod,
+    displayPacks,
     vaultItems,
     jewelSocketItemIds,
     weaponSetNodes,
@@ -108,7 +109,6 @@ export function TreePanel() {
   const [includeSmall, setIncludeSmall] = useState(false);
   const [metric, setMetric] = useState<MetricId>("combined_dps");
   const userPickedMetricRef = useRef(false);
-  const [pointBudget, setPointBudget] = useState(10);
 
   // Auto-select `minion_dps` on pure summon/Squire builds so Route/Power planners never stick at 0.00!
   const isMinionPrimary =
@@ -139,8 +139,9 @@ export function TreePanel() {
   const [powerScan, setPowerScan] = useState<NodePowerScanResult | null>(null);
   const [powerLoading, setPowerLoading] = useState(false);
 
-  const [routePlan, setRoutePlan] = useState<MultiPointRoutePlan | null>(null);
-  const [routeLoading, setRouteLoading] = useState(false);
+  const [preview, setPreview] = useState<TreePreview | null>(null);
+  const focusNode = (nodeId: number, radius?: number) =>
+    setCameraCmd((c) => ({ seq: c.seq + 1, kind: "focusNode", nodeId, radius }));
 
   const [selectedJewelSocket, setSelectedJewelSocket] = useState<number | null>(
     null,
@@ -152,6 +153,7 @@ export function TreePanel() {
     () => new Set(build.allocated_passives ?? []),
     [build.allocated_passives],
   );
+  const treeCount = [...allocated].filter((id) => !isReward(id)).length;
   const attrChoiceMap = useMemo(
     () => new Map(build.passive_attribute_choices ?? []),
     [build.passive_attribute_choices],
@@ -240,12 +242,19 @@ export function TreePanel() {
   const handleToggleNode = (node: UiPassiveNode, path: number[]) => {
     const next = new Set(allocated);
     if (next.has(node.id)) {
+      if (!node.asc && catalog) {
+        const cut = safeRefundBranches(catalog.passiveById, allocated, activeClass?.start_node)
+          .find(([id]) => id === node.id);
+        if (cut && cut.length > 1) {
+          notify(t("tree.bridge"), "warning");
+          return;
+        }
+      }
       next.delete(node.id);
     } else {
       for (const id of path) next.add(id);
     }
     setPassiveNodes([...next].sort((a, b) => a - b));
-    setRoutePlan(null);
   };
 
   const handleScanNodePower = async () => {
@@ -269,46 +278,6 @@ export function TreePanel() {
     } finally {
       setPowerLoading(false);
     }
-  };
-
-  const handlePlanMultiPointRoute = async () => {
-    if (!catalog || !evalReport) return;
-    setRouteLoading(true);
-    try {
-      const plan = await planMultiPointRoute({
-        passiveById: catalog.passiveById,
-        allocated,
-        activeAscId,
-        startNode: activeClass?.start_node,
-        metric,
-        budget: pointBudget,
-        baselineValue: evalReport.metrics[metric] ?? 0,
-        baselineUnsupported: evalReport.coverage_gate.unsupported.length,
-        evalBatch,
-      });
-      setRoutePlan(plan);
-      if (plan.steps[0]) {
-        setCameraCmd((c) => ({
-          seq: c.seq + 1,
-          kind: "focusNode",
-          nodeId: plan.steps[0]!.targetNode.id,
-        }));
-      }
-    } finally {
-      setRouteLoading(false);
-    }
-  };
-
-  const handleApplyRoute = () => {
-    if (!routePlan || routePlan.allNodes.length === 0) return;
-    const next = new Set(allocated);
-    for (const id of routePlan.allNodes) next.add(id);
-    setPassiveNodes([...next].sort((a, b) => a - b));
-    notify(
-      t("tree.routeApply", { count: routePlan.pointsUsed }),
-      "positive",
-    );
-    setRoutePlan(null);
   };
 
   // Allocated Attribute Travel Nodes & Jewel Sockets
@@ -382,6 +351,21 @@ export function TreePanel() {
     }
     return s;
   }, [socketJewelMeta, build.socketed_jewels]);
+
+  const circles = useMemo(() => {
+    const result = new Map<number, JewelCircle>();
+    if (!catalog) return result;
+    for (const socket of allocatedJewelSockets) {
+      const jewel = socketJewelMeta.get(socket.id);
+      if (!jewel) continue;
+      const area = jewelCircle(socket, jewel.rawText, catalog.raw.passives, displayPacks);
+      if (area) result.set(socket.id, area);
+    }
+    return result;
+  }, [allocatedJewelSockets, socketJewelMeta, catalog, displayPacks]);
+  const selectedCircle = selectedJewelSocket == null ? undefined : circles.get(selectedJewelSocket);
+  const [comparison, setComparison] = useState<JewelCircle | null>(null);
+  useEffect(() => setComparison(null), [selectedCircle, sidebarTab]);
 
   // All jewel items available in Vault for 1-click quick swap
   const vaultJewels = useMemo(() => {
@@ -522,11 +506,13 @@ export function TreePanel() {
             searchMatches={searchMatches}
             powerScores={powerScores}
             topPowerRanks={topPowerRanks}
-            plannedRoute={routePlan?.allNodes ?? []}
+            preview={preview}
             weaponSetNodes={weaponSetNodes}
             weaponViewMode={weaponViewMode}
             exclusiveOnly={exclusiveOnly}
             filledJewelSockets={filledJewelSockets}
+            circles={circles}
+            comparison={comparison}
             attrBadges={attrBadges}
             className={activeClass?.name}
             activeAscId={activeAscId}
@@ -753,7 +739,7 @@ export function TreePanel() {
         <div className="absolute bottom-3 left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-surface/92 backdrop-blur border border-border rounded-app px-3 py-1.5 shadow-[var(--shadow-md)] text-xs">
             <Badge variant="primary">
-              {t("tree.allocatedCount", { count: allocated.size })}
+              {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
 
             <select
@@ -828,13 +814,12 @@ export function TreePanel() {
               <RotateCcwIcon className="size-3.5" />
               {t("tree.resetView")}
             </Button>
-            {allocated.size > 0 ? (
+            {treeCount > 0 ? (
               <Button
                 size="sm"
                 variant="danger"
                 onClick={() => {
-                  setPassiveNodes([]);
-                  setRoutePlan(null);
+                  setPassiveNodes([...allocated].filter(isReward));
                   setPowerScan(null);
                 }}
               >
@@ -868,7 +853,7 @@ export function TreePanel() {
               [
                 ["route", "tree.tabRoute", RouteIcon],
                 ["power", "tree.tabPower", SparklesIcon],
-                ["attr", "tree.jewelSelect", GemIcon],
+                ["attr", "tree.tabJewels", GemIcon],
               ] as const
             ).map(([tab, key, Icon]) => (
               <button
@@ -877,8 +862,8 @@ export function TreePanel() {
                 onClick={() => setSidebarTab(tab)}
                 className={
                   sidebarTab === tab
-                    ? "flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                    : "flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
+                    ? "min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
+                    : "min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
                 }
               >
                 <Icon className="size-3.5 shrink-0" />
@@ -900,8 +885,7 @@ export function TreePanel() {
                   onChange={(e) => {
                     userPickedMetricRef.current = true;
                     setMetric(e.target.value as MetricId);
-                    setRoutePlan(null);
-                    setPowerScan(null);
+                  setPowerScan(null);
                   }}
                   className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none cursor-pointer"
                 >
@@ -930,161 +914,17 @@ export function TreePanel() {
               </p>
             ) : null}
 
-            {/* TAB 1: Real Multi-Point Budget Route Planner (e.g. Optimal 10 Points!) */}
             {sidebarTab === "route" ? (
-              <div className="space-y-3.5">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-fg-subtle font-medium">
-                      {t("tree.budgetLabel")}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {BUDGET_PRESETS.map((b) => (
-                        <button
-                          key={b}
-                          type="button"
-                          onClick={() => setPointBudget(b)}
-                          className={
-                            pointBudget === b
-                              ? "px-2 py-0.5 rounded bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                              : "px-2 py-0.5 rounded border border-border text-xs text-muted hover:text-fg cursor-pointer"
-                          }
-                        >
-                          {b}
-                        </button>
-                      ))}
-                      <input
-                        type="number"
-                        min={1}
-                        max={30}
-                        aria-label={t("tree.budgetLabel")}
-                        value={pointBudget}
-                        onChange={(e) =>
-                          setPointBudget(
-                            Math.max(1, Math.min(30, Number(e.target.value) || 1)),
-                          )
-                        }
-                        className="w-12 h-6 rounded border border-border bg-bg px-1.5 text-center text-xs tabular-nums"
-                      />
-                    </div>
-                  </div>
-
-                  <Button
-                    variant="primary"
-                    className="w-full"
-                    disabled={routeLoading || !evalReport}
-                    onClick={() => void handlePlanMultiPointRoute()}
-                  >
-                    {routeLoading ? (
-                      <LoaderCircleIcon className="size-3.5 animate-spin" />
-                    ) : (
-                      <RouteIcon className="size-3.5" />
-                    )}
-                    {routeLoading
-                      ? t("tree.routeRunning")
-                      : t("tree.routeRun", { count: pointBudget })}
-                  </Button>
-                </div>
-
-                {!routePlan ? (
-                  <p className="text-xs text-muted leading-relaxed">
-                    {t("tree.routeEmpty")}
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {/* Projected Gain Summary */}
-                    <div className="rounded-app-sm border border-primary/40 bg-accent/45 p-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-fg-subtle">
-                          {t("tree.routeTotalGain")} ({routePlan.pointsUsed}/
-                          {routePlan.budget})
-                        </span>
-                        {routePlan.addedUnsupported === 0 ? (
-                          <Badge variant="positive">
-                            <CheckCircle2Icon className="size-3" />
-                            {t("tree.deltaClean")}
-                          </Badge>
-                        ) : (
-                          <Badge variant="warning">
-                            <AlertTriangleIcon className="size-3" />
-                            {t("tree.addsUnsupported", {
-                              count: routePlan.addedUnsupported,
-                            })}
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="flex items-baseline justify-between tabular-nums">
-                        <span className="text-lg font-bold text-primary">
-                          {formatDelta(routePlan.totalDelta, routePlan.metric)}
-                        </span>
-                        <span className="text-xs font-semibold text-positive">
-                          {formatPct(routePlan.totalPct)} →{" "}
-                          {formatMetricValue(
-                            routePlan.metric,
-                            routePlan.projectedValue,
-                          )}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-1">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          className="flex-1"
-                          disabled={routePlan.pointsUsed === 0}
-                          onClick={handleApplyRoute}
-                        >
-                          {t("tree.routeApply", { count: routePlan.pointsUsed })}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setRoutePlan(null)}
-                        >
-                          {t("tree.routeClear")}
-                        </Button>
-                      </div>
-                    </div>
-
-                    {/* Step-by-Step Route Breakdown */}
-                    <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                      {routePlan.steps.map((st, idx) => (
-                        <button
-                          key={`${st.targetNode.id}-${idx}`}
-                          type="button"
-                          onClick={() =>
-                            setCameraCmd((c) => ({
-                              seq: c.seq + 1,
-                              kind: "focusNode",
-                              nodeId: st.targetNode.id,
-                            }))
-                          }
-                          className="w-full px-3 py-2.5 text-left hover:bg-surface-raised/60 cursor-pointer transition-colors"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-fg truncate">
-                              {idx + 1}. {localizePassive(st.targetNode.id)}
-                            </span>
-                            <Badge variant="outline">
-                              {t("tree.pathPoints", { count: st.cost })}
-                            </Badge>
-                          </div>
-                          <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums">
-                            <span className="text-positive font-medium">
-                              {formatDelta(st.stepDelta, routePlan.metric)}
-                            </span>
-                            <span className="text-muted">
-                              {t("tree.perPoint", {
-                                value: formatDelta(st.perPoint, routePlan.metric),
-                              })}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <TreeOptimizer
+                allocated={allocated}
+                metric={metric}
+                activeAscId={activeAscId}
+                startNode={activeClass?.start_node}
+                filledSockets={filledJewelSockets}
+                focus={focusNode}
+                preview={preview}
+                setPreview={setPreview}
+              />
             ) : null}
 
             {/* TAB 2: Full-Path Node Power Scanner */}
@@ -1278,11 +1118,7 @@ export function TreePanel() {
                             <button
                               type="button"
                               onClick={() =>
-                                setCameraCmd((c) => ({
-                                  seq: c.seq + 1,
-                                  kind: "focusNode",
-                                  nodeId: n.id,
-                                }))
+                                focusNode(n.id)
                               }
                               className="text-muted hover:text-fg truncate cursor-pointer text-left"
                             >
@@ -1341,11 +1177,9 @@ export function TreePanel() {
                               type="button"
                               onClick={() => {
                                 setSelectedJewelSocket(sock.id);
-                                setCameraCmd((c) => ({
-                                  seq: c.seq + 1,
-                                  kind: "focusNode",
-                                  nodeId: sock.id,
-                                }));
+                                setComparison(null);
+                                const area = circles.get(sock.id);
+                                focusNode(area?.center.id ?? sock.id, area?.radius);
                               }}
                               className={
                                 selectedJewelSocket === sock.id
@@ -1366,6 +1200,18 @@ export function TreePanel() {
                               id: selectedJewelSocket,
                             })}
                           </div>
+
+                          {selectedCircle ? (
+                            <JewelCoverage
+                              circle={selectedCircle}
+                              allocated={allocated}
+                              comparison={comparison}
+                              onFocus={(area) => {
+                                setComparison(area === selectedCircle ? null : area);
+                                focusNode(area.center.id, area.radius);
+                              }}
+                            />
+                          ) : null}
 
                           {/* Live Localized Jewel Card Preview */}
                           {selectedJewelMeta ? (
