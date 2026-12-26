@@ -45,7 +45,11 @@ if (isMainThread) {
       if (url !== "/engine/api/eval") return new Response(null, { status: 404 });
       if (failure) return new Response("stopped", { status: 503 });
       return Response.json({
-        complete: false, metrics: { combined_dps: 1234, max_life: 987 },
+        complete: false,
+        metrics: {
+          combined_dps: 1234, max_life: 987, melee_range: 17, chaos_res: -25,
+          flask_duration_mult: 100, charm_utility_mult: 0, charm_mana_recovery: 0,
+        },
         coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
         active_skill_stats: {}, trigger_rates: {},
       });
@@ -70,6 +74,13 @@ if (isMainThread) {
       key, [modifier]: mod, isComposing, bubbles: true, cancelable: true, composed: true,
     }));
   });
+  const setValue = async (ref: string, value: string) => {
+    let task: ReturnType<typeof agent.act>;
+    await act(async () => {
+      task = agent.act({ steps: [{ ref, action: "setValue", args: [value] }] });
+    });
+    expect((await task!).error).toBeUndefined();
+  };
   const selectMapping = async () => {
     const tier = find("aside select");
     await act(async () => {
@@ -155,6 +166,34 @@ if (isMainThread) {
       expect(tier.value).toBe("boss");
       await key("y", true);
       expect(tier.value).toBe("mapping");
+      await act(async () => { await window.happyDOM.waitUntilComplete(); });
+      await act(async () => window.happyDOM.setViewport({ width: 1280, height: 800 }));
+      const calcs = [...rail.querySelectorAll("button")].find((b) => b.textContent.includes(en["nav.calcs"]))!;
+      await act(async () => calcs.click());
+      await act(async () => { await import("./features/calcs/CalcsPanel"); });
+      const main = find("main");
+      expect(main.textContent).toContain("1.7 m");
+      expect(main.textContent).toContain("-25%");
+      expect(main.textContent).toContain(en["metric.charm_utility_mult"]);
+      expect(main.textContent).not.toContain(en["metric.charm_mana_recovery"]);
+      expect(main.textContent).not.toContain(en["metric.minion_dps"]);
+      const label = en["metric.flask_duration_mult"];
+      expect(main.textContent).not.toContain(label);
+      expect(rail.textContent).not.toContain(label);
+      for (const query of ["flask_duration_mult", label]) {
+        await setValue(en["calcs.searchStats"], query);
+        expect(main.textContent).toContain("100%");
+        expect(main.textContent).not.toContain("1.7 m");
+      }
+      const name = formatMessage("en", "results.pinMetricAria", { metric: label });
+      const star = find(`main button[aria-label="${name}"]`);
+      await act(async () => star.click());
+      await setValue(en["calcs.searchStats"], "");
+      expect(main.textContent).toContain(label);
+      expect(rail.textContent).toContain(label);
+      await act(async () => star.click());
+      expect(main.textContent).not.toContain(label);
+      expect(rail.textContent).not.toContain(label);
     } else {
       expect(rail.textContent).toContain(en["topbar.engineOffline"]);
       const entries = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "closed");
@@ -196,11 +235,7 @@ if (isMainThread) {
       expect(find('[data-highlighted]').textContent).toContain(en["nav.tree"]);
       await key("k", true);
       expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
-      let task: ReturnType<typeof agent.act>;
-      await act(async () => {
-        task = agent.act({ steps: [{ ref: languages.ref, action: "setValue", args: [cn.value] }] });
-      });
-      expect((await task!).error).toBeUndefined();
+      await setValue(languages.ref, cn.value);
       expect(document.documentElement.lang).toBe("zh-CN");
       await act(async () => window.happyDOM.setViewport({ width: 1280, height: 800 }));
       expect(toggle.getAttribute("aria-expanded")).toBe("true");

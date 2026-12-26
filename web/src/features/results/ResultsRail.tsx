@@ -9,7 +9,7 @@ import { ENEMY_TIER_SCENARIOS, useBuild, type EnemyTierId } from "../../engine/B
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
-import { useI18n, type TranslationKey } from "../../i18n";
+import { useI18n } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
 
 const ENEMY_TIERS = Object.keys(ENEMY_TIER_SCENARIOS) as EnemyTierId[];
@@ -114,12 +114,28 @@ function RailSection({ title, defaultOpen = true, children }: {
   );
 }
 
+export function MetricPin({ metric }: { metric: MetricId }) {
+  const { t } = useI18n();
+  const { pinnedMetrics, togglePinMetric } = useBuild();
+  const pinned = pinnedMetrics.includes(metric);
+  return (
+    <Toggle
+      aria-label={t("results.pinMetricAria", { metric: t(`metric.${metric}`) })}
+      pressed={pinned}
+      onPressedChange={() => togglePinMetric(metric)}
+      className="grid place-items-center -ml-1 size-6 shrink-0 rounded-app-sm cursor-pointer text-muted pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-primary data-pressed:text-primary data-pressed:opacity-100 transition-[color,opacity]"
+    >
+      <StarIcon className="size-3.5" fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
+    </Toggle>
+  );
+}
+
 export function ResultsRail() {
   const { t, locale } = useI18n();
   const {
     activeRoute, setActiveRoute, hasContent, build,
     evalReport: report, evalError, runEval,
-    baseline, pinnedMetrics, togglePinMetric, recentDeltas,
+    baseline, pinnedMetrics, recentDeltas,
     engineLabel, healthState, refreshHealth, lastEvalMs,
   } = useBuild();
   const [open, setOpen] = useState(false);
@@ -177,21 +193,11 @@ export function ResultsRail() {
 
   function rows(ids: readonly MetricId[], summary = false) {
     return ids.map((metric) => {
-      const label = t(`metric.${metric}` as TranslationKey);
+      const label = t(`metric.${metric}`);
       const color = POOL_COLORS[metric];
-      const isPinned = pinnedMetrics.includes(metric);
       return (
         <div key={metric} className="group flex items-center gap-1 min-h-7 text-xs">
-          {!summary && (
-            <Toggle
-              aria-label={t("results.pinMetricAria", { metric: label })}
-              pressed={isPinned}
-              onPressedChange={() => togglePinMetric(metric)}
-              className="grid place-items-center -ml-1 size-6 shrink-0 rounded-app-sm cursor-pointer text-muted pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-primary data-pressed:text-primary data-pressed:opacity-100 transition-[color,opacity]"
-            >
-              <StarIcon className="size-3.5" fill={isPinned ? "currentColor" : "none"} aria-hidden="true" />
-            </Toggle>
-          )}
+          {!summary && <MetricPin metric={metric} />}
           <span title={label} className={`min-w-0 flex-1 truncate ${color ?? "text-fg-subtle"}`}>{label}</span>
           <span className="text-[11px] font-medium tabular-nums">{delta(metric)}</span>
           <span className={`font-semibold tabular-nums ${color ?? "text-fg"}`}>

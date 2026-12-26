@@ -2,22 +2,16 @@ import { useMemo, useState } from "react";
 import { AlertTriangleIcon, CheckCircle2Icon, SearchIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Input } from "../../components/ui/Field";
+import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
+import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
+import { useI18n } from "../../i18n";
+import { RawBuildPanel } from "../json/RawBuildPanel";
+import { MetricPin } from "../results/ResultsRail";
 import { FullDpsView } from "./FullDpsView";
 import { AttributionView } from "./AttributionView";
 import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
-import {
-  COMBAT_METRICS,
-  DEFENCE_METRICS,
-  MINION_METRICS,
-  PRIMARY_METRICS,
-  UTILITY_METRICS,
-  type MetricId,
-  type UnsupportedEntry,
-} from "../../engine/types";
-import { useI18n, type TranslationKey } from "../../i18n";
-import { RawBuildPanel } from "../json/RawBuildPanel";
 
 type CalcsTab = "metrics" | "full" | "attribution" | "coverage" | "json";
 type CoverageFilter = "all" | "combat" | "flask" | "buff" | "parse";
@@ -43,6 +37,7 @@ function categorizeUnsupported(u: UnsupportedEntry): Exclude<CoverageFilter, "al
 
 export function CalcsPanel() {
   const { t } = useI18n();
+  const { pinnedMetrics, hasContent, evalError } = useBuild();
   const [tab, setTab] = useState<CalcsTab>("metrics");
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
@@ -85,17 +80,6 @@ export function CalcsPanel() {
       ([k, [, src]]) => k.toLowerCase().includes(q) || src.toLowerCase().includes(q),
     );
   }, [activeStats, q]);
-
-  const metricSections: Array<{
-    title: string;
-    keys: readonly MetricId[];
-  }> = [
-    { title: t("results.primaryMetrics"), keys: PRIMARY_METRICS },
-    { title: t("calcs.sectionOffence"), keys: COMBAT_METRICS },
-    { title: t("calcs.sectionDefence"), keys: DEFENCE_METRICS },
-    { title: t("calcs.sectionUtility"), keys: UTILITY_METRICS },
-    { title: t("calcs.sectionMinion"), keys: MINION_METRICS },
-  ];
 
   return (
     <div className="space-y-5">
@@ -157,6 +141,7 @@ export function CalcsPanel() {
             <Input
               value={search}
               onValueChange={setSearch}
+              aria-label={t("calcs.searchStats")}
               placeholder={t("calcs.searchStats")}
               className="pl-8"
             />
@@ -168,27 +153,32 @@ export function CalcsPanel() {
       {tab === "attribution" && <AttributionView labels={labels} query={q} />}
       {tab === "metrics" ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
-          {metricSections.map((sec) => {
-            const rows = sec.keys.filter((m) => {
-              if (!q) return true;
-              const label = t(`metric.${m}` as TranslationKey).toLowerCase();
-              return label.includes(q) || m.includes(q);
+          {!evalReport && (
+            <output className="text-xs text-muted">
+              {t(!hasContent ? "results.emptyPrompt" : evalError ? "results.errorTitle" : "results.evaluating")}
+            </output>
+          )}
+          {METRIC_GROUPS.map(([title, group]) => {
+            const rows = group.filter(({ id, neutral }) => {
+              const value = metrics[id];
+              if (value === undefined || !Number.isFinite(value)) return false;
+              if (!q) return !neutral.includes(value) || pinnedMetrics.includes(id);
+              return id.includes(q) || t(`metric.${id}`).toLowerCase().includes(q);
             });
             if (rows.length === 0) return null;
             return (
               <section
-                key={sec.title}
+                key={title}
                 className="rounded-app border border-border bg-surface p-4 space-y-2"
               >
-                <h2 className="text-sm font-semibold text-fg">{sec.title}</h2>
+                <h2 className="text-sm font-semibold text-fg">{t(title)}</h2>
                 <div className="divide-y divide-border/60 text-xs">
-                  {rows.map((m) => (
-                    <div key={m} className="flex items-center justify-between gap-2 py-1.5">
-                      <span className="text-fg-subtle">
-                        {t(`metric.${m}` as TranslationKey)}
-                      </span>
-                      <span className="font-mono font-semibold text-fg tabular-nums">
-                        {formatMetricValue(m, metrics[m])}
+                  {rows.map(({ id }) => (
+                    <div key={id} className="group flex items-center gap-2 py-0.5">
+                      <MetricPin metric={id} />
+                      <span className="flex-1 text-fg-subtle">{t(`metric.${id}`)}</span>
+                      <span className="whitespace-nowrap font-mono font-semibold text-fg tabular-nums">
+                        {formatMetricValue(id, metrics[id])}
                       </span>
                     </div>
                   ))}
