@@ -59,25 +59,54 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         "local_weapon_no_physical_damage",
         vec![mflag(T::SelfItem, F::LocalWeaponNoPhys, TM::NONE, vec![])],
     )?;
-    // Archmage expressed purely via orthogonal ConvertOrGain + PerStat(MaxMana, 100) + exc: CHANNEL!
-    reg.register_single(
-        "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana",
-        vec![EffectOp::ConvertOrGain {
-            target: T::Player,
-            req: TM::SPELL,
-            exc: TM::CHANNEL,
-            from: None,
-            to: D::Lightning,
-            pct_slot: 0,
-            is_gain: true,
-            tags: vec![Tag::PerStat {
-                stat: SR::MaxMana,
-                div: 100.0,
-                cap: None,
+    #[rustfmt::skip]
+    let mana_buffs = [
+        ("archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana",
+         "archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost",
+         TM::ARCHMAGE, D::Lightning, SR::MaxMana, vec![]),
+        ("pyromantic_pact_all_damage_%_to_gain_as_fire_to_grant_to_non_channelling_spells_per_100_current_mana",
+         "pyromantic_pact_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost",
+         TM::SPELL, D::Fire, SR::CurrentMana, vec![Tag::ScaleWhen(C::HighMana, 2.)]),
+    ];
+    for (damage, cost, req, to, stat, scale) in mana_buffs {
+        let mut tags = scale.clone();
+        tags.push(Tag::PerStat {
+            stat,
+            div: 100.,
+            cap: None,
+        });
+        reg.register_single(
+            damage,
+            vec![EffectOp::ConvertOrGain {
+                target: T::Player,
+                req,
+                exc: TM::CHANNEL,
+                from: None,
+                to,
+                pct_slot: 0,
+                is_gain: true,
+                tags,
             }],
-        }],
-    )?;
-
+        )?;
+        let mut tags = scale;
+        tags.push(Tag::PercentStat {
+            stat: SR::MaxMana,
+            cap: None,
+        });
+        reg.register_single(
+            cost,
+            vec![EffectOp::Mod {
+                target: T::Player,
+                key: K::BaseCost,
+                mode: M::Base,
+                unit: U::Permyriad,
+                req: req | TM::MANA,
+                exc: TM::CHANNEL,
+                expr: crate::ValueExpr::Slot(0),
+                tags,
+            }],
+        )?;
+    }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
         ("support_attack_skills_elemental_damage_+%_final", K::Damage, MORE, TM::ATTACK | TM::ELEM),
@@ -164,8 +193,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_reduced_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
         ("base_cooldown_speed_+%_final", K::CooldownRecovery, MORE, TM::NONE),
         ("support_cooldown_reduction_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::NONE),
-        ("support_inspiration_cost_+%_final", K::ManaCostEfficiency, (M::More, U::NegatedPercent), TM::NONE),
-        ("blood_magic_skill_life_cost_+%_final", K::ManaCostEfficiency, (M::More, U::NegatedPercent), TM::LIFE),
+        ("support_inspiration_cost_+%_final", K::Cost, MORE, TM::NONE),
+        ("blood_magic_skill_life_cost_+%_final", K::Cost, MORE, TM::LIFE),
         ("support_increased_armour_break_armour_break_amount_+%_final", K::ArmourBreakAmount, MORE, TM::NONE),
         ("support_blasphemy_curse_effect_+%_final", K::Unmodeled, MORE, TM::NONE),
         ("support_buffed_heralds_buff_effect_+%_final", K::Unmodeled, MORE, TM::NONE),

@@ -753,7 +753,7 @@ fn project_metric(
         MetricId::SkillDurationSec => {
             player.base(K::SkillDuration, skill).max(0.) * player.duration_mult(skill)
         }
-        MetricId::ManaCostEfficiency => mult(K::ManaCostEfficiency, skill),
+        MetricId::ManaCostEfficiency => mult(K::CostEfficiency, skill | T::MANA),
         MetricId::EsRechargeDelay => out.survival.es_recharge_delay,
         MetricId::EsRechargeRateMult => {
             let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {

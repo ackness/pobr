@@ -677,6 +677,72 @@ fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
 }
 
 #[test]
+fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
+    let Some(pack) = load_pack() else { return };
+    let skill = "ElementalWeaknessPlayer";
+    let efficiency = "SupportEfficiencyPlayerTwo";
+    let mut b = BuildSpec {
+        skill_level: Some(("CometPlayer".into(), 20)),
+        linked_supports: vec![efficiency.into(), "SupportAtaluiBloodlettingPlayer".into()],
+        active_buffs: vec![(skill.into(), 20)],
+        active_buff_supports: vec![(skill.into(), efficiency.into())],
+        packets: vec![passive_pkt(
+            "eff",
+            &[
+                ("base_life_cost_efficiency_+%", 25.),
+                ("base_mana_cost_efficiency_+%", 75.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, ManaCostEfficiency]);
+    let r = run(b.clone());
+    approx(r.metrics[&ManaCostEfficiency], 175.);
+    approx(r.skill_use["life_cost"], 83.);
+    approx(r.skill_use["mana_cost"], 0.);
+    approx(r.buff_stats[skill]["mana_cost"], 61.);
+    b.scenario.vars.insert(ScenarioVar::SkillLifeCost, 0.);
+    let free = run(b);
+    approx(free.skill_use["life_cost"], 0.);
+    // Elemental Weakness boosts Comet's cold hit, not the extra physical damage.
+    approx(free.metrics[&MainHandAvgHit], 984. * 1.59);
+    approx(
+        r.metrics[&MainHandAvgHit] - free.metrics[&MainHandAvgHit],
+        984. * 0.08,
+    );
+}
+
+#[test]
+fn current_mana_and_high_mana_scale_their_own_spell_effects() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        base_mana: 1000.,
+        skill_level: Some(("CometPlayer".into(), 20)),
+        active_buffs: vec![("PyromanticPactPlayer".into(), 20)],
+        ..Default::default()
+    };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    for (missing, cost, damage) in [(35., 295., 1.48), (36., 234., 1.24), (61., 234., 1.12)] {
+        b.scenario.vars.insert(ScenarioVar::MissingManaPct, missing);
+        let r = run(b.clone());
+        approx(r.skill_use["mana_cost"], cost);
+        approx(r.metrics[&MainHandAvgHit], 984. * damage);
+    }
+    b.skill_level = Some(("IceShotPlayer".into(), 20));
+    b.active_buffs.push(("ArchmagePlayer".into(), 20));
+    let before = run(b.clone());
+    b.packets
+        .push(passive_pkt("quiver", &[("archmage_affects_attacks", 1.)]));
+    let r = run(b);
+    approx(before.skill_use["mana_cost"], 40.);
+    approx(r.skill_use["mana_cost"], 101.);
+    approx(
+        r.metrics[&MainHandAvgHit],
+        before.metrics[&MainHandAvgHit] * 1.4,
+    );
+}
+
+#[test]
 fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
     // Cooldown rate cap: 1000ms base cooldown with +100% cooldown recovery -> 0.5s -> snapped up
     // to 33ms tick (16 ticks = 0.528s -> ~1.8939/s), below weapon's 4.0 APS.

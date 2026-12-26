@@ -1757,71 +1757,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
-        // Populate SkillLifeCost when life-cost conversion (Atalui's Bloodletting / Blood Magic)
-        // is active and the caller did not specify an explicit SkillLifeCost override.
-        if rec.base_mana_cost > 0
-            && !out
-                .scenario
-                .vars
-                .contains_key(&crate::rules::ScenarioVar::SkillLifeCost)
-        {
-            let mut life_instead_pct = 0.0_f64;
-            let mut gain_life_pct = 0.0_f64;
-            let mut blood_magic = false;
-            let mut sanguimancy = false;
-            let mut cost_eff_inc = 0.0_f64;
-            let mut cost_more = 1.0_f64;
-            for p in &out.packets {
-                for s in &p.slots {
-                    match s.stat_id.as_str() {
-                        "base_skill_cost_life_instead_of_mana_%" => life_instead_pct += s.value,
-                        "base_skill_gain_life_cost_%_of_mana_cost" => gain_life_pct += s.value,
-                        "keystone_blood_magic" if s.value != 0.0 => blood_magic = true,
-                        "skill_cost_base_life_equal_to_base_mana" if s.value != 0.0 => {
-                            sanguimancy = true
-                        }
-                        "base_mana_cost_-%" | "base_mana_cost_efficiency_+%" => {
-                            cost_eff_inc += s.value
-                        }
-                        "blood_magic_skill_life_cost_+%_final"
-                        | "support_inspiration_cost_+%_final" => {
-                            cost_more *= (1.0 + s.value / 100.0).max(0.0);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            if blood_magic {
-                life_instead_pct = 100.0;
-            }
-            let total_life_frac = (life_instead_pct / 100.0).min(1.0)
-                + (gain_life_pct.max(0.0) / 100.0)
-                + if sanguimancy { 1.0 } else { 0.0 };
-            if total_life_frac > 0.0 {
-                let mut sup_cost_mult = 1.0_f64;
-                for sup in &out.linked_supports {
-                    if let Some(sl) = pack
-                        .find_skill_level(sup, 0, 1)
-                        .or_else(|| pack.skill_level_slice(sup, 0).first())
-                        && sl.cost_multiplier > 0
-                    {
-                        sup_cost_mult *= f64::from(sl.cost_multiplier) / 100.0;
-                    }
-                }
-                let eff_mult = (1.0 - cost_eff_inc / 100.0).max(0.0);
-                let life_cost = (f64::from(rec.base_mana_cost)
-                    * sup_cost_mult
-                    * eff_mult
-                    * cost_more
-                    * total_life_frac)
-                    .round();
-                if life_cost > 0.0 {
-                    out.scenario
-                        .vars
-                        .insert(crate::rules::ScenarioVar::SkillLifeCost, life_cost);
-                }
-            }
-        }
+        out.skill_mana_cost = Some(rec.base_mana_cost);
         out.skill_attack_speed_multiplier =
             Some((1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0));
         out.skill_added_attack_time_ms =
@@ -2113,16 +2049,10 @@ impl<'a> ResolveCtx<'a> {
                 u.log(k, id, f64::from(*lv), "conflicting_support_level");
             }
         }
-        let sup_level_stats = |id: &str, lv: u16| -> Option<&[(String, i32)]> {
-            (lv > 0)
-                .then(|| {
-                    pack.find_skill_level(id, 0, lv)
-                        .map(|r| r.level_stats.as_slice())
-                })
-                .flatten()
-                .or_else(|| {
-                    (pack.skill_level_slice(id, 0).is_empty() && lv == 1).then_some(&[][..])
-                })
+        let valid_level = |id: &str, level: u16| {
+            level > 0
+                && (pack.find_skill_level(id, 0, level).is_some()
+                    || (level == 1 && pack.skill_level_slice(id, 0).is_empty()))
         };
         let (mut resolved_sets, mut seen) = (Vec::new(), BTreeSet::new());
         for (idx, sid) in out.linked_supports.clone().into_iter().enumerate() {
@@ -2139,24 +2069,24 @@ impl<'a> ResolveCtx<'a> {
                 fl(u, idx, &sid, 0.0, "non_support_linked_skill");
                 continue;
             }
-            let lv_stats = if let Some(lv) = sup_lvs.remove(&sid) {
-                let Some(st) = sup_level_stats(&sid, lv) else {
-                    fl(u, idx, &sid, f64::from(lv), "unknown_support_level");
-                    continue;
-                };
-                st
-            } else {
-                pack.find_skill_level(&sid, 0, 1)
-                    .or_else(|| pack.skill_level_slice(&sid, 0).first())
-                    .map_or(&[][..], |r| &r.level_stats)
-            };
-            resolved_sets.push((idx, sid, set, lv_stats));
+            let level = sup_lvs.remove(&sid);
+            if let Some(lv) = level
+                && !valid_level(&sid, lv)
+            {
+                fl(u, idx, &sid, f64::from(lv), "unknown_support_level");
+                continue;
+            }
+            let rec = level.map_or_else(
+                || pack.skill_level_slice(&sid, 0).first(),
+                |lv| pack.find_skill_level(&sid, 0, lv),
+            );
+            resolved_sets.push((idx, sid, set, rec));
         }
         for (id, lv) in sup_lvs {
             let r = match pack.primary_skill_set(&id) {
                 None => "unknown_linked_support",
                 Some(s) if !s.is_support => "non_support_linked_skill",
-                Some(_) if sup_level_stats(&id, lv).is_some() => "orphan_support_level",
+                Some(_) if valid_level(&id, lv) => "orphan_support_level",
                 Some(_) => "unknown_support_level",
             };
             u.log(format!("linked_support_lv:{id}"), &id, f64::from(lv), r);
@@ -2206,7 +2136,7 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         out.supports = kept;
-        for (i, (idx, sid, set, lv_stats)) in resolved_sets.into_iter().enumerate() {
+        for (i, (idx, sid, set, level)) in resolved_sets.into_iter().enumerate() {
             if pc[i] || mc[i] {
                 fl(self.unsup, idx, &sid, 0.0, "conflicting_support_types");
                 continue;
@@ -2216,7 +2146,16 @@ impl<'a> ResolveCtx<'a> {
                 fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
                 continue;
             }
-            let mut slots = collect_skill_slots(set, lv_stats, false);
+            if mask & PKT_PLAYER != 0
+                && let Some(lv) = level
+            {
+                self.out.skill_cost_multiplier *= lv.cost_factor();
+            }
+            let mut slots = collect_skill_slots(
+                set,
+                level.map_or(&[][..], |lv| lv.level_stats.as_slice()),
+                false,
+            );
             if slots.is_empty() {
                 fl(self.unsup, idx, &sid, 0.0, "empty_support_effect");
                 continue;
@@ -2280,13 +2219,11 @@ impl<'a> ResolveCtx<'a> {
                 _ => None,
             };
             let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
-            bonus.local = LocalBonuses::linked(&sets, &eligible);
+            bonus.local = LocalBonuses::linked(&sets, &eligible, pack);
             let distance = self.out.scenario.enemy_distance.is_some();
             for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
                 let instance = format!("buff_support:{bf}:{sup}");
-                let level = pack
-                    .find_skill_level(sup, 0, 1)
-                    .or_else(|| pack.skill_level_slice(sup, 0).first());
+                let level = pack.skill_level_slice(sup, 0).first();
                 let mut slots = collect_skill_slots(
                     set,
                     level.map_or(&[][..], |r| r.level_stats.as_slice()),
@@ -2356,7 +2293,7 @@ impl<'a> ResolveCtx<'a> {
                             && bonus
                                 .granted
                                 .get_or_insert_with(|| {
-                                    (*child, LocalBonuses::linked(&sets, matched))
+                                    (*child, LocalBonuses::linked(&sets, matched, pack))
                                 })
                                 .1
                                 .bind(&slot, child, self.registry, pack, distance) => {}

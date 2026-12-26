@@ -332,11 +332,10 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("added_cooldown_count_if_not_instant", K::CooldownUses, FLAT, TM::NONE),
         ("placing_traps_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::TRAP),
         ("warcry_cooldown_speed_+%", K::CooldownRecovery, INC, TM::WARCRY),
-        ("base_mana_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::NONE),
-        ("base_spell_mana_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::SPELL),
-        ("base_rage_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::ATTACK),
-        ("attack_mana_cost_+%", K::ManaCostEfficiency, (M::Inc, U::NegatedPercent), TM::ATTACK),
-        ("base_mana_cost_+_with_non_channelling_skills", K::ManaCostEfficiency, FLAT, TM::NONE),
+        ("base_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::MANA),
+        ("base_spell_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::SPELL | TM::MANA),
+        ("base_rage_cost_efficiency_+%", K::CostEfficiency, INC, TM::RAGE),
+        ("attack_mana_cost_+%", K::Cost, INC, TM::ATTACK | TM::MANA),
         ("base_mana_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
         ("base_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
         ("reservation_efficiency_+%_of_minion_skills", K::ReservationEfficiency, INC, TM::MINION),
@@ -550,7 +549,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("witch_passive_maximum_lightning_damage_+%_final", K::DamageMax, MORE, TM::LIGHTNING),
         ("gain_X_rage_on_ignite_hit", K::RageOnHit, FLAT, TM::NONE),
         ("banners_gain_X_glory_per_second", K::GloryGen, FLAT, TM::BANNER),
-        ("base_mana_cost_efficiency_+%_of_mark_skills", K::ManaCostEfficiency, INC, TM::MARK),
+        ("base_mana_cost_efficiency_+%_of_mark_skills", K::CostEfficiency, INC, TM::MARK | TM::MANA),
         ("enemies_in_presence_elemental_damage_resisted_by_lowest_elemental_resistance", K::Flag(F::EnemyLowestElemRes), FLAG, TM::NONE),
         ("fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_fire_damage", K::Flag(F::BrokenArmourAppliesToFire), FLAG, TM::NONE),
         ("physical_damage_is_lucky", K::Flag(F::LuckyDamage), FLAG, TM::PHYS),
@@ -823,12 +822,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         };
         reg.register_single(*id, vec![mt(*target, *key, *mode, unit, *req, vec![tag.clone()])])?;
     }
-    reg.register_single(
-        "pyromantic_pact_all_damage_%_to_gain_as_fire_to_grant_to_non_channelling_spells_per_100_current_mana",
-        vec![crate::rules_damage::gain(T::Player, TM::SPELL, None, D::Fire, vec![
-            Tag::PerStat { stat: SR::MaxMana, div: 100.0, cap: None },
-        ])],
-    )
+    Ok(())
 }
 
 fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {

@@ -341,6 +341,22 @@ pub(super) fn evaluate_survival(
     if snap.has_cond(ConditionKey::EnemyIntimidated) || p.flag(F::Intimidate, none) {
         snap.intimidate_pct = 10. * p.mult(K::IntimidateEffect, none);
     }
+    // Upfront costs depend on settled pools and feed both flasks and hit damage.
+    if let Some(mana) = build.skill_mana_cost {
+        let ctx = super::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+        let var = crate::ScenarioVar::SkillLifeCost;
+        snap.costs = mods.view(TargetSel::Player, &snap).costs(
+            ctx,
+            mana,
+            build.skill_cost_multiplier,
+            snap.vars.get(&var).copied(),
+            "active_skill",
+            gate,
+        );
+        if let Some(&life) = snap.costs.get("life_cost") {
+            snap.vars.insert(var, life);
+        }
+    }
     let mut uses = flasks::Uses::default();
     let v = mods.view(TargetSel::Player, &snap);
     for item in items {

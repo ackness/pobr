@@ -48,6 +48,7 @@ pub(crate) struct StatSnapshot {
     pub full_mana_on_low_mana: bool,
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
+    pub costs: BTreeMap<String, f64>,
     pub enemy_distance: Option<f64>,
     pub intimidate_pct: f64,
     pub gain_all_as: [f64; 5],
@@ -115,6 +116,7 @@ impl StatSnapshot {
             S::LowestAttribute => self.strength.min(self.dexterity).min(self.intelligence),
             S::MaxLife => self.max_life,
             S::MaxMana => self.max_mana,
+            S::CurrentMana => self.max_mana * (1. - self.var(ScenarioVar::MissingManaPct) / 100.),
             S::MaxEs => self.max_es,
             S::CurrentEsPct if self.max_es > 0. => {
                 100. - self
@@ -240,6 +242,18 @@ impl StatSnapshot {
             C::WhileLeeching => has(cond) || has(C::WhileManaLeeching),
             C::DualWielding => self.dual_wielding,
             C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,
+            C::OnLowMana if self.vars.contains_key(&V::MissingManaPct) => {
+                self.max_mana > 0. && self.var(V::MissingManaPct) >= 65.
+            }
+            C::HighMana => {
+                self.max_mana > 0.
+                    && self.var(V::MissingManaPct) <= 35.
+                    && !self.has_cond(C::OnLowMana)
+            }
+            C::Above90PctMana if self.vars.contains_key(&V::MissingManaPct) => {
+                self.max_mana > 0. && self.var(V::MissingManaPct) < 10.
+                    || self.full_mana_on_low_mana && self.has_cond(C::OnLowMana)
+            }
             C::OnLowLife => self.always_low_life || has(C::OnLowLife),
             C::Above90PctMana => {
                 has(C::Above90PctMana)
@@ -297,6 +311,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 }
             }
             ModTag::Scale(f) => val *= f,
+            ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,
             ModTag::DistanceRamp {
                 near,
                 far,
@@ -311,7 +326,10 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                 };
                 val *= near_mult + (far_mult - near_mult) * t;
             }
-            ModTag::Cond(..) | ModTag::VarThresh { .. } | ModTag::StatThresh { .. } => {}
+            ModTag::Cond(..)
+            | ModTag::ScaleWhen(..)
+            | ModTag::VarThresh { .. }
+            | ModTag::StatThresh { .. } => {}
         }
     }
     Some(val)

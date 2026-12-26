@@ -40,6 +40,10 @@ For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage 
 
 ## Inspect damage and sources
 
+**One skill use** shows upfront costs. A support's cost multiplier applies to its linked group. Life and mana use separate efficiency divisors after conversion. Leave **Upfront skill life cost** blank to calculate it automatically or enter an explicit amount, including zero. The same value drives bonuses based on life spent and flask charge generation.
+
+**Missing mana (%)** controls current mana. Pyromantic Pact uses full mana by default and doubles its own effects at 65% mana or higher. Its extra fire damage counts full hundreds of current mana. Archmage uses maximum mana. Both exclude channelling skills.
+
 For life reservations, each group uses its own gem quality and rounds up separately. **Life before enemy hit** reflects the remaining pool. For life-dependent defences, set **Missing unreserved life (%)** in **Config**. Enter 0 for full available life. A blank value leaves modifiers requiring the missing amount unresolved. Life before a hit includes recovery triggered before that hit. Recovery on reaching low life is a separate one-time amount before the missing-life cap. Its cooldown starts after activation.
 
 **Calcs → Metrics** shows each flask or charm starting at full charges. In **Config**, choose a charm event or enter seconds since a flask use. Leave the time blank to preview a full-charge use without activating Guard or Bloodwell. Enter 0 for the instant of use. Charges gained from a skill assume an empty flask and the specified upfront life cost. Expected uses include the chance to conserve charges. Duplicate bases with indistinguishable modifiers appear in the coverage report.

@@ -174,7 +174,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("totem_maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::TOTEM | TM::ELEM),
         ("base_number_of_totems_allowed", K::Unmodeled, FLAT, TM::TOTEM),
         ("number_of_additional_totems_allowed", K::Unmodeled, FLAT, TM::TOTEM),
-        ("skills_used_by_totem_mana_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::TOTEM),
+        ("skills_used_by_totem_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::TOTEM | TM::MANA),
         ("grenade_skill_damage_+%", K::Damage, INC, TM::GRENADE),
         ("thorns_damage_+%", K::Thorns, INC, TM::THORNS),
         ("trap_damage_+%", K::Damage, INC, TM::TRAP),
@@ -246,13 +246,17 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("reservation_efficiency_+%_of_companion_skills", K::ReservationEfficiency, INC, TM::MINION),
         ("reservation_efficiency_+%_of_aura_skills", K::ReservationEfficiency, INC, TM::AURA),
         ("reservation_efficiency_+%_of_non_minion_skills", K::ReservationEfficiency, INC, TM::NONE),
-        ("base_skill_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::NONE),
-        ("base_attack_skill_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::ATTACK),
-        ("base_life_cost_efficiency_+%", K::ManaCostEfficiency, INC, TM::LIFE),
-        ("base_mana_cost_-%", K::ManaCostEfficiency, INC, TM::MANA),
-        ("base_life_cost_+%", K::ManaCostEfficiency, (M::Inc, U::NegatedPercent), TM::LIFE),
-        ("base_skill_cost_life_instead_of_mana_%", K::ManaCostEfficiency, PERCENT, TM::LIFE),
-        ("spells_cost_life_instead_of_mana_%", K::ManaCostEfficiency, PERCENT, TM::SPELL | TM::LIFE),
+        ("base_skill_cost_efficiency_+%", K::CostEfficiency, INC, TM::NONE),
+        ("base_attack_skill_cost_efficiency_+%", K::CostEfficiency, INC, TM::ATTACK),
+        ("base_life_cost_efficiency_+%", K::CostEfficiency, INC, TM::LIFE),
+        ("base_mana_cost_-%", K::Cost, (M::Inc, U::NegatedPercent), TM::MANA),
+        ("base_life_cost_+%", K::Cost, INC, TM::LIFE),
+        ("base_skill_cost_life_instead_of_mana_%", K::ManaCostToLife, PERCENT, TM::NONE),
+        ("spells_cost_life_instead_of_mana_%", K::ManaCostToLife, PERCENT, TM::SPELL),
+        ("base_skill_gain_life_cost_%_of_mana_cost", K::ExtraCost, PERCENT, TM::LIFE),
+        ("base_skill_ward_cost_as_%_of_life_and_mana_cost", K::ExtraCost, PERCENT, TM::WARD),
+        ("skill_cost_base_life_equal_to_base_mana", K::Flag(F::MatchManaCostWithLife), FLAG, TM::NONE),
+        ("skills_deal_you_x%_of_mana_cost_as_physical_damage", K::SelfHitFromManaCost, PERCENT, TM::NONE),
         ("base_frenzy_charge_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("power_charge_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("endurance_charge_duration_+%", K::SkillDuration, INC, TM::NONE),
@@ -281,7 +285,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("non_damaging_ailment_effect_+%_on_self", K::SelfAilmentEffect, INC, TM::NON_DAMAGING_AILMENT),
         ("exposure_you_inflict_lowers_affected_resistance_by_extra_%", K::ExposureEffect, PERCENT, TM::NONE),
         ("damage_+%_with_invocated_spells", K::Damage, INC, TM::SPELL | TM::TRIGGERED),
-        ("abyss_mod_spell_damage_+%_final_with_spells_that_cost_life", K::Damage, MORE, TM::SPELL),
+        ("base_mana_cost_efficiency_+%_of_command_skills", K::CostEfficiency, INC, TM::MANA | TM::COMMAND),
         ("physical_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("physical_hit_and_dot_damage_%_taken_as_cold", K::PhysTakenAs, PERCENT, TM::COLD),
         ("physical_hit_and_dot_damage_%_taken_as_lightning", K::PhysTakenAs, PERCENT, TM::LIGHTNING),
@@ -291,6 +295,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("shade_maximum_life_+%", K::Life, INC, TM::MINION),
         ("shade_duration_+%", K::SkillDuration, INC, TM::MINION),
         ("warcries_have_minimum_10_power", K::WarcryPower, FLAT, TM::WARCRY),
+        ("archmage_affects_attacks", K::Flag(F::ArchmageAttacks), FLAG, TM::NONE),
         ("ignore_armour_movement_penalties", K::Flag(F::IgnoreArmourMovementPenalties), FLAG, TM::NONE),
         ("buff_time_passed_+%_only_buff_category", K::SkillDuration, INC, TM::NONE),
         ("chance_to_gain_3_additional_exerted_attacks_%", K::ExertedAttacks, INC, TM::WARCRY),
@@ -355,7 +360,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("armour_break_damage_%_dealt_as_armour_break", K::ArmourBreakAmount, INC, TM::NONE),
         ("armour_break_physical_damage_%_dealt_as_armour_break", K::ArmourBreakAmount, INC, TM::PHYS),
         ("local_apply_X_armour_break_on_hit", K::ArmourBreakAmount, FLAT, TM::NONE),
-        ("base_mana_cost_efficiency_+%_of_channelling_skills", K::ManaCostEfficiency, INC, TM::CHANNEL),
+        ("base_mana_cost_efficiency_+%_of_channelling_skills", K::CostEfficiency, INC, TM::MANA | TM::CHANNEL),
         ("base_thorns_critical_strike_chance", K::BaseCritChance, PERCENT, TM::THORNS),
         ("base_thorns_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::THORNS),
         ("hinder_duration_+%", K::SlowPotency, INC, TM::NONE),
@@ -484,7 +489,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("melee_damage_+%_at_close_range", K::Damage, INC, TM::MELEE, C::EnemyCloseRange),
         ("knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence", K::Damage, MORE, TM::NONE, C::EnemyRareOrUnique),
         ("knight_damage_taken_+%_final_while_surrounded", K::DamageTaken, MORE, TM::NONE, C::WhileSurrounded),
-        ("skill_cost_+%_final_if_blue_support_count_highest", K::ManaCostEfficiency, (M::More, U::NegatedPercent), TM::NONE, C::MajorityBlueSupports),
+        ("skill_cost_+%_final_if_blue_support_count_highest", K::Cost, MORE, TM::NONE, C::MajorityBlueSupports),
         ("evasion_rating_+_when_on_low_life", K::Evasion, FLAT, TM::NONE, C::OnLowLife),
         ("ailment_chance_+%_vs_rare_or_unique_enemy", K::AilmentChance, INC, TM::AILMENT, C::EnemyRareOrUnique),
         ("while_curse_is_50%_expired_curse_effect_+%", K::BuffEffect, INC, TM::CURSE, C::EnemyCursed),
@@ -601,7 +606,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("evasion_+%_per_10_intelligence", K::Evasion, INC, TM::NONE, per(SR::Intelligence, 10.0)),
         ("elemental_resistance_%_per_stackable_unique_jewel", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("resist_all_elements_%_per_power_charge", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::PowerCharges, 1.0)),
-        ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", K::ManaCostEfficiency, (M::More, U::NegatedPercent), TM::NONE, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Le, val: 0.0 }),
+        ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", K::Cost, MORE, TM::MANA, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Le, val: 0.0 }),
         ("defend_with_%_of_armour_while_not_on_low_energy_shield", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Gt, val: 35.0 }),
         ("energy_shield_+_per_8_helmet_armour", K::EnergyShield, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("damage_+%_per_1%_block_chance", K::Damage, INC, TM::NONE, per(SR::BlockChance, 1.0)),
@@ -726,22 +731,54 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             )],
         )?;
     }
-    for id in [
-        "archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost",
-        "pyromantic_pact_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost",
-    ] {
+    #[rustfmt::skip]
+    let base_costs = [
+        ("attacks_base_mana_cost_+_%_of_maximum_mana", U::PercentPoints, TM::ATTACK | TM::MANA, TM::NONE, SR::MaxMana),
+        ("base_life_cost_+_with_non_channelling_spells_%_maximum_life", U::PercentPoints, TM::SPELL | TM::LIFE, TM::CHANNEL, SR::MaxLife),
+    ];
+    for (id, unit, req, exc, stat) in base_costs {
         reg.register_single(
             id,
-            vec![mt(
-                T::Player,
-                K::ManaCostEfficiency,
-                M::Inc,
-                U::Permyriad,
-                TM::SPELL,
-                vec![Tag::Scale(-1.0)],
-            )],
+            vec![EffectOp::Mod {
+                target: T::Player,
+                key: K::BaseCost,
+                mode: M::Base,
+                unit,
+                req,
+                exc,
+                expr: ValueExpr::Slot(0),
+                tags: vec![Tag::PercentStat { stat, cap: None }],
+            }],
         )?;
     }
+    reg.register_single(
+        "base_mana_cost_+_with_non_channelling_skills",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::Cost,
+            mode: M::Base,
+            unit: U::Flat,
+            req: TM::MANA,
+            exc: TM::CHANNEL,
+            expr: ValueExpr::Slot(0),
+            tags: vec![],
+        }],
+    )?;
+    reg.register_single(
+        "abyss_mod_spell_damage_+%_final_with_spells_that_cost_life",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            M::More,
+            U::PercentPoints,
+            TM::SPELL,
+            vec![Tag::VarThresh {
+                var: V::SkillLifeCost,
+                op: CmpOp::Gt,
+                val: 0.,
+            }],
+        )],
+    )?;
 
     Ok(())
 }

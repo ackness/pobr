@@ -10,13 +10,23 @@ use crate::{
 };
 
 impl LocalBonuses {
-    pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool]) -> Self {
-        let added_cooldown = sets.iter().zip(eligible).any(|(s, ok)| {
-            *ok && has_ci(&s.added_skill_types, "Cooldown")
+    pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
+        let active = sets
+            .iter()
+            .zip(eligible)
+            .filter_map(|(set, ok)| ok.then_some(*set));
+        let cost_multiplier = active
+            .clone()
+            .filter_map(|s| pack.skill_level_slice(&s.effect_id, 0).first())
+            .map(crate::SkillLevelRecord::cost_factor)
+            .product();
+        let added_cooldown = active.into_iter().any(|s| {
+            has_ci(&s.added_skill_types, "Cooldown")
                 && s.constant("support_hourglass_display_cooldown_time_ms") > 0.
         });
         Self {
             added_cooldown,
+            cost_multiplier: Some(cost_multiplier),
             ..Self::default()
         }
     }
@@ -136,6 +146,10 @@ fn local_mod(
         let has = |ty: &str| has_ci(&set.skill_types, ty);
         let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
         let applies = (match (key, mode) {
+            (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => pack
+                .skill_level_slice(&set.effect_id, 0)
+                .iter()
+                .any(|r| r.base_mana_cost > 0),
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
             (K::CooldownTime, M::Base) => added_cooldown && !has("Cooldown") && roll > 0.,
@@ -168,7 +182,13 @@ fn local_mod(
                 has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
             }
             _ => false,
-        }) && (ctx | TagMask::KNOCKBACK | TagMask::BLIND | TagMask::MAIM)
+        }) && (ctx
+            | TagMask::KNOCKBACK
+            | TagMask::BLIND
+            | TagMask::MAIM
+            | TagMask::MANA
+            | TagMask::LIFE
+            | TagMask::WARD)
             .matches(*req, *exc);
         if !applies {
             return None;

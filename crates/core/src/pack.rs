@@ -113,6 +113,12 @@ pub struct SkillStatSetRecord {
     pub additional_granted_effects: Vec<String>,
 }
 
+impl SkillLevelRecord {
+    pub(crate) fn cost_factor(&self) -> f64 {
+        f64::from(self.cost_multiplier) / 100.
+    }
+}
+
 impl SkillStatSetRecord {
     pub(crate) fn has_stat(
         &self,

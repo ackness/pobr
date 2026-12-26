@@ -31,6 +31,7 @@ pub(crate) struct LocalBonuses {
     no_elemental_ailments: bool,
     cooldown: f64,
     added_cooldown: bool,
+    cost_multiplier: Option<f64>,
     death_delay: f64,
     share: f64,
     recoup: f64,
@@ -59,6 +60,7 @@ pub(crate) struct BuffInput {
     innate_knockback: bool,
     glory: Option<f64>,
     uses: u16,
+    mana_cost: i32,
     duration: Option<f64>,
     interval: Option<f64>,
     delay: Option<f64>,
@@ -145,6 +147,7 @@ impl BuffInput {
             && demon_loss_per_minute.is_none()
             && barrage_per_charge.is_none()
             && !remnants
+            && level.base_mana_cost == 0
             && local.count == 0
             && reservation_inc == 0.
             && [radius, duration, interval, delay, cast_ms]
@@ -170,6 +173,7 @@ impl BuffInput {
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
             glory: stat("active_skill_requires_X_glory"),
             uses: level.stored_uses,
+            mana_cost: level.base_mana_cost,
             duration,
             interval,
             delay,
@@ -344,6 +348,19 @@ impl BuffInput {
                 "supported_elemental_hit_mult",
                 100.0 * hit.mult(K::Damage, tags),
             );
+        }
+        if self.mana_cost > 0 {
+            let cost = p.costs(
+                tags,
+                self.mana_cost,
+                l.cost_multiplier.unwrap_or(1.),
+                None,
+                &self.id,
+                gate,
+            );
+            for (key, value) in cost {
+                put(&key, value);
+            }
         }
         if self.reservation_inc != 0. {
             put(

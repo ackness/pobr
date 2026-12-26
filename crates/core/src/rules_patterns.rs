@@ -283,7 +283,7 @@ pub(crate) fn resolve_pattern_stat(
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
     const TAILS: &[(&str, K, M, TM)] = &[
-        ("_cost_efficiency_+%", K::ManaCostEfficiency, M::Inc, TM::NONE),
+        ("_cost_efficiency_+%", K::CostEfficiency, M::Inc, TM::NONE),
         ("_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, TM::NONE),
         ("_cooldown_speed_+%", K::CooldownRecovery, M::Inc, TM::NONE),
         ("_cooldown_recovery_+%", K::CooldownRecovery, M::Inc, TM::NONE),

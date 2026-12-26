@@ -191,6 +191,10 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub skill_stored_uses: u16,
     #[serde(skip)]
+    pub skill_mana_cost: Option<i32>,
+    #[serde(skip)]
+    pub skill_cost_multiplier: f64,
+    #[serde(skip)]
     pub skill_reload_time_ms: Option<f64>,
     #[serde(skip)]
     pub skill_base_cast_rate: Option<f64>,
@@ -283,6 +287,8 @@ impl Default for BuildSpec {
             skill_added_attack_time_ms: None,
             skill_cooldown_ms: None,
             skill_stored_uses: 0,
+            skill_mana_cost: None,
+            skill_cost_multiplier: 1.,
             skill_reload_time_ms: None,
             skill_base_cast_rate: None,
             spell_base: None,
@@ -510,6 +516,7 @@ pub(crate) fn evaluate_pipeline(
         * hits.shotgun_mult;
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
     let mut skill_use = usage.report(rates.combined_aps, rage_left);
+    skill_use.append(&mut snap.costs);
     if let Some(interval) = rates.cooldown.seconds {
         skill_use.insert("interval_seconds".into(), interval);
     }
@@ -1274,8 +1281,9 @@ fn resolve_5elem_hit(
         gain_all_as: snap.gain_all_as,
         ..Default::default()
     };
+    let conversion_ctx = p.mana_context(skill_ctx);
     for c in &actors.conversions {
-        let Some(pct) = skill_ctx
+        let Some(pct) = conversion_ctx
             .matches(c.req, c.exc)
             .then(|| eval_tags(c.pct, &c.tags, snap))
             .flatten()

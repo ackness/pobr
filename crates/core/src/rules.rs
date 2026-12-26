@@ -108,6 +108,8 @@ impl TagMask {
     pub const INSTANT: Self = Self(1 << 81);
     pub const ACTIVE_BLOCK: Self = Self(1 << 82);
     pub const COMMAND: Self = Self(1 << 83);
+    pub const WARD: Self = Self(1 << 84);
+    pub const ARCHMAGE: Self = Self(1 << 85);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -189,6 +191,7 @@ pub enum ConditionKey {
     OnLowLife,
     OnFullLife,
     OnLowMana,
+    HighMana,
     WhileLeeching,
     WhileMissingWard,
     NotHitRecently,
@@ -455,6 +458,7 @@ pub enum StatRef {
     LowestAttribute,
     MaxLife,
     MaxMana,
+    CurrentMana,
     MaxEs,
     CurrentEsPct,
     Armour,
@@ -514,6 +518,7 @@ pub enum ModTag {
     /// The bound value is the event window in seconds. Missing clocks never trigger.
     During(ScenarioVar),
     Scale(f64),
+    ScaleWhen(ConditionKey, f64),
     DistanceRamp {
         near: f64,
         far: f64,
@@ -541,6 +546,8 @@ pub enum FlagId {
     IronReflexes,
     IgnoreArmourMovementPenalties,
     BloodMagic,
+    MatchManaCostWithLife,
+    ArchmageAttacks,
     MindOverMatter,
     LocalWeaponNoPhys,
     MeleeSplash,
@@ -768,7 +775,12 @@ pub enum ModKey {
     AreaOfEffect,
     SkillDuration,
     CurseDelay,
-    ManaCostEfficiency,
+    CostEfficiency,
+    Cost,
+    BaseCost,
+    ManaCostToLife,
+    ExtraCost,
+    SelfHitFromManaCost,
     StunBuildup,
     FreezeBuildup,
     ArmourBreakAmount,
