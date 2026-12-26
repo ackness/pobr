@@ -8,10 +8,11 @@ import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
 import { createBlankBuild } from "./engine/presets";
 import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
 import { MESSAGES, formatMessage } from "./i18n";
+import { LOCALE_STORAGE_KEY } from "./i18n/types";
 
 // The SDK binds shortcuts to the document at import, and the catalog caches its first request.
 if (isMainThread) {
-  for (const scenario of ["navigation and focus", "live stats and retry", "storage recovery"]) {
+  for (const scenario of ["navigation and focus", "live stats and retry", "scenario links", "storage recovery"]) {
     test(`workbench: ${scenario}`, async () => {
       const worker = new Worker(import.meta.path, { workerData: scenario });
       expect(await once(worker, "exit")).toEqual([0]);
@@ -23,9 +24,15 @@ if (isMainThread) {
   const en = MESSAGES.en;
   const recovery = workerData === "storage recovery";
   const withBuild = workerData === "live stats and retry";
+  const links = workerData === "scenario links";
+  const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]']
+    .map((field) => `missing_scenario_input:${field}`);
+  const unsupported = links ? [
+    "missing_scenario_input:stolen_mods", "missing_scenario_input:missing_life_pct", ...invalid,
+  ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
   let failure = false;
   window.localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
-  if (withBuild || recovery) {
+  if (withBuild || recovery || links) {
     const stage = createBlankStage({ ...createBlankBuild(), skill_level: ["Test", 20] });
     const build = { id: "a", name: "A", activeStageId: stage.id, stages: recovery ? [null, stage] : [stage] };
     window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({
@@ -50,7 +57,7 @@ if (isMainThread) {
           combined_dps: 1234, max_life: 987, melee_range: 17, chaos_res: -25,
           flask_duration_mult: 100, charm_utility_mult: 0, charm_mana_recovery: 0,
         },
-        coverage_gate: { unsupported: [], ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+        coverage_gate: { unsupported, ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
         active_skill_stats: {}, trigger_rates: {},
       });
     },
@@ -135,6 +142,55 @@ if (isMainThread) {
         await act(async () => root.render(createElement(App, { key: raw ?? "blocked" })));
         expect(notice()).not.toBeNull();
         expect(stored()).toBe(raw ?? valid);
+      }
+    } else if (links) {
+      const navigate = (hash: string) => act(async () => {
+        window.location.hash = hash;
+        await window.happyDOM.waitUntilComplete();
+      });
+      const focusedLabel = () => document.activeElement.closest("label")?.textContent;
+      const click = (label: string) => act(async () => [...document.querySelectorAll("main button")]
+        .find((button) => button.textContent.trim() === label)!.click());
+      await act(async () => { await window.happyDOM.waitUntilComplete(); });
+      const before = stored();
+      for (const [tab, field] of [["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"]] as const) {
+        await navigate("#/calcs");
+        await act(async () => { await import("./features/calcs/CalcsPanel"); });
+        await click(en[tab]);
+        if (tab === "calcs.attribution") await setValue(en["calcs.searchStats"], "missing_scenario_input");
+        for (const reason of invalid) expect(find("main").textContent).toContain(reason);
+        expect(document.querySelectorAll('main a[href^="#/config"]')).toHaveLength(2);
+        const link = find(`main a[href="#/config?field=${field}"]`);
+        expect(link.textContent).toContain(en[`var.${field}`]);
+        await act(async () => {
+          link.click();
+          await Promise.all([import("./features/scenario/ScenarioPanel"), window.happyDOM.waitUntilComplete()]);
+        });
+        expect(window.location.hash).toBe(`#/config?field=${field}`);
+        expect(focusedLabel()).toContain(en[`var.${field}`]);
+      }
+      await setValue(en["scenario.searchConfig"], "rage");
+      await click(formatMessage("en", "scenario.filterActive", { count: 0 }));
+      await click(en["scenario.tabCustom"]);
+      await navigate("#/config?field=missing_life_pct%5D");
+      expect(document.querySelector("main textarea")).toBeTruthy();
+      await navigate("#/config?field=seconds_since_mana_flask_use");
+      expect(focusedLabel()).toContain(en["var.seconds_since_mana_flask_use"]);
+      await navigate("#/config?field=enemy_level");
+      expect(focusedLabel()).toContain(en["scenario.enemyLevel"]);
+      expect(stored()).toBe(before);
+      const missingLife = () => JSON.parse(stored()).builds[0].stages[0].build.scenario.vars.missing_life_pct;
+      await setValue(en["var.missing_life_pct"], "0");
+      expect(missingLife()).toBe(0);
+      await setValue(en["var.missing_life_pct"], "");
+      expect(missingLife()).toBeUndefined();
+      await navigate("#/config?field=stolen_mods");
+      const saved = stored();
+      for (const locale of ["zh-CN", "zh-TW"] as const) {
+        window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+        await act(async () => root.render(createElement(App, { key: locale })));
+        expect(focusedLabel()).toContain(MESSAGES[locale]["var.stolen_mods"]);
+        expect(stored()).toBe(saved);
       }
     } else if (withBuild) {
       await act(async () => { await window.happyDOM.waitUntilComplete(); });

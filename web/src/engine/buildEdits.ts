@@ -15,6 +15,8 @@ import { createBlankStage } from "./workspaceStore";
 
 export type EnemyTierId = "mapping" | "boss" | "pinnacle" | "uber";
 
+const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
+
 export const ENEMY_TIER_SCENARIOS: Record<
   EnemyTierId,
   {
@@ -334,8 +336,11 @@ export function useBuildEdits(
       },
 
       setCondition: (condition: ConditionKey, active: boolean) => {
+        const keys = active && EXACT_RARITIES.includes(condition) ? EXACT_RARITIES : [condition];
         commitBuild((prev) =>
-          applyScenarioPatches(prev, [{ op: "set_condition", condition, active }]),
+          applyScenarioPatches(prev, keys.map((key) => ({
+            op: "set_condition", condition: key, active: active && key === condition,
+          }))),
         );
       },
     };

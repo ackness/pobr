@@ -42,19 +42,19 @@ export interface ToastNotice {
   tone: "info" | "positive" | "warning" | "negative";
 }
 
-function readInitialRoute(): WorkbenchRoute {
-  if (typeof window === "undefined") return "overview";
-  const hash = window.location.hash.replace(/^#\/?/, "");
-  return (WORKBENCH_ROUTES as readonly string[]).includes(hash)
-    ? (hash as WorkbenchRoute)
-    : "overview";
+function readRoute() {
+  const hash = typeof window === "undefined" ? "" : window.location.hash.replace(/^#\/?/, "");
+  const path = hash.split("?", 1)[0];
+  const activeRoute = WORKBENCH_ROUTES.find((id) => id === path) ?? "overview";
+  const configField = activeRoute === "config" ? new URLSearchParams(hash.slice(path.length)).get("field") : null;
+  return { activeRoute, configField };
 }
 
 type BuildContextValue = ReturnType<typeof useBuildState>;
 const BuildContext = createContext<BuildContextValue | null>(null);
 function useBuildState(adapterOverride?: EngineAdapter) {
   const { locale, t } = useI18n();
-  const [activeRoute, setActiveRouteState] = useState<WorkbenchRoute>(readInitialRoute);
+  const [{ activeRoute, configField }, setRoute] = useState(readRoute);
   const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
   const [pinnedMetrics, setPinnedMetrics] = useState<MetricId[]>(loadPinnedMetrics);
 
@@ -105,7 +105,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const edits = useBuildEdits(workspace, equipment.decodeItemText);
   const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
   const setActiveRoute = useCallback((route: WorkbenchRoute) => {
-    setActiveRouteState(route);
+    setRoute({ activeRoute: route, configField: null });
     if (typeof window !== "undefined") {
       const nextHash = `#/${route}`;
       if (window.location.hash !== nextHash) {
@@ -116,7 +116,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onHash = () => setActiveRouteState(readInitialRoute());
+    const onHash = () => setRoute(readRoute());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -216,6 +216,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   );
   return {
     activeRoute,
+    configField,
     setActiveRoute,
     ...names,
     ...library,

@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
-import { useI18n, type TranslationKey } from "../../i18n";
+import { useI18n } from "../../i18n";
+import { scenarioFieldLabel } from "../scenario/fields";
 import { inspectSources, type Source } from "./attribution";
 
 const REASON_LABELS: Record<string, [string, string, string]> = {
@@ -54,8 +55,17 @@ export function useSourceLabels(active: boolean) {
     return s ? label(s) : id;
   }
   function reason(key: string) {
-    const field = key.split("missing_scenario_input:")[1];
-    if (field) return t("calcs.requiredInput", { field: t(`var.${field}` as TranslationKey) ?? field });
+    const prefix = "missing_scenario_input:";
+    if (key.startsWith(prefix)) {
+      const field = key.slice(prefix.length);
+      const label = scenarioFieldLabel(field);
+      if (!label) return key;
+      return (
+        <a href={`#/config?field=${field}`} className="inline-block py-1 underline underline-offset-2 hover:text-primary">
+          {t("calcs.requiredInput", { field: t(label) })}
+        </a>
+      );
+    }
     return REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
   }
   return { index, report, label, instanceLabel, reason };

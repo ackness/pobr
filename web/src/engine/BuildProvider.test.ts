@@ -529,6 +529,24 @@ for (const [format, code, first, second, packet] of [
   });
 }
 
+test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
+  await using app = createWorkbench();
+  await app.render(fakeAdapter(), () => h(ScenarioPanel));
+  const { tabs, container } = app;
+  const toggle = (key: TranslationKey) => act(async () => [...container.querySelectorAll("label")]
+    .find((label) => label.textContent?.trim() === MESSAGES.en[key])!.querySelector<HTMLElement>('[role="switch"]')!.click());
+  const conditions = () => tabs.a.build.scenario?.conditions;
+  await toggle("cond.enemy_rare_or_unique");
+  for (const rarity of ["enemy_magic", "enemy_rare", "enemy_unique"] as const) {
+    await toggle(`cond.${rarity}`);
+    expect(conditions()).toEqual(["enemy_rare_or_unique", rarity]);
+  }
+  await act(async () => tabs.a.undo());
+  expect(conditions()).toEqual(["enemy_rare_or_unique", "enemy_rare"]);
+  await toggle("cond.enemy_rare");
+  expect(conditions()).toEqual(["enemy_rare_or_unique"]);
+});
+
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {
   await using app = createWorkbench();
   const { container, tabs, button } = app;

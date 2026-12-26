@@ -272,7 +272,7 @@ export function CalcsPanel() {
               <p className="text-xs text-muted p-4">{t("results.noUnsupported")}</p>
             ) : (
               <div className="overflow-x-auto max-h-[34rem] overflow-y-auto">
-                <table className="w-full border-collapse text-xs">
+                <table className="w-full border-collapse text-xs max-sm:[&_td]:px-1.5 max-sm:[&_th]:px-1.5">
                   <thead className="bg-surface-raised text-muted sticky top-0">
                     <tr className="border-b border-border text-left">
                       <th className="py-2 px-3 font-medium">{t("calcs.colStat")}</th>
@@ -286,13 +286,13 @@ export function CalcsPanel() {
                   <tbody className="divide-y divide-border font-mono text-[11px]">
                     {filteredUnsupported.map((u, i) => (
                       <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
-                        <td className="px-3 text-fg">{u.stat_id}</td>
+                        <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
                         <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
-                        <td className="px-3 text-warning font-sans">
+                        <td className="min-w-28 px-3 text-warning font-sans wrap-anywhere">
                           {labels.reason(u.reason)}
                         </td>
                         <td
-                          className="px-3 text-muted font-sans truncate max-w-[16rem]"
+                          className="px-3 text-muted font-sans truncate max-w-16 sm:max-w-[16rem]"
                           title={u.instance_id}
                         >
                           {labels.instanceLabel(u.instance_id)}
