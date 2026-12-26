@@ -23,22 +23,60 @@ import {
 import { cleanPoeMarkup, formatDelta, formatMetricValue } from "./format";
 import { parseRawItemText } from "./pobXmlMeta";
 
+const read = (text: string) => readWorkspaceBackup(new Blob([text]));
+
 test("workspace backups round-trip all stages and reject partial or oversized input", async () => {
   const ws = createBlankWorkspace("A");
   const build = ws.builds[0], stage = build.stages[0];
   const other = createBlankStage(createBlankBuild(), "B");
-  other.vaultItems = [parseRawItemText("item", "Rarity: NORMAL\nAxe")];
+  const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\nImplicits: 0\n+10 to Strength");
+  other.vaultItems = [item];
   build.stages.push(other);
   const json = workspaceBackup(ws);
-  const read = (text: string) => readWorkspaceBackup(new Blob([text]));
   expect(await read(json)).toEqual(ws);
   expect(await read(JSON.stringify(stage.build))).toBeNull();
   expect(await read(JSON.stringify({ ...JSON.parse(json), version: 2 }))).toBeNull();
   expect(await readWorkspaceBackup({ size: MAX_WORKSPACE_BYTES + 1, text: async () => json } as Blob)).toBeNull();
-  for (const invalid of [stage, null, { ...other, build: {} }, { ...other, vaultItems: [null] }]) {
-    build.stages[1] = invalid as typeof stage;
-    expect(await read(workspaceBackup(ws))).toBeNull();
-  }
+  const packet = { instance_id: "p", domain: { kind: "passive" }, slots: [{ stat_id: "s", value: 1 }] };
+  const gem = { skillId: "s", nameSpec: "", level: 1, quality: 0, statSetIndex: 0, enabled: true, isSupport: false };
+  const group = { id: "g", label: "", enabled: true, mainActiveSkill: 1, gems: [gem], sets: null };
+  const withStage = (candidate: unknown) => {
+    const data = JSON.parse(json);
+    data.workspace.builds[0].stages[1] = candidate;
+    return read(JSON.stringify(data));
+  };
+  const older = {
+    id: other.id, name: "B", skillGroups: [group],
+    build: {
+      ...other.build, packets: [packet],
+      scenario: { vars: { rage: 0 }, conditions: [], stolen_mods: [["Rare", 0]], enemy_hit_damage: null },
+    },
+  };
+  expect((await withStage(older))?.builds[0].stages[1]).toEqual(older);
+  const withBuild = (fields: object) => ({ ...other, build: { ...other.build, ...fields } });
+  const withGem = (fields: object) => ({ ...other, skillGroups: [{ ...group, gems: [{ ...gem, ...fields }] }] });
+  const withItem = (fields: object) => ({ ...other, vaultItems: [{ ...item, ...fields }] });
+  const badPacket = { ...packet, slots: [null] };
+  const malformed = [
+    stage, null, { ...other, build: {} }, { ...other, vaultItems: [null] },
+    ...[{ vars: [] }, { vars: { rage: {} } }, { conditions: {} }, { conditions: [null] },
+      { stolen_mods: [null] }, { stolen_mods: [[1, 0]] }, { stolen_mods: [["Rare", "0"]] },
+      { enemy_resists: {} }].map((scenario) => withBuild({ scenario })),
+    ...[
+      { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
+      { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
+      { packets: [{ ...packet, provenance: { entity_id: "p", reflection: [1, 2] } }] },
+      { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
+      { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
+      { life_reserved_groups: [["Buff", 1, {}]] }, { socketed_jewel_anoints: [[1, [null]]] },
+    ].map(withBuild),
+    { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
+    { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
+    ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }].map(withGem),
+    ...[{ properties: [null] }, { runes: {} }, { sockets: [] }, { quality: {} },
+      { modLines: [{ ...item.modLines![0], sources: null }] }].map(withItem),
+  ];
+  for (const result of await Promise.all(malformed.map(withStage))) expect(result).toBeNull();
 });
 
 describe("workspaceStore history stack", () => {

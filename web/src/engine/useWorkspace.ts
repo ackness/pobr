@@ -12,6 +12,7 @@ import {
   saveWorkspace,
   stepRedo,
   stepUndo,
+  storedWorkspace,
   workspaceBackup,
   type BuildStageEntry,
   type HistoryStack,
@@ -38,31 +39,35 @@ export function useWorkspace() {
   const { activeBuild, activeStage } = current(workspace);
   const activeStageRef = useRef(activeStage);
   useLayoutEffect(() => { activeStageRef.current = activeStage; }, [activeStage]);
+  // Invalidate pending file reads as soon as an edit is queued, before React commits it.
+  const restoreSeq = useRef(0);
 
   // Library changes and undo can be batched. Only the same stage keeps its history.
   const setWorkspace = useCallback((update: (ws: WorkspaceState) => WorkspaceState) => {
+    restoreSeq.current++;
     setSession((prev) => {
-      const workspace = update(prev.workspace);
+      const next = update(prev.workspace);
+      if (next === prev.workspace) return prev;
       const before = current(prev.workspace).activeStage;
-      const after = current(workspace).activeStage;
-      const same = workspace.activeId === prev.workspace.activeId &&
+      const after = current(next).activeStage;
+      const same = next.activeId === prev.workspace.activeId &&
         before.id === after.id && before.build === after.build;
-      return { workspace, history: same ? prev.history : emptyHistory };
+      return { workspace: next, history: same ? prev.history : emptyHistory };
     });
   }, []);
 
   const paused = saveError === "read" || saveError === "conflict";
-  const save = useCallback((next: WorkspaceState, replace = false) => {
-    const saved = saveWorkspace(synced.current, next, replace);
+  const save = useCallback((next: WorkspaceState, replace = false, raw?: string | null) => {
+    const saved = saveWorkspace(synced.current, next, replace, raw);
     if (typeof saved === "string") {
-      if (next === workspace) setSaveError(saved);
+      if (next === workspace && !paused) setSaveError(saved);
       return false;
     }
     synced.current = saved;
     setSaveError(null);
     if (saved.workspace !== workspace) setWorkspace(() => saved.workspace);
     return true;
-  }, [workspace, setWorkspace]);
+  }, [workspace, setWorkspace, paused]);
 
   useEffect(() => {
     if (!paused && (synced.current.raw === null || synced.current.workspace !== workspace)) {
@@ -71,22 +76,22 @@ export function useWorkspace() {
   }, [workspace, paused, save]);
 
   const edit = useCallback((change: typeof stepUndo<BuildStageEntry>, buildName?: string) => {
+    restoreSeq.current++;
     setSession((prev) => {
-      const { workspace, history } = prev;
-      const { activeBuild, activeStage } = current(workspace);
-      const step = change(history, activeStage);
+      const { activeBuild: build, activeStage: stage } = current(prev.workspace);
+      const step = change(prev.history, stage);
       if (!step) return prev;
       const updatedAt = Date.now();
       const next = {
-        ...activeBuild,
-        name: buildName ?? activeBuild.name,
+        ...build,
+        name: buildName ?? build.name,
         updatedAt,
-        stages: activeBuild.stages.map((s) =>
-          s === activeStage ? { ...step.next, name: s.name, updatedAt } : s,
+        stages: build.stages.map((s) =>
+          s === stage ? { ...step.next, name: s.name, updatedAt } : s,
         ),
       };
       return {
-        workspace: { ...workspace, builds: workspace.builds.map((b) => b === activeBuild ? next : b) },
+        workspace: { ...prev.workspace, builds: prev.workspace.builds.map((b) => b === build ? next : b) },
         history: step.stack,
       };
     });
@@ -96,10 +101,20 @@ export function useWorkspace() {
     (
       updater: (stage: BuildStageEntry) => BuildStageEntry,
       opts?: { pushUndo?: boolean; buildName?: string },
-    ) => edit((stack, stage) => ({
-      stack: opts?.pushUndo === false ? stack : pushHistory(stack, stage),
-      next: updater(stage),
-    }), opts?.buildName),
+    ) => edit((stack, stage) => {
+      const next = updater(stage);
+      if (next === stage) return null;
+      if (opts?.pushUndo !== false) return { next, stack: pushHistory(stack, stage) };
+      // Carry untracked edits through undo and redo without changing a previous import.
+      const carry = (prev: BuildStageEntry) => {
+        if (prev.importSummary !== stage.importSummary) return prev;
+        if (next.notes !== stage.notes && prev.notes !== stage.notes) return prev;
+        if (next.ascendancyName !== stage.ascendancyName &&
+            prev.build.class_name !== stage.build.class_name) return prev;
+        return updater(prev);
+      };
+      return { next, stack: { past: stack.past.map(carry), future: stack.future.map(carry) } };
+    }, opts?.buildName),
     [edit],
   );
 
@@ -133,7 +148,15 @@ export function useWorkspace() {
     setWorkspace,
     saveError,
     retrySave: () => save(workspace, paused),
-    save,
+    beginRestore: (onRestore: () => void) => {
+      const seq = ++restoreSeq.current;
+      const raw = storedWorkspace();
+      return (next: WorkspaceState) => {
+        if (seq !== restoreSeq.current || raw === undefined || !save(next, true, raw)) return false;
+        onRestore();
+        return true;
+      };
+    },
     history,
     undo,
     redo,
@@ -148,7 +171,7 @@ export function useLibrary(
     setWorkspace,
     saveError,
     retrySave,
-    save,
+    beginRestore,
     history,
     undo,
     redo,
@@ -263,14 +286,14 @@ export function useLibrary(
   /* ── Stage Rich Metadata Mutators ── */
   const setAscendancyName = useCallback(
     (asc: string) => {
-      updateStage((s) => ({ ...s, ascendancyName: asc }), { pushUndo: false });
+      updateStage((s) => s.ascendancyName === asc ? s : { ...s, ascendancyName: asc }, { pushUndo: false });
     },
     [updateStage],
   );
 
   const setNotes = useCallback(
     (text: string) => {
-      updateStage((s) => ({ ...s, notes: text }), { pushUndo: false });
+      updateStage((s) => s.notes === text ? s : { ...s, notes: text }, { pushUndo: false });
     },
     [updateStage],
   );
@@ -281,11 +304,7 @@ export function useLibrary(
       saveError,
       retrySave,
       downloadWorkspace: () => downloadJson(workspaceBackup(workspace), "pobr-workspace.json"),
-      restoreWorkspace: (next: WorkspaceState) => {
-        if (!save(next, true)) return false;
-        resetAnalysis();
-        return true;
-      },
+      beginRestore: () => beginRestore(resetAnalysis),
       builds: workspace.builds,
       activeBuildId: activeBuild.id,
       activeBuildName: activeBuild.name,

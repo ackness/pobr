@@ -47,7 +47,7 @@ export function BuildPage() {
     renameStage,
     deleteStage,
     downloadWorkspace,
-    restoreWorkspace,
+    beginRestore,
     exportBuildCode,
     exportPlannerFile,
     setActiveRoute,
@@ -67,9 +67,10 @@ export function BuildPage() {
 
   async function restore(file: File) {
     setRestoring(true);
+    const restoreWorkspace = beginRestore();
     const next = await readWorkspaceBackup(file);
-    setRestoring(false);
     if (!picker.current) return;
+    setRestoring(false);
     if (!next) return notify(t("workspace.invalidBackup", { limit: MAX_WORKSPACE_BYTES / 1024 ** 2 }), "negative");
     if (!window.confirm(t("workspace.confirmRestore", { count: next.builds.length }))) return;
     if (!restoreWorkspace(next)) return notify(t("workspace.restoreFailed"), "negative");

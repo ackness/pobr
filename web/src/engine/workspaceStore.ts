@@ -3,8 +3,8 @@ import type {
   ParsedSkillGroup,
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
-import { createBlankBuild, type PaperSlotId } from "./presets";
-import type { BuildSpec, ImportSummary, MetricId } from "./types";
+import { createBlankBuild, PAPER_SLOT_MAP, type PaperSlotId } from "./presets";
+import type { BuildSpec, ImportSummary, MetricId, ScenarioSpec, SourcePacket, UnsupportedEntry } from "./types";
 
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
@@ -109,54 +109,118 @@ function selectedId(entries: { id: string }[], id: string) {
   return entries.find((entry) => entry.id === id)?.id ?? entries[0]!.id;
 }
 
-const strings = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === "string");
+const isText = (v: unknown) => typeof v === "string";
+const isBoolean = (v: unknown) => typeof v === "boolean";
+const optionalText = (v: unknown) => v == null || isText(v);
+const optionalNumber = (v: unknown) => v == null || Number.isFinite(v);
+const strings = (v: unknown) => Array.isArray(v) && v.every(isText);
+const stringPair = (v: unknown) => strings(v) && v.length === 2;
+const namedValue = (v: unknown) => Array.isArray(v) && v.length === 2 && isText(v[0]) && Number.isFinite(v[1]);
+const indexedPair = (v: unknown) => Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]);
+const numbers = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite);
+const integers = (v: unknown) => Array.isArray(v) && v.every(Number.isInteger);
+const flags = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(isBoolean);
 const record = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+const numericMap = (v: object | undefined) => v === undefined || (record(v) && Object.values(v).every(Number.isFinite));
 
 function optionalList<T>(items: T[] | undefined, valid: (item: T) => boolean) {
   return items === undefined || (Array.isArray(items) && items.every(valid));
 }
 
+// Check the shapes consumed by the editors. Core owns game IDs and calculation rules.
+function validScenario(sc: ScenarioSpec) {
+  return record(sc) && numericMap(sc.vars) && optionalList(sc.conditions, isText) &&
+    optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) &&
+    [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold]
+      .every(optionalNumber) &&
+    [sc.enemy_resists, sc.enemy_exposures, sc.enemy_hit_damage].every((v) => v == null || numbers(v, 5));
+}
+
+function validUnsupported(entry: UnsupportedEntry) {
+  return isText(entry?.instance_id) && isText(entry.stat_id) && isText(entry.reason) && Number.isFinite(entry.value);
+}
+
+function validPacket(p: SourcePacket) {
+  if (!isText(p?.instance_id) || !isText(p.domain?.kind)) return false;
+  const source = p.provenance;
+  if (source !== undefined && (!isText(source?.entity_id) || !optionalText(source.origin) ||
+      !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
+  return [p.domain.slot, p.domain.locale, p.domain.effect_id, p.domain.set_id].every(optionalText) &&
+    Array.isArray(p.slots) && p.slots.every((slot) => isText(slot?.stat_id) &&
+      Number.isFinite(slot.value) && (slot.is_local === undefined || isBoolean(slot.is_local)));
+}
+
+function validItem(item: ParsedItemMeta) {
+  return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
+    strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
+    optionalText(item.sockets) && numericMap(item.requirements) &&
+    (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
+    [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
+    [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&
+    optionalList(item.properties, (p) => isText(p?.label) && isText(p.value)) &&
+    optionalList(item.modLines, (m) => isText(m?.text) && isText(m.raw) && isText(m.section) &&
+      strings(m.sources) && strings(m.modTags) && isBoolean(m.isBonded));
+}
+
+function validGroup(g: ParsedSkillGroup) {
+  return isText(g?.id) && isText(g.label) && isBoolean(g.enabled) && Number.isInteger(g.mainActiveSkill) &&
+    optionalText(g.slot) && optionalText(g.source) && (g.sets == null || flags(g.sets)) &&
+    (g.includeInFullDps === undefined || isBoolean(g.includeInFullDps)) &&
+    Array.isArray(g.gems) && g.gems.every((gem) => isText(gem?.skillId) && isText(gem.nameSpec) &&
+      optionalText(gem.gemId) && optionalText(gem.skillMinion) && optionalNumber(gem.skillMinionSkill) &&
+      [gem.level, gem.quality, gem.statSetIndex].every(Number.isFinite) &&
+      isBoolean(gem.enabled) && isBoolean(gem.isSupport));
+}
+
 function validStage(s: BuildStageEntry) {
-  const b = s.build;
+  const b = s?.build;
   if (!Number.isInteger(b?.level) || b.level < 1 || b.level > 100 ||
       ![b.base_life, b.base_mana, b.base_es].every(Number.isFinite)) return false;
-  if (b.skill_level != null && (!Array.isArray(b.skill_level) ||
-      typeof b.skill_level[0] !== "string" || !Number.isFinite(b.skill_level[1]))) return false;
-  if (b.scenario !== undefined && !record(b.scenario)) return false;
+  if (b.skill_level != null && !namedValue(b.skill_level)) return false;
+  if (b.scenario !== undefined && !validScenario(b.scenario)) return false;
   if (s.activeWeaponSet !== undefined && ![1, 2, 3].includes(s.activeWeaponSet)) return false;
   if (s.weaponSetSlotIds && s.weaponSetSlotIds.length !== 3) return false;
   if (s.weaponSetNodes && s.weaponSetNodes.length !== 3) return false;
-  return [b.class_name, s.notes, s.ascendancyName, s.customModsText, s.plannerSource, s.activeSkillGroupId]
-    .every((v) => v == null || typeof v === "string") &&
+  return [b.class_name, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,
+      s.activeSkillGroupId, s.importSummary?.ascendancy_name].every(optionalText) &&
     [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds]
       .every((v) => v === undefined || (record(v) && strings(Object.values(v)))) &&
-    optionalList(b.allocated_passives, Number.isInteger) &&
-    optionalList(b.equipped_bases, (pair) => strings(pair) && pair.length === 2) &&
-    optionalList(b.packets, (packet) => typeof packet?.instance_id === "string" && Array.isArray(packet.slots)) &&
-    optionalList(b.linked_supports, (id) => typeof id === "string") &&
-    optionalList(s.weaponSetSlotIds, record) &&
-    optionalList(s.weaponSetNodes, (nodes) => Array.isArray(nodes) && nodes.every(Number.isInteger)) &&
-    optionalList(s.vaultItems, (item) => item && strings([item.id, item.rawText, item.title, item.baseName]) &&
-      strings(item.implicits) && strings(item.explicits)) &&
-    optionalList(s.skillGroups, (g) => typeof g?.id === "string" && Array.isArray(g.gems) &&
-      g.gems.every((gem) => typeof gem?.skillId === "string"));
+    optionalList(b.allocated_passives, Number.isInteger) && numericMap(b.flask_quality) &&
+    (b.use_max_charges === undefined || flags(b.use_max_charges)) &&
+    optionalList(b.passive_attribute_choices, (v) => indexedPair(v) && isText(v[1])) &&
+    optionalList(b.equipped_bases, stringPair) && optionalList(b.packets, validPacket) &&
+    optionalList(b.import_unsupported, validUnsupported) &&
+    optionalList(b.supports, (support) => isText(support?.id) && validPacket(support.packet)) &&
+    optionalList(b.socketed_jewels, (v) => indexedPair(v) && Array.isArray(v[1]) && v[1].every(validPacket)) &&
+    optionalList(b.socketed_jewel_anoints, (v) => indexedPair(v) && integers(v[1])) &&
+    optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
+      isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
+    optionalList(b.linked_supports, isText) && optionalList(b.active_buff_supports, stringPair) &&
+    [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
+    optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
+      [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&
+      optionalList(set.unsupported, validUnsupported) &&
+      optionalList(set.w1Packets, validPacket) && optionalList(set.w2Packets, validPacket)) &&
+    optionalList(s.weaponSetNodes, integers) &&
+    optionalList(s.vaultItems, validItem) && optionalList(s.skillGroups, validGroup);
 }
 
-function readWorkspace(parsed: WorkspaceState) {
+// Only local startup can salvage a partial workspace. Never write or merge one.
+function readWorkspace(parsed: WorkspaceState, recover = false) {
   if (!Array.isArray(parsed?.builds)) return null;
   let readFailed = false;
-  const builds = namedEntries(parsed.builds).flatMap((b) => {
-    if (!Array.isArray(b.stages)) return [];
-    const stages = namedEntries(b.stages).filter(validStage);
+  const builds = namedEntries(parsed.builds.flatMap((b) => {
+    if (!Array.isArray(b?.stages)) return [];
+    const stages = namedEntries(b.stages.filter(validStage));
     if (!stages.length) return [];
     const activeStageId = selectedId(stages, b.activeStageId);
     if (stages.length !== b.stages.length || activeStageId !== b.activeStageId) readFailed = true;
     return [{ ...b, stages, activeStageId }];
-  });
+  }));
   if (!builds.length) return null;
   const activeId = selectedId(builds, parsed.activeId);
   if (builds.length !== parsed.builds.length || activeId !== parsed.activeId) readFailed = true;
-  return { workspace: { activeId, builds }, readFailed };
+  return readFailed && !recover ? null : { workspace: { activeId, builds }, readFailed };
 }
 
 const BACKUP_FORMAT = "pobr-workspace";
@@ -171,9 +235,7 @@ export async function readWorkspaceBackup(file: Blob) {
   try {
     const input = JSON.parse(await file.text());
     if (input?.format !== BACKUP_FORMAT || input.version !== 1) return null;
-    const loaded = readWorkspace(input.workspace);
-    // Storage can be salvaged. A restore must accept the entire file or nothing.
-    return loaded && !loaded.readFailed ? loaded.workspace : null;
+    return readWorkspace(input.workspace)?.workspace ?? null;
   } catch {
     return null;
   }
@@ -195,18 +257,26 @@ export interface WorkspaceSnapshot {
 
 export type SaveError = "read" | "write" | "conflict";
 
-export function loadWorkspace(stageName: string): WorkspaceSnapshot & { readFailed: boolean } {
-  let raw = null;
+export function storedWorkspace() {
   try {
-    if (typeof window !== "undefined") raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (raw === null) return { raw, workspace: createBlankWorkspace(stageName), readFailed: false };
-    const parsed = JSON.parse(raw);
-    const loaded = readWorkspace(parsed);
-    if (loaded) return { ...loaded, raw, restoreId: parsed.restoreId };
+    return typeof window === "undefined" ? null : window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadWorkspace(stageName: string): WorkspaceSnapshot & { readFailed: boolean } {
+  const raw = storedWorkspace();
+  try {
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const loaded = readWorkspace(parsed, true);
+      if (loaded) return { ...loaded, raw, restoreId: parsed.restoreId };
+    }
   } catch {
     // Keep unreadable storage intact until the user explicitly replaces it.
   }
-  return { raw, workspace: createBlankWorkspace(stageName), readFailed: true };
+  return { raw: raw ?? null, workspace: createBlankWorkspace(stageName), readFailed: raw !== null };
 }
 
 // A missing entry is a deletion only if it was present in the last successful save.
@@ -247,15 +317,15 @@ function mergeBuild(base: SavedBuildEntry, local: SavedBuildEntry, remote: Saved
 
 export function saveWorkspace(
   base: WorkspaceSnapshot, workspace: WorkspaceState, replace = false,
+  raw = storedWorkspace(),
 ): WorkspaceSnapshot | SaveError {
-  let raw: string | null;
+  if (raw === undefined) return "read";
   try {
-    raw = window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
     if (!replace && raw !== base.raw) {
       if (raw === null) return "conflict";
       const parsed = JSON.parse(raw);
       const remote = readWorkspace(parsed);
-      if (!remote || remote.readFailed) return "read";
+      if (!remote) return "read";
       if (parsed.restoreId !== base.restoreId) return "conflict";
       const builds = mergeEntries(base.workspace.builds, workspace.builds, remote.workspace.builds, mergeBuild);
       if (!builds) return "conflict";
@@ -265,10 +335,13 @@ export function saveWorkspace(
     return "read";
   }
   try {
+    if (!readWorkspace(workspace)) return "write";
     // Older tabs must stop writing after a restore, even when the IDs match.
     const restoreId = replace ? createEntryId("restore") : base.restoreId;
     const next = JSON.stringify({ ...workspace, restoreId });
-    if (raw !== window.localStorage.getItem(WORKSPACE_STORAGE_KEY)) return "conflict";
+    const current = storedWorkspace();
+    if (current === undefined) return "read";
+    if (raw !== current) return "conflict";
     if (raw !== next) window.localStorage.setItem(WORKSPACE_STORAGE_KEY, next);
     return { raw: next, workspace, restoreId };
   } catch {
