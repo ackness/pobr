@@ -39,18 +39,23 @@ Try pobr --skill session | pobr serve --stdio for an offline example.
   plan         Rank supports, passives or bases
   decode-item  Read clipboard text with a game pack
   decode-code  Inspect a PoB build code
+  import-code  Convert a PoB build code to BuildSpec JSON
   serve        Process NDJSON with --stdio
 
 Use -b/--build or POBR_BUILD for BuildSpec JSON and --pack or POBR_PACK for native IDs.
 Payloads accept inline input, @file or - for stdin. Use --offline to block live commands.
 One-shot output defaults to --format auto (CSV tables and key: value summaries).
-Use --json or --compact, --fields a,b.c and --max-output-bytes N for scripts.
+Use --csv for calc, what-if, ablate or plan.
+Use --json or --compact with --fields a,b.c and --max-output-bytes N for scripts.
+If no requested field matches a nonempty report, the command exits 2 without output.
 Check complete and coverage_gate before interpreting a result.
 "),
     ("doctor", "pobr doctor [--pack game-pack.json]
 Without a pack, this checks the built-in rules only.
 "),
     ("calc", r#"pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life --compact
+pobr calc -b @build.json --metrics max_life,max_mana --csv
+CSV includes complete and counts of unsupported and ambiguous inputs for each metric.
 Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
 Check complete and coverage_gate for unresolved inputs, including missing game data.
 "#),
@@ -76,7 +81,13 @@ Check baseline_complete. Only complete candidates enter ranked. Inspect incomple
 Use en, zh-CN or zh-TW. Check each line's status for ambiguous and unmatched text.
 "),
     ("decode-code", "pobr decode-code <code|@file|->
-Use import_build_code over stdio to get an editable build.
+Use import-code to get a build for calc.
+"),
+    ("import-code", "pobr import-code <code|@file|-> [--pack game-pack.json] [--locale-pack locale-en.json]
+pobr import-code @code.txt --compact | pobr calc -b - --json
+Use the same POBR_PACK for both commands. PoB2 item text uses English templates.
+BuildSpec JSON includes import_unsupported. Check stderr for unmatched and unsupported counts.
+For summary and metadata, use import_build_code over stdio.
 "),
     ("serve", r#"pobr serve --stdio [--pack game-pack.json]
 Send one JSON request per line (1 MiB maximum). Read ok and result or error before continuing.

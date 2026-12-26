@@ -75,11 +75,23 @@ After [building the CLI](developer-guide.md#toolchain-and-pack-inputs), try thes
 ./target/debug/pobr --skill list --compact
 ./target/debug/pobr calc --help
 ./target/debug/pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life
+./target/debug/pobr calc --metrics max_life,max_mana --csv
 ./target/debug/pobr --skill session | ./target/debug/pobr serve --stdio
 ```
 
 Use `--skill <topic>` or `help <topic>` for examples. Pass a partial `BuildSpec` as inline JSON, `-b @build.json` or `-b -` for stdin. Only one payload can read stdin. For native game IDs, run `./target/debug/pobr doctor --pack game-pack.json` and pass the same pack to your calculation. Explicit `--build` and `--pack` options override `POBR_BUILD` and `POBR_PACK`.
 
-For scripts, choose `--json` or single-line `--compact`. One-shot commands accept `--fields` for JSON projection and `--max-output-bytes` to fail before writing an oversized report. Dotted paths become literal output keys, so the example returns `"metrics.max_life": 1234.0`. Use a zero-based index such as `deltas.0.delta` for nested arrays. On a list like `ablate`, `--fields id,impact` selects fields per row. Coverage and verification verdicts stay visible. To inspect the stat inputs for each source, request `calc --fields source_stats,metrics`.
+Use `decode-code @code.txt` to inspect a PoB2 code. To calculate it, pipe the `BuildSpec` from `import-code` to `calc` with the same game pack for both commands.
 
-The last command runs the [session example](session.ndjson). Read one reply per nonblank request. If `ok` is false, inspect `error` and continue on the next line. For `eval`, add `"sources":true` to include source stats. For independent changes, use `eval_batch` and check `complete` per row. See [the session guide](developer-guide.md#try-a-session) for the request format.
+```sh
+export POBR_PACK=game-pack.json
+./target/debug/pobr import-code @code.txt --compact | ./target/debug/pobr calc -b - --json
+```
+
+You can also pass a code directly or use `import-code -` for stdin. Add `--locale-pack locale-en.json` for matching English item templates. Check stderr for import warnings and `coverage_gate` for unresolved inputs.
+
+Use `--csv` for `calc`, `what-if`, `ablate` or `plan`. Each `calc` row includes the metric, its value, the build's `complete` verdict and counts of unsupported and ambiguous inputs. For full diagnostics choose `--json` or single-line `--compact`. Use `--max-output-bytes` to fail before writing an oversized report.
+
+`--fields` selects JSON fields. Dotted paths become literal output keys, so the example returns `"metrics.max_life": 1234.0`. Use a zero-based index such as `deltas.0.delta` for nested arrays. On a list like `ablate`, `--fields id,impact` selects fields per row. The output retains matching fields and any coverage or verification verdicts. If no path matches, the command exits 2 with empty stdout. An empty list still returns `[]`. To inspect stat inputs, request `calc --fields source_stats,metrics`.
+
+The `--skill session` command prints the [session example](session.ndjson). Pipe it to `serve --stdio` and read one reply per nonblank request. If `ok` is false, inspect `error` and continue on the next line. For `eval`, add `"sources":true` to include source stats. For independent changes, use `eval_batch` and check `complete` per row. See [the session guide](developer-guide.md#try-a-session) for the request format.

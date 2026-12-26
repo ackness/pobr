@@ -81,7 +81,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
         if !is_option(arg) {
             match cmd {
                 "" => opts.command = arg,
-                "plan" | "--skill" | "decode-code" if opts.operand.is_none() => {
+                "plan" | "--skill" | "decode-code" | "import-code" if opts.operand.is_none() => {
                     opts.operand = Some(arg)
                 }
                 _ => return Err(bad_request(format!("unexpected argument `{arg}`"))),
@@ -114,9 +114,10 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 } else {
                     &flag[2..]
                 };
-                opts.format = parse_id("--format", name)?;
+                opts.format = opts.format.merge(parse_id("--format", name)?)?;
             }
             "--fields" => {
+                opts.format = opts.format.merge(OutputFormat::Json)?;
                 opts.fields = value()?.split(',').map(str::trim).collect();
                 if opts.fields.iter().any(|p| p.split('.').any(str::is_empty)) {
                     return Err(bad_request("empty --fields path segment"));
@@ -144,7 +145,9 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             {
                 opts.slot = Some(parse_id(flag, value()?)?);
             }
-            "--locale-pack" if cmd == "decode-item" => opts.locale_packs.push(value()?.into()),
+            "--locale-pack" if matches!(cmd, "decode-item" | "import-code") => {
+                opts.locale_packs.push(value()?.into())
+            }
             "--stdio" if cmd == "serve" => {}
             _ => return Err(bad_request(format!("unknown option `{arg}`"))),
         }
@@ -155,7 +158,10 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
     if opts.build.is_some() && !evaluates {
         return Err(bad_request("unexpected --build"));
     }
-    if opts.pack.is_some() && !evaluates && !matches!(cmd, "doctor" | "decode-item" | "serve") {
+    if opts.pack.is_some()
+        && !evaluates
+        && !matches!(cmd, "doctor" | "decode-item" | "import-code" | "serve")
+    {
         return Err(bad_request("unexpected --pack"));
     }
     if opts.lang.is_some() && cmd != "decode-item" {
@@ -174,5 +180,18 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             ));
         }
     }
-    Ok(opts)
+    match opts.format {
+        OutputFormat::Csv if !matches!(opts.command, "calc" | "what-if" | "ablate" | "plan") => {
+            Err(bad_request("CSV requires calc, what-if, ablate or plan"))
+        }
+        OutputFormat::Text
+            if !matches!(
+                opts.command,
+                "" | "--skill" | "calc" | "doctor" | "verify" | "decode-code"
+            ) =>
+        {
+            Err(bad_request("text output is unavailable for this command"))
+        }
+        _ => Ok(opts),
+    }
 }

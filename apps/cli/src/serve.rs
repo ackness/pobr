@@ -13,7 +13,7 @@ use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_suppor
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{CliErr, MAX_STDIO_LINE_BYTES, data_error, eval, read_data};
+use crate::{CliErr, MAX_STDIO_LINE_BYTES, eval, read_data};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -98,14 +98,7 @@ fn value(result: impl Serialize) -> Result<Value, String> {
     serde_json::to_value(result).map_err(|e| e.to_string())
 }
 
-pub(super) fn cmd_serve(pack_path: Option<&Path>) -> Result<(), CliErr> {
-    let mut state = SessionStore::default();
-    if let Some(path) = pack_path {
-        read_data(path)
-            .and_then(|bytes| state.load_pack(&bytes))
-            .map_err(data_error)?;
-    }
-
+pub(super) fn cmd_serve(mut state: SessionStore) -> Result<(), CliErr> {
     let mut reader = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let mut raw = Vec::new();
