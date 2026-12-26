@@ -168,4 +168,45 @@ describe("passivePlanner filtering and multi-point optimization", () => {
     expect(plan.steps.length).toBe(2);
     expect(plan.steps[1]!.cost).toBe(1); // shared hub 21 made the 2nd notable cost only 1 pt!
   });
+
+  test("isolated anointed notables never seed illegal BFS paths and empty jewel sockets are excluded", async () => {
+    const graph = makeGraph();
+    // Add a disconnected far-away amulet anoint (500) -> minion travel (501) -> empty jewel socket (502)
+    graph.set(500, { id: 500, key: "anoint", name: "Gigantic Following", kind: "notable", x: -2000, y: -9000, stats: ["+20% minion"], out: [501] });
+    graph.set(501, { id: 501, key: "m_small", name: "Minion Damage", kind: "normal", x: -2100, y: -9100, stats: ["+6% minion"], out: [500, 502] });
+    graph.set(502, { id: 502, key: "j_sock", name: "Jewel Socket", kind: "jewel_socket", x: -2200, y: -9200, out: [501] });
+    // Also attach an empty jewel socket right next to node 10
+    graph.set(30, { id: 30, key: "j_near", name: "Jewel Socket", kind: "jewel_socket", x: 150, y: -100, out: [10] });
+    graph.get(10)!.out = [1, 11, 20, 30];
+
+    const allocated = new Set([1, 10, 500]);
+    const paths = computeReachablePaths(graph, allocated, "", 1, 10);
+    // Disconnected anoint 500 MUST NOT allow pathing to 501 or 502!
+    expect(paths.has(501)).toBe(false);
+    expect(paths.has(502)).toBe(false);
+    // Normal connected nodes still reachable
+    expect(paths.has(11)).toBe(true);
+    expect(paths.has(30)).toBe(true);
+
+    // scanNodePower MUST exclude empty jewel socket 30
+    const mockEval: EvalBatchFn = async (patchLists) => ({
+      metric_ids: ["combined_dps"],
+      values: patchLists.map(() => 110),
+      complete: patchLists.map(() => true),
+      unsupported_counts: patchLists.map(() => 0),
+    });
+    const scan = await scanNodePower({
+      passiveById: graph,
+      allocated,
+      activeAscId: "",
+      startNode: 1,
+      metric: "combined_dps",
+      baselineValue: 100,
+      baselineComplete: true,
+      baselineUnsupported: 0,
+      evalBatch: mockEval,
+    });
+    expect(scan.rows.some((r) => r.node.kind === "jewel_socket")).toBe(false);
+    expect(scan.rows.some((r) => r.node.id === 501 || r.node.id === 502)).toBe(false);
+  });
 });

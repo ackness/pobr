@@ -260,6 +260,7 @@ export function setPaperSlotBase(
   paperSlot: PaperSlotId,
   baseId: string,
   baseById?: ReadonlyMap<string, UiBaseItem>,
+  explicitSlot?: SlotKind,
 ): BuildSpec {
   const next = cloneBuildSpec(build);
   // Squire gear lives in `squire_weapons` + `ui_slot:squire_*` packets, never player's equipped_bases.
@@ -289,8 +290,18 @@ export function setPaperSlotBase(
   const current = [...(next.equipped_bases ?? [])];
   const assigned = assignBasesToPaperSlots(current, baseById);
   const existing = assigned.get(paperSlot);
-  const engSlot = engineSlotForBase(paperSlot, baseId, baseById);
+  // Core `build_code.rs` & `survival.rs` keep all Weapon 2 bases (Focus/Shield/Quiver/OffHand) on `weapon_off`.
+  const engSlot =
+    explicitSlot ??
+    (paperSlot === "weapon2"
+      ? "weapon_off"
+      : engineSlotForBase(paperSlot, baseId, baseById));
   if (existing) {
+    if (next.item_armour_overrides) {
+      next.item_armour_overrides = next.item_armour_overrides.filter(
+        ([s, oid]) => !(s === existing.slot && oid === existing.baseId),
+      );
+    }
     current[existing.index] = [engSlot, baseId];
   } else {
     current.push([engSlot, baseId]);
@@ -299,20 +310,20 @@ export function setPaperSlotBase(
   return next;
 }
 
-function matchesSlotPacket(
+export function matchesSlotPacket(
   instanceId: string,
   paperSlot: PaperSlotId,
   importedItemId?: string,
 ): boolean {
   if (instanceId === `ui_slot:${paperSlot}`) return true;
-  if (
-    importedItemId &&
-    (instanceId.startsWith(`import_item_${importedItemId}_`) ||
-      instanceId.startsWith(`import_squire_${importedItemId}_`))
-  ) {
-    return true;
-  }
-  return false;
+  if (!importedItemId) return false;
+  return (
+    instanceId.startsWith(`import_item_${importedItemId}_`) ||
+    instanceId.startsWith(`import_squire_${importedItemId}_`) ||
+    instanceId.startsWith(`import_named_legacy_${importedItemId}_`) ||
+    instanceId.startsWith(`import_named_grant_${importedItemId}_`) ||
+    instanceId.startsWith(`import_prism_${importedItemId}_`)
+  );
 }
 
 export function clearPaperSlotBase(
@@ -335,6 +346,11 @@ export function clearPaperSlotBase(
   if (existing) {
     current.splice(existing.index, 1);
     next.equipped_bases = current;
+    if (next.item_armour_overrides) {
+      next.item_armour_overrides = next.item_armour_overrides.filter(
+        ([s, oid]) => !(s === existing.slot && oid === existing.baseId),
+      );
+    }
   }
   if (next.packets) {
     next.packets = next.packets.filter(

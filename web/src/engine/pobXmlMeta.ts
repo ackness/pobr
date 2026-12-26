@@ -9,6 +9,7 @@
 
 import type { Locale } from "../i18n/types";
 import type { PaperSlotId } from "./presets";
+import type { SlotKind, SourcePacket } from "./types";
 
 /** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
 export function detectModLocale(text: string, fallback: Locale): Locale {
@@ -61,6 +62,7 @@ export interface ParsedSkillGroup {
   id: string;
   label: string;
   slot?: string;
+  source?: string;
   enabled: boolean;
   includeInFullDps?: boolean;
   mainActiveSkill: number;
@@ -89,6 +91,18 @@ export interface ParsedItemMeta {
   assignedSlot?: PaperSlotId;
 }
 
+export interface WeaponSetHandSlots {
+  weapon1?: string;
+  weapon2?: string;
+  /** Stashed lossless engine bases, defence overrides & packets captured when switching away. */
+  w1Base?: [SlotKind, string];
+  w2Base?: [SlotKind, string];
+  w1ArmourOverride?: [SlotKind, string, [number, number, number, number]];
+  w2ArmourOverride?: [SlotKind, string, [number, number, number, number]];
+  w1Packets?: SourcePacket[];
+  w2Packets?: SourcePacket[];
+}
+
 export interface ParsedBuildMeta {
   className: string;
   ascendancyName: string;
@@ -98,6 +112,7 @@ export interface ParsedBuildMeta {
   skillGroups: ParsedSkillGroup[];
   items: ParsedItemMeta[];
   slotItemIds: Partial<Record<PaperSlotId, string>>;
+  weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots];
   jewelSocketItemIds: Record<number, string>;
   weaponSetNodes: [number[], number[], number[]];
   activeWeaponSet: 1 | 2 | 3;
@@ -386,6 +401,7 @@ export async function parsePob2CodeMetadata(
         if (!skillId && !nameSpec) continue;
         const isSupport =
           skillId.startsWith("Support") ||
+          skillId.includes("SupportPlayer") ||
           (gemId?.includes("SupportGem") ?? false);
         gems.push({
           skillId,
@@ -408,6 +424,7 @@ export async function parsePob2CodeMetadata(
         id: `grp_${idx + 1}`,
         label: sk.getAttribute("label") ?? "",
         slot: sk.getAttribute("slot") ?? undefined,
+        source: sk.getAttribute("source") ?? undefined,
         enabled: sk.getAttribute("enabled") !== "false",
         includeInFullDps: sk.getAttribute("includeInFullDPS") === "true",
         mainActiveSkill: Math.max(
@@ -456,6 +473,11 @@ export async function parsePob2CodeMetadata(
       itemSets[0];
 
     const slotItemIds: Partial<Record<PaperSlotId, string>> = {};
+    const weaponSetSlotIds: [
+      WeaponSetHandSlots,
+      WeaponSetHandSlots,
+      WeaponSetHandSlots,
+    ] = [{}, {}, {}];
     const rawWs = Number(activeItemSet?.getAttribute("weaponSet") ?? "1") || 1;
     const activeWeaponSet: 1 | 2 | 3 = rawWs === 2 ? 2 : rawWs === 3 ? 3 : 1;
     const weaponSet = activeWeaponSet;
@@ -467,6 +489,14 @@ export async function parsePob2CodeMetadata(
       const name = s.getAttribute("name") ?? "";
       const itemId = s.getAttribute("itemId") ?? "";
       if (!name || !itemId || itemId === "0") continue;
+      // Record Weapon Set 1 / 2 / 3 hand bindings even for inactive sets so switching works cleanly!
+      if (name === "Weapon 1" && !weaponSetSlotIds[0].weapon1) weaponSetSlotIds[0].weapon1 = itemId;
+      else if (name === "Weapon 2" && !weaponSetSlotIds[0].weapon2) weaponSetSlotIds[0].weapon2 = itemId;
+      else if (name === "Weapon 1 Swap" && !weaponSetSlotIds[1].weapon1) weaponSetSlotIds[1].weapon1 = itemId;
+      else if (name === "Weapon 2 Swap" && !weaponSetSlotIds[1].weapon2) weaponSetSlotIds[1].weapon2 = itemId;
+      else if (name === "Weapon 1 Set 3" && !weaponSetSlotIds[2].weapon1) weaponSetSlotIds[2].weapon1 = itemId;
+      else if (name === "Weapon 2 Set 3" && !weaponSetSlotIds[2].weapon2) weaponSetSlotIds[2].weapon2 = itemId;
+
       if (weaponSet === 1 && (name.includes("Swap") || name.includes("Set 3"))) continue;
       if (weaponSet === 2 && !name.includes("Swap") && (name === "Weapon 1" || name === "Weapon 2" || name.includes("Set 3"))) continue;
       if (weaponSet === 3 && !name.includes("Set 3") && (name === "Weapon 1" || name === "Weapon 2" || name.includes("Swap"))) continue;
@@ -500,6 +530,7 @@ export async function parsePob2CodeMetadata(
       skillGroups,
       items,
       slotItemIds,
+      weaponSetSlotIds,
       jewelSocketItemIds,
       weaponSetNodes,
       activeWeaponSet,

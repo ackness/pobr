@@ -257,6 +257,7 @@ export interface BuildSpec {
   linked_support_levels?: Array<[string, number]>;
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
+  active_buff_supports?: Array<[string, string]>;
   active_minion?: [string, number, number] | null;
   squire_weapons?: WeaponSpec[];
   has_squire?: boolean;

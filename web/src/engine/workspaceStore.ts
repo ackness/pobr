@@ -1,4 +1,8 @@
-import type { ParsedItemMeta, ParsedSkillGroup } from "./pobXmlMeta";
+import type {
+  ParsedItemMeta,
+  ParsedSkillGroup,
+  WeaponSetHandSlots,
+} from "./pobXmlMeta";
 import type { PaperSlotId } from "./presets";
 import type { BuildSpec, ImportSummary, MetricId } from "./types";
 
@@ -20,8 +24,9 @@ export interface BuildStageEntry {
   vaultItems?: ParsedItemMeta[];
   slotItemIds?: Partial<Record<PaperSlotId, string>>;
   slotItemTexts?: Record<string, string>;
-  /** Passive tree jewel socket bindings (`nodeId -> vault itemId`) & Weapon Set 1/2/3 exclusive nodes. */
+  /** Passive tree jewel socket bindings (`nodeId -> vault itemId`) & Weapon Set 1/2/3 slots + exclusive nodes. */
   jewelSocketItemIds?: Record<number, string>;
+  weaponSetSlotIds?: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots];
   weaponSetNodes?: [number[], number[], number[]];
   activeWeaponSet?: 1 | 2 | 3;
   /** Free-form custom modifier lines (applied via `custom_mods` packet). */
@@ -69,6 +74,7 @@ export function createBlankStage(
     slotItemIds: {},
     slotItemTexts: {},
     jewelSocketItemIds: {},
+    weaponSetSlotIds: [{}, {}, {}],
     weaponSetNodes: [[], [], []],
     activeWeaponSet: 1,
     customModsText: "",

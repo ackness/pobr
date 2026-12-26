@@ -2321,4 +2321,46 @@ Implicits: 0
         assert!(rep.complete);
         approx(rep.metrics[&MetricId::CombinedDps], 385.0, 1e-6);
     }
+
+    // Active buff supports: persistent player buffs (Vitality II), Curse Effect (+25%), & Chaos Mastery (+1 Lv).
+    let mut b_base = BuildSpec {
+        level: 50,
+        skill_level: Some(("LightningBoltPlayer".into(), 20)),
+        active_buffs: vec![("ElementalWeaknessPlayer".into(), 18)],
+        scenario: pobr_core::ScenarioInput {
+            enemy_level: Some(82),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    b_base.scenario.enemy_resists = [0.0, 50.0, 50.0, 50.0, 0.0];
+    let mut b_sup = b_base.clone();
+    b_sup.active_buff_supports = vec![
+        (
+            "ElementalWeaknessPlayer".into(),
+            "SupportVitalityPlayerTwo".into(),
+        ),
+        (
+            "ElementalWeaknessPlayer".into(),
+            "SupportCurseEffectPlayer".into(),
+        ),
+    ];
+    let r_base = Session::open_with_pack(b_base, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::LifeRegen]);
+    let r_sup = Session::open_with_pack(b_sup, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps, MetricId::LifeRegen]);
+    assert!(
+        r_sup.metrics[&MetricId::CombinedDps] > r_base.metrics[&MetricId::CombinedDps],
+        "Heightened Curse on active_buff_supports must increase DPS: base={}, sup={}",
+        r_base.metrics[&MetricId::CombinedDps],
+        r_sup.metrics[&MetricId::CombinedDps]
+    );
+    assert!(
+        r_sup.metrics[&MetricId::LifeRegen] > r_base.metrics[&MetricId::LifeRegen],
+        "Vitality II on active_buff_supports must increase life regen: base={}, sup={}",
+        r_base.metrics[&MetricId::LifeRegen],
+        r_sup.metrics[&MetricId::LifeRegen]
+    );
 }

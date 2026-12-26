@@ -174,13 +174,56 @@ export function computeReachablePaths(
     }
   };
 
-  // Plane 1: Main passive tree
-  const mainSeeds: number[] = [];
+  // Plane 1: Main passive tree — ONLY seed from nodes actually connected to `startNode`
+  // so isolated Amulet Anoints / From Nothing / Megalomaniac notables NEVER sprout illegal paths!
+  const mainAlloc = new Set<number>();
   for (const id of allocated) {
     const n = passiveById.get(id);
-    if (n && !n.asc) mainSeeds.push(id);
+    if (n && !n.asc) mainAlloc.add(id);
   }
-  if (mainSeeds.length === 0 && startNode !== undefined) {
+  const mainSeeds: number[] = [];
+  if (mainAlloc.size > 0) {
+    const startOk =
+      startNode !== undefined &&
+      (mainAlloc.has(startNode) ||
+        passiveById.get(startNode)?.out?.some((o) => mainAlloc.has(o)));
+    if (startOk && startNode !== undefined) {
+      const seen = new Set<number>([startNode]);
+      const q: number[] = [startNode];
+      for (let i = 0; i < q.length; i++) {
+        const cur = q[i]!;
+        if (mainAlloc.has(cur) || cur === startNode) mainSeeds.push(cur);
+        for (const nextId of passiveById.get(cur)?.out ?? []) {
+          if (!seen.has(nextId) && mainAlloc.has(nextId)) {
+            seen.add(nextId);
+            q.push(nextId);
+          }
+        }
+      }
+    } else {
+      // Fallback when startNode is unknown/disconnected: pick the largest connected component
+      const visited = new Set<number>();
+      let bestComp: number[] = [];
+      for (const seed of mainAlloc) {
+        if (visited.has(seed)) continue;
+        const comp: number[] = [];
+        const q = [seed];
+        visited.add(seed);
+        for (let i = 0; i < q.length; i++) {
+          const cur = q[i]!;
+          comp.push(cur);
+          for (const nextId of passiveById.get(cur)?.out ?? []) {
+            if (!visited.has(nextId) && mainAlloc.has(nextId)) {
+              visited.add(nextId);
+              q.push(nextId);
+            }
+          }
+        }
+        if (comp.length > bestComp.length) bestComp = comp;
+      }
+      mainSeeds.push(...bestComp);
+    }
+  } else if (startNode !== undefined) {
     mainSeeds.push(startNode);
   }
   if (mainSeeds.length > 0) runBfs(mainSeeds, null);
@@ -250,8 +293,8 @@ export async function scanNodePower(options: {
     baselineComplete,
     baselineUnsupported,
     includeSmall = false,
-    maxDistance = 10,
-    maxCandidates = 140,
+    maxDistance = 14,
+    maxCandidates = 180,
     evalBatch,
     signal,
   } = options;
@@ -268,10 +311,9 @@ export async function scanNodePower(options: {
   for (const [nodeId, path] of paths.entries()) {
     const node = passiveById.get(nodeId);
     if (!node) continue;
-    const isMajor =
-      node.kind === "notable" ||
-      node.kind === "keystone" ||
-      node.kind === "jewel_socket";
+    // Empty jewel sockets grant 0 stats on their own; never recommend one solely for a travel node before it!
+    if (node.kind === "jewel_socket") continue;
+    const isMajor = node.kind === "notable" || node.kind === "keystone";
     if (!isMajor && !(includeSmall && path.length <= 3)) continue;
     candidates.push({ node, path });
   }
@@ -330,6 +372,10 @@ export async function scanNodePower(options: {
   });
 
   rows.sort((a, b) => {
+    // Always surface positive-gain nodes above 0.00 / negative nodes; within positive gains, prefer delta-clean first!
+    const aPos = a.delta > 1e-6 ? 0 : 1;
+    const bPos = b.delta > 1e-6 ? 0 : 1;
+    if (aPos !== bPos) return aPos - bPos;
     const aClean = a.addedUnsupported === 0 ? 0 : 1;
     const bClean = b.addedUnsupported === 0 ? 0 : 1;
     if (aClean !== bClean) return aClean - bClean;

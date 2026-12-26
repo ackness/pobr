@@ -166,6 +166,15 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
       "import_item_5_1_1",
     ]);
 
+    // Weapon 2 Focus must keep `weapon_off` slot for core Focus ES scaling and prune stale armour overrides on clear.
+    const focusBase = "Metadata/Items/Armours/Foci/FourFocusInt5";
+    const withFocus = setPaperSlotBase(createBlankBuild("Warrior"), "weapon2", focusBase);
+    expect(withFocus.equipped_bases).toEqual([["weapon_off", focusBase]]);
+    withFocus.item_armour_overrides = [["weapon_off", focusBase, [0, 0, 186, 0]]];
+    const withoutFocus = clearPaperSlotBase(withFocus, "weapon2");
+    expect(withoutFocus.equipped_bases).toEqual([]);
+    expect(withoutFocus.item_armour_overrides).toEqual([]);
+
     expect(
       cleanPoeMarkup(
         "Supports [Projectile|Projectile] Skills, making their [Projectile|Projectiles] [Pierce|Pierce]",

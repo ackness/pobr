@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -13,11 +13,17 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
-import { useBuild } from "../../engine/BuildProvider";
+import {
+  applySkillGroupToBuild,
+  canonicalBuffEffectId,
+  isBuffLikeSkill,
+  useBuild,
+} from "../../engine/BuildProvider";
 import { isSupportCompatibleWithSkill } from "../../engine/catalog";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import type { ParsedGemMeta } from "../../engine/pobXmlMeta";
 import { cloneBuildSpec } from "../../engine/presets";
-import type { UiSkillEntry } from "../../engine/types";
+import type { MetricId, UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
@@ -73,14 +79,33 @@ const SLOT_LABEL_KEYS: Record<string, TranslationKey> = {
   Belt: "paper.belt",
 };
 
+const SUPPORT_RANK_METRICS: readonly MetricId[] = [
+  "combined_dps",
+  "minion_dps",
+  "ehp",
+  "max_life",
+  "max_es",
+  "life_regen",
+];
+
 interface RankedSupportRow {
   id: string;
   name: string;
-  afterDps: number;
+  afterVal: number;
   delta: number;
   pct: number;
   complete: boolean;
   addedUnsupported: number;
+}
+
+function gemRoleKey(entry: UiSkillEntry | undefined): TranslationKey {
+  const types = entry?.types ?? [];
+  if (types.includes("Banner")) return "skills.roleBanner";
+  if (types.includes("AppliesCurse") || types.includes("Curse"))
+    return "skills.roleCurse";
+  if (types.includes("Aura") || types.includes("Herald"))
+    return "skills.roleAura";
+  return "skills.roleActive";
 }
 
 export function SkillsPanel() {
@@ -112,23 +137,121 @@ export function SkillsPanel() {
     notify,
   } = useBuild();
 
+  const [inspectedGroupId, setInspectedGroupId] = useState<string | null>(
+    activeSkillGroupId,
+  );
   const [newSkillQuery, setNewSkillQuery] = useState("");
+  const [socketGemQuery, setSocketGemQuery] = useState("");
   const [supportQuery, setSupportQuery] = useState("");
   const [onlyCompatible, setOnlyCompatible] = useState(true);
   const [buffQuery, setBuffQuery] = useState("");
   const [minionQuery, setMinionQuery] = useState("");
+  const [rankMetric, setRankMetric] = useState<MetricId | null>(null);
   const [rankingSupports, setRankingSupports] = useState(false);
-  const [rankedSupports, setRankedSupports] = useState<RankedSupportRow[] | null>(
-    null,
-  );
+  const [rankedSupports, setRankedSupports] = useState<
+    RankedSupportRow[] | null
+  >(null);
+
+  useEffect(() => {
+    setInspectedGroupId(activeSkillGroupId);
+    setRankedSupports(null);
+  }, [activeSkillGroupId]);
 
   const activeSkillId = build.skill_level?.[0] ?? null;
   const activeSkillLevel = build.skill_level?.[1] ?? 20;
   const activeSkillEntry = activeSkillId
     ? catalog?.skillById.get(activeSkillId)
     : undefined;
-  const selectedGroup =
-    skillGroups.find((g) => g.id === activeSkillGroupId) ?? null;
+
+  const inspectedGroup = useMemo(
+    () =>
+      skillGroups.find((g) => g.id === inspectedGroupId) ??
+      skillGroups.find((g) => g.id === activeSkillGroupId) ??
+      skillGroups[0] ??
+      null,
+    [skillGroups, inspectedGroupId, activeSkillGroupId],
+  );
+  const isInspectingMainGroup =
+    !inspectedGroup || inspectedGroup.id === activeSkillGroupId;
+
+  // Primary gem (first non-support gem, e.g. container skill like Enduring Legacy / Summon Squire / Blasphemy)
+  const inspectedNonSupports = useMemo(
+    () => (inspectedGroup ? inspectedGroup.gems.filter((g) => !g.isSupport) : []),
+    [inspectedGroup],
+  );
+  const inspectedPrimaryGem: ParsedGemMeta | null =
+    inspectedNonSupports[0] ?? inspectedGroup?.gems[0] ?? null;
+  const inspectedSocketedSkills: ParsedGemMeta[] = useMemo(
+    () => inspectedNonSupports.slice(1),
+    [inspectedNonSupports],
+  );
+  const inspectedSupports: ParsedGemMeta[] = useMemo(
+    () => (inspectedGroup ? inspectedGroup.gems.filter((g) => g.isSupport) : []),
+    [inspectedGroup],
+  );
+
+  const inspectedPrimaryId = inspectedPrimaryGem?.skillId || activeSkillId;
+  const inspectedPrimaryEntry = inspectedPrimaryId
+    ? catalog?.skillById.get(inspectedPrimaryId)
+    : undefined;
+  const isMetaContainer = Boolean(
+    inspectedPrimaryEntry?.types?.includes("Meta") ||
+      inspectedSocketedSkills.length > 0,
+  );
+
+  // Buff/aura/banner/curse IDs governed by the inspected group (for aura/buff support routing & ranking)
+  const inspectedBuffIds = useMemo(() => {
+    if (!inspectedGroup) return [] as string[];
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const g of inspectedGroup.gems) {
+      if (g.isSupport || !g.enabled || !g.skillId) continue;
+      if (!isBuffLikeSkill(g.skillId, catalog)) continue;
+      const eff = canonicalBuffEffectId(g.skillId, catalog);
+      if (!seen.has(eff)) {
+        seen.add(eff);
+        ids.push(eff);
+      }
+    }
+    return ids;
+  }, [inspectedGroup, catalog]);
+  const isBuffAuraGroup =
+    !isInspectingMainGroup && inspectedBuffIds.length > 0;
+
+  // All entries inside the inspected group used for RPN support compatibility
+  const groupCompatTargets = useMemo(() => {
+    const entries: UiSkillEntry[] = [];
+    if (inspectedGroup) {
+      for (const g of inspectedGroup.gems) {
+        if (g.isSupport || !g.skillId) continue;
+        const direct = catalog?.skillById.get(g.skillId);
+        if (direct) entries.push(direct);
+        const canon = canonicalBuffEffectId(g.skillId, catalog);
+        if (canon !== g.skillId) {
+          const ce = catalog?.skillById.get(canon);
+          if (ce) entries.push(ce);
+        }
+      }
+    } else if (activeSkillEntry) {
+      entries.push(activeSkillEntry);
+    }
+    return entries;
+  }, [inspectedGroup, catalog, activeSkillEntry]);
+
+  const isSupportCompatibleWithGroup = (sup: UiSkillEntry): boolean => {
+    if (groupCompatTargets.length === 0) return true;
+    return groupCompatTargets.some((target) =>
+      isSupportCompatibleWithSkill(sup, target),
+    );
+  };
+
+  const defaultRankMetric: MetricId = useMemo(() => {
+    const cDps = evalReport?.metrics.combined_dps ?? 0;
+    const mDps = evalReport?.metrics.minion_dps ?? 0;
+    if (cDps < 1 && mDps > 0) return "minion_dps";
+    return "combined_dps";
+  }, [evalReport]);
+  const effectiveRankMetric = rankMetric ?? defaultRankMetric;
 
   const filteredActiveSkills = useMemo(() => {
     const all = catalog?.activeSkills ?? [];
@@ -145,10 +268,29 @@ export function SkillsPanel() {
     return list.slice(0, 24);
   }, [catalog, newSkillQuery, localizeSkill]);
 
-  const linkedSet = useMemo(
-    () => new Set(build.linked_supports ?? []),
-    [build.linked_supports],
-  );
+  const filteredSocketableSkills = useMemo(() => {
+    const all = catalog?.activeSkills ?? [];
+    const q = socketGemQuery.trim().toLowerCase();
+    if (!q) return [];
+    return all
+      .filter((s) => {
+        const loc = localizeSkill(s.id).toLowerCase();
+        return (
+          loc.includes(q) ||
+          s.name.toLowerCase().includes(q) ||
+          s.id.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 20);
+  }, [catalog, socketGemQuery, localizeSkill]);
+
+  const inspectedLinkedSet = useMemo(() => {
+    if (inspectedGroup) {
+      return new Set(inspectedSupports.map((g) => g.skillId));
+    }
+    return new Set(build.linked_supports ?? []);
+  }, [inspectedGroup, inspectedSupports, build.linked_supports]);
+
   const supportLevelMap = useMemo(
     () => new Map(build.linked_support_levels ?? []),
     [build.linked_support_levels],
@@ -159,7 +301,7 @@ export function SkillsPanel() {
     const q = supportQuery.trim().toLowerCase();
     return all
       .filter((s) => {
-        if (onlyCompatible && !isSupportCompatibleWithSkill(s, activeSkillEntry)) {
+        if (onlyCompatible && !isSupportCompatibleWithGroup(s)) {
           return false;
         }
         if (!q) return Boolean(s.base_id);
@@ -170,8 +312,14 @@ export function SkillsPanel() {
           s.id.toLowerCase().includes(q)
         );
       })
-      .slice(0, 40);
-  }, [catalog, supportQuery, onlyCompatible, activeSkillEntry, localizeSkill]);
+      .slice(0, 48);
+  }, [
+    catalog,
+    supportQuery,
+    onlyCompatible,
+    groupCompatTargets,
+    localizeSkill,
+  ]);
 
   const filteredBuffs = useMemo(() => {
     const all = catalog?.buffSkills ?? [];
@@ -203,9 +351,52 @@ export function SkillsPanel() {
     setRankedSupports(null);
   };
 
+  const handleSocketSkillIntoGroup = (entry: UiSkillEntry) => {
+    if (!inspectedGroup) return;
+    updateSkillGroup(inspectedGroup.id, (prev) => {
+      if (prev.gems.some((g) => g.skillId === entry.id)) return prev;
+      return {
+        ...prev,
+        gems: [
+          ...prev.gems,
+          {
+            skillId: entry.id,
+            nameSpec: localizeSkill(entry.id),
+            level: 20,
+            quality: 0,
+            enabled: true,
+            statSetIndex: 0,
+            isSupport: false,
+          },
+        ],
+      };
+    });
+    setSocketGemQuery("");
+    notify(`${t("skills.addAction")}: ${localizeSkill(entry.id)}`, "positive");
+  };
+
+  const handleUpdateGroupGem = (
+    gemIndex: number,
+    patch: Partial<ParsedGemMeta>,
+  ) => {
+    if (!inspectedGroup) return;
+    updateSkillGroup(inspectedGroup.id, (prev) => ({
+      ...prev,
+      gems: prev.gems.map((g, idx) => (idx === gemIndex ? { ...g, ...patch } : g)),
+    }));
+  };
+
+  const handleRemoveGroupGem = (gemIndex: number) => {
+    if (!inspectedGroup) return;
+    updateSkillGroup(inspectedGroup.id, (prev) => ({
+      ...prev,
+      gems: prev.gems.filter((_, idx) => idx !== gemIndex),
+    }));
+  };
+
   const handleLinkSupport = (supId: string) => {
-    if (selectedGroup) {
-      updateSkillGroup(selectedGroup.id, (prev) => {
+    if (inspectedGroup) {
+      updateSkillGroup(inspectedGroup.id, (prev) => {
         if (prev.gems.some((g) => g.skillId === supId)) return prev;
         return {
           ...prev,
@@ -214,7 +405,7 @@ export function SkillsPanel() {
             {
               skillId: supId,
               nameSpec: localizeSkill(supId),
-              level: 20,
+              level: 1,
               quality: 0,
               enabled: true,
               statSetIndex: 0,
@@ -230,8 +421,8 @@ export function SkillsPanel() {
   };
 
   const handleUnlinkSupport = (supId: string) => {
-    if (selectedGroup) {
-      updateSkillGroup(selectedGroup.id, (prev) => ({
+    if (inspectedGroup) {
+      updateSkillGroup(inspectedGroup.id, (prev) => ({
         ...prev,
         gems: prev.gems.filter((g) => g.skillId !== supId),
       }));
@@ -242,8 +433,8 @@ export function SkillsPanel() {
 
   const handleSetSupportLevel = (supId: string, level: number) => {
     const lv = Math.max(1, Math.min(40, level || 1));
-    if (selectedGroup) {
-      updateSkillGroup(selectedGroup.id, (prev) => ({
+    if (inspectedGroup) {
+      updateSkillGroup(inspectedGroup.id, (prev) => ({
         ...prev,
         gems: prev.gems.map((g) =>
           g.skillId === supId ? { ...g, level: lv } : g,
@@ -254,38 +445,56 @@ export function SkillsPanel() {
     }
   };
 
-  /** Evaluates top compatible real GamePack v3 support gems against the active skill. */
+  /**
+   * Evaluates ALL compatible real GamePack v3 support gems for the inspected skill group:
+   * - Buff/Aura/Banner/Curse group: injects `(buffId, sup.id)` into `active_buff_supports`
+   *   and evaluates against the build's live main calculation skill (modelling aura/banner/curse/herald
+   *   effect, +gem level, +quality, and persistent buff supports like Vitality/Precision/Heightened Curse).
+   * - Main active skill group (or standalone active skill): evaluates via `linked_supports`.
+   * - Non-main active damage group: evaluates with that group temporarily active via `applySkillGroupToBuild`.
+   */
   const handleRankRealSupports = async () => {
-    if (!activeSkillId || !catalog) return;
-    const useMinion =
-      (evalReport?.metrics.combined_dps ?? 0) < 1 &&
-      (evalReport?.metrics.minion_dps ?? 0) > 0;
-    const baseDps = useMinion
-      ? (evalReport?.metrics.minion_dps ?? 0)
-      : (evalReport?.metrics.combined_dps ?? 0);
-    const baseUnsup = evalReport?.coverage_gate.unsupported.length ?? 0;
-    const pool = catalog.supportSkills
-      .filter(
-        (s) =>
-          Boolean(s.base_id) &&
-          !linkedSet.has(s.id) &&
-          isSupportCompatibleWithSkill(s, activeSkillEntry),
-      )
-      .slice(0, 28);
+    if (!catalog) return;
+    const metric = effectiveRankMetric;
+    const pool = catalog.supportSkills.filter(
+      (s) =>
+        Boolean(s.base_id) &&
+        !inspectedLinkedSet.has(s.id) &&
+        isSupportCompatibleWithGroup(s),
+    );
+
+    const baseSpec =
+      inspectedGroup && !isInspectingMainGroup && !isBuffAuraGroup
+        ? applySkillGroupToBuild(build, inspectedGroup)
+        : cloneBuildSpec(build);
 
     setRankingSupports(true);
     try {
+      const baseRep =
+        inspectedGroup && !isInspectingMainGroup && !isBuffAuraGroup
+          ? await evalSpec(baseSpec)
+          : evalReport ?? (await evalSpec(baseSpec));
+      const baseVal = baseRep.metrics[metric] ?? 0;
+      const baseUnsup = baseRep.coverage_gate.unsupported.length;
+
       const results: RankedSupportRow[] = [];
       for (const sup of pool) {
-        const spec = cloneBuildSpec(build);
-        spec.linked_supports = [...(spec.linked_supports ?? []), sup.id];
+        const spec = cloneBuildSpec(baseSpec);
+        if (isBuffAuraGroup) {
+          const existing = spec.active_buff_supports ?? [];
+          const added: Array<[string, string]> = inspectedBuffIds.map((bf) => [
+            bf,
+            sup.id,
+          ]);
+          spec.active_buff_supports = [...existing, ...added];
+        } else {
+          spec.linked_supports = [...(spec.linked_supports ?? []), sup.id];
+        }
         try {
           const rep = await evalSpec(spec);
-          const afterDps = useMinion
-            ? (rep.metrics.minion_dps ?? baseDps)
-            : (rep.metrics.combined_dps ?? baseDps);
-          const delta = afterDps - baseDps;
-          const pct = baseDps > 0 ? (delta / baseDps) * 100 : 0;
+          const afterVal = rep.metrics[metric] ?? baseVal;
+          const delta = afterVal - baseVal;
+          const pct = baseVal > 0 ? (delta / baseVal) * 100 : 0;
           const addedUnsupported = Math.max(
             0,
             rep.coverage_gate.unsupported.length - baseUnsup,
@@ -293,7 +502,7 @@ export function SkillsPanel() {
           results.push({
             id: sup.id,
             name: localizeSkill(sup.id),
-            afterDps,
+            afterVal,
             delta,
             pct,
             complete: rep.complete,
@@ -303,7 +512,14 @@ export function SkillsPanel() {
           // ignore invalid single candidate
         }
       }
+      // Positive gains FIRST (clean before incomplete), then delta descending
       results.sort((a, b) => {
+        const aPos = a.delta > 1e-6;
+        const bPos = b.delta > 1e-6;
+        if (aPos !== bPos) return aPos ? -1 : 1;
+        if (aPos && bPos) {
+          if (Math.abs(b.delta - a.delta) > 1e-6) return b.delta - a.delta;
+        }
         if ((a.addedUnsupported === 0) !== (b.addedUnsupported === 0)) {
           return a.addedUnsupported === 0 ? -1 : 1;
         }
@@ -371,13 +587,42 @@ export function SkillsPanel() {
     );
   }
 
-  const activeSprite = resolveSkillSprite(
+  const inspectedSprite = resolveSkillSprite(
     manifest,
-    activeSkillId ?? undefined,
-    activeSkillEntry?.base_id,
+    inspectedPrimaryId ?? undefined,
+    inspectedPrimaryEntry?.base_id,
   );
   const activeBuffMap = new Map(build.active_buffs ?? []);
-  const linkedList = build.linked_supports ?? [];
+  const inspectedSupportList: Array<{
+    skillId: string;
+    level: number;
+    enabled: boolean;
+    gemIndex: number | null;
+  }> = inspectedGroup
+    ? inspectedGroup.gems
+        .map((g, idx) => ({ g, idx }))
+        .filter(({ g }) => g.isSupport && Boolean(g.skillId))
+        .map(({ g, idx }) => ({
+          skillId: g.skillId,
+          level: g.level,
+          enabled: g.enabled,
+          gemIndex: idx,
+        }))
+    : (build.linked_supports ?? []).map((supId) => ({
+        skillId: supId,
+        level: supportLevelMap.get(supId) ?? 1,
+        enabled: true,
+        gemIndex: null,
+      }));
+
+  const primaryGemIdx = inspectedGroup
+    ? inspectedGroup.gems.findIndex((g) => !g.isSupport)
+    : -1;
+  const headerMetricId: MetricId =
+    (evalReport?.metrics.combined_dps ?? 0) < 1 &&
+    (evalReport?.metrics.minion_dps ?? 0) > 0
+      ? "minion_dps"
+      : "combined_dps";
 
   return (
     <div className="space-y-5">
@@ -433,12 +678,17 @@ export function SkillsPanel() {
             <div className="divide-y divide-border">
               {skillGroups.length > 0 ? (
                 skillGroups.map((grp) => {
-                  const mainGem =
-                    grp.gems.find((g) => !g.isSupport) ?? grp.gems[0];
-                  const isActive = grp.id === activeSkillGroupId;
+                  const nonSupGems = grp.gems.filter((g) => !g.isSupport);
+                  const mainGem = nonSupGems[0] ?? grp.gems[0];
+                  const extraActiveCount = Math.max(
+                    0,
+                    nonSupGems.filter((g) => g.enabled).length - 1,
+                  );
                   const supCount = grp.gems.filter(
                     (g) => g.isSupport && g.enabled,
                   ).length;
+                  const isMainCalc = grp.id === activeSkillGroupId;
+                  const isInspected = grp.id === inspectedGroup?.id;
                   const skEntry = mainGem?.skillId
                     ? catalog?.skillById.get(mainGem.skillId)
                     : undefined;
@@ -448,11 +698,40 @@ export function SkillsPanel() {
                     skEntry?.base_id,
                   );
 
+                  const metaParts: string[] = [`Lv.${mainGem?.level ?? 20}`];
+                  if (extraActiveCount > 0) {
+                    metaParts.push(
+                      `${extraActiveCount} ${
+                        locale === "zh-TW"
+                          ? "技"
+                          : locale === "en"
+                            ? "gem"
+                            : "技"
+                      }`,
+                    );
+                  }
+                  metaParts.push(
+                    `${supCount} ${
+                      locale === "zh-TW" ? "輔" : locale === "en" ? "sup" : "辅"
+                    }`,
+                  );
+                  if (grp.slot) {
+                    metaParts.push(
+                      t("skills.grantedBy", {
+                        slot: SLOT_LABEL_KEYS[grp.slot]
+                          ? t(SLOT_LABEL_KEYS[grp.slot]!)
+                          : grp.slot,
+                      }),
+                    );
+                  } else if (grp.source?.startsWith("Tree:")) {
+                    metaParts.push(t("skills.grantedByTree"));
+                  }
+
                   return (
                     <div
                       key={grp.id}
                       className={`py-2.5 px-2 -mx-2 rounded-app-sm flex items-center gap-2 transition-colors ${
-                        isActive
+                        isInspected
                           ? "bg-accent/65 border border-primary/40"
                           : "hover:bg-surface-raised/60"
                       }`}
@@ -460,22 +739,29 @@ export function SkillsPanel() {
                       <button
                         type="button"
                         onClick={() => selectSkillGroup(grp.id)}
-                        title={t("skills.activeBadge")}
+                        title={
+                          isMainCalc
+                            ? t("skills.activeBadge")
+                            : t("skills.setAsMain")
+                        }
                         className={
-                          isActive
+                          isMainCalc
                             ? "text-primary shrink-0 cursor-pointer"
                             : "text-muted hover:text-primary shrink-0 cursor-pointer"
                         }
                       >
                         <StarIcon
                           className="size-3.5"
-                          fill={isActive ? "currentColor" : "none"}
+                          fill={isMainCalc ? "currentColor" : "none"}
                         />
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => selectSkillGroup(grp.id)}
+                        onClick={() => {
+                          setInspectedGroupId(grp.id);
+                          setRankedSupports(null);
+                        }}
                         className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                       >
                         {sprite ? (
@@ -493,15 +779,7 @@ export function SkillsPanel() {
                               : mainGem?.nameSpec || grp.label || grp.id}
                           </div>
                           <div className="text-[11px] text-muted truncate">
-                            Lv.{mainGem?.level ?? 20} · {supCount}{" "}
-                            {locale === "zh-TW" ? "輔" : locale === "en" ? "sup" : "辅"}
-                            {grp.slot
-                              ? ` · ${t("skills.grantedBy", {
-                                  slot: SLOT_LABEL_KEYS[grp.slot]
-                                    ? t(SLOT_LABEL_KEYS[grp.slot]!)
-                                    : grp.slot,
-                                })}`
-                              : ""}
+                            {metaParts.join(" · ")}
                           </div>
                         </div>
                       </button>
@@ -534,8 +812,12 @@ export function SkillsPanel() {
                     className="size-3.5 text-primary shrink-0"
                     fill="currentColor"
                   />
-                  {activeSprite ? (
-                    <ArtSprite manifest={manifest} frame={activeSprite} size={22} />
+                  {inspectedSprite ? (
+                    <ArtSprite
+                      manifest={manifest}
+                      frame={inspectedSprite}
+                      size={22}
+                    />
                   ) : null}
                   <span className="font-semibold text-fg truncate">
                     {localizeSkill(activeSkillId)}
@@ -670,32 +952,53 @@ export function SkillsPanel() {
           </section>
         </div>
 
-        {/* Right: Selected Skill Inspector + Linked Supports + Real Support Optimizer */}
+        {/* Right: Inspected Skill Group Editor + Socketed Gems + Linked Supports + Real Support Optimizer */}
         <div className="space-y-5 min-w-0">
-          {/* Active Gem Inspector */}
           <section className="rounded-app border border-border bg-surface p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                {activeSprite ? (
+                {inspectedSprite ? (
                   <ArtSprite
                     manifest={manifest}
-                    frame={activeSprite}
+                    frame={inspectedSprite}
                     size={40}
                     className="shrink-0 rounded-app-sm border border-border bg-bg p-0.5"
                   />
                 ) : null}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-fg truncate">
-                      {activeSkillId
-                        ? localizeSkill(activeSkillId)
+                      {inspectedPrimaryId
+                        ? localizeSkill(inspectedPrimaryId)
                         : t("overview.diagNoSkill")}
                     </h2>
-                    <Badge variant="primary">{t("skills.activeBadge")}</Badge>
+                    {isInspectingMainGroup ? (
+                      <Badge variant="primary">{t("skills.activeBadge")}</Badge>
+                    ) : inspectedGroup ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => selectSkillGroup(inspectedGroup.id)}
+                      >
+                        <StarIcon className="size-3" />
+                        {t("skills.setAsMain")}
+                      </Button>
+                    ) : null}
+                    {inspectedGroup?.slot ? (
+                      <Badge variant="neutral">
+                        {t("skills.grantedBy", {
+                          slot: SLOT_LABEL_KEYS[inspectedGroup.slot]
+                            ? t(SLOT_LABEL_KEYS[inspectedGroup.slot]!)
+                            : inspectedGroup.slot,
+                        })}
+                      </Badge>
+                    ) : inspectedGroup?.source?.startsWith("Tree:") ? (
+                      <Badge variant="neutral">{t("skills.grantedByTree")}</Badge>
+                    ) : null}
                   </div>
-                  {activeSkillEntry?.types ? (
+                  {inspectedPrimaryEntry?.types ? (
                     <div className="text-[11px] text-muted mt-0.5 truncate">
-                      {activeSkillEntry.types
+                      {inspectedPrimaryEntry.types
                         .filter((tp) => tp in SKILL_TAG_LABELS)
                         .slice(0, 8)
                         .map((tp) => {
@@ -714,19 +1017,21 @@ export function SkillsPanel() {
 
               <div className="text-right tabular-nums">
                 <div className="text-[11px] text-muted">
-                  {t("metric.combined_dps")}
+                  {activeSkillId && !isInspectingMainGroup
+                    ? `${localizeSkill(activeSkillId)} · ${t(`metric.${headerMetricId}` as TranslationKey)}`
+                    : t(`metric.${headerMetricId}` as TranslationKey)}
                 </div>
                 <div className="text-xl font-bold text-primary leading-tight">
                   {formatMetricValue(
-                    "combined_dps",
-                    evalReport?.metrics.combined_dps,
+                    headerMetricId,
+                    evalReport?.metrics[headerMetricId],
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Level / Quality / StatSet controls */}
-            {activeSkillId ? (
+            {/* Level / Quality / StatSet controls for the primary gem */}
+            {inspectedPrimaryId ? (
               <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border max-w-md">
                 <label className="flex flex-col gap-1 text-xs text-muted">
                   <span>{t("skills.level")}</span>
@@ -734,17 +1039,14 @@ export function SkillsPanel() {
                     type="number"
                     min={1}
                     max={40}
-                    value={String(activeSkillLevel)}
+                    value={String(
+                      inspectedPrimaryGem?.level ?? activeSkillLevel,
+                    )}
                     onValueChange={(v) => {
                       const lv = Math.max(1, Math.min(40, Number(v) || 1));
-                      if (selectedGroup) {
-                        updateSkillGroup(selectedGroup.id, (prev) => ({
-                          ...prev,
-                          gems: prev.gems.map((g) =>
-                            g.skillId === activeSkillId ? { ...g, level: lv } : g,
-                          ),
-                        }));
-                      } else {
+                      if (inspectedGroup && primaryGemIdx >= 0) {
+                        handleUpdateGroupGem(primaryGemIdx, { level: lv });
+                      } else if (activeSkillId) {
                         setMainSkill(activeSkillId, lv);
                       }
                     }}
@@ -757,18 +1059,13 @@ export function SkillsPanel() {
                     type="number"
                     min={0}
                     max={30}
-                    value={String(build.skill_quality ?? 0)}
+                    value={String(
+                      inspectedPrimaryGem?.quality ?? build.skill_quality ?? 0,
+                    )}
                     onValueChange={(v) => {
                       const q = Math.max(0, Math.min(30, Number(v) || 0));
-                      if (selectedGroup) {
-                        updateSkillGroup(selectedGroup.id, (prev) => ({
-                          ...prev,
-                          gems: prev.gems.map((g) =>
-                            g.skillId === activeSkillId
-                              ? { ...g, quality: q }
-                              : g,
-                          ),
-                        }));
+                      if (inspectedGroup && primaryGemIdx >= 0) {
+                        handleUpdateGroupGem(primaryGemIdx, { quality: q });
                       } else {
                         setSkillQuality(q);
                       }
@@ -782,13 +1079,197 @@ export function SkillsPanel() {
                     type="number"
                     min={0}
                     max={5}
-                    value={String(build.skill_set_index ?? 0)}
+                    value={String(
+                      inspectedPrimaryGem?.statSetIndex ??
+                        build.skill_set_index ??
+                        0,
+                    )}
                     onValueChange={(v) => {
                       const idx = Math.max(0, Math.min(5, Number(v) || 0));
-                      setSkillSetIndex(idx);
+                      if (inspectedGroup && primaryGemIdx >= 0) {
+                        handleUpdateGroupGem(primaryGemIdx, {
+                          statSetIndex: idx,
+                        });
+                      } else {
+                        setSkillSetIndex(idx);
+                      }
                     }}
                   />
                 </label>
+              </div>
+            ) : null}
+
+            {/* Socketed Active / Aura / Banner / Curse Gems inside Meta / Container / Multi-Skill Groups */}
+            {inspectedGroup && isMetaContainer ? (
+              <div className="pt-3 border-t border-border space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-fg">
+                    {t("skills.socketedSkillsTitle", {
+                      count: inspectedSocketedSkills.length,
+                    })}
+                  </h3>
+                </div>
+
+                {inspectedSocketedSkills.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {inspectedGroup.gems.map((gem, idx) => {
+                      if (gem.isSupport || idx === primaryGemIdx) return null;
+                      const canonId = canonicalBuffEffectId(
+                        gem.skillId,
+                        catalog,
+                      );
+                      const entry =
+                        catalog?.skillById.get(gem.skillId) ??
+                        catalog?.skillById.get(canonId);
+                      const sprite = resolveSkillSprite(
+                        manifest,
+                        gem.skillId,
+                        entry?.base_id,
+                      );
+                      const roleKey = gemRoleKey(entry);
+                      const isBuff = isBuffLikeSkill(gem.skillId, catalog);
+                      return (
+                        <div
+                          key={`${gem.skillId}-${idx}`}
+                          className={`flex items-center justify-between gap-2 rounded-app-sm border px-2.5 py-2 ${
+                            gem.enabled
+                              ? "border-primary/35 bg-accent/25"
+                              : "border-border bg-bg/40 opacity-60"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {sprite ? (
+                              <ArtSprite
+                                manifest={manifest}
+                                frame={sprite}
+                                size={24}
+                                className="shrink-0 rounded-[3px]"
+                              />
+                            ) : null}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-medium text-fg truncate">
+                                  {gem.skillId
+                                    ? localizeSkill(gem.skillId)
+                                    : gem.nameSpec}
+                                </span>
+                                <Badge variant={isBuff ? "primary" : "neutral"}>
+                                  {t(roleKey)}
+                                </Badge>
+                              </div>
+                              <div className="text-[11px] text-muted">
+                                Lv.{gem.level}
+                                {gem.quality > 0 ? ` · Q${gem.quality}%` : ""}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <input
+                              type="number"
+                              min={1}
+                              max={40}
+                              value={gem.level}
+                              title={t("skills.level")}
+                              onChange={(e) =>
+                                handleUpdateGroupGem(idx, {
+                                  level: Math.max(
+                                    1,
+                                    Math.min(40, Number(e.target.value) || 1),
+                                  ),
+                                })
+                              }
+                              className="w-11 h-6 rounded border border-border bg-surface px-1 text-center text-xs tabular-nums"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={30}
+                              value={gem.quality}
+                              title={t("skills.quality")}
+                              onChange={(e) =>
+                                handleUpdateGroupGem(idx, {
+                                  quality: Math.max(
+                                    0,
+                                    Math.min(30, Number(e.target.value) || 0),
+                                  ),
+                                })
+                              }
+                              className="w-11 h-6 rounded border border-border bg-surface px-1 text-center text-xs tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateGroupGem(idx, {
+                                  enabled: !gem.enabled,
+                                })
+                              }
+                              className={`text-[10px] px-1.5 py-0.5 rounded border cursor-pointer ${
+                                gem.enabled
+                                  ? "border-positive/40 text-positive bg-positive-bg/50"
+                                  : "border-border text-muted"
+                              }`}
+                            >
+                              {gem.enabled ? "ON" : "OFF"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveGroupGem(idx)}
+                              aria-label={t("skills.remove")}
+                              className="text-muted hover:text-negative cursor-pointer"
+                            >
+                              <Trash2Icon className="size-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {/* Add another socketed active/aura/banner/curse gem into this container group */}
+                <div className="space-y-1.5">
+                  <div className="relative">
+                    <SearchIcon className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      value={socketGemQuery}
+                      onValueChange={setSocketGemQuery}
+                      placeholder={t("skills.searchSocketedSkill")}
+                      className="pl-8"
+                    />
+                  </div>
+                  {socketGemQuery.trim().length > 0 ? (
+                    <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-app-sm border border-border bg-bg p-2">
+                      {filteredSocketableSkills.map((sk) => {
+                        const sprite = resolveSkillSprite(
+                          manifest,
+                          sk.id,
+                          sk.base_id,
+                        );
+                        return (
+                          <button
+                            key={sk.id}
+                            type="button"
+                            onClick={() => handleSocketSkillIntoGroup(sk)}
+                            className="flex items-center gap-2 rounded-app-sm border border-border/70 bg-surface px-2 py-1.5 text-left text-xs hover:border-primary/50 cursor-pointer"
+                          >
+                            {sprite ? (
+                              <ArtSprite
+                                manifest={manifest}
+                                frame={sprite}
+                                size={20}
+                              />
+                            ) : null}
+                            <span className="truncate flex-1 text-fg">
+                              {localizeSkill(sk.id)}
+                            </span>
+                            <PlusIcon className="size-3 text-primary shrink-0" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             ) : null}
 
@@ -796,7 +1277,9 @@ export function SkillsPanel() {
             <div className="pt-3 border-t border-border space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-fg">
-                  {t("skills.supportsTitle", { count: linkedList.length })}
+                  {t("skills.supportsTitle", {
+                    count: inspectedSupportList.length,
+                  })}
                 </h3>
                 <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
                   <input
@@ -809,22 +1292,23 @@ export function SkillsPanel() {
                 </label>
               </div>
 
-              {linkedList.length === 0 ? (
+              {inspectedSupportList.length === 0 ? (
                 <p className="text-xs text-muted">{t("skills.supportsEmpty")}</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {linkedList.map((supId) => {
-                    const entry = catalog?.skillById.get(supId);
+                  {inspectedSupportList.map((sup) => {
+                    const entry = catalog?.skillById.get(sup.skillId);
                     const sprite = resolveSkillSprite(
                       manifest,
-                      supId,
+                      sup.skillId,
                       entry?.base_id,
                     );
-                    const lv = supportLevelMap.get(supId) ?? 20;
                     return (
                       <div
-                        key={supId}
-                        className="flex items-center justify-between gap-2 rounded-app-sm border border-border bg-bg/60 px-2.5 py-2"
+                        key={`${sup.skillId}-${sup.gemIndex ?? "m"}`}
+                        className={`flex items-center justify-between gap-2 rounded-app-sm border border-border px-2.5 py-2 ${
+                          sup.enabled ? "bg-bg/60" : "bg-bg/30 opacity-60"
+                        }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           {sprite ? (
@@ -837,11 +1321,14 @@ export function SkillsPanel() {
                           ) : null}
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-fg truncate">
-                              {localizeSkill(supId)}
+                              {localizeSkill(sup.skillId)}
                             </div>
                             {entry?.support_text ? (
                               <div className="text-[11px] text-muted truncate">
-                                {translateSupport(supId, entry.support_text)}
+                                {translateSupport(
+                                  sup.skillId,
+                                  entry.support_text,
+                                )}
                               </div>
                             ) : null}
                           </div>
@@ -851,18 +1338,35 @@ export function SkillsPanel() {
                             type="number"
                             min={1}
                             max={30}
-                            value={lv}
+                            value={sup.level}
                             onChange={(e) =>
                               handleSetSupportLevel(
-                                supId,
-                                Number(e.target.value) || 20,
+                                sup.skillId,
+                                Number(e.target.value) || 1,
                               )
                             }
                             className="w-11 h-6 rounded border border-border bg-surface px-1 text-center text-xs tabular-nums"
                           />
+                          {sup.gemIndex !== null ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateGroupGem(sup.gemIndex!, {
+                                  enabled: !sup.enabled,
+                                })
+                              }
+                              className={`text-[10px] px-1.5 py-0.5 rounded border cursor-pointer ${
+                                sup.enabled
+                                  ? "border-positive/40 text-positive bg-positive-bg/50"
+                                  : "border-border text-muted"
+                              }`}
+                            >
+                              {sup.enabled ? "ON" : "OFF"}
+                            </button>
+                          ) : null}
                           <button
                             type="button"
-                            onClick={() => handleUnlinkSupport(supId)}
+                            onClick={() => handleUnlinkSupport(sup.skillId)}
                             aria-label={t("skills.remove")}
                             className="text-muted hover:text-negative cursor-pointer"
                           >
@@ -889,7 +1393,7 @@ export function SkillsPanel() {
                 {supportQuery.trim().length > 0 ? (
                   <div className="max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-app-sm border border-border bg-bg p-2">
                     {compatibleSupports.map((sup) => {
-                      const linked = linkedSet.has(sup.id);
+                      const linked = inspectedLinkedSet.has(sup.id);
                       const sprite = resolveSkillSprite(
                         manifest,
                         sup.id,
@@ -907,7 +1411,11 @@ export function SkillsPanel() {
                           className="flex items-center gap-2 rounded-app-sm border border-border/70 bg-surface px-2 py-1.5 text-left text-xs hover:border-primary/50 disabled:opacity-45 cursor-pointer"
                         >
                           {sprite ? (
-                            <ArtSprite manifest={manifest} frame={sprite} size={20} />
+                            <ArtSprite
+                              manifest={manifest}
+                              frame={sprite}
+                              size={20}
+                            />
                           ) : null}
                           <span className="truncate flex-1 text-fg">
                             {localizeSkill(sup.id)}
@@ -927,26 +1435,48 @@ export function SkillsPanel() {
           {/* Real Catalog Support Gem Optimizer */}
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-semibold text-fg flex items-center gap-1.5">
-                  <SparklesIcon className="size-4 text-primary" aria-hidden="true" />
+                  <SparklesIcon
+                    className="size-4 text-primary"
+                    aria-hidden="true"
+                  />
                   {t("skills.plannerTitle")}
                 </h2>
                 <p className="text-xs text-muted mt-0.5">
-                  {t("skills.plannerDesc")}
+                  {isBuffAuraGroup
+                    ? t("skills.plannerAuraHint")
+                    : t("skills.plannerMainHint")}
                 </p>
               </div>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={rankingSupports || !activeSkillId}
-                onClick={() => void handleRankRealSupports()}
-              >
-                {rankingSupports ? (
-                  <LoaderCircleIcon className="size-3.5 animate-spin" />
-                ) : null}
-                {rankingSupports ? t("skills.ranking") : t("skills.rankAction")}
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                <select
+                  aria-label={t("items.targetMetric")}
+                  value={effectiveRankMetric}
+                  onChange={(e) => {
+                    setRankMetric(e.target.value as MetricId);
+                    setRankedSupports(null);
+                  }}
+                  className="h-[var(--control-h)] rounded-app-sm border border-border bg-bg px-2 text-xs text-fg"
+                >
+                  {SUPPORT_RANK_METRICS.map((m) => (
+                    <option key={m} value={m}>
+                      {t(`metric.${m}` as TranslationKey)}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={rankingSupports || !inspectedPrimaryId}
+                  onClick={() => void handleRankRealSupports()}
+                >
+                  {rankingSupports ? (
+                    <LoaderCircleIcon className="size-3.5 animate-spin" />
+                  ) : null}
+                  {rankingSupports ? t("skills.ranking") : t("skills.rankAction")}
+                </Button>
+              </div>
             </div>
 
             {rankedSupports && rankedSupports.length > 0 ? (
@@ -978,10 +1508,14 @@ export function SkillsPanel() {
                         key={row.id}
                         className="h-[var(--row-h)] hover:bg-surface-raised/60"
                       >
-                        <td className="px-2.5 font-mono text-muted">{idx + 1}</td>
-                        <td className="px-2.5 font-medium text-fg">{row.name}</td>
+                        <td className="px-2.5 font-mono text-muted">
+                          {idx + 1}
+                        </td>
+                        <td className="px-2.5 font-medium text-fg">
+                          {row.name}
+                        </td>
                         <td className="px-2.5 text-right font-mono tabular-nums">
-                          {formatMetricValue("combined_dps", row.afterDps)}
+                          {formatMetricValue(effectiveRankMetric, row.afterVal)}
                         </td>
                         <td
                           className={`px-2.5 text-right font-mono tabular-nums font-medium ${
@@ -992,8 +1526,10 @@ export function SkillsPanel() {
                                 : "text-muted"
                           }`}
                         >
-                          {formatDelta(row.delta, "combined_dps")}{" "}
-                          <span className="opacity-80">({formatPct(row.pct)})</span>
+                          {formatDelta(row.delta, effectiveRankMetric)}{" "}
+                          <span className="opacity-80">
+                            ({formatPct(row.pct)})
+                          </span>
                         </td>
                         <td className="px-2.5">
                           {row.complete ? (
@@ -1019,7 +1555,7 @@ export function SkillsPanel() {
                           <Button
                             size="sm"
                             variant="outline"
-                            disabled={linkedSet.has(row.id)}
+                            disabled={inspectedLinkedSet.has(row.id)}
                             onClick={() => handleLinkSupport(row.id)}
                           >
                             {t("skills.applySupport")}
@@ -1030,6 +1566,8 @@ export function SkillsPanel() {
                   </tbody>
                 </table>
               </div>
+            ) : rankedSupports && rankedSupports.length === 0 ? (
+              <p className="text-xs text-muted">{t("skills.plannerNoGain")}</p>
             ) : null}
           </section>
         </div>

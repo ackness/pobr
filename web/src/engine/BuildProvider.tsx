@@ -38,19 +38,23 @@ import {
   normalizeApiBase,
 } from "./httpAdapter";
 import {
+  detectModLocale,
   parsePob2CodeMetadata,
   parseRawItemText,
   type ParsedItemMeta,
   type ParsedSkillGroup,
+  type WeaponSetHandSlots,
 } from "./pobXmlMeta";
 import {
   PAPER_SLOT_MAP,
   applyPatchesToBuild,
+  assignBasesToPaperSlots,
   clearPaperSlotBase,
   cloneBuildSpec,
   createBlankBuild,
   engineSlotForBase,
   hasBuildContent,
+  matchesSlotPacket,
   selectEvalMetrics,
   setPaperSlotBase,
   setPaperSlotPacket,
@@ -239,9 +243,11 @@ interface BuildContextValue {
   ) => void;
   vaultItems: ParsedItemMeta[];
   slotItemIds: Partial<Record<PaperSlotId, string>>;
+  weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots];
   jewelSocketItemIds: Record<number, string>;
   weaponSetNodes: [number[], number[], number[]];
   activeWeaponSet: 1 | 2 | 3;
+  switchWeaponSet: (set: 1 | 2 | 3) => Promise<void>;
   upsertVaultItem: (item: ParsedItemMeta, equipToSlot?: PaperSlotId) => void;
   deleteVaultItem: (itemId: string) => void;
   customModsText: string;
@@ -382,6 +388,128 @@ function detectEnemyTier(sc: ScenarioSpec | undefined): EnemyTierId {
   return "mapping";
 }
 
+/** Maps PoB2 reservation skill IDs (e.g. `WarBannerReservationPlayer`) to canonical buff IDs (`WarBannerPlayer`). */
+export function canonicalBuffEffectId(
+  skillId: string,
+  catalog: CatalogIndex | null,
+): string {
+  if (skillId.endsWith("ReservationPlayer")) {
+    const candidate = `${skillId.slice(0, -"ReservationPlayer".length)}Player`;
+    const entry = catalog?.skillById.get(candidate);
+    if (entry?.types?.includes("Banner")) return candidate;
+  }
+  return skillId;
+}
+
+/** Returns true when a skill acts as a persistent buff, aura, herald, banner, or curse in `active_buffs`. */
+export function isBuffLikeSkill(
+  skillId: string,
+  catalog: CatalogIndex | null,
+): boolean {
+  const eff = canonicalBuffEffectId(skillId, catalog);
+  const entry = catalog?.skillById.get(eff);
+  if (!entry || entry.is_support) return false;
+  const types = entry.types ?? [];
+  if (types.includes("Meta") || types.includes("CreatesMinion")) return false;
+  return (
+    types.includes("Herald") ||
+    types.includes("AppliesCurse") ||
+    types.includes("Banner") ||
+    types.includes("Aura") ||
+    (types.includes("Buff") && types.includes("Persistent"))
+  );
+}
+
+/** Extracts enabled canonical buff/aura/curse gems and linked supports owned by a skill group. */
+function extractGroupBuffs(
+  group: ParsedSkillGroup | null | undefined,
+  catalog: CatalogIndex | null,
+): {
+  buffs: Array<{ id: string; level: number; quality: number }>;
+  supports: string[];
+} {
+  if (!group || !group.enabled) return { buffs: [], supports: [] };
+  const buffs: Array<{ id: string; level: number; quality: number }> = [];
+  const supports: string[] = [];
+  const seen = new Set<string>();
+  for (const g of group.gems) {
+    if (!g.enabled || !g.skillId) continue;
+    if (g.isSupport) {
+      supports.push(g.skillId);
+      continue;
+    }
+    if (!isBuffLikeSkill(g.skillId, catalog)) continue;
+    const eff = canonicalBuffEffectId(g.skillId, catalog);
+    if (seen.has(eff)) continue;
+    seen.add(eff);
+    buffs.push({ id: eff, level: g.level, quality: g.quality });
+  }
+  return { buffs, supports };
+}
+
+/** Incrementally syncs buff/aura/curse gems & their linked supports when a skill group is edited/toggled/removed. */
+function syncGroupBuffsToBuild(
+  prev: BuildSpec,
+  oldGroup: ParsedSkillGroup | null | undefined,
+  newGroup: ParsedSkillGroup | null | undefined,
+  allNextGroups: readonly ParsedSkillGroup[],
+  catalog: CatalogIndex | null,
+): BuildSpec {
+  const prevInfo = extractGroupBuffs(oldGroup, catalog);
+  const nextInfo = extractGroupBuffs(newGroup, catalog);
+  if (
+    prevInfo.buffs.length === 0 &&
+    nextInfo.buffs.length === 0
+  ) {
+    return prev;
+  }
+  const next = cloneBuildSpec(prev);
+  const affectedIds = new Set<string>([
+    ...prevInfo.buffs.map((b) => b.id),
+    ...nextInfo.buffs.map((b) => b.id),
+  ]);
+
+  // Recompute final state for affected buff IDs across all enabled skill groups (preserving manual buffs).
+  const rebuiltBuffs = new Map<string, { level: number; quality: number }>();
+  const rebuiltSupports: Array<[string, string]> = [];
+  const supSeen = new Set<string>();
+  for (const grp of allNextGroups) {
+    const info = extractGroupBuffs(grp, catalog);
+    for (const b of info.buffs) {
+      if (!affectedIds.has(b.id)) continue;
+      const cur = rebuiltBuffs.get(b.id);
+      if (!cur || b.level > cur.level) {
+        rebuiltBuffs.set(b.id, { level: b.level, quality: b.quality });
+      }
+      for (const sup of info.supports) {
+        const key = `${b.id}:${sup}`;
+        if (!supSeen.has(key)) {
+          supSeen.add(key);
+          rebuiltSupports.push([b.id, sup]);
+        }
+      }
+    }
+  }
+
+  next.active_buffs = [
+    ...(next.active_buffs ?? []).filter(([id]) => !affectedIds.has(id)),
+    ...[...rebuiltBuffs.entries()].map(
+      ([id, v]): [string, number] => [id, v.level],
+    ),
+  ];
+  next.active_buff_qualities = [
+    ...(next.active_buff_qualities ?? []).filter(([id]) => !affectedIds.has(id)),
+    ...[...rebuiltBuffs.entries()]
+      .filter(([, v]) => v.quality > 0)
+      .map(([id, v]): [string, number] => [id, v.quality]),
+  ];
+  next.active_buff_supports = [
+    ...(next.active_buff_supports ?? []).filter(([id]) => !affectedIds.has(id)),
+    ...rebuiltSupports,
+  ];
+  return next;
+}
+
 /** Synchronizes a chosen ParsedSkillGroup into `BuildSpec`'s active skill, minion/squire, & linked supports. */
 export function applySkillGroupToBuild(
   prev: BuildSpec,
@@ -517,6 +645,11 @@ export function BuildProvider({
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
   const vaultItems = activeStage.vaultItems ?? [];
   const slotItemIds = activeStage.slotItemIds ?? {};
+  const weaponSetSlotIds: [
+    WeaponSetHandSlots,
+    WeaponSetHandSlots,
+    WeaponSetHandSlots,
+  ] = activeStage.weaponSetSlotIds ?? [{}, {}, {}];
   const jewelSocketItemIds = activeStage.jewelSocketItemIds ?? {};
   const weaponSetNodes: [number[], number[], number[]] =
     activeStage.weaponSetNodes ?? [[], [], []];
@@ -1099,40 +1232,65 @@ export function BuildProvider({
   const removeSkillGroup = useCallback(
     (groupId: string) => {
       updateStage((stage) => {
+        const removed = (stage.skillGroups ?? []).find((g) => g.id === groupId);
         const rem = (stage.skillGroups ?? []).filter((g) => g.id !== groupId);
         const nextActive =
           stage.activeSkillGroupId === groupId
             ? (rem[0]?.id ?? null)
             : stage.activeSkillGroupId;
         const activeGrp = rem.find((g) => g.id === nextActive);
+        let nextBuild = syncGroupBuffsToBuild(
+          stage.build,
+          removed,
+          null,
+          rem,
+          catalog,
+        );
+        if (stage.activeSkillGroupId === groupId && activeGrp) {
+          nextBuild = applySkillGroupToBuild(nextBuild, activeGrp);
+        }
         return {
           ...stage,
           skillGroups: rem,
           activeSkillGroupId: nextActive,
-          build: activeGrp
-            ? applySkillGroupToBuild(stage.build, activeGrp)
-            : stage.build,
+          build: nextBuild,
         };
       });
     },
-    [updateStage],
+    [catalog, updateStage],
   );
 
   const toggleSkillGroupEnabled = useCallback(
     (groupId: string) => {
-      updateStage((stage) => ({
-        ...stage,
-        skillGroups: (stage.skillGroups ?? []).map((g) =>
-          g.id === groupId ? { ...g, enabled: !g.enabled } : g,
-        ),
-      }));
+      updateStage((stage) => {
+        const oldGrp = (stage.skillGroups ?? []).find((g) => g.id === groupId);
+        let newGrp: ParsedSkillGroup | null = null;
+        const nextGroups = (stage.skillGroups ?? []).map((g) => {
+          if (g.id !== groupId) return g;
+          newGrp = { ...g, enabled: !g.enabled };
+          return newGrp;
+        });
+        const nextBuild = syncGroupBuffsToBuild(
+          stage.build,
+          oldGrp,
+          newGrp,
+          nextGroups,
+          catalog,
+        );
+        return {
+          ...stage,
+          skillGroups: nextGroups,
+          build: nextBuild,
+        };
+      });
     },
-    [updateStage],
+    [catalog, updateStage],
   );
 
   const updateSkillGroup = useCallback(
     (groupId: string, updater: (prev: ParsedSkillGroup) => ParsedSkillGroup) => {
       updateStage((stage) => {
+        const oldGrp = (stage.skillGroups ?? []).find((g) => g.id === groupId);
         let updatedGrp: ParsedSkillGroup | null = null;
         const nextGroups = (stage.skillGroups ?? []).map((g) => {
           if (g.id !== groupId) return g;
@@ -1140,17 +1298,24 @@ export function BuildProvider({
           return updatedGrp;
         });
         const isCurrent = stage.activeSkillGroupId === groupId;
+        let nextBuild = syncGroupBuffsToBuild(
+          stage.build,
+          oldGrp,
+          updatedGrp,
+          nextGroups,
+          catalog,
+        );
+        if (isCurrent && updatedGrp) {
+          nextBuild = applySkillGroupToBuild(nextBuild, updatedGrp);
+        }
         return {
           ...stage,
           skillGroups: nextGroups,
-          build:
-            isCurrent && updatedGrp
-              ? applySkillGroupToBuild(stage.build, updatedGrp)
-              : stage.build,
+          build: nextBuild,
         };
       });
     },
-    [updateStage],
+    [catalog, updateStage],
   );
 
   const upsertVaultItem = useCallback(
@@ -1324,6 +1489,7 @@ export function BuildProvider({
         vaultItems: xmlMeta?.items ?? [],
         slotItemIds: xmlMeta?.slotItemIds ?? {},
         slotItemTexts: {},
+        weaponSetSlotIds: xmlMeta?.weaponSetSlotIds ?? [{}, {}, {}],
         jewelSocketItemIds: xmlMeta?.jewelSocketItemIds ?? {},
         weaponSetNodes: xmlMeta?.weaponSetNodes ?? [[], [], []],
         activeWeaponSet: xmlMeta?.activeWeaponSet ?? 1,
@@ -1573,6 +1739,35 @@ export function BuildProvider({
     [updateStage],
   );
 
+function syncActiveWeaponSetHand(
+  stage: BuildStageEntry,
+  paperSlot: PaperSlotId,
+  itemId: string | undefined,
+): [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] | undefined {
+  if (paperSlot !== "weapon1" && paperSlot !== "weapon2") {
+    return stage.weaponSetSlotIds;
+  }
+  const next: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] = [
+    { ...(stage.weaponSetSlotIds?.[0] ?? {}) },
+    { ...(stage.weaponSetSlotIds?.[1] ?? {}) },
+    { ...(stage.weaponSetSlotIds?.[2] ?? {}) },
+  ];
+  const idx = (stage.activeWeaponSet ?? 1) - 1;
+  const entry = next[idx]!;
+  if (paperSlot === "weapon1") {
+    entry.weapon1 = itemId;
+    delete entry.w1Base;
+    delete entry.w1ArmourOverride;
+    delete entry.w1Packets;
+  } else {
+    entry.weapon2 = itemId;
+    delete entry.w2Base;
+    delete entry.w2ArmourOverride;
+    delete entry.w2Packets;
+  }
+  return next;
+}
+
   const equipPaperSlotBase = useCallback(
     (paperSlot: PaperSlotId, baseId: string) => {
       const clean = baseId.trim();
@@ -1598,6 +1793,7 @@ export function BuildProvider({
           ...stage,
           slotItemIds: nextSlots,
           slotItemTexts: nextTexts,
+          weaponSetSlotIds: syncActiveWeaponSetHand(stage, paperSlot, undefined),
           build: setPaperSlotBase(stripped, paperSlot, clean, catalog?.baseById),
         };
       });
@@ -1617,6 +1813,7 @@ export function BuildProvider({
           ...stage,
           slotItemIds: nextSlots,
           slotItemTexts: nextTexts,
+          weaponSetSlotIds: syncActiveWeaponSetHand(stage, paperSlot, undefined),
           build: clearPaperSlotBase(
             stage.build,
             paperSlot,
@@ -1695,16 +1892,367 @@ export function BuildProvider({
         });
         const nextVault = hasTarget ? updatedVault : [parsedMeta, ...updatedVault];
 
+        const nextSlots = { ...(stage.slotItemIds ?? {}), [paperSlot]: targetItemId };
+        const nextWsSlotIds = syncActiveWeaponSetHand(
+          stage,
+          paperSlot,
+          targetItemId,
+        );
+
         return {
           ...stage,
           build: next,
           vaultItems: nextVault,
-          slotItemIds: { ...(stage.slotItemIds ?? {}), [paperSlot]: targetItemId },
+          slotItemIds: nextSlots,
+          weaponSetSlotIds: nextWsSlotIds,
           slotItemTexts: { ...(stage.slotItemTexts ?? {}), [paperSlot]: rawText },
         };
       });
     },
     [catalog, localizeBase, updateStage],
+  );
+
+  const decodeItemText = useCallback(
+    async (text: string, itemLocale: Locale, slot: SlotKind) => {
+      if (!adapter.decodeItemText) {
+        throw new Error("Item text decoding requires WASM worker or compatible API");
+      }
+      const lines = text.split("\n");
+      const cjkIdx: number[] = [];
+      const enIdx: number[] = [];
+      lines.forEach((line, i) => {
+        if (!line.trim()) return;
+        if (/[\u4e00-\u9fff]/.test(line)) cjkIdx.push(i);
+        else enIdx.push(i);
+      });
+      if (cjkIdx.length > 0 && enIdx.length > 0) {
+        const cjkLoc: Locale =
+          itemLocale === "zh-TW" ? "zh-TW" : locale === "zh-TW" ? "zh-TW" : "zh-CN";
+        const [enRes, cjkRes] = await Promise.all([
+          adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot),
+          adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot),
+        ]);
+        const merged: LineDecode[] = new Array(lines.length);
+        enIdx.forEach((orig, k) => {
+          if (enRes[k]) merged[orig] = enRes[k]!;
+        });
+        cjkIdx.forEach((orig, k) => {
+          if (cjkRes[k]) merged[orig] = cjkRes[k]!;
+        });
+        return merged.filter(Boolean);
+      }
+      return adapter.decodeItemText(text, itemLocale, slot);
+    },
+    [adapter, locale],
+  );
+
+  const switchWeaponSet = useCallback(
+    async (targetSet: 1 | 2 | 3) => {
+      const stage = activeStageRef.current;
+      const prevSet: 1 | 2 | 3 = stage.activeWeaponSet ?? 1;
+      if (prevSet === targetSet) return;
+
+      const wsSlots: [
+        WeaponSetHandSlots,
+        WeaponSetHandSlots,
+        WeaponSetHandSlots,
+      ] = [
+        { ...(stage.weaponSetSlotIds?.[0] ?? {}) },
+        { ...(stage.weaponSetSlotIds?.[1] ?? {}) },
+        { ...(stage.weaponSetSlotIds?.[2] ?? {}) },
+      ];
+      // Losslessly stash outgoing weapon1/weapon2 exact bases, armour overrides & packets so I -> II -> I is bit-exact!
+      const assignedNow = assignBasesToPaperSlots(
+        stage.build.equipped_bases,
+        catalog?.baseById,
+      );
+      const collectHandPackets = (
+        hand: "weapon1" | "weapon2",
+        itemId: string | undefined,
+      ): SourcePacket[] =>
+        (stage.build.packets ?? [])
+          .filter((p) => matchesSlotPacket(p.instance_id, hand, itemId))
+          .map((p) => structuredClone(p));
+      const findArmourOverride = (
+        binding: { slot: SlotKind; baseId: string } | undefined,
+      ): [SlotKind, string, [number, number, number, number]] | undefined => {
+        if (!binding) return undefined;
+        const hit = stage.build.item_armour_overrides?.find(
+          ([s, oid]) => s === binding.slot && oid === binding.baseId,
+        );
+        return hit
+          ? [hit[0], hit[1], [...hit[2]] as [number, number, number, number]]
+          : undefined;
+      };
+
+      const outW1 = stage.slotItemIds?.weapon1 ?? wsSlots[prevSet - 1]?.weapon1;
+      const outW2 = stage.slotItemIds?.weapon2 ?? wsSlots[prevSet - 1]?.weapon2;
+      const b1 = assignedNow.get("weapon1");
+      const b2 = assignedNow.get("weapon2");
+      wsSlots[prevSet - 1] = {
+        weapon1: outW1,
+        weapon2: outW2,
+        w1Base: b1 ? [b1.slot, b1.baseId] : undefined,
+        w2Base: b2 ? [b2.slot, b2.baseId] : undefined,
+        w1ArmourOverride: findArmourOverride(b1),
+        w2ArmourOverride: findArmourOverride(b2),
+        w1Packets: collectHandPackets("weapon1", outW1),
+        w2Packets: collectHandPackets("weapon2", outW2),
+      };
+      const incoming = wsSlots[targetSet - 1] ?? {};
+      const vaultById = new Map((stage.vaultItems ?? []).map((v) => [v.id, v]));
+
+      const normalizeLineForDecode = (line: string) =>
+        line
+          .replace(/^\{[^}]+\}\s*/g, "")
+          .replace(
+            /\(\s*([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\s*\)/g,
+            (_, a: string, b: string) =>
+              String(Math.round(((Number(a) + Number(b)) / 2) * 10) / 10),
+          )
+          .trim();
+
+      const parseHeaderDefences = (
+        props: ReadonlyArray<{ label: string; value: string }>,
+      ): [number, number, number, number] | null => {
+        const def: [number, number, number, number] = [0, 0, 0, 0];
+        for (const p of props) {
+          const n = Number.parseFloat(p.value.replace(/[^\d.]/g, ""));
+          if (!Number.isFinite(n) || n <= 0) continue;
+          const k = p.label.toLowerCase();
+          if (k === "armour" || k === "护甲" || k === "護甲") def[0] = n;
+          else if (
+            k === "evasion" ||
+            k === "evasion rating" ||
+            k === "闪避值" ||
+            k === "閃避值"
+          ) {
+            def[1] = n;
+          } else if (
+            k === "energy shield" ||
+            k === "能量护盾" ||
+            k === "能量護盾"
+          ) {
+            def[2] = n;
+          } else if (
+            k === "block chance" ||
+            k === "chance to block" ||
+            k === "格挡几率" ||
+            k === "格擋機率"
+          ) {
+            def[3] = n;
+          }
+        }
+        return def.some((v) => v > 0) ? def : null;
+      };
+
+      const resolveHand = async (
+        hand: "weapon1" | "weapon2",
+        itemId: string | undefined,
+        stashedBase: [SlotKind, string] | undefined,
+        stashedArmourOverride:
+          | [SlotKind, string, [number, number, number, number]]
+          | undefined,
+        stashedPackets: SourcePacket[] | undefined,
+      ): Promise<{
+        itemId?: string;
+        slot?: SlotKind;
+        baseId: string | null;
+        armourOverride?: [SlotKind, string, [number, number, number, number]];
+        rawText?: string;
+        packets: SourcePacket[];
+      }> => {
+        if (!itemId && !stashedBase) return { baseId: null, packets: [] };
+        const item = itemId ? vaultById.get(itemId) : undefined;
+        if (stashedBase || (stashedPackets && stashedPackets.length > 0)) {
+          return {
+            itemId,
+            slot: stashedBase?.[0],
+            baseId: stashedBase?.[1] ?? null,
+            armourOverride: stashedArmourOverride
+              ? [
+                  stashedArmourOverride[0],
+                  stashedArmourOverride[1],
+                  [...stashedArmourOverride[2]] as [
+                    number,
+                    number,
+                    number,
+                    number,
+                  ],
+                ]
+              : undefined,
+            rawText: item?.rawText,
+            packets: stashedPackets
+              ? stashedPackets.map((p) => structuredClone(p))
+              : [],
+          };
+        }
+        if (!item) return { baseId: null, packets: [] };
+        const low = item.baseName.trim().toLowerCase();
+        const baseHit = catalog?.raw.bases.find(
+          (b) =>
+            !b.id.includes("Gamble") &&
+            (b.name.toLowerCase() === low ||
+              localizeBase(b.id).toLowerCase() === low),
+        );
+        const baseId = baseHit?.id ?? null;
+        const equipSlot: SlotKind =
+          hand === "weapon1" ? "weapon_main" : "weapon_off";
+        const engSlot = baseId
+          ? engineSlotForBase(hand, baseId, catalog?.baseById)
+          : equipSlot;
+        const headerDef = parseHeaderDefences(item.properties ?? []);
+        const armourOverride:
+          | [SlotKind, string, [number, number, number, number]]
+          | undefined =
+          baseId && headerDef ? [equipSlot, baseId, headerDef] : undefined;
+        const modLines = [...item.implicits, ...item.explicits]
+          .map(normalizeLineForDecode)
+          .filter(
+            (l) =>
+              l.length > 0 && !/^(Bonded:|Grants Skill:|Allocates )/i.test(l),
+          );
+        const modLocale = detectModLocale(modLines.join("\n"), locale);
+        let slots: SourceSlot[] = [];
+        if (modLines.length > 0) {
+          try {
+            const decoded = await decodeItemText(
+              modLines.join("\n"),
+              modLocale,
+              engSlot,
+            );
+            slots = decoded.flatMap((d) =>
+              d.status === "resolved" ? d.slots : [],
+            );
+          } catch {
+            // Keep base swap even if optional decoder is unavailable
+          }
+        }
+        return {
+          itemId,
+          slot: equipSlot,
+          baseId,
+          armourOverride,
+          rawText: item.rawText,
+          packets:
+            slots.length > 0
+              ? [
+                  {
+                    instance_id: `ui_slot:${hand}`,
+                    domain: {
+                      kind: "clipboard",
+                      slot: engSlot,
+                      locale: modLocale,
+                    },
+                    slots,
+                    provenance: {
+                      entity_id: baseId ?? item.title,
+                      origin: "authored",
+                      raw_text: item.rawText,
+                    },
+                  },
+                ]
+              : [],
+        };
+      };
+
+      const [h1, h2] = await Promise.all([
+        resolveHand(
+          "weapon1",
+          incoming.weapon1,
+          incoming.w1Base,
+          incoming.w1ArmourOverride,
+          incoming.w1Packets,
+        ),
+        resolveHand(
+          "weapon2",
+          incoming.weapon2,
+          incoming.w2Base,
+          incoming.w2ArmourOverride,
+          incoming.w2Packets,
+        ),
+      ]);
+
+      updateStage((cur) => {
+        let nextBuild = cloneBuildSpec(cur.build);
+        const nextSlotIds = { ...(cur.slotItemIds ?? {}) };
+        const nextSlotTexts = { ...(cur.slotItemTexts ?? {}) };
+
+        for (const [hand, res] of [
+          ["weapon1", h1] as const,
+          ["weapon2", h2] as const,
+        ]) {
+          const prevId = cur.slotItemIds?.[hand];
+          if (!res.itemId && !res.baseId) {
+            nextBuild = clearPaperSlotBase(
+              nextBuild,
+              hand,
+              catalog?.baseById,
+              prevId,
+            );
+            delete nextSlotIds[hand];
+            delete nextSlotTexts[hand];
+          } else {
+            nextBuild = res.baseId
+              ? setPaperSlotBase(
+                  nextBuild,
+                  hand,
+                  res.baseId,
+                  catalog?.baseById,
+                  res.slot,
+                )
+              : clearPaperSlotBase(nextBuild, hand, catalog?.baseById, prevId);
+            if (res.armourOverride) {
+              const [os, oid, odef] = res.armourOverride;
+              nextBuild.item_armour_overrides = [
+                ...(nextBuild.item_armour_overrides ?? []).filter(
+                  ([s, id]) => !(s === os && id === oid),
+                ),
+                [os, oid, [...odef] as [number, number, number, number]],
+              ];
+            }
+            // Strip outgoing packets for this hand and restore all incoming packets losslessly!
+            nextBuild = setPaperSlotPacket(nextBuild, hand, null, prevId);
+            if (res.packets.length > 0) {
+              nextBuild.packets = [...(nextBuild.packets ?? []), ...res.packets];
+            }
+            if (res.itemId) nextSlotIds[hand] = res.itemId;
+            else delete nextSlotIds[hand];
+            if (res.rawText) nextSlotTexts[hand] = res.rawText;
+            else delete nextSlotTexts[hand];
+          }
+        }
+
+        const sc = { ...(nextBuild.scenario ?? {}) };
+        const conds: NonNullable<typeof sc.conditions> = (
+          sc.conditions ?? []
+        ).filter((c) => c !== "weapon_set_one" && c !== "weapon_set_two");
+        if (targetSet === 1) conds.push("weapon_set_one");
+        else if (targetSet === 2) conds.push("weapon_set_two");
+        sc.conditions = conds;
+        nextBuild.scenario = sc;
+
+        const nextVault = (cur.vaultItems ?? []).map((v) => {
+          if (v.id === h1.itemId) return { ...v, assignedSlot: "weapon1" as PaperSlotId };
+          if (v.id === h2.itemId) return { ...v, assignedSlot: "weapon2" as PaperSlotId };
+          if (v.assignedSlot === "weapon1" || v.assignedSlot === "weapon2") {
+            return { ...v, assignedSlot: undefined };
+          }
+          return v;
+        });
+
+        return {
+          ...cur,
+          activeWeaponSet: targetSet,
+          weaponSetSlotIds: wsSlots,
+          slotItemIds: nextSlotIds,
+          slotItemTexts: nextSlotTexts,
+          vaultItems: nextVault,
+          build: nextBuild,
+        };
+      });
+    },
+    [catalog, localizeBase, locale, decodeItemText, updateStage],
   );
 
   const updateScenario = useCallback(
@@ -1760,40 +2308,6 @@ export function BuildProvider({
       );
     },
     [commitBuild],
-  );
-
-  const decodeItemText = useCallback(
-    async (text: string, itemLocale: Locale, slot: SlotKind) => {
-      if (!adapter.decodeItemText) {
-        throw new Error("Item text decoding requires WASM worker or compatible API");
-      }
-      const lines = text.split("\n");
-      const cjkIdx: number[] = [];
-      const enIdx: number[] = [];
-      lines.forEach((line, i) => {
-        if (!line.trim()) return;
-        if (/[\u4e00-\u9fff]/.test(line)) cjkIdx.push(i);
-        else enIdx.push(i);
-      });
-      if (cjkIdx.length > 0 && enIdx.length > 0) {
-        const cjkLoc: Locale =
-          itemLocale === "zh-TW" ? "zh-TW" : locale === "zh-TW" ? "zh-TW" : "zh-CN";
-        const [enRes, cjkRes] = await Promise.all([
-          adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot),
-          adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot),
-        ]);
-        const merged: LineDecode[] = new Array(lines.length);
-        enIdx.forEach((orig, k) => {
-          if (enRes[k]) merged[orig] = enRes[k]!;
-        });
-        cjkIdx.forEach((orig, k) => {
-          if (cjkRes[k]) merged[orig] = cjkRes[k]!;
-        });
-        return merged.filter(Boolean);
-      }
-      return adapter.decodeItemText(text, itemLocale, slot);
-    },
-    [adapter, locale],
   );
 
   const evalBatch = useCallback(
@@ -1939,9 +2453,11 @@ export function BuildProvider({
       updateSkillGroup,
       vaultItems,
       slotItemIds,
+      weaponSetSlotIds,
       jewelSocketItemIds,
       weaponSetNodes,
       activeWeaponSet,
+      switchWeaponSet,
       upsertVaultItem,
       deleteVaultItem,
       customModsText,
@@ -2060,9 +2576,11 @@ export function BuildProvider({
       updateSkillGroup,
       vaultItems,
       slotItemIds,
+      weaponSetSlotIds,
       jewelSocketItemIds,
       weaponSetNodes,
       activeWeaponSet,
+      switchWeaponSet,
       upsertVaultItem,
       deleteVaultItem,
       customModsText,

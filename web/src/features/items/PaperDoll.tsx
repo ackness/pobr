@@ -54,6 +54,10 @@ export function PaperDoll({
     vaultItems,
     slotItemIds,
     slotItemTexts,
+    weaponSetSlotIds,
+    weaponSetNodes,
+    activeWeaponSet,
+    switchWeaponSet,
   } = useBuild();
   const [showLimbs, setShowLimbs] = useState(false);
   const [showSquire, setShowSquire] = useState(false);
@@ -215,8 +219,55 @@ export function PaperDoll({
     );
   };
 
+  const hasSet3 = Boolean(
+    weaponSetSlotIds[2]?.weapon1 ||
+      weaponSetSlotIds[2]?.weapon2 ||
+      weaponSetNodes[2]?.length,
+  );
+  const visibleWeaponSets: Array<1 | 2 | 3> = hasSet3 ? [1, 2, 3] : [1, 2];
+
   return (
     <div className="flex flex-col gap-3">
+      {/* Weapon Set I / II / III Switcher (syncs Weapon 1/2 Swap & Set 3 live!) */}
+      <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-muted">
+          {t("items.weaponSet")}
+        </span>
+        <div className="flex items-center gap-1">
+          {visibleWeaponSets.map((ws) => {
+            const active = activeWeaponSet === ws;
+            const hasGear = Boolean(
+              weaponSetSlotIds[ws - 1]?.weapon1 ||
+                weaponSetSlotIds[ws - 1]?.weapon2,
+            );
+            const roman = ws === 1 ? "I" : ws === 2 ? "II" : "III";
+            const accent =
+              ws === 1 ? "#38bdf8" : ws === 2 ? "#fb923c" : "#f8fafc";
+            return (
+              <button
+                key={ws}
+                type="button"
+                onClick={() => void switchWeaponSet(ws)}
+                className={
+                  active
+                    ? "h-6 px-2.5 rounded-app-sm border border-primary/60 bg-accent text-accent-fg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    : "h-6 px-2.5 rounded-app-sm border border-border bg-bg/60 text-xs text-muted hover:text-fg hover:border-border-strong inline-flex items-center gap-1.5 cursor-pointer"
+                }
+              >
+                <span
+                  className="size-1.5 rounded-full"
+                  style={{
+                    backgroundColor: accent,
+                    opacity: active || hasGear ? 1 : 0.35,
+                  }}
+                />
+                <span>{roman}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Main PoE2 8×7 PaperDoll */}
       <div className="poe-paper-doll rounded-app border border-border bg-surface p-2.5">
         {bodySlots.map((meta) => renderSlotCell(meta))}

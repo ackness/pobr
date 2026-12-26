@@ -78,7 +78,8 @@ const BUFF_SUP_PLAYER_MAP: &str = concat!(
     "support_tempered_valour_%_armour_to_apply_to_elemental_damage:armour_%_applies_to_fire_cold_lightning_damage|",
     "support_tempered_valour_deflection_rating_%_of_evasion_rating:base_deflection_rating_%_of_evasion_rating|",
     "support_precision_accuracy_rating_+%:accuracy_rating_+%|",
-    "support_herbalism_flask_life_recovery_+%:flask_life_to_recover_+%"
+    "support_herbalism_life_recovery_+%_from_life_flasks:flask_life_to_recover_+%|",
+    "support_thorns_spirit_cost_thorns_damage_+%:thorns_damage_+%"
 );
 
 const OFF_HAND_SHIELD_STATS: [&str; 6] = [
@@ -1671,6 +1672,8 @@ impl<'a> ResolveCtx<'a> {
         for (eff, base_lvl) in self.out.active_buffs.clone() {
             let mut lvl = base_lvl;
             let mut q_bonus = 0u16;
+            let mut sup_aura_eff = 0.0_f64;
+            let mut herald_eff_mult = 1.0_f64;
             if let Some(sups) = buff_sup_map.get(&eff)
                 && let Some(bss) = pack.primary_skill_set(&eff)
             {
@@ -1698,8 +1701,24 @@ impl<'a> ResolveCtx<'a> {
                             {
                                 lvl = lvl.saturating_add((*v).max(0.0) as u16)
                             }
+                            "supported_physical_skill_gem_level_+"
+                                if has_ci(&bss.skill_types, "Physical") =>
+                            {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "supported_chaos_skill_gem_level_+"
+                                if has_ci(&bss.skill_types, "Chaos") =>
+                            {
+                                lvl = lvl.saturating_add((*v).max(0.0) as u16)
+                            }
                             "supported_active_skill_gem_quality_%" => {
                                 q_bonus = q_bonus.saturating_add((*v).max(0.0) as u16)
+                            }
+                            "aura_effect_+%" => sup_aura_eff += *v,
+                            "support_buffed_heralds_buff_effect_+%_final"
+                                if has_ci(&bss.skill_types, "Herald") =>
+                            {
+                                herald_eff_mult *= (1.0 + *v / 100.0).max(0.0)
                             }
                             _ => {}
                         }
@@ -1734,7 +1753,8 @@ impl<'a> ResolveCtx<'a> {
                 && !is_banner
                 && !is_curse
                 && !ss.implicit_stats.iter().any(|s| s == "curse_apply_as_aura");
-            if has_ci(&ss.skill_types, "Herald") {
+            let is_herald = has_ci(&ss.skill_types, "Herald");
+            if is_herald {
                 self.out.scenario.conditions.insert(C::AffectedByHerald);
                 for (ty, ck) in [
                     ("Fire", C::AffectedByHeraldAsh),
@@ -1746,6 +1766,7 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
+            let eff_aura = aura_eff + sup_aura_eff;
             let buff_scale = if is_banner {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
@@ -1758,11 +1779,13 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
                 .unwrap_or(0.0);
-                let m = (1.0 + (valour * 2.0 + aura_eff + gen_b + spec) / 100.0).max(0.0);
+                let m = (1.0 + (valour * 2.0 + eff_aura + gen_b + spec) / 100.0).max(0.0);
                 max_banner_mult = Some(max_banner_mult.map_or(m, |c| c.max(m)));
                 m
             } else if is_aura {
-                (1.0 + aura_eff / 100.0).max(0.0)
+                (1.0 + eff_aura / 100.0).max(0.0)
+            } else if is_herald {
+                herald_eff_mult
             } else {
                 1.0
             };

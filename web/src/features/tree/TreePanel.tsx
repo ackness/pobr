@@ -503,7 +503,6 @@ export function TreePanel() {
     weaponSetNodes[1].length,
     weaponSetNodes[2].length,
   ];
-  const hasAnyWsNodes = wsCounts[0] > 0 || wsCounts[1] > 0 || wsCounts[2] > 0;
   const hasThirdWs = wsCounts[2] > 0;
   const attrBadges = useMemo<readonly [string, string, string]>(
     () => [t("attr.strShort"), t("attr.dexShort"), t("attr.intShort")],
@@ -560,89 +559,87 @@ export function TreePanel() {
             ) : null}
           </div>
 
-          {/* Colorblind-Safe Weapon Set 1 / 2 / 3 & Shared View Control */}
-          {hasAnyWsNodes ? (
-            <div
-              role="group"
-              aria-label={t("tree.weaponView")}
-              className="pointer-events-auto flex flex-wrap items-center gap-1 bg-surface/92 backdrop-blur border border-border rounded-app p-1 shadow-[var(--shadow-md)] text-xs"
-            >
-              {(
-                [
-                  ["all", t("tree.viewAll")],
-                  ["shared", t("tree.viewShared")],
-                ] as const
-              ).map(([mode, lbl]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setWeaponViewMode(mode)}
-                  className={
-                    weaponViewMode === mode
-                      ? "h-7 px-2 rounded-app-sm bg-accent text-accent-fg border border-primary/40 font-semibold cursor-pointer"
-                      : "h-7 px-2 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-                  }
-                >
-                  {lbl}
-                </button>
-              ))}
-              {((hasThirdWs ? [1, 2, 3] : [1, 2]) as Array<1 | 2 | 3>).map(
-                (set) => {
-                  const st = WEAPON_SET_STYLES[set];
-                  const cnt = wsCounts[set - 1];
-                  const active = weaponViewMode === set;
-                  return (
-                    <button
-                      key={set}
-                      type="button"
-                      onClick={() => setWeaponViewMode(set)}
-                      className={
-                        active
-                          ? "h-7 px-2 rounded-app-sm bg-accent text-accent-fg border border-primary/50 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                          : "h-7 px-2 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised inline-flex items-center gap-1.5 cursor-pointer"
-                      }
-                    >
-                      <svg
-                        viewBox="0 0 18 6"
-                        className="w-4 h-1.5 shrink-0"
-                        aria-hidden="true"
-                      >
-                        <line
-                          x1="1"
-                          y1="3"
-                          x2="17"
-                          y2="3"
-                          stroke={st.color}
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeDasharray={st.svgDash}
-                        />
-                      </svg>
-                      <span>{t("tree.viewSetShort", { set })}</span>
-                      {cnt > 0 ? (
-                        <span className="font-mono text-[10px] opacity-80">
-                          {cnt}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                },
-              )}
+          {/* Colorblind-Safe Weapon Set 1 / 2 / 3 & Shared View Control (always accessible) */}
+          <div
+            role="group"
+            aria-label={t("tree.weaponView")}
+            className="pointer-events-auto flex flex-wrap items-center gap-1 bg-surface/92 backdrop-blur border border-border rounded-app p-1 shadow-[var(--shadow-md)] text-xs"
+          >
+            {(
+              [
+                ["all", t("tree.viewAll")],
+                ["shared", t("tree.viewShared")],
+              ] as const
+            ).map(([mode, lbl]) => (
               <button
+                key={mode}
                 type="button"
-                disabled={weaponViewMode === "shared"}
-                title={t("tree.viewExclusiveOnlyHint")}
-                onClick={() => setExclusiveOnly((v) => !v)}
+                onClick={() => setWeaponViewMode(mode)}
                 className={
-                  weaponViewMode !== "shared" && exclusiveOnly
-                    ? "h-7 px-2 rounded-app-sm border border-[#38bdf8]/60 bg-[#38bdf8]/15 text-[#38bdf8] font-semibold cursor-pointer disabled:opacity-35"
-                    : "h-7 px-2 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer disabled:opacity-35"
+                  weaponViewMode === mode
+                    ? "h-7 px-2 rounded-app-sm bg-accent text-accent-fg border border-primary/40 font-semibold cursor-pointer"
+                    : "h-7 px-2 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
                 }
               >
-                {t("tree.viewExclusiveOnly")}
+                {lbl}
               </button>
-            </div>
-          ) : null}
+            ))}
+            {((hasThirdWs ? [1, 2, 3] : [1, 2]) as Array<1 | 2 | 3>).map(
+              (set) => {
+                const st = WEAPON_SET_STYLES[set];
+                const cnt = wsCounts[set - 1];
+                const active = weaponViewMode === set;
+                return (
+                  <button
+                    key={set}
+                    type="button"
+                    onClick={() => setWeaponViewMode(set)}
+                    className={
+                      active
+                        ? "h-7 px-2 rounded-app-sm bg-accent text-accent-fg border border-primary/50 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        : "h-7 px-2 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised inline-flex items-center gap-1.5 cursor-pointer"
+                    }
+                  >
+                    <svg
+                      viewBox="0 0 18 6"
+                      className="w-4 h-1.5 shrink-0"
+                      aria-hidden="true"
+                    >
+                      <line
+                        x1="1"
+                        y1="3"
+                        x2="17"
+                        y2="3"
+                        stroke={st.color}
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeDasharray={st.svgDash}
+                      />
+                    </svg>
+                    <span>{t("tree.viewSetShort", { set })}</span>
+                    {cnt > 0 ? (
+                      <span className="font-mono text-[10px] opacity-80">
+                        {cnt}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              },
+            )}
+            <button
+              type="button"
+              disabled={weaponViewMode === "shared"}
+              title={t("tree.viewExclusiveOnlyHint")}
+              onClick={() => setExclusiveOnly((v) => !v)}
+              className={
+                weaponViewMode !== "shared" && exclusiveOnly
+                  ? "h-7 px-2 rounded-app-sm border border-[#38bdf8]/60 bg-[#38bdf8]/15 text-[#38bdf8] font-semibold cursor-pointer disabled:opacity-35"
+                  : "h-7 px-2 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer disabled:opacity-35"
+              }
+            >
+              {t("tree.viewExclusiveOnly")}
+            </button>
+          </div>
 
           <div className="pointer-events-auto flex items-center gap-1.5 bg-surface/92 backdrop-blur border border-border rounded-app p-1 shadow-[var(--shadow-md)]">
             <Button
