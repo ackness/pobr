@@ -131,19 +131,22 @@ export type MetricId =
   | "shock_duration"
   | "freeze_duration";
 
-export type SlotKind =
-  | "weapon_main"
-  | "weapon_off"
-  | "armour"
-  | "shield"
-  | "jewellery"
-  | "quiver"
-  | "flask"
-  | "charm"
-  | "jewel"
-  | "unknown";
+export const SLOT_KINDS = [
+  "weapon_main",
+  "weapon_off",
+  "armour",
+  "shield",
+  "jewellery",
+  "quiver",
+  "flask",
+  "charm",
+  "jewel",
+  "unknown",
+] as const;
+export type SlotKind = (typeof SLOT_KINDS)[number];
 
-export type LocaleCode = "en" | "zh-CN" | "zh-TW";
+export const LOCALE_CODES = ["en", "zh-CN", "zh-TW"] as const;
+export type LocaleCode = (typeof LOCALE_CODES)[number];
 
 export interface CoverageGate {
   modeled_slots: number;

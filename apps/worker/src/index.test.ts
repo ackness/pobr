@@ -81,6 +81,14 @@ function makeFakeWasm(opts?: { failEval?: boolean }): {
   return { bindings, closedSessions };
 }
 
+function post(route: string, body: unknown) {
+  return new Request(`https://example.test/api/${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 describe("@pobr/worker", () => {
   test("serves health at /health and CORS preflight on OPTIONS", async () => {
     const { bindings } = makeFakeWasm();
@@ -99,64 +107,93 @@ describe("@pobr/worker", () => {
     const { bindings, closedSessions } = makeFakeWasm();
     const handle = createWorkerHandler(bindings);
 
-    const evalRes = await handle(
-      new Request("https://example.test/api/eval", {
-        method: "POST",
-        body: JSON.stringify({ build: SAMPLE_BUILD, metrics: ["combined_dps"] }),
-      }),
-    );
+    const evalRes = await handle(post("eval", { build: SAMPLE_BUILD, metrics: ["combined_dps"] }));
     expect(evalRes.status).toBe(200);
     expect((await evalRes.json()).metrics.combined_dps).toBe(420.5);
 
-    const wiRes = await handle(
-      new Request("https://example.test/api/what-if", {
-        method: "POST",
-        body: JSON.stringify({ build: SAMPLE_BUILD, patches: [], metrics: ["combined_dps"] }),
-      }),
-    );
+    const wiRes = await handle(post("what-if", { build: SAMPLE_BUILD, patches: [], metrics: ["combined_dps"] }));
     expect(wiRes.status).toBe(200);
     expect((await wiRes.json()).deltas[0].delta).toBe(50);
 
-    const planRes = await handle(
-      new Request("https://example.test/api/plan", {
-        method: "POST",
-        body: JSON.stringify({
-          build: SAMPLE_BUILD,
-          kind: "passives",
-          candidates: [101, 102],
-          metric: "combined_dps",
-          top_k: 5,
-        }),
-      }),
-    );
+    const planRes = await handle(post("plan", {
+      build: SAMPLE_BUILD,
+      kind: "passives",
+      candidates: [101, 102],
+      metric: "combined_dps",
+      top_k: 5,
+    }));
     expect(planRes.status).toBe(200);
     expect((await planRes.json()).ranked[0].id).toBe("102");
 
     expect(closedSessions).toEqual([1, 2, 3]);
   });
 
+  test("decodes item text without a session and validates input before calling WASM", async () => {
+    const { bindings, closedSessions } = makeFakeWasm();
+    const calls: string[][] = [];
+    const lines = [{ status: "unmatched", raw_line: "测试" }];
+    bindings.decodeItemText = (...args) => {
+      calls.push(args);
+      if (args[0] === "bad") throw new Error("decoder error");
+      return JSON.stringify(lines);
+    };
+    const handle = createWorkerHandler(bindings);
+    const input = { text: "测试", locale: "zh-CN", slot: "shield" };
+    const decode = (body: unknown) => handle(post("decode-item", body));
+    const response = await decode(input);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(lines);
+    for (const invalid of [{ text: " " }, { locale: "zh" }, { slot: "boots" }, { slot: null }]) {
+      expect((await decode({ ...input, ...invalid })).status).toBe(400);
+    }
+    expect(calls).toEqual([["测试", '"zh-CN"', '"shield"']]);
+    expect((await decode({ ...input, text: "bad" })).status).toBe(400);
+    expect(closedSessions).toEqual([]);
+  });
+
+  test("forwards batch rows and coverage and closes sessions on invalid input and WASM errors", async () => {
+    const { bindings, closedSessions } = makeFakeWasm();
+    const patches = [[], [{ op: "allocate_passive", graph_id: 101 }]];
+    const metrics = ["max_life", "freeze_duration"];
+    const result = {
+      metric_ids: metrics, values: [1000, 0, 1050, 0],
+      complete: [true, false], unsupported_counts: [0, 1],
+    };
+    bindings.evalBatch = (id, rows, ids) => {
+      expect(id).toBe(1);
+      expect(JSON.parse(rows)).toEqual(patches);
+      expect(JSON.parse(ids)).toEqual(metrics);
+      return JSON.stringify(result);
+    };
+    const handle = createWorkerHandler(bindings);
+    const batch = (rows: unknown, ids: unknown = metrics) =>
+      handle(post("eval-batch", { build: SAMPLE_BUILD, patches: rows, metrics: ids }));
+    const response = await batch(patches);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+    for (const res of [await batch(undefined), await batch(patches.flat()), await batch(patches, [])]) {
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.kind).toBe("bad_request");
+    }
+    bindings.evalBatch = () => {
+      throw new Error("cell budget exceeded");
+    };
+    const rejected = await batch(patches);
+    expect(rejected.status).toBe(400);
+    expect((await rejected.json()).error.kind).toBe("eval_error");
+    expect(closedSessions).toEqual([1, 2, 3, 4, 5]);
+  });
+
   test("handles /api/import-code with 200 and 400", async () => {
     const { bindings } = makeFakeWasm();
     const handler = createWorkerHandler(bindings);
 
-    const okRes = await handler(
-      new Request("https://example.com/api/import-code", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: "eJxvalid" }),
-      }),
-    );
+    const okRes = await handler(post("import-code", { code: "eJxvalid" }));
     expect(okRes.status).toBe(200);
     const okJson = (await okRes.json()) as { summary: { class_name: string } };
     expect(okJson.summary.class_name).toBe("Warrior");
 
-    const badRes = await handler(
-      new Request("https://example.com/api/import-code", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: "" }),
-      }),
-    );
+    const badRes = await handler(post("import-code", { code: "" }));
     expect(badRes.status).toBe(400);
   });
 
@@ -164,8 +201,10 @@ describe("@pobr/worker", () => {
     const { bindings, closedSessions } = makeFakeWasm({ failEval: true });
     const handle = createWorkerHandler(bindings);
 
-    const methodRes = await handle(new Request("https://example.test/api/eval", { method: "GET" }));
-    expect(methodRes.status).toBe(405);
+    for (const route of ["eval", "eval-batch", "decode-item"]) {
+      const methodRes = await handle(new Request(`https://example.test/api/${route}`));
+      expect(methodRes.status).toBe(405);
+    }
 
     const tooLargeRes = await handle(
       new Request("https://example.test/api/eval", {
@@ -182,28 +221,15 @@ describe("@pobr/worker", () => {
     const postHealth = await handle(new Request("https://example.test/health", { method: "POST" }));
     expect(postHealth.status).toBe(405);
 
-    const badMetrics = await handle(
-      new Request("https://example.test/api/eval", {
-        method: "POST",
-        body: JSON.stringify({ build: SAMPLE_BUILD, metrics: "max_life" }),
-      }),
-    );
+    const badMetrics = await handle(post("eval", { build: SAMPLE_BUILD, metrics: "max_life" }));
     expect(badMetrics.status).toBe(400);
 
-    const badTopK = await handle(
-      new Request("https://example.test/api/plan", {
-        method: "POST",
-        body: JSON.stringify({ build: SAMPLE_BUILD, kind: "passives", candidates: [101], top_k: 0.5 }),
-      }),
-    );
+    const badTopK = await handle(post("plan", {
+      build: SAMPLE_BUILD, kind: "passives", candidates: [101], top_k: 0.5,
+    }));
     expect(badTopK.status).toBe(400);
 
-    const errRes = await handle(
-      new Request("https://example.test/api/eval", {
-        method: "POST",
-        body: JSON.stringify({ build: SAMPLE_BUILD, metrics: ["combined_dps"] }),
-      }),
-    );
+    const errRes = await handle(post("eval", { build: SAMPLE_BUILD, metrics: ["combined_dps"] }));
     expect(errRes.status).toBe(400);
     expect(closedSessions).toEqual([1, 2, 3]);
 
