@@ -168,100 +168,112 @@ export const PRIMARY_METRICS = [
   "max_mana",
 ] as const satisfies readonly MetricId[];
 
-export const COMBAT_METRICS = [
-  "combined_aps",
-  "main_hand_aps",
-  "off_hand_aps",
-  "main_hand_avg_hit",
-  "off_hand_avg_hit",
-  "crit_chance",
-  "crit_mult",
-  "projectile_count",
-  "ignite_mult",
-  "ignite_chance",
-  "bleed_chance",
-  "poison_chance",
-  "shock_chance",
-  "ignite_dps",
-  "bleed_dps",
-  "poison_dps",
-  "shock_effect",
-  "total_trigger_rate",
-] as const satisfies readonly MetricId[];
+type MetricUnit =
+  | "value" | "integer" | "count" | "decimal" | "percent" | "fraction" | "ratio"
+  | "seconds" | "decimetres" | "perSecond" | "perMinute";
 
-export const DEFENCE_METRICS = [
-  "fire_res",
-  "cold_res",
-  "lightning_res",
-  "chaos_res",
-  "armour",
-  "evasion",
-  "evade_chance",
-  "block_chance",
-  "life_regen",
-  "life_before_hit",
-  "life_on_reaching_low_life",
-  "life_recovery_rate_mult",
-  "mana_recovery_rate_mult",
-  "mana_regen",
-  "es_recharge_delay",
-  "es_recharge_rate_mult",
-  "hit_damage_taken_mult",
-  "dot_damage_taken_mult",
-  "chaos_dot_damage_taken_mult",
-  "curse_effect_on_self",
-  "stun_threshold",
-  "ailment_threshold",
-  "freeze_threshold",
-  "guard_pool",
-  "crit_damage_reduction",
-  "life_recoup",
-  "mana_recoup",
-  "life_on_kill",
-  "life_on_block",
-  "phys_max_hit",
-  "fire_max_hit",
-  "cold_max_hit",
-  "lightning_max_hit",
-  "chaos_max_hit",
-  "worst_max_hit",
-] as const satisfies readonly MetricId[];
+// Neutral values are still searchable and pinnable. An empty list keeps even zero visible.
+function rows(unit: MetricUnit, ids: readonly MetricId[], neutral: readonly number[] = [0]) {
+  return ids.map((id) => ({ id, unit, neutral }));
+}
 
-export const UTILITY_METRICS = [
-  "spirit",
-  "movement_speed",
-  "max_rage",
-  "area_of_effect",
-  "skill_duration",
-  "mana_cost_efficiency",
-  "life_leech_amount",
-  "stun_buildup",
-  "freeze_buildup",
-  "armour_break_amount",
-  "slow_potency",
-  "maim_chance",
-  "blind_chance",
-  "knockback_chance",
-  "knockback_distance_mult",
-  "dodge_roll_distance_bonus",
-  "dodge_roll_speed_mult",
-  "cooldown_uses",
-  "curse_delay_mult",
-] as const satisfies readonly MetricId[];
-
-export const MINION_METRICS = [
-  "minion_dps",
-  "minion_max_life",
-  "minion_aps",
-  "minion_elem_resist",
-  "minion_chaos_resist",
-  "minion_life_regen",
-] as const satisfies readonly MetricId[];
-
-// The evaluation subset and pin list follow the same groups as Calcs.
-export const METRIC_IDS = [
-  ...PRIMARY_METRICS, ...COMBAT_METRICS, ...DEFENCE_METRICS, ...UTILITY_METRICS, ...MINION_METRICS,
+export const METRIC_GROUPS = [
+  ["results.primaryMetrics", rows("value", PRIMARY_METRICS, [])],
+  ["calcs.sectionOffence", [
+    ...rows("value", ["hit_dps", "main_hand_avg_hit", "off_hand_avg_hit", "thorns_damage"]),
+    ...rows("decimal", ["combined_aps", "main_hand_aps", "off_hand_aps", "total_trigger_rate"]),
+    ...rows("fraction", ["crit_chance"]),
+    ...rows("ratio", ["crit_mult"], []),
+    ...rows("decimetres", ["melee_range"]),
+    ...rows("count", ["projectile_count", "cooldown_uses"], [1]),
+    ...rows("count", ["projectile_chains", "exerted_attacks"]),
+    ...rows("percent", ["fissure_chance"]),
+    ...rows("value", ["combo_infusion_bonus"]),
+  ]],
+  ["calcs.sectionDefence", [
+    ...rows("percent", ["fire_res", "cold_res", "lightning_res", "chaos_res"], []),
+    ...rows("value", ["armour", "evasion", "max_ward", "guard_pool"]),
+    ...rows("percent", ["evade_chance", "block_chance", "crit_damage_reduction", "enemy_unlucky_damage_chance"]),
+    ...rows("percent", [
+      "hit_damage_taken_mult", "dot_damage_taken_mult", "chaos_dot_damage_taken_mult", "curse_effect_on_self",
+    ], [100]),
+    ...rows("integer", ["stun_threshold", "ailment_threshold"]),
+    ...rows("value", [
+      "freeze_threshold", "life_before_hit", "chaos_es_absorbed", "chaos_life_taken",
+      "phys_max_hit", "fire_max_hit", "cold_max_hit", "lightning_max_hit", "chaos_max_hit", "worst_max_hit",
+    ]),
+  ]],
+  ["results.resourcesGroup", [
+    ...rows("integer", ["spirit", "max_rage"]),
+    ...rows("count", ["max_frenzy_charges", "max_power_charges", "max_endurance_charges"], [3]),
+    ...rows("percent", ["charge_gen_chance"]),
+    ...rows("value", ["rage_on_hit"]),
+    ...rows("perSecond", ["life_regen", "mana_regen", "es_regen"]),
+    ...rows("seconds", ["es_recharge_delay"], []),
+    ...rows("percent", [
+      "life_recovery_rate_mult", "mana_recovery_rate_mult", "es_recharge_rate_mult",
+      "life_leech_amount", "mana_cost_efficiency", "reservation_efficiency",
+    ], [100]),
+    ...rows("percent", ["life_recoup", "mana_recoup", "warcry_recovery_pct", "banner_recovery_pct"]),
+    ...rows("value", [
+      "life_on_reaching_low_life", "life_gain_on_hit", "life_on_kill", "mana_on_kill",
+      "life_on_block", "mana_on_block", "es_on_block", "mana_remnant_gain",
+    ]),
+  ]],
+  ["calcs.sectionAilments", [
+    ...rows("fraction", ["ignite_chance", "bleed_chance", "poison_chance", "shock_chance", "shock_effect"]),
+    ...rows("decimal", ["ignite_mult"], [1]),
+    ...rows("value", ["ignite_dps", "bleed_dps", "poison_dps"]),
+    ...rows("seconds", ["bleed_duration"], [5]),
+    ...rows("seconds", ["shock_duration", "freeze_duration"], [4]),
+    ...rows("percent", ["self_ailment_duration_mult"], [100]),
+    ...rows("percent", ["self_ailment_avoidance"]),
+    ...rows("count", ["self_immunity_count"]),
+  ]],
+  ["calcs.sectionUtility", [
+    ...rows("percent", ["movement_speed", "dodge_roll_speed_mult", "area_of_effect", "skill_duration"], [100]),
+    ...rows("decimetres", ["dodge_roll_distance_bonus"]),
+    ...rows("seconds", ["skill_duration_sec"]),
+    ...rows("fraction", ["maim_chance", "blind_chance", "knockback_chance"]),
+    ...rows("percent", ["intimidate_chance"]),
+    ...rows("percent", [
+      "stun_buildup", "freeze_buildup", "armour_break_amount", "slow_potency", "blind_effect",
+      "knockback_distance_mult", "curse_delay_mult", "intimidate_effect_mult", "parry_debuff_mult",
+      "mark_effect_mult", "remnant_pickup_range_mult", "remnant_effect_mult",
+    ], [100]),
+  ]],
+  ["calcs.buffs", [
+    ...rows("percent", [
+      "warcry_power_mult", "glory_gen_mult", "meta_energy_gen_mult", "archon_effect_mult", "presence_area_mult",
+    ], [100]),
+    ...rows("value", ["ally_in_presence_bonus_damage", "ally_out_of_presence_bonus_damage"]),
+  ]],
+  ["calcs.filterFlaskCharm", [
+    ...rows("percent", [
+      "flask_recovery_mult", "flask_mana_recovery_mult", "flask_life_recovery_rate_mult",
+      "flask_mana_recovery_rate_mult", "flask_duration_mult", "life_flask_charges_gained_mult",
+      "life_flask_charges_used_mult", "mana_flask_charges_gained_mult", "mana_flask_charges_used_mult",
+      "charm_utility_mult", "charm_duration_mult", "charm_charges_gained_mult", "charm_charges_used_mult",
+    ], [100]),
+    ...rows("percent", ["flask_es_recovery_mult", "flask_instant_pct", "flask_charge_on_kill_chance"]),
+    ...rows("perMinute", [
+      "flask_charges_per_min", "life_flask_charges_per_min", "mana_flask_charges_per_min", "charm_charges_per_min",
+    ]),
+    ...rows("value", ["charm_life_recovery", "charm_mana_recovery", "charm_ignite_dps"]),
+    ...rows("seconds", ["charm_spirit_duration"]),
+  ]],
+  ["calcs.sectionMinion", [
+    ...rows("value", ["minion_dps", "minion_max_life"]),
+    ...rows("decimal", ["minion_aps"]),
+    ...rows("percent", ["minion_elem_resist", "minion_chaos_resist"]),
+    ...rows("perSecond", ["minion_life_regen", "minion_rage_regen"]),
+    ...rows("percent", ["minion_glory_gen_mult"], [0, 100]),
+  ]],
 ] as const;
+
+const metrics = METRIC_GROUPS.flatMap(([, group]) => group);
+export const METRIC_IDS: readonly MetricId[] = metrics.map(({ id }) => id);
+export const METRIC_UNITS: ReadonlyMap<string, MetricUnit> = new Map(metrics.map(({ id, unit }) => [id, unit]));
 
 export const SLOT_KINDS = [
   "weapon_main",

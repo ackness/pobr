@@ -22,6 +22,7 @@ import {
 } from "./presets";
 import { cleanPoeMarkup, formatDelta, formatMetricValue } from "./format";
 import { parseRawItemText } from "./pobXmlMeta";
+import { messages } from "../i18n/locales/messages";
 
 test("workspace backups round-trip all stages and reject partial or oversized input", async () => {
   const ws = createBlankWorkspace("A");
@@ -101,8 +102,12 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
 
   test("selectEvalMetrics guards ehp and evade_chance behind scenario fields", () => {
     const withBoss = createBlankBuild("Warrior");
-    expect(selectEvalMetrics(withBoss)).toContain("ehp");
-    expect(selectEvalMetrics(withBoss)).toContain("evade_chance");
+    const metrics = selectEvalMetrics(withBoss);
+    const labels = Object.keys(messages).filter((key) => key.startsWith("metric."));
+    expect(metrics).toHaveLength(labels.length);
+    expect(new Set(metrics.map((id) => `metric.${id}`))).toEqual(new Set(labels));
+    expect(metrics).toContain("ehp");
+    expect(metrics).toContain("evade_chance");
 
     const noEnemy = { ...withBoss, scenario: { enemy_level: 80, enemy_armour: 0 } };
     expect(selectEvalMetrics(noEnemy)).not.toContain("ehp");
@@ -115,6 +120,33 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
     expect(formatDelta(-12, "evade_chance")).toBe("-12%");
     expect(formatDelta(0.05, "crit_chance")).toBe("+5.0%");
     expect(formatDelta(0.25, "crit_mult")).toBe("+25%");
+  });
+
+  test("metric values and signed changes use the same core units", () => {
+    for (const [id, value, text] of [
+      ["maim_chance", 0.25, "25.0%"],
+      ["shock_effect", 0.2, "20.0%"],
+      ["flask_charge_on_kill_chance", 1, "1%"],
+      ["charge_gen_chance", 0.25, "0.25%"],
+      ["fissure_chance", 125, "125%"],
+      ["intimidate_chance", 5, "5%"],
+      ["enemy_unlucky_damage_chance", 15, "15%"],
+      ["blind_effect", 110, "110%"],
+      ["flask_duration_mult", 130, "130%"],
+      ["skill_duration", 125, "125%"],
+      ["skill_duration_sec", 2.5, "2.50s"],
+      ["charm_spirit_duration", 7, "7.00s"],
+      ["bleed_duration", 4.25, "4.25s"],
+      ["melee_range", 17, "1.7 m"],
+      ["charm_charges_per_min", 60, "60/min"],
+      ["es_regen", 3, "3.0/s"],
+    ] as const) {
+      expect(formatMetricValue(id, value), id).toBe(text);
+      expect(formatDelta(-value, id), id).toBe(`-${text}`);
+    }
+    expect(formatMetricValue("dodge_roll_distance_bonus", -5)).toBe("-0.5 m");
+    expect(formatMetricValue("chaos_res", -0.25)).toBe("-0.25%");
+    expect(formatDelta(Infinity, "shock_duration")).toBe("—");
   });
 
   test("parses PoE2 item rarity, sockets, ilvl, implicits, and explicits", () => {
