@@ -13,7 +13,7 @@ import {
 } from "../../engine/types";
 
 type Context = ReturnType<typeof useBuild>;
-type SourceInputs = Pick<Context, "build" | "catalog" | "slotItemIds" | "jewelSocketItemIds">;
+type SourceInputs = Pick<Context, "build" | "catalog" | "slotItemIds" | "slotItemTexts" | "jewelSocketItemIds">;
 export const CATEGORIES = ["gear", "tree", "supports", "buffs", "jewels", "other"] as const;
 type Category = (typeof CATEGORIES)[number];
 export interface Source {
@@ -26,7 +26,7 @@ export interface Source {
 }
 
 export function inspectSources(
-  { build, catalog, slotItemIds, jewelSocketItemIds }: SourceInputs,
+  { build, catalog, slotItemIds, slotItemTexts, jewelSocketItemIds }: SourceInputs,
   report: EvalReport,
 ) {
   const sources = new Map<string, Source>();
@@ -38,7 +38,9 @@ export function inspectSources(
     return sources.get(key)!;
   };
   const gear = (slot: PaperSlotId) => source("gear", slot, slotItemIds[slot]);
-  const bases = assignBasesToPaperSlots(build.equipped_bases, catalog?.baseById);
+  const bases = assignBasesToPaperSlots(build.equipped_bases, catalog?.baseById, {
+    slotItemIds, slotItemTexts,
+  });
   const baseSlots = new Map<number, PaperSlotId>();
   for (const [slot, { index }] of bases) {
     baseSlots.set(index, slot);
@@ -62,6 +64,7 @@ export function inspectSources(
       if (!build.allocated_passives?.includes(node))
         byInstance.set(`passive:${node}`, jewel(id));
   }
+  for (const [id] of build.radius_jewel_grants ?? []) sockets.add(id);
   for (const graph_id of sockets)
     jewel(graph_id).patches.push({ op: "remove_jewel", graph_id });
   // Keep occupied sockets allocated so the tree probe does not strip the jewels as well.

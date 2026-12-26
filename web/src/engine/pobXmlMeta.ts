@@ -9,7 +9,7 @@
 
 import type { Locale } from "../i18n/types";
 import type { PaperSlotId } from "./presets";
-import type { SlotKind, SourcePacket } from "./types";
+import type { SlotKind, SourcePacket, UnsupportedEntry } from "./types";
 
 /** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
 export function detectModLocale(text: string, fallback: Locale): Locale {
@@ -106,6 +106,7 @@ export interface WeaponSetHandSlots {
   w2ArmourOverride?: [SlotKind, string, [number, number, number, number]];
   w1Packets?: SourcePacket[];
   w2Packets?: SourcePacket[];
+  unsupported?: UnsupportedEntry[];
 }
 
 export interface ParsedBuildMeta {
@@ -444,6 +445,11 @@ export async function parsePob2CodeMetadata(
           skillId.startsWith("Support") ||
           skillId.includes("SupportPlayer") ||
           (gemId?.includes("SupportGem") ?? false);
+        const explicit = g.getAttribute("statSetIndex");
+        const index = explicit && explicit !== "nil"
+          ? explicit
+          : [...g.querySelectorAll(":scope > StatSetIndex")]
+              .find((child) => child.getAttribute("grantedEffect") === skillId)?.getAttribute("index");
         gems.push({
           skillId,
           gemId,
@@ -451,10 +457,7 @@ export async function parsePob2CodeMetadata(
           level: Number(g.getAttribute("level") ?? "1") + Number(g.getAttribute("corruptLevel") ?? 0),
           quality: Number(g.getAttribute("quality") ?? "0") || 0,
           enabled: g.getAttribute("enabled") !== "false",
-          statSetIndex: Math.max(
-            0,
-            (Number(g.getAttribute("statSetIndex") ?? "1") || 1) - 1,
-          ),
+          statSetIndex: Math.max(0, (Number(index) || 1) - 1),
           isSupport,
           skillMinion: g.getAttribute("skillMinion") || undefined,
           skillMinionSkill: Number(g.getAttribute("skillMinionSkill") ?? "0") || undefined,

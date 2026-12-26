@@ -68,6 +68,10 @@ pub struct UiSkillEntry {
     pub name: String,
     #[serde(skip_serializing_if = "is_false")]
     pub is_support: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_granted_effects: Vec<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub reserves_life: bool,
     pub color: u8,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub types: Vec<String>,
@@ -428,6 +432,8 @@ pub(crate) fn compile_ui_catalog_from_zip(
             active_id: am.map(|(a, _)| a.clone()),
             name,
             is_support: ss.is_support,
+            additional_granted_effects: ss.additional_granted_effects.clone(),
+            reserves_life: ss.life_reservation_per_spirit() > 0.0,
             color: gm.map_or(0, |(_, _, c, _)| *c),
             types: ss.skill_types.clone(),
             is_buff,

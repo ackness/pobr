@@ -22,6 +22,7 @@ export function useSourceLabels(active: boolean) {
     evalReport,
     evalCurrent,
     slotItemIds,
+    slotItemTexts,
     jewelSocketItemIds,
     vaultItems,
     translateName,
@@ -32,9 +33,9 @@ export function useSourceLabels(active: boolean) {
   const index = useMemo(
     () =>
       active && report
-        ? inspectSources({ build, catalog, slotItemIds, jewelSocketItemIds }, report)
+        ? inspectSources({ build, catalog, slotItemIds, slotItemTexts, jewelSocketItemIds }, report)
         : null,
-    [active, report, build, catalog, slotItemIds, jewelSocketItemIds],
+    [active, report, build, catalog, slotItemIds, slotItemTexts, jewelSocketItemIds],
   );
   const vault = useMemo(() => new Map(vaultItems.map((item) => [item.id, item])), [vaultItems]);
   function label({ category, id, itemId }: Source) {

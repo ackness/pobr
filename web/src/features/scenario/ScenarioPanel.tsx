@@ -112,6 +112,7 @@ export function ScenarioPanel() {
     setEnemyTier,
     updateScenario,
     setCondition,
+    setScenarioVar,
     customModsText,
     applyCustomMods,
     whatIfPatches,
@@ -474,10 +475,7 @@ export function ScenarioPanel() {
                       value={val}
                       onChange={(e) => {
                         const n = Math.max(0, Number(e.target.value) || 0);
-                        const nextVars = { ...vars };
-                        if (n === 0) delete nextVars[vKey];
-                        else nextVars[vKey] = n;
-                        updateScenario({ vars: nextVars });
+                        setScenarioVar(vKey, n);
                       }}
                       className="w-14 h-7 rounded border border-border bg-surface px-1.5 text-right text-xs font-mono tabular-nums text-fg"
                     />

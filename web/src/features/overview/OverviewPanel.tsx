@@ -23,6 +23,7 @@ import {
 import { formatDelta, formatMetricValue } from "../../engine/format";
 import { PAPER_SLOT_MAP } from "../../engine/presets";
 import type { BuildPatch, MetricId } from "../../engine/types";
+import { enabledActiveGem } from "../../engine/skillGroups";
 import { isReward } from "../../engine/questRewards";
 import { useI18n } from "../../i18n";
 import type { TranslationKey } from "../../i18n/locales/en";
@@ -84,9 +85,9 @@ export function OverviewPanel() {
     void (async () => {
       const out: Record<string, number> = {};
       for (const grp of skillGroups.slice(0, 8)) {
-        const mainGem = grp.gems.find((g) => !g.isSupport && g.enabled && g.skillId);
+        const mainGem = enabledActiveGem(grp, catalog);
         if (!mainGem) continue;
-        const spec = applySkillGroupToBuild(build, grp);
+        const spec = applySkillGroupToBuild(build, grp, catalog);
         try {
           const r = await evalSpec(spec, ctrl.signal);
           if (!alive) return;
@@ -112,7 +113,7 @@ export function OverviewPanel() {
       alive = false;
       ctrl.abort();
     };
-  }, [hasContent, skillGroups, build, evalSpec]);
+  }, [hasContent, skillGroups, build, catalog, evalSpec]);
 
   // Run fast CoW removal ablation automatically when build changes
   const runAblation = async (signal?: AbortSignal) => {
@@ -723,7 +724,7 @@ export function OverviewPanel() {
                   .slice(0, 8)
                   .map(({ grp, dps }) => {
                   const mainGem =
-                    grp.gems.find((g) => !g.isSupport && g.skillId) ?? grp.gems[0];
+                    enabledActiveGem(grp, catalog) ?? grp.gems[0];
                   const active = grp.id === activeSkillGroupId;
                   const pct = maxGroupDps > 0 ? Math.min(100, (dps / maxGroupDps) * 100) : 0;
                   const entry = mainGem?.skillId

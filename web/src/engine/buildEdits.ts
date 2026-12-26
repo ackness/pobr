@@ -197,6 +197,8 @@ export function useBuildEdits(
           const idx = list.findIndex(([id]) => id === effectId);
           if (idx >= 0) {
             list.splice(idx, 1);
+            if (next.life_reserved_groups)
+              next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId);
             if (next.active_buff_qualities) {
               next.active_buff_qualities = next.active_buff_qualities.filter(
                 ([id]) => id !== effectId,
@@ -217,6 +219,9 @@ export function useBuildEdits(
       setActiveBuffLevel: (effectId: string, level: number) => {
         edit((next) => {
           const lv = Math.max(1, Math.min(40, Math.round(level)));
+          for (const group of next.life_reserved_groups ?? []) {
+            if (group[0] === effectId) group[1] = lv;
+          }
           next.active_buffs = (next.active_buffs ?? []).map(([id, cur]) =>
             id === effectId ? [id, lv] : [id, cur],
           );
@@ -298,6 +303,14 @@ export function useBuildEdits(
               ...(patch.enemy_armour !== undefined ? { enemy_armour: patch.enemy_armour } : {}),
             };
           }
+        });
+      },
+
+      setScenarioVar: (key: string, value: number) => {
+        commitBuild((prev) => {
+          const next = applyPatchesToBuild(prev, [{ op: "set_scenario_var", var: key, value }]);
+          if (value === 0) delete next.scenario?.vars?.[key];
+          return next;
         });
       },
 

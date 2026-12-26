@@ -110,6 +110,10 @@ export function useEquipment(
         const list = (next.socketed_jewels ?? []).filter(([id]) => id !== nodeId);
         if (packets.length > 0) list.push([nodeId, packets]);
         next.socketed_jewels = list;
+        if (next.radius_jewel_grants)
+          next.radius_jewel_grants = next.radius_jewel_grants.filter(([id]) => id !== nodeId);
+        if (next.socketed_jewel_anoints)
+          next.socketed_jewel_anoints = next.socketed_jewel_anoints.filter(([id]) => id !== nodeId);
         const nextSocketIds = { ...(stage.jewelSocketItemIds ?? {}) };
         if (packets.length === 0) {
           delete nextSocketIds[nodeId];

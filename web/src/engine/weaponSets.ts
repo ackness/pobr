@@ -66,6 +66,9 @@ export async function switchWeapons(
     w2ArmourOverride: findArmourOverride(b2),
     w1Packets: collectHandPackets("weapon1", outW1),
     w2Packets: collectHandPackets("weapon2", outW2),
+    unsupported: stage.build.import_unsupported?.filter(({ instance_id }) =>
+      matchesSlotPacket(instance_id, "weapon1", outW1) || matchesSlotPacket(instance_id, "weapon2", outW2),
+    ),
   };
   const incoming = wsSlots[targetSet - 1] ?? {};
   const vaultById = new Map((stage.vaultItems ?? []).map((v) => [v.id, v]));
@@ -120,10 +123,11 @@ export async function switchWeapons(
     armourOverride?: [SlotKind, string, [number, number, number, number]];
     rawText?: string;
     packets: SourcePacket[];
+    omitted?: number;
   }> => {
     if (!itemId && !stashedBase) return { baseId: null, quality: 0, packets: [] };
     const item = itemId ? vaultById.get(itemId) : undefined;
-    if (stashedBase || (stashedPackets && stashedPackets.length > 0)) {
+    if (stashedBase || stashedPackets) {
       return {
         itemId,
         slot: stashedBase?.[0],
@@ -152,9 +156,11 @@ export async function switchWeapons(
       .filter((l) => l.length > 0 && !/^(Bonded:|Grants Skill:|Allocates )/i.test(l));
     const modLocale = detectModLocale(modLines.join("\n"), locale);
     let slots: SourceSlot[] = [];
+    let omitted = modLines.length;
     if (modLines.length > 0) {
       try {
         const decoded = await decodeItemText(modLines.join("\n"), modLocale, engSlot);
+        omitted = Math.max(0, modLines.length - decoded.filter((d) => d.status === "resolved").length);
         slots = decoded.flatMap((d) => (d.status === "resolved" ? d.slots : []));
       } catch {
         // Keep base swap even if optional decoder is unavailable
@@ -167,6 +173,7 @@ export async function switchWeapons(
       quality: item.quality ?? 0,
       armourOverride,
       rawText: item.rawText,
+      omitted,
       packets:
         slots.length > 0
           ? [
@@ -233,10 +240,21 @@ export async function switchWeapons(
       if (res.packets.length > 0) {
         nextBuild.packets = [...(nextBuild.packets ?? []), ...res.packets];
       }
+      if (res.omitted) {
+        (nextBuild.import_unsupported ??= []).push({
+          instance_id: `ui_slot:${hand}`,
+          stat_id: "item_lines",
+          value: res.omitted,
+          reason: "unresolved_item_lines",
+        });
+      }
       if (res.itemId) nextSlotIds[hand] = res.itemId;
       else delete nextSlotIds[hand];
       if (res.rawText) nextSlotTexts[hand] = res.rawText;
       else delete nextSlotTexts[hand];
+    }
+    if (incoming.unsupported?.length) {
+      (nextBuild.import_unsupported ??= []).push(...incoming.unsupported);
     }
     nextBuild.weapon_quality = [h1.quality, h2.quality];
     if (cur.weaponSetNodes?.some((nodes) => nodes.length)) {

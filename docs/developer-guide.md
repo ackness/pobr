@@ -9,6 +9,8 @@ mise exec -- cargo run --locked -p pobr-pack -- \
   --facts "$FACTS_ARCHIVE" --sha256 "$FACTS_SHA256" --out game-pack.json
 ```
 
+For the Web workbench, pass `--ui-catalog web/public/data/ui-catalog.json` alongside `--out web/public/data/game-pack.json`. Generate both from the same facts archive so skill groups use the matching support-granted effects and reservation flags.
+
 Set `FACTS_ARCHIVE` to the input archive and `FACTS_SHA256` to the matching SHA-256 digest (see **Locked Inputs** in [`docs/stage1-experiment.md`](stage1-experiment.md) for the current reference digest). Use `--locale zh-CN:locale-zh-CN.json` to also compile a locale pack. Pass `--pack game-pack.json` to `./target/debug/pobr serve --stdio` before opening sessions that reference native game IDs. Load a matching locale pack for localized item text decoding.
 
 ## Try a session

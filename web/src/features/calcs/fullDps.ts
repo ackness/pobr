@@ -14,7 +14,7 @@ export const DPS_COLUMNS = [
 
 export function damageGroups(groups: ParsedSkillGroup[], catalog: CatalogIndex | null) {
   return groups.flatMap((group, index) => {
-    const gem = enabledActiveGem(group);
+    const gem = enabledActiveGem(group, catalog);
     if (!group.enabled || !gem || isBuffLikeSkill(gem.skillId, catalog)) return [];
     return [{ group, gem, index }];
   });

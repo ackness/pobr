@@ -59,6 +59,19 @@ function extractGroupBuffs(
   return { buffs, supports };
 }
 
+// Reservation can belong to a group that is not classified as an aura or buff.
+function reservation(group: ParsedSkillGroup | null | undefined, catalog: CatalogIndex | null) {
+  if (!group?.enabled) return;
+  const gems = group.gems.filter((g) => g.enabled && g.skillId);
+  const primary = gems.find((g) => !g.isSupport);
+  if (!primary || !gems.some((g) => g.isSupport && catalog?.skillById.get(g.skillId)?.reserves_life)) return;
+  const others = [
+    ...gems.filter((g) => g.isSupport),
+    ...gems.filter((g) => !g.isSupport && g.skillId !== primary.skillId),
+  ].map((g) => g.skillId);
+  return [primary.skillId, primary.level, others] as [string, number, string[]];
+}
+
 /** Incrementally syncs buff/aura/curse gems & their linked supports when a skill group is edited/toggled/removed. */
 function syncGroupBuffsToBuild(
   prev: BuildSpec,
@@ -69,10 +82,23 @@ function syncGroupBuffsToBuild(
 ): BuildSpec {
   const prevInfo = extractGroupBuffs(oldGroup, catalog);
   const nextInfo = extractGroupBuffs(newGroup, catalog);
-  if (prevInfo.buffs.length === 0 && nextInfo.buffs.length === 0) {
-    return prev;
-  }
+  const previous = reservation(oldGroup, catalog);
+  const current = reservation(newGroup, catalog);
+  const editBuffs = prevInfo.buffs.length > 0 || nextInfo.buffs.length > 0;
+  if (!editBuffs && !previous && !current) return prev;
   const next = cloneBuildSpec(prev);
+  if (previous || current) {
+    const groups = (next.life_reserved_groups ??= []);
+    if (previous) {
+      const index = groups.findIndex(([id, level, others]) =>
+        id === previous[0] && level === previous[1] && others.length === previous[2].length &&
+        others.every((s, i) => previous[2][i] === s),
+      );
+      if (index >= 0) groups.splice(index, 1);
+    }
+    if (current) groups.push(current);
+  }
+  if (!editBuffs) return next;
   const affectedIds = new Set<string>([
     ...prevInfo.buffs.map((b) => b.id),
     ...nextInfo.buffs.map((b) => b.id),
@@ -117,10 +143,23 @@ function syncGroupBuffsToBuild(
   return next;
 }
 
-export function enabledActiveGem(group: ParsedSkillGroup) {
-  const activeGems = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
-
-  return activeGems[Math.min(Math.max(0, group.mainActiveSkill - 1), activeGems.length - 1)];
+export function enabledActiveGem(
+  group: ParsedSkillGroup,
+  catalog: CatalogIndex | null,
+): ParsedGemMeta | undefined {
+  const active = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
+  const index = group.mainActiveSkill - 1;
+  if (index < active.length || !active.length) return active[index];
+  // PoB2 numbers support-granted effects after the active gems.
+  const granted = group.gems.flatMap((g) =>
+    g.isSupport && g.enabled ? catalog?.skillById.get(g.skillId)?.additional_granted_effects ?? [] : [],
+  );
+  const skillId = granted[index - active.length];
+  if (!skillId) return;
+  return {
+    skillId, nameSpec: skillId, level: active[0].level, quality: 0,
+    enabled: true, isSupport: false, statSetIndex: 0,
+  };
 }
 
 function linkedSupports(group: ParsedSkillGroup) {
@@ -153,10 +192,18 @@ export function groupFields(
   };
 }
 
-export function applySkillGroupToBuild(prev: BuildSpec, group: ParsedSkillGroup): BuildSpec {
+export function applySkillGroupToBuild(
+  prev: BuildSpec,
+  group: ParsedSkillGroup,
+  catalog: CatalogIndex | null,
+): BuildSpec {
   const next = cloneBuildSpec(prev);
-  const gem = enabledActiveGem(group) ?? group.gems.find((g) => !g.isSupport && g.skillId);
-  if (!gem) return Object.assign(next, linkedSupports(group));
+  const gem = enabledActiveGem(group, catalog);
+  if (!gem) {
+    return Object.assign(next, linkedSupports(group), {
+      skill_level: null, skill_set_index: 0, skill_quality: 0, active_minion: null,
+    });
+  }
   const fields = groupFields(next, group, gem);
   Object.assign(next, fields);
   if (!fields.has_squire && prev.has_squire === undefined) delete next.has_squire;
@@ -173,11 +220,11 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         return {
           ...stage,
           activeSkillGroupId: grp.id,
-          build: applySkillGroupToBuild(stage.build, grp),
+          build: applySkillGroupToBuild(stage.build, grp, catalog),
         };
       });
     },
-    [updateStage],
+    [catalog, updateStage],
   );
 
   const addSkillGroup = useCallback(
@@ -206,11 +253,11 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
           ...stage,
           skillGroups: nextGroups,
           activeSkillGroupId: shouldActivate ? grp.id : stage.activeSkillGroupId,
-          build: shouldActivate ? applySkillGroupToBuild(stage.build, grp) : stage.build,
+          build: shouldActivate ? applySkillGroupToBuild(stage.build, grp, catalog) : stage.build,
         };
       });
     },
-    [updateStage],
+    [catalog, updateStage],
   );
 
   const removeSkillGroup = useCallback(
@@ -225,7 +272,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         const activeGrp = rem.find((g) => g.id === nextActive);
         let nextBuild = syncGroupBuffsToBuild(stage.build, removed, null, rem, catalog);
         if (stage.activeSkillGroupId === groupId && activeGrp) {
-          nextBuild = applySkillGroupToBuild(nextBuild, activeGrp);
+          nextBuild = applySkillGroupToBuild(nextBuild, activeGrp, catalog);
         }
         return {
           ...stage,
@@ -256,7 +303,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
           skillGroups,
           build:
             syncActive && stage.activeSkillGroupId === groupId
-              ? applySkillGroupToBuild(build, updated)
+              ? applySkillGroupToBuild(build, updated, catalog)
               : build,
         };
       });

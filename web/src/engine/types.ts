@@ -276,6 +276,9 @@ export interface BuildSpec {
   passive_variant_overrides?: Array<[number, number]>;
   socketed_jewels?: Array<[number, SourcePacket[]]>;
   socketed_jewel_anoints?: Array<[number, number[]]>;
+  radius_jewel_grants?: Array<[number, number, boolean, string, number]>;
+  life_reserved_groups?: Array<[string, number, string[]]>;
+  use_max_charges?: [boolean, boolean, boolean];
   skill_level?: [string, number] | null;
   skill_quality?: number;
   skill_set_index?: number;
@@ -561,6 +564,8 @@ export interface UiSkillEntry {
   active_id?: string;
   name: string;
   is_support?: boolean;
+  additional_granted_effects?: string[];
+  reserves_life?: boolean;
   color: number;
   types?: string[];
   is_buff?: boolean;

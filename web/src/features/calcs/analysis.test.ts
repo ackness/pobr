@@ -157,10 +157,30 @@ const report: EvalReport = {
   ),
 };
 
+test("a single Ring 2 keeps its implicit and item packet in one probe", () => {
+  const { sources } = inspectSources({
+    catalog: null, slotItemIds: { ring2: "18" }, slotItemTexts: {}, jewelSocketItemIds: {},
+    build: { ...createBlankBuild(), equipped_bases: [["jewellery", "/Rings/B"]], packets: [packet("import_item_18_2")] },
+  }, { ...report, source_stats: { "implicit:0:Ring:base": [stat] } });
+  expect(sources.filter((s) => s.category === "gear")).toMatchObject([{
+    id: "ring2", patches: [{ op: "unequip_base_at", index: 0 }, { op: "remove_packet", instance_id: "import_item_18_2" }],
+  }]);
+});
+
+test("Full DPS selects the requested granted effect without reusing the parent gem's stats", () => {
+  const granted = { ...group, mainActiveSkill: 3, gems: [gem, { ...gem, skillId: "S", isSupport: true }] };
+  const catalog = { skillById: new Map([["S", { additional_granted_effects: ["A", "B"] }]]) };
+  expect(damageGroups([granted], catalog)[0].gem).toMatchObject({
+    skillId: "B", level: 19, quality: 0, statSetIndex: 0,
+  });
+  expect(damageGroups([{ ...granted, mainActiveSkill: 4 }], catalog)).toEqual([]);
+});
+
 test("source probes isolate sibling rings, preserve occupied sockets and pass through signed what-if deltas", async () => {
   const { sources, byInstance } = inspectSources(
     {
       catalog: null,
+      slotItemTexts: {},
       slotItemIds: { ring1: "18", ring2: "wg_eq_2" },
       jewelSocketItemIds: { 42: "17" },
       build: {
@@ -237,6 +257,8 @@ test("cancelling attribution stops queued probes even if an adapter finishes the
       build: { ...createBlankBuild(), linked_supports: ["A", "B"] },
       catalog: null,
       slotItemIds: {},
+      slotItemTexts: {},
+      slotItemTexts: {},
       jewelSocketItemIds: {},
     },
     report,

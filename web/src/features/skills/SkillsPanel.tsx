@@ -465,7 +465,7 @@ export function SkillsPanel() {
 
     const baseSpec =
       inspectedGroup && !isInspectingMainGroup && !isBuffAuraGroup
-        ? applySkillGroupToBuild(build, inspectedGroup)
+        ? applySkillGroupToBuild(build, inspectedGroup, catalog)
         : cloneBuildSpec(build);
 
     setRankingSupports(true);

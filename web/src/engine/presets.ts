@@ -504,6 +504,8 @@ export function applyPatchesToBuild(
     } else if (patch.op === "set_scenario_var") {
       const scenario = { ...(next.scenario ?? {}) };
       scenario.vars = { ...(scenario.vars ?? {}), [patch.var]: patch.value };
+      const charge = ["power_charges", "frenzy_charges", "endurance_charges"].indexOf(patch.var);
+      if (next.use_max_charges && charge >= 0) next.use_max_charges[charge] = false;
       next.scenario = scenario;
     } else if (patch.op === "add_support") {
       const list = [...(next.supports ?? [])].filter(
