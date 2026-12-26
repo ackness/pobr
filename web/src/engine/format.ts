@@ -21,6 +21,7 @@ export function formatMetricValue(metric: string, value: number | undefined): st
   if (
     metric.endsWith("_res") ||
     metric === "minion_elem_resist" ||
+    metric === "minion_chaos_resist" ||
     metric === "evade_chance" ||
     metric === "block_chance" ||
     metric === "movement_speed" ||
@@ -72,7 +73,7 @@ export function formatDelta(delta: number, metric?: string): string {
     return "—";
   }
   const sign = delta > 0 ? "+" : "";
-  if (metric && (metric.endsWith("_res") || metric === "evade_chance" || metric === "block_chance" || metric === "minion_elem_resist")) {
+  if (metric && (metric.endsWith("_res") || metric === "evade_chance" || metric === "block_chance" || metric === "minion_elem_resist" || metric === "minion_chaos_resist")) {
     return `${sign}${delta.toFixed(0)}%`;
   }
   if (metric && (metric === "crit_chance" || metric === "shock_effect" || metric.endsWith("_chance"))) {

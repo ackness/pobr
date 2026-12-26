@@ -156,9 +156,9 @@ pub(crate) fn register_conversion_and_support_families(
         ("active_skill_hit_damage_freeze_multiplier_+%_final", T::SupportedSkill, K::AilmentEffect, M::More, U::PercentPoints, TM::FREEZE),
         ("active_skill_electrocutes_as_though_dealt_damage_+%_final", T::SupportedSkill, K::Unmodeled, M::More, U::PercentPoints, TM::SHOCK),
         ("number_of_additional_projectiles", T::Player, K::Unmodeled, M::Base, U::Flat, TM::NONE),
-        ("number_of_chains", T::Player, K::ResourceGen, M::Base, U::Flat, TM::PROJECTILE),
-        ("base_skill_effect_duration", T::SupportedSkill, K::Unmodeled, M::Base, U::Milliseconds, TM::NONE),
-        ("base_secondary_skill_effect_duration", T::SupportedSkill, K::Unmodeled, M::Base, U::Milliseconds, TM::NONE),
+        ("number_of_chains", T::Player, K::ProjectileChains, M::Base, U::Flat, TM::PROJECTILE),
+        ("base_skill_effect_duration", T::SupportedSkill, K::SkillDuration, M::Base, U::Milliseconds, TM::NONE),
+        ("base_secondary_skill_effect_duration", T::SupportedSkill, K::SkillDuration, M::Base, U::Milliseconds, TM::NONE),
         // Key PoE2 support gems (Family 4)
         ("support_area_concentrate_area_damage_+%_final", T::SupportedSkill, K::Damage, M::More, U::PercentPoints, TM::AREA),
         ("support_concentrated_effect_skill_area_of_effect_+%_final", T::SupportedSkill, K::AreaOfEffect, M::More, U::PercentPoints, TM::NONE),
@@ -666,26 +666,45 @@ pub(crate) fn register_conversion_and_support_families(
             vec![
                 mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE, vec![]),
                 mflag(T::SupportedSkill, F::CannotShock, TM::NONE, vec![]),
-                m(T::SupportedSkill, K::Unmodeled, M::Flag, U::Flat, TM::NONE),
+                mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![]),
             ],
         )?;
     }
-    for id in [
-        "never_freeze",
-        "always_pierce",
+    reg.register_single(
         "projectiles_fork",
+        vec![mflag(
+            T::SupportedSkill,
+            F::ProjectilesFork,
+            TM::PROJECTILE,
+            vec![],
+        )],
+    )?;
+    reg.register_single(
+        "never_freeze",
+        vec![mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![])],
+    )?;
+    reg.register_single(
+        "always_pierce",
+        vec![EffectOp::Mod {
+            target: T::SupportedSkill,
+            key: K::ProjectileChains,
+            mode: M::Base,
+            unit: U::Flat,
+            req: TM::PROJECTILE,
+            exc: TM::NONE,
+            expr: crate::rules::ValueExpr::Const(1.0),
+            tags: vec![],
+        }],
+    )?;
+    reg.register_single(
         "projectiles_nova",
-    ] {
-        reg.register_single(
-            id,
-            vec![m(
-                T::SupportedSkill,
-                K::Unmodeled,
-                M::Base,
-                U::PercentPoints,
-                TM::NONE,
-            )],
-        )?;
-    }
+        vec![m(
+            T::SupportedSkill,
+            K::Unmodeled,
+            M::Base,
+            U::PercentPoints,
+            TM::NONE,
+        )],
+    )?;
     Ok(())
 }

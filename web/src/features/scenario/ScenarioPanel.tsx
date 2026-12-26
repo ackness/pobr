@@ -48,9 +48,13 @@ const PLAYER_CONDS: readonly ConditionKey[] = [
 ];
 
 const COMBAT_CONDS: readonly ConditionKey[] = [
+  "on_full_es",
+  "charm_active",
+  "guard_active",
   "not_hit_recently",
   "been_hit_recently",
   "blocked_recently",
+  "killed_recently",
   "melee_hit_recently",
   "crit_recently",
   "banner_planted",
@@ -68,6 +72,11 @@ const ENEMY_CONDS: readonly ConditionKey[] = [
   "enemy_cursed",
   "enemy_marked",
   "enemy_bleeding",
+  "enemy_ignited",
+  "enemy_intimidated",
+  "enemy_blinded",
+  "enemy_hindered",
+  "enemy_armour_broken",
   "enemy_low_life",
   "enemy_frozen",
   "enemy_immobilised",

@@ -453,18 +453,23 @@ impl<'a> ItemDecodeSink<'a> {
         let bn = extract_item_base_name(raw);
         let rec = bn
             .and_then(|n| {
+                let norm = n
+                    .strip_prefix("Exceptional ")
+                    .or_else(|| n.strip_prefix("Superior "))
+                    .unwrap_or(n);
                 let it = || p.base_items.iter();
-                it().find(|b| b.name.eq_ignore_ascii_case(n) || b.id == n)
-                    .or_else(|| {
-                        let lo = raw
-                            .contains("Rarity: MAGIC")
-                            .then(|| format!(" {} ", n.to_lowercase()))?;
-                        it().filter(|b| {
-                            !b.name.is_empty()
-                                && lo.contains(&format!(" {} ", b.name.to_lowercase()))
-                        })
-                        .max_by_key(|b| b.name.len())
+                it().find(|b| {
+                    b.name.eq_ignore_ascii_case(n) || b.name.eq_ignore_ascii_case(norm) || b.id == n
+                })
+                .or_else(|| {
+                    let lo = raw
+                        .contains("Rarity: MAGIC")
+                        .then(|| format!(" {} ", n.to_lowercase()))?;
+                    it().filter(|b| {
+                        !b.name.is_empty() && lo.contains(&format!(" {} ", b.name.to_lowercase()))
                     })
+                    .max_by_key(|b| b.name.len())
+                })
             })
             .filter(|b| !jewel || b.id.contains("/Jewels/"));
         if rec.is_none() {
@@ -900,6 +905,24 @@ fn parse_pob_config(
         ("conditionHasIceBite", C::HasIceBite),
         ("conditionEnemyBleeding", C::EnemyBleeding),
         ("conditionImpaledRecently", C::ImpaledRecently),
+        ("conditionEnemyBlinded", C::EnemyBlinded),
+        ("conditionEnemyHindered", C::EnemyHindered),
+        ("conditionKilledRecently", C::KilledRecently),
+        ("conditionUsedManaFlaskRecently", C::UsedManaFlaskRecently),
+        (
+            "conditionConsumedPowerChargeRecently",
+            C::ConsumedPowerChargeRecently,
+        ),
+        (
+            "conditionConsumedEnduranceChargeRecently",
+            C::ConsumedEnduranceChargeRecently,
+        ),
+        (
+            "conditionConsumedFrenzyChargeRecently",
+            C::ConsumedFrenzyChargeRecently,
+        ),
+        ("conditionRaisingShield", C::RaisingShield),
+        ("conditionHitRecentlyWithMelee", C::MeleeHitEnemyRecently),
     ];
     const VARS: &[(&str, V)] = &[
         ("bannerValour", V::BannerValour),
@@ -986,7 +1009,9 @@ fn parse_pob_config(
                     0 => bonded = b,
                     1 => cw_on = b,
                     2..=5 if b => {
-                        if i == 5 {
+                        if i == 2 {
+                            sc.conditions.insert(C::EnemyIgnited);
+                        } else if i == 5 {
                             sc.conditions.insert(C::EnemyFrozen);
                         }
                         ailments |= 1 << (i - 2);
@@ -1222,11 +1247,62 @@ fn parse_item_mods_and_anoints(
         }
         can_join = true;
     }
+    let (mut prefix_eff, mut suffix_eff) = (0.0_f64, 0.0_f64);
+    let mut is_affix_eff = Vec::with_capacity(logical.len());
     for entry in &logical {
-        let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5_f64, true, false, "");
+        let (mut range, mut allowed) = (0.5_f64, true);
+        let line = strip_braced_tags(entry, |tag| {
+            if let Some(rv) = tag
+                .strip_prefix("range:")
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+            {
+                range = rv;
+            } else if let Some(vstr) = tag.strip_prefix("variant:")
+                && let Some(sel) = hdr.selected_variant
+            {
+                allowed = vstr
+                    .split(',')
+                    .filter_map(|t| t.trim().parse::<u32>().ok())
+                    .any(|v| v == sel);
+            }
+        });
+        let exp = if allowed {
+            expand_pob_ranges(line, range)
+        } else {
+            String::new()
+        };
+        let eff = if let Some(pct) = exp.strip_suffix("% increased Effect of Prefixes") {
+            pct.trim().parse::<f64>().ok().map(|v| (v, true))
+        } else if let Some(pct) = exp.strip_suffix("% increased Effect of Suffixes") {
+            pct.trim().parse::<f64>().ok().map(|v| (v, false))
+        } else {
+            None
+        };
+        if let Some((v, is_pfx)) = eff {
+            if is_pfx {
+                prefix_eff += v;
+            } else {
+                suffix_eff += v;
+            }
+            is_affix_eff.push(true);
+        } else {
+            is_affix_eff.push(false);
+        }
+    }
+    for (entry, &skip_eff) in logical.iter().zip(&is_affix_eff) {
+        if skip_eff {
+            continue;
+        }
+        let (mut range, mut allowed, mut unscalable, mut tags_str, mut is_pfx, mut is_sfx) =
+            (0.5_f64, true, false, "", false, false);
         let mut line = strip_braced_tags(entry, |tag| {
             if tag == "unscalable" {
                 unscalable = true;
+            } else if tag == "prefix" {
+                is_pfx = true;
+            } else if tag == "suffix" {
+                is_sfx = true;
             } else if let Some(rv) = tag
                 .strip_prefix("range:")
                 .and_then(|s| s.trim().parse::<f64>().ok())
@@ -1258,6 +1334,12 @@ fn parse_item_mods_and_anoints(
             || line == "Cannot be used more than once per second"
             || line.ends_with(" to Maximum Quality")
             || (line.starts_with("Can roll ") && line.ends_with(" modifiers"))
+            || (line.starts_with("Allocates ")
+                && line.ends_with(" Jewel sockets")
+                && line["Allocates ".len()..]
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_digit))
         {
             continue;
         }
@@ -1268,6 +1350,16 @@ fn parse_item_mods_and_anoints(
             continue;
         }
         let mut s = expand_pob_ranges(line, range);
+        let affix_pct = if is_pfx {
+            prefix_eff
+        } else if is_sfx {
+            suffix_eff
+        } else {
+            0.0
+        };
+        if !unscalable && affix_pct != 0.0 {
+            s = scale_line_numbers(&s, (100.0 + affix_pct) / 100.0, true, false);
+        }
         if !unscalable
             && hdr.catalyst_quality > 0.0
             && catalyst_matches_tags(&hdr.catalyst, tags_str)

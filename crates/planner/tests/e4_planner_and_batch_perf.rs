@@ -652,8 +652,8 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
                     set_id: "ProlongedDurationSupportPlayerThree".into(),
                 },
                 slots: vec![StatSlot {
-                    stat_id: "base_skill_effect_duration".into(),
-                    value: 1000.0,
+                    stat_id: "support_innervate_buff_base_duration_ms".into(),
+                    value: 4000.0,
                     is_local: false,
                 }],
                 provenance: Provenance::default(),

@@ -142,6 +142,9 @@ impl ClipboardDecoder {
             let Some(mut vals) = match_template(tpl, &norm) else {
                 continue;
             };
+            if tpl.negate && raw_line.trim_start().starts_with('+') {
+                continue;
+            }
             let scale =
                 if tpl.negate { -1.0 } else { 1.0 } * if tpl.per_minute { 60.0 } else { 1.0 };
             if scale != 1.0 {
@@ -305,6 +308,18 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
             &["doedre_aura_damage_+%_final", "vivisection_damage_+%_final"],
         ),
         (
+            "display_can_take_character_start_point",
+            &[
+                "local_jewel_can_allocate_passives_from_str_start",
+                "local_jewel_can_allocate_passives_from_dex_start",
+                "local_jewel_can_allocate_passives_from_int_start",
+                "local_jewel_can_allocate_passives_from_strdex_start",
+                "local_jewel_can_allocate_passives_from_strint_start",
+                "local_jewel_can_allocate_passives_from_dexint_start",
+            ],
+        ),
+        ("spirit_+%", &["local_spirit_+%"]),
+        (
             "oracle_maximum_life_+%_final",
             &[
                 "monster_life_+%_final_from_rarity",
@@ -422,7 +437,12 @@ fn parse_template_parts(tpl: &str) -> Option<(Vec<String>, Vec<usize>)> {
     let (mut literals, mut indices, mut rest) = (Vec::new(), Vec::new(), tpl);
     while let Some(open) = rest.find('{') {
         let close = rest[open + 1..].find('}')? + open + 1;
-        let idx: usize = rest[open + 1..close].split(':').next()?.parse().ok()?;
+        let raw_idx = rest[open + 1..close].split(':').next()?;
+        let idx: usize = if raw_idx.is_empty() {
+            indices.len()
+        } else {
+            raw_idx.parse().ok()?
+        };
         literals.push(rest[..open].to_owned());
         indices.push(idx);
         rest = &rest[close + 1..];

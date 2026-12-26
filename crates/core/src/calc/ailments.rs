@@ -89,8 +89,30 @@ pub(super) fn compute_ailments_dot(
         1.0 + (p.eval(ModKey::AggravateBleedChance, bld_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
     let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
     let poison_dur = (4.0 * p.mult(ModKey::AilmentDuration, psn_ctx) / psn_f).max(0.0);
+    let bleed_duration = (5.0 * p.mult(ModKey::AilmentDuration, bld_ctx) / bld_f).max(0.0);
+    let shock_duration = (4.0 * p.mult(ModKey::AilmentDuration, shk_ctx)).max(0.0);
+    let freeze_duration = (4.0
+        * p.mult(
+            ModKey::AilmentDuration,
+            skill_ctx | TagMask::AILMENT | TagMask::FREEZE,
+        ))
+    .max(0.0);
     let res_m = |dt: DamageType| {
-        (1.0 - build.scenario.enemy_resists[dt.idx()].clamp(-200.0, 90.0) / 100.0).max(0.0)
+        let mut r = build.scenario.enemy_resists[dt.idx()]
+            + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
+        if matches!(
+            dt,
+            DamageType::Fire | DamageType::Cold | DamageType::Lightning
+        ) && p.flag(
+            FlagId::EnemyLowestElemRes,
+            skill_ctx | TagMask::damage_ctx(dt),
+        ) {
+            r = build.scenario.enemy_resists[1..=3]
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+        }
+        (1.0 - r.clamp(-200.0, 90.0) / 100.0).max(0.0)
     };
     let [fire_res, phys_res, chaos_res] =
         [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(res_m);
@@ -189,6 +211,18 @@ pub(super) fn compute_ailments_dot(
     } else {
         0.0
     };
+    let charm_ignite_dps = if p.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+        0.0
+    } else {
+        let pct = p
+            .eval(ModKey::CharmIgniteGroundPct, TagMask::CHARM, 0.0)
+            .max(0.0);
+        if pct > 0.0 && !cannot_ignite {
+            snap.max_life * (pct / 100.0) * 0.20 * ign_m * ign_f * fire_res * dt_m
+        } else {
+            0.0
+        }
+    };
     AilmentsDot {
         ignite_dps,
         ignite_mult: ign_m,
@@ -200,5 +234,9 @@ pub(super) fn compute_ailments_dot(
         shock_effect: shk_eff,
         shock_chance: shk_ch,
         chaos_dot_dps,
+        bleed_duration,
+        shock_duration,
+        freeze_duration,
+        charm_ignite_dps,
     }
 }

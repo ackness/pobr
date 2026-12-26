@@ -57,6 +57,7 @@ impl TagMask {
     pub const TWO_HAND: Self = Self(1 << 33);
     pub const HAND_WRAPS: Self = Self(1 << 34);
     pub const BODY_ARMOUR: Self = Self(1 << 35);
+    pub const BOOTS: Self = Self(1 << 36);
     pub const FOCUS: Self = Self(1 << 37);
     // Damage elements & ailments (bits 39..52)
     pub const PHYS: Self = Self(1 << 39);
@@ -93,6 +94,11 @@ impl TagMask {
     pub const WAND: Self = Self(1 << 68);
     pub const MARTIAL_WEAPON: Self = Self(1 << 69);
     pub const RAGE: Self = Self(1 << 70);
+    pub const FRENZY: Self = Self(1 << 71);
+    pub const POWER: Self = Self(1 << 72);
+    pub const ENDURANCE: Self = Self(1 << 73);
+    pub const HERALD: Self = Self(1 << 74);
+    pub const GLORY: Self = Self(1 << 75);
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
     /// Offering (17), Crush (57), Daze..Onslaught (59..=60).
@@ -207,6 +213,38 @@ pub enum ConditionKey {
     EnemyArmourBroken,
     ConsumedInfusionRecently,
     AtMaxRage,
+    EnemyBlinded,
+    EnemyHindered,
+    KilledRecently,
+    UsedManaFlaskRecently,
+    ConsumedPowerChargeRecently,
+    ConsumedEnduranceChargeRecently,
+    ConsumedFrenzyChargeRecently,
+    RaisingShield,
+    MeleeHitEnemyRecently,
+    CharmActive,
+    GuardActive,
+    EnemyIntimidated,
+    EnemyIgnited,
+    EnemyElectrocuted,
+    EnemyFullLife,
+    EnemyCloseRange,
+    OnFullEs,
+    Attacking,
+    InStealth,
+    TriggeredSkillRecently,
+    UsedLifeFlaskRecently,
+    UsedMarkRecently,
+    StunnedEnemyRecently,
+    OnLeyline,
+    MajorityRedSupports,
+    MajorityGreenSupports,
+    MajorityBlueSupports,
+    HelmetArmourGtEvasion,
+    HelmetEvasionGtArmour,
+    HasRubyEmerald,
+    HasEmeraldSapphire,
+    HasRubySapphire,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.
@@ -236,6 +274,11 @@ pub enum ScenarioVar {
     NearbyEnemies,
     CorruptedItems,
     GrandSpectrumCount,
+    RedSupportsSocketed,
+    GreenSupportsSocketed,
+    BlueSupportsSocketed,
+    SkillLifeCost,
+    Combo,
 }
 
 /// Aggregation semantics for numeric modifiers.
@@ -312,7 +355,11 @@ pub enum StatRef {
     Evasion,
     BlockChance,
     HelmetArmour,
+    HelmetEvasion,
     HelmetEs,
+    BootsArmour,
+    BootsEvasion,
+    BootsMinArmourEvasion,
     BodyArmour,
     BodyEvasion,
     BodyEs,
@@ -398,6 +445,21 @@ pub enum FlagId {
     ZealotsOath,
     HexMaster,
     AvatarOfFire,
+    ManaRegenToManaFlask,
+    LifeFlaskRecoversEs,
+    ProjectilesFork,
+    CannotFreeze,
+    NoExtraCritDamageTaken,
+    AlwaysLowLife,
+    CannotUseCharms,
+    DefendWithDoubleArmour,
+    CharmStartsEsRecharge,
+    EnemyLowestElemRes,
+    IgnorePositiveElemRes,
+    BrokenArmourAppliesToFire,
+    ChaosCanFreeze,
+    FlaskAlwaysActive,
+    FlaskNoManaRecovery,
 }
 
 /// Compact orthogonal physical modifier keys (~58 executed primitives + `Unmodeled`).
@@ -429,7 +491,10 @@ pub enum ModKey {
     PhysTakenAs,
     ArmourAppliesToElem,
     DeflectionFromEvasion,
+    DeflectionFromArmour,
     DeflectedDamagePct,
+    ArmourToStunThreshold,
+    EvasionToAilmentThreshold,
     ManaBeforeLife,
     LifeToEsPct,
     LifeToArmourPerChaosRes,
@@ -440,26 +505,66 @@ pub enum ModKey {
     AilmentThreshold,
     CritDamageReduction,
     CurseEffectOnSelf,
+    BlockDamageTakenPct,
+    EsBypassPct,
+    ChaosDrFromEvasion,
+    ArmourToElemPerLowRes,
+    WardFromBodyDef,
+    FreezeThreshold,
+    SelfAilmentDuration,
+    SelfAilmentAvoidance,
+    SelfImmunity,
     // Recovery & utility
     LifeRegen,
     LifeRegenPct,
+    EsRegenFromEvasion,
     ManaRegen,
     ManaRecoveryRate,
     EsRechargeDelay,
     LifeRecoup,
     ManaRecoup,
     LifeLeechAmount,
+    LifeOnKillFlat,
+    ManaOnKillFlat,
     LifeOnKillPct,
     ManaOnKillPct,
+    BlockRecovery,
+    LifeGainOnHit,
+    WarcryRecoveryPct,
+    BannerRecoveryPct,
+    RageLifeDegenPct,
+    ManaDegenPct,
     FlaskRecovery,
+    FlaskChargesPerMin,
+    FlaskInstantPct,
+    FlaskChargeOnKillChance,
     CharmUtility,
+    CharmRecovery,
+    CharmSpiritDuration,
+    CharmIgniteGroundPct,
+    GuardPool,
+    MaxCharges,
+    ChargeGenChance,
+    EnemyUnluckyDamageChance,
+    ManaRemnantGain,
+    ArchonEffect,
     ReservationEfficiency,
-    ResourceGen,
+    RageOnHit,
+    WarcryPower,
+    ExertedAttacks,
+    GloryGen,
+    MetaEnergyGen,
+    ProjectileChains,
+    MarkEffect,
+    RemnantEffect,
+    ParryEffect,
+    FissureChance,
     Thorns,
     MovementSpeed,
     // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
     Damage,
     DamageMax,
+    LifeCostDamagePct,
     Speed,
     ReloadSpeed,
     CrossbowBolts,
@@ -471,6 +576,12 @@ pub enum ModKey {
     Accuracy,
     Penetration,
     EnemyDamageTaken,
+    EnemyResist,
+    IntimidateChance,
+    IntimidateEffect,
+    ComboInfusionBonus,
+    MeleeRange,
+    CooldownUses,
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,
@@ -509,15 +620,8 @@ pub enum ModKey {
 
 impl ModKey {
     pub const fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
-        if matches!(
-            self,
-            Self::Unmodeled
-                | Self::ResourceGen
-                | Self::CurseEffectOnSelf
-                | Self::LifeOnKillPct
-                | Self::ManaOnKillPct
-                | Self::BlindEffect
-        ) || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
+        if matches!(self, Self::Unmodeled)
+            || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
             || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
             || (matches!(mode, AggMode::Override)
@@ -536,73 +640,43 @@ impl ModKey {
             || (matches!(self, Self::FlaskRecovery | Self::CharmUtility)
                 && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
-            || (matches!(self, Self::AilmentDuration)
-                && (req.0
-                    & (TagMask::IGNITE.0
-                        | TagMask::BLEED.0
-                        | TagMask::SHOCK.0
-                        | TagMask::FREEZE.0))
-                    != 0)
+            || (matches!(self, Self::AilmentDuration) && (req.0 & TagMask::IGNITE.0) != 0)
             || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))
         {
             return false;
         }
         match target {
-            TargetSel::Enemy => matches!(self, Self::EnemyDamageTaken),
-            TargetSel::Minion => {
-                matches!(
-                    self,
-                    Self::Damage
-                        | Self::Speed
-                        | Self::Life
-                        | Self::Strength
-                        | Self::CritChance
-                        | Self::CritMult
-                        | Self::Penetration
-                        | Self::AreaOfEffect
-                        | Self::SkillDuration
-                        | Self::MovementSpeed
-                        | Self::ReservationEfficiency
-                        | Self::AilmentChance
-                        | Self::AilmentEffect
-                        | Self::StunBuildup
-                        | Self::ArmourBreakAmount
-                        | Self::SlowPotency
-                        | Self::CooldownRecovery
-                        | Self::DamageTaken
-                        | Self::Flag(
-                            FlagId::DealNoElementalDamage
-                                | FlagId::DealNoChaosDamage
-                                | FlagId::CannotCrit
-                        )
-                ) || (matches!(self, Self::Resist) && (req.0 & TagMask::CHAOS.0) == 0)
-            }
-            TargetSel::AlliesInPresence => {
-                matches!(
-                    self,
-                    Self::Damage
-                        | Self::Speed
-                        | Self::Life
-                        | Self::CritChance
-                        | Self::CritMult
-                        | Self::AreaOfEffect
-                        | Self::SkillDuration
-                        | Self::MovementSpeed
-                        | Self::ReservationEfficiency
-                        | Self::AilmentChance
-                        | Self::AilmentEffect
-                        | Self::StunBuildup
-                        | Self::ArmourBreakAmount
-                        | Self::SlowPotency
-                        | Self::CooldownRecovery
-                        | Self::DamageTaken
-                        | Self::Flag(
-                            FlagId::DealNoElementalDamage
-                                | FlagId::DealNoChaosDamage
-                                | FlagId::CannotCrit
-                        )
-                ) || (matches!(self, Self::Resist) && (req.0 & TagMask::CHAOS.0) == 0)
-            }
+            TargetSel::Enemy => matches!(self, Self::EnemyDamageTaken | Self::EnemyResist),
+            TargetSel::Minion | TargetSel::AlliesInPresence => matches!(
+                self,
+                Self::Damage
+                    | Self::Speed
+                    | Self::Life
+                    | Self::LifeRegenPct
+                    | Self::Strength
+                    | Self::CritChance
+                    | Self::CritMult
+                    | Self::Penetration
+                    | Self::AreaOfEffect
+                    | Self::SkillDuration
+                    | Self::MovementSpeed
+                    | Self::ReservationEfficiency
+                    | Self::AilmentChance
+                    | Self::AilmentEffect
+                    | Self::StunBuildup
+                    | Self::ArmourBreakAmount
+                    | Self::SlowPotency
+                    | Self::CooldownRecovery
+                    | Self::DamageTaken
+                    | Self::Resist
+                    | Self::GloryGen
+                    | Self::RageOnHit
+                    | Self::Flag(
+                        FlagId::DealNoElementalDamage
+                            | FlagId::DealNoChaosDamage
+                            | FlagId::CannotCrit
+                    )
+            ),
             _ => true,
         }
     }

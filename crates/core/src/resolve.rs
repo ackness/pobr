@@ -46,7 +46,17 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "breach_flame_chaos_addition_%|breach_flame_life_leech_%|breach_flame_mana_leech_%|",
     "skill_time_of_need_gain_x_life|ward_remnants_gain_per_globe|mana_remnants_mana_gain_per_globe|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
-    "active_skill_chill_effect_+%_final|active_skill_hit_damage_freeze_multiplier_+%_final"
+    "active_skill_chill_effect_+%_final|active_skill_hit_damage_freeze_multiplier_+%_final|",
+    "skill_leylines_damage_+%_final|skill_igneous_shield_grants_block_chance_+%|",
+    "herald_of_blood_bleeding_effect_granted_+%|",
+    "skill_grants_%_of_physical_hit_damage_you_deal_causes_additional_blood_loss|",
+    "skill_grants_leech_%_blood_loss_of_target_on_kill|skill_grants_leech_life_equal_to_%_blood_loss_consumed|",
+    "archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost|",
+    "pyromantic_pact_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost|",
+    "gem_barrier_red_grants_maximum_life_+%|gem_barrier_blue_grants_life_regeneration_rate_+%|",
+    "gem_barrier_blue_grants_mana_regeneration_rate_+%|gem_barrier_green_grants_energy_shield_delay_-%|",
+    "gem_barrier_green_grants_evasion_rating_+%|gem_barrier_green_grants_physical_damage_reduction_rating_+%|",
+    "skill_mana_degeneration_per_minute"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
@@ -55,6 +65,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "glory_generated_from_unique_monsters_+%_final|",
     "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display|",
     "base_remnant_duration_ms|base_cooldown_modifiable_repeat_interval_ms|",
+    "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
     "cooldown_recovery_modifiers_also_apply_to_repeat_interval|ghost_dance_max_stacks|",
     "wind_dancer_stages_gained_every_x_ms|herald_of_ash_overkill_threshold_%|",
     "herald_of_thunder_storm_max_hits|consume_frenzy_power_and_endurance_charge_every_x_ms|",
@@ -67,9 +78,18 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "base_deal_no_damage_over_time|maximum_number_of_arctic_armour_stationary_stacks|",
     "infusion_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
     "infusion_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
+    "infusion_remnants_%_chance_to_spawn_cold_infusion_on_freezing_an_enemy|",
+    "infusion_remnants_%_chance_to_spawn_fire_infusion_on_igniting_an_enemy|",
+    "infusion_remnants_%_chance_to_spawn_lightning_infusion_on_shocking_an_enemy|",
     "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
-    "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|",
-    "base_active_skill_buff_stack_gain_frequency_ms"
+    "skill_leylines_density_per_myriad|skill_leylines_minimum_distance_between_leyline_ground_units|",
+    "skill_leylines_respawn_time_ms|skill_leylines_reveal_radius|",
+    "skill_tracks_mana_in_chunks_of_100|skill_tracks_high_mana|",
+    "skill_show_decay_indicator_when_enemies_have_X_decay|",
+    "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
+    "base_cultural_banner_initial_spawned_object_count|cultural_standard_limit|",
+    "skill_withering_presence_frequency_ms|active_skill_ignite_proliferation_delay_ms|",
+    "flamewalker_ignite_proliferation_radius|base_active_skill_buff_stack_gain_frequency_ms"
 );
 const BUFF_SUP_PLAYER_MAP: &str = concat!(
     "support_clarity_mana_regeneration_rate_+%:mana_regeneration_rate_+%|",
@@ -1689,7 +1709,16 @@ impl<'a> ResolveCtx<'a> {
         };
         let (curse_mult, curse_limit) = if has_any("AppliesCurse") {
             let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%") + extra_curse_eff;
-            let cl = strip_stat_sum(&mut self.out.packets, "number_of_additional_curses_allowed");
+            let cl = strip_stat_sum(&mut self.out.packets, "number_of_additional_curses_allowed")
+                + if self.out.packets.iter().any(|p| {
+                    p.slots
+                        .iter()
+                        .any(|s| s.stat_id == "keystone_hex_master" && s.value != 0.0)
+                }) {
+                    1.0
+                } else {
+                    0.0
+                };
             ((1.0 + ce / 100.0).max(0.0), (1.0 + cl).max(0.0) as usize)
         } else {
             (1.0, 1)
@@ -1913,6 +1942,12 @@ impl<'a> ResolveCtx<'a> {
                     } else {
                         u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                     }
+                } else if sid == "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute"
+                {
+                    slots.push(global_slot(
+                        "generate_x_charges_for_any_flask_per_minute",
+                        val,
+                    ));
                 } else if DIRECT_BUFF_STATS.split('|').any(|k| k == sid) {
                     if sid == "trinity_damage_+%_final_to_grant_per_50_resonance"
                         && let Some(v) = self.out.scenario.vars.get_mut(&V::TrinityResonance)

@@ -55,6 +55,10 @@ pub(crate) struct MinionSummary {
     pub max_life: f64,
     pub aps: f64,
     pub elem_resist: f64,
+    pub chaos_resist: f64,
+    pub life_regen: f64,
+    pub glory_gen_mult: f64,
+    pub rage_regen: f64,
 }
 
 pub(super) fn evaluate_minion(
@@ -132,14 +136,48 @@ pub(super) fn evaluate_minion(
         1.0
     };
     let no_mit = !use_squire_w && m.base_damages.is_none() && m.damage_type.is_none();
+    let mut base_dmgs = [0.0_f64; 5];
+    if !m.deals_no_damage {
+        for dt in DamageType::ALL {
+            let ctx = base_ctx | TagMask::damage_ctx(dt);
+            base_dmgs[dt.idx()] =
+                elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0);
+        }
+    }
+    let post_dmgs = if actors.minion_conversions.is_empty() || m.deals_no_damage {
+        base_dmgs
+    } else {
+        let mut tbl = super::hit::ConversionTable::default();
+        for c in &actors.minion_conversions {
+            if !base_ctx.matches(c.req, c.exc) {
+                continue;
+            }
+            let Some(pct) = super::mod_store::eval_tags(c.pct, &c.tags, &msnap) else {
+                continue;
+            };
+            if pct <= 0.0 {
+                continue;
+            }
+            if c.is_gain {
+                if let Some(src) = c.from {
+                    tbl.gains[src.idx()][c.to.idx()] += pct;
+                } else {
+                    tbl.gain_all_as[c.to.idx()] += pct;
+                }
+            } else if let Some(src) = c.from {
+                if c.is_skill_phase {
+                    tbl.skill[src.idx()][c.to.idx()] += pct;
+                } else {
+                    tbl.global[src.idx()][c.to.idx()] += pct;
+                }
+            }
+        }
+        super::hit::apply_conversion_and_gain(base_dmgs, &tbl)
+    };
     let mut avg_hit = 0.0_f64;
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);
-        let base = if m.deals_no_damage {
-            0.0
-        } else {
-            elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0)
-        };
+        let base = post_dmgs[dt.idx()];
         let elem = matches!(
             dt,
             DamageType::Fire | DamageType::Cold | DamageType::Lightning
@@ -158,7 +196,21 @@ pub(super) fn evaluate_minion(
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
             let pen = mv.base(ModKey::Penetration, ctx) + local_pen[dt.idx()];
-            let r = (build.scenario.enemy_resists[dt.idx()]
+            let base_er = if elem
+                && actors
+                    .mods
+                    .view(TargetSel::Player, &msnap)
+                    .flag(FlagId::EnemyLowestElemRes, ctx)
+            {
+                build.scenario.enemy_resists[1..=3]
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min)
+            } else {
+                build.scenario.enemy_resists[dt.idx()]
+            };
+            let r = (base_er
+                + ev.base(ModKey::EnemyResist, ctx)
                 + build.scenario.enemy_exposures[dt.idx()]
                 - pen)
                 .clamp(-200.0, 90.0);
@@ -175,6 +227,11 @@ pub(super) fn evaluate_minion(
         aps = aps.min(1.0 / eff_cd);
     }
     let fire_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Fire);
+    let chaos_ctx = TagMask::MINION | TagMask::damage_ctx(DamageType::Chaos);
+    let life_regen =
+        (max_life * (mv.eval(ModKey::LifeRegenPct, TagMask::MINION, 0.0) / 100.0)).max(0.0);
+    let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
+    let rage_regen = mv.eval(ModKey::RageOnHit, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
         dps: avg_hit * aps,
         max_life,
@@ -182,5 +239,9 @@ pub(super) fn evaluate_minion(
         elem_resist: mv
             .eval(ModKey::Resist, fire_ctx, m.base_elem_resist)
             .min(75.0),
+        chaos_resist: mv.eval(ModKey::Resist, chaos_ctx, 0.0).min(75.0),
+        life_regen,
+        glory_gen_mult,
+        rage_regen,
     }
 }

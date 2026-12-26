@@ -295,6 +295,7 @@ pub(crate) struct ActorInputs {
     pub mods: ModStore,
     pub global_added_ranges: Vec<AddedRangeEntry>,
     pub conversions: Vec<ConvEntry>,
+    pub minion_conversions: Vec<ConvEntry>,
     pub ally_in_presence_bonus_damage: f64,
     pub unexecuted: Vec<crate::rules::UnsupportedEntry>,
 }
@@ -319,11 +320,22 @@ pub(crate) struct HandHits {
     pub shotgun_mult: f64,
     pub area_of_effect: f64,
     pub skill_duration: f64,
+    pub skill_duration_sec: f64,
     pub mana_cost_efficiency: f64,
     pub stun_buildup: f64,
     pub freeze_buildup: f64,
     pub armour_break_amount: f64,
     pub slow_potency: f64,
+    pub warcry_power_mult: f64,
+    pub exerted_attacks: f64,
+    pub projectile_chains: f64,
+    pub mark_effect_mult: f64,
+    pub fissure_chance: f64,
+    pub intimidate_chance: f64,
+    pub intimidate_effect_mult: f64,
+    pub combo_infusion_bonus: f64,
+    pub melee_range: f64,
+    pub cooldown_uses: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -356,6 +368,10 @@ pub(crate) struct AilmentsDot {
     pub shock_effect: f64,
     pub shock_chance: f64,
     pub chaos_dot_dps: f64,
+    pub bleed_duration: f64,
+    pub shock_duration: f64,
+    pub freeze_duration: f64,
+    pub charm_ignite_dps: f64,
 }
 
 pub(crate) use minions::MinionSummary;
@@ -537,10 +553,18 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
     let (
         mut global_added_ranges,
         mut conversions,
+        mut minion_conversions,
         mut rally_ratios,
         mut flat_ally_bonus,
         mut unexecuted,
-    ) = (Vec::new(), Vec::new(), Vec::new(), 0.0_f64, Vec::new());
+    ) = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        0.0_f64,
+        Vec::new(),
+    );
     let push_unexec = |u: &mut Vec<crate::rules::UnsupportedEntry>, bound: &BoundEffect| {
         let (sid, v) = bound
             .slot_values
@@ -637,6 +661,17 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                             ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
                             ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
                             ModKey::LocalBleedChance => lw.bleed_chance += ev,
+                            ModKey::LifeGainOnHit => mods.add(
+                                TargetSel::Player,
+                                ModKey::LifeGainOnHit,
+                                mod_store::ModEntry {
+                                    mode: *m,
+                                    val: ev,
+                                    req: *req,
+                                    exc: *exc,
+                                    tags: Vec::new(),
+                                },
+                            ),
                             ModKey::Penetration => DamageType::ALL
                                 .into_iter()
                                 .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
@@ -742,17 +777,22 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                 is_gain,
                 tags,
             } => {
-                if check_hit(hit_p_ok(*t, *req, false)) {
-                    conversions.push(ConvEntry {
-                        is_skill_phase: *t == TargetSel::SupportedSkill,
-                        req: *req,
-                        exc: *exc,
-                        from: *from,
-                        to: *to,
-                        pct: slot_v(*pct_slot),
-                        is_gain: *is_gain,
-                        tags: tags.clone(),
-                    });
+                let entry = ConvEntry {
+                    is_skill_phase: *t == TargetSel::SupportedSkill,
+                    req: *req,
+                    exc: *exc,
+                    from: *from,
+                    to: *to,
+                    pct: slot_v(*pct_slot),
+                    is_gain: *is_gain,
+                    tags: tags.clone(),
+                };
+                if matches!(*t, TargetSel::Minion | TargetSel::AlliesInPresence)
+                    && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
+                {
+                    minion_conversions.push(entry);
+                } else if check_hit(hit_p_ok(*t, *req, false)) {
+                    conversions.push(entry);
                 }
             }
             EffectOp::CrossActorSnapshot { .. }
@@ -814,6 +854,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
         mods,
         global_added_ranges,
         conversions,
+        minion_conversions,
         ally_in_presence_bonus_damage,
         unexecuted,
     }
@@ -842,6 +883,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Aura" => TM::AURA,
             "Banner" => TM::BANNER,
             "Shapeshift" => TM::SHAPESHIFT,
+            "Herald" => TM::HERALD,
             _ => TM::NONE,
         }
     })
@@ -967,6 +1009,17 @@ fn resolve_5elem_hit(
         }
     }
 
+    let life_cost = snap.var(ScenarioVar::SkillLifeCost).max(0.0);
+    if life_cost > 0.0 {
+        let add_p = life_cost * p.base(ModKey::LifeCostDamagePct, skill_ctx).max(0.0) / 100.0;
+        base_min[0] += add_p;
+        base_max[0] += add_p;
+        let gain_p =
+            (life_cost / 20.0).floor() * p.inc(ModKey::LifeCostDamagePct, skill_ctx).max(0.0);
+        if gain_p > 0.0 {
+            conv.gain_all_as[0] += gain_p.min(40.0);
+        }
+    }
     let has_aof = p.flag(FlagId::AvatarOfFire, skill_ctx);
     if has_aof {
         for src in [
@@ -996,7 +1049,7 @@ fn resolve_5elem_hit(
     }
 
     let max_rage = p.eval(ModKey::MaxRage, TagMask::NONE, 30.0).max(0.0);
-    let rage_eff = (1.0 + p.inc(ModKey::BuffEffect, TagMask::RAGE) / 100.0).max(0.0);
+    let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
     let rage_more = if is_spell {
         1.0
     } else {
@@ -1030,9 +1083,27 @@ fn resolve_5elem_hit(
         1.0
     };
 
-    let lucky = p.flag(FlagId::LuckyDamage, skill_ctx);
     let enemy_armour = build.scenario.enemy_armour.max(0.0);
-    let dt_taken_mult = e.mult(ModKey::EnemyDamageTaken, skill_ctx);
+    let mark_scale = p.mult(ModKey::MarkEffect, TagMask::MARK);
+    let base_dt_inc = e.inc(ModKey::EnemyDamageTaken, skill_ctx);
+    let mark_dt_inc = if snap.has_cond(ConditionKey::EnemyMarked) {
+        let with_mark = e.inc(ModKey::EnemyDamageTaken, skill_ctx | TagMask::MARK);
+        (with_mark - base_dt_inc) * mark_scale
+    } else {
+        0.0
+    };
+    let intim_dt_inc = if snap.has_cond(ConditionKey::EnemyIntimidated)
+        && skill_ctx.matches(TagMask::ATTACK, TagMask::NONE)
+    {
+        10.0 * p.mult(ModKey::IntimidateEffect, TagMask::NONE)
+    } else {
+        0.0
+    };
+    let base_dt_more = e.more(ModKey::EnemyDamageTaken, skill_ctx);
+    let lowest_elem_res = build.scenario.enemy_resists[1..=3]
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
 
     let (mut damaging_hit, mut total_hit) = ([0.0_f64; 5], 0.0_f64);
     for dt in DamageType::ALL {
@@ -1041,6 +1112,7 @@ fn resolve_5elem_hit(
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
+        let lucky = p.flag(FlagId::LuckyDamage, dt_ctx);
         let (_, dmg_inc, dmg_more, _) = p.agg(ModKey::Damage, dt_ctx);
         let common = (1.0 + (dmg_inc + proj_speed_dmg_inc) / 100.0).max(0.0)
             * dmg_more
@@ -1050,6 +1122,18 @@ fn resolve_5elem_hit(
         let smax = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(smin);
         let scaled = hit::expected_roll(smin, smax, lucky);
         damaging_hit[i] = scaled;
+
+        let fire_broken = if dt == DamageType::Fire
+            && snap.has_cond(ConditionKey::EnemyArmourBroken)
+            && p.flag(FlagId::BrokenArmourAppliesToFire, dt_ctx)
+        {
+            20.0
+        } else {
+            0.0
+        };
+        let dt_taken_mult =
+            (1.0 + (base_dt_inc + mark_dt_inc + intim_dt_inc + fire_broken) / 100.0).max(0.0)
+                * base_dt_more;
 
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
@@ -1062,10 +1146,20 @@ fn resolve_5elem_hit(
                 scaled * (1.0 - hit::phys_pdr(enemy_armour, scaled)) * phys_res * crit_factor
             }
         } else {
+            let is_elem = matches!(
+                dt,
+                DamageType::Fire | DamageType::Cold | DamageType::Lightning
+            );
             let exp_mult = (1.0 + p.inc(ModKey::ExposureEffect, dt_ctx) / 100.0).max(0.0);
-            let raw_res =
-                build.scenario.enemy_resists[i] + build.scenario.enemy_exposures[i] * exp_mult;
-            let res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
+            let base_er = if is_elem && p.flag(FlagId::EnemyLowestElemRes, dt_ctx) {
+                lowest_elem_res
+            } else {
+                build.scenario.enemy_resists[i]
+            };
+            let raw_res = base_er
+                + e.base(ModKey::EnemyResist, dt_ctx)
+                + build.scenario.enemy_exposures[i] * exp_mult;
+            let mut res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
                 (-raw_res).clamp(-200.0, 90.0)
             } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
                 0.0
@@ -1075,6 +1169,9 @@ fn resolve_5elem_hit(
                     p.eval(ModKey::Penetration, dt_ctx, 0.0) + hand.lw.pen[i],
                 )
             };
+            if is_elem && p.flag(FlagId::IgnorePositiveElemRes, dt_ctx) {
+                res_eff = res_eff.min(0.0);
+            }
             scaled * (1.0 - res_eff / 100.0) * crit_factor
         };
         total_hit += (mitigated * dt_taken_mult).max(0.0);
@@ -1116,14 +1213,57 @@ fn stage3_hand_hits(
     let p = actors.mods.view(TargetSel::Player, snap);
     let default_ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
     let area_of_effect = 100.0 * p.mult(ModKey::AreaOfEffect, default_ctx);
-    let skill_duration = 100.0 * p.mult(ModKey::SkillDuration, default_ctx);
+    let skill_duration = 100.0
+        * p.mult(ModKey::SkillDuration, default_ctx)
+        * if default_ctx.matches(TagMask::CURSE, TagMask::NONE)
+            && p.flag(FlagId::HexMaster, default_ctx)
+        {
+            2.0
+        } else {
+            1.0
+        };
+    let skill_duration_sec =
+        p.base(ModKey::SkillDuration, default_ctx).max(0.0) * (skill_duration / 100.0);
     let mana_cost_efficiency = 100.0 * p.mult(ModKey::ManaCostEfficiency, default_ctx);
     let stun_buildup = 100.0 * p.mult(ModKey::StunBuildup, default_ctx);
-    let freeze_buildup = 100.0
-        * p.mult(ModKey::FreezeBuildup, default_ctx)
-        * p.mult(ModKey::AilmentEffect, default_ctx | TagMask::FREEZE);
+    let freeze_buildup_base = if p.flag(FlagId::CannotFreeze, default_ctx) {
+        0.0
+    } else {
+        100.0
+            * p.mult(ModKey::FreezeBuildup, default_ctx)
+            * p.mult(ModKey::AilmentEffect, default_ctx | TagMask::FREEZE)
+    };
     let armour_break_amount = 100.0 * p.mult(ModKey::ArmourBreakAmount, default_ctx);
     let slow_potency = 100.0 * p.mult(ModKey::SlowPotency, default_ctx);
+    let warcry_power_mult = 100.0 * p.mult(ModKey::WarcryPower, default_ctx | TagMask::WARCRY);
+    let exerted_attacks = p
+        .eval(ModKey::ExertedAttacks, default_ctx | TagMask::WARCRY, 0.0)
+        .max(0.0);
+    let projectile_chains = p
+        .eval(
+            ModKey::ProjectileChains,
+            default_ctx | TagMask::PROJECTILE,
+            0.0,
+        )
+        .max(0.0)
+        + if p.flag(FlagId::ProjectilesFork, default_ctx | TagMask::PROJECTILE) {
+            1.0
+        } else {
+            0.0
+        };
+    let mark_effect_mult = 100.0 * p.mult(ModKey::MarkEffect, TagMask::MARK);
+    let fissure_chance = p
+        .eval(ModKey::FissureChance, default_ctx | TagMask::SLAM, 0.0)
+        .max(0.0);
+    let intimidate_chance = p
+        .eval(ModKey::IntimidateChance, default_ctx, 0.0)
+        .clamp(0.0, 100.0);
+    let intimidate_effect_mult = 100.0 * p.mult(ModKey::IntimidateEffect, TagMask::NONE);
+    let combo_infusion_bonus = p
+        .eval(ModKey::ComboInfusionBonus, default_ctx, 0.0)
+        .max(0.0);
+    let melee_range = p.eval(ModKey::MeleeRange, default_ctx, 0.0).max(0.0);
+    let cooldown_uses = p.eval(ModKey::CooldownUses, default_ctx, 1.0).max(1.0);
 
     if build.deals_no_damage {
         return HandHits {
@@ -1132,11 +1272,22 @@ fn stage3_hand_hits(
             shotgun_mult: 1.0,
             area_of_effect,
             skill_duration,
+            skill_duration_sec,
             mana_cost_efficiency,
             stun_buildup,
-            freeze_buildup,
+            freeze_buildup: freeze_buildup_base,
             armour_break_amount,
             slow_potency,
+            warcry_power_mult,
+            exerted_attacks,
+            projectile_chains,
+            mark_effect_mult,
+            fissure_chance,
+            intimidate_chance,
+            intimidate_effect_mult,
+            combo_infusion_bonus,
+            melee_range,
+            cooldown_uses,
         };
     }
 
@@ -1213,17 +1364,41 @@ fn stage3_hand_hits(
         1.0
     };
 
+    let freeze_buildup = if freeze_buildup_base > 0.0 && p.flag(FlagId::ChaosCanFreeze, default_ctx)
+    {
+        let cold: f64 = hands.iter().map(|h| h.hit.damaging_hit[2]).sum();
+        let chaos: f64 = hands.iter().map(|h| h.hit.damaging_hit[4]).sum();
+        if cold > 0.0 && chaos > 0.0 {
+            freeze_buildup_base * ((cold + chaos) / cold)
+        } else {
+            freeze_buildup_base
+        }
+    } else {
+        freeze_buildup_base
+    };
+
     HandHits {
         hands,
         projectile_count,
         shotgun_mult: base_proj * aftershock_mult,
         area_of_effect,
         skill_duration,
+        skill_duration_sec,
         mana_cost_efficiency,
         stun_buildup,
         freeze_buildup,
         armour_break_amount,
         slow_potency,
+        warcry_power_mult,
+        exerted_attacks,
+        projectile_chains,
+        mark_effect_mult,
+        fissure_chance,
+        intimidate_chance,
+        intimidate_effect_mult,
+        combo_infusion_bonus,
+        melee_range,
+        cooldown_uses,
     }
 }
 

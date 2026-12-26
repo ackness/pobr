@@ -2382,7 +2382,7 @@ Implicits: 0
 
     // Codex Wave-2 P1 #2: Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
     // MUST NOT bind to ConditionKey::Always.
-    let r_blind = Session::open_with_pack(
+    let r_blind_off = Session::open_with_pack(
         BuildSpec {
             allocated_passives: vec![4467],
             ..Default::default()
@@ -2391,9 +2391,23 @@ Implicits: 0
     )
     .unwrap()
     .eval(&[MetricId::CombinedDps]);
-    approx(r_blind.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
-    assert!(!r_blind.complete);
-    let r_gem = Session::open_with_pack(
+    approx(r_blind_off.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+    assert!(r_blind_off.complete);
+    let mut b_blind_on = BuildSpec {
+        allocated_passives: vec![4467],
+        ..Default::default()
+    };
+    b_blind_on
+        .scenario
+        .conditions
+        .insert(pobr_core::ConditionKey::EnemyBlinded);
+    let r_blind_on = Session::open_with_pack(b_blind_on, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedDps]);
+    approx(r_blind_on.metrics[&MetricId::CombinedDps], 258.75, 1e-6);
+    assert!(r_blind_on.complete);
+
+    let r_gem_off = Session::open_with_pack(
         BuildSpec {
             allocated_passives: vec![32976],
             ..Default::default()
@@ -2406,30 +2420,171 @@ Implicits: 0
         MetricId::MaxMana,
         MetricId::MovementSpeed,
     ]);
-    approx(r_gem.metrics[&MetricId::MaxLife], 1000.0, 1e-6);
-    approx(r_gem.metrics[&MetricId::MaxMana], 300.0, 1e-6);
-    approx(r_gem.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
-    assert!(!r_gem.complete);
-
-    // Codex Wave-2 P1 #3: Unconsumed `ResourceGen` passives must fail closed.
-    for pid in [21453_u32, 5663, 59596] {
-        let rep = Session::open_with_pack(
-            BuildSpec {
-                allocated_passives: vec![pid],
-                ..Default::default()
-            },
-            Arc::clone(&pack),
-        )
+    approx(r_gem_off.metrics[&MetricId::MaxLife], 1000.0, 1e-6);
+    approx(r_gem_off.metrics[&MetricId::MaxMana], 300.0, 1e-6);
+    approx(r_gem_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
+    assert!(r_gem_off.complete);
+    let mut b_gem_on = BuildSpec {
+        allocated_passives: vec![32976],
+        ..Default::default()
+    };
+    b_gem_on
+        .scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::RedSupportsSocketed, 10.0);
+    let r_gem_on = Session::open_with_pack(b_gem_on, Arc::clone(&pack))
         .unwrap()
-        .eval(&[MetricId::CombinedDps]);
-        assert!(
-            !rep.complete,
-            "unconsumed ResourceGen passive {pid} must be incomplete"
-        );
-    }
+        .eval(&[
+            MetricId::MaxLife,
+            MetricId::MaxMana,
+            MetricId::MovementSpeed,
+        ]);
+    approx(r_gem_on.metrics[&MetricId::MaxLife], 1050.0, 1e-6);
+    approx(r_gem_on.metrics[&MetricId::MaxMana], 300.0, 1e-6);
+    approx(r_gem_on.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
 
-    // Codex Wave-2 P1 #4: `remnant_effect_+%` & `parried_magnitude_+%` MUST NOT pollute Rage.
-    for pid in [21121_u32, 20414] {
+    // Codex Wave-2 P1 #3: Still-unmodeled passive 21453 must fail closed; newly modeled 5663
+    // (`MaxEnduranceCharges`: 3 -> 4) & 59596 (`EsOnBlock`: 0 -> >0) execute on dedicated metrics.
+    let rep_21453 = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![21453],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps]);
+    assert!(
+        !rep_21453.complete,
+        "unmodeled passive 21453 must stay incomplete"
+    );
+    let rep_5663 = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![5663],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps, MetricId::MaxEnduranceCharges]);
+    assert!(rep_5663.complete);
+    approx(rep_5663.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+    approx(rep_5663.metrics[&MetricId::MaxEnduranceCharges], 4.0, 1e-6);
+    let rep_59596 = Session::open_with_pack(
+        BuildSpec {
+            allocated_passives: vec![59596],
+            ..Default::default()
+        },
+        Arc::clone(&pack),
+    )
+    .unwrap()
+    .eval(&[MetricId::CombinedDps, MetricId::EsOnBlock]);
+    assert!(rep_59596.complete);
+    approx(rep_59596.metrics[&MetricId::CombinedDps], 225.0, 1e-6);
+    assert!(rep_59596.metrics[&MetricId::EsOnBlock] > 0.0);
+
+    // Wave 3 Batch 2: CharmActive gating, EnemyLowestElemRes, LifeFlaskRecoversEs, and crafted
+    // `{suffix}X% increased Effect of Prefixes` jewel scaling + `Exceptional Ornate Plate` base.
+    let b_charm = BuildSpec {
+        base_armour: 1000.0,
+        packets: vec![pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("w3_charm".into()),
+            domain: pobr_core::SourceDomain::Passive,
+            slots: vec![
+                pobr_core::StatSlot {
+                    stat_id: "charm_defend_with_double_armour_during_effect".into(),
+                    value: 1.0,
+                    is_local: false,
+                },
+                pobr_core::StatSlot {
+                    stat_id: "charm_gain_onslaught_during_effect".into(),
+                    value: 1.0,
+                    is_local: false,
+                },
+                pobr_core::StatSlot {
+                    stat_id: "life_recovery_from_flasks_also_recovers_energy_shield".into(),
+                    value: 1.0,
+                    is_local: false,
+                },
+            ],
+            provenance: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let r_ch_off = Session::open(b_charm.clone()).unwrap().eval(&[
+        MetricId::Armour,
+        MetricId::MovementSpeed,
+        MetricId::FlaskEsRecoveryMult,
+    ]);
+    assert!(r_ch_off.complete);
+    approx(r_ch_off.metrics[&MetricId::Armour], 1000.0, 1e-6);
+    approx(r_ch_off.metrics[&MetricId::MovementSpeed], 100.0, 1e-6);
+    approx(
+        r_ch_off.metrics[&MetricId::FlaskEsRecoveryMult],
+        100.0,
+        1e-6,
+    );
+    let mut b_charm_on = b_charm;
+    b_charm_on
+        .scenario
+        .conditions
+        .insert(pobr_core::ConditionKey::CharmActive);
+    let r_ch_on = Session::open(b_charm_on)
+        .unwrap()
+        .eval(&[MetricId::Armour, MetricId::MovementSpeed]);
+    assert!(r_ch_on.complete);
+    approx(r_ch_on.metrics[&MetricId::Armour], 2000.0, 1e-6);
+    approx(r_ch_on.metrics[&MetricId::MovementSpeed], 110.0, 1e-6);
+
+    let xml_pfx = r#"<PathOfBuilding2>
+      <Build level="50" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes="344"><Sockets>
+        <Socket nodeId="344" itemId="1"/>
+      </Sockets></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="LightningBoltPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Test Jewel
+Ruby
+Implicits: 0
+{tags:resource,life}{prefix}+20 to maximum Life
+{suffix}{crafted}50% increased Effect of Prefixes
+        </Item>
+        <Item id="2">
+Rarity: NORMAL
+Exceptional Ornate Plate
+Armour: 500
+Implicits: 0
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Body Armour" itemId="2"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_pfx = import_build_code(&encode_pob_xml(xml_pfx), Some(&pack), Some(&dec)).unwrap();
+    let rep_pfx = Session::open_with_pack(imp_pfx.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MaxLife, MetricId::Armour]);
+    assert!(
+        rep_pfx.complete,
+        "crafted prefix-effect jewel + Exceptional Ornate Plate must be complete: {:?}",
+        rep_pfx.coverage_gate.unsupported
+    );
+    // Base Lv50 Witch Life is 642; +20 * 1.5 = +30 -> 672!
+    approx(rep_pfx.metrics[&MetricId::MaxLife], 672.0, 1e-6);
+    approx(rep_pfx.metrics[&MetricId::Armour], 500.0, 1e-6);
+
+    // Codex Wave-2 P1 #4: `remnant_effect_+%` & `parried_magnitude_+%` MUST NOT pollute Rage,
+    // and instead scale their own dedicated metrics (`RemnantEffectMult`, `ParryDebuffMult`).
+    for (pid, metric) in [
+        (21121_u32, MetricId::RemnantEffectMult),
+        (20414_u32, MetricId::ParryDebuffMult),
+    ] {
         let mut b = BuildSpec {
             allocated_passives: vec![pid],
             ..Default::default()
@@ -2437,12 +2592,14 @@ Implicits: 0
         b.scenario.vars.insert(pobr_core::ScenarioVar::Rage, 30.0);
         let rep = Session::open_with_pack(b, Arc::clone(&pack))
             .unwrap()
-            .eval(&[MetricId::CombinedDps]);
+            .eval(&[MetricId::CombinedDps, metric]);
         approx(rep.metrics[&MetricId::CombinedDps], 292.5, 1e-6);
         assert!(
-            !rep.complete,
-            "non-rage BuffEffect passive {pid} must fail closed"
+            rep.metrics[&metric] > 100.0,
+            "passive {pid} must scale its dedicated metric {metric:?}: got {}",
+            rep.metrics[&metric]
         );
+        assert!(rep.complete);
     }
 
     // Codex Wave-2 P1 #5: Squire equipment packets MUST NOT add Life to non-Squire minions.

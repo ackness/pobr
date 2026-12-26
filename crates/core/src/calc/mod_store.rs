@@ -24,7 +24,10 @@ pub(crate) struct StatSnapshot {
     pub evasion: f64,
     pub block_chance: f64,
     pub helmet_armour: f64,
+    pub helmet_evasion: f64,
     pub helmet_es: f64,
+    pub boots_armour: f64,
+    pub boots_evasion: f64,
     pub body_armour: f64,
     pub body_evasion: f64,
     pub body_es: f64,
@@ -34,6 +37,8 @@ pub(crate) struct StatSnapshot {
     pub minion_max_life: f64,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
+    pub always_low_life: bool,
+    pub flask_always_active: bool,
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub enemy_distance: Option<f64>,
@@ -71,7 +76,11 @@ impl StatSnapshot {
             S::Evasion => self.evasion,
             S::BlockChance => self.block_chance,
             S::HelmetArmour => self.helmet_armour,
+            S::HelmetEvasion => self.helmet_evasion,
             S::HelmetEs => self.helmet_es,
+            S::BootsArmour => self.boots_armour,
+            S::BootsEvasion => self.boots_evasion,
+            S::BootsMinArmourEvasion => self.boots_armour.min(self.boots_evasion),
             S::BodyArmour => self.body_armour,
             S::BodyEvasion => self.body_evasion,
             S::BodyEs => self.body_es,
@@ -97,6 +106,22 @@ impl StatSnapshot {
         match cond {
             ConditionKey::Always => true,
             ConditionKey::DualWielding => self.dual_wielding,
+            ConditionKey::OnLowLife => {
+                self.always_low_life || self.conditions.contains(&ConditionKey::OnLowLife)
+            }
+            ConditionKey::DuringFlask => {
+                self.flask_always_active || self.conditions.contains(&ConditionKey::DuringFlask)
+            }
+            ConditionKey::EnemyCloseRange => {
+                self.conditions.contains(&ConditionKey::EnemyCloseRange)
+                    || self.enemy_distance.is_some_and(|d| d <= 20.0)
+            }
+            ConditionKey::HelmetArmourGtEvasion => {
+                self.helmet_armour > self.helmet_evasion && self.helmet_armour > 0.0
+            }
+            ConditionKey::HelmetEvasionGtArmour => {
+                self.helmet_evasion > self.helmet_armour && self.helmet_evasion > 0.0
+            }
             ConditionKey::WhileSurrounded => {
                 self.conditions.contains(&ConditionKey::WhileSurrounded)
                     || self.var(ScenarioVar::NearbyEnemies)

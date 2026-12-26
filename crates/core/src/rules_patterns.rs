@@ -230,11 +230,32 @@ fn try_condition_suffix(
         ),
         (
             "_if_enemy_killed_recently",
-            ModTag::Cond(C::MeleeHitRecently, false),
+            ModTag::Cond(C::KilledRecently, false),
         ),
         (
             "_if_energy_shield_recharge_started_in_past_2_seconds",
             ModTag::Cond(C::NotHitRecently, false),
+        ),
+        (
+            "_if_used_mana_flask_in_past_8_seconds",
+            ModTag::Cond(C::UsedManaFlaskRecently, false),
+        ),
+        (
+            "_if_consumed_endurance_charge_recently",
+            ModTag::Cond(C::ConsumedEnduranceChargeRecently, false),
+        ),
+        (
+            "_if_consumed_power_charge_in_past_8_seconds",
+            ModTag::Cond(C::ConsumedPowerChargeRecently, false),
+        ),
+        (
+            "_if_consumed_frenzy_charge_recently",
+            ModTag::Cond(C::ConsumedFrenzyChargeRecently, false),
+        ),
+        ("_vs_blinded_enemies", ModTag::Cond(C::EnemyBlinded, false)),
+        (
+            "_vs_hindered_enemies",
+            ModTag::Cond(C::EnemyHindered, false),
         ),
         (
             "_vs_heavy_stunned_enemies",
@@ -258,6 +279,30 @@ fn try_condition_suffix(
         (
             "_vs_unique_enemies",
             ModTag::Cond(C::EnemyRareOrUnique, false),
+        ),
+        (
+            "_if_10_red_supports_socketed",
+            ModTag::VarThresh {
+                var: crate::rules::ScenarioVar::RedSupportsSocketed,
+                op: crate::rules::CmpOp::Ge,
+                val: 10.0,
+            },
+        ),
+        (
+            "_if_10_green_supports_socketed",
+            ModTag::VarThresh {
+                var: crate::rules::ScenarioVar::GreenSupportsSocketed,
+                op: crate::rules::CmpOp::Ge,
+                val: 10.0,
+            },
+        ),
+        (
+            "_if_10_blue_supports_socketed",
+            ModTag::VarThresh {
+                var: crate::rules::ScenarioVar::BlueSupportsSocketed,
+                op: crate::rules::CmpOp::Ge,
+                val: 10.0,
+            },
         ),
     ];
 
