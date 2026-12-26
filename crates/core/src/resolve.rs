@@ -157,12 +157,18 @@ pub(crate) fn attach_flask(
     packets: &mut [SourcePacket],
     base: &str,
     quality: u16,
+    charm: Option<(u8, Option<bool>)>,
 ) {
-    if quality > 0 {
+    if quality > 0 && (charm.is_none() || packets.is_empty()) {
         qualities.insert(base.to_owned(), quality);
     }
     for packet in packets {
         packet.provenance.entity_id = base.to_owned();
+        packet.provenance.charm = charm.map(|(slot, unique)| crate::types::CharmSource {
+            slot,
+            quality,
+            unique,
+        });
     }
 }
 
@@ -1265,7 +1271,6 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_equipped_bases(&mut self) {
         let pack = self.pack;
         let mut seen_weapon_slots = BTreeSet::new();
-        let mut seen_flasks = BTreeSet::new();
 
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
             u.log0(format!("base:{i}:{b}"), b, r);
@@ -1305,15 +1310,9 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
 
-            if matches!(slot, SlotKind::Flask | SlotKind::Charm) {
-                if base.flask.is_none() {
-                    fail_base(self.unsup, idx, base_id, "missing_flask_properties");
-                    continue;
-                }
-                if !seen_flasks.insert(base_id.clone()) {
-                    fail_base(self.unsup, idx, base_id, "ambiguous_flask_base");
-                    continue;
-                }
+            if matches!(slot, SlotKind::Flask | SlotKind::Charm) && base.flask.is_none() {
+                fail_base(self.unsup, idx, base_id, "missing_flask_properties");
+                continue;
             }
             let mut def = base.armour.map_or([0.0; 4], |a| {
                 self.out.armour_movement_bp = self

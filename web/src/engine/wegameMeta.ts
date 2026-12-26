@@ -17,7 +17,7 @@ import type {
   ParsedSkillGroup,
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
-import type { PaperSlotId } from "./presets";
+import { CHARM_SLOTS, type PaperSlotId } from "./presets";
 
 export interface WeGameBundle {
   format: "wegame";
@@ -341,8 +341,7 @@ function mapPaperSlot(
       return { paperSlot: "belt" };
     case "Flask": {
       if (baseName.includes("咒符") || baseName.toLowerCase().includes("charm")) {
-        const idx = Math.max(1, Math.min(5, x - 1));
-        return { paperSlot: `charm${idx}` as PaperSlotId };
+        return { paperSlot: CHARM_SLOTS[x - 2] };
       }
       return { paperSlot: x === 1 ? "flask2" : "flask1" };
     }

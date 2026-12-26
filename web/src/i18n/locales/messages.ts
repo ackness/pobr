@@ -891,6 +891,7 @@ export const messages = {
   "paper.charm2": ["Charm 2", "咒符 2", "咒符 2"],
   "paper.charm3": ["Charm 3", "咒符 3", "咒符 3"],
   "paper.charm4": ["Charm 4", "咒符 4", "咒符 4"],
+  "paper.charm6": ["Charm 6", "咒符 6", "咒符 6"],
   "paper.charm5": ["Charm 5", "咒符 5", "咒符 5"],
   "paper.arm1": ["Arm 1", "臂槽 1", "臂槽 1"],
   "paper.arm2": ["Arm 2", "臂槽 2", "臂槽 2"],

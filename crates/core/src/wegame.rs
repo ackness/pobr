@@ -960,6 +960,15 @@ pub fn import_wegame_json(
                 &mut build.packets[start..],
                 &base.id,
                 prop_num(item, 6).unwrap_or_default() as u16,
+                item["x"]
+                    .as_u64()
+                    .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
+                    .map(|x| {
+                        (
+                            (x - 1) as u8,
+                            item["frameType"].as_u64().map(|n| matches!(n, 3 | 9)),
+                        )
+                    }),
             );
         }
         build.allocated_passives.extend(item_anoints);

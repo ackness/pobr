@@ -483,6 +483,7 @@ export interface SourceSlot {
 }
 
 export interface SourceProvenance {
+  charm?: { slot: number; quality: number; unique?: boolean };
   reflection?: [string, string];
   entity_id: string;
   origin: string;

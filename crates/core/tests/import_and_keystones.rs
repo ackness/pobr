@@ -2603,6 +2603,20 @@ Used when you become Frozen
     let charm = r.flasks.iter().find(|f| f.trigger.is_some()).unwrap();
     approx(charm.duration_seconds, 3.6);
     assert!(!charm.triggered);
+
+    // Two physical slots can have the same base but different local rolls.
+    let two = xml.replace("<ItemSet id=",
+        "<Item id=\"4\">Rarity: NORMAL\nThawing Charm\nQuality: 10\nImplicits: 1\nUsed when you become Frozen</Item><ItemSet id=")
+        .replace("</ItemSet>", r#"<Slot name="Charm 6" itemId="4"/></ItemSet>"#);
+    let pair = eval(&import_xml(&two, &pack, &dec).build);
+    assert_complete(&pair);
+    let durations: Vec<_> = pair
+        .flasks
+        .iter()
+        .filter(|f| f.base_id == charm.base_id)
+        .map(|f| (f.charm_slot, f.duration_seconds))
+        .collect();
+    assert_eq!(durations, [(Some(1), 3.6), (Some(6), 3.3)]);
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     assert!(eval(&b).flasks.iter().any(|f| f.triggered));
     b.scenario.charm_event = Some(CharmEvent::Ignite);

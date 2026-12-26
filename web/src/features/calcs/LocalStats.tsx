@@ -46,8 +46,9 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
       [selected, localizeSkill(selected), report.skill_use],
     ])}
     {section(t("local.flasks"), (report.flasks ?? []).map(
-      ({ base_index, base_id, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [
-        `${base_index}:${base_id}`, localizeBase(base_id), {
+      ({ base_index, base_id, charm_slot, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [
+        `${base_index}:${base_id}`,
+        charm_slot ? `${t(`paper.charm${charm_slot}` as TranslationKey)} · ${localizeBase(base_id)}` : localizeBase(base_id), {
           ...stats,
           ...on_use,
           ...(life ? { life } : {}),

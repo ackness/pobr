@@ -11,6 +11,8 @@ import {
   type UiSlotGroup,
 } from "./types";
 
+export const CHARM_SLOTS = ["charm1", "charm2", "charm3", "charm4", "charm5", "charm6"] as const;
+
 export type PaperSlotId =
   | "weapon1"
   | "helmet"
@@ -25,11 +27,7 @@ export type PaperSlotId =
   | "boots"
   | "flask1"
   | "flask2"
-  | "charm1"
-  | "charm2"
-  | "charm3"
-  | "charm4"
-  | "charm5"
+  | (typeof CHARM_SLOTS)[number]
   | "arm1"
   | "arm2"
   | "leg1"
@@ -66,13 +64,12 @@ export const PAPER_SLOTS: readonly PaperSlotMeta[] = [
   { id: "belt", engineSlot: "jewellery", allowedGroups: ["belt"], labelKey: "paper.belt", shortLabel: "Belt", section: "body" },
   { id: "boots", engineSlot: "armour", allowedGroups: ["boots"], labelKey: "paper.boots", shortLabel: "Boot", section: "body" },
   { id: "flask1", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask1", shortLabel: "F1", section: "utility" },
-  { id: "charm1", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm1", shortLabel: "C1", section: "utility" },
-  { id: "charm2", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm2", shortLabel: "C2", section: "utility" },
-  { id: "charm3", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm3", shortLabel: "C3", section: "utility" },
+  ...CHARM_SLOTS.map((id, i): PaperSlotMeta => ({
+    id, engineSlot: "charm", allowedGroups: ["charm"], labelKey: `paper.${id}`,
+    shortLabel: `C${i + 1}`, section: i < 3 ? "utility" : "extra",
+  })),
   { id: "flask2", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask2", shortLabel: "F2", section: "utility" },
   { id: "ring3", engineSlot: "jewellery", allowedGroups: ["ring"], labelKey: "paper.ring3", shortLabel: "R3", section: "extra" },
-  { id: "charm4", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm4", shortLabel: "C4", section: "extra" },
-  { id: "charm5", engineSlot: "charm", allowedGroups: ["charm"], labelKey: "paper.charm5", shortLabel: "C5", section: "extra" },
   { id: "arm1", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm1", shortLabel: "Arm1", section: "limb" },
   { id: "arm2", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm2", shortLabel: "Arm2", section: "limb" },
   { id: "leg1", engineSlot: "armour", allowedGroups: ["leg"], labelKey: "paper.leg1", shortLabel: "Leg1", section: "limb" },
@@ -235,7 +232,7 @@ export function assignBasesToPaperSlots(
     } else if (group === "flask") {
       claim(["flask1", "flask2"], entry);
     } else if (group === "charm") {
-      claim(["charm1", "charm2", "charm3", "charm4", "charm5"], entry);
+      claim(CHARM_SLOTS, entry);
     } else if (group === "arm") {
       claim(["arm1", "arm2"], entry);
     } else if (group === "leg") {
@@ -374,6 +371,7 @@ export interface DecodedEquipment {
   slots: SourcePacket["slots"];
   locale: Locale;
   quality: number;
+  unique?: boolean;
   omitted?: number;
 }
 
@@ -396,8 +394,11 @@ export function replaceSlotItem(
     slots,
     provenance: { entity_id: baseId ?? slot, origin: "authored", raw_text: rawText },
   };
+  if (engineSlot === "charm" && slots.length) {
+    packet.provenance.charm = { slot: Number(slot.slice(5)), quality, unique: item.unique };
+  }
   const result = setPaperSlotPacket(next, slot, packet, previousId);
-  if (baseId && (engineSlot === "flask" || engineSlot === "charm") && quality > 0) {
+  if (baseId && (engineSlot === "flask" || (engineSlot === "charm" && !slots.length)) && quality > 0) {
     (result.flask_quality ??= {})[baseId] = quality;
   }
   if (item.omitted) {

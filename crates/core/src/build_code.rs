@@ -69,6 +69,7 @@ type ParsedPobConfig = (
 
 #[derive(Debug, Default)]
 struct ItemHeaderInfo {
+    unique: Option<bool>,
     def: [f64; 4],
     spirit: f64,
     quality: f64,
@@ -284,7 +285,7 @@ pub(crate) fn import_build_xml(
     let mut other_jewellery_pkt_ranges: Vec<(usize, usize)> = Vec::new();
     let mut wand_pkt_ranges: Vec<(usize, usize)> = Vec::new();
     let mut has_bow = false;
-    for (slot, base_pat, id, ring_num) in equipped_slots {
+    for (slot, base_pat, id, position) in equipped_slots {
         let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
             continue;
         };
@@ -392,11 +393,14 @@ pub(crate) fn import_build_xml(
                 &mut build.packets[pkt_start..],
                 base,
                 hdr.quality as u16,
+                position.map(|pos| (pos, hdr.unique)),
             );
         }
         let pkt_end = build.packets.len();
         if pkt_end > pkt_start {
-            if let Some(rn @ (1 | 2)) = ring_num {
+            if slot == SlotKind::Jewellery
+                && let Some(rn @ (1 | 2)) = position
+            {
                 ring_pkt_ranges[usize::from(rn - 1)].push((pkt_start, pkt_end));
             } else if base_pat == "/Rings/" || base_pat == "/Amulets/" {
                 other_jewellery_pkt_ranges.push((pkt_start, pkt_end));
@@ -1189,12 +1193,11 @@ fn parse_equipped_slots(
                 continue;
             }
             bindings.insert(n.to_owned(), id.clone());
-            let ring = match n {
-                "Ring 1" => Some(1),
-                "Ring 2" => Some(2),
-                _ => None,
-            };
-            slots.push((s, p, id, ring));
+            let position = n
+                .strip_prefix("Ring ")
+                .or_else(|| n.strip_prefix("Charm "))
+                .and_then(|v| v.parse().ok());
+            slots.push((s, p, id, position));
         } else if let Some(s) = parse_squire_slot(n) {
             bindings.insert(n.to_owned(), id.clone());
             squire.push((s, id));
@@ -1558,6 +1561,13 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Energy Shield" => info.def[2] = parse_val(v),
             "Block Chance" => info.def[3] = parse_val(v),
             "Spirit" => info.spirit = parse_val(v),
+            "Rarity" => {
+                info.unique = match v {
+                    "UNIQUE" | "RELIC" => Some(true),
+                    "NORMAL" | "MAGIC" | "RARE" => Some(false),
+                    _ => None,
+                }
+            }
             "Quality" => info.quality = parse_val(v),
             "Catalyst" => info.catalyst = v.to_ascii_lowercase(),
             "CatalystQuality" => info.catalyst_quality = parse_val(v),

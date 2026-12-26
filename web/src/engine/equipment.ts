@@ -197,6 +197,7 @@ export async function decodeEquipment(
     lines,
     locale,
     quality: item.quality ?? 0,
+    unique: item.rarity === "UNIQUE",
     ...resolveEquipmentLines(item, lines),
   };
 }

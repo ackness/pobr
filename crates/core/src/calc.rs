@@ -475,8 +475,9 @@ pub(crate) fn evaluate_pipeline(
     pack: Option<&crate::GamePack>,
     mut buffs: Vec<buffs::BuffInput>,
 ) -> StageOutputs {
-    let mut flasks = flasks::equipped(build, pack);
+    let (mut flasks, conflicts) = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
+    resolved.coverage_gate.unsupported.extend(conflicts);
     let actors = stage2_actor_inputs(build, &resolved, pack);
     if !actors.unexecuted.is_empty() {
         let g = &mut resolved.coverage_gate;
@@ -695,9 +696,9 @@ fn stage1_resolve(
                         PKT_SKILL_SRC,
                     )
             });
-        let item = flasks
-            .iter()
-            .position(|f| f.slot == slot && f.id == pkt.provenance.entity_id);
+        let item = flasks.iter().position(|f| {
+            f.slot == slot && f.id == pkt.provenance.entity_id && f.charm == pkt.provenance.charm
+        });
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
             if stat.stat_id == "minion_resummon_speed_+%" && pkt_flags == PKT_PLAYER {
                 let mut applied = false;

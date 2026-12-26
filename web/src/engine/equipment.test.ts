@@ -106,6 +106,18 @@ describe("equipment comparison", () => {
     expect(next.flask_quality).toEqual({ [baseId]: 20 });
     expect(build.flask_quality).toEqual({ [old]: 10 });
   });
+  test("the sixth charm retains its own slot and quality on duplicate bases", () => {
+    const baseId = "Metadata/Items/Flasks/FourCharm7";
+    const build = createBlankBuild();
+    build.equipped_bases = [["charm", baseId]];
+    const next = replaceSlotItem(build, "charm6", undefined, undefined, {
+      ...whiteItem(baseId, 15), unique: true,
+      slots: [{ stat_id: "local_flask_use_on_affected_by_slow", value: 1, is_local: true }],
+    });
+    const hints = { slotItemIds: { charm1: "1", charm6: "6" } };
+    expect(assignBasesToPaperSlots(next.equipped_bases, undefined, hints).get("charm6")?.index).toBe(1);
+    expect(next.packets?.at(-1)?.provenance.charm).toEqual({ slot: 6, unique: true, quality: 15 });
+  });
   test("drops exactly one ring including WeGame spirit and socket packets", () => {
     const build = createBlankBuild();
     build.equipped_bases = [

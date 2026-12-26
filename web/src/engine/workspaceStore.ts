@@ -143,6 +143,10 @@ function validUnsupported(entry: UnsupportedEntry) {
 function validPacket(p: SourcePacket) {
   if (!isText(p?.instance_id) || !isText(p.domain?.kind)) return false;
   const source = p.provenance;
+  const charm = source?.charm;
+  if (charm != null && (!Number.isInteger(charm.slot) || charm.slot < 1 || charm.slot > 6 ||
+      !Number.isInteger(charm.quality) || charm.quality < 0 || charm.quality > 65535 ||
+      (charm.unique !== undefined && !isBoolean(charm.unique)))) return false;
   if (source !== undefined && (!isText(source?.entity_id) || !optionalText(source.origin) ||
       !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
   return [p.domain.slot, p.domain.locale, p.domain.effect_id, p.domain.set_id].every(optionalText) &&

@@ -1,5 +1,6 @@
 //! Per-item flask and charm settlement. Local rolls never enter the character's ModStore.
-use std::collections::BTreeMap;
+use crate::types::CharmSource;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,8 @@ impl CharmEvent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FlaskReport {
     pub base_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charm_slot: Option<u8>,
     pub base_id: String,
     pub max_charges: u32,
     pub charges_used: u32,
@@ -116,41 +119,72 @@ pub(super) struct Equipped<'a> {
     index: usize,
     pub(super) id: &'a str,
     pub(super) slot: SlotKind,
+    pub(super) charm: Option<CharmSource>,
     base: FlaskProps,
     quality: u16,
     rolls: Rolls,
 }
 
-pub(super) fn equipped<'a>(build: &'a BuildSpec, pack: Option<&GamePack>) -> Vec<Equipped<'a>> {
-    let mut items = BTreeMap::new();
+pub(super) fn equipped<'a>(
+    build: &'a BuildSpec,
+    pack: Option<&GamePack>,
+) -> (Vec<Equipped<'a>>, Vec<crate::UnsupportedEntry>) {
+    let mut bases = BTreeMap::<_, Vec<usize>>::new();
     for (index, (slot, id)) in build.equipped_bases.iter().enumerate() {
-        if !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
-            continue;
+        if matches!(slot, SlotKind::Flask | SlotKind::Charm) {
+            bases.entry((*slot, id.as_str())).or_default().push(index);
         }
+    }
+    let (mut items, mut conflicts) = (Vec::new(), Vec::new());
+    for ((slot, id), indices) in bases {
         let Some(base) = pack.and_then(|p| p.base_item(id)).and_then(|b| b.flask) else {
             continue;
         };
-        if (*slot == SlotKind::Charm) != (base.life == 0 && base.mana == 0) {
+        if (slot == SlotKind::Charm) != (base.life == 0 && base.mana == 0) {
             continue;
         }
-        // A duplicated base ID cannot identify either copy. Resolution reports the conflict.
-        items
-            .entry(id)
-            .and_modify(|item| *item = None)
-            .or_insert_with(|| {
-                Some(Equipped {
-                    index,
-                    id,
-                    slot: *slot,
-                    base,
-                    quality: build.flask_quality.get(id).copied().unwrap_or_default(),
-                    rolls: Rolls::default(),
-                })
+        let mut sources: BTreeSet<_> = build
+            .packets
+            .iter()
+            .filter(|p| p.provenance.entity_id == id)
+            .map(|p| p.provenance.charm)
+            .collect();
+        if sources.is_empty() {
+            sources.insert(None);
+        }
+        // Never distribute unlabelled local rolls across identical bases.
+        let mut seen = BTreeSet::new();
+        if sources.len() != indices.len()
+            || (indices.len() > 1 && sources.contains(&None))
+            || sources.iter().flatten().any(|c| {
+                slot != SlotKind::Charm || !(1..=6).contains(&c.slot) || !seen.insert(c.slot)
+            })
+        {
+            conflicts.log0(
+                format!("base:{}:{id}", indices[0]),
+                id,
+                "ambiguous_flask_base",
+            );
+            continue;
+        }
+        for (index, charm) in indices.into_iter().zip(sources) {
+            let quality = charm
+                .map(|c| c.quality)
+                .or_else(|| build.flask_quality.get(id).copied())
+                .unwrap_or_default();
+            items.push(Equipped {
+                index,
+                id,
+                slot,
+                base,
+                quality,
+                charm,
+                rolls: Rolls::default(),
             });
+        }
     }
-    let mut unique: Vec<_> = items.into_values().flatten().collect();
-    unique.sort_unstable_by_key(|item| item.index);
-    unique
+    items.sort_unstable_by_key(|item| item.index);
+    (items, conflicts)
 }
 
 // These effects need an actual recovery amount or use count, unlike character multipliers.
@@ -384,6 +418,7 @@ impl Equipped<'_> {
         }
         uses.reports.push(FlaskReport {
             base_index: self.index,
+            charm_slot: self.charm.map(|c| c.slot),
             base_id: self.id.to_owned(),
             max_charges,
             charges_used,

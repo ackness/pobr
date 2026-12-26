@@ -198,6 +198,7 @@ export type CharmEvent = (typeof CHARM_EVENTS)[number];
 
 export interface FlaskReport {
   base_index: number;
+  charm_slot?: number;
   base_id: string;
   max_charges: number;
   charges_used: number;

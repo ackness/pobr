@@ -71,30 +71,15 @@ export function PaperDoll({
     vaultItems.map((i) => [i.id, i]),
   );
 
-  const bodySlots = PAPER_SLOTS.filter(
-    (s) => s.section === "body" && s.id !== "ring3",
-  );
+  const occupied = (id: PaperSlotId) => Boolean(bindings.has(id) || slotItemIds[id] || slotItemTexts[id]);
+  const bodySlots = PAPER_SLOTS.filter((s) => s.section === "body");
   const ring3Meta = PAPER_SLOTS.find((s) => s.id === "ring3")!;
-  const hasRing3 = Boolean(
-    bindings.has("ring3") || slotItemIds.ring3 || slotItemTexts.ring3,
-  );
-
-  const baseUtilitySlots = PAPER_SLOTS.filter(
-    (s) =>
-      s.section === "utility" &&
-      (s.id !== "charm4" ||
-        bindings.has("charm4") ||
-        slotItemIds.charm4 ||
-        slotItemTexts.charm4) &&
-      (s.id !== "charm5" ||
-        bindings.has("charm5") ||
-        slotItemIds.charm5 ||
-        slotItemTexts.charm5),
+  const hasRing3 = occupied("ring3");
+  const baseUtilitySlots = PAPER_SLOTS.filter(({ section, id, engineSlot }) =>
+    section === "utility" || (section === "extra" && engineSlot === "charm" && occupied(id)),
   );
   const limbSlots = PAPER_SLOTS.filter((s) => s.section === "limb");
-  const hasAnyLimb = limbSlots.some(
-    (s) => bindings.has(s.id) || slotItemIds[s.id] || slotItemTexts[s.id],
-  );
+  const hasAnyLimb = limbSlots.some((s) => occupied(s.id));
 
   const squireSlots = PAPER_SLOTS.filter((s) => s.section === "squire");
   const hasSquireSkill =
@@ -161,12 +146,14 @@ export function PaperDoll({
         key={meta.id}
         type="button"
         data-slot={meta.id}
+        aria-pressed={isSelected}
+        aria-label={displayName ? `${label} · ${displayName}` : label}
         onClick={() => onSelectSlot(meta.id)}
         onMouseEnter={(e) =>
           onHoverSlot?.(meta.id, e.currentTarget.getBoundingClientRect())
         }
         onMouseLeave={() => onHoverSlot?.(null)}
-        className={`group relative rounded-app-sm border flex flex-col items-center justify-center p-1.5 text-center overflow-hidden cursor-pointer transition-all ${
+        className={`group relative rounded-app-sm border flex flex-col items-center justify-center p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
           isSelected
             ? "border-primary bg-accent/55 ring-1 ring-primary/50"
             : bound || itemMeta
@@ -286,16 +273,13 @@ export function PaperDoll({
         </div>
       ) : null}
 
-      {/* Utility Strip: Flask 1 | Charm 1-3 (+4/5 when equipped) | Flask 2 */}
       <div className="rounded-app border border-border bg-surface p-2.5 flex flex-col gap-1.5">
         <div className="text-[11px] font-medium text-muted">
           {t("paper.utility")}
         </div>
         <div
           className="grid gap-1.5 min-h-[4.25rem]"
-          style={{
-            gridTemplateColumns: `repeat(${baseUtilitySlots.length}, minmax(0, 1fr))`,
-          }}
+          style={{ gridTemplateColumns: `repeat(${baseUtilitySlots.length > 5 ? 4 : 5}, minmax(0, 1fr))` }}
         >
           {baseUtilitySlots.map((meta) => renderSlotCell(meta, true))}
         </div>

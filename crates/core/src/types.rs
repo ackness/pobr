@@ -111,10 +111,21 @@ pub enum StatOrigin {
     Ignored,
 }
 
+/// A charm socket identifies an equipped roll, even when two charms have the same base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CharmSource {
+    pub slot: u8,
+    pub quality: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique: Option<bool>,
+}
+
 /// Traceable provenance attached to every `SourcePacket`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Provenance {
     pub entity_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charm: Option<CharmSource>,
     /// Imported ring copy depends on both the reflection modifier and the opposite line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reflection: Option<(SourceInstanceId, SourceInstanceId)>,

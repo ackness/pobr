@@ -1,6 +1,6 @@
 /** Display metadata for imported skills and raw item text. */
 import type { Locale } from "../i18n/types";
-import type { PaperSlotId } from "./presets";
+import { CHARM_SLOTS, type PaperSlotId } from "./presets";
 import type { SlotKind, SourcePacket, UnsupportedEntry } from "./types";
 
 /** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
@@ -135,11 +135,7 @@ export const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
   Belt: "belt",
   "Flask 1": "flask1",
   "Flask 2": "flask2",
-  "Charm 1": "charm1",
-  "Charm 2": "charm2",
-  "Charm 3": "charm3",
-  "Charm 4": "charm4",
-  "Charm 5": "charm5",
+  ...Object.fromEntries(CHARM_SLOTS.map((slot, i) => [`Charm ${i+1}`, slot])),
   "Arm 1": "arm1",
   "Arm 2": "arm2",
   "Leg 1": "leg1",
