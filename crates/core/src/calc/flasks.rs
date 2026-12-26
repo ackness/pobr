@@ -135,6 +135,18 @@ pub(super) fn equipped<'a>(
             bases.entry((*slot, id.as_str())).or_default().push(index);
         }
     }
+    let mut occupied = BTreeMap::new();
+    for p in &build.packets {
+        let id = p.provenance.entity_id.as_str();
+        if let Some(c) = p.provenance.charm
+            && bases.contains_key(&(SlotKind::Charm, id))
+        {
+            occupied
+                .entry(c.slot)
+                .or_insert_with(BTreeSet::new)
+                .insert((id, c));
+        }
+    }
     let (mut items, mut conflicts) = (Vec::new(), Vec::new());
     for ((slot, id), indices) in bases {
         let Some(base) = pack.and_then(|p| p.base_item(id)).and_then(|b| b.flask) else {
@@ -153,11 +165,12 @@ pub(super) fn equipped<'a>(
             sources.insert(None);
         }
         // Never distribute unlabelled local rolls across identical bases.
-        let mut seen = BTreeSet::new();
         if sources.len() != indices.len()
             || (indices.len() > 1 && sources.contains(&None))
             || sources.iter().flatten().any(|c| {
-                slot != SlotKind::Charm || !(1..=6).contains(&c.slot) || !seen.insert(c.slot)
+                slot != SlotKind::Charm
+                    || !(1..=6).contains(&c.slot)
+                    || occupied[&c.slot].len() != 1
             })
         {
             conflicts.log0(

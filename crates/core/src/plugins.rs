@@ -10,6 +10,7 @@ use crate::{GamePack, StatSlot};
 mod actions;
 pub(crate) mod archon;
 pub(crate) mod companions;
+pub(crate) mod wildwood;
 pub(crate) use actions::{Action, SkillUse, register_actions};
 
 /// Without a clock, use the least mitigation independently for each threat.

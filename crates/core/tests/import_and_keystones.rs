@@ -1678,10 +1678,17 @@ Implicits: 0
     approx(r_ch_off.metrics[&MovementSpeed], 100.0);
     approx(r_ch_off.metrics[&FlaskEsRecoveryMult], 100.0);
     charm.scenario.conditions.insert(ConditionKey::CharmActive);
-    let r_ch_on = eval_build(charm, &[Armour, MovementSpeed]);
+    let r_ch_on = eval_build(charm.clone(), &[Armour, MovementSpeed]);
     assert_complete(&r_ch_on);
     approx(r_ch_on.metrics[&Armour], 2000.0);
     approx(r_ch_on.metrics[&MovementSpeed], 110.0);
+    charm
+        .packets
+        .push(passive_pkt("disabled", &[("cannot_use_charms", 1.)]));
+    let off = eval_build(charm, &[Armour, MovementSpeed]);
+    assert_complete(&off);
+    approx(off.metrics[&Armour], 1000.);
+    approx(off.metrics[&MovementSpeed], 100.);
 
     let xml_pfx = bolt_items(
         JEWEL_TREE,
@@ -2617,6 +2624,37 @@ Used when you become Frozen
         .map(|f| (f.charm_slot, f.duration_seconds))
         .collect();
     assert_eq!(durations, [(Some(1), 3.6), (Some(6), 3.3)]);
+
+    let mut empowered = import_xml(&two, &pack, &dec).build;
+    empowered.packets.push(common::item_pkt(
+        "chest",
+        SlotKind::Armour,
+        &[
+            ("gain_wildwood_empowerment_bonus_per_charm", 1., false),
+            ("cannot_use_charms", 1., false),
+        ],
+    ));
+    let r = eval(&empowered);
+    assert_complete(&r);
+    approx(r.self_effects["freeze"]["duration_mult"], 25.);
+    assert!(
+        r.flasks
+            .iter()
+            .filter(|f| f.charm_slot.is_some())
+            .all(|f| f.uses_from_full == 0)
+    );
+    // The unique version grants recharge chance instead of a second freeze modifier.
+    for p in &mut empowered.packets {
+        if let Some(c) = &mut p.provenance.charm
+            && c.slot == 6
+        {
+            c.unique = Some(true);
+        }
+    }
+    let r = eval(&empowered);
+    assert_complete(&r);
+    approx(r.self_effects["freeze"]["duration_mult"], 25.);
+    approx(r.skill_use["recharge_on_kill_pct"], 10.);
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     assert!(eval(&b).flasks.iter().any(|f| f.triggered));
     b.scenario.charm_event = Some(CharmEvent::Ignite);

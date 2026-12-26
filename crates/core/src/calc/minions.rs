@@ -282,7 +282,7 @@ pub(super) fn evaluate_minion(
         + max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.)
         .max(0.);
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
-    let rage_regen = mv.eval(ModKey::RageOnHit, TagMask::MINION, 0.0).max(0.0);
+    let rage_regen = mv.eval(ModKey::RageRegen, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
         dps: avg_hit * aps,
         max_life,

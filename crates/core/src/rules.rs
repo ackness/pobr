@@ -121,8 +121,8 @@ impl TagMask {
     ];
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
-    /// Offering (17), Crush (57), Daze..Onslaught (59..=60).
-    pub const UNMODELED_TAGS: Self = Self((1u128 << 17) | (1u128 << 57) | (0b11u128 << 59));
+    /// Offering (17), Crush (57), Daze (59).
+    pub const UNMODELED_TAGS: Self = Self((1u128 << 17) | (1u128 << 57) | (1u128 << 59));
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -215,6 +215,7 @@ pub enum ConditionKey {
     EnemyCursed,
     WhileFrozen,
     WhileShocked,
+    WhilePoisoned,
     OnElementalGround,
     WhileSurrounded,
     EmpoweredAttack,
@@ -364,6 +365,7 @@ pub enum ScenarioVar {
     SecondsSinceManaFlaskUse,
     SecondsSinceSpendingMaxMana,
     SecondsSinceArchonLost,
+    SecondsSinceIgnitedGroundDropped,
     SecondsSinceSupportedManaThreshold,
     SecondsSinceReachingLowMana,
     SecondsSinceMinionDeath,
@@ -700,6 +702,7 @@ pub enum ModKey {
     BlockDamageTakenPct,
     BlockChanceLuck,
     ArmourDefendPct,
+    DoubleArmourChance,
     EsBypassPct,
     ChaosDrFromEvasion,
     ArmourToElemPerLowRes,
@@ -749,7 +752,7 @@ pub enum ModKey {
     CharmUtility,
     CharmRecovery,
     CharmSpiritDuration,
-    CharmIgniteGroundPct,
+    GroundIgniteLifePct,
     GuardPool,
     MaxCharges,
     ChargeGenChance,
@@ -761,6 +764,11 @@ pub enum ModKey {
     BuffRecovery,
     ReservationEfficiency,
     RageOnHit,
+    RageWhenHit,
+    RageRegen,
+    MaxRageOnGain,
+    OnKillChance,
+    ChargeInterval,
     UseThreshold,
     RageRetention,
     WarcryPower,
@@ -881,7 +889,6 @@ impl ModKey {
                 Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
             ) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
-            || (matches!(self, Self::AilmentDuration) && (req.0 & TagMask::IGNITE.0) != 0)
             || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))
         {
             return false;
@@ -915,7 +922,7 @@ impl ModKey {
                     | Self::DamageTaken
                     | Self::Resist
                     | Self::GloryGen
-                    | Self::RageOnHit
+                    | Self::RageRegen
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
                             | FlagId::DealNoChaosDamage

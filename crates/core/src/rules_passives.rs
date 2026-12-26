@@ -274,7 +274,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("chance_%_to_create_additional_remnant", K::AdditionalRemnantChance, PERCENT, TM::NONE),
         ("parried_magnitude_+%", K::ParryEffect, INC, TM::NONE),
         ("base_gain_x_rage_on_hit", K::RageOnHit, FLAT, TM::NONE),
-        ("gain_max_rage_on_rage_gain_from_hit_%_chance", K::RageOnHit, INC, TM::NONE),
+        ("gain_max_rage_on_rage_gain_from_hit_%_chance", K::MaxRageOnGain, PERCENT, TM::NONE),
         ("maim_on_hit_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM),
         ("area_skill_knockback_chance_%", K::OnHitChance, PERCENT, TM::AREA | TM::KNOCKBACK),
         ("knockback_distance_+%", K::KnockbackDistance, INC, TM::NONE),
@@ -309,7 +309,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final", K::AilmentEffect, INC, TM::AILMENT),
         ("skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final", K::StunBuildup, INC, TM::NONE),
         ("skill_base_rage_effect_+%_to_apply", K::BuffEffect, INC, TM::RAGE),
-        ("ceaseless_rage_base_rage_regeneration_per_minute", K::RageOnHit, PER_MINUTE, TM::NONE),
+        ("ceaseless_rage_base_rage_regeneration_per_minute", K::RageRegen, PER_MINUTE, TM::NONE),
         ("skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply", K::RageLifeDegenPct, PER_MINUTE, TM::NONE),
         ("skill_igneous_shield_grants_block_chance_+%", K::BlockChance, INC, TM::NONE),
         ("herald_of_blood_bleeding_effect_granted_+%", K::AilmentEffect, INC, TM::BLEED),
@@ -662,6 +662,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let per_var = [
         ("physical_damage_+%_per_10_rage", K::Damage, TM::PHYS, V::Rage, 10.0, None),
+        ("armour_+%_per_rage", K::Armour, TM::NONE, V::Rage, 1.0, None),
         ("fire_damage_+%_per_rage", K::Damage, TM::FIRE, V::Rage, 1.0, None),
         ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),
         ("arcane_surge_effect_on_self_+%_per_10%_missing_mana", K::BuffEffect, TM::ARCANE_SURGE, V::MissingManaPct, 10., None),
@@ -966,6 +967,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     };
     #[rustfmt::skip]
     let grants = [
+        ("enemy_hits_are_unlucky_vs_rare_and_unique_enemies", K::EnemyUnluckyDamageChance, M::Base, 100., C::EnemyRareOrUnique),
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::DamageTaken, M::More, -10., C::HasEmeraldSapphire),
         ("warcries_debilitate_enemies_for_1_second", K::DamageTaken, M::More, -10., C::UsedWarcryRecently),
         ("blind_reflected_to_self", K::Accuracy, M::More, -20., C::EnemyBlinded),

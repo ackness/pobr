@@ -48,7 +48,7 @@ pub(crate) struct StatSnapshot {
     pub full_mana_on_low_mana: bool,
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
-    pub costs: BTreeMap<String, f64>,
+    pub skill_use: BTreeMap<String, f64>,
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
     pub elemental_archon: bool,

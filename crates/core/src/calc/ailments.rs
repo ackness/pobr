@@ -32,6 +32,7 @@ pub(super) fn compute_ailments_dot(
     snap: &StatSnapshot,
     hits: &HandHits,
     rates: &Rates,
+    report: &mut BTreeMap<String, f64>,
 ) -> AilmentsDot {
     let (p, e) = (
         actors.mods.view(TargetSel::Player, snap),
@@ -100,15 +101,21 @@ pub(super) fn compute_ailments_dot(
     let aggravate_mult =
         1.0 + (p.eval(ModKey::AggravateBleedChance, bld_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
     let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
-    let poison_dur = (4.0 * p.mult(ModKey::AilmentDuration, psn_ctx) / psn_f).max(0.0);
-    let bleed_duration = (5.0 * p.mult(ModKey::AilmentDuration, bld_ctx) / bld_f).max(0.0);
-    let shock_duration = (4.0 * p.mult(ModKey::AilmentDuration, shk_ctx)).max(0.0);
-    let freeze_duration = (4.0
-        * p.mult(
-            ModKey::AilmentDuration,
-            skill_ctx | TagMask::AILMENT | TagMask::FREEZE,
-        ))
-    .max(0.0);
+    let duration = |base: f64, tags| (base * p.mult(ModKey::AilmentDuration, tags)).max(0.);
+    let poison_dur = duration(4., psn_ctx) / psn_f;
+    let bleed_duration = duration(5., bld_ctx) / bld_f;
+    let ignite_duration = duration(5., ign_ctx) / ign_f;
+    // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
+    let control = |tag| skill_ctx | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT | tag;
+    let shock_duration = duration(8., control(TagMask::SHOCK));
+    let freeze_duration = duration(4., control(TagMask::FREEZE));
+    let chill_duration = duration(8., control(TagMask::CHILL));
+    if ignite_duration != 5. {
+        report.insert("ignite_duration_seconds".into(), ignite_duration);
+    }
+    if chill_duration != 8. {
+        report.insert("chill_duration_seconds".into(), chill_duration);
+    }
     let res_m = |dt: DamageType| {
         let mut r = build.scenario.enemy_resists[dt.idx()]
             + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
@@ -178,8 +185,7 @@ pub(super) fn compute_ailments_dot(
                 let ch_cr = ((flam_cr + other_flam).clamp(0.0, 100.0)) / 100.0;
                 let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
                 ign_ch = ign_ch.max(ch);
-                let ign_dur = (5.0 / ign_f).max(0.0);
-                let ign_stacks = hit_rate * ch * ign_dur;
+                let ign_stacks = hit_rate * ch * ignite_duration;
                 let roll_frac = if ign_stacks > 1.0 {
                     ign_stacks / (ign_stacks + 1.0)
                 } else {
@@ -267,7 +273,7 @@ pub(super) fn compute_ailments_dot(
         }
     }
 
-    let ignite_dps = if cannot_ignite {
+    let mut ignite_dps = if cannot_ignite {
         0.0
     } else if build.base_ignite_dps > 0.0 {
         build.base_ignite_dps * ign_m * ign_f * fire_res * dt_m
@@ -291,18 +297,35 @@ pub(super) fn compute_ailments_dot(
     } else {
         0.0
     };
-    let charm_ignite_dps = if p.flag(FlagId::CannotUseCharms, TagMask::NONE) {
-        0.0
-    } else {
-        let pct = p
-            .eval(ModKey::CharmIgniteGroundPct, TagMask::CHARM, 0.0)
-            .max(0.0);
-        if pct > 0.0 && !cannot_ignite {
-            snap.max_life * (pct / 100.0) * 0.20 * ign_m * ign_f * fire_res * dt_m
-        } else {
-            0.0
+    // Ground from equipment never inherits links from the selected skill.
+    let mut charm_ignite_dps = 0.;
+    if actors.mods.contains(ModKey::GroundIgniteLifePct) {
+        let local = super::ModStore::default();
+        let global = p.for_skill(&local);
+        let tag = TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT;
+        let per_pct = snap.max_life / 100.
+            * 0.20
+            * global.mult(ModKey::AilmentEffect, tag)
+            * global.mult(ModKey::AilmentFaster, tag)
+            * fire_res
+            * e.for_skill(&local)
+                .mult(ModKey::EnemyDamageTaken, TagMask::DOT | TagMask::FIRE);
+        let ground = |kind| (per_pct * global.base(ModKey::GroundIgniteLifePct, kind)).max(0.);
+        if !global.flag(FlagId::CannotIgnite, tag)
+            && !global.flag(FlagId::DealNoElementalDamage, tag)
+        {
+            if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+                charm_ignite_dps = ground(TagMask::CHARM);
+            }
+            let trail = ground(TagMask::MOVE);
+            if trail > 0. {
+                report.insert("ground_ignite_dps".into(), trail);
+                if snap.within(ScenarioVar::SecondsSinceIgnitedGroundDropped, 8.) {
+                    ignite_dps = ignite_dps.max(trail);
+                }
+            }
         }
-    };
+    }
     AilmentsDot {
         ignite_dps,
         ignite_mult: ign_m,

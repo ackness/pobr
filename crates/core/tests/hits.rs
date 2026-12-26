@@ -2414,11 +2414,27 @@ fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
             ("presence_area_+%", 40.0),
             ("remnant_pickup_range_+%", 20.0),
             ("dodge_roll_base_travel_distance", 5.0),
+            ("gain_x_rage_when_hit", 3.),
+            ("base_gain_x_rage_on_hit", 2.),
+            ("gain_X_rage_on_ignite_hit", 4.),
+            ("ceaseless_rage_base_rage_regeneration_per_minute", 90.),
+            ("body_armour_implicit_gain_power_charge_every_x_ms", 10000.),
+            ("body_armour_implicit_gain_power_charge_every_x_ms", 5000.),
         ],
     );
+    let r = eval_build(utility.clone(), &[RageOnHit]);
+    for (key, value) in [
+        ("rage_when_hit", 3.),
+        ("rage_on_ignite", 4.),
+        ("rage_per_second", 1.5),
+        ("power_charges_per_minute", 18.),
+    ] {
+        approx(r.skill_use[key], value);
+    }
     assert_metrics(
         utility,
         [
+            (RageOnHit, 2.),
             (FlaskChargesPerMin, 60.0),
             (LifeFlaskChargesPerMin, 100.0),
             (ManaFlaskChargesPerMin, 60.0),

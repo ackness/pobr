@@ -148,6 +148,39 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
 }
 
 #[test]
+fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
+    use MetricId::*;
+    let mut b = spell_build(
+        100.,
+        0.,
+        0.,
+        0.,
+        &[
+            ("ignite_shock_chill_duration_+%", -40.),
+            (
+                "unique_boots_secondary_ground_ignite_while_moving_base_fire_damage_%_of_life",
+                20.,
+            ),
+            ("cannot_use_charms", 1.),
+        ],
+    );
+    b.scenario.enemy_ailment_threshold = Some(1.);
+    for (age, damage) in [(7.99, 40.), (8., 20.)] {
+        b.scenario.vars.insert(
+            pobr_core::ScenarioVar::SecondsSinceIgnitedGroundDropped,
+            age,
+        );
+        let r = eval_build(b.clone(), &[IgniteDps, ShockDuration, FreezeDuration]);
+        assert!(r.complete, "{:?}", r.coverage_gate);
+        approx(r.metrics[&IgniteDps], damage);
+        approx(r.metrics[&ShockDuration], 4.8);
+        approx(r.metrics[&FreezeDuration], 4.);
+        approx(r.skill_use["ignite_duration_seconds"], 3.);
+        approx(r.skill_use["chill_duration_seconds"], 4.8);
+    }
+}
+
+#[test]
 fn counterexample_absent_threshold_and_zero_base_never_assumes_procs() {
     // Without threshold or explicit base chance, even huge hits with +% inc chance do not proc.
     let m = eval_all(spell_build(

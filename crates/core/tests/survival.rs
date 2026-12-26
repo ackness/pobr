@@ -343,9 +343,24 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rp = eval_build(phys_ehp, &[MetricId::Ehp]);
+    let rp = eval_build(phys_ehp.clone(), &[MetricId::Ehp, MetricId::PhysMaxHit]);
     assert!(rp.complete);
     approx(rp.metrics[&MetricId::Ehp], 2000.0 / 0.42, 1e-6);
+
+    // Double armour on 30% of hits means 70% x 500 + 30% x 333.33... = 450.
+    let mut rolled = phys_ehp;
+    rolled.packets.push(passive_pkt(
+        "defend",
+        &[("chance_to_double_armour_effect_on_hit_%", 30.)],
+    ));
+    let r = eval_build(rolled, &[MetricId::Ehp, MetricId::PhysMaxHit]);
+    assert!(r.complete);
+    approx(r.metrics[&MetricId::Ehp], 1000. / 0.45 / 0.42, 1e-6);
+    approx(
+        r.metrics[&MetricId::PhysMaxHit],
+        rp.metrics[&MetricId::PhysMaxHit],
+        1e-6,
+    );
 
     // Mixed fire + chaos with chaos pool ES half-effectiveness:
     // Life 1000, ES 200 -> full_pool 1200, chaos_pool 1100.

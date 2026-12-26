@@ -43,6 +43,7 @@ export const SCENARIO_VARS = [
   "seconds_since_mana_flask_use",
   "seconds_since_spending_max_mana",
   "seconds_since_archon_lost",
+  "seconds_since_ignited_ground_dropped",
   "seconds_since_supported_mana_threshold",
   "seconds_since_reaching_low_mana",
   "seconds_since_minion_death",
@@ -73,8 +74,14 @@ export const ENEMY_FIELDS = [
   ["base_resistance_penalty", "scenario.resPenalty", 0],
 ] as const;
 
+export const ENEMY_DAMAGE = [
+  ["enemy_hit_damage", "scenario.enemyHit"],
+  ["enemy_resists", "scenario.enemyResists"],
+  ["enemy_exposures", "scenario.enemyExposures"],
+] as const;
+
 export function scenarioFieldLabel(field: string) {
   if (field === "stolen_mods") return "var.stolen_mods";
   const key = SCENARIO_VARS.find((id) => id === field);
-  return key ? `var.${key}` as const : ENEMY_FIELDS.find(([id]) => id === field)?.[1];
+  return key ? `var.${key}` as const : [...ENEMY_FIELDS, ...ENEMY_DAMAGE].find(([id]) => id === field)?.[1];
 }

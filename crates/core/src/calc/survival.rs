@@ -163,6 +163,12 @@ pub(super) fn evaluate_survival(
     (snap.shield_armour, snap.shield_evasion, snap.focus_es) = (sh[0], sh[1], f[2]);
 
     let none = TM::NONE;
+    if mods
+        .view(TargetSel::Player, &snap)
+        .flag(F::CannotUseCharms, none)
+    {
+        snap.conditions.remove(&ConditionKey::CharmActive);
+    }
     snap.surrounded_offset = mods
         .view(TargetSel::Player, &snap)
         .base(K::SurroundedOffset, none);
@@ -313,11 +319,11 @@ pub(super) fn evaluate_survival(
         } else {
             snap.conditions.remove(&ConditionKey::ArchonActive);
         }
-        snap.costs
+        snap.skill_use
             .insert("archon_recovery_seconds".into(), buff.recovery);
-        snap.costs
+        snap.skill_use
             .insert("archon_duration_seconds".into(), buff.duration);
-        snap.costs
+        snap.skill_use
             .insert("archon_active_effect_pct".into(), 100. * snap.archon_effect);
     }
     let spirit = {
@@ -344,21 +350,13 @@ pub(super) fn evaluate_survival(
             (v_def.eval(K::Evasion, none, build.base_evasion) + eva_b).max(0.0),
         )
     };
-    let no_charms = v_def.flag(F::CannotUseCharms, none);
-    let dbl_arm = !no_charms && v_def.flag(F::DefendWithDoubleArmour, none);
-    let defend_arm_pct = v_def.agg(K::ArmourDefendPct, none).3.unwrap_or(0.0);
-    let armour = {
-        let a = if dbl_arm {
-            armour_raw * 2.0
-        } else {
-            armour_raw
-        };
-        if defend_arm_pct > 0.0 {
-            a * (defend_arm_pct / 100.0)
-        } else {
-            a
-        }
+    let double = if v_def.flag(F::DefendWithDoubleArmour, none) {
+        1.
+    } else {
+        (v_def.base(K::DoubleArmourChance, none) / 100.).clamp(0., 1.)
     };
+    let defend = v_def.agg(K::ArmourDefendPct, none).3.unwrap_or(100.);
+    let armour = armour_raw * (defend.max(0.) / 100.) * if double == 1. { 2. } else { 1. };
     (snap.armour, snap.evasion) = (armour, evasion);
 
     // Intimidate is one enemy state even if several sources overlap.
@@ -372,7 +370,7 @@ pub(super) fn evaluate_survival(
         let var = crate::ScenarioVar::SkillLifeCost;
         let p = mods.view(TargetSel::Player, &snap);
         let linked = p.base(K::UseThreshold, TM::ARCANE_SURGE);
-        snap.costs.extend(p.costs(
+        snap.skill_use.extend(p.costs(
             ctx,
             costs,
             build.skill_cost_multiplier,
@@ -385,11 +383,11 @@ pub(super) fn evaluate_survival(
             ("linked_surge_mana_threshold", linked),
         ] {
             if threshold > 0. && max_mana > 0. {
-                snap.costs
+                snap.skill_use
                     .insert(name.into(), (max_mana * threshold / 100.).ceil());
             }
         }
-        if let Some(&life) = snap.costs.get("life_cost") {
+        if let Some(&life) = snap.skill_use.get("life_cost") {
             snap.vars.insert(var, life);
         }
     }
@@ -465,50 +463,36 @@ pub(super) fn evaluate_survival(
     let armour_for_elem = build.scenario.armour_applies_to_elem;
     let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
     let per_low_res_pct = v.eval(K::ArmourToElemPerLowRes, none, 0.0).max(0.0) * low_res_cnt;
-    let ev_dr_armour = |dt: D| {
+    let from_evasion = NON_PHYS.map(|dt| {
         evasion
-            * v.eval(K::ChaosDrFromEvasion, TM::damage_ctx(dt), 0.0)
-                .max(0.0)
-            / 100.0
-    };
-    let chaos_from_armour = if v.flag(F::ArmourAppliesToChaos, none) {
-        armour
-    } else {
-        0.0
-    };
-    let elem_armour = NON_PHYS.map(|dt| {
-        if dt == D::Chaos {
-            ev_dr_armour(dt) + chaos_from_armour
-        } else {
-            let pct = if armour_for_elem {
-                100.0
-            } else {
-                v.eval(K::ArmourAppliesToElem, TM::damage_ctx(dt), 0.0)
-                    .max(0.0)
-                    + per_low_res_pct
-            };
-            armour * pct / 100.0 + ev_dr_armour(dt)
-        }
+            * v.eval(K::ChaosDrFromEvasion, TM::damage_ctx(dt), 0.)
+                .max(0.)
+            / 100.
     });
-    let mitigated_max_hit = |pool: f64, i: usize| -> f64 {
-        let rt = (1.0 - resists[i] / 100.0).max(1e-9);
-        if elem_armour[i] > 0.0 {
-            solve_armoured_max_hit(pool, elem_armour[i], 0.0, 0.0, elem_taken[i]) / rt
+    let from_armour = NON_PHYS.map(|dt| {
+        let pct = if dt == D::Chaos {
+            if v.flag(F::ArmourAppliesToChaos, none) {
+                100.
+            } else {
+                0.
+            }
+        } else if armour_for_elem {
+            100.
+        } else {
+            v.eval(K::ArmourAppliesToElem, TM::damage_ctx(dt), 0.)
+                .max(0.)
+                + per_low_res_pct
+        };
+        armour * pct / 100.
+    });
+    let mitigated_max_hit = |pool: f64, i: usize| {
+        let rt = (1. - resists[i] / 100.).max(1e-9);
+        let a = from_armour[i] + from_evasion[i];
+        if a > 0. {
+            solve_armoured_max_hit(pool, a, 0., 0., elem_taken[i]) / rt
         } else {
             pool / (rt * elem_taken[i])
         }
-    };
-    let elem_mit = |raw: f64, i: usize| {
-        if raw <= 0.0 {
-            return 0.0;
-        }
-        let pr = raw * (1.0 - resists[i] / 100.0).max(0.0);
-        let am = if elem_armour[i] > 0.0 {
-            1.0 - phys_dr_with_overwhelm(elem_armour[i], pr, 0.0, 0.0)
-        } else {
-            1.0
-        };
-        pr * am * elem_taken[i]
     };
     let mut phys_shift =
         NON_PHYS.map(|dt| (v.eval(K::PhysTakenAs, TM::element_req(dt), 0.0) / 100.0).max(0.0));
@@ -519,12 +503,17 @@ pub(super) fn evaluate_survival(
     let phys_rem = (1.0 - shift_sum.min(1.0)).max(0.0);
     let phys_arm = if armour_for_elem { 0.0 } else { armour };
     let ovw = build.scenario.enemy_phys_overwhelm;
-    let split_hit = |dmg: [f64; 5]| {
+    let split_hit = |dmg: [f64; 5], scale: f64| {
+        let elem_mit = |raw: f64, i: usize| {
+            let pr = raw * (1. - resists[i] / 100.).max(0.);
+            let a = scale * from_armour[i] + from_evasion[i];
+            pr * (1. - phys_dr_with_overwhelm(a, pr, 0., 0.)) * elem_taken[i]
+        };
         let p = dmg[0] * phys_rem;
         let pm = if p <= 0.0 {
             0.0
         } else {
-            (p * (1.0 - phys_dr_with_overwhelm(phys_arm, p, base_pdr, ovw)) * dt_mult
+            (p * (1.0 - phys_dr_with_overwhelm(phys_arm * scale, p, base_pdr, ovw)) * dt_mult
                 + flat_phys_taken)
                 .max(0.0)
         };
@@ -554,7 +543,7 @@ pub(super) fn evaluate_survival(
         0.0
     } else {
         let drain_h = |h: f64| {
-            let (nc, ch) = split_hit([h, 0.0, 0.0, 0.0, 0.0]);
+            let (nc, ch) = split_hit([h, 0.0, 0.0, 0.0, 0.0], 1.);
             drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)
         };
         let (mut lo, mut hi) = (0.0_f64, full_pool.max(1.0));
@@ -669,7 +658,15 @@ pub(super) fn evaluate_survival(
         });
     let hit = build.scenario.enemy_hit().map(|dmg| {
         let dealt = mods.view(TargetSel::Enemy, &snap).mult(K::Damage, none);
-        (dmg, split_hit(dmg.map(|v| v * dealt)))
+        let incoming = dmg.map(|v| v * dealt);
+        let (mut nc, mut ch) = split_hit(incoming, 1.);
+        // Average post-mitigation hits, not armour. Max-hit remains a guaranteed threshold.
+        if double > 0. && double < 1. {
+            let (nc2, ch2) = split_hit(incoming, 2.);
+            nc += (nc2 - nc) * double;
+            ch += (ch2 - ch) * double;
+        }
+        (dmg, (nc, ch))
     });
     let companion_hit_taken = hit
         .filter(|_| share > 0.)
@@ -698,14 +695,12 @@ pub(super) fn evaluate_survival(
     };
     let movement_speed = base_speed * vu.mult(K::MovementSpeed, movement);
     let es_delay_speed = (1.0 - vu.inc(K::EsRechargeDelay, none) / 100.0).max(0.1);
-    let es_recharge_delay = if !no_charms
-        && snap.has_cond(ConditionKey::CharmActive)
-        && vu.flag(F::CharmStartsEsRecharge, none)
-    {
-        0.0
-    } else {
-        (4.0 - vu.base(K::EsRechargeDelay, none)).max(0.) / es_delay_speed
-    };
+    let es_recharge_delay =
+        if snap.has_cond(ConditionKey::CharmActive) && vu.flag(F::CharmStartsEsRecharge, none) {
+            0.0
+        } else {
+            (4.0 - vu.base(K::EsRechargeDelay, none)).max(0.) / es_delay_speed
+        };
     let arm_to_stun = armour * vu.eval(K::ArmourToStunThreshold, none, 0.0).max(0.0) / 100.0;
     let stun_threshold = vu
         .eval(K::StunThreshold, none, max_life + arm_to_stun)

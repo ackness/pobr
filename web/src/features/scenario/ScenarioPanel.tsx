@@ -27,7 +27,7 @@ import {
 } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 
-import { ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from "./fields";
+import { ENEMY_DAMAGE, ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from "./fields";
 import { QuestRewards } from "./QuestRewards";
 
 type ConfigTab = "options" | "rewards" | "custom" | "whatif";
@@ -75,7 +75,7 @@ export function ScenarioPanel() {
     setTab("options");
     setSearch("");
     setOnlyActive(false);
-    if (ENEMY_FIELDS.some(([key]) => key === configField)) setShowEnemyDetails(true);
+    if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
     setFocusField(configField);
   }, [configField]);
 
@@ -217,23 +217,22 @@ export function ScenarioPanel() {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {([
-                ["enemy_resists", "scenario.enemyResists"],
-                ["enemy_exposures", "scenario.enemyExposures"],
-              ] as const).map(([field, label]) => (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {ENEMY_DAMAGE.map(([field, label]) => (
                 <fieldset key={field} className="min-w-0 space-y-1.5">
                   <legend className="text-xs font-medium text-fg-subtle">{t(label)}</legend>
                   <div className="grid grid-cols-5 gap-2">
-                    {["Phys", "Fire", "Cold", "Light", "Chaos"].map((element, i) => (
+                    {(["phys", "fire", "cold", "light", "chaos"] as const).map((element, i) => (
                       <label key={element} className="flex flex-col gap-1 text-[11px] text-muted">
-                        <span>{element}</span>
+                        <span>{t(`damage.${element}`)}</span>
                         <Input
+                          ref={focusField === field && i === 0 ? focusInput : undefined}
                           type="number"
+                          min={field === "enemy_hit_damage" ? 0 : undefined}
                           value={String(sc[field]?.[i] ?? 0)}
                           onValueChange={(v) => {
                             const next = [...(sc[field] ?? [0, 0, 0, 0, 0])];
-                            next[i] = Number(v) || 0;
+                            next[i] = field === "enemy_hit_damage" ? Math.max(0, Number(v) || 0) : Number(v) || 0;
                             updateScenario({ [field]: next });
                           }}
                         />

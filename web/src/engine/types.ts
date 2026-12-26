@@ -325,6 +325,7 @@ export const PLAYER_CONDS = [
   "weapon_set_two",
   "while_frozen",
   "while_shocked",
+  "while_poisoned",
   "on_elemental_ground",
   "while_mana_leeching",
 ] as const;

@@ -503,7 +503,7 @@ pub(crate) fn evaluate_pipeline(
         buff_stats.insert(buff.id, row);
     }
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
-    let mut skill_use = std::mem::take(&mut snap.costs);
+    let mut skill_use = std::mem::take(&mut snap.skill_use);
     snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
         ctx,
         build.scenario.enemy_exposures,
@@ -511,6 +511,10 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert(name.into(), v);
         },
     );
+    actors
+        .mods
+        .view(TargetSel::Player, &snap)
+        .event_rewards(ctx, &mut skill_use);
     let rage_left = snap.check_requirements(&actors.mods);
     let usage = SkillUse::new(
         resolved.action,
@@ -520,7 +524,8 @@ pub(crate) fn evaluate_pipeline(
     );
     let hits = stage3_hand_hits(build, &resolved, &actors, &snap, &usage, ctx);
     let rates = stage4_rates(build, &actors, &snap, &hits);
-    let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
+    let ailments =
+        ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
     let minion = minions::evaluate_minion(build, &actors, &snap, resolved.pack_order);
     let hit_dps = rates.damage_per_second(build, hits.hands.iter().map(|h| h.hit.avg_hit))
         * hits.shotgun_mult;
@@ -641,6 +646,7 @@ fn stage1_resolve(
 ) -> ResolvedBuild {
     let mut action = None;
     let mut pack_order = None;
+    let mut empowered = false;
     let (mut effects, mut post_hit, mut gate, mut seen) = (
         Vec::new(),
         Vec::new(),
@@ -696,6 +702,17 @@ fn stage1_resolve(
                         PKT_SKILL_SRC,
                     )
             });
+        let expanded = if slot == SlotKind::Armour && pkt_flags == PKT_PLAYER && !empowered {
+            let charms = flasks
+                .iter()
+                .filter(|f| f.slot == SlotKind::Charm)
+                .map(|f| (f.id, f.charm.and_then(|c| c.unique)));
+            pack.and_then(|p| crate::plugins::wildwood::expand(pkt, p, charms))
+        } else {
+            None
+        };
+        empowered |= expanded.is_some();
+        let pkt = expanded.as_ref().unwrap_or(pkt);
         let item = flasks.iter().position(|f| {
             f.slot == slot && f.id == pkt.provenance.entity_id && f.charm == pkt.provenance.charm
         });
@@ -884,6 +901,27 @@ fn stage2_actor_inputs(
                         archon.is_some()
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon) => false,
+                    ModKey::DoubleArmourChance if build.scenario.enemy_hit().is_none() => {
+                        let s = &bound.slot_values[0];
+                        unexecuted.log(
+                            bound.instance_id.0.clone(),
+                            &s.stat_id,
+                            s.value,
+                            "missing_scenario_input:enemy_hit_damage",
+                        );
+                        continue;
+                    }
+                    ModKey::AilmentDuration
+                        if *req == TagMask::IGNITE || *req == TagMask::CHILL =>
+                    {
+                        // The default physical attack alone establishes no enemy ailment window.
+                        !build.deals_no_damage
+                            && (build
+                                .scenario
+                                .enemy_ailment_threshold
+                                .is_some_and(|v| v > 0.)
+                                || build.base_ignite_dps > 0. && *req == TagMask::IGNITE)
+                    }
                     ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
                         let kinds = if is_src {
                             resolved.action.map_or(TagMask::NONE, Action::charges)

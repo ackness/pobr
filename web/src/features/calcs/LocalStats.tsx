@@ -42,8 +42,8 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
 
   const selected = build.skill_level?.[0];
   return <>
-    {selected && report.skill_use && section(t("local.skill_use"), [
-      [selected, localizeSkill(selected), report.skill_use],
+    {report.skill_use && section(t("local.skill_use"), [
+      [selected ?? "player", selected ? localizeSkill(selected) : t("results.primaryMetrics"), report.skill_use],
     ])}
     {section(t("local.flasks"), (report.flasks ?? []).map(
       ({ base_index, base_id, charm_slot, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [

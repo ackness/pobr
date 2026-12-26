@@ -206,6 +206,63 @@ impl ModView<'_> {
         ((adjusted / efficiency).round() + flat).max(0.)
     }
 
+    /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
+    pub(super) fn event_rewards(self, ctx: T, row: &mut BTreeMap<String, f64>) {
+        use crate::ScenarioVar as V;
+        let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
+        for (tag, reward) in [(T::ES, "recharge"), (T::ONSLAUGHT, "onslaught")] {
+            let pct = self.base(K::OnKillChance, ctx | tag).clamp(0., 100.);
+            if pct > 0. {
+                row.insert(format!("{reward}_on_kill_pct"), pct);
+                if kills > 0. {
+                    row.insert(
+                        format!("{reward}_recent_proc_pct"),
+                        100. * (1. - (1. - pct / 100.).powf(kills)),
+                    );
+                }
+            }
+        }
+        let gain = self.eval(K::RageOnHit, ctx, 0.);
+        for (name, value) in [
+            (
+                "rage_on_ignite",
+                self.eval(K::RageOnHit, ctx | T::IGNITE, 0.) - gain,
+            ),
+            ("rage_when_hit", self.base(K::RageWhenHit, ctx)),
+            ("rage_per_second", self.base(K::RageRegen, ctx)),
+        ] {
+            if value > 0. {
+                row.insert(name.into(), value);
+            }
+        }
+        let max_chance = self.base(K::MaxRageOnGain, ctx).clamp(0., 100.) / 100.;
+        if max_chance > 0. {
+            row.insert("max_rage_on_gain_pct".into(), 100. * max_chance);
+            let room =
+                (self.eval(K::MaxRage, T::NONE, 30.) - self.snap.var(V::Rage).max(0.)).max(0.);
+            if gain > 0. {
+                row.insert(
+                    "expected_rage_gained".into(),
+                    room * max_chance + gain.min(room) * (1. - max_chance),
+                );
+            }
+        }
+        for (tag, name) in [
+            (T::POWER, "power_charges_per_minute"),
+            (T::FRENZY, "frenzy_charges_per_minute"),
+        ] {
+            let rate: f64 = self
+                .entries(K::ChargeInterval, tag)
+                .filter_map(|e| super::eval_tags(e.val, &e.tags, self.snap))
+                .filter(|&seconds| seconds > 0.)
+                .map(|seconds| 60. / seconds)
+                .sum();
+            if rate > 0. {
+                row.insert(name.into(), rate);
+            }
+        }
+    }
+
     /// Resolve each inflicter with its own links before comparing debuffs on the target.
     pub(super) fn exposures(
         self,
