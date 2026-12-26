@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
 import { looksLikePlanner } from "./engine/buildExchange";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
@@ -9,17 +9,21 @@ import {
 } from "./engine/wegameMeta";
 import { I18nProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
-import { BuildPage } from "./features/build/BuildPage";
-import { CalcsPanel } from "./features/calcs/CalcsPanel";
-import { ComparePanel } from "./features/compare/ComparePanel";
 import { CommandPalette } from "./features/header/CommandPalette";
 import { TopBar } from "./features/header/TopBar";
-import { ItemsPanel } from "./features/items/ItemsPanel";
 import { OverviewPanel } from "./features/overview/OverviewPanel";
 import { ResultsRail } from "./features/results/ResultsRail";
-import { ScenarioPanel } from "./features/scenario/ScenarioPanel";
-import { SkillsPanel } from "./features/skills/SkillsPanel";
-import { TreePanel } from "./features/tree/TreePanel";
+
+const ItemsPanel = lazy(() => import("./features/items/ItemsPanel").then((m) => ({ default: m.ItemsPanel })));
+const panels = {
+  overview: OverviewPanel,
+  build: lazy(() => import("./features/build/BuildPage").then((m) => ({ default: m.BuildPage }))),
+  calcs: lazy(() => import("./features/calcs/CalcsPanel").then((m) => ({ default: m.CalcsPanel }))),
+  compare: lazy(() => import("./features/compare/ComparePanel").then((m) => ({ default: m.ComparePanel }))),
+  config: lazy(() => import("./features/scenario/ScenarioPanel").then((m) => ({ default: m.ScenarioPanel }))),
+  skills: lazy(() => import("./features/skills/SkillsPanel").then((m) => ({ default: m.SkillsPanel }))),
+  tree: lazy(() => import("./features/tree/TreePanel").then((m) => ({ default: m.TreePanel }))),
+};
 
 function isEditableTarget(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
@@ -72,6 +76,7 @@ function WorkbenchShell() {
     notify,
   } = useBuild();
 
+  const Panel = activeRoute === "items" ? null : panels[activeRoute];
   const [cmdOpen, setCmdOpen] = useState(false);
   const [pastedItemText, setPastedItemText] = useState<string | null>(null);
   const [leftRailWidth, setLeftRailWidth] = useState<number>(readStoredRailWidth);
@@ -184,19 +189,14 @@ function WorkbenchShell() {
               : "flex-1 min-w-0 min-h-0 lg:overflow-y-auto px-4 sm:px-6 xl:px-8 py-5 bg-bg"
           }
         >
-          {activeRoute === "overview" ? <OverviewPanel /> : null}
-          {activeRoute === "skills" ? <SkillsPanel /> : null}
-          {activeRoute === "items" ? (
-            <ItemsPanel
-              incomingPaste={pastedItemText}
-              onConsumePaste={() => setPastedItemText(null)}
-            />
-          ) : null}
-          {activeRoute === "tree" ? <TreePanel /> : null}
-          {activeRoute === "config" ? <ScenarioPanel /> : null}
-          {activeRoute === "compare" ? <ComparePanel /> : null}
-          {activeRoute === "calcs" ? <CalcsPanel /> : null}
-          {activeRoute === "build" ? <BuildPage /> : null}
+          <Suspense fallback={<div role="status" className="p-4 text-muted">{t("overview.loadingSample")}</div>}>
+            {Panel ? <Panel /> : (
+              <ItemsPanel
+                incomingPaste={pastedItemText}
+                onConsumePaste={() => setPastedItemText(null)}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

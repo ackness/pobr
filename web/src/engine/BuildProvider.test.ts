@@ -4,6 +4,7 @@ import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
+import { SkillsPanel } from "../features/skills/SkillsPanel";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { I18nProvider, MESSAGES } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
@@ -29,7 +30,10 @@ function createWorkbench() {
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => url === "/data/ui-catalog.json"
       ? Response.json({
-          skills: [{ id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true }],
+          skills: [
+            { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
+            { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
+          ],
           passives: [], minions: [],
           bases: [
             { id: "Helmet", name: "Helmet", slot_group: "helmet", drop_level: 1 },
@@ -379,10 +383,10 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
   );
   const rank = () => act(async () => container.querySelector("button")!.click());
   const row = {
-    id: "Boots", before: 1, after: 2, delta: 1, pct_change: 100, complete: true, unsupported_count: 0,
+    id: "Boots", before: 1, after: 2, delta: 1, pct_change: 100, complete: true, unsupported_count: 0, added_unsupported_count: 0,
   };
   const report: CandidatePlanReport = {
-    metric: "combined_dps", baseline: 1, baseline_complete: false, ranked: [],
+    metric: "combined_dps", baseline: 1, baseline_complete: false, baseline_unsupported_count: 1, ranked: [],
     incomplete: [row, { ...row, id: "Unmodeled", complete: false }],
   };
   try {
@@ -427,6 +431,42 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
     expect(statuses()).toEqual([MESSAGES.en["plan.complete"], MESSAGES.en["plan.incomplete"]]);
     await act(async () => ctx.setScenarioVar("rage", 10));
     expect(statuses()).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+test("skill ranking sends all native links in one planner request without editing the build", async () => {
+  const { container, root, close } = createWorkbench();
+  const plans: PlanRequest[] = [];
+  let ctx!: ReturnType<typeof useBuild>;
+  function Probe() {
+    ctx = useBuild();
+    return h(SkillsPanel);
+  }
+  const adapter = {
+    async health() { return { status: "ok" }; },
+    async plan(req: PlanRequest): Promise<CandidatePlanReport> {
+      plans.push(req);
+      return {
+        metric: req.metric, baseline: 1, baseline_complete: true, baseline_unsupported_count: 0,
+        ranked: [], incomplete: [],
+      };
+    },
+  };
+  try {
+    await act(async () =>
+      root.render(h(I18nProvider, null, h(BuildProvider, { adapterOverride: adapter }, h(Probe)))),
+    );
+    await act(async () => ctx.setMainSkill("First"));
+    const before = ctx.build;
+    const run = [...container.querySelectorAll("button")]
+      .find((button) => button.textContent?.trim() === MESSAGES.en["skills.rankAction"]);
+    await act(async () => run!.click());
+    expect(plans).toHaveLength(1);
+    expect(plans[0].kind).toBe("supports");
+    expect(plans[0].candidates.map((c) => (c as { gem: string }).gem).sort()).toEqual(["OtherSupport", "SupportTest"]);
+    expect(ctx.build).toBe(before);
   } finally {
     await close();
   }
