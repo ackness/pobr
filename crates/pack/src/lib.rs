@@ -486,6 +486,7 @@ fn compile_game_pack_inner(
                     Vec::new()
                 },
                 ignore_minion_types: is_primary && ge.ignore_minion_types,
+                additional_granted_effects: Vec::new(),
             });
         }
     }
@@ -503,13 +504,20 @@ fn compile_game_pack_inner(
         root_manifest,
         &member_bytes["facts/tables/PassiveSkills.json"],
     )?;
-    let gem_effects = compile_gem_effects(
+    let (gem_effects, additional_by_ge) = compile_gem_effects(
         zip,
         root_manifest,
         &member_bytes["facts/tables/BaseItemTypes.json"],
         &member_bytes["facts/tables/ActiveSkills.json"],
         &member_bytes["facts/tables/GrantedEffects.json"],
     )?;
+    for ss in &mut skill_sets {
+        if ss.is_primary
+            && let Some(extra) = additional_by_ge.get(&ss.effect_id)
+        {
+            ss.additional_granted_effects = extra.clone();
+        }
+    }
 
     let compiled_domains = domains::compile_domains(
         &member_bytes,
@@ -916,7 +924,11 @@ struct SkillGemLinkRow {
 struct GemEffectLinkRow {
     #[serde(rename = "GrantedEffect")]
     granted_effect: Option<usize>,
+    #[serde(rename = "AdditionalGrantedEffects", default)]
+    additional_granted_effects: Vec<usize>,
 }
+
+type GemEffectsCompiled = (Vec<(String, String)>, BTreeMap<String, Vec<String>>);
 
 fn compile_gem_effects(
     zip: &SafeZip,
@@ -924,7 +936,7 @@ fn compile_gem_effects(
     base_items_bytes: &[u8],
     active_skills_bytes: &[u8],
     granted_effects_bytes: &[u8],
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<GemEffectsCompiled, String> {
     let ge_table: TableDoc<GrantedEffectRow> = serde_json::from_slice(granted_effects_bytes)
         .map_err(|e| format!("parse GrantedEffects.json for gem_effects: {e}"))?;
     let ge_by_row: BTreeMap<usize, (String, Option<usize>)> = ge_table
@@ -965,6 +977,7 @@ fn compile_gem_effects(
         map.insert(aid, gid);
     }
 
+    let mut additional_by_ge: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // SkillGems BaseItemType -> primary GrantedEffects.Id (covers every active & support gem).
     const SG_PATH: &str = "facts/tables/SkillGems.json";
     const GE_PATH: &str = "facts/tables/GemEffects.json";
@@ -982,11 +995,30 @@ fn compile_gem_effects(
             serde_json::from_slice(&sg_raw).map_err(|e| format!("parse {SG_PATH}: {e}"))?;
         let ef_table: TableDoc<GemEffectLinkRow> =
             serde_json::from_slice(&ef_raw).map_err(|e| format!("parse {GE_PATH}: {e}"))?;
-        let ef_by_row: BTreeMap<usize, usize> = ef_table
-            .rows
-            .into_iter()
-            .filter_map(|r| r.values.granted_effect.map(|g| (r.row, g)))
-            .collect();
+        let mut ef_by_row: BTreeMap<usize, usize> = BTreeMap::new();
+        for r in ef_table.rows {
+            if let Some(g) = r.values.granted_effect {
+                ef_by_row.insert(r.row, g);
+                if !r.values.additional_granted_effects.is_empty()
+                    && let Some((gid, _)) = ge_by_row.get(&g)
+                {
+                    let extras: Vec<String> = r
+                        .values
+                        .additional_granted_effects
+                        .iter()
+                        .filter_map(|ag| ge_by_row.get(ag).map(|(id, _)| id.clone()))
+                        .collect();
+                    if !extras.is_empty() {
+                        let slot = additional_by_ge.entry(gid.clone()).or_default();
+                        for e in extras {
+                            if !slot.contains(&e) {
+                                slot.push(e);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for r in sg_table.rows {
             let Some(base_id) = r.values.base_item_type.and_then(|k| bi_by_row.get(&k)) else {
                 continue;
@@ -1002,5 +1034,5 @@ fn compile_gem_effects(
             }
         }
     }
-    Ok(map.into_iter().collect())
+    Ok((map.into_iter().collect(), additional_by_ge))
 }

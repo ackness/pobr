@@ -151,7 +151,10 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             continue;
         }
         let stats = stats_by_def_row.get(&row).cloned().unwrap_or_default();
-        if stats.is_empty() && !(ps.quest_flag.is_some() && ps.granted_skill.is_none()) {
+        if stats.is_empty()
+            && ps.ascendancy.is_none()
+            && !(ps.quest_flag.is_some() && ps.granted_skill.is_none())
+        {
             continue;
         }
         graph_ids.insert(gid);

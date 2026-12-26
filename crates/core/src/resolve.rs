@@ -1110,6 +1110,11 @@ impl<'a> ResolveCtx<'a> {
                     .any(|k| k == "spell_damage_modifiers_apply_to_skill_dot")
             });
         }
+        let fake_hit_poison = selected_set.is_some_and(|s| {
+            s.implicit_stats.iter().any(|k| {
+                k == "display_fake_attack_hit_poison" || k == "display_fake_attack_hit_gas_poison"
+            })
+        });
         if spell_max.iter().sum::<f64>() > 0.0 {
             let m = |i| (spell_min[i] + spell_max[i]) * 0.5;
             out.spell_base = Some(crate::calc::SpellSpec {
@@ -1125,13 +1130,43 @@ impl<'a> ResolveCtx<'a> {
                     .spell_crit_chance
                     .map_or(0.0, |bp| f64::from(bp) / 100.0),
             });
-        } else if is_no_dmg_set(selected_set) || chaos_dot_pm > 0.0 {
+            // Support-granted inbuilt trigger cadence (e.g. Doedre's Undoing Witchtoads: zones / spawn_interval).
+            if has_ci(&out.active_skill_types, "SkillGrantedBySupport") {
+                for sup_id in &out.linked_supports {
+                    if let Some(sup_ss) = pack.primary_skill_set(sup_id)
+                        && let Some(&(_, interval_ms)) = sup_ss
+                            .constant_stats
+                            .iter()
+                            .find(|(k, _)| k == "doedre_cursed_ground_toad_spawn_interval_ms")
+                        && interval_ms > 0.0
+                    {
+                        let zones = sup_ss
+                            .constant_stats
+                            .iter()
+                            .find(|(k, _)| k == "maximum_curse_zones_allowed")
+                            .map_or(1.0, |&(_, v)| v.max(1.0));
+                        out.fixed_trigger_rate = Some(zones * 1000.0 / interval_ms);
+                        break;
+                    }
+                }
+            }
+        } else if (is_no_dmg_set(selected_set) && !fake_hit_poison) || chaos_dot_pm > 0.0 {
             out.deals_no_damage = true;
             if rec.cast_time_ms > 0 {
                 out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
             }
         } else {
-            match rec.base_multiplier {
+            if is_no_dmg_set(selected_set) && fake_hit_poison {
+                out.deals_no_hit_damage = true;
+            }
+            let eff_bm = if fake_hit_poison && set_i > 0 && rec.base_multiplier.unwrap_or(0) == 0 {
+                pack.find_skill_level(eid, 0, rec.level)
+                    .and_then(|r| r.base_multiplier)
+                    .or(rec.base_multiplier)
+            } else {
+                rec.base_multiplier
+            };
+            match eff_bm {
                 Some(bm) => {
                     out.skill_base_multiplier = Some((1.0 + f64::from(bm) / 10_000.0).max(0.0))
                 }
@@ -1220,28 +1255,35 @@ impl<'a> ResolveCtx<'a> {
             {
                 slots.retain(|s| s.stat_id != "additional_all_attributes");
             }
-            // Skills with an inherent poison burst secondary set (e.g. Poisonburst Arrow) always poison on hit.
-            if let Some(sec) = (set_i == 0).then(|| pack.skill_set(eid, 1)).flatten()
-                && sec
-                    .implicit_stats
-                    .iter()
-                    .any(|k| k == "display_fake_attack_hit_poison")
-            {
+            // Skills with an inherent poison burst set (e.g. Poisonburst Arrow / Gas Arrow) always poison on hit.
+            let poison_set = if fake_hit_poison {
+                Some(set)
+            } else {
+                (set_i == 0)
+                    .then(|| pack.skill_set(eid, 1))
+                    .flatten()
+                    .filter(|sec| {
+                        sec.implicit_stats
+                            .iter()
+                            .any(|k| k == "display_fake_attack_hit_poison")
+                    })
+            };
+            if let Some(psec) = poison_set {
                 out.skill_can_poison = true;
                 slots.push(global_slot("base_chance_to_poison_on_hit_%", 100.0));
-                if sec
+                if psec
                     .implicit_stats
                     .iter()
                     .any(|k| k == "poison_duration_is_skill_duration")
-                    && let Some(&(_, dur_ms)) = sec
+                    && let Some(&(_, dur_ms)) = psec
                         .constant_stats
                         .iter()
                         .find(|(k, _)| k == "base_skill_effect_duration")
-                    && dur_ms > 2000.0
+                    && (dur_ms - 4000.0).abs() > f64::EPSILON
                 {
                     slots.push(global_slot(
-                        "poison_duration_+%",
-                        (dur_ms / 2000.0 - 1.0) * 100.0,
+                        "base_poison_duration_+%",
+                        (dur_ms / 4000.0 - 1.0) * 100.0,
                     ));
                 }
             }

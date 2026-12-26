@@ -2661,3 +2661,112 @@ Implicits: 0
             .any(|u| u.reason == "orphan_buff_support")
     );
 }
+
+#[test]
+fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+
+    // 1. `<Gem statSetIndex="nil"><StatSetIndex grantedEffect="PoisonBurstArrowPlayer" index="2"/></Gem>`
+    //    selects set_index=1 (fake-attack-hit poison): MainHandAvgHit == 0, PoisonDps > 0, no unmapped `poison_duration_+%`.
+    let xml_pba = r#"<PathOfBuilding2>
+      <Build level="90" className="Ranger" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="1">
+          <Gem skillId="PoisonBurstArrowPlayer" level="20" quality="20" enabled="true" statSetIndex="nil">
+            <StatSetIndex grantedEffect="PoisonBurstArrowPlayer" index="2"/>
+          </Gem>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: NORMAL
+Obliterator Bow
+Implicits: 0
+        </Item>
+        <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp_pba = import_build_code(&encode_pob_xml(xml_pba), Some(&pack), Some(&dec)).unwrap();
+    assert_eq!(
+        imp_pba.build.skill_level,
+        Some(("PoisonBurstArrowPlayer".into(), 20))
+    );
+    assert_eq!(imp_pba.build.skill_set_index, 1);
+    let rep_pba = Session::open_with_pack(imp_pba.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::MainHandAvgHit, MetricId::PoisonDps, MetricId::CombinedDps]);
+    approx(rep_pba.metrics[&MetricId::MainHandAvgHit], 0.0, 1e-9);
+    // Obliterator Bow avg 70 * 2.74 (Set 0 lv20 bm) * 1.05 (5% crit) * 0.20 (poison) * 1.1 (dex/acc) -> ~44.31
+    assert!(
+        rep_pba.metrics[&MetricId::PoisonDps] > 40.0,
+        "PoisonBurstArrow Set 2 must deal poison DPS via Set 0 base_multiplier, got {}",
+        rep_pba.metrics[&MetricId::PoisonDps]
+    );
+    approx(
+        rep_pba.metrics[&MetricId::CombinedDps],
+        rep_pba.metrics[&MetricId::PoisonDps],
+        1e-6,
+    );
+    assert!(
+        !rep_pba
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "poison_duration_+%")
+    );
+
+    // 2. `mainActiveSkill="2"` on Despair + SupportDoedresUndoingPlayer selects ChaosFrogExplosionPlayer
+    //    with fixed trigger cadence 2 zones / 250ms = 8.0/s, while keeping Despair as active curse debuff.
+    let xml_doedre = r#"<PathOfBuilding2>
+      <Build level="90" className="Witch" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="2">
+          <Gem skillId="DespairPlayer" level="20" quality="20" enabled="true"/>
+          <Gem skillId="SupportDoedresUndoingPlayer" level="1" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_d = import_build_code(&encode_pob_xml(xml_doedre), Some(&pack), Some(&dec)).unwrap();
+    assert_eq!(
+        imp_d.build.skill_level,
+        Some(("ChaosFrogExplosionPlayer".into(), 20))
+    );
+    assert!(
+        imp_d
+            .build
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "DespairPlayer")
+    );
+    let rep_d = Session::open_with_pack(imp_d.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[MetricId::CombinedAps, MetricId::MainHandAvgHit, MetricId::CombinedDps]);
+    approx(rep_d.metrics[&MetricId::CombinedAps], 8.0, 1e-6);
+    assert!(rep_d.metrics[&MetricId::MainHandAvgHit] > 200.0);
+    approx(
+        rep_d.metrics[&MetricId::CombinedDps],
+        rep_d.metrics[&MetricId::MainHandAvgHit] * 8.0,
+        1e-6,
+    );
+
+    // 3. `mainActiveSkill="3"` inside a MetaSpellslinger group selects the 3rd gem (`ArcPlayer`).
+    let xml_meta = r#"<PathOfBuilding2>
+      <Build level="90" className="Sorceress" mainSocketGroup="1"/>
+      <Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>
+      <Skills activeSkillSet="1"><SkillSet id="1">
+        <Skill enabled="true" mainActiveSkill="3">
+          <Gem skillId="MetaSpellslingerPlayer" level="1" enabled="true"/>
+          <Gem skillId="FrostBombPlayer" level="20" enabled="true"/>
+          <Gem skillId="ArcPlayer" level="20" enabled="true"/>
+        </Skill>
+      </SkillSet></Skills>
+      <Items activeItemSet="1"><ItemSet id="1"/></Items>
+    </PathOfBuilding2>"#;
+    let imp_m = import_build_code(&encode_pob_xml(xml_meta), Some(&pack), Some(&dec)).unwrap();
+    assert_eq!(imp_m.build.skill_level, Some(("ArcPlayer".into(), 20)));
+}

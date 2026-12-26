@@ -1478,10 +1478,40 @@ fn parse_skills(
         sets: [bool; 3],
         chosen: Option<usize>,
         oob_main: Option<usize>,
+        chosen_override: Option<ParsedGem>,
         supports: Vec<(String, Option<u16>)>,
         gems: Vec<ParsedGem>,
         missing: Vec<(String, &'static str)>,
     }
+    let support_granted_effects = |sup_id: &str| -> Vec<String> {
+        let Some(p) = pack else {
+            return Vec::new();
+        };
+        let Some(ss) = p.primary_skill_set(sup_id) else {
+            return Vec::new();
+        };
+        if !ss.additional_granted_effects.is_empty() {
+            return ss.additional_granted_effects.clone();
+        }
+        // Fallback for pre-repack GamePack JSONs that predate `additional_granted_effects`.
+        let fallback = if ss
+            .implicit_stats
+            .iter()
+            .any(|k| k == "spawn_doedre_toads_on_cursed_ground")
+        {
+            Some("ChaosFrogExplosionPlayer")
+        } else if sup_id == "SupportImpendingDoomPlayer" {
+            Some("DoomBlastPlayer")
+        } else if sup_id == "SupportImpendingDoomTwoPlayer" {
+            Some("DoomBlastPlayerTwo")
+        } else {
+            None
+        };
+        fallback
+            .filter(|id| p.primary_skill_set(id).is_some())
+            .map(|id| vec![id.to_owned()])
+            .unwrap_or_default()
+    };
     let mut skills = Vec::<SkillGroup>::new();
     for (gi, snode) in skill_set.children("Skill").enumerate() {
         let mut flag = |a: &str, d: bool| match snode.attr(a) {
@@ -1558,14 +1588,30 @@ fn parse_skills(
                 });
                 (m.to_owned(), sk)
             });
-            let set_index = parse_nn(
-                gnode,
-                "statSetIndex",
-                (std::num::NonZeroU8::MIN, std::num::NonZeroU8::MAX),
-                |_| miss(&sid, "invalid_skill_set_index"),
-            )
-            .get()
-                - 1;
+            let set_index = if gnode.non_nil("statSetIndex").is_some() {
+                parse_nn(
+                    gnode,
+                    "statSetIndex",
+                    (std::num::NonZeroU8::MIN, std::num::NonZeroU8::MAX),
+                    |_| miss(&sid, "invalid_skill_set_index"),
+                )
+                .get()
+                    - 1
+            } else if let Some(ssi) = gnode
+                .children("StatSetIndex")
+                .find(|c| c.attr("grantedEffect") == Some(sid.as_str()))
+            {
+                parse_nn(
+                    ssi,
+                    "index",
+                    (std::num::NonZeroU8::MIN, std::num::NonZeroU8::MAX),
+                    |_| miss(&sid, "invalid_skill_set_index"),
+                )
+                .get()
+                    - 1
+            } else {
+                0
+            };
             gems.push(ParsedGem {
                 name,
                 sid,
@@ -1575,17 +1621,36 @@ fn parse_skills(
                 minion,
             });
         }
+        let mut chosen_override = None;
         let mut chosen = match main_idx.filter(|_| oob_main.is_none()) {
             Some(mi) if mi <= gems.len() => Some(mi - 1),
-            // PoB2 counts support-granted sub-skills (e.g. Doedre's Undoing on Despair) in mainActiveSkill.
-            Some(mi) if !gems.is_empty() && mi <= gems.len() + supports.len() => Some(0),
+            // PoB2 counts support-granted sub-skills (e.g. Doedre's Undoing -> ChaosFrogExplosionPlayer) in mainActiveSkill.
+            Some(mi) if !gems.is_empty() && mi <= gems.len() + supports.len() => {
+                let extra_idx = mi - gems.len() - 1;
+                let granted: Vec<String> = supports
+                    .iter()
+                    .flat_map(|(s, _)| support_granted_effects(s))
+                    .collect();
+                if let Some(sub_sid) = granted.get(extra_idx) {
+                    let parent = &gems[0];
+                    chosen_override = Some(ParsedGem {
+                        name: sub_sid.clone(),
+                        sid: sub_sid.clone(),
+                        level: parent.level,
+                        quality: 0,
+                        set_index: 0,
+                        minion: None,
+                    });
+                }
+                Some(0)
+            }
             Some(mi) => {
                 oob_main = (!gems.is_empty() || mi > 1).then_some(mi);
                 None
             }
             None => (oob_main.is_none() && !gems.is_empty()).then_some(0),
         };
-        if chosen.is_some_and(|i| gems[i].sid.starts_with("Meta")) {
+        if chosen_override.is_none() && chosen.is_some_and(|i| gems[i].sid.starts_with("Meta")) {
             chosen = gems
                 .iter()
                 .position(|g| !g.sid.starts_with("Meta") && !g.sid.is_empty())
@@ -1595,6 +1660,7 @@ fn parse_skills(
             sets,
             chosen,
             oob_main,
+            chosen_override,
             supports,
             gems,
             missing,
@@ -1602,7 +1668,7 @@ fn parse_skills(
     }
 
     fn chosen_gem(g: &SkillGroup) -> Option<&ParsedGem> {
-        g.gems.get(g.chosen?)
+        g.chosen_override.as_ref().or_else(|| g.gems.get(g.chosen?))
     }
     let has_skill = |g: &SkillGroup| {
         g.sets.iter().any(|&b| b)

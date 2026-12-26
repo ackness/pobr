@@ -178,6 +178,10 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub deals_no_damage: bool,
     #[serde(skip)]
+    pub deals_no_hit_damage: bool,
+    #[serde(skip)]
+    pub fixed_trigger_rate: Option<f64>,
+    #[serde(skip)]
     pub base_chaos_dot_dps: f64,
     #[serde(skip)]
     pub spell_dmg_applies_to_dot: bool,
@@ -246,6 +250,8 @@ impl Default for BuildSpec {
             active_skill_types: Vec::new(),
             active_minion_skill_types: Vec::new(),
             deals_no_damage: false,
+            deals_no_hit_damage: false,
+            fixed_trigger_rate: None,
             base_chaos_dot_dps: 0.0,
             spell_dmg_applies_to_dot: false,
             packet_targets: BTreeMap::new(),
@@ -1196,7 +1202,11 @@ fn resolve_5elem_hit(
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
     hit::ResolvedHit {
-        avg_hit: total_hit * hit_chance,
+        avg_hit: if build.deals_no_hit_damage {
+            0.0
+        } else {
+            total_hit * hit_chance
+        },
         damaging_hit,
         hit_chance,
         crit_chance: pre_crit * hit_chance,
@@ -1434,29 +1444,33 @@ fn stage4_rates(
     let scale = (1.0 + global_aps_inc / 100.0).max(0.0) * aps_more;
 
     let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
-    let (mut combined_aps, mut per_hand_aps) = match raw_hand_aps.as_slice() {
-        [] => (
-            build.skill_base_cast_rate.map_or(0.0, |r| r * scale),
-            Vec::new(),
-        ),
-        [a] => (*a, vec![*a]),
-        [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
-            let ph = if *mh > 0.0 && *oh > 0.0 {
-                1.0 / (1.0 / *mh + 1.0 / *oh)
-            } else {
-                0.0
-            };
-            (ph * 2.0, vec![ph, ph])
+    let (mut combined_aps, mut per_hand_aps) = if let Some(rate) = build.fixed_trigger_rate {
+        (rate, vec![rate; hits.hands.len()])
+    } else {
+        match raw_hand_aps.as_slice() {
+            [] => (
+                build.skill_base_cast_rate.map_or(0.0, |r| r * scale),
+                Vec::new(),
+            ),
+            [a] => (*a, vec![*a]),
+            [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
+                let ph = if *mh > 0.0 && *oh > 0.0 {
+                    1.0 / (1.0 / *mh + 1.0 / *oh)
+                } else {
+                    0.0
+                };
+                (ph * 2.0, vec![ph, ph])
+            }
+            [mh, oh] => {
+                let s = (*mh + *oh) * 0.5;
+                (s, vec![s, s])
+            }
+            many => (many[0], many.to_vec()),
         }
-        [mh, oh] => {
-            let s = (*mh + *oh) * 0.5;
-            (s, vec![s, s])
-        }
-        many => (many[0], many.to_vec()),
     };
 
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
-    if combined_aps > 0.0 {
+    if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
         let mut eff_aps = combined_aps;
         let uses_xbow_reload = build.spell_base.is_none()
             && !p.flag(FlagId::CrossbowNoAmmo, skill_ctx)
