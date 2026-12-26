@@ -267,6 +267,7 @@ export interface BuildSpec {
   base_evasion?: number;
   base_block_chance?: number;
   skip_base_implicits?: boolean;
+  import_unsupported?: UnsupportedEntry[];
   equipped_bases?: Array<[SlotKind, string]>;
   item_armour_overrides?: Array<[SlotKind, string, [number, number, number, number]]>;
   allocated_passives?: number[];

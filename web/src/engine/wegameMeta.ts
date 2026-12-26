@@ -3,6 +3,7 @@
  * Mirrors `crates/core/src/wegame.rs` without duplicating calculation logic.
  */
 
+import { serializeItemRawText } from "./pobXmlMeta";
 import type { CatalogIndex } from "./catalog";
 import { cleanPoeMarkup } from "./format";
 import type {
@@ -180,9 +181,11 @@ function extractProperties(item: Record<string, unknown>): ParsedItemProperty[] 
   return out;
 }
 
-function toModLines(
-  item: Record<string, unknown>,
-): { implicits: string[]; explicits: string[]; modLines: ParsedModLine[] } {
+function toModLines(item: Record<string, unknown>): {
+  implicits: string[];
+  explicits: string[];
+  modLines: ParsedModLine[];
+} {
   const buckets: Array<{
     key: string;
     section: ParsedModLine["section"];
@@ -210,10 +213,15 @@ function toModLines(
         const rec = entry as { description?: unknown; flags?: Record<string, unknown> };
         rawStr = rec.description;
         if (rec.flags && typeof rec.flags === "object") {
-          if (rec.flags.fractured && !extraSources.includes("fractured")) extraSources.push("fractured");
-          if (rec.flags.crafted && !extraSources.includes("crafted")) extraSources.push("crafted");
-          if (rec.flags.desecrated && !extraSources.includes("desecrated")) extraSources.push("desecrated");
-          if (rec.flags.mutated && !extraSources.includes("mutated")) extraSources.push("mutated");
+          for (const tag of [
+            "fractured",
+            "crafted",
+            "desecrated",
+            "forgemarked",
+            "mutated",
+          ] as const) {
+            if (rec.flags[tag] && !extraSources.includes(tag)) extraSources.push(tag);
+          }
         }
       }
       const text = cleanText(rawStr);
@@ -221,10 +229,10 @@ function toModLines(
       for (const sub of text.split("\n")) {
         const line = sub.trim();
         if (!line) continue;
-        const isBonded = /^(?:羁绊[:：]|Bonded:)/i.test(line);
-        const clean = line.replace(/^(?:羁绊[:：]|Bonded:)\s*/i, "");
+        const isBonded = /^(?:羁绊[:：]|羈絆[:：]|Bonded:)/i.test(line);
+        const clean = line.replace(/^(?:羁绊[:：]|羈絆[:：]|Bonded:)\s*/i, "");
         modLines.push({
-          raw: line,
+          raw: extraSources.map((source) => `{${source}}`).join("") + line,
           text: clean,
           section: b.section,
           sources: extraSources,
@@ -237,6 +245,62 @@ function toModLines(
     }
   }
   return { implicits, explicits, modLines };
+}
+
+export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedItemMeta {
+  const baseName = cleanText(eq.baseType) || cleanText(eq.typeLine);
+  const title = cleanText(eq.name) || cleanText(eq.typeLine) || baseName;
+  const rarity = rarityFromFrame(eq.frameType ?? eq.frameTypeId);
+  const { implicits, explicits, modLines } = toModLines(eq);
+  const subs = Array.isArray(eq.socketedItems) ? eq.socketedItems : [];
+  const runes = subs
+    .filter((s) => s && typeof s === "object" && (s as Record<string, unknown>).frameType !== 4)
+    .map((s) =>
+      cleanText(
+        (s as Record<string, unknown>).baseType || (s as Record<string, unknown>).typeLine,
+      ),
+    )
+    .filter(Boolean);
+  const requirements: ParsedItemMeta["requirements"] = {};
+  let levelReq: number | undefined;
+  for (const req of Array.isArray(eq.requirements) ? eq.requirements : []) {
+    const n = Number.parseInt(req?.values?.[0]?.[0], 10);
+    if (!Number.isFinite(n)) continue;
+    const name = cleanText(req.name);
+    if (/^(str(ength)?|力量)$/i.test(name) || (!name && req.type === 63)) requirements.str = n;
+    else if (/^(dex(terity)?|敏捷)$/i.test(name) || (!name && req.type === 64))
+      requirements.dex = n;
+    else if (/^(int(elligence)?|智慧|智力)$/i.test(name) || (!name && req.type === 65))
+      requirements.int = n;
+    else if (/^(level|等级|等級)$/i.test(name) || (!name && req.type === 62)) levelReq = n;
+  }
+  const meta: ParsedItemMeta = {
+    requirements,
+    levelReq,
+    id,
+    rarity,
+    title,
+    baseName,
+    itemLevel: typeof eq.ilvl === "number" ? eq.ilvl : undefined,
+    quality: extractPropNum(eq, 6),
+    runeCount: runes.length,
+    runes: runes.length > 0 ? runes : undefined,
+    properties: extractProperties(eq),
+    corrupted: Boolean(eq.corrupted),
+    desecrated: modLines.some((m) => m.sources.includes("desecrated")),
+    fractured: modLines.some((m) => m.sources.includes("fractured")),
+    implicits,
+    explicits,
+    modLines,
+    rawText: "",
+  };
+  const tagged = modLines.map((m) => m.raw);
+  meta.rawText = serializeItemRawText(
+    meta,
+    tagged.slice(0, implicits.length),
+    tagged.slice(implicits.length),
+  );
+  return meta;
 }
 
 function mapPaperSlot(
@@ -310,45 +374,13 @@ export function parseWeGameMetadata(
     const id = `wg_eq_${idx + 1}`;
     const inv = typeof eq.inventoryId === "string" ? eq.inventoryId : "";
     const x = typeof eq.x === "number" ? eq.x : 0;
-    const baseName = cleanText(eq.baseType) || cleanText(eq.typeLine);
-    const title = cleanText(eq.name) || cleanText(eq.typeLine) || baseName;
-    const rarity = rarityFromFrame(eq.frameType);
-    const { implicits, explicits, modLines } = toModLines(eq);
-    const subs = Array.isArray(eq.socketedItems) ? eq.socketedItems : [];
-    const runes = subs
-      .filter((s) => s && typeof s === "object" && (s as Record<string, unknown>).frameType !== 4)
-      .map((s) => cleanText((s as Record<string, unknown>).baseType || (s as Record<string, unknown>).typeLine))
-      .filter(Boolean);
+    const item = parseApiItem(eq, id);
+    const { baseName } = item;
     const mapped = mapPaperSlot(inv, x, baseName);
     const isActiveHand = mapped.wsIndex === undefined || mapped.wsIndex + 1 === activeWeaponSet;
     const assignedSlot = isActiveHand ? mapped.paperSlot : undefined;
 
-    const rawLines = [
-      `Rarity: ${rarity}`,
-      ...(title && title !== baseName ? [title] : []),
-      baseName,
-      ...implicits,
-      ...explicits,
-    ];
-    items.push({
-      id,
-      rarity,
-      title,
-      baseName,
-      itemLevel: typeof eq.ilvl === "number" ? eq.ilvl : undefined,
-      quality: extractPropNum(eq, 6),
-      runeCount: runes.length,
-      runes: runes.length > 0 ? runes : undefined,
-      properties: extractProperties(eq),
-      corrupted: Boolean(eq.corrupted),
-      desecrated: Array.isArray(eq.desecratedMods) && eq.desecratedMods.length > 0,
-      fractured: Array.isArray(eq.fracturedMods) && eq.fracturedMods.length > 0,
-      implicits,
-      explicits,
-      modLines,
-      rawText: rawLines.join("\n"),
-      assignedSlot,
-    });
+    items.push({ ...item, assignedSlot });
     if (mapped.wsIndex !== undefined && mapped.hand) {
       weaponSetSlotIds[mapped.wsIndex][mapped.hand] = id;
     }

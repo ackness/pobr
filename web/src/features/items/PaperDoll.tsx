@@ -65,6 +65,7 @@ export function PaperDoll({
   const bindings = assignBasesToPaperSlots(
     build.equipped_bases,
     catalog?.baseById,
+    {slotItemIds,slotItemTexts},
   );
   const vaultById = new Map<string, ParsedItemMeta>(
     vaultItems.map((i) => [i.id, i]),

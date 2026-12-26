@@ -3,16 +3,15 @@ import type { Locale } from "../i18n/types";
 import { type CatalogIndex } from "./catalog";
 import { parseRawItemText, type ParsedItemMeta, type WeaponSetHandSlots } from "./pobXmlMeta";
 import {
-  PAPER_SLOT_MAP,
   clearPaperSlotBase,
   cloneBuildSpec,
-  engineSlotForBase,
+  replaceSlotItem,
+  setHandWeaponQuality,
   setPaperSlotBase,
   setPaperSlotPacket,
   type PaperSlotId,
 } from "./presets";
 import {
-  type BuildSpec,
   type EngineAdapter,
   type LineDecode,
   type SlotKind,
@@ -52,17 +51,6 @@ function syncActiveWeaponSetHand(
     delete entry.w2Packets;
   }
   return next;
-}
-
-function setHandWeaponQuality(
-  build: BuildSpec,
-  paperSlot: PaperSlotId,
-  quality: number,
-): BuildSpec {
-  if (paperSlot !== "weapon1" && paperSlot !== "weapon2") return build;
-  const q: [number, number] = [build.weapon_quality?.[0] ?? 0, build.weapon_quality?.[1] ?? 0];
-  q[paperSlot === "weapon1" ? 0 : 1] = Math.max(0, Math.min(30, quality || 0));
-  return { ...build, weapon_quality: q };
 }
 
 export function useEquipment(
@@ -148,7 +136,7 @@ export function useEquipment(
         const slotItemTexts = { ...stage.slotItemTexts };
         delete slotItemIds[paperSlot];
         delete slotItemTexts[paperSlot];
-        if (baseId && paperSlot.startsWith("squire_")) {
+        if (baseId && (paperSlot.startsWith("squire_") || /^(ring|arm|leg|charm|flask)\d$/.test(paperSlot))) {
           const base = catalog?.baseById.get(baseId);
           slotItemTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? baseId}\nImplicits: 0`;
         }
@@ -158,8 +146,10 @@ export function useEquipment(
               paperSlot,
               baseId,
               catalog?.baseById,
+              undefined,
+              stage,
             )
-          : clearPaperSlotBase(stage.build, paperSlot, catalog?.baseById, prevItemId);
+          : clearPaperSlotBase(stage.build, paperSlot, catalog?.baseById, prevItemId, stage);
         return {
           ...stage,
           slotItemIds,
@@ -190,6 +180,7 @@ export function useEquipment(
       slots: SourceSlot[],
       itemLocale: Locale,
       existingVaultItemId?: string,
+      omitted?: number,
     ) => {
       const targetItemId = existingVaultItemId ?? createEntryId("itm");
       const parsedMeta = parseRawItemText(targetItemId, rawText);
@@ -206,28 +197,21 @@ export function useEquipment(
           : null);
       updateStage((stage) => {
         const prevItemId = stage.slotItemIds?.[paperSlot];
-        let next = stage.build;
-        if (inferredBaseId) {
-          next = setPaperSlotBase(next, paperSlot, inferredBaseId, catalog?.baseById);
-        }
-        const engSlot = inferredBaseId
-          ? engineSlotForBase(paperSlot, inferredBaseId, catalog?.baseById)
-          : (PAPER_SLOT_MAP.get(paperSlot)?.engineSlot ?? "armour");
-        const packet: SourcePacket | null =
-          slots.length > 0
-            ? {
-                instance_id: `ui_slot:${paperSlot}`,
-                domain: { kind: "clipboard", slot: engSlot, locale: itemLocale },
-                slots,
-                provenance: {
-                  entity_id: baseId ?? paperSlot,
-                  origin: "authored",
-                  raw_text: rawText,
-                },
-              }
-            : null;
-        next = setPaperSlotPacket(next, paperSlot, packet, prevItemId);
-        next = setHandWeaponQuality(next, paperSlot, parsedMeta.quality ?? 0);
+        const next = replaceSlotItem(
+          stage.build,
+          paperSlot,
+          catalog?.baseById,
+          prevItemId,
+          {
+            baseId: inferredBaseId,
+            rawText,
+            slots,
+            locale: itemLocale,
+            quality: parsedMeta.quality ?? 0,
+            omitted,
+          },
+          stage,
+        );
 
         // Preserve previously equipped item in Vault cleanly (clearing its assignedSlot) and avoid duplicates!
         const existingVault = stage.vaultItems ?? [];
@@ -274,7 +258,7 @@ export function useEquipment(
       });
       if (cjkIdx.length > 0 && enIdx.length > 0) {
         const cjkLoc: Locale =
-          itemLocale === "zh-TW" ? "zh-TW" : locale === "zh-TW" ? "zh-TW" : "zh-CN";
+          itemLocale === "en" ? (locale === "zh-TW" ? "zh-TW" : "zh-CN") : itemLocale;
         const [enRes, cjkRes] = await Promise.all([
           adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot),
           adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot),

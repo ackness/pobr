@@ -27,6 +27,7 @@ export type ModSourceTag =
   | "crafted"
   | "fractured"
   | "desecrated"
+  | "forgemarked"
   | "mutated"
   | "rune"
   | "enchant";
@@ -78,6 +79,7 @@ export interface ParsedItemMeta {
   itemLevel?: number;
   quality?: number;
   levelReq?: number;
+  requirements?: Partial<Record<"str" | "dex" | "int", number>>;
   sockets?: string;
   runeCount: number;
   runes?: string[];
@@ -202,6 +204,7 @@ function parseModTags(raw: string): {
       low === "crafted" ||
       low === "fractured" ||
       low === "desecrated" ||
+      low === "forgemarked" ||
       low === "mutated" ||
       low === "rune" ||
       low === "enchant"
@@ -218,6 +221,32 @@ function parseModTags(raw: string): {
   return { text: rest.replace(/\{[^}]+\}/g, "").trim(), sources, modTags };
 }
 
+export function serializeItemRawText(
+  meta: ParsedItemMeta,
+  impRawLines: string[],
+  expRawLines: string[],
+): string {
+  const lines: string[] = [`Rarity: ${meta.rarity}`];
+  lines.push(meta.title || meta.baseName || "Item");
+  if (meta.baseName && meta.baseName !== meta.title) {
+    lines.push(meta.baseName);
+  }
+  if (meta.itemLevel) lines.push(`Item Level: ${meta.itemLevel}`);
+  if (meta.levelReq) lines.push(`LevelReq: ${meta.levelReq}`);
+  for (const [key, value] of Object.entries(meta.requirements ?? {})) {
+    lines.push(`${key}: ${value}`);
+  }
+  if (meta.quality) lines.push(`Quality: +${meta.quality}%`);
+  if (meta.sockets) lines.push(`Sockets: ${meta.sockets}`);
+  for (const r of meta.runes ?? []) lines.push(`Rune: ${r}`);
+  for (const p of meta.properties ?? []) lines.push(`${p.label}: ${p.value}`);
+  lines.push(`Implicits: ${impRawLines.length}`);
+  for (const imp of impRawLines) lines.push(imp);
+  for (const exp of expRawLines) lines.push(exp);
+  if (meta.corrupted) lines.push("Corrupted");
+  return lines.join("\n");
+}
+
 export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
   const lines = rawText
     .split(/\r?\n/)
@@ -228,6 +257,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
   let itemLevel: number | undefined;
   let quality: number | undefined;
   let levelReq: number | undefined;
+  const requirements: ParsedItemMeta["requirements"] = {};
   let sockets: string | undefined;
   let runeCount = 0;
   let corrupted = false;
@@ -257,6 +287,11 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     }
     if (/^LevelReq:\s*(\d+)/i.test(line) || /^Requires Level:\s*(\d+)/i.test(line)) {
       levelReq = Number(line.match(/(\d+)/)?.[1]);
+      continue;
+    }
+    const req = /^(Str|Dex|Int):\s*(\d+)/i.exec(line);
+    if (req && !seenImplicitsMarker) {
+      requirements[req[1].toLowerCase() as keyof typeof requirements] = Number(req[2]);
       continue;
     }
     if (/^Quality(?:\s*\([^)]+\))?:\s*\+?(\d+)/i.test(line)) {
@@ -304,7 +339,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
 
   const title = headerCandidates[0] ?? "Item";
   const baseName =
-    rarity === "RARE" || rarity === "UNIQUE"
+    rarity === "RARE" || rarity === "UNIQUE" || rarity === "MAGIC"
       ? (headerCandidates[1] ?? headerCandidates[0] ?? "Item")
       : title;
 
@@ -328,7 +363,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
       if (sources.includes("desecrated")) desecrated = true;
       if (sources.includes("fractured")) fractured = true;
 
-      const isBonded = /^Bonded:/i.test(text);
+      const isBonded = /^(?:Bonded:|羁绊[:：]|羈絆[:：])/i.test(text);
       const isImpRange = i < implicitCount;
       const section: ParsedModLine["section"] =
         sources.includes("rune") || isBonded
@@ -353,6 +388,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     itemLevel,
     quality,
     levelReq,
+    requirements,
     sockets,
     runeCount: Math.max(runeCount, runes.length),
     runes,

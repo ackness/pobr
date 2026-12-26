@@ -1,6 +1,7 @@
 // Cloudflare Pages Worker (also mounted locally by Vite dev & preview).
-// Proxies public, no-login WeGame PoE2 share bundles and allowlisted PoB2 shortlinks.
+// Proxies public Trade2 listings, WeGame PoE2 shares and allowlisted PoB2 shortlinks.
 
+import { handleTradeRequest } from "./trade.mjs";
 import { BuildLinkError, UPSTREAM_FAILED, buildCodeTarget, fetchBuildCode } from "./build-import.mjs";
 
 const WEGAME_API = "https://www.wegame.com.cn/api/v1/wegame.pallas.poe2.Profile/";
@@ -261,9 +262,18 @@ export async function handleImportRequest(request) {
   return null;
 }
 
+export async function handleApiRequest(request, fetcher = fetch) {
+  const trade = await handleTradeRequest(
+    request,
+    { readJson, itemFields, headers: API_NO_STORE },
+    fetcher,
+  );
+  return trade ?? handleImportRequest(request);
+}
+
 export default {
   async fetch(request, env) {
-    const handled = await handleImportRequest(request);
+    const handled = await handleApiRequest(request);
     if (handled) return handled;
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {

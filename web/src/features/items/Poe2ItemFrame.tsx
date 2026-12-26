@@ -83,6 +83,7 @@ const SOURCE_BADGE: Record<
     key: "items.desecrated",
     cls: "text-[#82d98e] border-[#4ca85a]/50 bg-[#132917]/80",
   },
+  forgemarked: { key: "items.forgemarked", cls: "text-primary border-primary/40 bg-accent" },
   mutated: {
     key: "items.mutated",
     cls: "text-[#d78ee8] border-[#a85ec2]/50 bg-[#271530]/80",

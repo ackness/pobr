@@ -17,6 +17,7 @@ import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
+import { findItemBase } from "../../engine/equipment";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
@@ -79,6 +80,7 @@ export function TreePanel() {
     translateMod,
     displayPacks,
     vaultItems,
+    localeNames,
     jewelSocketItemIds,
     weaponSetNodes,
     setPassiveNodes,
@@ -382,12 +384,10 @@ export function TreePanel() {
       ) {
         return true;
       }
-      const catHit = catalog?.raw.bases.find(
-        (b) => b.name.toLowerCase() === low,
-      );
+      const catHit = findItemBase(item, catalog, localeNames);
       return catHit?.slot_group === "jewel";
     });
-  }, [vaultItems, catalog]);
+  }, [vaultItems, catalog, localeNames]);
 
   // Auto-select the first allocated jewel socket and sync editor text when switching sockets
   useEffect(() => {

@@ -1,0 +1,269 @@
+import { describe, expect, test } from "bun:test";
+import {
+  decodeEquipment,
+  equipmentProbe,
+  equipmentLines,
+  evaluateEquipment,
+  findItemBase,
+  occupiedSlots,
+} from "./equipment";
+import { assignBasesToPaperSlots, createBlankBuild, replaceSlotItem } from "./presets";
+import type { BuildPatch, BuildSpec, SourcePacket } from "./types";
+import { uniqueDrafts } from "./uniqueDrafts";
+import { parseTradeItems } from "./trade";
+import { parseRawItemText } from "./pobXmlMeta";
+
+function packet(instance_id: string): SourcePacket {
+  return {
+    instance_id,
+    domain: { kind: "item", slot: "jewellery" },
+    slots: [],
+    provenance: { entity_id: "item", origin: "authored" },
+  };
+}
+function engine(build: BuildSpec) {
+  return {
+    build,
+    catalog: null,
+    slotItemIds: { ring2: "wg_eq_2", helmet: "17" },
+    slotItemTexts: {},
+    evalBatch: async () => null,
+    evalSpec: async () => {
+      throw new Error("unexpected full evaluation");
+    },
+  };
+}
+const ring = "Metadata/Items/Rings/FourRing1";
+const ring2 = "Metadata/Items/Rings/FourRing2";
+
+describe("equipment comparison", () => {
+  test("drops exactly one ring including WeGame spirit and socket packets", () => {
+    const build = createBlankBuild();
+    build.equipped_bases = [
+      ["jewellery", ring],
+      ["jewellery", ring2],
+    ];
+    build.packets = [
+      "wg_item:1:Ring2:global",
+      "wg_item:1:Ring2:local",
+      "wg_spirit:1:Ring2",
+      "wg_gear_jewel:1:0:global",
+      "wg_item:10:Ring:global",
+      "ui_slot:ring1",
+    ].map(packet);
+    const { spec, patches } = equipmentProbe(engine(build), { slot: "ring2" });
+    expect(patches).toBeUndefined();
+    expect(spec.equipped_bases).toEqual([["jewellery", ring]]);
+    expect(spec.packets?.map((p) => p.instance_id)).toEqual([
+      "wg_item:10:Ring:global",
+      "ui_slot:ring1",
+    ]);
+    expect(build.packets).toHaveLength(6);
+    expect(build.equipped_bases).toHaveLength(2);
+  });
+  test("keeps a sparse Ring 2 in place when Ring 1 is filled or emptied", () => {
+    const build = createBlankBuild();
+    build.equipped_bases = [["jewellery", ring2]];
+    const ctx = { ...engine(build), slotItemIds: { ring2: "wg_eq_2" } };
+    expect(occupiedSlots(ctx).map((s) => s.id)).toEqual(["ring2"]);
+    const next = replaceSlotItem(
+      build,
+      "ring1",
+      undefined,
+      undefined,
+      { baseId: ring, slots: [], rawText: "", quality: 0, locale: "en" },
+      ctx,
+    );
+    expect(assignBasesToPaperSlots(next.equipped_bases).get("ring2")?.baseId).toBe(ring2);
+    expect(equipmentProbe(ctx, { slot: "ring2" }).spec.equipped_bases).toEqual([]);
+  });
+  test("batch includes baseline and packet removal, preserving full-spec fallback order and coverage", async () => {
+    const build = createBlankBuild();
+    build.equipped_bases = [
+      ["armour", "Metadata/Items/Armours/Helmets/Helm"],
+      ["weapon_main", "Wand"],
+    ];
+    build.weapon_quality = [20, 0];
+    build.packets = ["import_item_17_1", "import_named_grant_17_1", "import_item_170_1"].map(
+      packet,
+    );
+    const ctx = {
+      ...engine(build),
+      evalBatch: async (patches: BuildPatch[][]) => {
+        expect(patches).toEqual([
+          [],
+          [
+            { op: "remove_packet", instance_id: "import_item_17_1" },
+            { op: "remove_packet", instance_id: "import_named_grant_17_1" },
+            { op: "unequip_base", slot: "armour" },
+          ],
+        ]);
+        return {
+          metric_ids: ["max_life", "fire_res"] as const,
+          values: [120, 60, 90, 35],
+          complete: [true, false],
+          unsupported_counts: [0, 1],
+        };
+      },
+      evalSpec: async (spec: BuildSpec) => {
+        expect(spec.weapon_quality).toEqual([0, 0]);
+        return { metrics: { max_life: 100 }, complete: true };
+      },
+    };
+    const rows = await evaluateEquipment(ctx, [{ slot: "weapon1" }, { slot: "helmet" }]);
+    expect(rows.map((r) => r.after.metrics.max_life)).toEqual([100, 90]);
+    expect(rows[1].before.metrics.fire_res).toBe(60);
+    expect(rows[1].after.complete).toBe(false);
+  });
+  test("preview carries exact weapon quality and drops old armour override", () => {
+    const b = createBlankBuild();
+    b.equipped_bases = [["weapon_off", "Old"]];
+    b.item_armour_overrides = [["weapon_off", "Old", [100, 0, 20, 0]]];
+    const { patches, spec } = equipmentProbe(engine(b), {
+      slot: "weapon2",
+      item: { baseId: "New", locale: "en", slots: [], rawText: "", quality: 22 },
+    });
+    expect(patches).toBeUndefined();
+    expect(spec.weapon_quality).toEqual([0, 22]);
+    expect(spec.item_armour_overrides).toEqual([]);
+  });
+  test("keeps skipped lines in coverage until that specific item is replaced", () => {
+    const b = createBlankBuild();
+    b.import_unsupported = [
+      {
+        instance_id: "wg_item:1:Ring2:unm:1",
+        stat_id: "old",
+        value: 0,
+        reason: "unmatched_item_line",
+      },
+      { instance_id: "other", stat_id: "unknown", value: 0, reason: "unsupported" },
+    ];
+    const next = replaceSlotItem(b, "ring2", undefined, "wg_eq_2", {
+      rawText: "",
+      quality: 0,
+      baseId: ring,
+      locale: "en",
+      slots: [],
+      omitted: 2,
+    });
+    expect(next.import_unsupported?.map((x) => x.instance_id)).toEqual([
+      "other",
+      "ui_slot:ring2",
+    ]);
+    const probe = equipmentProbe(engine(next), { slot: "ring2" });
+    expect(probe.patches).toBeUndefined();
+    expect(probe.spec.import_unsupported).toEqual([b.import_unsupported[1]]);
+  });
+  test("base implicits are counted once while authored lines, runes and enchants stay active", () => {
+    const item = parseRawItemText(
+      "item",
+      [
+        "Rarity: RARE",
+        "Ring",
+        "Iron Ring",
+        "Implicits: 4",
+        "+10 to Strength",
+        "{rune}+90 to maximum Life",
+        "{enchant}+5 to Dexterity",
+        "{custom}+1 to Intelligence",
+        "{crafted}+25% to Fire Resistance",
+      ].join("\n"),
+    );
+    expect(equipmentLines(item, true)).toEqual([
+      "+90 to maximum Life",
+      "+5 to Dexterity",
+      "+1 to Intelligence",
+      "+25% to Fire Resistance",
+    ]);
+    expect(equipmentLines(item, false)).toEqual([...item.implicits, ...item.explicits]);
+  });
+  test("rolls facts-backed uniques without changing fixed lines", () => {
+    const boots = (n: number) => uniqueDrafts(n).find((i) => i.title === "Kaom's Roots")!;
+    expect(boots(0).explicits[0]).toBe("+200 to maximum Life");
+    expect(boots(50).explicits[0]).toBe("+275 to maximum Life");
+    expect(boots(100).explicits[0]).toBe("+350 to maximum Life");
+    expect(boots(0).explicits.slice(1)).toEqual(boots(100).explicits.slice(1));
+  });
+});
+describe("trade item import", () => {
+  const source = {
+    baseType: "铁戒指",
+    frameType: 2,
+    name: "测试",
+    properties: [{ type: 6, values: [["+20%", 1]] }],
+    requirements: [
+      { name: "力量", values: [["85", 0]] },
+      { name: "Dex", values: [["50", 0]] },
+    ],
+    implicitMods: [{ description: "冰霜抗性 +12%", flags: { mutated: true } }],
+    explicitMods: [
+      "火焰抗性 +35%",
+      {
+        description: "+45 [Life|生命]上限",
+        flags: { fractured: true, crafted: true, desecrated: true, forgemarked: true },
+      },
+    ],
+  };
+  test("round trips all object flags, requirements and plain lines across API envelopes", () => {
+    for (const payload of [
+      source,
+      [source],
+      { item: source },
+      { result: [{ item: source }] },
+      { items: [source] },
+    ]) {
+      const [{ item }] = parseTradeItems(JSON.stringify(payload));
+      const saved = parseRawItemText("new", item.rawText);
+      expect(saved.implicits).toEqual(["冰霜抗性 +12%"]);
+      expect(saved.explicits).toEqual(["火焰抗性 +35%", "+45 生命上限"]);
+      expect(saved.modLines?.map((l) => l.sources)).toEqual([
+        ["mutated"],
+        [],
+        ["fractured", "crafted", "desecrated", "forgemarked"],
+      ]);
+      expect(saved.requirements).toEqual({ str: 85, dex: 50 });
+      expect(saved.quality).toBe(20);
+    }
+  });
+  test("resolves bases across locales and forwards signed Chinese resistances to the decoder", async () => {
+    const [{ item }] = parseTradeItems(JSON.stringify(source));
+    const base = { name: "Iron Ring", id: ring, slot_group: "ring" };
+    expect(
+      findItemBase(
+        item,
+        { raw: { bases: [base] } },
+        { en: {}, "zh-CN": { base_items: { [ring]: "铁戒指" } }, "zh-TW": {} },
+      ),
+    ).toEqual(base);
+    const ctx = {
+      catalog: null,
+      build: { ...createBlankBuild(), skip_base_implicits: true },
+      decodeItemText: async (text: string, locale: string, kind: string) => {
+        expect([text, locale, kind]).toEqual([
+          "冰霜抗性 +12%\n火焰抗性 +35%\n+45 生命上限",
+          "zh-CN",
+          "jewellery",
+        ]);
+        return [
+          { status: "unmatched" },
+          { status: "resolved", slots: [{ stat_id: "fire_res", value: 35, is_local: false }] },
+          { status: "ambiguous" },
+        ];
+      },
+    };
+    const result = await decodeEquipment(ctx, "ring2", item, ring, "en");
+    expect(result.slots.map((s) => s.value)).toEqual([35]);
+    expect(result.omitted).toBe(2);
+  });
+  test("rejects ID-only results, invalid and oversized batches", () => {
+    for (const raw of [
+      '{"result":["id"]}',
+      "null",
+      "[]",
+      "{",
+      JSON.stringify(Array(31).fill(source)),
+      " ".repeat(1048577),
+    ])
+      expect(() => parseTradeItems(raw)).toThrow();
+  });
+});
