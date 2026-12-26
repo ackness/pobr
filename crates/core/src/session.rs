@@ -879,7 +879,7 @@ fn project_metric(
         MetricId::IntimidateChance => pct(K::IntimidateChance, skill),
         MetricId::IntimidateEffectMult => mult(K::IntimidateEffect, T::NONE),
         MetricId::ComboInfusionBonus => amount(K::ComboInfusionBonus, skill),
-        MetricId::MeleeRange => amount(K::MeleeRange, skill),
+        MetricId::MeleeRange => out.melee_range,
         MetricId::CooldownUses => player.eval(K::CooldownUses, skill, 1.).max(1.),
         MetricId::BleedDuration => out.ailments.bleed_duration,
         MetricId::ShockDuration => out.ailments.shock_duration,

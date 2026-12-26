@@ -17,6 +17,7 @@ fn weapon(slot: SlotKind, dmg: f64, aps: f64, poison_dps: f64, ignore_cap: bool)
         base_crit_pct: 5.0,
         ignore_poison_cap: ignore_cap,
         base_poison_dps: poison_dps,
+        ..Default::default()
     }
 }
 

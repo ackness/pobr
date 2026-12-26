@@ -80,8 +80,7 @@ fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
             base_phys_max: phys,
             base_aps: 1.0,
             base_crit_pct: 0.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         ..BuildSpec::default()
     };

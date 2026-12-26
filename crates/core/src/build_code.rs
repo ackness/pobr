@@ -1335,6 +1335,10 @@ pub(crate) const CONDS: &[(&str, ConditionKey)] = &[
     ("conditionChannelling", ConditionKey::Channelling),
 ];
 pub(crate) const VARS: &[(&str, ScenarioVar)] = &[
+    (
+        "nearbySecondaryEnemyCount",
+        ScenarioVar::NearbySecondaryEnemies,
+    ),
     ("bannerValour", ScenarioVar::BannerValour),
     ("multiplierWitheredStackCount", ScenarioVar::WitheredStacks),
     (

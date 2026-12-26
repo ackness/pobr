@@ -34,8 +34,7 @@ fn main_hand(aps: f64, crit_pct: f64) -> WeaponSpec {
         base_phys_max: 100.0,
         base_aps: aps,
         base_crit_pct: crit_pct,
-        ignore_poison_cap: false,
-        base_poison_dps: 0.0,
+        ..Default::default()
     }
 }
 

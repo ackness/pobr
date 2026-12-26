@@ -21,8 +21,7 @@ fn pob2_golden_crit_multiplier_and_static_average() {
             base_phys_max: 1.0,
             base_aps: 1.0,
             base_crit_pct: 10.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         packets: vec![pkt("crit", &[("critical_strike_multiplier_+", 25.0)])],
         scenario: ScenarioInput {
@@ -53,8 +52,7 @@ fn pob2_golden_crit_multiplier_and_static_average() {
             base_phys_max: 1.0,
             base_aps: 1.0,
             base_crit_pct: 0.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         scenario: ScenarioInput {
             apply_crit_average: true,
@@ -332,8 +330,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
             base_phys_max: 100.0,
             base_aps: 1.0,
             base_crit_pct: 0.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         packets: vec![pkt(
             "conv",

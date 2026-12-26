@@ -1400,6 +1400,14 @@ impl<'a> ResolveCtx<'a> {
                     base_phys_min: f64::from(wp.damage_min),
                     base_phys_max: f64::from(wp.damage_max),
                     base_aps: rate_from_ms(wp.speed_ms),
+                    base_range_dm: if matches!(
+                        base_id.rsplit('/').nth(1),
+                        Some("Bows" | "Crossbows" | "Traps")
+                    ) {
+                        0
+                    } else {
+                        wp.range_max.try_into().unwrap_or_default()
+                    },
                     base_crit_pct: f64::from(wp.crit_chance) / 100.0,
                     ..Default::default()
                 };

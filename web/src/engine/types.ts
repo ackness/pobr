@@ -399,6 +399,7 @@ export interface WeaponSpec {
   base_phys_min: number;
   base_phys_max: number;
   base_aps: number;
+  base_range_dm?: number;
   base_crit_pct: number;
   ignore_poison_cap?: boolean;
   base_poison_dps?: number;

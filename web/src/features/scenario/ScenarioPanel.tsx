@@ -63,6 +63,7 @@ const SCENARIO_VARS: readonly string[] = [
   "scavenged_plating_stacks",
   "trinity_resonance",
   "nearby_enemies",
+  "nearby_secondary_enemies",
   "socketed_runes",
   "different_warcries_used_recently",
   "warcries_used_recently",

@@ -17,8 +17,7 @@ fn weapon(slot: SlotKind, min: f64, max: f64) -> WeaponSpec {
         base_phys_max: max,
         base_aps: 1.0,
         base_crit_pct: 0.0,
-        ignore_poison_cap: false,
-        base_poison_dps: 0.0,
+        ..Default::default()
     }
 }
 
@@ -547,8 +546,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
             base_phys_max: 100.0,
             base_aps: 1.0,
             base_crit_pct: 10.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         packets: vec![passive_pkt("acc", &[("accuracy_rating", 466.0)])],
         scenario: ScenarioInput {
@@ -629,8 +627,7 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
             base_phys_max: 100.0,
             base_aps: 4.0,
             base_crit_pct: 0.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         skill_cooldown_ms: Some(1000.0),
         packets: vec![passive_pkt("cd", &[("base_cooldown_speed_+%", 100.0)])],
@@ -649,8 +646,7 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
             base_phys_max: 100.0,
             base_aps: 2.0,
             base_crit_pct: 0.0,
-            ignore_poison_cap: false,
-            base_poison_dps: 0.0,
+            ..Default::default()
         }],
         skill_reload_time_ms: Some(1000.0),
         ..Default::default()
@@ -2829,6 +2825,55 @@ fn combat_mechanics_are_never_presentation_metadata() {
     assert_eq!(report.coverage_gate.unsupported.len(), ids.len());
     assert_eq!(report.coverage_gate.no_combat_slots, 0);
     approx(report.metrics[&MetricId::MeleeRange], 3.0);
+}
+
+#[test]
+fn strike_range_is_per_hand_and_splash_uses_area_damage_only_on_other_targets() {
+    use {
+        MetricId::{HitDps, MeleeRange},
+        SlotKind::{WeaponMain, WeaponOff},
+    };
+    let Some(pack) = load_pack() else { return };
+    let sword = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword1";
+    let axe = "Metadata/Items/Weapons/OneHandWeapons/OneHandAxes/FourOneHandAxe1";
+    let mut b = BuildSpec {
+        skill_level: Some(("MeleePlayer".into(), 20)),
+        equipped_bases: vec![(WeaponMain, sword.into()), (WeaponOff, axe.into())],
+        packets: vec![
+            item_pkt("main", WeaponMain, &[("local_+%_weapon_range", 25., true)]),
+            item_pkt("off", WeaponOff, &[("local_weapon_range_+", 2., true)]),
+            passive_pkt(
+                "area",
+                &[
+                    ("area_damage_+%", 50.),
+                    ("base_skill_area_of_effect_+%", 44.),
+                    ("melee_range_+_with_axe", 2.),
+                ],
+            ),
+        ],
+        ..Default::default()
+    };
+    let eval = |b| eval_pack(&pack, b, &[HitDps, MeleeRange]);
+    let base = eval(b.clone());
+    b.allocated_passives.push(750);
+    b.scenario
+        .vars
+        .insert(ScenarioVar::NearbySecondaryEnemies, 3.);
+    let r = eval(b);
+    assert!(
+        r.complete && base.complete,
+        "{:?}",
+        r.coverage_gate.unsupported
+    );
+    approx(r.metrics[&MeleeRange], 20.);
+    approx(r.skill_use["main_strike_range_m"], 2.);
+    approx(r.skill_use["off_strike_range_m"], 1.7);
+    approx(r.skill_use["splash_radius_m"], 1.8);
+    approx(r.metrics[&HitDps], base.metrics[&HitDps]);
+    approx(
+        r.skill_use["splash_secondary_dps"],
+        base.metrics[&HitDps] * 4.5,
+    );
 }
 
 #[test]

@@ -19,6 +19,21 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         reg.register_single(id, vec![EffectOp::NoCombatEffect])?;
     }
 
+    for (kind, tag) in [
+        ("sword", TM::SWORD),
+        ("dagger", TM::DAGGER),
+        ("mace", TM::MACE),
+        ("spear", TM::SPEAR),
+        ("flail", TM::FLAIL),
+        ("claw", TM::CLAW),
+        ("axe", TM::AXE),
+        ("staff", TM::STAFF),
+    ] {
+        reg.register_single(
+            format!("melee_range_+_with_{kind}"),
+            vec![m(T::Player, K::MeleeRange, M::Base, U::Flat, tag)],
+        )?;
+    }
     for (weapon, tag) in [
         ("sword", TM::SWORD),
         ("mace", TM::MACE),
@@ -307,7 +322,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("body_armour_grants_unaffected_by_damaging_ailments", K::SelfImmunity, FLAT, TM::DAMAGING_AILMENT),
         ("body_armour_grants_x_base_fire_damage_resistance_%", K::Resist, PERCENT, TM::FIRE),
         ("body_armour_grants_x_base_self_critical_strike_multiplier_-%", K::CritDamageReduction, PERCENT, TM::NONE),
-        ("melee_range_+_with_dagger", K::MeleeRange, FLAT, TM::MELEE | TM::DAGGER),
         ("support_tempered_valour_%_armour_to_apply_to_elemental_damage", K::ArmourAppliesToElem, PERCENT, TM::ELEM),
         ("support_tempered_valour_deflection_rating_%_of_evasion_rating", K::DeflectionFromEvasion, PERCENT, TM::NONE),
         ("skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK),

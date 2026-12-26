@@ -90,7 +90,8 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             // Pure grammatical glue words
             "base" | "global" | "skill" | "skills" | "active" | "with" | "and" | "of" | "your"
             | "for" | "weapon" | "weapons" => {}
-            "attack" | "attacks" | "strike" | "strikes" => t |= TM::ATTACK,
+            "attack" | "attacks" => t |= TM::ATTACK,
+            "strike" | "strikes" => t |= TM::STRIKE,
             "spell" | "spells" | "cast" => t |= TM::SPELL,
             "melee" => t |= TM::MELEE,
             "projectile" | "projectiles" => t |= TM::PROJECTILE,

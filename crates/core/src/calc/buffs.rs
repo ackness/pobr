@@ -400,10 +400,7 @@ impl BuffInput {
             let area = p.mult(K::AreaOfEffect, tags) * (1.0 + stages * self.area_per_stage / 100.0);
             put("area_mult", 100.0 * area);
             if let Some(base) = self.radius {
-                put(
-                    "radius_m",
-                    (base * (area.sqrt() * 100.0).floor() / 100.0).floor() / 10.0,
-                );
+                put("radius_m", super::area_radius(base, area));
             }
         }
         if self.duration.is_some() || l.mods.contains(K::SkillDuration) {

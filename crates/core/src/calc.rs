@@ -23,8 +23,8 @@ use crate::plugins::companions::{PACKLEADER, PackOrder};
 use crate::plugins::{Action, PostHitInput, SkillUse, run_post_hit_plugin};
 use crate::resolve::UnsupLog;
 use crate::rules::{
-    BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey, ModTag,
-    PluginId, ScenarioVar, StageId, TagMask, TargetSel,
+    AggMode, BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey,
+    ModTag, PluginId, ScenarioVar, StageId, TagMask, TargetSel,
 };
 use crate::types::{DamageType, SlotKind, SourceDomain, SourcePacket, StatOrigin};
 
@@ -62,6 +62,8 @@ pub struct WeaponSpec {
     pub base_phys_min: f64,
     pub base_phys_max: f64,
     pub base_aps: f64,
+    #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
+    pub base_range_dm: u16,
     pub base_crit_pct: f64,
     pub ignore_poison_cap: bool,
     pub base_poison_dps: f64,
@@ -354,6 +356,7 @@ pub(crate) struct SettledWeapon {
     pub base_min: [f64; 5],
     pub base_max: [f64; 5],
     pub local_aps: f64,
+    pub strike_range: f64,
     pub base_crit_pct: f64,
     pub lw: LocalWeaponMods,
     pub ignore_poison_cap: bool,
@@ -422,7 +425,32 @@ pub(crate) struct StageOutputs {
     pub survival: Survival,
     pub minion: MinionSummary,
     pub hit_dps: f64,
+    pub melee_range: f64,
     pub combined_dps: f64,
+}
+
+impl Rates {
+    fn damage_per_second(
+        &self,
+        build: &BuildSpec,
+        hits: impl ExactSizeIterator<Item = f64>,
+    ) -> f64 {
+        if let Some(rate) = build.hit_rate_override {
+            return hits.sum::<f64>() * rate;
+        }
+        match (hits.len(), build.dual_wield_mode) {
+            (2, DualWieldMode::Alternating) => hits
+                .zip(&self.per_hand_aps)
+                .map(|(hit, rate)| hit * rate)
+                .sum(),
+            (2, DualWieldMode::Simultaneous) => hits.sum::<f64>() * self.combined_aps,
+            _ => hits.into_iter().next().unwrap_or_default() * self.combined_aps,
+        }
+    }
+}
+
+fn area_radius(base_dm: f64, area: f64) -> f64 {
+    (base_dm * (area.sqrt() * 100.).floor() / 100.).floor() / 10.
 }
 
 pub(crate) fn evaluate_pipeline(
@@ -469,19 +497,53 @@ pub(crate) fn evaluate_pipeline(
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let ailments = ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates);
     let minion = minions::evaluate_minion(build, &actors, &snap, resolved.pack_order);
-    let hit_dps = if let Some(rate) = build.hit_rate_override {
-        hits.hands.iter().map(|h| h.hit.avg_hit).sum::<f64>() * rate
-    } else {
-        match hits.hands.as_slice() {
-            [] => 0.0,
-            [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
-                mh.hit.avg_hit * rates.per_hand_aps[0] + oh.hit.avg_hit * rates.per_hand_aps[1]
-            }
-            [mh, oh] => (mh.hit.avg_hit + oh.hit.avg_hit) * rates.combined_aps,
-            [h, ..] => h.hit.avg_hit * rates.combined_aps,
-        }
-    };
-    let hit_dps = hit_dps * hits.shotgun_mult;
+    let hit_dps = rates.damage_per_second(build, hits.hands.iter().map(|h| h.hit.avg_hit))
+        * hits.shotgun_mult;
+    let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
+    let mut skill_use = usage.report(rates.combined_aps, rage_left);
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
+    for hand in actors
+        .settled_weapons
+        .iter()
+        .filter(|w| w.strike_range > 0.)
+    {
+        let tags = build_skill_ctx(build, Some(hand.slot)) | TagMask::MELEE;
+        let range = (hand.strike_range + player.base(ModKey::MeleeRange, tags)).max(0.);
+        melee_range = melee_range.max(range);
+        let id = if hand.slot == SlotKind::WeaponMain {
+            "main_strike_range_m"
+        } else {
+            "off_strike_range_m"
+        };
+        skill_use.insert(id.into(), range / 10.);
+    }
+    if player.flag(FlagId::MeleeSplash, ctx)
+        && build.spell_base.is_none()
+        && (ctx & (TagMask::BOW | TagMask::CROSSBOW)).0 == 0
+        && !build.deals_no_hit_damage
+    {
+        let targets = snap
+            .var(ScenarioVar::NearbySecondaryEnemies)
+            .floor()
+            .max(0.);
+        let area = player.mult(ModKey::AreaOfEffect, ctx | TagMask::AREA);
+        skill_use.insert("splash_radius_m".into(), area_radius(15., area));
+        skill_use.insert("splash_targets".into(), targets);
+        let dps = if targets == 0. || hits.hands.is_empty() {
+            0.
+        } else if ctx.matches(TagMask::AREA, TagMask::NONE) {
+            hit_dps
+        } else {
+            rates.damage_per_second(
+                build,
+                actors.settled_weapons.iter().map(|w| {
+                    resolve_5elem_hit(build, &actors, &snap, w, false, TagMask::AREA, scale).avg_hit
+                }),
+            )
+        };
+        skill_use.insert("splash_secondary_dps".into(), dps * targets);
+    }
     let mut raw_dps = hit_dps
         + ailments.ignite_dps
         + ailments.bleed_dps
@@ -515,7 +577,8 @@ pub(crate) fn evaluate_pipeline(
     };
 
     StageOutputs {
-        skill_use: usage.report(rates.combined_aps, rage_left),
+        skill_use,
+        melee_range,
         buff_stats,
         flasks,
         resolved,
@@ -681,6 +744,8 @@ fn stage1_resolve(
 pub(crate) struct LocalWeaponMods {
     phys_pct: f64,
     aps_pct: f64,
+    range: f64,
+    range_inc: f64,
     crit_pct: f64,
     crit_flat: f64,
     crit_mult: f64,
@@ -769,6 +834,16 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         };
                         kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
+                    ModKey::Flag(FlagId::MeleeSplash) => {
+                        !build.active_skill_types.is_empty() && slot_v(0) == 1.
+                    }
+                    ModKey::MeleeRange if *t == TargetSel::SelfItem => {
+                        !is_squire_pkt
+                            && build
+                                .weapons
+                                .iter()
+                                .any(|w| w.slot == *slot && w.base_range_dm > 0)
+                    }
                     ModKey::RageRetention => resolved.effects.iter().any(|(_, _, e)| {
                         matches!(
                             e.op,
@@ -829,6 +904,8 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         let lw = dst_map.entry(*slot).or_default();
                         match k {
                             ModKey::LocalWeaponPhysPct => lw.phys_pct += ev,
+                            ModKey::MeleeRange if *m == AggMode::Base => lw.range += ev,
+                            ModKey::MeleeRange if *m == AggMode::Inc => lw.range_inc += ev,
                             ModKey::Flag(FlagId::LocalWeaponNoPhys) if ev != 0.0 => {
                                 lw.no_phys = true
                             }
@@ -920,7 +997,7 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                         ModKey::Damage,
                         mod_store::ModEntry {
                             skill_only: is_src || *t == TargetSel::SupportedSkill,
-                            mode: crate::rules::AggMode::Base,
+                            mode: AggMode::Base,
                             val: (lo + hi) * 0.5,
                             req: *req | TagMask::damage_ctx(*el),
                             exc: *exc,
@@ -1012,6 +1089,8 @@ fn stage2_actor_inputs(build: &BuildSpec, resolved: &ResolvedBuild) -> ActorInpu
                     base_min,
                     base_max,
                     local_aps: w.base_aps * (1.0 + lw.aps_pct / 100.0),
+                    strike_range: (f64::from(w.base_range_dm) + lw.range).max(0.)
+                        * (1. + lw.range_inc / 100.).max(0.),
                     base_crit_pct: ((w.base_crit_pct + lw.crit_flat)
                         * (1.0 + lw.crit_pct / 100.0).max(0.0))
                     .max(0.0),
@@ -1056,6 +1135,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Channel" => TM::CHANNEL,
             "Triggered" => TM::TRIGGERED,
             "Slam" => TM::SLAM,
+            "Strike" => TM::STRIKE,
             "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
@@ -1132,13 +1212,14 @@ fn resolve_5elem_hit(
     snap: &StatSnapshot,
     hand: &SettledWeapon,
     is_spell: bool,
+    extra: TagMask,
     skill_base_mult: f64,
 ) -> hit::ResolvedHit {
+    let skill_ctx = build_skill_ctx(build, (!is_spell).then_some(hand.slot)) | extra;
     let (p, e) = (
         actors.mods.view(TargetSel::Player, snap),
         actors.mods.view(TargetSel::Enemy, snap),
     );
-    let skill_ctx = build_skill_ctx(build, (!is_spell).then_some(hand.slot));
     let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
@@ -1466,7 +1547,7 @@ fn stage3_hand_hits(
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
     let eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| HandHit {
         slot: w.slot,
-        hit: resolve_5elem_hit(build, actors, snap, w, is_spell, mult),
+        hit: resolve_5elem_hit(build, actors, snap, w, is_spell, TagMask::NONE, mult),
         local_aps: aps,
         local_bleed_chance: w.lw.bleed_chance,
         ignore_poison_cap: w.ignore_poison_cap,
