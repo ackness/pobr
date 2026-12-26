@@ -11,6 +11,7 @@ use pobr_core::{
     MetricId, Session, SlotKind, decode_build_code, export_build_code, export_planner_file,
     import_build_code, import_planner_file, import_wegame_json,
 };
+use pobr_planner::tree::{TreeRequest, plan_tree};
 use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_supports, what_if};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -52,6 +53,10 @@ enum StdioReq {
         candidates: Vec<SupportCandidate>,
         metric: MetricId,
         top_k: usize,
+    },
+    PlanTree {
+        session_id: u32,
+        request: Box<TreeRequest>,
     },
     PlanPassives {
         session_id: u32,
@@ -282,6 +287,15 @@ fn handle_stdio_line(line: &str, state: &mut ServeState) -> StdioResp {
             .get(&session_id)
             .ok_or_else(|| format!("unknown session {session_id}"))
             .map(|s| serde_json::to_value(rank_supports(s, &candidates, metric, top_k)).unwrap()),
+        StdioReq::PlanTree {
+            session_id,
+            request,
+        } => state
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| format!("unknown session {session_id}"))
+            .and_then(|s| plan_tree(s, *request))
+            .and_then(|tree| serde_json::to_value(tree).map_err(|e| e.to_string())),
         StdioReq::PlanPassives {
             session_id,
             candidates,

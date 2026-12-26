@@ -13,6 +13,7 @@ import type {
   MetricId,
   PlanRequest,
   SlotKind,
+  TreeRequest,
 } from "./types";
 
 interface WasmExports {
@@ -29,6 +30,7 @@ interface WasmExports {
     metricJson: string,
     topK: number,
   ): string;
+  planTree(sessionId: number, requestJson: string): string;
   planPassives(
     sessionId: number,
     candidatesJson: string,
@@ -69,6 +71,7 @@ type WorkerReq =
       patches: SimulationPatch[];
       metrics: MetricId[];
     }
+  | { id: number; op: "planTree"; build: BuildSpec; request: TreeRequest }
   | { id: number; op: "plan"; req: PlanRequest }
   | { id: number; op: "importBuildCode"; code: string }
   | { id: number; op: "importWeGameJson" | "importPlannerFile"; rawJson: string }
@@ -198,6 +201,11 @@ self.onmessage = async (event: MessageEvent<WorkerReq>) => {
               JSON.stringify(msg.metrics),
             ),
           ),
+        );
+        break;
+      case "planTree":
+        result = withSession(wasm, msg.build, (sid) =>
+          JSON.parse(wasm.planTree(sid, JSON.stringify(msg.request))),
         );
         break;
       case "plan": {

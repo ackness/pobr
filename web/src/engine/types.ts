@@ -534,6 +534,45 @@ export interface WhatIfReport {
 
 export type PlanKind = "supports" | "passives" | "bases";
 
+export interface TreeScope {
+  class_starts: number[];
+  start_node?: number;
+  ascendancy_start?: number;
+  weapon_sets?: [number[], number[], number[]];
+  protected_ids?: number[];
+}
+
+export type TreeRequest = { scope: TreeScope } & (
+  | { mode: "paths" }
+  | { mode: "power"; metric: MetricId; include_small: boolean }
+  | { mode: "refund"; metric: MetricId }
+  | { mode: "route"; metric: MetricId; budget: number; reallocate: boolean }
+);
+
+export interface TreeRow {
+  ids: number[];
+  delta: number;
+  per_point: number;
+  pct_change: number;
+  complete: boolean;
+  added_unsupported: number;
+}
+
+export type TreeResult =
+  | { mode: "paths"; paths: Record<number, number[]>; bridges: number[] }
+  | { mode: "refund" | "power"; rows: TreeRow[] }
+  | {
+      mode: "route";
+      added: number[];
+      removed: number[];
+      after: number;
+      delta: number;
+      pct_change: number;
+      refund_delta: number;
+      complete: boolean;
+      steps: TreeRow[];
+    };
+
 export interface RankedCandidate {
   id: string;
   before: number;
@@ -624,6 +663,7 @@ export interface EngineAdapter {
     metrics: MetricId[],
     signal?: AbortSignal,
   ): Promise<WhatIfReport>;
+  planTree(build: BuildSpec, request: TreeRequest, signal?: AbortSignal): Promise<TreeResult>;
   plan(req: PlanRequest, signal?: AbortSignal): Promise<CandidatePlanReport>;
   importBuildCode(
     code: string,

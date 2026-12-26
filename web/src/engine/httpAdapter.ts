@@ -12,6 +12,8 @@ import type {
   PlanRequest,
   SampleBuild,
   SlotKind,
+  TreeRequest,
+  TreeResult,
   WhatIfReport,
 } from "./types";
 
@@ -114,6 +116,10 @@ export class HttpEngineAdapter implements EngineAdapter {
     signal?: AbortSignal,
   ): Promise<WhatIfReport> {
     return this.post("/api/what-if", { build, patches, metrics }, signal);
+  }
+
+  planTree(build: BuildSpec, request: TreeRequest, signal?: AbortSignal) {
+    return this.post<TreeResult>("/api/plan", { kind: "tree", build, request }, signal);
   }
 
   plan(

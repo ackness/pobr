@@ -75,11 +75,10 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] =
     activeStage.weaponSetSlotIds ?? [{}, {}, {}];
   const jewelSocketItemIds = activeStage.jewelSocketItemIds ?? {};
-  const weaponSetNodes: [number[], number[], number[]] = activeStage.weaponSetNodes ?? [
-    [],
-    [],
-    [],
-  ];
+  const weaponSetNodes = useMemo<[number[], number[], number[]]>(
+    () => activeStage.weaponSetNodes ?? [[], [], []],
+    [activeStage.weaponSetNodes],
+  );
   const activeWeaponSet: 1 | 2 | 3 = activeStage.activeWeaponSet ?? 1;
   const customModsText = activeStage.customModsText ?? "";
   const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);

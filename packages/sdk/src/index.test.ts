@@ -54,6 +54,10 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
         incomplete: [],
       });
     },
+    planTree: (id, request) => {
+      calls.push(`planTree:${id}:${request}`);
+      return JSON.stringify({ mode: "paths", paths: { 12: [10, 12] }, bridges: [10] });
+    },
     planPassives: (id, c, m, k) => {
       calls.push(`planPassives:${id}:${c}:${m}:${k}`);
       return JSON.stringify({
@@ -127,6 +131,9 @@ describe("@pobr/sdk", () => {
     const session = client.openSession({ skill_id: "ice_strike" });
     expect(session.id).toBe(7);
     expect(session.eval(["combined_dps"]).metrics.combined_dps).toBe(123.4);
+    const request = { mode: "paths" as const, scope: { class_starts: [1], start_node: 1 } };
+    expect(session.planTree(request)).toEqual({ mode: "paths", paths: { 12: [10, 12] }, bridges: [10] });
+    expect(calls.at(-1)).toBe(`planTree:7:${JSON.stringify(request)}`);
     expect(session.planPassives([101, 102], "combined_dps", 5).ranked[0]?.id).toBe("102");
     expect(
       session.planBaseItems("weapon_main", ["base_sword_t2"], "combined_dps", 5).ranked[0]?.id,
@@ -135,6 +142,6 @@ describe("@pobr/sdk", () => {
     expect(imported.summary.class_name).toBe("Warrior");
     expect(imported.summary.main_skill).toBe("Infernal Step");
     expect(session.close()).toBe(true);
-    expect(calls.length).toBe(8);
+    expect(calls.length).toBe(9);
   });
 });

@@ -4,6 +4,7 @@
 //! Never ranks incomplete candidates (`!complete`) as complete.
 
 mod rank;
+pub mod tree;
 
 use pobr_core::{BuildPatch, CoverageGate, MetricId, Session, SupportSpec};
 use serde::{Deserialize, Serialize};

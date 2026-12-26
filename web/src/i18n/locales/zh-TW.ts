@@ -884,7 +884,7 @@ export const zhTW: TranslationDict = {
   "tree.deltaClean": "本點完整",
   "tree.addsUnsupported": "新增 {count} 未建模",
   "tree.baselineUnmodeledHint":
-    "目前流派基線已含 {count} 條未建模詞綴；綠色「本點完整」表示該節點自身無新增未建模詞綴，收益差值可信。",
+    "目前流派有 {count} 條詞綴尚未建模，比較結果不完整。",
   "tree.attrBalanceTitle": "屬性過路點批次調整",
   "tree.attrSetAll": "全設{attr}",
   "tree.routeEmpty": "設定可用點數並點擊規劃，引擎將依路徑性價比搜尋多點分配方案。",

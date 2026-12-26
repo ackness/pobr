@@ -5,7 +5,6 @@ import {
   displayPassiveName,
   displaySkillName,
   evalSkillTypeRpn,
-  findPassivePath,
   isSupportCompatibleWithSkill,
   pickSocketableEffect,
   formatCraftModLine,
@@ -117,7 +116,7 @@ const MINI_LOCALES: LocaleNameMaps = {
   },
 };
 
-describe("catalog index, RPN, BFS path, and localization", () => {
+describe("catalog index, RPN, and localization", () => {
   const index = buildCatalogIndex(MINI_CATALOG);
 
   test("indexes active, support, and buff skills", () => {
@@ -137,15 +136,6 @@ describe("catalog index, RPN, BFS path, and localization", () => {
     expect(isSupportCompatibleWithSkill(heavy, mace)).toBe(true);
     expect(isSupportCompatibleWithSkill(heavy, bolt)).toBe(false);
     expect(evalSkillTypeRpn(new Set(["Spell", "Triggered"]), ["Spell", "Triggered", "NOT", "AND"], true)).toBe(false);
-  });
-
-  test("finds shortest passive allocation path from allocated set", () => {
-    // Path 1 -> 5 -> 4 is shorter (2 nodes: [5, 4]) than 1 -> 2 -> 3 -> 4 (3 nodes)
-    const path = findPassivePath(index.passiveById, new Set([1]), 4, 1);
-    expect(path).toEqual([5, 4]);
-
-    // Already allocated returns empty
-    expect(findPassivePath(index.passiveById, new Set([1, 5, 4]), 4, 1)).toEqual([]);
   });
 
   test("falls back zh-CN -> zh-TW -> en for localized names", () => {

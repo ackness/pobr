@@ -25,6 +25,48 @@ pub struct CandidatePlanReport {
     pub incomplete: Vec<RankedCandidate>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Score {
+    pub value: f64,
+    pub complete: bool,
+    pub unsupported: usize,
+    pub added: usize,
+}
+
+pub(crate) struct Scorer<'a> {
+    session: &'a Session,
+    metric: MetricId,
+    pub base: Score,
+    gate: pobr_core::CoverageGate,
+}
+
+impl<'a> Scorer<'a> {
+    pub fn new(session: &'a Session, metric: MetricId) -> Self {
+        let report = session.eval(&[metric]);
+        Self {
+            session,
+            metric,
+            base: Score {
+                value: report.metrics[&metric],
+                complete: report.complete,
+                unsupported: report.coverage_gate.issue_count(),
+                added: 0,
+            },
+            gate: report.coverage_gate,
+        }
+    }
+
+    pub fn score(&self, patches: &[BuildPatch]) -> Score {
+        let report = self.session.eval_patched(patches, &[self.metric]);
+        Score {
+            value: report.metrics[&self.metric],
+            complete: self.base.complete && report.complete,
+            unsupported: report.coverage_gate.issue_count(),
+            added: report.coverage_gate.added_since(&self.gate),
+        }
+    }
+}
+
 /// Evaluate borrowed patch sets without cloning the candidate list.
 /// Incomplete candidates (`!complete`) are segregated into `incomplete`.
 pub fn rank_candidates(
@@ -33,14 +75,14 @@ pub fn rank_candidates(
     metric: MetricId,
     top_k: usize,
 ) -> CandidatePlanReport {
-    let base_rep = session.eval(&[metric]);
-    let baseline = base_rep.metrics.get(&metric).copied().unwrap_or(0.0);
+    let scorer = Scorer::new(session, metric);
+    let baseline = scorer.base.value;
 
     let mut ranked = Vec::new();
     let mut incomplete = Vec::new();
     for (id, patches) in candidates {
-        let report = session.eval_patched(patches, &[metric]);
-        let after = report.metrics[&metric];
+        let score = scorer.score(patches);
+        let after = score.value;
         let delta = after - baseline;
         let row = RankedCandidate {
             id: id.clone(),
@@ -48,11 +90,11 @@ pub fn rank_candidates(
             after,
             delta,
             pct_change: super::percent_change(delta, baseline),
-            complete: report.complete,
-            unsupported_count: report.coverage_gate.issue_count(),
-            added_unsupported_count: report.coverage_gate.added_since(&base_rep.coverage_gate),
+            complete: score.complete,
+            unsupported_count: score.unsupported,
+            added_unsupported_count: score.added,
         };
-        if base_rep.complete && row.complete {
+        if row.complete {
             ranked.push(row);
         } else {
             incomplete.push(row);
@@ -71,8 +113,8 @@ pub fn rank_candidates(
     CandidatePlanReport {
         metric,
         baseline,
-        baseline_complete: base_rep.complete,
-        baseline_unsupported_count: base_rep.coverage_gate.issue_count(),
+        baseline_complete: scorer.base.complete,
+        baseline_unsupported_count: scorer.base.unsupported,
         ranked,
         incomplete,
     }

@@ -10,6 +10,7 @@ import {
   type PobrWasmBindings,
   LOCALE_CODES,
   SLOT_KINDS,
+  type TreeRequest,
 } from "../../../packages/sdk/src/index.ts";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -166,6 +167,7 @@ export function createWorkerHandler(
       }
 
       const { kind, candidates } = body;
+      if (kind === "tree") return jsonResponse(session.planTree(body.request as TreeRequest));
       const metric = (body.metric ?? "combined_dps") as MetricId;
       if (typeof metric !== "string" || metric.length === 0) {
         return errorResponse(400, "bad_request", "`metric` must be a non-empty string");
@@ -182,7 +184,7 @@ export function createWorkerHandler(
         if (!slot) return errorResponse(400, "bad_request", "plan bases requires a valid `slot`");
         return jsonResponse(session.planBaseItems(slot, candidates, metric, topK));
       }
-      return errorResponse(400, "bad_request", "unknown plan `kind` (supports|passives|bases)");
+      return errorResponse(400, "bad_request", "unknown plan `kind` (supports|passives|bases|tree)");
     } catch (err) {
       return errorResponse(400, "eval_error", String(err));
     } finally {

@@ -6,10 +6,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
-  findScopedPassivePath,
   isSameTreePlane,
   isVisibleTreeNode,
-} from "../../engine/passivePlanner";
+} from "../../engine/passiveGraph";
 import type { JewelCircle } from "../../engine/jewelRadius";
 import type { TreePreview } from "./TreeOptimizer";
 import type { UiPassiveNode } from "../../engine/types";
@@ -60,7 +59,6 @@ export const WEAPON_SET_STYLES: Record<
 
 export interface TreeHoverState {
   node: UiPassiveNode;
-  path: number[];
   x: number;
   y: number;
 }
@@ -82,6 +80,9 @@ interface TreeCanvasProps {
   nodes: readonly UiPassiveNode[];
   passiveById: ReadonlyMap<number, UiPassiveNode>;
   allocated: ReadonlySet<number>;
+  paths?: Record<number, number[]>;
+  hover: TreeHoverState | null;
+  hoverPath: number[];
   attrChoiceMap: ReadonlyMap<number, string>;
   searchMatches: ReadonlySet<number>;
   powerScores: ReadonlyMap<number, number>;
@@ -126,6 +127,9 @@ export function TreeCanvas({
   nodes,
   passiveById,
   allocated,
+  paths,
+  hover,
+  hoverPath,
   attrChoiceMap,
   searchMatches,
   powerScores,
@@ -161,8 +165,6 @@ export function TreeCanvas({
     camX: number;
     camY: number;
   }>({ active: false, moved: false, startX: 0, startY: 0, camX: 0, camY: 0 });
-  const hoverNodeRef = useRef<UiPassiveNode | null>(null);
-  const hoverPathRef = useRef<number[]>([]);
   const [drawTick, setDrawTick] = useState(0);
 
   const plannedSet = useMemo(() => new Set(preview?.added), [preview]);
@@ -275,32 +277,6 @@ export function TreeCanvas({
       },
     };
   }, [nodes, passiveById, activeAscId]);
-
-  const canAllocate = useMemo(() => {
-    const set = new Set<number>();
-    const addAdj = (node: UiPassiveNode) => {
-      if (!node.out) return;
-      for (const o of node.out) {
-        const target = passiveById.get(o);
-        if (target && !allocated.has(o) && isSameTreePlane(node, target, activeAscId)) {
-          set.add(o);
-        }
-      }
-    };
-    for (const id of allocated) {
-      const n = passiveById.get(id);
-      if (n) addAdj(n);
-    }
-    if (activeAscId) {
-      for (const n of graph.visibleNodes) {
-        if (n.asc === activeAscId && n.kind === "ascendancy_start") {
-          addAdj(n);
-        }
-      }
-    }
-    if (set.size === 0 && startNode) set.add(startNode);
-    return set;
-  }, [allocated, passiveById, startNode, activeAscId, graph.visibleNodes]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -603,7 +579,6 @@ export function TreeCanvas({
     if (comparison) drawCircle(comparison, true);
 
     // 2. Edges (main plane & active ascendancy plane only — ZERO spiderwebs!)
-    const hoverPath = hoverPathRef.current;
     const hoverPathSet = new Set(hoverPath);
     // Exact preview edge keys along the shortest path (entry from allocated -> hoverPath[0], then consecutive pairs)
     const hoverEdgeKeys = new Set<string>();
@@ -707,8 +682,8 @@ export function TreeCanvas({
       const isDimShared =
         isAlloc && wsOwner === undefined && weaponView.dimShared;
       const isHiddenSet = isRawAlloc && !isAlloc;
-      const isCan = canAllocate.has(n.id);
-      const isHovered = hoverNodeRef.current?.id === n.id;
+      const isCan = paths?.[n.id]?.length === 1;
+      const isHovered = hover?.node.id === n.id;
       const isOnHoverPath = hoverPathSet.has(n.id);
       const isOnPlan = plannedSet.has(n.id);
       const isMatched = searchMatches.size > 0 && searchMatches.has(n.id);
@@ -966,7 +941,9 @@ export function TreeCanvas({
     manifest,
     sheetRev,
     allocated,
-    canAllocate,
+    paths,
+    hover,
+    hoverPath,
     attrChoiceMap,
     searchMatches,
     powerScores,
@@ -1041,25 +1018,11 @@ export function TreeCanvas({
     }
 
     const hit = hitTest(e.clientX, e.clientY);
-    if (hit?.id !== hoverNodeRef.current?.id) {
-      hoverNodeRef.current = hit;
-      if (hit && !allocated.has(hit.id) && hit.kind !== "class_start" && hit.kind !== "ascendancy_start") {
-        hoverPathRef.current = findScopedPassivePath(
-          passiveById,
-          allocated,
-          hit.id,
-          activeAscId,
-          startNode,
-        );
-      } else {
-        hoverPathRef.current = [];
-      }
-      setDrawTick((t) => t + 1);
+    if (hit?.id !== hover?.node.id) {
       if (hit) {
         const rect = e.currentTarget.getBoundingClientRect();
         onHoverChange({
           node: hit,
-          path: hoverPathRef.current,
           x: e.clientX - rect.left,
           y: e.clientY - rect.top,
         });
@@ -1082,16 +1045,7 @@ export function TreeCanvas({
       onSelectSpecial?.(hit);
       return;
     }
-    const path = allocated.has(hit.id)
-      ? [hit.id]
-      : findScopedPassivePath(
-          passiveById,
-          allocated,
-          hit.id,
-          activeAscId,
-          startNode,
-        );
-    onToggleNode(hit, path);
+    if (paths) onToggleNode(hit, paths[hit.id] ?? [hit.id]);
   };
 
   return (
@@ -1107,12 +1061,7 @@ export function TreeCanvas({
         onPointerUp={handlePointerUp}
         onPointerLeave={() => {
           dragRef.current.active = false;
-          if (hoverNodeRef.current) {
-            hoverNodeRef.current = null;
-            hoverPathRef.current = [];
-            onHoverChange(null);
-            setDrawTick((t) => t + 1);
-          }
+          onHoverChange(null);
         }}
       />
     </div>

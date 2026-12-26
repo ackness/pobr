@@ -179,6 +179,45 @@ export interface BatchEvalResult {
   added_unsupported_counts: number[];
 }
 
+export interface TreeScope {
+  class_starts: number[];
+  start_node?: number;
+  ascendancy_start?: number;
+  weapon_sets?: [number[], number[], number[]];
+  protected_ids?: number[];
+}
+
+export type TreeRequest = { scope: TreeScope } & (
+  | { mode: "paths" }
+  | { mode: "power"; metric: MetricId; include_small: boolean }
+  | { mode: "refund"; metric: MetricId }
+  | { mode: "route"; metric: MetricId; budget: number; reallocate: boolean }
+);
+
+export interface TreeRow {
+  ids: number[];
+  delta: number;
+  per_point: number;
+  pct_change: number;
+  complete: boolean;
+  added_unsupported: number;
+}
+
+export type TreeResult =
+  | { mode: "paths"; paths: Record<number, number[]>; bridges: number[] }
+  | { mode: "refund" | "power"; rows: TreeRow[] }
+  | {
+      mode: "route";
+      added: number[];
+      removed: number[];
+      after: number;
+      delta: number;
+      pct_change: number;
+      refund_delta: number;
+      complete: boolean;
+      steps: TreeRow[];
+    };
+
 export interface RankedCandidate {
   id: string;
   before: number;
@@ -244,6 +283,7 @@ export interface PobrWasmBindings {
     metricJson: string,
     topK: number,
   ): string;
+  planTree(sessionId: number, requestJson: string): string;
   planPassives(
     sessionId: number,
     candidatesJson: string,
@@ -298,6 +338,10 @@ export class PobrSession {
         topK,
       ),
     );
+  }
+
+  planTree(request: TreeRequest): TreeResult {
+    return JSON.parse(this.wasm.planTree(this.id, JSON.stringify(request)));
   }
 
   planPassives(candidateGraphIds: number[], metric: MetricId, topK = 10): CandidatePlanReport {

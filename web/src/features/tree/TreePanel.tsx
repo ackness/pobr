@@ -1,3 +1,4 @@
+import type { TranslationKey } from "../../i18n/locales/en";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CompassIcon,
@@ -22,18 +23,14 @@ import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
-import {
-  isVisibleTreeNode,
-  safeRefundBranches,
-  scanNodePower,
-  type NodePowerScanResult,
-} from "../../engine/passivePlanner";
+import { isVisibleTreeNode } from "../../engine/passiveGraph";
+import { useAnalysis } from "../calcs/useAnalysis";
 import {
   detectModLocale,
   parseRawItemText,
   type ParsedItemMeta,
 } from "../../engine/pobXmlMeta";
-import type { MetricId, UiPassiveNode } from "../../engine/types";
+import type { MetricId, TreeRow, TreeScope, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
 import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
@@ -88,7 +85,8 @@ export function TreePanel() {
     setJewelSocketPackets,
     upsertVaultItem,
     decodeItemText,
-    evalBatch,
+    planTree,
+    previewWhatIf,
     notify,
   } = useBuild();
 
@@ -130,16 +128,10 @@ export function TreePanel() {
     kind: "fitBuild",
   });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
-  const [hoverDelta, setHoverDelta] = useState<{
-    nodeId: number;
-    dps: number;
-    minionDps: number;
-    life: number;
-    ehp: number;
-  } | null>(null);
-
-  const [powerScan, setPowerScan] = useState<NodePowerScanResult | null>(null);
+  const [hoverDelta, setHoverDelta] = useState<{ path: number[]; report: WhatIfReport } | null>(null);
+  const [powerScan, setPowerScan] = useState<TreeRow[] | null>(null);
   const [powerLoading, setPowerLoading] = useState(false);
+  const powerRequest = useRef<AbortController | null>(null);
 
   const [preview, setPreview] = useState<TreePreview | null>(null);
   const focusNode = (nodeId: number, radius?: number) =>
@@ -149,7 +141,6 @@ export function TreePanel() {
     null,
   );
   const [jewelDraft, setJewelDraft] = useState("");
-  const hoverAbort = useRef<AbortController | null>(null);
 
   const allocated = useMemo(
     () => new Set(build.allocated_passives ?? []),
@@ -202,55 +193,55 @@ export function TreePanel() {
     return set;
   }, [search, catalog, activeAscId, localizePassive]);
 
-  // Live hover path delta preview via WASM evalBatch
+  const scope = useMemo<TreeScope>(() => ({
+    class_starts: catalog?.raw.passives.filter((n) => n.kind === "class_start").map((n) => n.id) ?? [],
+    start_node: activeClass?.start_node,
+    ascendancy_start: activeAscId
+      ? catalog?.raw.passives.find((n) => n.asc === activeAscId && n.kind === "ascendancy_start")?.id
+      : undefined,
+    weapon_sets: weaponSetNodes,
+  }), [catalog, activeClass, activeAscId, weaponSetNodes]);
+
+  const loadPaths = useMemo(() => catalog
+    ? (signal: AbortSignal) => planTree({ mode: "paths", scope }, signal)
+    : null, [catalog, planTree, scope]);
+  const { data: result, error: pathError } = useAnalysis(loadPaths);
+  const graph = result?.mode === "paths" ? result : null;
+
   useEffect(() => {
-    hoverAbort.current?.abort();
-    if (!hover || !evalReport || hover.path.length === 0) {
-      setHoverDelta(null);
-      return;
-    }
+    setPowerScan(null);
+    setPowerLoading(false);
+    return () => powerRequest.current?.abort();
+  }, [scope, planTree, metric, includeSmall]);
+
+  const hoverPath = useMemo(() => {
+    const node = hover?.node;
+    if (!node || !graph || allocated.has(node.id) || !isVisibleTreeNode(node, activeAscId) ||
+        node.kind === "class_start" || node.kind === "ascendancy_start") return [];
+    return graph.paths[node.id] ?? [node.id];
+  }, [hover, graph, allocated, activeAscId]);
+
+  useEffect(() => {
+    if (!hoverPath.length || !evalReport) return;
     const ctrl = new AbortController();
-    hoverAbort.current = ctrl;
     const timer = window.setTimeout(() => {
-      const patches = hover.path.map((graph_id) => ({
-        op: "allocate_passive" as const,
-        graph_id,
-      }));
-      void evalBatch(
-        [patches],
-        ["combined_dps", "minion_dps", "max_life", "ehp"],
-        ctrl.signal,
-      )
-        .then((res) => {
-          if (!res || ctrl.signal.aborted) return;
-          setHoverDelta({
-            nodeId: hover.node.id,
-            dps:
-              (res.values[0] ?? 0) - (evalReport.metrics.combined_dps ?? 0),
-            minionDps:
-              (res.values[1] ?? 0) - (evalReport.metrics.minion_dps ?? 0),
-            life: (res.values[2] ?? 0) - (evalReport.metrics.max_life ?? 0),
-            ehp: (res.values[3] ?? 0) - (evalReport.metrics.ehp ?? 0),
-          });
-        })
+      const patches = hoverPath.map((graph_id) => ({ op: "allocate_passive" as const, graph_id }));
+      void previewWhatIf(patches, ["combined_dps", "minion_dps", "max_life", "ehp"], ctrl.signal)
+        .then((report) => { if (!ctrl.signal.aborted) setHoverDelta({ path: hoverPath, report }); })
         .catch(() => {});
     }, 65);
     return () => {
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [hover, evalReport, evalBatch]);
+  }, [hoverPath, evalReport, previewWhatIf]);
 
   const handleToggleNode = (node: UiPassiveNode, path: number[]) => {
     const next = new Set(allocated);
     if (next.has(node.id)) {
-      if (!node.asc && catalog) {
-        const cut = safeRefundBranches(catalog.passiveById, allocated, activeClass?.start_node)
-          .find(([id]) => id === node.id);
-        if (cut && cut.length > 1) {
-          notify(t("tree.bridge"), "warning");
-          return;
-        }
+      if (graph?.bridges.includes(node.id)) {
+        notify(t("tree.bridge"), "warning");
+        return;
       }
       next.delete(node.id);
     } else {
@@ -261,24 +252,18 @@ export function TreePanel() {
 
   const handleScanNodePower = async () => {
     if (!catalog || !evalReport) return;
+    const ctrl = new AbortController();
+    powerRequest.current = ctrl;
     setPowerLoading(true);
     try {
-      const result = await scanNodePower({
-        passiveById: catalog.passiveById,
-        allocated,
-        activeAscId,
-        startNode: activeClass?.start_node,
-        metric,
-        baselineValue: evalReport.metrics[metric] ?? 0,
-        baselineComplete: evalReport.complete,
-        baselineUnsupported: evalReport.coverage_gate.unsupported.length,
-        includeSmall,
-        evalBatch,
-      });
-      setPowerScan(result);
+      const scan = await planTree({ mode: "power", scope, metric, include_small: includeSmall }, ctrl.signal);
+      if (ctrl.signal.aborted || scan.mode !== "power") return;
+      setPowerScan(scan.rows);
       setHeatmapOn(true);
+    } catch {
+      if (!ctrl.signal.aborted) notify(t("tree.planError"), "negative");
     } finally {
-      setPowerLoading(false);
+      if (!ctrl.signal.aborted) setPowerLoading(false);
     }
   };
 
@@ -470,11 +455,11 @@ export function TreePanel() {
       return { powerScores: scores, topPowerRanks: ranks };
     }
     let rank = 1;
-    for (const row of powerScan.rows) {
-      if (row.perPoint > 0) {
-        scores.set(row.node.id, row.perPoint);
+    for (const row of powerScan) {
+      if (row.per_point > 0) {
+        scores.set(row.ids.at(-1)!, row.per_point);
         if (rank <= 5) {
-          ranks.set(row.node.id, rank);
+          ranks.set(row.ids.at(-1)!, rank);
           rank += 1;
         }
       }
@@ -502,6 +487,9 @@ export function TreePanel() {
             nodes={catalog.raw.passives}
             passiveById={catalog.passiveById}
             allocated={allocated}
+            paths={graph?.paths}
+            hover={hover}
+            hoverPath={hoverPath}
             attrChoiceMap={attrChoiceMap}
             searchMatches={searchMatches}
             powerScores={powerScores}
@@ -529,6 +517,8 @@ export function TreePanel() {
             onHoverChange={setHover}
           />
         ) : null}
+
+        {pathError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
 
         {/* Floating Top Overlay: Search + Heatmap + Sidebar Toggle */}
         <div className="absolute top-3 left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10">
@@ -676,9 +666,9 @@ export function TreePanel() {
               <span className="text-xs font-semibold text-primary">
                 {localizePassive(hover.node.id)}
               </span>
-              {hover.path.length > 0 ? (
+              {hoverPath.length > 0 ? (
                 <Badge variant="outline">
-                  {t("tree.pathPoints", { count: hover.path.length })}
+                  {t("tree.pathPoints", { count: hoverPath.length })}
                 </Badge>
               ) : null}
             </div>
@@ -689,47 +679,15 @@ export function TreePanel() {
                 ))}
               </ul>
             ) : null}
-            {hoverDelta && hoverDelta.nodeId === hover.node.id ? (
+            {hoverDelta?.path === hoverPath ? (
               <div className="pt-1.5 border-t border-border flex flex-wrap gap-2.5 text-[11px] tabular-nums">
-                {Math.abs(hoverDelta.dps) > 0.1 ? (
-                  <span
-                    className={
-                      hoverDelta.dps > 0 ? "text-positive" : "text-negative"
-                    }
-                  >
-                    {t("metric.combined_dps")}{" "}
-                    {formatDelta(hoverDelta.dps, "combined_dps")}
-                  </span>
-                ) : null}
-                {Math.abs(hoverDelta.minionDps) > 0.1 ? (
-                  <span
-                    className={
-                      hoverDelta.minionDps > 0 ? "text-positive" : "text-negative"
-                    }
-                  >
-                    {t("metric.minion_dps")}{" "}
-                    {formatDelta(hoverDelta.minionDps, "minion_dps")}
-                  </span>
-                ) : null}
-                {Math.abs(hoverDelta.life) > 0.5 ? (
-                  <span
-                    className={
-                      hoverDelta.life > 0 ? "text-positive" : "text-negative"
-                    }
-                  >
-                    {t("metric.max_life")}{" "}
-                    {formatDelta(hoverDelta.life, "max_life")}
-                  </span>
-                ) : null}
-                {Math.abs(hoverDelta.ehp) > 0.5 ? (
-                  <span
-                    className={
-                      hoverDelta.ehp > 0 ? "text-positive" : "text-negative"
-                    }
-                  >
-                    {t("metric.ehp")} {formatDelta(hoverDelta.ehp, "ehp")}
-                  </span>
-                ) : null}
+                {hoverDelta.report.deltas.map(({ metric, delta }) => (
+                  Math.abs(delta) > (metric.endsWith("_dps") ? 0.1 : 0.5) ? (
+                    <span key={metric} className={delta > 0 ? "text-positive" : "text-negative"}>
+                      {t(`metric.${metric}` as TranslationKey)} {formatDelta(delta, metric)}
+                    </span>
+                  ) : null
+                ))}
               </div>
             ) : null}
           </div>
@@ -918,8 +876,7 @@ export function TreePanel() {
               <TreeOptimizer
                 allocated={allocated}
                 metric={metric}
-                activeAscId={activeAscId}
-                startNode={activeClass?.start_node}
+                scope={scope}
                 filledSockets={filledJewelSockets}
                 focus={focusNode}
                 preview={preview}
@@ -957,45 +914,31 @@ export function TreePanel() {
                   </Button>
                 </div>
 
-                {powerScan && powerScan.rows.length > 0 ? (
+                {powerScan && powerScan.length > 0 ? (
                   <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                    {powerScan.rows.slice(0, 30).map((row, idx) => (
+                    {powerScan.slice(0, 30).map((row, idx) => (
                       <div
-                        key={row.node.id}
-                        onClick={() =>
-                          setCameraCmd((c) => ({
-                            seq: c.seq + 1,
-                            kind: "focusNode",
-                            nodeId: row.node.id,
-                          }))
-                        }
+                        key={row.ids.at(-1)!}
+                        onClick={() => focusNode(row.ids.at(-1)!)}
                         className="p-2.5 space-y-1.5 hover:bg-surface-raised/50 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCameraCmd((c) => ({
-                                seq: c.seq + 1,
-                                kind: "focusNode",
-                                nodeId: row.node.id,
-                              }));
-                            }}
                             className="text-xs font-semibold text-fg hover:text-primary truncate text-left cursor-pointer flex items-center gap-1.5 min-w-0"
                           >
-                            {idx < 5 && row.perPoint > 0 ? (
+                            {idx < 5 && row.per_point > 0 ? (
                               <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
                                 {idx + 1}
                               </span>
                             ) : null}
                             <span className="truncate">
-                              {localizePassive(row.node.id)}
+                              {localizePassive(row.ids.at(-1)!)}
                             </span>
                           </button>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <Badge variant="outline">
-                              {t("tree.pathPoints", { count: row.cost })}
+                              {t("tree.pathPoints", { count: row.ids.length })}
                             </Badge>
                             <Button
                               size="sm"
@@ -1003,13 +946,9 @@ export function TreePanel() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 const next = new Set(allocated);
-                                for (const id of row.path) next.add(id);
+                                for (const id of row.ids) next.add(id);
                                 setPassiveNodes([...next].sort((a, b) => a - b));
-                                setCameraCmd((c) => ({
-                                  seq: c.seq + 1,
-                                  kind: "focusNode",
-                                  nodeId: row.node.id,
-                                }));
+                                focusNode(row.ids.at(-1)!);
                               }}
                             >
                               {t("passives.allocate")}
@@ -1028,12 +967,12 @@ export function TreePanel() {
                                     : "text-muted"
                               }
                             >
-                              {formatDelta(row.delta, powerScan.metric)} (
-                              {formatPct(row.pctChange)})
+                              {formatDelta(row.delta, metric)} (
+                              {formatPct(row.pct_change)})
                             </span>
                             <span className="text-muted">
                               {t("tree.perPoint", {
-                                value: formatDelta(row.perPoint, powerScan.metric),
+                                value: formatDelta(row.per_point, metric),
                               })}
                             </span>
                           </div>
@@ -1042,14 +981,14 @@ export function TreePanel() {
                             <span className="text-positive font-medium">
                               {t("plan.complete")}
                             </span>
-                          ) : row.addedUnsupported === 0 ? (
-                            <span className="text-positive font-medium">
-                              {t("tree.deltaClean")}
+                          ) : row.added_unsupported === 0 ? (
+                            <span className="text-warning font-medium">
+                              {t("plan.incomplete")}
                             </span>
                           ) : (
                             <span className="text-warning font-medium">
                               {t("tree.addsUnsupported", {
-                                count: row.addedUnsupported,
+                                count: row.added_unsupported,
                               })}
                             </span>
                           )}
