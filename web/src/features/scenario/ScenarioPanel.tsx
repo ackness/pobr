@@ -16,7 +16,6 @@ import {
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import {
-  CHARM_EVENTS,
   hasExplicitZero,
   CONDITION_KEYS,
   PLAYER_CONDS,
@@ -28,6 +27,7 @@ import {
 import { useI18n, type TranslationKey } from "../../i18n";
 
 import { ENEMY_DAMAGE, ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from "./fields";
+import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
 
 type ConfigTab = "options" | "rewards" | "custom" | "whatif";
@@ -267,7 +267,7 @@ export function ScenarioPanel() {
         ) : null}
       </section>
 
-      {tab === "options" && <EncounterEvents stolenRef={focusField === "stolen_mods" ? focusInput : undefined} />}
+      {tab === "options" && <EncounterEvents focus={(field) => focusField === field ? focusInput : undefined} />}
 
       {/* Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
@@ -650,61 +650,4 @@ export function ScenarioPanel() {
       ) : null}
     </div>
   );
-}
-
-function EncounterEvents({ stolenRef }: { stolenRef?: React.Ref<HTMLSelectElement> }) {
-  const { build, updateScenario, catalog, evalReport, configField } = useBuild();
-  const { t } = useI18n();
-  const sc = build.scenario ?? {};
-  const observed = sc.stolen_mods;
-  const showStolen = observed || configField === "stolen_mods" ||
-    evalReport?.coverage_gate.unsupported.some((u) => u.reason === "missing_scenario_input:stolen_mods");
-  const choices = catalog?.raw.stolen_mods ?? [];
-  const name = (id: string) => id.replace(/^PlayerMonster/, "").replace(/1$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
-  const save = (stolen_mods?: [string, number][]) => updateScenario({ stolen_mods });
-  return <>
-      {(sc.charm_event || build.equipped_bases?.some(([slot]) => slot === "charm")) && (
-        <label className="flex items-center gap-3 text-xs text-fg">
-          {t("scenario.charmEvent")}
-          <select
-            value={sc.charm_event ?? ""}
-            onChange={(e) => updateScenario({
-              charm_event: CHARM_EVENTS.find((id) => id === e.target.value) ?? null,
-            })}
-            className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5"
-          >
-            <option value="">{t("charm.none")}</option>
-            {CHARM_EVENTS.map((id) => <option key={id} value={id}>{t(`charm.${id}`)}</option>)}
-          </select>
-        </label>
-      )}
-
-    {showStolen && (
-      <section className="space-y-2 rounded-app border border-border p-3 text-xs">
-        <label className="flex items-center gap-3 flex-wrap">
-          <span className="font-semibold">{t("var.stolen_mods")}</span>
-          <select ref={stolenRef} value={observed?.length ? "add" : observed ? "none" : ""}
-            className="min-w-0 max-w-full h-8 rounded-app-sm border border-border bg-surface px-2 focus:border-primary"
-            onChange={(e) => {
-              const id = e.currentTarget.value;
-              save(!id ? undefined : id === "none" ? [] : [...(observed ?? []), [id, 0]]);
-            }}>
-            <option value="">{t("scenario.unknownDrops")}</option>
-            <option value="none">{t("scenario.noDrops")}</option>
-            <option value="add" disabled>{t("scenario.addDrop")}</option>
-            {choices.map((id) => <option key={id} value={id} disabled={observed?.some(([k]) => k === id)}>{name(id)}</option>)}
-          </select>
-        </label>
-        <p className="text-muted">{t("scenario.rareKillHint")}</p>
-        {observed?.map(([id, age], i) => <div key={i} className="flex items-center gap-2">
-          <label className="flex min-w-0 flex-1 items-center justify-between gap-2">
-            <span className="truncate" title={id}>{name(id)}</span>
-            <input type="number" min={0} step="any" value={age} className="h-8 w-20 border border-border rounded-app-sm px-2 text-right tabular-nums"
-              onChange={(e) => save(observed.map((pair, j) => i === j ? [id, Math.max(0, +e.target.value)] : pair))} />
-          </label>
-          <Button size="sm" variant="ghost" onClick={() => save(observed.filter((_, j) => j !== i))}>{t("skills.remove")}</Button>
-        </div>)}
-      </section>
-    )}
-  </>;
 }

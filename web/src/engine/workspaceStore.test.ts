@@ -62,6 +62,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     stage, null, { ...other, build: {} }, { ...other, vaultItems: [null] },
     ...[{ vars: [] }, { vars: { rage: {} } }, { conditions: {} }, { conditions: [null] },
       { stolen_mods: [null] }, { stolen_mods: [[1, 0]] }, { stolen_mods: [["Rare", "0"]] },
+      { projectile: { pierced: -1 } }, { projectile: { arrow: "all" } }, { projectile: { forked: 1 } },
       { enemy_resists: {} }].map((scenario) => withBuild({ scenario })),
     ...[
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },

@@ -1,5 +1,5 @@
-export { CHARM_EVENTS } from "../../../packages/sdk/src/index";
-import type { CharmEvent, EvalReport as SdkReport } from "../../../packages/sdk/src/index";
+export { ARROWS, CHARM_EVENTS, type ProjectilePath } from "../../../packages/sdk/src/index";
+import type { CharmEvent, ProjectilePath, EvalReport as SdkReport } from "../../../packages/sdk/src/index";
 import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
 
 // Generated from core by bun scripts/sync-metric-ids.ts.
@@ -396,6 +396,7 @@ export const hasExplicitZero = (key: string) =>
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
+  projectile?: ProjectilePath | null;
   stolen_mods?: [string, number][];
   enemy_level?: number;
   enemy_armour?: number;

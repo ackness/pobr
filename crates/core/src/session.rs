@@ -781,7 +781,13 @@ fn project_metric(
         MetricId::LifeRecoup => amount(K::LifeRecoup, T::PHYS),
         MetricId::ManaRecoup => amount(K::ManaRecoup, T::NONE),
         MetricId::LifeLeechAmount => mult(K::LifeLeechAmount, T::LIFE),
-        MetricId::StunBuildup => mult(K::StunBuildup, skill),
+        MetricId::StunBuildup => {
+            100. * player.mult_with_inc(
+                K::StunBuildup,
+                skill,
+                if out.snapshot.impact.blunt { 600. } else { 0. },
+            )
+        }
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount => mult(K::ArmourBreakAmount, skill),
         MetricId::SlowPotency => player.eval(K::SlowPotency, skill, 100.),
@@ -864,7 +870,7 @@ fn project_metric(
         MetricId::ExertedAttacks => amount(K::ExertedAttacks, skill | T::WARCRY),
         MetricId::GloryGenMult => mult(K::GloryGen, T::BANNER | T::GLORY),
         MetricId::MetaEnergyGenMult => mult(K::MetaEnergyGen, T::TRIGGERED),
-        MetricId::ProjectileChains => amount(K::ProjectileChains, skill | T::PROJECTILE),
+        MetricId::ProjectileChains => out.snapshot.impact.chains,
         MetricId::MarkEffectMult => mult(K::MarkEffect, T::MARK),
         MetricId::RemnantEffectMult => out.survival.remnant_effect_mult,
         MetricId::ManaRemnantGain => out.survival.mana_remnant_gain,

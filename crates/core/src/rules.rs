@@ -110,6 +110,12 @@ impl TagMask {
     pub const COMMAND: Self = Self(1 << 83);
     pub const WARD: Self = Self(1 << 84);
     pub const ARCHMAGE: Self = Self(1 << 85);
+    pub const RAIN: Self = Self(1 << 86);
+    pub const PROJECTILE_NUMBER: Self = Self(1 << 87);
+    pub const PROJECTILE_SPEED: Self = Self(1 << 88);
+    pub const FIXED_PROJECTILES: Self = Self(1 << 89);
+    pub const NO_CHAIN: Self = Self(1 << 90);
+    pub const NO_TERRAIN_CHAIN: Self = Self(1 << 91);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -656,6 +662,26 @@ pub enum Glory {
     ChaosHit,
 }
 
+/// Modifiers along one projectile's path. Counts and probabilities use separate keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectileStat {
+    Pierces,
+    PierceChance,
+    AlwaysPierce,
+    AfterPierce,
+    Fork,
+    ForkChance,
+    ExtraFork,
+    AfterFork,
+    PierceAfterFork,
+    ChainChance,
+    AfterChain,
+    TerrainChance,
+    CannotChain,
+    RandomArrow,
+}
+
 /// Orthogonal modifier keys with explicit units and target contexts.
 /// Every non-`Unmodeled` variant is consumed in `calc/`; `Unmodeled` preserves schema
 /// classification while failing closed (`CoverageGate::unsupported`) during evaluation.
@@ -777,6 +803,7 @@ pub enum ModKey {
     Glory(Glory),
     MetaEnergyGen,
     ProjectileChains,
+    Projectile(ProjectileStat),
     MarkEffect,
     RemnantEffect,
     AdditionalRemnantChance,
@@ -797,7 +824,11 @@ pub enum ModKey {
     Speed,
     ReloadSpeed,
     CrossbowBolts,
+    BaseProjectiles,
+    ExtraProjectiles,
     ExtraProjectileChance,
+    ExtraPairChance,
+    ProjectileSpeedFromCast,
     AftershockChance,
     CritChance,
     BaseCritChance,
@@ -889,7 +920,6 @@ impl ModKey {
                 Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
             ) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
-            || (matches!(self, Self::ProjectileSpeed) && !matches!(mode, AggMode::Inc))
         {
             return false;
         }

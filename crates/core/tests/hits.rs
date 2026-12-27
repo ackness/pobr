@@ -2204,6 +2204,111 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
 }
 
 #[test]
+fn extra_projectiles_count_launches_independently_of_hits() {
+    let mut b = physical_with(
+        100.,
+        "arrows",
+        &[
+            ("base_number_of_projectiles", 4.),
+            ("number_of_additional_arrows", 1.),
+            ("number_of_additional_projectiles", 2.),
+            (
+                "chance_to_fire_1_additional_projectile_%_with_rollover",
+                125.,
+            ),
+            (
+                "projectile_attacks_%_chance_to_fire_2_additional_projectiles_while_moving",
+                15.,
+            ),
+            ("base_arrow_speed_+%", 20.),
+            ("support_slower_projectiles_projectile_speed_+%_final", -30.),
+        ],
+    );
+    b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
+    for count in [8.25, 8.55] {
+        let r = eval_build(b.clone(), &[ProjectileCount, CombinedDps]);
+        assert!(r.complete, "{:?}", r.coverage_gate);
+        approx(r.metrics[&ProjectileCount], count);
+        approx(r.metrics[&CombinedDps], 100.);
+        approx(r.skill_use["projectile_speed_mult"], 84.);
+        b.scenario.conditions.insert(ConditionKey::WhileMoving);
+    }
+}
+
+#[test]
+fn projectile_history_gates_secondary_hits_and_the_observed_arrow() {
+    use pobr_core::{Arrow::*, ProjectilePath};
+    let mut b = physical(100.);
+    b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
+    let run = |b: &BuildSpec, path| {
+        let mut b = b.clone();
+        b.scenario.projectile = Some(path);
+        eval_build(b, &[CombinedDps, ProjectileChains, StunBuildup])
+    };
+    let mut volleys = b.clone();
+    volleys.packets.push(passive_pkt(
+        "volley",
+        &[
+            ("base_chance_to_pierce_%", 150.),
+            ("projectiles_fork", 1.),
+            ("chance_to_fork_extra_projectile_%", 20.),
+            ("number_of_chains", 2.),
+            ("support_fork_forked_projectile_damage_+%_final", -30.),
+            ("support_chain_hit_damage_+%_final_after_chaining", -50.),
+        ],
+    ));
+    let mut path = ProjectilePath {
+        pierced: 1,
+        ..Default::default()
+    };
+    let r = run(&volleys, path);
+    assert!(r.complete);
+    approx(r.skill_use["pierce_chance_pct"], 50.);
+    approx(r.skill_use["fork_chance_pct"], 50.);
+    approx(r.skill_use["projectiles_per_fork"], 2.2);
+    approx(r.metrics[&CombinedDps], 100.);
+    path.chained = 1;
+    assert_rejected(&run(&volleys, path), |u| {
+        u.reason == "impossible_projectile_path"
+    });
+    path.forked = true;
+    let r = run(&volleys, path);
+    assert!(r.complete);
+    approx(r.skill_use["chain_chance_pct"], 100.);
+    approx(r.metrics[&CombinedDps], 35.);
+    b.scenario.apply_crit_average = true;
+    b.weapons[0].base_crit_pct = 20.;
+    b.packets.push(item_pkt(
+        "quiver",
+        SlotKind::Quiver,
+        &[("each_arrow_fired_gains_random_perdandus_prefix", 1., false)],
+    ));
+    #[rustfmt::skip]
+    let cases = [
+        (Diamond, 157.6, 0., 100., None),
+        (Crescendo, 120., 6., 100., None),
+        (Blunt, 120., 0., 700., None),
+        (Reversing, 120., 0., 100., Some(("pierce_chance_pct", 100.))),
+        (Splinter, 120., 0., 100., Some(("split_targets", 6.))),
+        (Covetous, 120., 0., 100., Some(("kill_item_rarity_increase_pct", 600.))),
+    ];
+    for (arrow, dps, chains, stun, extra) in cases {
+        let path = ProjectilePath {
+            arrow: Some(arrow),
+            ..Default::default()
+        };
+        let r = run(&b, path);
+        assert!(r.complete, "{:?}", r.coverage_gate);
+        approx(r.metrics[&CombinedDps], dps);
+        approx(r.metrics[&ProjectileChains], chains);
+        approx(r.metrics[&StunBuildup], stun);
+        if let Some((key, value)) = extra {
+            approx(r.skill_use[key], value);
+        }
+    }
+}
+
+#[test]
 fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
     let unsupported = [
         "projectiles_fork",

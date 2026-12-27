@@ -81,6 +81,8 @@ export const ENEMY_DAMAGE = [
 ] as const;
 
 export function scenarioFieldLabel(field: string) {
+  if (field === "projectile") return "shot.path";
+  if (field === "projectile.arrow") return "shot.arrow";
   if (field === "stolen_mods") return "var.stolen_mods";
   const key = SCENARIO_VARS.find((id) => id === field);
   return key ? `var.${key}` as const : [...ENEMY_FIELDS, ...ENEMY_DAMAGE].find(([id]) => id === field)?.[1];

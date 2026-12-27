@@ -29,8 +29,8 @@ pub use build_code::{
 pub use build_document::{BuildDocument, BuildMeta};
 pub use build_export::export_build_code;
 pub use calc::{
-    BuildSpec, CharmEvent, DualWieldMode, FlaskReport, MinionSpec, SERVER_TICK_S, ScenarioInput,
-    SkillSetInput, SpellSpec, SupportSpec, TriggerSpec, WeaponSpec,
+    Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, MinionSpec, ProjectilePath,
+    SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, SupportSpec, TriggerSpec, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
@@ -42,8 +42,8 @@ pub use pack::{
 pub use planner_file::{export_planner_file, import_planner_file};
 pub use rules::{
     AggMode, BindingRegistry, BoundEffect, CmpOp, ConditionKey, CoverageGate, EffectOp, FlagId,
-    ModKey, ModTag, PluginId, ScenarioVar, StageId, StatRef, TagMask, TargetSel, UnitKind,
-    UnsupportedEntry, ValueExpr,
+    ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar, StageId, StatRef, TagMask, TargetSel,
+    UnitKind, UnsupportedEntry, ValueExpr,
 };
 pub use rules_items::build_default_registry;
 pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};

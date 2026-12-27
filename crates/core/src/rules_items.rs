@@ -3,8 +3,8 @@
 
 use crate::rules::{
     AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, Glory as G,
-    ModKey as K, ModTag as Tag, PluginId, ScenarioVar as V, StageId, StatRef as SR, TagMask as TM,
-    TargetSel as T, UnitKind as U, ValueExpr,
+    ModKey as K, ModTag as Tag, PluginId, ProjectileStat as P, ScenarioVar as V, StageId,
+    StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::types::DamageType as D;
 
@@ -392,14 +392,30 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("offering_duration_+%", K::Unmodeled, INC, TM::OFFERING),
         ("offering_spells_effect_+%", K::BuffEffect, INC, TM::OFFERING),
         ("aura_effect_+%", K::BuffEffect, INC, TM::AURA),
+        ("each_arrow_fired_gains_random_perdandus_prefix", K::Projectile(P::RandomArrow), FLAT, TM::BOW | TM::ATTACK),
+        ("projectile_base_number_of_targets_to_pierce", K::Projectile(P::Pierces), FLAT, TM::NONE),
+        ("arrow_base_number_of_targets_to_pierce", K::Projectile(P::Pierces), FLAT, TM::BOW | TM::ATTACK),
+        ("base_chance_to_pierce_%", K::Projectile(P::PierceChance), PERCENT, TM::NONE),
+        ("always_pierce", K::Projectile(P::AlwaysPierce), FLAT, TM::NONE),
+        ("arrows_always_pierce_after_forking", K::Projectile(P::PierceAfterFork), FLAT, TM::BOW | TM::ATTACK),
+        ("projectiles_fork", K::Projectile(P::Fork), FLAT, TM::NONE),
+        ("arrows_fork", K::Projectile(P::Fork), FLAT, TM::BOW | TM::ATTACK),
+        ("attack_projectiles_fork", K::Projectile(P::Fork), FLAT, TM::ATTACK),
+        ("projectile_chance_to_fork_%", K::Projectile(P::ForkChance), PERCENT, TM::NONE),
+        ("chance_to_fork_extra_projectile_%", K::Projectile(P::ExtraFork), PERCENT, TM::NONE),
+        ("base_projectiles_cannot_chain", K::Projectile(P::CannotChain), FLAT, TM::NONE),
+        ("base_additional_chain_chance_%", K::Projectile(P::ChainChance), PERCENT, TM::NONE),
+        ("local_additional_attack_chain_chance_%", K::Projectile(P::ChainChance), PERCENT, TM::ATTACK),
+        ("projectile_chance_to_chain_1_extra_time_from_terrain_%", K::Projectile(P::TerrainChance), PERCENT, TM::NONE),
         ("base_projectile_speed_+%", K::ProjectileSpeed, INC, TM::NONE),
-        ("base_arrow_speed_+%", K::ProjectileSpeed, INC, TM::NONE),
+        ("base_arrow_speed_+%", K::ProjectileSpeed, INC, TM::BOW | TM::ATTACK),
         ("chance_to_fire_1_additional_projectile_%_with_rollover", K::ExtraProjectileChance, PERCENT, TM::NONE),
-        ("chance_to_fire_1_additional_projectile_%_with_rollover_with_bow_attacks", K::ExtraProjectileChance, PERCENT, TM::BOW),
-        ("number_of_additional_arrows", K::ExtraProjectileChance, FLAT, TM::BOW),
-        ("melee_attacks_number_of_additional_projectiles", K::ExtraProjectileChance, FLAT, TM::MELEE),
-        ("grenade_skill_number_of_additional_projectiles", K::ExtraProjectileChance, FLAT, TM::GRENADE),
-        ("spell_skills_fire_2_additional_projectiles_final_chance_%", K::ExtraProjectileChance, PERCENT, TM::SPELL),
+        ("chance_to_fire_1_additional_projectile_%_with_rollover_with_bow_attacks", K::ExtraProjectileChance, PERCENT, TM::BOW | TM::ATTACK),
+        ("number_of_additional_arrows", K::ExtraProjectiles, FLAT, TM::BOW | TM::ATTACK),
+        ("bow_rain_skills_number_of_arrows_+%", K::ExtraProjectiles, INC, TM::BOW | TM::RAIN),
+        ("melee_attacks_number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::MELEE),
+        ("grenade_skill_number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::GRENADE),
+        ("spell_skills_fire_2_additional_projectiles_final_chance_%", K::ExtraPairChance, PERCENT, TM::SPELL),
         ("your_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM),
         ("armour_break_amount_+%", K::ArmourBreakAmount, INC, TM::NONE),
         ("broken_armour_and_sundered_armour_debuff_effect_+%", K::ArmourBreakAmount, INC, TM::NONE),
@@ -792,6 +808,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
 #[rustfmt::skip]
 fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     let conds = [
+        ("projectile_attacks_%_chance_to_fire_2_additional_projectiles_while_moving", K::ExtraPairChance, PERCENT, TM::ATTACK, C::WhileMoving),
         ("charm_gain_X_guard_for_duration", K::GuardPool, FLAT, TM::NONE, C::CharmActive),
         ("gain_a_power_charge_every_x_ms_while_sprinting", K::ChargeInterval, MILLISECONDS, TM::POWER, C::Sprinting),
         ("gain_x_rage_per_minute_while_sprinting", K::RageRegen, PER_MINUTE, TM::NONE, C::Sprinting),

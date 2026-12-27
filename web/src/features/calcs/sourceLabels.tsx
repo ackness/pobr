@@ -55,6 +55,7 @@ export function useSourceLabels(active: boolean) {
     return s ? label(s) : id;
   }
   function reason(key: string) {
+    if (key === "impossible_projectile_path") return <a className="underline" href="#/config?field=projectile">{t("shot.invalid")}</a>;
     const prefix = "missing_scenario_input:";
     if (key.startsWith(prefix)) {
       const field = key.slice(prefix.length);

@@ -4,7 +4,7 @@ import type {
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
 import { createBlankBuild, PAPER_SLOT_MAP, type PaperSlotId } from "./presets";
-import type { BuildSpec, ImportSummary, MetricId, ScenarioSpec, SourcePacket, UnsupportedEntry } from "./types";
+import { ARROWS, type BuildSpec, type ImportSummary, type MetricId, type ScenarioSpec, type SourcePacket, type UnsupportedEntry } from "./types";
 
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
@@ -129,7 +129,13 @@ function optionalList<T>(items: T[] | undefined, valid: (item: T) => boolean) {
 
 // Check the shapes consumed by the editors. Core owns game IDs and calculation rules.
 function validScenario(sc: ScenarioSpec) {
-  return record(sc) && numericMap(sc.vars) && optionalList(sc.conditions, isText) &&
+  if (!record(sc)) return false;
+  const path = sc.projectile;
+  return (path == null || (record(path) &&
+    (path.arrow == null || ARROWS.includes(path.arrow)) &&
+    [path.pierced, path.chained].every((n) => n === undefined || (Number.isInteger(n) && n >= 0 && n <= 65535)) &&
+    [path.forked, path.terrain_chain].every((v) => v === undefined || isBoolean(v)))) &&
+    numericMap(sc.vars) && optionalList(sc.conditions, isText) &&
     optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) &&
     [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold]
       .every(optionalNumber) &&

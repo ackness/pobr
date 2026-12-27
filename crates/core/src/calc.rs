@@ -14,11 +14,13 @@ mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
 mod minions;
 mod mod_store;
+mod projectiles;
 mod skill;
 mod survival;
 
 pub use minions::MinionSpec;
 pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
+pub use projectiles::{Arrow, ProjectilePath};
 
 use crate::plugins::companions::{PACKLEADER, PackOrder};
 use crate::plugins::{Action, PostHitInput, SkillUse, run_post_hit_plugin};
@@ -97,6 +99,8 @@ pub struct ScenarioInput {
     pub conditions: BTreeSet<ConditionKey>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charm_event: Option<CharmEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projectile: Option<ProjectilePath>,
     /// Observed player modifier IDs with elapsed seconds since each rare kill.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stolen_mods: Option<Vec<(String, f64)>>,
@@ -477,7 +481,8 @@ pub(crate) fn evaluate_pipeline(
     let (mut flasks, conflicts) = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
-    let actors = stage2_actor_inputs(build, &mut resolved, pack);
+    let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx);
     let (mut survival, mut snap, flasks) =
         survival::evaluate_survival(build, &actors, flasks, &buffs, &mut resolved.coverage_gate);
     let mut buff_stats = BTreeMap::new();
@@ -496,7 +501,6 @@ pub(crate) fn evaluate_pipeline(
         );
         buff_stats.insert(buff.id, row);
     }
-    let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
     let mut skill_use = std::mem::take(&mut snap.skill_use);
     snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
         ctx,
@@ -505,10 +509,14 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert(name.into(), v);
         },
     );
-    actors
-        .mods
-        .view(TargetSel::Player, &snap)
-        .event_rewards(ctx, &mut skill_use);
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    player.event_rewards(ctx, &mut skill_use);
+    snap.impact = player.impact(
+        ctx,
+        &build.scenario,
+        &mut skill_use,
+        &mut resolved.coverage_gate,
+    );
     let rage_left = snap.check_requirements(&actors.mods);
     let usage = SkillUse::new(
         resolved.action,
@@ -811,6 +819,7 @@ fn stage2_actor_inputs(
     build: &BuildSpec,
     resolved: &mut ResolvedBuild,
     pack: Option<&crate::GamePack>,
+    ctx: TagMask,
 ) -> ActorInputs {
     let mut archon = None;
     let init_snap = StatSnapshot::from_build(build);
@@ -877,6 +886,44 @@ fn stage2_actor_inputs(
                         archon.is_some()
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon) => false,
+                    ModKey::Projectile(_)
+                        if !ctx.matches(TagMask::PROJECTILE | *req, *exc)
+                            || build.deals_no_hit_damage
+                            || build.deals_no_damage =>
+                    {
+                        false
+                    }
+                    ModKey::Projectile(kind) => {
+                        use crate::ProjectileStat as P;
+                        let path = build.scenario.projectile;
+                        if kind == P::RandomArrow && path.and_then(|p| p.arrow).is_none() {
+                            reject("missing_scenario_input:projectile.arrow");
+                            continue;
+                        }
+                        if kind != P::CannotChain && path.is_none() {
+                            reject("missing_scenario_input:projectile");
+                            continue;
+                        }
+                        match kind {
+                            P::RandomArrow => *slot == SlotKind::Quiver && slot_v(0) == 1.,
+                            P::Fork | P::AlwaysPierce | P::PierceAfterFork | P::CannotChain => {
+                                slot_v(0) == 1.
+                            }
+                            P::ChainChance if *req == TagMask::ATTACK => {
+                                has_weapon && build.weapons.len() == 1
+                            }
+                            _ => true,
+                        }
+                    }
+                    ModKey::BaseProjectiles | ModKey::ExtraProjectiles if *req == TagMask::NONE => {
+                        ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
+                            && !build.deals_no_damage
+                    }
+                    ModKey::ProjectileSpeed | ModKey::ProjectileSpeedFromCast
+                        if *m != AggMode::Inc =>
+                    {
+                        ctx.matches(TagMask::PROJECTILE_SPEED, TagMask::NONE)
+                    }
                     ModKey::DoubleArmourChance if build.scenario.enemy_hit().is_none() => {
                         reject("missing_scenario_input:enemy_hit_damage");
                         continue;
@@ -1223,7 +1270,14 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Attack" => TM::ATTACK,
             "Spell" => TM::SPELL,
             "Melee" => TM::MELEE,
-            "Projectile" => TM::PROJECTILE,
+            "Projectile" => TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED,
+            "ProjectileNumber" => TM::PROJECTILE_NUMBER,
+            "ProjectileSpeed" => TM::PROJECTILE_SPEED,
+            "ProjectilesNumberModifiersNotApplied" => TM::FIXED_PROJECTILES,
+            "CannotChain" => TM::NO_CHAIN,
+            "CannotTerrainChain" => TM::NO_TERRAIN_CHAIN,
+            "Rain" => TM::RAIN,
+            "Bow" => TM::BOW,
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,
             "Triggered" => TM::TRIGGERED,
@@ -1295,7 +1349,7 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     }
     if build.active_skill_types.is_empty() && !is_spell {
         ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
-            TM::PROJECTILE
+            TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
         } else {
             TM::MELEE
         };
@@ -1429,13 +1483,18 @@ fn resolve_5elem_hit(
         || (skill_ctx.matches(TagMask::ATTACK | TagMask::BOW, TagMask::NONE)
             && p.flag(FlagId::ArrowSpeedToBowDamage, skill_ctx))
     {
-        p.inc(ModKey::ProjectileSpeed, skill_ctx)
+        p.projectile_speed_inc(skill_ctx)
     } else {
         0.0
     };
 
-    let crit_mult =
-        (1.0 + p.eval(ModKey::CritMult, skill_ctx, 100.0 + hand.lw.crit_mult) / 100.0).max(1.0);
+    let crit_mult = (1.0
+        + p.eval(
+            ModKey::CritMult,
+            skill_ctx,
+            100.0 + hand.lw.crit_mult + if snap.impact.diamond { 60. } else { 0. },
+        ) / 100.0)
+        .max(1.0);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
     } else {
@@ -1444,7 +1503,12 @@ fn resolve_5elem_hit(
         let cw = snap
             .var(ScenarioVar::CriticalWeaknessStacks)
             .clamp(0.0, 10.0);
-        ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0.0, 1.0)
+        let chance = ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.);
+        if snap.impact.diamond {
+            chance * (2. - chance)
+        } else {
+            chance
+        }
     };
     let crit_factor = if build.scenario.apply_crit_average && pre_crit > 0.0 {
         1.0 + pre_crit * (crit_mult - 1.0)
@@ -1484,7 +1548,8 @@ fn resolve_5elem_hit(
         let common = (1.0 + (dmg_inc + proj_speed_dmg_inc) / 100.0).max(0.0)
             * dmg_more
             * rage_more
-            * skill_base_mult;
+            * skill_base_mult
+            * snap.impact.damage;
         let smin = (post_min[i] * common).max(0.0);
         let smax = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(smin);
         let scaled = hit::expected_roll_prob(smin, smax, luck_frac);
@@ -1493,7 +1558,7 @@ fn resolve_5elem_hit(
         damaging_hit[i] = scaled;
         // Hit-only damage multipliers (e.g. Deadly Poison / Stronger Ignites / Deep Cuts `-30%`
         // less Hit damage) scale actual hit damage without cutting ailment base hits.
-        let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx);
+        let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx) * snap.impact.hit;
 
         let broken_armour_dt = if snap.has_cond(ConditionKey::EnemyArmourBroken)
             && (p.flag(FlagId::BrokenArmourAppliesToAll, dt_ctx)
@@ -1692,11 +1757,7 @@ fn stage3_hand_hits(
             .next_back()
             .unwrap_or(1),
     );
-    let extra_proj = p
-        .eval(ModKey::ExtraProjectileChance, default_ctx, 0.0)
-        .max(0.0)
-        / 100.0;
-    let projectile_count = base_proj + extra_proj;
+    let projectile_count = p.projectile_count(default_ctx, base_proj);
     let aftershock_mult = if default_ctx.matches(TagMask::SLAM, TagMask::NONE) {
         1.0 + p.base(ModKey::AftershockChance, default_ctx).max(0.0) / 100.0
     } else {

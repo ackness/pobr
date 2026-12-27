@@ -190,6 +190,15 @@ export interface CoverageGate {
   ambiguous: string[];
 }
 
+export const ARROWS = ["crescendo", "splinter", "reversing", "diamond", "covetous", "blunt"] as const;
+export interface ProjectilePath {
+  arrow?: (typeof ARROWS)[number] | null;
+  pierced?: number;
+  chained?: number;
+  forked?: boolean;
+  terrain_chain?: boolean;
+}
+
 export const CHARM_EVENTS = [
   "freeze", "bleed", "poison", "ignite", "shock", "stun", "slow",
   "fire_hit", "cold_hit", "lightning_hit", "chaos_hit", "rare_or_unique_kill", "curse",

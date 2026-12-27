@@ -49,6 +49,7 @@ pub(crate) struct StatSnapshot {
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub skill_use: BTreeMap<String, f64>,
+    pub impact: super::projectiles::Impact,
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
     pub elemental_archon: bool,

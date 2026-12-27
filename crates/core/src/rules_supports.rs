@@ -2,7 +2,8 @@
 
 use crate::rules::{
     AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
-    ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
+    ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
+    TargetSel as T, UnitKind as U,
 };
 use crate::rules_damage::gain;
 use crate::rules_items::{
@@ -185,7 +186,12 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_multiple_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_nova_projectiles_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_scattershot_skill_speed_+%_final", K::Speed, MORE, TM::NONE),
-        ("support_slower_projectiles_projectile_speed_+%_final", K::ProjectileSpeed, MORE, TM::PROJECTILE),
+        ("support_fork_forked_projectile_damage_+%_final", K::Projectile(P::AfterFork), MORE, TM::NONE),
+        ("support_pierce_projectile_damage_+%_final_if_pierced_enemy", K::Projectile(P::AfterPierce), MORE, TM::NONE),
+        ("support_chain_hit_damage_+%_final_after_chaining", K::Projectile(P::AfterChain), MORE, TM::NONE),
+        ("support_slower_projectiles_projectile_speed_+%_final", K::ProjectileSpeed, MORE, TM::PROJECTILE_SPEED),
+        ("support_multiple_arrows_projectile_speed_+%_final", K::ProjectileSpeed, MORE, TM::PROJECTILE_SPEED),
+        ("cast_speed_additive_modifiers_also_apply_to_projectile_speed_at_%_value", K::ProjectileSpeedFromCast, PERCENT, TM::SPELL),
         ("support_multicast_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
         ("echoed_spell_area_of_effect_+%", K::AreaOfEffect, INC, TM::SPELL),
         ("support_faster_attacks_damage_+%_final", K::Damage, MORE, TM::ATTACK),
@@ -251,7 +257,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     reg_all(reg, T::Player, &[
         ("unique_quill_rain_damage_+%_final", K::Damage, MORE, TM::ATTACK),
         ("elemental_damage_+%_final", K::Damage, MORE, TM::ELEM),
-        ("number_of_additional_projectiles", K::Unmodeled, FLAT, TM::NONE),
+        ("base_number_of_projectiles", K::BaseProjectiles, FLAT, TM::NONE),
+        ("number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
         ("number_of_chains", K::ProjectileChains, FLAT, TM::PROJECTILE),
         ("life_regeneration_rate_per_minute_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
         ("life_regeneration_rate_+%", K::LifeRegen, INC, TM::NONE),
