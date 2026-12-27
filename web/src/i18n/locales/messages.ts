@@ -1813,6 +1813,7 @@ export const messages = {
   "charm.ignite": ["Ignited", "被点燃", "被點燃"],
   "charm.shock": ["Shocked", "感电", "感電"],
   "charm.stun": ["Stunned", "被眩晕", "被暈眩"],
+  "charm.withered": ["Withered", "凋零", "凋零"],
   "charm.slow": ["Slowed", "被减速", "被緩速"],
   "charm.fire_hit": ["Fire hit", "火焰击中", "火焰擊中"],
   "charm.cold_hit": ["Cold hit", "冰霜击中", "冰冷擊中"],

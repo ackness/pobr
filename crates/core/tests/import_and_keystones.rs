@@ -323,7 +323,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         .scenario
         .vars
         .insert(ScenarioVar::WitheredStacks, 10.0);
-    let r_w10 = eval_build(w_build, &[MainHandAvgHit, PoisonDps]);
+    let r_w10 = eval_build(w_build.clone(), &[MainHandAvgHit, PoisonDps]);
     assert!(r_w0.complete && r_w10.complete);
     approx_eps(
         r_w10.metrics[&MainHandAvgHit],
@@ -336,6 +336,48 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         r_w0.metrics[&PoisonDps] * 1.60,
         1e-9,
     );
+
+    w_build.base_ignite_dps = 10.;
+    w_build.base_chaos_dot_dps = 20.;
+    w_build.minion = Some(pobr_core::MinionSpec {
+        base_damage: 100.,
+        base_aps: 1.,
+        damage_type: Some(pobr_core::DamageType::Chaos),
+        ..Default::default()
+    });
+    let metrics = &[MainHandAvgHit, PoisonDps, IgniteDps, CombinedDps, MinionDps];
+    let dots = eval_build(w_build.clone(), metrics);
+    approx(dots.metrics[&IgniteDps], 16.);
+    w_build.packets.push(passive_pkt(
+        "disintegrate",
+        &[("keystone_withering_disintegration", 1.)],
+    ));
+    let hits = eval_build(w_build.clone(), metrics);
+    assert_complete(&hits);
+    approx(hits.metrics[&MainHandAvgHit], 260.);
+    approx(hits.metrics[&MinionDps], 160.);
+    approx(hits.metrics[&PoisonDps], 0.);
+    approx(hits.metrics[&IgniteDps], 0.);
+    approx(hits.metrics[&CombinedDps], 260.);
+    w_build.packets.push(passive_pkt("entry", &[
+        ("inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence", 8.),
+        ("withered_effect_on_self_+%", -50.),
+    ]));
+    for (n, time, hit) in [
+        (0., 0., 206.),
+        (2., 4., 212.),
+        (0., 8., 200.),
+        (20., 8., 260.),
+    ] {
+        w_build.scenario.vars.extend([
+            (ScenarioVar::WitheredStacks, n),
+            (ScenarioVar::SecondsSinceEnemyEnteredPresence, time),
+        ]);
+        let r = eval_build(w_build.clone(), metrics);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.self_effects["withered"]["effect_mult"], 50.);
+    }
 
     // 4. Pack-backed: single-slot banner/quiver meta-stat packets prune cleanly without empty_packet;
     //    multi-line CSD (Yoke of Suffering) decodes and applies EnemyDamageTaken.

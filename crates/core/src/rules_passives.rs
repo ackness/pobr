@@ -293,6 +293,10 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("shade_maximum_life_+%", K::Life, INC, TM::MINION),
         ("shade_duration_+%", K::SkillDuration, INC, TM::MINION),
         ("warcries_have_minimum_10_power", K::WarcryPower, FLAT, TM::WARCRY),
+        ("withered_effect_on_self_+%", K::SelfAilmentEffect, INC, TM::WITHER),
+        ("wither_inflicted_also_does_fire_hits", K::Flag(F::WitheredHits), FLAG, TM::FIRE),
+        ("deal_no_damage_over_time", K::Flag(F::DealNoDot), FLAG, TM::NONE),
+        ("base_deal_no_damage_over_time", K::Flag(F::DealNoDot), FLAG, TM::NONE),
         ("archmage_affects_attacks", K::Flag(F::ArchmageAttacks), FLAG, TM::NONE),
         ("ignore_armour_movement_penalties", K::Flag(F::IgnoreArmourMovementPenalties), FLAG, TM::NONE),
         ("buff_time_passed_+%_only_buff_category", K::SkillDuration, INC, TM::NONE),
@@ -531,6 +535,24 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         reg.register_single(id, vec![mc(T::Player, key, mode, unit, req, cond)])?;
     }
 
+    reg.register_single(
+        "keystone_withering_disintegration",
+        vec![
+            mflag(T::Player, F::WitheredHits, TM::CHAOS, vec![]),
+            mflag(T::Player, F::DealNoDot, TM::NONE, vec![]),
+        ],
+    )?;
+    reg.register_single(
+        "withered_enemies_deal_+%_damage",
+        vec![mt(
+            T::Enemy,
+            K::Damage,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::per_var(V::WitheredStacks, 1.)],
+        )],
+    )?;
     reg.register_single(
         "enemies_damage_taken_+%_while_cursed",
         vec![mc(

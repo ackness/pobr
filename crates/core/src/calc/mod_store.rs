@@ -56,6 +56,8 @@ pub(crate) struct StatSnapshot {
     pub elemental_archon: bool,
     pub archon_effect: f64,
     pub intimidate_pct: f64,
+    pub withered_pct: f64,
+    pub withered_hits: TagMask,
     pub blind_penalty: f64,
     pub gain_all_as: [f64; 5],
     pub charged_repeats: f64,
@@ -172,6 +174,13 @@ impl StatSnapshot {
 
     pub(crate) fn var(&self, var: ScenarioVar) -> f64 {
         match var {
+            ScenarioVar::WitheredStacks => self
+                .vars
+                .get(&var)
+                .copied()
+                .unwrap_or_default()
+                .floor()
+                .clamp(0., 10.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
@@ -541,7 +550,12 @@ impl<'a> ModView<'a> {
         if self.target == TargetSel::Enemy {
             match k {
                 ModKey::Damage => inc -= self.snap.intimidate_pct,
-                ModKey::EnemyDamageTaken => inc += self.snap.intimidate_pct,
+                ModKey::EnemyDamageTaken => {
+                    inc += self.snap.intimidate_pct;
+                    if (c & (TagMask::DOT | self.snap.withered_hits)) != TagMask::NONE {
+                        inc += self.snap.withered_pct;
+                    }
+                }
                 _ => {}
             }
         }

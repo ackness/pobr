@@ -118,6 +118,7 @@ impl TagMask {
     pub const NO_TERRAIN_CHAIN: Self = Self(1 << 91);
     pub const WASTING: Self = Self(1 << 92);
     pub const HINDER: Self = Self(1 << 93);
+    pub const WITHER: Self = Self(1 << 94);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -655,6 +656,9 @@ pub enum FlagId {
     EnemyCountsAsLowLife,
     BlindOnHit,
     WastingOnHit,
+    WitheredHits,
+    WitherOnEntry,
+    DealNoDot,
     EnemyHindered,
     EnemyCannotInflictElementalAilments,
     EnemyLightningResEqualsYours,

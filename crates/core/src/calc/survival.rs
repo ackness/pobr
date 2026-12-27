@@ -813,6 +813,13 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     if active {
         snap.conditions.insert(C::EnemyWasting);
     }
+    if snap.var(V::WitheredStacks) == 0.
+        && mods
+            .view(TargetSel::Player, snap)
+            .flag(F::WitherOnEntry, T::NONE)
+    {
+        snap.vars.insert(V::WitheredStacks, 1.);
+    }
     let p = mods.view(TargetSel::Player, snap);
     let blind = 4. * p.mult(K::BuffDuration, T::BLIND);
     let hinder = if snap.has_cond(C::EnemyHindered) || p.flag(F::EnemyHindered, T::NONE) {
@@ -843,6 +850,15 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let reduction = 0.20 * p.mult(K::BlindEffect, T::BLIND);
+    let stacks = snap.var(V::WitheredStacks);
+    if stacks > 0. {
+        let hits = [T::CHAOS, T::FIRE]
+            .into_iter()
+            .filter(|&t| p.flag(F::WitheredHits, t))
+            .fold(T::NONE, T::union);
+        snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
+        snap.withered_hits = hits;
+    }
     if snap.has_cond(C::EnemyBlinded) {
         snap.blind_penalty = reduction.clamp(0., 0.80);
     }

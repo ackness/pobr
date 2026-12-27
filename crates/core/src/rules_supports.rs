@@ -25,6 +25,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     let windows = [
+        ("inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence", T::Player, F::WitherOnEntry, U::Flat, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
         ("support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms", T::BuffOwner, F::Intimidate, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
         ("enemies_intimidated_x_seconds_when_immobilised", T::Player, F::Intimidate, U::Flat, TM::NONE, V::SecondsSinceImmobilisingTarget),
         ("enemies_you_blind_have_no_crit_bonus_for_x_seconds", T::Player, F::NoExtraCritDamageTaken, U::Flat, TM::NONE, V::SecondsSinceBlindingTarget),

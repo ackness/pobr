@@ -1517,15 +1517,9 @@ fn resolve_5elem_hit(
     };
 
     let enemy_armour = build.scenario.enemy_armour.unwrap_or_default();
-    let mark_scale = p.mult(ModKey::MarkEffect, TagMask::MARK);
-    let base_dt_inc = e.inc(ModKey::EnemyDamageTaken, skill_ctx);
-    let mark_dt_inc = if snap.has_cond(ConditionKey::EnemyMarked) {
-        let with_mark = e.inc(ModKey::EnemyDamageTaken, skill_ctx | TagMask::MARK);
-        (with_mark - base_dt_inc) * mark_scale
-    } else {
-        0.0
-    };
-    let base_dt_more = e.more(ModKey::EnemyDamageTaken, skill_ctx);
+    let mark_scale = snap
+        .has_cond(ConditionKey::EnemyMarked)
+        .then(|| p.mult(ModKey::MarkEffect, TagMask::MARK));
     let lowest_elem_res = build.scenario.enemy_resists[1..=3]
         .iter()
         .copied()
@@ -1568,8 +1562,11 @@ fn resolve_5elem_hit(
         } else {
             0.0
         };
-        let dt_taken_mult =
-            (1.0 + (base_dt_inc + mark_dt_inc + broken_armour_dt) / 100.0).max(0.0) * base_dt_more;
+        let (_, taken, more, _) = e.agg(ModKey::EnemyDamageTaken, dt_ctx);
+        let mark = mark_scale.map_or(0., |scale| {
+            (e.inc(ModKey::EnemyDamageTaken, dt_ctx | TagMask::MARK) - taken) * scale
+        });
+        let dt_taken_mult = (1. + (taken + mark + broken_armour_dt) / 100.).max(0.) * more;
 
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;

@@ -145,12 +145,12 @@ pub(super) fn compute_ailments_dot(
     };
     let [fire_res, phys_res, chaos_res] =
         [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(res_m);
-    let (_, enemy_dt_inc, enemy_dt_more, _) = e.agg(ModKey::EnemyDamageTaken, skill_ctx);
-    let withered_eff = (1.0 + p.inc(ModKey::WitheredEffect, skill_ctx) / 100.0).max(0.0);
-    let withered_inc =
-        snap.var(ScenarioVar::WitheredStacks).clamp(0.0, 10.0) * (5.0 * withered_eff).floor();
-    let dt_m = (1.0 + enemy_dt_inc / 100.0).max(0.0) * enemy_dt_more;
-    let chaos_dt_m = (1.0 + (enemy_dt_inc + withered_inc) / 100.0).max(0.0) * enemy_dt_more;
+    let no_dot = flag(FlagId::DealNoDot);
+    let dt_m = if no_dot {
+        0.
+    } else {
+        e.mult(ModKey::EnemyDamageTaken, skill_ctx | TagMask::DOT)
+    };
     let threshold = build.scenario.enemy_ailment_threshold;
     let [mut hit_ign, mut hit_bld, mut psn_cap_best, mut psn_uncapped] = [0.0_f64; 4];
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
@@ -251,12 +251,12 @@ pub(super) fn compute_ailments_dot(
             hp_base
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
-        let hand_psn = if no_chaos || hand_aps <= 0.0 {
+        let hand_psn = if no_chaos || no_dot || hand_aps <= 0.0 {
             0.0
         } else if h.base_poison_dps > 0.0 {
             h.base_poison_dps
         } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let per_stack = psn_hit * 0.20 * psn_m * crit_ail * psn_f * chaos_res * chaos_dt_m;
+            let per_stack = psn_hit * 0.20 * psn_m * crit_ail * psn_f * chaos_res * dt_m;
             per_stack * (hand_aps * h.hit.hit_chance * hp_ch * poison_dur).min(poison_cap)
         } else {
             0.0
@@ -302,7 +302,7 @@ pub(super) fn compute_ailments_dot(
         (build.base_chaos_dot_dps
             * p.mult(ModKey::Damage, TagMask::CHAOS | TagMask::DOT | sp)
             * chaos_res
-            * chaos_dt_m)
+            * dt_m)
             .max(0.0)
     } else {
         0.0
@@ -323,6 +323,7 @@ pub(super) fn compute_ailments_dot(
         let ground = |kind| (per_pct * global.base(ModKey::GroundIgniteLifePct, kind)).max(0.);
         if !global.flag(FlagId::CannotIgnite, tag)
             && !global.flag(FlagId::DealNoElementalDamage, tag)
+            && !global.flag(FlagId::DealNoDot, tag)
         {
             if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
                 charm_ignite_dps = ground(TagMask::CHARM);
@@ -383,6 +384,12 @@ impl super::StageOutputs {
         let mult = |k| 100. * p.mult(k, T::NONE);
         put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
         put("slow", "effect_mult", mult(K::SlowEffectOnSelf), 100.);
+        put(
+            "withered",
+            "effect_mult",
+            100. * p.mult(K::SelfAilmentEffect, T::WITHER),
+            100.,
+        );
         rows
     }
 }
