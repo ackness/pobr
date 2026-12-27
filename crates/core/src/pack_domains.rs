@@ -1,5 +1,57 @@
 use serde::{Deserialize, Serialize};
 
+// The same fields are required from a verified client pack. Defaults serve
+// standalone calculations (no pack), such as the small CLI/SDK examples.
+macro_rules! game_constants {
+    ($($name:ident = $default:expr,)+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        pub struct GameConstants {
+            $(pub $name: f64,)+
+        }
+        impl Default for GameConstants {
+            fn default() -> Self {
+                Self { $($name: $default,)+ }
+            }
+        }
+        impl GameConstants {
+            pub fn validate(&self) -> Result<(), String> {
+                $(if !(self.$name > 0. && self.$name.is_finite()) {
+                    return Err(concat!("invalid game constant: ", stringify!($name)).into());
+                })+
+                (self.culling_strike_normal_threshold < 100. &&
+                 self.culling_strike_magic_threshold < 100. &&
+                 self.culling_strike_rare_threshold < 100. &&
+                 self.culling_strike_unique_threshold < 100.)
+                    .ok_or_else(|| "invalid culling thresholds".into())
+            }
+        }
+    };
+}
+
+game_constants! {
+    passive_tree_jewel_distance_multiplier = 0.84,
+    base_maximum_rage = 30.,
+    base_rage_loss_delay_ms = 4000.,
+    base_rage_loss_per_minute = 300.,
+    base_ward_regeneration_percent_per_minute = 300.,
+    culling_strike_normal_threshold = 35.,
+    culling_strike_magic_threshold = 20.,
+    culling_strike_rare_threshold = 10.,
+    culling_strike_unique_threshold = 5.,
+    ignite_hit_damage_percent_per_minute = 1200.,
+    ignite_chance_multiplier = 20.,
+    base_ignite_duration = 5.,
+    base_flammability_duration = 8.,
+    shock_chance_multiplier = 25.,
+    base_shock_magnitude = 20.,
+    base_shock_duration = 8.,
+    freeze_duration = 4.,
+    base_chill_duration = 8.,
+    poison_hit_damage_percent_per_minute = 1200.,
+    base_poison_duration = 4.,
+}
+
 /// Passive skill tree node compiled from `facts/passives.json` + `PassiveSkills.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassiveNodeRecord {

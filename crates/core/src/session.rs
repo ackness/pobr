@@ -796,7 +796,7 @@ fn project_metric(
         MetricId::StunThreshold => out.survival.stun_threshold,
         MetricId::AilmentThreshold => out.survival.ailment_threshold,
         MetricId::FreezeThreshold => out.survival.freeze_threshold,
-        MetricId::MaxRage => player.eval(K::MaxRage, T::NONE, 30.).max(0.),
+        MetricId::MaxRage => out.snapshot.max_rage,
         MetricId::CritDamageReduction => {
             if player.flag(crate::FlagId::NoExtraCritDamageTaken, T::NONE) {
                 100.

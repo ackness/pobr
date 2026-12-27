@@ -258,7 +258,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_cost_base_life_equal_to_base_mana", K::Flag(F::MatchManaCostWithLife), FLAG, TM::NONE),
         ("skills_deal_you_x%_of_mana_cost_as_physical_damage", K::SelfHitFromManaCost, PERCENT, TM::NONE),
         ("infusion_duration_+%", K::InfusionDuration, INC, TM::NONE),
-        ("rage_decay_speed_+%", K::Unmodeled, INC, TM::NONE),
+        ("rage_decay_speed_+%", K::RageDecay, INC, TM::NONE),
         ("energy_generated_+%", K::MetaEnergyGen, INC, TM::TRIGGERED),
         ("active_skill_energy_generated_+%_final", K::MetaEnergyGen, MORE, TM::TRIGGERED),
         ("remnant_effect_+%", K::RemnantEffect, INC, TM::NONE),
@@ -705,6 +705,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let per_var = [
         ("physical_damage_+%_per_10_rage", K::Damage, TM::PHYS, V::Rage, 10.0, None),
+        ("stun_threshold_+%_per_rage", K::StunThreshold, TM::NONE, V::Rage, 1.0, None),
+        ("spell_damage_+%_per_rage", K::Damage, TM::SPELL, V::Rage, 1.0, None),
         ("armour_+%_per_rage", K::Armour, TM::NONE, V::Rage, 1.0, None),
         ("fire_damage_+%_per_rage", K::Damage, TM::FIRE, V::Rage, 1.0, None),
         ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),

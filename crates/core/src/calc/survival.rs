@@ -107,13 +107,26 @@ fn class_base_attributes(class_name: &str) -> (f64, f64, f64) {
 pub(super) fn evaluate_survival(
     build: &BuildSpec,
     actors: &ActorInputs,
+    mut snap: StatSnapshot,
     items: Vec<flasks::Equipped<'_>>,
     buffs: &[BuffInput],
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
     let mods = &actors.mods;
-    let mut snap = StatSnapshot::from_build(build);
+    snap.max_rage = mods
+        .view(TargetSel::Player, &snap)
+        .eval(K::MaxRage, TM::NONE, snap.constants.base_maximum_rage)
+        .floor()
+        .max(0.);
+    if let Some(rage) = snap.vars.get_mut(&crate::ScenarioVar::Rage) {
+        *rage = rage.floor().clamp(0., snap.max_rage);
+        if *rage == snap.max_rage {
+            snap.conditions.insert(ConditionKey::AtMaxRage);
+        } else {
+            snap.conditions.remove(&ConditionKey::AtMaxRage);
+        }
+    }
 
     let mut defs = [[0.0_f64; 3]; 6];
     for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
@@ -629,12 +642,15 @@ pub(super) fn evaluate_survival(
     let mana_degen = max_mana * (v.eval(K::ManaDegenPct, none, 0.0).max(0.0) / 100.0);
     let recovery = v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate;
     let mana_regen = (recovery - mana_degen).max(0.);
-    let ward_regen = v.eval(K::WardRegen, none, 0.05 * max_ward)
-        + if v.flag(F::ManaRegenAlsoWard, none) {
-            recovery
-        } else {
-            0.
-        };
+    let ward_regen = v.eval(
+        K::WardRegen,
+        none,
+        max_ward * snap.constants.base_ward_regeneration_percent_per_minute / 6000.,
+    ) + if v.flag(F::ManaRegenAlsoWard, none) {
+        recovery
+    } else {
+        0.
+    };
 
     let mut eff_enemy_acc = snap.enemy_rating(build.scenario.enemy_accuracy);
     if v.flag(F::EnemyAccuracyFalloff, none) {

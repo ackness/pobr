@@ -51,7 +51,8 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 8);
+    assert_eq!(pack.meta.schema_version, 9);
+    assert_eq!(pack.constants, Default::default());
     assert_eq!(pack.jewel_radii["Medium"], [966, 924, 1176]);
     for (id, cap) in [
         ("SupportCombustionPlayer", 40),

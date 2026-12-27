@@ -588,6 +588,7 @@ fn compile_game_pack_inner(
         named_grants,
         jewel_slots: Vec::new(),
         jewel_radii: BTreeMap::new(),
+        constants: compile_constants(zip, root_manifest)?,
         gem_effects,
     };
     compile_jewels(
@@ -986,6 +987,32 @@ struct PassiveGraphIdRow {
     graph_id: u32,
 }
 
+fn compile_constants(
+    zip: &SafeZip,
+    manifest: &RootManifest,
+) -> Result<pobr_core::pack_domains::GameConstants, String> {
+    use serde::de::value::{Error, MapDeserializer};
+    let table: TableDoc<GameConstant> =
+        verified_json(zip, manifest, "facts/tables/GameConstants.json")?;
+    let mut values = BTreeMap::new();
+    for row in table.rows {
+        let c = row.values;
+        if c.divisor <= 0
+            || values
+                .insert(c.id, f64::from(c.value) / f64::from(c.divisor))
+                .is_some()
+        {
+            return Err(format!("invalid GameConstants row {}", row.row));
+        }
+    }
+    let rules = pobr_core::pack_domains::GameConstants::deserialize(
+        MapDeserializer::<_, Error>::new(values.into_iter()),
+    )
+    .map_err(|e| format!("GameConstants: {e}"))?;
+    rules.validate()?;
+    Ok(rules)
+}
+
 fn compile_jewels(
     pack: &mut GamePack,
     zip: &SafeZip,
@@ -997,17 +1024,11 @@ fn compile_jewels(
         return Ok(());
     }
     let doc: PassiveTreeSuppDoc = verified_json(zip, manifest, PATH)?;
-    let constants: TableDoc<GameConstant> =
-        verified_json(zip, manifest, "facts/tables/GameConstants.json")?;
-    let scale = constants
-        .rows
-        .into_iter()
-        .map(|r| r.values)
-        .find(|c| c.id == "PassiveTreeJewelDistanceMultiplier" && c.divisor > 0 && c.value > 0)
-        .ok_or("missing jewel distance multiplier")?;
     let project = |raw| {
-        let v = i64::from(raw) * i64::from(scale.value) / i64::from(scale.divisor);
-        u16::try_from(v).map_err(|_| "jewel distance out of range")
+        let v = f64::from(raw) * pack.constants.passive_tree_jewel_distance_multiplier;
+        (v > 0. && v <= f64::from(u16::MAX))
+            .then(|| v.round() as u16)
+            .ok_or("invalid jewel distance")
     };
     for r in doc.radii.rows {
         let v = r.values;

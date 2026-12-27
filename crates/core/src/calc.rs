@@ -544,9 +544,16 @@ pub(crate) fn evaluate_pipeline(
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
-    let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx);
-    let (mut survival, mut snap, flasks) =
-        survival::evaluate_survival(build, &actors, flasks, &buffs, &mut resolved.coverage_gate);
+    let initial = StatSnapshot::from_build(build, pack);
+    let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial);
+    let (mut survival, mut snap, flasks) = survival::evaluate_survival(
+        build,
+        &actors,
+        initial,
+        flasks,
+        &buffs,
+        &mut resolved.coverage_gate,
+    );
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
         let row = buff.settle(
@@ -680,11 +687,15 @@ pub(crate) fn evaluate_pipeline(
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
     if raw_dps > 0.0 {
         let p_cull = actors.mods.view(TargetSel::Player, &snap);
-        let cull_thresh = if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
-            0.05
+        let cull_thresh = if snap.has_cond(ConditionKey::EnemyRare) {
+            snap.constants.culling_strike_rare_threshold
+        } else if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
+            snap.constants.culling_strike_unique_threshold
+        } else if snap.has_cond(ConditionKey::EnemyMagic) {
+            snap.constants.culling_strike_magic_threshold
         } else {
-            0.35
-        };
+            snap.constants.culling_strike_normal_threshold
+        } / 100.;
         if p_cull.flag(FlagId::CullingStrike, skill_ctx) {
             raw_dps /= 1.0 - cull_thresh;
         } else if p_cull.flag(FlagId::CritCullingStrike, skill_ctx)
@@ -900,9 +911,9 @@ fn stage2_actor_inputs(
     resolved: &mut ResolvedBuild,
     pack: Option<&crate::GamePack>,
     ctx: TagMask,
+    init_snap: &StatSnapshot,
 ) -> ActorInputs {
     let mut archon = None;
-    let init_snap = StatSnapshot::from_build(build);
     let mut mods = ModStore::default();
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
@@ -1129,7 +1140,7 @@ fn stage2_actor_inputs(
                 if local_proc && (is_squire_pkt || build.weapons.len() != 1) {
                     reject("unexecuted_mod_key");
                 } else if *t == TargetSel::SelfItem && !local_proc {
-                    if let Some(ev) = eval_tags(val, tags, &init_snap) {
+                    if let Some(ev) = eval_tags(val, tags, init_snap) {
                         let dst_map = if is_squire_pkt {
                             &mut squire_local_w
                         } else {
@@ -1207,8 +1218,8 @@ fn stage2_actor_inputs(
                 let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
                 if *t == TargetSel::SelfItem && has_weapon {
                     if let (Some(a), Some(b)) = (
-                        eval_tags(lo, tags, &init_snap),
-                        eval_tags(hi, tags, &init_snap),
+                        eval_tags(lo, tags, init_snap),
+                        eval_tags(hi, tags, init_snap),
                     ) {
                         let dst_map = if is_squire_pkt {
                             &mut squire_local_w
@@ -1257,7 +1268,7 @@ fn stage2_actor_inputs(
                 ratio_slot,
                 tags,
             } => {
-                if let Some(eff) = eval_tags(slot_v(*ratio_slot), tags, &init_snap) {
+                if let Some(eff) = eval_tags(slot_v(*ratio_slot), tags, init_snap) {
                     rally_ratios.push(eff / 100.0);
                 }
             }
@@ -1576,12 +1587,11 @@ fn resolve_5elem_hit(
         (post_min[4], post_max[4]) = (0.0, 0.0);
     }
 
-    let max_rage = p.eval(ModKey::MaxRage, TagMask::NONE, 30.0).max(0.0);
     let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
     let rage_more = if is_spell {
         1.0
     } else {
-        1.0 + snap.var(ScenarioVar::Rage).clamp(0.0, max_rage) * rage_eff / 100.0
+        1.0 + snap.var(ScenarioVar::Rage) * rage_eff / 100.0
     };
     let proj_speed_dmg_inc = if (skill_ctx.matches(TagMask::PROJECTILE, TagMask::NONE)
         && p.flag(FlagId::ProjSpeedToDamage, skill_ctx))

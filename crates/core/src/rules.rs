@@ -893,6 +893,8 @@ pub enum ModKey {
     ParryBoostDuration,
     EchoChance,
     RageRetention,
+    RageDecay,
+    RageLossDelay,
     WarcryPower,
     ExertedAttacks,
     GloryGen,

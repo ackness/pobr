@@ -1898,6 +1898,8 @@ export const messages = {
     "击中并点燃时额外获得的怒火",
     "擊中並點燃時額外獲得的盛怒",
   ],
+  "local.rage_loss_per_second": ["Inherent Rage loss per second", "每秒自然流失的怒火", "每秒自然流失的盛怒"],
+  "local.rage_loss_delay_seconds": ["Delay before Rage loss", "怒火开始流失前的时间", "盛怒開始流失前的時間"],
   "local.rage_per_second": ["Rage per second", "每秒获得的怒火", "每秒獲得的盛怒"],
   "shot.path": ["Projectile path", "投射物路径", "投射物路徑"],
   "shot.specify": ["Set previous hits", "指定之前的命中", "指定先前的擊中"],

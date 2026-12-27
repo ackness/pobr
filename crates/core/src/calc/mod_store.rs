@@ -13,6 +13,8 @@ use crate::rules::{
 /// evaluate `PerStat` / `InvPerStat` / `PercentStat` / `StatThresh` cleanly in one pass.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatSnapshot {
+    pub constants: crate::pack_domains::GameConstants,
+    pub max_rage: f64,
     pub level: f64,
     pub strength: f64,
     pub dexterity: f64,
@@ -88,7 +90,7 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
 };
 
 impl StatSnapshot {
-    pub(crate) fn from_build(build: &BuildSpec) -> Self {
+    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
         let mut conditions = build.scenario.conditions.clone();
         if build.scenario.explicit_enemy_poisoned.unwrap_or_else(|| {
             build
@@ -118,6 +120,7 @@ impl StatSnapshot {
             conditions.insert(EnemyArmourBroken);
         }
         Self {
+            constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
             level: f64::from(build.level),
             max_life: build.base_life,
@@ -220,10 +223,7 @@ impl StatSnapshot {
         let distance = p.base(ModKey::UseThreshold, T::MOVE);
         let cost = p.base(ModKey::UseThreshold, T::RAGE);
         let retain = (p.base(ModKey::RageRetention, T::NONE) / 100.).clamp(0., 1.);
-        let rage = self
-            .var(V::Rage)
-            .floor()
-            .clamp(0., p.eval(ModKey::MaxRage, T::NONE, 30.).max(0.));
+        let rage = self.var(V::Rage);
         if distance > 0.
             && let Some(&moved) = self.vars.get(&V::MetresMovedDuringSkill)
         {

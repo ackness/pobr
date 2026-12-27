@@ -336,6 +336,7 @@ fn codex_minion_and_pack_validation_regressions() {
         named_grants: vec![],
         jewel_slots: vec![],
         jewel_radii: Default::default(),
+        constants: Default::default(),
         gem_effects: vec![],
     };
     let bad_json = serde_json::to_vec(&bad_pack).unwrap();

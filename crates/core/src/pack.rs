@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 8;
+pub const PACK_SCHEMA_VERSION: u32 = 9;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -258,6 +258,7 @@ pub struct GamePack {
     pub jewel_slots: Vec<(u32, u32)>,
     /// Native size ID -> [radius, ring inner, ring outer] in passive tree coordinates.
     pub jewel_radii: BTreeMap<String, [u16; 3]>,
+    pub constants: crate::pack_domains::GameConstants,
     /// `BaseItemTypes.Id` (gem) or `ActiveSkills.Id` -> primary `GrantedEffects.Id`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gem_effects: Vec<(String, String)>,
@@ -311,6 +312,7 @@ impl GamePack {
             .iter()
             .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
             .ok_or("non-finite skill_sets constant_stats")?;
+        pack.constants.validate()?;
         pack.sort_for_lookup();
         pack.class_overrides
             .values()

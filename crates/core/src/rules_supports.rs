@@ -332,6 +332,17 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     reg_all(reg, T::Enemy, &[
         ("enemy_damage_+%_final_from_curse", K::Damage, MORE, TM::NONE),
     ])?;
+    reg.register_single(
+        "support_rage_attack_speed_+%_while_not_at_maximum_rage",
+        vec![mt(
+            T::SupportedSkill,
+            K::Speed,
+            M::Inc,
+            U::PercentPoints,
+            TM::ATTACK,
+            vec![Tag::Cond(C::AtMaxRage, true)],
+        )],
+    )?;
     // Defy II: exact Lucky attack damage while surrounded (`(min + 2*max)/3` via `[min, max]`!)
     reg.register_single(
         "attack_damage_is_lucky_if_surrounded",

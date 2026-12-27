@@ -342,11 +342,27 @@ impl ModView<'_> {
                 row.insert(name.into(), value);
             }
         }
+        let decay = self.mult(K::RageDecay, T::NONE);
+        let delay = self.base(K::RageLossDelay, T::NONE);
+        let rate = self.mult(K::RageLossDelay, T::NONE);
+        if decay != 1. || delay != 0. || rate != 1. || self.snap.var(V::Rage) > 0. {
+            let rules = &self.snap.constants;
+            let loss = rules.base_rage_loss_per_minute / 60. * decay.max(0.);
+            row.insert(
+                "rage_loss_per_second".into(),
+                if rate > 0. { loss } else { 0. },
+            );
+            if rate > 0. {
+                row.insert(
+                    "rage_loss_delay_seconds".into(),
+                    (rules.base_rage_loss_delay_ms / 1000. + delay).max(0.) / rate,
+                );
+            }
+        }
         let max_chance = self.base(K::MaxRageOnGain, ctx).clamp(0., 100.) / 100.;
         if max_chance > 0. {
             row.insert("max_rage_on_gain_pct".into(), 100. * max_chance);
-            let room =
-                (self.eval(K::MaxRage, T::NONE, 30.) - self.snap.var(V::Rage).max(0.)).max(0.);
+            let room = self.snap.max_rage - self.snap.var(V::Rage);
             if gain > 0. {
                 row.insert(
                     "expected_rage_gained".into(),

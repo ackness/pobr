@@ -76,6 +76,40 @@ fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
 }
 
 #[test]
+fn rage_uses_one_cap_and_culling_uses_the_actual_enemy_rarity() {
+    use pobr_core::{ConditionKey::*, ScenarioVar::Rage};
+    let mut b = weapon_build(
+        100.,
+        &[
+            ("kill_enemy_on_hit_if_under_10%_life", 1.),
+            ("maximum_rage", 10.),
+            ("rage_decay_speed_+%", -20.),
+            ("rage_loss_delay_ms_+", 1000.),
+            ("rage_loss_delay_recovery_rate_+%", 100.),
+            ("stun_threshold_+%_per_rage", 2.),
+            (
+                "support_rage_attack_speed_+%_while_not_at_maximum_rage",
+                10.,
+            ),
+        ],
+    );
+    for (rarity, threshold, rage, speed) in [(EnemyRare, 0.1, 41., 1.), (EnemyMagic, 0.2, 39., 1.1)]
+    {
+        b.scenario.conditions = [rarity].into();
+        b.scenario.vars.insert(Rage, rage);
+        let r = eval_build(b.clone(), &[CombinedDps, StunThreshold]);
+        assert_complete(&r);
+        approx(
+            r.metrics[&CombinedDps],
+            (100. + rage.min(40.)) * speed / (1. - threshold),
+        );
+        approx(r.metrics[&StunThreshold], 1000. + 20. * rage.min(40.));
+        approx(r.skill_use["rage_loss_per_second"], 4.);
+        approx(r.skill_use["rage_loss_delay_seconds"], 2.5);
+    }
+}
+
+#[test]
 fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     use pobr_core::ScenarioVar::*;
     let Some(pack) = common::load_pack() else {

@@ -1,12 +1,5 @@
 //! Stage 5: per-hit Ignite, Bleed, Poison, and Shock calculations using orthogonal `ModStore`.
 //!
-//! Aligns with PoE2 1.0 ailment rules:
-//! - Ignite (20%/s, 5s) & Shock (20% base) use threshold-derived chances (`20x` / `25x`).
-//! - Bleed (15%/s baseline; 30%/s when aggravated/moving — preserves existing unit tests via
-//!   aggravate chance) & Poison (20%/s, 4s, stackable up to `1 + PoisonStackLimit`) use intrinsic
-//!   chances.
-//! - `FlagId::AllDamageCanPoison` lets all 5 damage types contribute to Poison base hit.
-
 use std::collections::BTreeMap;
 
 use super::mod_store::StatSnapshot;
@@ -72,13 +65,17 @@ impl super::ModView<'_> {
             return (0., 0.);
         }
         let speed = self.mult(ModKey::AilmentFaster, tag).max(0.01);
+        let rules = &self.snap.constants;
         let dps = fire
-            * 0.2
+            * (rules.ignite_hit_damage_percent_per_minute / 6000.)
             * self.mult(ModKey::AilmentEffect, tag)
             * speed
             * self.dot_resist(enemy, build, ctx, DamageType::Fire)
             * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::DOT | TagMask::FIRE);
-        (dps, 5. * self.mult(ModKey::AilmentDuration, tag) / speed)
+        (
+            dps,
+            rules.base_ignite_duration * self.mult(ModKey::AilmentDuration, tag) / speed,
+        )
     }
 
     pub(super) fn freeze_buildup(self, ctx: TagMask) -> f64 {
@@ -90,16 +87,11 @@ impl super::ModView<'_> {
     }
 }
 
-fn threshold_chance(
-    hit: f64,
-    threshold: Option<f64>,
-    mult: f64,
-    (base, inc, more): (f64, f64, f64),
-) -> f64 {
+fn buildup(hit: f64, threshold: Option<f64>, mult: f64, (base, inc, more): (f64, f64, f64)) -> f64 {
     let from_hit = threshold
         .filter(|&t| t > 0.0 && hit > 0.0)
         .map_or(0.0, |t| hit / t * mult);
-    (((from_hit + base) * (1.0 + inc / 100.0).max(0.0) * more.max(0.0)).clamp(0.0, 100.0)) / 100.0
+    (from_hit + base).max(0.) * (1.0 + inc / 100.0).max(0.0) * more.max(0.0)
 }
 
 pub(super) fn compute_ailments_dot(
@@ -114,7 +106,10 @@ pub(super) fn compute_ailments_dot(
         actors.mods.view(TargetSel::Player, snap),
         actors.mods.view(TargetSel::Enemy, snap),
     );
-    let skill_ctx = super::build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
+    let c = &snap.constants;
+    let ignite_rate = c.ignite_hit_damage_percent_per_minute / 6000.;
+    let poison_rate = c.poison_hit_damage_percent_per_minute / 6000.;
+    let skill_ctx = hits.skill_ctx;
     let dmg_ctx = |t| skill_ctx | TagMask::AILMENT | TagMask::DAMAGING_AILMENT | t;
     let [ign_ctx, bld_ctx, psn_ctx] =
         [TagMask::IGNITE, TagMask::BLEED, TagMask::POISON].map(dmg_ctx);
@@ -133,7 +128,8 @@ pub(super) fn compute_ailments_dot(
     let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, skill_ctx);
     let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
     let (bleed_base, bleed_inc, bleed_more) = ch3(bld_ctx);
-    let raw_poison = threshold_chance(0.0, None, 0.0, ch3(psn_ctx));
+    let chance = |v: f64| v.min(100.) / 100.;
+    let raw_poison = chance(buildup(0., None, 0., ch3(psn_ctx)));
     let flag = |f| p.flag(f, skill_ctx);
     let [
         b2p,
@@ -156,12 +152,12 @@ pub(super) fn compute_ailments_dot(
     ]
     .map(flag);
     let eff_bp = |local_bld: f64| {
-        let rb = threshold_chance(
-            0.0,
+        let rb = chance(buildup(
+            0.,
             None,
-            0.0,
+            0.,
             (bleed_base + local_bld, bleed_inc, bleed_more),
-        );
+        ));
         match (b2p, p2b) {
             (true, false) => (0.0, (raw_poison + rb).clamp(0.0, 1.0)),
             (false, true) => ((rb + raw_poison).clamp(0.0, 1.0), 0.0),
@@ -178,18 +174,18 @@ pub(super) fn compute_ailments_dot(
         1.0 + (p.eval(ModKey::AggravateBleedChance, bld_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
     let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
     let duration = |base: f64, tags| (base * p.mult(ModKey::AilmentDuration, tags)).max(0.);
-    let poison_dur = duration(4., psn_ctx) / psn_f;
+    let poison_dur = duration(c.base_poison_duration, psn_ctx) / psn_f;
     let bleed_duration = duration(5., bld_ctx) / bld_f;
-    let ignite_duration = duration(5., ign_ctx) / ign_f;
+    let ignite_duration = duration(c.base_ignite_duration, ign_ctx) / ign_f;
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
     let control = |tag| skill_ctx | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT | tag;
-    let shock_duration = duration(8., control(TagMask::SHOCK));
-    let freeze_duration = duration(4., control(TagMask::FREEZE));
-    let chill_duration = duration(8., control(TagMask::CHILL));
-    if ignite_duration != 5. {
+    let shock_duration = duration(c.base_shock_duration, control(TagMask::SHOCK));
+    let freeze_duration = duration(c.freeze_duration, control(TagMask::FREEZE));
+    let chill_duration = duration(c.base_chill_duration, control(TagMask::CHILL));
+    if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);
     }
-    if chill_duration != 8. {
+    if chill_duration != c.base_chill_duration {
         report.insert("chill_duration_seconds".into(), chill_duration);
     }
     let [fire_res, phys_res, chaos_res] =
@@ -227,22 +223,18 @@ pub(super) fn compute_ailments_dot(
                     h.hit.damaging_min[1] + if lit_ign { h.hit.damaging_min[3] } else { 0.0 };
                 let ign_max =
                     h.hit.damaging_max[1] + if lit_ign { h.hit.damaging_max[3] } else { 0.0 };
-                let raw_flam = |hit: f64| -> f64 {
-                    let from_hit = threshold
-                        .filter(|&t| t > 0.0 && hit > 0.0)
-                        .map_or(0.0, |t| hit / t * 20.0);
-                    let (b, i, m) = ignite_terms;
-                    ((from_hit + b) * (1.0 + i / 100.0).max(0.0) * m.max(0.0)).max(0.0)
-                };
+                let raw_flam =
+                    |hit| buildup(hit, threshold, c.ignite_chance_multiplier, ignite_terms);
                 let avg_nc = (ign_min + ign_max) * 0.5;
                 let flam_nc = raw_flam(avg_nc);
                 let flam_cr = raw_flam(avg_nc * h.hit.crit_mult);
                 let avg_flam = flam_nc * (1.0 - crit_on_hit) + flam_cr * crit_on_hit;
                 let eff_aps = build.hit_rate_override.unwrap_or(hand_aps);
                 let hit_rate = h.hit.hit_chance * eff_aps * hits.shotgun_mult.max(1.0);
-                let other_flam = avg_flam * (hit_rate * 8.0 - 1.0).max(0.0);
-                let ch_nc = ((flam_nc + other_flam).clamp(0.0, 100.0)) / 100.0;
-                let ch_cr = ((flam_cr + other_flam).clamp(0.0, 100.0)) / 100.0;
+                let other_flam =
+                    avg_flam * (hit_rate * c.base_flammability_duration - 1.0).max(0.0);
+                let ch_nc = chance(flam_nc + other_flam);
+                let ch_cr = chance(flam_cr + other_flam);
                 let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
                 ign_ch = ign_ch.max(ch);
                 let ign_stacks = hit_rate * ch * ignite_duration;
@@ -267,7 +259,7 @@ pub(super) fn compute_ailments_dot(
                     let active_ign = ign_stacks.min(1.0);
                     hit_ign = hit_ign.max(
                         base_val
-                            * 0.20
+                            * ignite_rate
                             * ign_m
                             * crit_ail_eff
                             * ign_f
@@ -277,10 +269,16 @@ pub(super) fn compute_ailments_dot(
                     );
                 }
             } else {
-                let ch = threshold_chance(ignite_base, threshold, 20.0, ignite_terms);
+                let ch = chance(buildup(
+                    ignite_base,
+                    threshold,
+                    c.ignite_chance_multiplier,
+                    ignite_terms,
+                ));
                 ign_ch = ign_ch.max(ch);
-                hit_ign = hit_ign
-                    .max(ignite_base * 0.20 * ign_m * crit_ail * ign_f * fire_res * dt_m * ch);
+                hit_ign = hit_ign.max(
+                    ignite_base * ignite_rate * ign_m * crit_ail * ign_f * fire_res * dt_m * ch,
+                );
             }
         }
         let (hb_ch, hp_base) = eff_bp(h.local_bleed_chance);
@@ -306,7 +304,7 @@ pub(super) fn compute_ailments_dot(
         } else if h.base_poison_dps > 0.0 {
             h.base_poison_dps
         } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let per_stack = psn_hit * 0.20 * psn_m * crit_ail * psn_f * chaos_res * dt_m;
+            let per_stack = psn_hit * poison_rate * psn_m * crit_ail * psn_f * chaos_res * dt_m;
             per_stack * (hand_aps * h.hit.hit_chance * hp_ch * poison_dur).min(poison_cap)
         } else {
             0.0
@@ -325,10 +323,15 @@ pub(super) fn compute_ailments_dot(
                 0.0
             };
         if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
-            let ch = threshold_chance(shk_base, threshold, 25.0, shock_terms);
+            let ch = chance(buildup(
+                shk_base,
+                threshold,
+                c.shock_chance_multiplier,
+                shock_terms,
+            ));
             shk_ch = shk_ch.max(ch);
             if ch > 0.0 {
-                shk_eff = shk_eff.max((0.20 * shk_m).clamp(0.0, 1.0));
+                shk_eff = shk_eff.max((c.base_shock_magnitude / 100. * shk_m).clamp(0.0, 1.0));
             }
         }
     }
