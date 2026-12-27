@@ -1062,6 +1062,9 @@ fn stage2_actor_inputs(
                     ModKey::WallLength | ModKey::Flag(FlagId::WallOnFissure) => {
                         matches!(resolved.action, Some(Action::Wall(_))) && ctx.matches(*req, *exc)
                     }
+                    ModKey::DecayConsumption | ModKey::DecayBonusDps => {
+                        is_src && has_mod(ModKey::Damage, TagMask::DOT | TagMask::CHAOS, true)
+                    }
                     ModKey::BaseFissures | ModKey::ExtraFissures if is_src => {
                         ctx.matches(*req, *exc)
                     }

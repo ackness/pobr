@@ -29,6 +29,10 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
     ])?;
+    group(&[
+        ("base_decay_to_consume_per_minute", K::DecayConsumption, PER_MINUTE, TM::DOT, None),
+        ("base_chaos_damage_to_deal_per_minute_if_target_has_decay", K::DecayBonusDps, PER_MINUTE, TM::DOT, None),
+    ])?;
     let infused = || Some(Tag::Cond(C::LightningInfused, false));
     group(&[
         ("active_skill_consumes_a_lightning_infusion", K::InfusionUse, FLAT, TM::SPELL, infused()),
@@ -235,6 +239,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_deadly_heralds_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_decay_damage_+%_final", K::Damage, MORE, TM::NONE),
+        ("support_decay_decay_inflicted_+%_final", K::Decay, MORE, TM::NONE),
+        ("base_decay_to_inflict_per_minute", K::Decay, PER_MINUTE, TM::DOT),
+        ("base_chaos_damage_to_deal_per_minute", K::Damage, PER_MINUTE, TM::CHAOS | TM::DOT),
         ("support_reduced_duration_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_minion_pact_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_trap_damage_+%_final", K::Damage, MORE, TM::TRAP),

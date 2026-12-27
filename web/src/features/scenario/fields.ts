@@ -18,6 +18,7 @@ export const SCENARIO_VARS = [
   "rage",
   "demon_flame_stacks",
   "withered_stacks",
+  "external_decay_per_second",
   "critical_weakness_stacks",
   "poison_stacks_on_enemy",
   "curses_on_enemy",

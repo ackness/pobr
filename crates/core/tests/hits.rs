@@ -1016,6 +1016,51 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
 }
 
 #[test]
+fn decay_is_a_resource_not_a_damaging_ailment() {
+    let Some(pack) = load_pack() else { return };
+    let run = |b| {
+        eval_pack(
+            &pack,
+            b,
+            &[CombinedDps, HitDps, SkillDurationSec, IgniteMult],
+        )
+    };
+    let mut b = skill("ProfaneRitualPlayer", 20);
+    b.packets
+        .push(passive_pkt("decay", &[("decay_inflicted_+%", 50.)]));
+    let r = run(b.clone());
+    approx(r.metrics[&CombinedDps], 39130. / 60.);
+    approx(r.metrics[&IgniteMult], 1.);
+    approx(r.skill_use["decay_per_second"], 19565. / 60. * 1.5);
+    b.linked_supports.push("SupportDecayPlayer".into());
+    let r = run(b);
+    approx(r.metrics[&CombinedDps], 39130. / 60. * 0.75);
+    approx(r.skill_use["decay_per_second"], 19565. / 60. * 3.);
+    let r = run(skill("EssenceDrainPlayer", 20));
+    approx(r.metrics[&CombinedDps], r.metrics[&HitDps] + 27288. / 60.);
+    approx(r.skill_use["decay_per_second"], 13644. / 60.);
+    approx(r.metrics[&SkillDurationSec], 4.);
+    let mut b = physical(100.);
+    b.active_buffs.push(level_20("HeraldOfChayulaPlayer"));
+    let r = run(b);
+    approx(r.skill_use["decay_per_hit"], 108.);
+    approx(r.skill_use["decay_per_second"], 108.);
+    for coverage in [0., 0.5, 1., 2.] {
+        let mut consumer = skill("SoulExtractionPlayer", 20);
+        consumer.scenario.vars.insert(
+            ScenarioVar::ExternalDecayPerSecond,
+            coverage * 160087. / 60.,
+        );
+        let r = run(consumer);
+        approx(
+            r.metrics[&CombinedDps],
+            (9096. + 90958. * coverage.min(1.)) / 60.,
+        );
+    }
+    approx(r.metrics[&CombinedDps], 100.);
+}
+
+#[test]
 fn current_mana_and_high_mana_scale_their_own_spell_effects() {
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {

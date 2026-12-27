@@ -63,7 +63,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_time_of_need_gain_x_life|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
     "skill_leylines_damage_+%_final|skill_igneous_shield_grants_block_chance_+%|",
-    "herald_of_blood_bleeding_effect_granted_+%|",
+    "herald_of_blood_bleeding_effect_granted_+%|skill_grants_apply_X_decay_on_hit_with_non_herald_attacks|",
     "skill_grants_%_of_physical_hit_damage_you_deal_causes_additional_blood_loss|",
     "skill_grants_leech_%_blood_loss_of_target_on_kill|skill_grants_leech_life_equal_to_%_blood_loss_consumed|",
     "archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost|",
@@ -347,7 +347,6 @@ fn collect_skill_slots(
         .filter(|&(s, _)| {
             !skip_base
                 || (spell_channel(s).is_none()
-                    && s != "base_chaos_damage_to_deal_per_minute"
                     && !OFF_HAND_SHIELD_STATS.contains(&s)
                     && !MAIN_HAND_UNARMED_STATS.contains(&s))
         })
@@ -1472,15 +1471,6 @@ impl<'a> ResolveCtx<'a> {
             spell_max,
         } = damage_row(pack, rec);
         let skill_stat = |id: &str| stat_of(rec, selected_set, id);
-        let chaos_dot_pm = skill_stat("base_chaos_damage_to_deal_per_minute");
-        if chaos_dot_pm > 0.0 {
-            out.base_chaos_dot_dps = chaos_dot_pm / 60.0;
-            out.spell_dmg_applies_to_dot = selected_set.is_some_and(|s| {
-                s.implicit_stats
-                    .iter()
-                    .any(|k| k == "spell_damage_modifiers_apply_to_skill_dot")
-            });
-        }
         let fake_hit_poison = selected_set.is_some_and(|s| {
             s.implicit_stats.iter().any(|k| {
                 k == "display_fake_attack_hit_poison" || k == "display_fake_attack_hit_gas_poison"
@@ -1501,7 +1491,10 @@ impl<'a> ResolveCtx<'a> {
                     .spell_crit_chance
                     .map_or(0.0, |bp| f64::from(bp) / 100.0),
             });
-        } else if (is_no_dmg_set(selected_set) && !fake_hit_poison) || chaos_dot_pm > 0.0 {
+        } else if (is_no_dmg_set(selected_set) && !fake_hit_poison)
+            || skill_stat("base_chaos_damage_to_deal_per_minute") > 0.
+            || skill_stat("base_decay_to_inflict_per_minute") > 0.
+        {
             out.deals_no_damage = true;
             if rec.cast_time_ms > 0 {
                 out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
@@ -1608,6 +1601,27 @@ impl<'a> ResolveCtx<'a> {
                 return;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            // Some spells pair a primary hit with a separate debuff on the same target.
+            let scales = |s: &crate::SkillStatSetRecord| {
+                has_ci(
+                    &s.implicit_stats,
+                    "spell_damage_modifiers_apply_to_skill_dot",
+                )
+            };
+            out.spell_dmg_applies_to_dot = scales(set);
+            if rec.set_index == 0
+                && out.spell_base.is_some()
+                && has_ci(&set.skill_types, "DamageOverTime")
+                && let Some(dot) = pack
+                    .skill_set(eid, 1)
+                    .filter(|s| s.set_index == 1 && scales(s))
+                && let Some(lv) = pack.find_skill_level(eid, 1, rec.level)
+                && stat_of(lv, Some(dot), "base_chaos_damage_to_deal_per_minute") > 0.
+            {
+                out.spell_dmg_applies_to_dot = true;
+                slots.extend(collect_skill_slots(dot, &lv.level_stats, true));
+                slots.extend(dot.quality(i64::from(q)).map(|(id, v)| global_slot(id, v)));
+            }
             if let Some(rate) = &mut out.fixed_trigger_rate
                 && let Some(i) = slots
                     .iter()

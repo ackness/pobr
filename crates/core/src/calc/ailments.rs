@@ -15,6 +15,22 @@ use crate::rules::{FlagId, ModKey, ScenarioVar, TagMask, TargetSel};
 use crate::types::DamageType;
 
 impl super::ModView<'_> {
+    /// One sustained consumer on one target. Other skills supply an observed rate.
+    fn decay_bonus(self, report: &mut BTreeMap<String, f64>) -> f64 {
+        let drain = self.base(ModKey::DecayConsumption, TagMask::DOT);
+        if drain <= 0. {
+            return 0.;
+        }
+        let uptime = if self.snap.has_cond(crate::ConditionKey::EnemyAlwaysDecayed) {
+            1.
+        } else {
+            (self.snap.var(ScenarioVar::ExternalDecayPerSecond) / drain).clamp(0., 1.)
+        };
+        report.insert("decay_consumption_per_second".into(), drain);
+        report.insert("decay_uptime_pct".into(), 100. * uptime);
+        self.base(ModKey::DecayBonusDps, TagMask::DOT) * uptime
+    }
+
     fn dot_resist(self, e: Self, build: &BuildSpec, skill_ctx: TagMask, dt: DamageType) -> f64 {
         let mut r = build.scenario.enemy_resists[dt.idx()]
             + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
@@ -321,23 +337,40 @@ pub(super) fn compute_ailments_dot(
     } else {
         hit_ign
     };
+    let mut dot = TagMask::DOT | TagMask::CHAOS;
+    if build.spell_dmg_applies_to_dot {
+        dot |= TagMask::SPELL;
+    }
+    let base = build.base_chaos_dot_dps + p.base(ModKey::Damage, TagMask::DOT | TagMask::CHAOS);
     let chaos_dot_dps = if !no_chaos
+        && base > 0.
         && !(snap.elemental_archon && skill_ctx.matches(TagMask::SPELL, TagMask::NONE))
-        && build.base_chaos_dot_dps > 0.0
     {
-        let sp = if build.spell_dmg_applies_to_dot {
-            TagMask::SPELL
-        } else {
-            TagMask::NONE
-        };
-        (build.base_chaos_dot_dps
-            * p.mult(ModKey::Damage, TagMask::CHAOS | TagMask::DOT | sp)
-            * chaos_res
-            * dt_m)
-            .max(0.0)
+        let dps = (base + p.decay_bonus(report)) * p.mult(ModKey::Damage, dot) * chaos_res * dt_m;
+        report.insert("chaos_dot_dps".into(), dps);
+        dps.max(0.)
     } else {
-        0.0
+        0.
     };
+    if actors.mods.contains(ModKey::Decay) {
+        let mut per_second = p.eval(ModKey::Decay, dot, 0.).max(0.);
+        if skill_ctx.matches(TagMask::ATTACK, TagMask::HERALD | TagMask::SPELL)
+            && !build.deals_no_hit_damage
+            && !build.deals_no_damage
+        {
+            let per_hit = p.eval(ModKey::Decay, skill_ctx, 0.);
+            if per_hit > 0. {
+                report.insert("decay_per_hit".into(), per_hit);
+                per_second += rates.damage_per_second(
+                    build,
+                    hits.hands.iter().map(|h| per_hit * h.hit.hit_chance),
+                ) * hits.shotgun_mult;
+            }
+        }
+        if per_second > 0. {
+            report.insert("decay_per_second".into(), per_second);
+        }
+    }
     // Ground from equipment never inherits links from the selected skill.
     let mut charm_ignite_dps = 0.;
     if actors.mods.contains(ModKey::GroundIgniteLifePct) {

@@ -102,6 +102,8 @@ For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chain
 
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. For Rageforged, enter Rage before spending. Expected remaining Rage includes the chance to avoid spending it.
 
+**Decay** is a resource on the target. **Calcs** separates the selected skill’s Decay per hit or per second from Chaos damage over time. For a sustained consumer, enter **Decay per second from other sources** or select **Enemy always has Decay**. The extra damage applies for the fraction of consumption covered, capped at 100%. This estimate assumes one consumer on one target.
+
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
 
 With a rare-modifier stealing item equipped, set **Stolen rare modifiers** in **Config**. Choose the modifiers actually gained and enter seconds since each kill, or select **No active modifiers**. Leaving this unspecified keeps the effect unresolved. Use the player version of a modifier, which can differ from its monster counterpart. Effects expire at 60 seconds. Scripted effects and auras are excluded.
