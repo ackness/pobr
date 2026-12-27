@@ -4,6 +4,12 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
+## [0.2.0-rc.1] - 2026-12-27
+
+This is the first release candidate for the rewritten PoBR workbench. It runs locally. The stable website stays on its current deployment. Try a copy of your build and check the coverage report before comparing damage.
+
+这是新版 PoBR 工作台的首个候选版本，供本地试用。正式站点继续使用当前版本。建议用构筑副本测试，比较伤害前请先查看覆盖报告。
+
 ### Breaking changes
 
 - Use the matching v0.2 CLI, WASM and data archives together. The former data directory, installer, live-market CLI, checkpoint commands and standalone solvers are outside this release. Keep a v0.1.14 installation if you rely on those commands.
@@ -11,10 +17,17 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 - 请配套使用同一版本的 CLI、WASM 和数据包。新版本不提供旧数据目录、安装脚本、实时市集命令、检查点命令和独立求解器。依赖这些功能的用户请保留 v0.1.14。
 - 升级前请备份工作区，保留原始 PoB2 代码。建议用副本重新导入，核对武器组、技能和战斗条件。旧浏览器存储与内部数据包不保证能直接迁移。
 
+### Getting started
+
+- For the CLI, extract the archive for your platform and `pobr-data-v0.2.0-rc.1.tar.gz` into one directory. Run `./pobr doctor --pack game-pack.json` and `./pobr --skill list`. Check the archives against `SHA256SUMS`.
+- For the browser, serve the contents of `pobr-web-v0.2.0-rc.1.tar.gz` from the web root on localhost or HTTPS. The separate WASM archive is for integrations. See the [Web guide](https://github.com/ackness/pobr/blob/v0.2.0-rc.1/web/README.md).
+- 使用命令行时，请把对应平台的程序包和 `pobr-data-v0.2.0-rc.1.tar.gz` 解压到同一目录，用 `./pobr doctor --pack game-pack.json` 检查数据，运行 `./pobr --skill list` 查看帮助。下载后请按 `SHA256SUMS` 校验文件。
+- 使用网页版时，请把 `pobr-web-v0.2.0-rc.1.tar.gz` 解压到本地或 HTTPS 站点的根目录，通过 localhost 或 HTTPS 访问。网页已包含 WASM，单独的 WASM 包供开发者集成。
+
 ### Changed
 
 - The browser workbench and CLI share one Rust evaluator and planner. Compare gear, plan passive routes and inspect unresolved mechanics through the coverage report. Local WASM is the default.
-- In a private 100-build check, 64 saves had positive Combined DPS. The median absolute relative difference was 15.61% and 20 were within 5%. All 100 had unresolved inputs. This comparison measures agreement with the saves, not in-game accuracy.
+- In a private 100-build check, 64 saves had positive Combined DPS. The median absolute relative difference was 15.61% and 20 were within 5%. All 100 had unresolved inputs. These differences measure agreement with the saves. In-game accuracy remains unverified.
 - 浏览器工作台和 CLI 共用 Rust 计算与规划逻辑，可以比较装备、规划天赋路线，并查看未能计算的机制。网页默认在本地计算。
 - 在 100 份私有构筑中，64 份存档记录了正数综合 DPS。与存档相比，绝对相对偏差的中位数为 15.61%，其中 20 份在 5% 以内。100 份构筑都有未解决的输入。这些数值反映与存档的一致程度，不能当作游戏内准确率。
 
