@@ -8,6 +8,20 @@ use crate::rules::{
     TagMask as T,
 };
 
+// These native offsets describe events within a use. They do not set repeat speed.
+pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
+    use crate::UnitKind::{Decimetres, Milliseconds};
+    Some(match id {
+        "wall_expand_delay_ms" => ("wall_step_seconds", Milliseconds),
+        "slice_delay_ms" => ("slice_delay_seconds", Milliseconds),
+        "comet_fall_time_ms" => ("impact_delay_seconds", Milliseconds),
+        "aftershock_delay_ms" => ("aftershock_delay_seconds", Milliseconds),
+        "base_melee_dash_range" => ("base_dash_range_m", Decimetres),
+        "range_backflip_conditional_distance" => ("backstep_range_m", Decimetres),
+        _ => return None,
+    })
+}
+
 pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> {
     let mut group = |id, fields: &[&str]| {
         reg.register_multi(
@@ -55,6 +69,14 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
         ],
     )?;
     group(
+        P::Wave,
+        &[
+            "sunder_wave_radius_+_per_step",
+            "sunder_wave_max_steps",
+            "sunder_shockwave_limit_per_cascade",
+        ],
+    )?;
+    group(
         P::ShieldWall,
         &[
             "is_shield_barricade_segment",
@@ -73,6 +95,7 @@ pub(crate) enum Action {
     Power([f64; 3]),
     Flame([f64; 6]),
     Wall([f64; 5]),
+    Wave([f64; 3]),
 }
 
 impl Action {
@@ -89,6 +112,7 @@ impl Action {
             P::FrenzyStrikes => Self::Frenzy(values(slots)?),
             P::PowerStrikes => Self::Power(values(slots)?),
             P::FlameStrikes => Self::Flame(values(slots)?),
+            P::Wave => Self::Wave(values(slots)?),
             P::ShieldWall => Self::Wall(values(slots)?),
             P::DarkEffigyTargetCount => return None,
         };
@@ -99,6 +123,7 @@ impl Action {
             Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
                 Some(action)
             }
+            Self::Wave([_, steps, limit]) if steps >= 1. && limit > 0. => Some(action),
             Self::Wall([1., ..]) => Some(action),
             _ => None,
         }
@@ -108,7 +133,7 @@ impl Action {
         match self {
             Self::Frenzy(_) => T::FRENZY,
             Self::Power(_) => T::POWER,
-            Self::Wall(_) | Self::Flame(_) => T::NONE,
+            Self::Wall(_) | Self::Wave(_) | Self::Flame(_) => T::NONE,
         }
     }
 }
@@ -121,17 +146,38 @@ pub(crate) struct SkillUse {
 }
 
 impl SkillUse {
-    pub fn new(action: Option<Action>, p: ModView<'_>, s: &StatSnapshot, ctx: T) -> Self {
+    pub fn new(
+        action: Option<Action>,
+        params: &BTreeMap<String, (f64, crate::StatOrigin)>,
+        p: ModView<'_>,
+        s: &StatSnapshot,
+        ctx: T,
+    ) -> Self {
         let mut out = Self {
             speed: 1.,
             damage: 1.,
             strikes: 0.,
             stats: BTreeMap::new(),
         };
-        let Some(action) = action else { return out };
         let mut put = |id: &str, v: f64| {
             out.stats.insert(id.to_owned(), v);
         };
+        for (id, &(v, _)) in params {
+            if let Some((name, unit)) = detail(id) {
+                put(name, unit.normalize(v));
+            }
+        }
+        if ctx.matches(T::FISSURE, T::NONE) {
+            let count = p.base(K::BaseFissures, ctx).max(1.)
+                + p.base(K::ExtraFissures, ctx)
+                + p.base(K::FissureChance, ctx).max(0.) / 100.;
+            put("fissures_per_use", count.max(0.));
+            let branches = p.base(K::FissureBranches, ctx);
+            if branches > 0. {
+                put("extra_branches_per_fissure", branches / 100.);
+            }
+        }
+        let Some(action) = action else { return out };
         let count = |var| s.var(var).max(0.).floor();
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
@@ -165,15 +211,26 @@ impl SkillUse {
                 out.damage += bonus * flames / 100.;
                 (1., base - 1. + per * flames, 0., speed, 0.)
             }
+            Action::Wave([growth, steps, sources]) => {
+                let area = p.mult(K::AreaOfEffect, ctx);
+                if let Some(&(base, _)) = params.get("active_skill_base_area_of_effect_radius") {
+                    let last = base + (steps - 1.) * growth;
+                    put("last_wave_length_m", crate::calc::area_radius(last, area));
+                }
+                put("wave_steps", steps);
+                put("max_shockwaves_per_wave", sources);
+                return out;
+            }
             Action::Wall([_, life, limit, length, early]) => {
                 let shattered = s.has_cond(ConditionKey::ShieldWallSlammed);
                 if !shattered && s.within(V::SecondsSinceShieldWallPlaced, 0.5) {
                     out.damage = (1. + early / 100.).max(0.);
                 }
-                put(
-                    "max_wall_span_m",
-                    limit * length * p.mult(K::WallLength, ctx) / 10.,
-                );
+                let span = length * p.mult(K::WallLength, ctx) / 10.;
+                put("max_wall_span_m", limit * span);
+                if p.flag(crate::FlagId::WallOnFissure, ctx) {
+                    put("fissure_wall_length_m", span);
+                }
                 let remaining = (life - s.var(V::ShieldWallSegmentDamage).max(0.)).max(0.);
                 put("segment_life_left", if shattered { 0. } else { remaining });
                 return out;

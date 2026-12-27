@@ -120,6 +120,7 @@ impl TagMask {
     pub const WASTING: Self = Self(1 << 92);
     pub const HINDER: Self = Self(1 << 93);
     pub const WITHER: Self = Self(1 << 94);
+    pub const FISSURE: Self = Self(1 << 95);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -620,6 +621,7 @@ pub enum FlagId {
     MindOverMatter,
     LocalWeaponNoPhys,
     MeleeSplash,
+    WallOnFissure,
     AlwaysHit,
     NoAccuracyPenalty,
     EnemyAccuracyFalloff,
@@ -895,6 +897,9 @@ pub enum ModKey {
     DuplicateRemnantPickupChance,
     ParryEffect,
     FissureChance,
+    BaseFissures,
+    ExtraFissures,
+    FissureBranches,
     Thorns,
     MovementSpeed,
     MovementPenalty,
@@ -1122,6 +1127,7 @@ pub enum PluginId {
     PowerStrikes,
     FlameStrikes,
     ShieldWall,
+    Wave,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

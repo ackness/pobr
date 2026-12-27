@@ -505,7 +505,7 @@ impl Rates {
     }
 }
 
-fn area_radius(base_dm: f64, area: f64) -> f64 {
+pub(crate) fn area_radius(base_dm: f64, area: f64) -> f64 {
     (base_dm * (area.sqrt() * 100.).floor() / 100.).floor() / 10.
 }
 
@@ -572,6 +572,7 @@ pub(crate) fn evaluate_pipeline(
     let rage_left = snap.check_requirements(&actors.mods);
     let usage = SkillUse::new(
         resolved.action,
+        &resolved.active_skill_stats,
         actors.mods.view(TargetSel::Player, &snap),
         &snap,
         ctx,
@@ -1050,7 +1051,12 @@ fn stage2_actor_inputs(
                     | ModKey::BoostsOnParry
                     | ModKey::ParryBoostCooldown
                     | ModKey::ParryBoostDuration => is_src && ctx.matches(*req, *exc),
-                    ModKey::WallLength => matches!(resolved.action, Some(Action::Wall(_))),
+                    ModKey::WallLength | ModKey::Flag(FlagId::WallOnFissure) => {
+                        matches!(resolved.action, Some(Action::Wall(_))) && ctx.matches(*req, *exc)
+                    }
+                    ModKey::BaseFissures | ModKey::ExtraFissures if is_src => {
+                        ctx.matches(*req, *exc)
+                    }
                     _ => true,
                 };
                 let ok = applicable
@@ -1355,6 +1361,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Channel" => TM::CHANNEL,
             "Triggered" => TM::TRIGGERED,
             "Slam" => TM::SLAM,
+            "CreatesFissure" => TM::FISSURE,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,

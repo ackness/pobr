@@ -957,20 +957,24 @@ impl<'a> ResolveCtx<'a> {
         let minion = id.starts_with("minion_skill:");
         if minion || id.starts_with("active_skill:") {
             slots.retain(|s| {
-                if !matches!(
-                    s.stat_id.as_str(),
-                    "active_skill_base_area_of_effect_radius"
-                        | "active_skill_base_secondary_area_of_effect_radius"
-                        | "active_skill_base_tertiary_area_of_effect_radius"
-                        | "melee_conditional_step_distance"
-                        | "spell_maximum_action_distance_+%"
-                        | "attack_maximum_action_distance_+"
-                        | crate::calc::ACTION_MOVEMENT
-                        | "movement_speed_acceleration_+%_per_second_while_performing_action"
-                        | "movement_speed_while_performing_action_locked_duration_%"
-                ) {
+                let detail = !minion && crate::plugins::detail(&s.stat_id).is_some();
+                if !detail
+                    && !matches!(
+                        s.stat_id.as_str(),
+                        "active_skill_base_area_of_effect_radius"
+                            | "active_skill_base_secondary_area_of_effect_radius"
+                            | "active_skill_base_tertiary_area_of_effect_radius"
+                            | "melee_conditional_step_distance"
+                            | "spell_maximum_action_distance_+%"
+                            | "attack_maximum_action_distance_+"
+                            | crate::calc::ACTION_MOVEMENT
+                            | "movement_speed_acceleration_+%_per_second_while_performing_action"
+                            | "movement_speed_while_performing_action_locked_duration_%"
+                    )
+                {
                     return true;
                 }
+                self.out.resolved_slots += usize::from(detail);
                 let params = self
                     .out
                     .skill_set
@@ -1953,6 +1957,16 @@ impl<'a> ResolveCtx<'a> {
         let (mm, mc) = eval_actor_rpn(&out.active_minion_skill_types, &all_sets, true);
         let mask_of =
             |i: usize| (if pm[i] { PKT_PLAYER } else { 0 }) | (if mm[i] { PKT_MINION } else { 0 });
+        // Final support types drive the hit context as well as sibling eligibility.
+        for (i, set) in all_sets.iter().enumerate() {
+            if !pc[i] && !mc[i] && pm[i] {
+                for tag in &set.added_skill_types {
+                    if !out.active_skill_types.contains(tag) {
+                        out.active_skill_types.push(tag.clone());
+                    }
+                }
+            }
+        }
         let linked_n = resolved_sets.len();
         for (k, (idx, sup, s)) in pack_sups.into_iter().enumerate() {
             let (i, mask) = (linked_n + k, mask_of(linked_n + k));

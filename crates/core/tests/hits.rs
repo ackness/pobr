@@ -1247,7 +1247,18 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
             if own { 0. } else { 12614. },
         );
         approx(r.skill_use["max_wall_span_m"], 14.);
+        approx(r.skill_use["wall_step_seconds"], 0.04);
     }
+    let mut wall = sw_base(0, false);
+    wall.linked_supports.push("SupportAhnsCitadelPlayer".into());
+    let line = hit(wall.clone());
+    approx(line.skill_use["fissures_per_use"], 1.);
+    approx(line.skill_use["max_wall_span_m"], 23.1);
+    wall.linked_supports
+        .push("SupportKaomsMadnessPlayer".into());
+    let split = hit(wall);
+    approx(split.skill_use["fissures_per_use"], 4.);
+    approx(split.metrics[&MainHandAvgHit], base * 0.8);
     let quality = wall_hit(20, false);
     let slammed = wall_hit(0, true);
     let slammed_quality = wall_hit(20, true);
@@ -1314,6 +1325,8 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     );
     approx(debuff.metrics[&SkillDurationSec], 15.);
     approx(debuff.metrics[&ArmourBreakAmount], 0.);
+    approx(debuff.skill_use["last_wave_length_m"], 1.7);
+    approx(debuff.skill_use["max_shockwaves_per_wave"], 7.);
     sunder.scenario.vars.insert(ScenarioVar::Rage, 30.0);
     let rs0 = hit(sunder.clone());
     sunder
@@ -2503,6 +2516,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
                     100. + 2.5 * (hits - 1.),
                 );
                 approx(r.skill_use["zone_radius_m"], 6. * (1. + 0.3 * kills));
+                approx(r.skill_use["slice_delay_seconds"], 0.05);
             }
         }
     }

@@ -11,7 +11,7 @@ mod actions;
 pub(crate) mod archon;
 pub(crate) mod companions;
 pub(crate) mod wildwood;
-pub(crate) use actions::{Action, SkillUse, register_actions};
+pub(crate) use actions::{Action, SkillUse, detail, register_actions};
 
 /// Without a clock, use the least mitigation independently for each threat.
 pub(crate) fn runic_influx(seconds: Option<f64>, dot: bool) -> f64 {

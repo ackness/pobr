@@ -88,6 +88,8 @@ For Cadiro’s Gambit, select one observed arrow. In patch 1.0, Crescendo adds s
 
 Charge counts in **Config** describe the current hit. **Calcs** shows gains per eligible trigger or per minute before storage limits. The chance of an extra charge of the same type is separate from the random roll. With Conduit, select **Ally in your Presence** to see gains per nearby ally. Charge Regulation predicts the next removal using current counts and retention chance.
 
+Fissures and branches are separate counts per use. Creating extra walls or waves does not imply repeated hits on a single target. Impact and expansion delays describe events within a use and leave attack and cast speed unchanged.
+
 **One skill use** shows expected hits and time for a single charge sequence. Set whole charges in **Config** and count only enemies killed during that use. Eviscerate needs a frenzy charge to start. Flicker Strike can hit once without power charges. For Infernal Step, enter Sacrificial Flames before use. You gain one flame before taking fire damage and striking, up to three. After 12 seconds without gaining a flame, start at zero. The sequence includes its opening action and excludes the time needed to regain charges. For Shield Wall, enter the wall's age when it breaks. Destruction by another source before 0.5 seconds reduces damage. Select **Shield Wall Slammed** when your own skill destroys it.
 
 **Movement Speed** applies armour and shield penalties before increases. **Movement at the start of use** applies the skill’s initial penalty to that result. Mobility reduces the penalty for its linked skill only. The value excludes acceleration later in the animation. **Sprinting** turns on sprint-specific modifiers without simulating the sprint animation.

@@ -7,7 +7,7 @@ use crate::rules::{
 };
 use crate::rules_damage::gain;
 use crate::rules_items::{
-    FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, m, mc, mflag, mt, reg_all,
+    FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, m, mc, mflag, mt, reg_all,
 };
 use crate::types::DamageType as D;
 
@@ -253,6 +253,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::AilmentEffect, MORE, TM::FREEZE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", K::StunBuildup, MORE, TM::NONE),
         ("support_brink_hit_damage_stun_multiplier_+%_final", K::StunBuildup, MORE, TM::NONE),
+        ("base_number_of_fissures", K::BaseFissures, FLAT, TM::FISSURE),
+        ("base_number_of_additional_fissures", K::ExtraFissures, FLAT, TM::FISSURE),
+        ("wall_is_created_along_a_fissure_instead", K::Flag(F::WallOnFissure), FLAG, TM::FISSURE),
         ("wall_maximum_length_+%", K::WallLength, INC, TM::NONE),
         ("active_skill_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
         ("support_arms_length_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
