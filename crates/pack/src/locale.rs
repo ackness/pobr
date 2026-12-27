@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::zip_read::SafeZip;
 use crate::{
-    CsdDoc, RootManifest, TableDoc, collect_csd_records, read_verified_zip, verify_member,
+    CsdDoc, RootManifest, TableDoc, collect_csd_records, read_verified_zip, verified_json,
 };
 
 /// Maps a BCP-47 locale tag to `(optional_display_table_path, csd_declared_language)`.
@@ -43,9 +43,7 @@ pub fn compile_locale_pack(
 ) -> Result<LocalePack, String> {
     let (zip, manifest, actual_sha) = read_verified_zip(facts_zip_path, expected_sha256)?;
     let csd_path = "stat-descriptions/item-descriptions/descriptions.json";
-    let csd_raw = verify_member(&zip, &manifest, csd_path)?;
-    let csd_doc: CsdDoc =
-        serde_json::from_slice(&csd_raw).map_err(|e| format!("parse {csd_path}: {e}"))?;
+    let csd_doc = verified_json(&zip, &manifest, csd_path)?;
     compile_locale_pack_from_zip(&zip, &manifest, &actual_sha, &csd_doc, lang)
 }
 
@@ -60,9 +58,7 @@ pub fn compile_locale_pack_from_zip(
     let (display_path, csd_lang_filter) = resolve_locale_source(lang)?;
 
     let (base_items, passives, active_skills, ascendancies) = if let Some(path) = display_path {
-        let raw = verify_member(zip, manifest, path)?;
-        let display_doc: DisplayTablesDoc =
-            serde_json::from_slice(&raw).map_err(|e| format!("parse {path}: {e}"))?;
+        let display_doc: DisplayTablesDoc = verified_json(zip, manifest, path)?;
         (
             extract_id_name(&display_doc.base_item_types),
             extract_id_name(&display_doc.passive_skills),

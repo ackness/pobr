@@ -356,35 +356,19 @@ fn compile_game_pack_inner(
             .map_err(|e| format!("parse GrantedEffects.json: {e}"))?;
     let gss_table: TableDoc<StatSetRow> = serde_json::from_slice(&member_bytes[consumed[3]])
         .map_err(|e| format!("parse GrantedEffectStatSets.json: {e}"))?;
-    let gss_by_row: BTreeMap<usize, StatSetRow> = gss_table
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values))
-        .collect();
+    let gss_by_row: BTreeMap<usize, StatSetRow> = gss_table.index(|v| v);
 
     let types = |path| -> Result<BTreeMap<usize, String>, String> {
         let doc: TableDoc<TypeIdRow> = serde_json::from_slice(&member_bytes[path])
             .map_err(|e| format!("parse {path}: {e}"))?;
-        Ok(doc.rows.into_iter().map(|r| (r.row, r.values.id)).collect())
+        Ok(doc.index(|v| v.id))
     };
     let active_skill_type_by_row = types("facts/tables/ActiveSkillType.json")?;
     let minion_types = types("facts/tables/MinionType.json")?;
     let active_skills_table: TableDoc<ActiveSkillRow> =
         serde_json::from_slice(&member_bytes["facts/tables/ActiveSkills.json"])
             .map_err(|e| format!("parse ActiveSkills.json: {e}"))?;
-    let active_skills_by_row: BTreeMap<usize, (Vec<usize>, Vec<usize>)> = active_skills_table
-        .rows
-        .into_iter()
-        .map(|r| {
-            (
-                r.row,
-                (
-                    r.values.active_skill_types,
-                    r.values.minion_active_skill_types,
-                ),
-            )
-        })
-        .collect();
+    let active_skills = active_skills_table.index(|r| r);
 
     type QualityEntry = (Vec<i32>, Vec<(String, i32)>);
     let quality_table: TableDoc<QualityStatsRow> =
@@ -505,16 +489,16 @@ fn compile_game_pack_inner(
                 .collect::<Result<Vec<_>, _>>()?;
             let (skill_types, minion_skill_types) =
                 if is_primary && let Some(as_row) = ge.active_skill {
-                    let (type_rows, mtype_rows) = active_skills_by_row.get(&as_row).ok_or_else(|| {
-                    format!(
-                        "GrantedEffects `{}` references out-of-bounds ActiveSkill row {as_row}",
-                        ge.id
-                    )
-                })?;
-                    let mut tags = resolve_type_list(type_rows, &ge.id)?;
+                    let active = active_skills.get(&as_row).ok_or_else(|| {
+                        format!(
+                            "GrantedEffects `{}` references out-of-bounds ActiveSkill row {as_row}",
+                            ge.id
+                        )
+                    })?;
+                    let mut tags = resolve_type_list(&active.active_skill_types, &ge.id)?;
                     tags.sort();
                     tags.dedup();
-                    let mut mtags = resolve_type_list(mtype_rows, &ge.id)?;
+                    let mut mtags = resolve_type_list(&active.minion_active_skill_types, &ge.id)?;
                     mtags.sort();
                     mtags.dedup();
                     (tags, mtags)
@@ -591,8 +575,8 @@ fn compile_game_pack_inner(
         zip,
         root_manifest,
         &member_bytes["facts/tables/BaseItemTypes.json"],
-        &member_bytes["facts/tables/ActiveSkills.json"],
-        &member_bytes["facts/tables/GrantedEffects.json"],
+        &active_skills,
+        &effects,
     )?;
     let compiled_domains =
         domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
@@ -641,6 +625,15 @@ fn compile_game_pack_inner(
     Ok((pack, csd_doc))
 }
 
+fn verified_json<T: for<'de> Deserialize<'de>>(
+    zip: &SafeZip,
+    manifest: &RootManifest,
+    path: &str,
+) -> Result<T, String> {
+    serde_json::from_slice(&verify_member(zip, manifest, path)?)
+        .map_err(|e| format!("parse {path}: {e}"))
+}
+
 pub(crate) fn parse_json<T: for<'de> Deserialize<'de>>(
     zip: &SafeZip,
     path: &str,
@@ -680,6 +673,15 @@ struct ManifestFile {
 #[derive(Deserialize)]
 pub(crate) struct TableDoc<T> {
     pub(crate) rows: Vec<TableRow<T>>,
+}
+
+impl<T> TableDoc<T> {
+    fn index<V>(self, f: impl Fn(T) -> V) -> BTreeMap<usize, V> {
+        self.rows
+            .into_iter()
+            .map(|r| (r.row, f(r.values)))
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -728,42 +730,38 @@ struct ModRow {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct StatRow {
-    #[serde(rename = "Id")]
     id: String,
-    #[serde(rename = "IsLocal")]
     is_local: Option<bool>,
     #[serde(rename = "IsScalable", default)]
     scalable: bool,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct GrantedEffectRow {
-    #[serde(rename = "MinionType")]
     minion_type: Option<usize>,
-    #[serde(rename = "Id")]
     id: String,
-    #[serde(rename = "IsSupport", default)]
+    #[serde(default)]
     is_support: bool,
-    #[serde(rename = "CastTime", default)]
+    #[serde(default)]
     cast_time: u32,
-    #[serde(rename = "StatSet")]
     stat_set: Option<usize>,
-    #[serde(rename = "AdditionalStatSets", default)]
+    #[serde(default)]
     additional_stat_sets: Vec<usize>,
-    #[serde(rename = "ActiveSkill", default)]
     active_skill: Option<usize>,
-    #[serde(rename = "AllowedActiveSkillTypes", default)]
+    #[serde(default)]
     allowed_active_skill_types: Vec<usize>,
-    #[serde(rename = "ExcludedActiveSkillTypes", default)]
+    #[serde(default)]
     excluded_active_skill_types: Vec<usize>,
-    #[serde(rename = "AddedActiveSkillTypes", default)]
+    #[serde(default)]
     added_active_skill_types: Vec<usize>,
-    #[serde(rename = "AddedMinionActiveSkillTypes", default)]
+    #[serde(default)]
     added_minion_active_skill_types: Vec<usize>,
-    #[serde(rename = "IgnoreMinionTypes", default)]
+    #[serde(default)]
     ignore_minion_types: bool,
-    #[serde(rename = "CostTypes", default)]
+    #[serde(default)]
     cost_types: Vec<usize>,
 }
 
@@ -776,23 +774,20 @@ impl GrantedEffectRow {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct QualityStatsRow {
-    #[serde(rename = "GrantedEffect", default)]
     granted_effect: Option<usize>,
-    #[serde(rename = "Stats", default)]
     stats: Vec<usize>,
-    #[serde(rename = "StatsValuesPermille", default)]
     stats_values_permille: Vec<i32>,
-    #[serde(rename = "ApplyToStatSets", default)]
     apply_to_stat_sets: Vec<i32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct ActiveSkillRow {
-    #[serde(rename = "ActiveSkillTypes", default)]
+    id: String,
     active_skill_types: Vec<usize>,
-    #[serde(rename = "MinionActiveSkillTypes", default)]
     minion_active_skill_types: Vec<usize>,
 }
 
@@ -803,16 +798,16 @@ struct TypeIdRow {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct StatSetRow {
-    #[serde(rename = "Id")]
     id: String,
-    #[serde(rename = "ConstantStats", default)]
+    #[serde(default)]
     constant_stats: Vec<usize>,
-    #[serde(rename = "ConstantStatsValues", default)]
+    #[serde(default)]
     constant_stats_values: Vec<f64>,
-    #[serde(rename = "ImplicitStats", default)]
+    #[serde(default)]
     implicit_stats: Vec<usize>,
-    #[serde(rename = "IgnoredStats", default)]
+    #[serde(default)]
     ignored_stats: Vec<usize>,
 }
 
@@ -854,10 +849,9 @@ pub(crate) struct CsdRawBranch {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct SupplementTablesDoc {
-    #[serde(rename = "UniqueMagesLegacy")]
     unique_mages_legacy: TableDoc<UniqueMagesLegacyRow>,
-    #[serde(rename = "Affinities")]
     affinities: TableDoc<AffinityRow>,
 }
 
@@ -989,19 +983,13 @@ fn compile_jewel_slots(
     if !manifest.files.contains_key(PATH) {
         return Ok(Vec::new());
     }
-    let raw = verify_member(zip, manifest, PATH)?;
-    let doc: PassiveTreeSuppDoc =
-        serde_json::from_slice(&raw).map_err(|e| format!("parse {PATH}: {e}"))?;
+    let doc: PassiveTreeSuppDoc = verified_json(zip, manifest, PATH)?;
     let Some(slots_table) = doc.passive_jewel_slots else {
         return Ok(Vec::new());
     };
     let ps_table: TableDoc<PassiveGraphIdRow> = serde_json::from_slice(passive_skills_bytes)
         .map_err(|e| format!("parse PassiveSkills.json for jewel slots: {e}"))?;
-    let ps_by_row: BTreeMap<usize, u32> = ps_table
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.graph_id))
-        .collect();
+    let ps_by_row: BTreeMap<usize, u32> = ps_table.index(|v| v.graph_id);
     let mut out = Vec::new();
     for r in slots_table.rows {
         if let Some(pk) = r.values.slot
@@ -1021,19 +1009,17 @@ struct IdOnlyRow {
     id: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct SkillGemLinkRow {
-    #[serde(rename = "BaseItemType")]
     base_item_type: Option<usize>,
-    #[serde(rename = "GemEffects", default)]
     gem_effects: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct GemEffectLinkRow {
-    #[serde(rename = "GrantedEffect")]
     granted_effect: Option<usize>,
-    #[serde(rename = "AdditionalGrantedEffects", default)]
     additional_granted_effects: Vec<usize>,
 }
 
@@ -1043,34 +1029,20 @@ fn compile_gem_effects(
     zip: &SafeZip,
     manifest: &RootManifest,
     base_items_bytes: &[u8],
-    active_skills_bytes: &[u8],
-    granted_effects_bytes: &[u8],
+    active: &BTreeMap<usize, ActiveSkillRow>,
+    effects: &BTreeMap<usize, GrantedEffectRow>,
 ) -> Result<GemEffectsCompiled, String> {
-    let ge_table: TableDoc<GrantedEffectRow> = serde_json::from_slice(granted_effects_bytes)
-        .map_err(|e| format!("parse GrantedEffects.json for gem_effects: {e}"))?;
-    let ge_by_row: BTreeMap<usize, (String, Option<usize>)> = ge_table
-        .rows
-        .into_iter()
-        .map(|r| (r.row, (r.values.id, r.values.active_skill)))
-        .collect();
-    let mut map: BTreeMap<String, String> = BTreeMap::new();
-
-    // ActiveSkills.Id -> best matching player GrantedEffects.Id (for item-granted / ascendancy skills).
-    let as_table: TableDoc<IdOnlyRow> = serde_json::from_slice(active_skills_bytes)
-        .map_err(|e| format!("parse ActiveSkills.json for gem_effects: {e}"))?;
-    let as_by_row: BTreeMap<usize, String> = as_table
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.id))
-        .collect();
+    // Select the player grant for an active skill shared by several entities.
     let mut best_active: BTreeMap<String, (u32, String)> = BTreeMap::new();
-    for (gid, act_fk) in ge_by_row.values() {
-        let Some(aid) = act_fk.and_then(|k| as_by_row.get(&k)) else {
+    for effect in effects.values() {
+        let Some(a) = effect
+            .active_skill
+            .and_then(|k| active.get(&k))
+            .filter(|a| !a.id.is_empty())
+        else {
             continue;
         };
-        if aid.is_empty() {
-            continue;
-        }
+        let (aid, gid) = (&a.id, &effect.id);
         let score = (u32::from(gid.ends_with("Player")) << 20)
             | (u32::from(!gid.starts_with("Unique")) << 19)
             | (u32::from(!gid.starts_with("Monster")) << 18)
@@ -1082,9 +1054,10 @@ fn compile_gem_effects(
             }
         }
     }
-    for (aid, (_, gid)) in best_active {
-        map.insert(aid, gid);
-    }
+    let mut map: BTreeMap<_, _> = best_active
+        .into_iter()
+        .map(|(aid, (_, gid))| (aid, gid))
+        .collect();
 
     let mut additional_by_ge: BTreeMap<String, Vec<String>> = BTreeMap::new();
     // SkillGems BaseItemType -> primary GrantedEffects.Id (covers every active & support gem).
@@ -1093,53 +1066,28 @@ fn compile_gem_effects(
     if manifest.files.contains_key(SG_PATH) && manifest.files.contains_key(GE_PATH) {
         let bi_table: TableDoc<IdOnlyRow> = serde_json::from_slice(base_items_bytes)
             .map_err(|e| format!("parse BaseItemTypes.json for gem_effects: {e}"))?;
-        let bi_by_row: BTreeMap<usize, String> = bi_table
-            .rows
-            .into_iter()
-            .map(|r| (r.row, r.values.id))
-            .collect();
-        let sg_raw = verify_member(zip, manifest, SG_PATH)?;
-        let ef_raw = verify_member(zip, manifest, GE_PATH)?;
-        let sg_table: TableDoc<SkillGemLinkRow> =
-            serde_json::from_slice(&sg_raw).map_err(|e| format!("parse {SG_PATH}: {e}"))?;
-        let ef_table: TableDoc<GemEffectLinkRow> =
-            serde_json::from_slice(&ef_raw).map_err(|e| format!("parse {GE_PATH}: {e}"))?;
-        let mut ef_by_row: BTreeMap<usize, usize> = BTreeMap::new();
-        for r in ef_table.rows {
-            if let Some(g) = r.values.granted_effect {
-                ef_by_row.insert(r.row, g);
-                if !r.values.additional_granted_effects.is_empty()
-                    && let Some((gid, _)) = ge_by_row.get(&g)
-                {
-                    let extras: Vec<String> = r
-                        .values
-                        .additional_granted_effects
-                        .iter()
-                        .filter_map(|ag| ge_by_row.get(ag).map(|(id, _)| id.clone()))
-                        .collect();
-                    if !extras.is_empty() {
-                        let slot = additional_by_ge.entry(gid.clone()).or_default();
-                        for e in extras {
-                            if !slot.contains(&e) {
-                                slot.push(e);
-                            }
-                        }
-                    }
+        let bi_by_row: BTreeMap<usize, String> = bi_table.index(|v| v.id);
+        let gems: TableDoc<SkillGemLinkRow> = verified_json(zip, manifest, SG_PATH)?;
+        let links: TableDoc<GemEffectLinkRow> = verified_json(zip, manifest, GE_PATH)?;
+        let mut by_row = BTreeMap::new();
+        for row in links.rows {
+            let Some(parent) = row.values.granted_effect.and_then(|fk| effects.get(&fk)) else {
+                continue;
+            };
+            by_row.insert(row.row, &parent.id);
+            for child in row.values.additional_granted_effects {
+                let id = &effects.get(&child).ok_or("unknown additional grant")?.id;
+                let list = additional_by_ge.entry(parent.id.clone()).or_default();
+                if !list.contains(id) {
+                    list.push(id.clone());
                 }
             }
         }
-        for r in sg_table.rows {
-            let Some(base_id) = r.values.base_item_type.and_then(|k| bi_by_row.get(&k)) else {
-                continue;
-            };
-            if let Some(ge_id) = r
-                .values
-                .gem_effects
-                .iter()
-                .find_map(|ef| ef_by_row.get(ef).and_then(|g| ge_by_row.get(g)))
-                .map(|(id, _)| id)
+        for r in gems.rows {
+            if let Some(base) = r.values.base_item_type.and_then(|k| bi_by_row.get(&k))
+                && let Some(&id) = r.values.gem_effects.iter().find_map(|k| by_row.get(k))
             {
-                map.insert(base_id.clone(), ge_id.clone());
+                map.insert(base.clone(), id.clone());
             }
         }
     }

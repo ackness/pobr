@@ -8,7 +8,7 @@ use pobr_core::GamePack;
 use serde::{Deserialize, Serialize};
 
 use crate::zip_read::SafeZip;
-use crate::{RootManifest, TableDoc, verify_member};
+use crate::{RootManifest, TableDoc, verified_json};
 
 pub const UI_CATALOG_SCHEMA_VERSION: u32 = 1;
 
@@ -199,15 +199,10 @@ pub(crate) fn compile_ui_catalog_from_zip(
         .find(|k| {
             k.starts_with("passive-tree/tree-reference/official-tree-") && k.ends_with(".json")
         })
-        .ok_or("facts manifest missing official-tree reference JSON")?
-        .clone();
-    let ot_bytes = verify_member(zip, manifest, &ot_path)?;
-    let ot: OfficialTree =
-        serde_json::from_slice(&ot_bytes).map_err(|e| format!("parse {ot_path}: {e}"))?;
-
-    let ps_bytes = verify_member(zip, manifest, "facts/tables/PassiveSkills.json")?;
+        .ok_or("facts manifest missing official-tree reference JSON")?;
+    let ot: OfficialTree = verified_json(zip, manifest, ot_path)?;
     let ps_doc: TableDoc<PassiveUiRow> =
-        serde_json::from_slice(&ps_bytes).map_err(|e| format!("parse PassiveSkills.json: {e}"))?;
+        verified_json(zip, manifest, "facts/tables/PassiveSkills.json")?;
     let mut ps_by_id: BTreeMap<String, PassiveUiRow> = BTreeMap::new();
     for r in ps_doc.rows {
         if !r.values.id.is_empty() {
@@ -215,42 +210,28 @@ pub(crate) fn compile_ui_catalog_from_zip(
         }
     }
 
-    let dt_bytes = verify_member(zip, manifest, "display-tables/default/tables.json")?;
-    let dt: DisplayTablesUi =
-        serde_json::from_slice(&dt_bytes).map_err(|e| format!("parse display-tables: {e}"))?;
+    let dt: DisplayTablesUi = verified_json(zip, manifest, "display-tables/default/tables.json")?;
     let asc_names: BTreeMap<String, String> = dt
         .ascendancy
         .rows
         .into_iter()
         .map(|r| (r.values.id, r.values.name))
         .collect();
-    let gem_ef_by_row: BTreeMap<usize, GemEffectRow> = dt
-        .gem_effects
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values))
-        .collect();
+    let gem_ef_by_row: BTreeMap<usize, GemEffectRow> = dt.gem_effects.index(|v| v);
 
-    let ge_bytes = verify_member(zip, manifest, "facts/tables/GrantedEffects.json")?;
     let ge_doc: TableDoc<GrantedEffectUiRow> =
-        serde_json::from_slice(&ge_bytes).map_err(|e| format!("parse GrantedEffects.json: {e}"))?;
-    let ge_by_row: BTreeMap<usize, GrantedEffectUiRow> =
-        ge_doc.rows.into_iter().map(|r| (r.row, r.values)).collect();
+        verified_json(zip, manifest, "facts/tables/GrantedEffects.json")?;
+    let ge_by_row: BTreeMap<usize, GrantedEffectUiRow> = ge_doc.index(|v| v);
 
-    let as_bytes = verify_member(zip, manifest, "facts/tables/ActiveSkills.json")?;
     let as_doc: TableDoc<ActiveSkillUiRow> =
-        serde_json::from_slice(&as_bytes).map_err(|e| format!("parse ActiveSkills.json: {e}"))?;
-    let as_by_row: BTreeMap<usize, ActiveSkillUiRow> =
-        as_doc.rows.into_iter().map(|r| (r.row, r.values)).collect();
+        verified_json(zip, manifest, "facts/tables/ActiveSkills.json")?;
+    let as_by_row: BTreeMap<usize, ActiveSkillUiRow> = as_doc.index(|v| v);
 
-    let sg_bytes = verify_member(zip, manifest, "facts/tables/SkillGems.json")?;
     let sg_doc: TableDoc<SkillGemUiRow> =
-        serde_json::from_slice(&sg_bytes).map_err(|e| format!("parse SkillGems.json: {e}"))?;
-    let bi_bytes = verify_member(zip, manifest, "facts/tables/BaseItemTypes.json")?;
+        verified_json(zip, manifest, "facts/tables/SkillGems.json")?;
     let bi_doc: TableDoc<BaseItemUiRow> =
-        serde_json::from_slice(&bi_bytes).map_err(|e| format!("parse BaseItemTypes.json: {e}"))?;
-    let bi_by_row: BTreeMap<usize, BaseItemUiRow> =
-        bi_doc.rows.into_iter().map(|r| (r.row, r.values)).collect();
+        verified_json(zip, manifest, "facts/tables/BaseItemTypes.json")?;
+    let bi_by_row: BTreeMap<usize, BaseItemUiRow> = bi_doc.index(|v| v);
 
     // 1. Passive tree nodes + class start nodes
     let effect = |node: &OtNode| {
@@ -581,78 +562,65 @@ struct OtNode {
     in_edges: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct PassiveUiRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "Icon_DDSFile", default)]
+    #[serde(rename = "Icon_DDSFile")]
     icon_dds: String,
-    #[serde(rename = "IsKeystone", default)]
     is_keystone: bool,
-    #[serde(rename = "IsNotable", default)]
     is_notable: bool,
-    #[serde(rename = "IsJewelSocket", default)]
     is_jewel_socket: bool,
-    #[serde(rename = "IsAttribute", default)]
     is_attribute: bool,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct DisplayTablesUi {
-    #[serde(rename = "Ascendancy")]
     ascendancy: TableDoc<AscNameRow>,
-    #[serde(rename = "GemEffects")]
     gem_effects: TableDoc<GemEffectRow>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct AscNameRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "Name", default)]
     name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct GemEffectRow {
-    #[serde(rename = "Name", default)]
     name: String,
-    #[serde(rename = "SupportText", default)]
     support_text: String,
-    #[serde(rename = "GrantedEffect")]
     granted_effect: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct GrantedEffectUiRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "ActiveSkill")]
     active_skill: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct ActiveSkillUiRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "DisplayedName", default)]
     displayed_name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct SkillGemUiRow {
-    #[serde(rename = "BaseItemType")]
     base_item_type: Option<usize>,
-    #[serde(rename = "GemEffects", default)]
     gem_effects: Vec<usize>,
-    #[serde(rename = "GemColour")]
     gem_colour: Option<u8>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct BaseItemUiRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "Name", default)]
     name: String,
 }

@@ -30,7 +30,7 @@ pub(crate) fn player_buffs(
 ) -> Result<BTreeMap<String, BuffTemplate>, String> {
     let defs: TableDoc<Definition> = parse_member(members, "facts/tables/BuffDefinitions.json")?;
     let templates: TableDoc<Template> = parse_member(members, "facts/tables/BuffTemplates.json")?;
-    let defs: BTreeMap<_, _> = defs.rows.into_iter().map(|r| (r.row, r.values)).collect();
+    let defs: BTreeMap<_, _> = defs.index(|v| v);
     let mut buffs = BTreeMap::new();
     for row in templates.rows {
         let Template {

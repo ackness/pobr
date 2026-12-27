@@ -63,11 +63,7 @@ pub(crate) fn base_inputs(
     let grants: TableDoc<Grant> = parse_member(members, "facts/tables/SoulCoreStats.json")?;
     let types: TableDoc<CoreType> = parse_member(members, "facts/tables/SoulCoreTypes.json")?;
     let items: TableDoc<ItemClass> = parse_member(members, "facts/tables/ItemClasses.json")?;
-    let types: BTreeMap<_, _> = types
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.effect))
-        .collect();
+    let types: BTreeMap<_, _> = types.index(|v| v.effect);
     let by_stat: BTreeMap<_, _> = stats.rows.iter().map(|r| (r.row, &r.values)).collect();
     let mut out = BaseInputs::default();
     let mut names = BTreeMap::new();

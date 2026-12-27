@@ -63,18 +63,10 @@ fn compile_passives(
 ) -> Result<(Vec<PassiveNodeRecord>, ClassOverrides), String> {
     let ps_doc: TableDoc<PassiveSkillRow> =
         parse_member(members, "facts/tables/PassiveSkills.json")?;
-    let mut ps_by_row: BTreeMap<usize, PassiveSkillRow> = BTreeMap::new();
-    for r in ps_doc.rows {
-        ps_by_row.insert(r.row, r.values);
-    }
+    let ps_by_row = ps_doc.index(|v| v);
 
     let dt_doc: DisplayAscendancyDoc = parse_member(members, "display-tables/default/tables.json")?;
-    let asc_by_row: BTreeMap<usize, String> = dt_doc
-        .ascendancy
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.id))
-        .collect();
+    let asc_by_row: BTreeMap<usize, String> = dt_doc.ascendancy.index(|v| v.id);
 
     let passives_doc: PassivesJson = parse_member(members, "facts/passives.json")?;
     let mut stats_by_def_row: BTreeMap<usize, Vec<(String, i32)>> = BTreeMap::new();
@@ -170,11 +162,7 @@ fn compile_passives(
         }
     }
     let characters: TableDoc<Character> = parse_member(members, "facts/tables/Characters.json")?;
-    let names: BTreeMap<_, _> = characters
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.name))
-        .collect();
+    let names: BTreeMap<_, _> = characters.index(|v| v.name);
     let mut overrides = ClassOverrides::new();
     for row in passives_doc.class_overrides {
         let name = names
@@ -368,11 +356,7 @@ fn compile_skill_levels(
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<Vec<SkillLevelRecord>, String> {
     let types: TableDoc<TypeIdRow> = parse_member(members, "facts/tables/CostTypes.json")?;
-    let costs: BTreeMap<_, _> = types
-        .rows
-        .into_iter()
-        .map(|r| (r.row, r.values.id))
-        .collect();
+    let costs: BTreeMap<_, _> = types.index(|v| v.id);
     let gepl_doc: TableDoc<GeplRow> =
         parse_member(members, "facts/tables/GrantedEffectsPerLevel.json")?;
     let sspl_doc: TableDoc<SsplRow> =
@@ -695,30 +679,25 @@ struct StatIdRef {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct PassiveSkillRow {
-    #[serde(rename = "Id")]
     id: String,
-    #[serde(rename = "Name", default)]
+    #[serde(default)]
     name: String,
-    #[serde(rename = "IsKeystone", default)]
+    #[serde(default)]
     is_keystone: bool,
-    #[serde(rename = "IsNotable", default)]
+    #[serde(default)]
     is_notable: bool,
-    #[serde(rename = "IsJewelSocket", default)]
+    #[serde(default)]
     is_jewel_socket: bool,
-    #[serde(rename = "Ascendancy", default)]
     ascendancy: Option<usize>,
-    #[serde(rename = "PassiveSkillGraphId", default)]
+    #[serde(rename = "PassiveSkillGraphId")]
     graph_id: Option<u32>,
-    #[serde(rename = "AtlasSubTree", default)]
     atlas_sub_tree: Option<usize>,
-    #[serde(rename = "IsRootOfAtlasTree", default)]
+    #[serde(default)]
     is_root_of_atlas_tree: bool,
-    #[serde(rename = "BrequelTree", default)]
     brequel_tree: Option<serde_json::Value>,
-    #[serde(rename = "QuestFlag", default)]
     quest_flag: Option<usize>,
-    #[serde(rename = "GrantedSkill", default)]
     granted_skill: Option<usize>,
 }
 
@@ -735,44 +714,34 @@ struct AscendancyRow {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct BaseItemRow {
-    #[serde(rename = "Id")]
     id: String,
-    #[serde(rename = "Name", default)]
+    #[serde(default)]
     name: String,
-    #[serde(rename = "ItemClass", default)]
     item_class: Option<u16>,
-    #[serde(rename = "DropLevel", default)]
     drop_level: Option<u16>,
     #[serde(rename = "Implicit_Mods", default)]
     implicit_mods: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct WeaponTypeRow {
-    #[serde(rename = "BaseItemType", default)]
     base_item_type: Option<usize>,
-    #[serde(rename = "DamageMin", default)]
     damage_min: i32,
-    #[serde(rename = "DamageMax", default)]
     damage_max: i32,
-    #[serde(rename = "CritChance", default)]
     crit_chance: i32,
-    #[serde(rename = "Speed", default)]
     speed: i32,
-    #[serde(rename = "RangeMax", default)]
     range_max: i32,
-    #[serde(rename = "ReloadTime", default)]
     reload_time: i32,
-    #[serde(rename = "WeaponClass", default)]
     weapon_class: Option<u16>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct ShieldTypeRow {
-    #[serde(rename = "BaseItemType", default)]
     base_item_type: Option<usize>,
-    #[serde(rename = "Block", default)]
     block: i32,
 }
 
@@ -790,111 +759,76 @@ struct OfficialTreeNode {
     y: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct AttrReqRow {
-    #[serde(rename = "BaseItemType", default)]
     base_item_type: Option<usize>,
-    #[serde(rename = "ReqStr", default)]
     req_str: u16,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct ArmourTypeRow {
-    #[serde(rename = "BaseItemType", default)]
     base_item_type: Option<usize>,
-    #[serde(rename = "Armour", default)]
     armour: i32,
-    #[serde(rename = "Evasion", default)]
     evasion: i32,
-    #[serde(rename = "EnergyShield", default)]
     energy_shield: i32,
-    #[serde(rename = "Ward", default)]
     ward: i32,
-    #[serde(rename = "IncreasedMovementSpeed", default)]
+    #[serde(rename = "IncreasedMovementSpeed")]
     movement_speed_bp: i32,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct GeplRow {
-    #[serde(rename = "GrantedEffect", default)]
     granted_effect: Option<usize>,
-    #[serde(rename = "Level", default)]
     level: Option<u16>,
-    #[serde(rename = "AttackSpeedMultiplier", default)]
     attack_speed_multiplier: i32,
-    #[serde(rename = "AttackTime", default)]
     attack_time: i32,
-    #[serde(rename = "Unknown6", default)]
     unknown6: i32,
-    #[serde(rename = "Cooldown", default)]
     cooldown: i32,
-    #[serde(rename = "StoredUses", default)]
     stored_uses: u16,
-    #[serde(rename = "CostMultiplier", default)]
     cost_multiplier: i32,
-    #[serde(rename = "CostAmounts", default)]
     cost_amounts: Vec<i32>,
-    #[serde(rename = "Reservation", default)]
     reservation: i32,
-    #[serde(rename = "ReservationMultiplier", default)]
     reservation_multiplier: i32,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct SsplRow {
-    #[serde(rename = "StatSet", default)]
     stat_set: Option<usize>,
-    #[serde(rename = "GrantedEffects", default)]
     granted_effects: Vec<usize>,
-    #[serde(rename = "GemLevel", default)]
     gem_level: Option<u16>,
-    #[serde(rename = "BaseMultiplier", default)]
     base_multiplier: i32,
-    #[serde(rename = "AttackCritChance", default)]
     attack_crit_chance: i32,
-    #[serde(rename = "SpellCritChance", default)]
     spell_crit_chance: i32,
-    #[serde(rename = "FloatStats", default)]
     float_stats: Vec<usize>,
-    #[serde(rename = "BaseResolvedValues", default)]
     base_resolved_values: Vec<i32>,
-    #[serde(rename = "AdditionalStats", default)]
     additional_stats: Vec<usize>,
-    #[serde(rename = "AdditionalStatsValues", default)]
     additional_stats_values: Vec<i32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct MonsterStatRow {
-    #[serde(rename = "DisplayLevel", default)]
     display_level: String,
-    #[serde(rename = "MonsterLife", default)]
     monster_life: i32,
-    #[serde(rename = "AllyLife", default)]
     ally_life: i32,
-    #[serde(rename = "Armour", default)]
     armour: i32,
-    #[serde(rename = "Evasion", default)]
     evasion: i32,
-    #[serde(rename = "Accuracy", default)]
     accuracy: i32,
-    #[serde(rename = "Damage", default)]
     damage: f64,
-    #[serde(rename = "MinionDamage", default)]
     minion_damage: f64,
-    #[serde(rename = "AilmentThreshold", default)]
     ailment_threshold: i32,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct MonsterResRow {
-    #[serde(rename = "Fire1", default)]
     fire1: Vec<i32>,
-    #[serde(rename = "Cold1", default)]
     cold1: Vec<i32>,
-    #[serde(rename = "Lightning1", default)]
     lightning1: Vec<i32>,
-    #[serde(rename = "Chaos1", default)]
     chaos1: Vec<i32>,
 }
 
@@ -904,30 +838,22 @@ struct MonsterTypeRow {
     monster_resistances: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct MonsterVarietyRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "Name", default)]
     name: String,
-    #[serde(rename = "MonsterType", default)]
     monster_type: Option<usize>,
-    #[serde(rename = "DamageMultiplier", default)]
     damage_multiplier: i32,
-    #[serde(rename = "LifeMultiplier", default)]
     life_multiplier: i32,
-    #[serde(rename = "AttackSpeed", default)]
     attack_speed: i32,
-    #[serde(rename = "AttackCrit", default)]
     attack_crit: f64,
-    #[serde(rename = "GrantedEffects", default)]
     granted_effects: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct MinionScalingRow {
-    #[serde(rename = "GemLevel", default)]
     gem_level: u16,
-    #[serde(rename = "MinionLevel", default)]
     minion_level: u16,
 }
