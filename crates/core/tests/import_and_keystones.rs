@@ -2521,6 +2521,50 @@ Used when you become Frozen</Item>"#;
         .collect();
     assert_eq!(durations, [(Some(1), 3.6), (Some(6), 3.3)]);
 
+    let cross = two.replace(
+        "20% increased Duration",
+        "20% increased Duration
+Recover Life equal to 40% of Mana Flask's Recovery Amount when used
+Recover Mana equal to 20% of Life Flask's Recovery Amount when used
+Grants a Frenzy Charge on use",
+    );
+    let mut linked = import(&cross);
+    linked.packets.push(passive_pkt(
+        "uses",
+        &[
+            ("charm_effect_+%", 20.),
+            ("rage_gained_on_life_flask_use", 8.),
+            ("mana_recovery_from_flasks_also_recovers_life_%", 25.),
+        ],
+    ));
+    set_var(&mut linked, ScenarioVar::Rage, 28.);
+    let projected = eval_pack(
+        &pack,
+        linked.clone(),
+        &[CharmLifeRecovery, CharmManaRecovery],
+    );
+    assert_complete(&projected);
+    let at = |slot| {
+        projected
+            .flasks
+            .iter()
+            .find(|f| f.charm_slot == Some(slot))
+            .unwrap()
+    };
+    approx(projected.flasks[life.base_index].on_use["rage_on_use"], 2.);
+    approx(at(1).life, mana.mana * 0.4 * 1.2);
+    approx(at(1).mana, life.life * 0.2 * 1.2);
+    approx(at(1).on_use["frenzy_charges_per_trigger"], 1.);
+    assert_eq!((at(6).life, at(6).mana), (0., 0.));
+    approx(projected.metrics[&CharmLifeRecovery], at(1).life);
+    approx(projected.metrics[&CharmManaRecovery], at(1).mana);
+    linked.equipped_bases.retain(|(_, id)| id != &mana.base_id);
+    assert_rejected_stat(
+        &eval(&linked),
+        "missing_flask_source",
+        "charm_recover_life_equal_to_x%_of_mana_flask_recovery_amount",
+    );
+
     let mut empowered = import(&two);
     empowered.packets.push(item_pkt(
         "chest",

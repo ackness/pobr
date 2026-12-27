@@ -75,6 +75,8 @@ pub struct FlaskReport {
 #[derive(Default)]
 pub(super) struct Uses {
     pub reports: Vec<FlaskReport>,
+    // Primary recovery only, before transfers to other resources.
+    recovery: [Vec<f64>; 2],
     pub guard: f64,
     pub bloodwell: f64,
     pub life_loss: f64,
@@ -101,8 +103,12 @@ struct Rolls {
     charges_per_life_pct: f64,
     mana_overflow: bool,
     low_bonus: f64,
-    life_cost: f64,
-    mana_cost: f64,
+    removed: f64,
+    minion: f64,
+    rage: f64,
+    charge: T,
+    restore: [f64; 2],
+    from_flask: [f64; 2],
     no_mana: bool,
     guard: f64,
     transfer: f64,
@@ -133,38 +139,30 @@ pub(super) fn equipped<'a>(
     build: &'a BuildSpec,
     pack: Option<&GamePack>,
 ) -> (Vec<Equipped<'a>>, Vec<crate::UnsupportedEntry>) {
-    let mut bases = BTreeMap::<_, Vec<usize>>::new();
-    for (index, (slot, id)) in build.equipped_bases.iter().enumerate() {
+    let mut bases = BTreeMap::<_, (Vec<usize>, BTreeSet<_>)>::new();
+    for (i, (slot, id)) in build.equipped_bases.iter().enumerate() {
         if matches!(slot, SlotKind::Flask | SlotKind::Charm) {
-            bases.entry((*slot, id.as_str())).or_default().push(index);
+            bases.entry((*slot, id.as_str())).or_default().0.push(i);
         }
     }
-    let mut occupied = BTreeMap::new();
+    let mut occupied = BTreeMap::<_, usize>::new();
     for p in &build.packets {
-        let id = p.provenance.entity_id.as_str();
-        if let Some(c) = p.provenance.charm
-            && bases.contains_key(&(SlotKind::Charm, id))
+        let key = (p.domain.slot(), p.provenance.entity_id.as_str());
+        if let Some((_, sources)) = bases.get_mut(&key)
+            && sources.insert(p.provenance.charm)
+            && let Some(c) = p.provenance.charm
         {
-            occupied
-                .entry(c.slot)
-                .or_insert_with(BTreeSet::new)
-                .insert((id, c));
+            *occupied.entry(c.slot).or_default() += 1;
         }
     }
     let (mut items, mut conflicts) = (Vec::new(), Vec::new());
-    for ((slot, id), indices) in bases {
+    for ((slot, id), (indices, mut sources)) in bases {
         let Some(base) = pack.and_then(|p| p.base_item(id)).and_then(|b| b.flask) else {
             continue;
         };
         if (slot == SlotKind::Charm) != (base.life == 0 && base.mana == 0) {
             continue;
         }
-        let mut sources: BTreeSet<_> = build
-            .packets
-            .iter()
-            .filter(|p| p.provenance.entity_id == id)
-            .map(|p| p.provenance.charm)
-            .collect();
         if sources.is_empty() {
             sources.insert(None);
         }
@@ -172,9 +170,7 @@ pub(super) fn equipped<'a>(
         if sources.len() != indices.len()
             || (indices.len() > 1 && sources.contains(&None))
             || sources.iter().flatten().any(|c| {
-                slot != SlotKind::Charm
-                    || !(1..=6).contains(&c.slot)
-                    || occupied[&c.slot].len() != 1
+                slot != SlotKind::Charm || !(1..=6).contains(&c.slot) || occupied[&c.slot] != 1
             })
         {
             conflicts.log0(
@@ -200,7 +196,8 @@ pub(super) fn equipped<'a>(
             });
         }
     }
-    items.sort_unstable_by_key(|item| item.index);
+    // Resolve flasks before any charms that read their recovery, regardless of slot order.
+    items.sort_unstable_by_key(|item| item.slot == SlotKind::Charm);
     (items, conflicts)
 }
 
@@ -220,6 +217,7 @@ pub(super) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> bool {
             ("life_recovery_from_flasks_also_recovers_mana_%", true)
             | ("mana_recovery_from_flasks_also_recovers_life_%", false) => &mut r.transfer,
             ("life_recovery_from_flasks_also_recovers_ward_%", true) => &mut r.ward,
+            ("rage_gained_on_life_flask_use", true) => &mut r.rage,
             ("recovery_from_flasks_applies_to_allies_in_presence_%", _) => &mut r.share,
             ("flasks_%_chance_to_not_consume_charges", _) if r.retain + slot.value < 100. => {
                 &mut r.retain
@@ -231,6 +229,11 @@ pub(super) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> bool {
     }
     used
 }
+
+const CROSS_RECOVERY: [&str; 2] = [
+    "charm_recover_life_equal_to_x%_of_mana_flask_recovery_amount",
+    "charm_recover_mana_equal_to_x%_of_life_flask_recovery_amount",
+];
 
 impl Equipped<'_> {
     pub(super) fn bind(&mut self, slot: &StatSlot) -> bool {
@@ -262,10 +265,10 @@ impl Equipped<'_> {
                 r.no_mana = true
             }
             "local_flask_removes_%_of_life_recovery_from_mana_on_use" if self.base.life > 0 => {
-                r.mana_cost += v
+                r.removed += v
             }
             "local_flask_removes_%_of_mana_recovery_from_life_on_use" if self.base.mana > 0 => {
-                r.life_cost += v
+                r.removed += v
             }
             "local_flask_amount_to_recover_+%_when_on_low_life" if self.base.life > 0 => {
                 r.low_bonus += v
@@ -273,6 +276,18 @@ impl Equipped<'_> {
             "local_flask_amount_to_recover_+%_when_on_low_mana" if self.base.mana > 0 => {
                 r.low_bonus += v
             }
+            "local_flask_minion_heal_%" if self.base.life > 0 => r.minion += v,
+            "charm_recover_X_life_when_used" if charm => r.restore[0] += v,
+            "charm_recover_X_mana_when_used" if charm => r.restore[1] += v,
+            id if charm
+                && let Some(i) = CROSS_RECOVERY.iter().position(|&s| s == id)
+                && v > 0. =>
+            {
+                r.from_flask[i] += v
+            }
+            "charm_grants_up_to_your_maximum_rage_when_used" if charm && v == 1. => r.rage = v,
+            "charm_grants_frenzy_charge_when_used" if charm && v == 1. => r.charge |= T::FRENZY,
+            "charm_grants_power_charge_when_used" if charm && v == 1. => r.charge |= T::POWER,
             "local_max_charges_+%" => r.capacity += v,
             "local_charges_used_+%" => r.cost += v,
             "local_charges_added_+%" => r.gain += v,
@@ -391,12 +406,46 @@ impl Equipped<'_> {
         }
         let mut on_use = BTreeMap::new();
         let mut put = |name: &str, value| {
-            on_use.insert(name.to_owned(), value);
+            *on_use.entry(name.to_owned()).or_default() += value;
         };
-        let mut extra = 0.;
+        let (mut life, mut mana) = (life, mana);
+        if !charm {
+            uses.recovery[usize::from(base.mana > 0)].push(life + mana);
+        } else if uses_from_full > 0 {
+            let effect = p.mult(K::CharmUtility, T::CHARM);
+            for (i, dst) in [&mut life, &mut mana].into_iter().enumerate() {
+                *dst = r.restore[i] * effect;
+                let pct = r.from_flask[i];
+                if pct <= 0. {
+                    continue;
+                }
+                let reason = match uses.recovery[1 - i].as_slice() {
+                    [amount] => {
+                        *dst += amount * pct * effect / 100.;
+                        continue;
+                    }
+                    [] => "missing_flask_source",
+                    _ => "ambiguous_flask_base",
+                };
+                let source = format!("base:{}:{}", self.index, self.id);
+                gate.unsupported.log(source, CROSS_RECOVERY[i], pct, reason);
+                gate.modeled_slots = gate.modeled_slots.saturating_sub(1);
+            }
+            for tag in [T::POWER, T::FRENZY] {
+                if r.charge.matches(tag, T::NONE) {
+                    p.grant_charges(tag, 1., "per_trigger", &mut put);
+                }
+            }
+        }
+        if uses_from_full > 0 && r.rage > 0. {
+            let room = snap.max_rage - snap.var(V::Rage);
+            put("rage_on_use", if charm { room } else { room.min(r.rage) });
+        }
         if !charm && uses_from_full > 0 {
             let recovery = (life + mana) / 100.;
-            extra = recovery * r.transfer.max(0.);
+            if r.minion > 0. {
+                put("minion_life", recovery * r.minion);
+            }
             let guard = recovery * r.guard.max(0.);
             if guard > 0. {
                 put("guard_4s", guard);
@@ -445,17 +494,16 @@ impl Equipped<'_> {
                     f64::from(uses_from_full) / (1. - r.retain / 100.),
                 );
             }
-            for (name, value) in [
-                ("life_removed", recovery * r.life_cost),
-                ("mana_removed", recovery * r.mana_cost),
-            ] {
-                if value > 0. {
-                    put(name, value);
-                }
+            let (other, removed) = if base.mana > 0 {
+                (&mut life, "life_removed")
+            } else {
+                (&mut mana, "mana_removed")
+            };
+            *other += recovery * r.transfer.max(0.);
+            if r.removed > 0. {
+                put(removed, recovery * r.removed);
             }
         }
-        let life = life + if base.mana > 0 { extra } else { 0. };
-        let mana = mana + if base.life > 0 { extra } else { 0. };
         if r.share > 0. && uses_from_full > 0 {
             let present = snap.has_cond(ConditionKey::HasAllyInPresence);
             for (key, value) in [("ally_life", life), ("ally_mana", mana)] {

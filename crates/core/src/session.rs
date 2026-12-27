@@ -679,6 +679,11 @@ fn project_metric(
             player.mult(K::CharmUtility, T::CHARM)
         }
     };
+    let charms = || {
+        out.flasks
+            .iter()
+            .filter(|f| build.equipped_bases[f.base_index].0 == S::Charm)
+    };
     let on_hit = |value| if build.can_hit() { value } else { 0. };
     let chance = |effect| on_hit(player.chance_on_hit(skill, effect));
     let gain = |resource| on_hit(amount(K::GainOnHit, skill | resource));
@@ -849,8 +854,8 @@ fn project_metric(
         MetricId::FlaskInstantPct => pct(K::FlaskInstantPct, T::FLASK),
         MetricId::FlaskChargeOnKillChance => pct(K::FlaskChargeOnKillChance, T::FLASK),
         MetricId::CharmUtilityMult => 100. * charm(),
-        MetricId::CharmLifeRecovery => amount(K::CharmRecovery, T::CHARM | T::LIFE) * charm(),
-        MetricId::CharmManaRecovery => amount(K::CharmRecovery, T::CHARM | T::MANA) * charm(),
+        MetricId::CharmLifeRecovery => charms().map(|f| f.life).sum(),
+        MetricId::CharmManaRecovery => charms().map(|f| f.mana).sum(),
         MetricId::CharmSpiritDuration => {
             amount(K::CharmSpiritDuration, T::CHARM)
                 * charm()
