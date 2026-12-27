@@ -924,6 +924,15 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     approx(r.metrics[&CombinedAps], 1. / (405. * 0.033));
     assert!(!r.skill_use.contains_key("life_on_cooldown"));
 
+    let mut shot = physical(100.);
+    shot.skill_level = Some(level_20("IceShotPlayer"));
+    shot.active_buffs.push(level_20(curse));
+    shot.active_buff_supports
+        .push((curse.into(), "SupportHayoxisBindingPlayer".into()));
+    let r = run(with_support(shot, "SupportBreachlordsAmalgam"));
+    approx(r.metrics[&CombinedAps], 1. / 6.006);
+    approx(r.metrics[&CooldownUses], 3.);
+    approx(r.buff_stats[curse]["interval_seconds"], 2.);
     let wind = "SupportSecondWindPlayerThree";
     let mut b = skill("LightningBoltPlayer", 20);
     b.linked_supports = vec![expanse.into(), wind.into()];

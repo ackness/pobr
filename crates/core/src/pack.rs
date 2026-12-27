@@ -159,6 +159,12 @@ impl SkillLevelRecord {
             .map_or(5., |v| f64::from(v) / 100.)
     }
 
+    // A support can have its own cooldown without granting one to the linked skill.
+    pub(crate) fn granted_cooldown(&self, set: &SkillStatSetRecord) -> Option<(f64, u16)> {
+        (self.cooldown_ms > 0 && set.added_skill_types.iter().any(|t| t == "Cooldown"))
+            .then_some((f64::from(self.cooldown_ms), self.stored_uses))
+    }
+
     pub(crate) fn cost_factor(&self) -> f64 {
         f64::from(self.cost_multiplier) / 100.
     }

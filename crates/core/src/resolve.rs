@@ -364,18 +364,24 @@ pub(crate) fn damage_row<'a>(
 
 fn collect_skill_slots(
     set: &crate::pack::SkillStatSetRecord,
-    lv_stats: &[(String, i32)],
-    skip_base: bool,
+    level: Option<&crate::SkillLevelRecord>,
 ) -> Vec<StatSlot> {
+    let lv_stats = level.map_or(&[][..], |r| r.level_stats.as_slice());
     set.constant_stats
         .iter()
         .map(|(k, v)| (k.as_str(), *v))
         .chain(lv_stats.iter().map(|(k, v)| (k.as_str(), f64::from(*v))))
-        .filter(|&(s, _)| {
-            !skip_base
-                || (spell_channel(s).is_none()
-                    && !OFF_HAND_SHIELD_STATS.contains(&s)
-                    && !MAIN_HAND_UNARMED_STATS.contains(&s))
+        .filter(|&(s, value)| {
+            if set.is_support {
+                // Drop only the exact display copy of the native linked cooldown.
+                return s != "support_hourglass_display_cooldown_time_ms"
+                    || level
+                        .and_then(|r| r.granted_cooldown(set))
+                        .is_none_or(|(ms, _)| ms != value);
+            }
+            spell_channel(s).is_none()
+                && !OFF_HAND_SHIELD_STATS.contains(&s)
+                && !MAIN_HAND_UNARMED_STATS.contains(&s)
         })
         .map(|(s, v)| global_slot(s, v))
         .chain(
@@ -1523,8 +1529,10 @@ impl<'a> ResolveCtx<'a> {
             Some((1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0));
         out.skill_added_attack_time_ms =
             (rec.added_attack_time_ms > 0).then(|| f64::from(rec.added_attack_time_ms));
-        out.skill_stored_uses = rec.stored_uses;
-        out.skill_cooldown_ms = (rec.cooldown_ms > 0).then(|| f64::from(rec.cooldown_ms));
+        if rec.cooldown_ms > 0 || out.skill_cooldown_ms.is_none() {
+            out.skill_stored_uses = rec.stored_uses;
+            out.skill_cooldown_ms = (rec.cooldown_ms > 0).then(|| f64::from(rec.cooldown_ms));
+        }
 
         if let Some(set) = selected_set {
             if set
@@ -1546,7 +1554,7 @@ impl<'a> ResolveCtx<'a> {
                 out.active_buff_qualities.push((eid.to_owned(), q));
                 return;
             }
-            let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            let mut slots = collect_skill_slots(set, Some(rec));
             gems::combo_part(pack, out, set, rec.level, &mut slots);
             // Some spells pair a primary hit with a separate debuff on the same target.
             let scales = |s: &crate::SkillStatSetRecord| {
@@ -1564,7 +1572,7 @@ impl<'a> ResolveCtx<'a> {
                 && stat_of(lv, Some(dot), "base_chaos_damage_to_deal_per_minute") > 0.
             {
                 out.spell_dmg_applies_to_dot = true;
-                slots.extend(collect_skill_slots(dot, &lv.level_stats, true));
+                slots.extend(collect_skill_slots(dot, Some(lv)));
                 slots.extend(dot.quality(i64::from(q)).map(|(id, v)| global_slot(id, v)));
             }
             if let Some(rate) = &mut out.fixed_trigger_rate
@@ -1718,9 +1726,8 @@ impl<'a> ResolveCtx<'a> {
         };
         let deals_no_damage = is_no_dmg_set(ge_set);
         if let Some(set) = ge_set {
-            let lv = ge_lv.map_or(&[][..], |r| r.level_stats.as_slice());
             let id = format!("minion_skill:{minion_id}:{skill_idx}");
-            let slots = collect_skill_slots(set, lv, true);
+            let slots = collect_skill_slots(set, ge_lv);
             self.emit_skill(id, set, slots, Some(PKT_MINION | PKT_SKILL_SRC));
         }
         let skill_types = ge_set
@@ -1943,13 +1950,9 @@ impl<'a> ResolveCtx<'a> {
             if mask & PKT_PLAYER != 0
                 && let Some(lv) = level
             {
-                self.out.skill_cost_multiplier *= lv.cost_factor();
+                self.apply_link_level(set, lv);
             }
-            let mut slots = collect_skill_slots(
-                set,
-                level.map_or(&[][..], |lv| lv.level_stats.as_slice()),
-                false,
-            );
+            let mut slots = collect_skill_slots(set, level);
             if slots.is_empty() {
                 fl(self.unsup, idx, &sid, 0.0, "empty_support_effect");
                 continue;
@@ -1974,6 +1977,14 @@ impl<'a> ResolveCtx<'a> {
         gems
     }
 
+    fn apply_link_level(&mut self, set: &crate::SkillStatSetRecord, row: &crate::SkillLevelRecord) {
+        self.out.skill_cost_multiplier *= row.cost_factor();
+        if let Some((ms, uses)) = row.granted_cooldown(set) {
+            self.out.skill_cooldown_ms = Some(ms);
+            self.out.skill_stored_uses = uses;
+        }
+    }
+
     fn emit_scaled_link(
         &mut self,
         id: String,
@@ -1989,12 +2000,12 @@ impl<'a> ResolveCtx<'a> {
             return self.unsup.log0(id, sid, "missing_socketed_skill_level");
         };
         if mask & PKT_PLAYER != 0 && mask & PKT_SKILL_SRC != 0 {
-            self.out.skill_cost_multiplier *= row.cost_factor();
+            self.apply_link_level(support, row);
         }
         self.emit_skill(
             id,
             support,
-            collect_skill_slots(support, &row.level_stats, false),
+            collect_skill_slots(support, Some(row)),
             Some(mask),
         );
     }
@@ -2054,11 +2065,7 @@ impl<'a> ResolveCtx<'a> {
             for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
                 let instance = format!("buff_support:{bf}:{sup}");
                 let level = pack.skill_level_slice(sup, 0).first();
-                let mut slots = collect_skill_slots(
-                    set,
-                    level.map_or(&[][..], |r| r.level_stats.as_slice()),
-                    false,
-                );
+                let mut slots = collect_skill_slots(set, level);
                 if slots.is_empty() {
                     self.unsup.log0(instance, sup, "empty_support_effect");
                     continue;

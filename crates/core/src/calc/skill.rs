@@ -527,10 +527,9 @@ impl ModView<'_> {
         stored: u16,
         extra_recovery: f64,
     ) -> Cooldown {
-        let added = self.base(K::CooldownTime, ctx);
-        let seconds = base_ms.unwrap_or_default() / 1000. + added;
+        let seconds = base_ms.unwrap_or_default() / 1000.;
         let recovery = self.mult_with_inc(K::CooldownRecovery, ctx, extra_recovery);
-        let uses = if stored == 0 && added == 0. {
+        let uses = if stored == 0 {
             0.
         } else if ctx.matches(T::INSTANT, T::NONE) {
             f64::from(stored.max(1))

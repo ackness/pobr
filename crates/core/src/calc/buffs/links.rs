@@ -43,19 +43,14 @@ impl SkillStatSetRecord {
 
 impl LocalBonuses {
     pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
-        let active = sets
-            .iter()
-            .zip(eligible)
-            .filter_map(|(set, ok)| ok.then_some(*set));
-        let cost_multiplier = active
-            .clone()
-            .filter_map(|s| pack.skill_level_slice(&s.effect_id, 0).first())
-            .map(crate::SkillLevelRecord::cost_factor)
-            .product();
-        let added_cooldown = active.into_iter().any(|s| {
-            has_ci(&s.added_skill_types, "Cooldown")
-                && s.constant("support_hourglass_display_cooldown_time_ms") > 0.
-        });
+        let mut cost_multiplier = 1.;
+        let mut added_cooldown = None;
+        for (s, &ok) in sets.iter().zip(eligible) {
+            if ok && let Some(lv) = pack.skill_level_slice(&s.effect_id, 0).first() {
+                cost_multiplier *= lv.cost_factor();
+                added_cooldown = added_cooldown.or_else(|| lv.granted_cooldown(s));
+            }
+        }
         let mut local = Self {
             added_cooldown,
             cost_multiplier: Some(cost_multiplier),
@@ -135,7 +130,8 @@ impl LocalBonuses {
             return true;
         }
         // Some native stats produce coupled bonuses. Only commit a complete set.
-        let map = |op| local_mod(op, set, pack, v, distance, self.added_cooldown, hit);
+        let cooldown = self.added_cooldown.is_some();
+        let map = |op| local_mod(op, set, pack, v, distance, cooldown, hit);
         // Skill duration and ailment duration may share a roll on a hit with no skill duration.
         let is = |op: &EffectOp, k| matches!(op, EffectOp::Mod { key, .. } if *key == k);
         let only_ailment = hit
@@ -326,7 +322,6 @@ fn local_mod(
             (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
-            (K::CooldownTime, M::Base) => added_cooldown && !has("Cooldown") && roll > 0.,
             // The type checker also considers cooldowns added by sibling supports.
             // A repeating buff alone has no stored uses.
             (K::CooldownUses, M::Base | M::More) | (K::LifeOnCooldown, M::Base) => {

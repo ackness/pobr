@@ -65,7 +65,7 @@ pub(super) fn combo_part(
             };
             b.skill_base_multiplier = Some(mult);
         }
-        for s in super::collect_skill_slots(base, &lv.level_stats, true) {
+        for s in super::collect_skill_slots(base, Some(lv)) {
             if !route(&s.stat_id) && !selected.ignored_stats.contains(&s.stat_id) {
                 slots.push(s);
             }

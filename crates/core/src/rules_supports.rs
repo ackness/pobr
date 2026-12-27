@@ -230,7 +230,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("cast_speed_additive_modifiers_also_apply_to_projectile_speed_at_%_value", K::ProjectileSpeedFromCast, PERCENT, TM::SPELL),
         ("support_multicast_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
         ("echoed_spell_area_of_effect_+%", K::AreaOfEffect, INC, TM::SPELL),
-        ("support_hourglass_display_cooldown_time_ms", K::CooldownTime, MILLISECONDS, TM::NONE),
         ("restore_%_life_on_skill_use_per_1000_ms_cooldown", K::LifeOnCooldown, PERCENT, TM::NONE),
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_decay_decay_inflicted_+%_final", K::Decay, MORE, TM::NONE),

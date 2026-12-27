@@ -33,7 +33,7 @@ pub(crate) struct LocalBonuses {
     hit_links: Vec<(String, StatSlot)>,
     no_elemental_ailments: bool,
     cooldown: f64,
-    added_cooldown: bool,
+    added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
     death_delay: f64,
     ally_guard: f64,
@@ -148,7 +148,10 @@ impl BuffInput {
             (radius > 0.).then_some(radius)
         });
         let duration = stat("base_skill_effect_duration");
-        let interval = stat("base_cooldown_modifiable_repeat_interval_ms")
+        let interval = local
+            .added_cooldown
+            .map(|(ms, _)| ms)
+            .or_else(|| stat("base_cooldown_modifiable_repeat_interval_ms"))
             .or_else(|| stat("skill_combat_frenzy_x_ms_cooldown"))
             .or_else(|| (level.cooldown_ms > 0).then_some(f64::from(level.cooldown_ms)));
         local.cooldown += stats
@@ -179,7 +182,6 @@ impl BuffInput {
             hit,
             pack: companions,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
-            local,
             barrage_per_charge,
             charge_interval,
             grant,
@@ -192,7 +194,8 @@ impl BuffInput {
             knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
                 .unwrap_or_default(),
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
-            uses: level.stored_uses,
+            uses: local.added_cooldown.map_or(level.stored_uses, |(_, n)| n),
+            local,
             costs,
             duration,
             interval,

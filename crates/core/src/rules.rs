@@ -1036,7 +1036,6 @@ pub enum ModKey {
     InfusionRetention,
     ExtraInfusionChance,
     MeleeRange,
-    CooldownTime,
     CooldownUses,
     LifeOnCooldown,
     // Ailments, buildup, skill geometry, cooldowns, buffs
