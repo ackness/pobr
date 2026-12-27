@@ -1135,6 +1135,8 @@ export const messages = {
   "skills.level": ["Level", "等级", "等級"],
   "skills.quality": ["Quality", "品质", "品質"],
   "skills.statSet": ["Skill Stage / Set", "技能形态", "技能形態"],
+  "skills.defaultStatSet": ["Default", "默认", "預設"],
+  "skills.unlistedStatSet": ["Unlisted #{index}", "未列出的形态 #{index}", "未列出的形態 #{index}"],
   "skills.onlyCompatible": ["Compatible only", "仅看兼容辅助", "僅看相容輔助"],
   "skills.supportsTitle": ["Linked Supports ({count})", "已连接辅助宝石 ({count})", "已連接輔助寶石 ({count})"],
   "skills.supportsEmpty": ["No support gems linked yet.", "暂未连接辅助宝石。", "暫未連接輔助寶石。"],

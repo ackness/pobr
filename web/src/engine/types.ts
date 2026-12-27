@@ -525,6 +525,7 @@ export interface UiSkillEntry {
   base_id?: string;
   active_id?: string;
   name: string;
+  stat_sets?: { index: number; set_id: string; label?: string }[];
   is_support?: boolean;
   additional_granted_effects?: string[];
   reserves_life?: boolean;

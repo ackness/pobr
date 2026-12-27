@@ -66,6 +66,11 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
     fetch: async (url: string) => url === "/data/ui-catalog.json"
       ? Response.json({
           skills: [
+            { id: "Multi", name: "Multi", stat_sets: [
+              { index: 0, set_id: "Base" }, { index: 2, set_id: "Cold", label: "Cold-Infused" },
+              { index: 7, set_id: "LastHit" },
+            ] },
+            { id: "Single", name: "Single", stat_sets: [{ index: 0, set_id: "Only" }] },
             { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
             { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
           ],
@@ -767,6 +772,44 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
   expect(statuses()).toEqual([en["plan.complete"], en["plan.incomplete"]]);
   await edit(tabs.a.setScenarioVar, "rage", 10);
   expect(statuses()).toEqual([]);
+});
+
+test("skill sets follow the calculated socket and preserve unlisted imports until edited", async () => {
+  const gems = [gem("Multi", 1), gem("SupportTest", 1, 0, true), { ...gem("Multi", 20), statSetIndex: 42 }];
+  const group = { ...pobMeta.skillGroups[0], mainActiveSkill: 2, gems };
+  await using app = createWorkbench({
+    async importBuildCode() {
+      return {
+        meta: { ...pobMeta, skillGroups: [group] },
+        build: { ...createBlankBuild(), skill_level: ["Multi", 20], skill_set_index: 42 },
+        summary: { class_name: "Warrior", level: 80, main_skill: "Multi" },
+      };
+    },
+  });
+  const tabs = await app.render(h(SkillsPanel));
+  const picker = () => app.query<HTMLSelectElement>(`[aria-label="${en["skills.statSet"]}"]`);
+  await edit(tabs.a.setMainSkill, "Multi");
+  expect([...picker()!.options].map((o) => [o.value, o.textContent])).toEqual([
+    ["0", en["skills.defaultStatSet"]], ["2", "Cold-Infused"], ["7", "LastHit"],
+  ]);
+  await app.select("7");
+  expect(tabs.a.build.skill_set_index).toBe(7);
+
+  await edit(tabs.a.importBuildCode, "opaque-pob-code");
+  expect(picker()!.value).toBe("42");
+  expect(picker()!.selectedOptions[0].disabled).toBe(true);
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.selectSkillGroup, tabs.a.skillGroups[1].id);
+  expect(picker()).toBeNull();
+  expect(tabs.a.build.skill_set_index).toBe(0);
+  await edit(tabs.a.selectSkillGroup, group.id);
+  expect(tabs.a.build.skill_set_index).toBe(42);
+  await app.select("2");
+  expect(tabs.a.skillGroups[0].gems.map((g) => g.statSetIndex)).toEqual([1, 1, 2]);
+  expect(tabs.a.build.skill_set_index).toBe(2);
+  expect([...picker()!.options].map((o) => o.value)).toEqual(["0", "2", "7"]);
+  await edit(tabs.a.undo);
+  expect(picker()!.value).toBe("42");
 });
 
 test("skill ranking sends all native links in one planner request without editing the build", async () => {

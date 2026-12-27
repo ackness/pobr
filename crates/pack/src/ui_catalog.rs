@@ -67,6 +67,14 @@ pub struct UiPassiveEffect {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct UiStatSet {
+    pub index: u8,
+    pub set_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct UiSkillEntry {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,6 +82,8 @@ pub struct UiSkillEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_id: Option<String>,
     pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stat_sets: Vec<UiStatSet>,
     #[serde(skip_serializing_if = "is_false")]
     pub is_support: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -399,12 +409,29 @@ pub(crate) fn compile_ui_catalog_from_zip(
         }
     }
 
-    let mut skills: Vec<UiSkillEntry> = Vec::new();
-    let mut seen_skills = BTreeSet::new();
-    for ss in pack.skill_sets.iter().filter(|s| s.is_primary) {
-        if !seen_skills.insert(ss.effect_id.clone()) {
-            continue;
+    let labels: TableDoc<EffectLabel> =
+        verified_json(zip, manifest, "facts/tables/GrantedEffectLabels.json")?;
+    let labels = labels.index(|v| v);
+    let sets: TableDoc<StatSetUiRow> =
+        verified_json(zip, manifest, "facts/tables/GrantedEffectStatSets.json")?;
+    let mut labels_by_set = BTreeMap::new();
+    for row in sets.rows {
+        if let Some(key) = row.values.label {
+            let label = labels.get(&key).ok_or_else(|| {
+                format!(
+                    "GrantedEffectStatSets row {} references unknown label {key}",
+                    row.row
+                )
+            })?;
+            labels_by_set.insert(row.values.id, label);
         }
+    }
+
+    let mut skills = Vec::new();
+    for sets in pack.skill_sets.chunk_by(|a, b| a.effect_id == b.effect_id) {
+        let Some(ss) = sets.iter().find(|s| s.is_primary) else {
+            continue;
+        };
         let gm = gem_meta_by_effect.get(&ss.effect_id);
         let am = active_by_effect.get(&ss.effect_id);
         // Include only player-facing skills/supports (those backed by a SkillGem or ActiveSkill with a display name).
@@ -420,11 +447,26 @@ pub(crate) fn compile_ui_catalog_from_zip(
         let is_buff =
             !is_curse && ss.is_buff(pack.skill_level_slice(&ss.effect_id, 0).first(), true);
         let is_minion = !ss.is_support && (has_t("CreatesMinion") || has_t("Minion"));
+        let mut stat_sets = Vec::new();
+        if sets.len() > 1 && !ss.is_support {
+            for set in sets {
+                let label = labels_by_set.get(&set.set_id);
+                if label.is_some_and(|l| !l.visible || l.text.starts_with("[DNT")) {
+                    continue;
+                }
+                stat_sets.push(UiStatSet {
+                    index: set.set_index,
+                    set_id: set.set_id.clone(),
+                    label: label.map(|l| l.text.clone()),
+                });
+            }
+        }
         skills.push(UiSkillEntry {
             id: ss.effect_id.clone(),
             base_id: gm.and_then(|(b, ..)| b.clone()),
             active_id: am.map(|(a, _)| a.clone()),
             name,
+            stat_sets,
             is_support: ss.is_support,
             additional_granted_effects: ss.additional_granted_effects.clone(),
             reserves_life: ss.life_reservation_per_spirit() > 0.0,
@@ -600,6 +642,22 @@ struct GemEffectRow {
 struct GrantedEffectUiRow {
     id: String,
     active_skill: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct StatSetUiRow {
+    id: String,
+    label: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct EffectLabel {
+    text: String,
+    // Both Hidden and MinionInfoHidden clear this flag, independently of description visibility.
+    #[serde(rename = "Flag0")]
+    visible: bool,
 }
 
 #[derive(Default, Deserialize)]
