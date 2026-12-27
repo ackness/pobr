@@ -78,6 +78,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     let windows = [
+        ("unique_gain_onslaught_when_hit_duration_ms", T::Player, F::GrantOnslaught, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyHitYou),
+        ("onslaught_buff_duration_on_kill_ms", T::Player, F::GrantOnslaught, U::Milliseconds, TM::NONE, V::SecondsSinceKill),
+        ("gain_onslaught_for_x_seconds_when_your_marks_activate", T::Player, F::GrantOnslaught, U::Flat, TM::NONE, V::SecondsSinceMarkActivation),
         ("next_attack_is_ancestrally_boosted_for_x_seconds_on_heavy_stunning_unique_or_rare_enemy", T::Player, F::AncestralReady, U::Flat, TM::ATTACK, V::SecondsSinceRareHeavyStun),
         ("inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence", T::Player, F::WitherOnEntry, U::Flat, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
         ("support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms", T::BuffOwner, F::Intimidate, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyEnteredPresence),

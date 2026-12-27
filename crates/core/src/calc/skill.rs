@@ -287,6 +287,7 @@ impl ModView<'_> {
             (T::HINDER, "hinder", 4.),
             (T::DAZE, "daze", 8.),
             (T::CRUSH, "crush", 4.),
+            (T::ONSLAUGHT, "onslaught", 4.),
         ] {
             let duration = self.mult(K::BuffDuration, tag);
             let chance = if can_hit {
@@ -305,11 +306,30 @@ impl ModView<'_> {
         if daze != 1. {
             row.insert("daze_stun_bonus_pct".into(), 50. * daze);
         }
-        let gain = self.eval(K::RageOnHit, ctx, 0.);
+        let gain_on_hit = |tags| {
+            if can_hit {
+                self.eval(K::GainOnHit, ctx | tags, 0.)
+            } else {
+                0.
+            }
+        };
+        let gain = gain_on_hit(T::RAGE);
+        let mana = if ctx.matches(T::NONE, T::TRIGGERED) {
+            self.base(K::OnUseChance, T::MANA).clamp(0., 100.)
+        } else {
+            0.
+        };
         for (name, value) in [
+            ("rage_on_ignite", gain_on_hit(T::RAGE | T::IGNITE) - gain),
+            ("mana_gain_on_hit", gain_on_hit(T::MANA)),
+            ("expected_mana_on_use", mana * self.snap.max_mana / 1000.),
             (
-                "rage_on_ignite",
-                self.eval(K::RageOnHit, ctx | T::IGNITE, 0.) - gain,
+                "onslaught_when_hit_pct",
+                self.base(K::WhenHitChance, T::ONSLAUGHT).clamp(0., 100.),
+            ),
+            (
+                "mark_spread_pct",
+                self.base(K::OnConsumeChance, T::MARK).clamp(0., 100.),
             ),
             ("rage_when_hit", self.base(K::RageWhenHit, ctx)),
             ("rage_per_second", self.base(K::RageRegen, ctx)),

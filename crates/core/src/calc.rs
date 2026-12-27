@@ -284,6 +284,12 @@ pub struct BuildSpec {
     pub scenario: ScenarioInput,
 }
 
+impl BuildSpec {
+    pub(crate) fn can_hit(&self) -> bool {
+        !self.deals_no_hit_damage && !self.deals_no_damage
+    }
+}
+
 impl Default for BuildSpec {
     fn default() -> Self {
         Self {
@@ -565,11 +571,7 @@ pub(crate) fn evaluate_pipeline(
     }
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     let player = actors.mods.view(TargetSel::Player, &snap);
-    player.event_rewards(
-        ctx,
-        !build.deals_no_hit_damage && !build.deals_no_damage,
-        &mut skill_use,
-    );
+    player.event_rewards(ctx, build.can_hit(), &mut skill_use);
     snap.impact = player.impact(
         ctx,
         &build.scenario,
@@ -626,7 +628,7 @@ pub(crate) fn evaluate_pipeline(
     if player.flag(FlagId::MeleeSplash, ctx)
         && build.spell_base.is_none()
         && (ctx & (TagMask::BOW | TagMask::CROSSBOW)).0 == 0
-        && !build.deals_no_hit_damage
+        && build.can_hit()
     {
         let targets = snap
             .var(ScenarioVar::NearbySecondaryEnemies)
@@ -957,9 +959,7 @@ fn stage2_actor_inputs(
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon) => false,
                     ModKey::Projectile(_)
-                        if !ctx.matches(TagMask::PROJECTILE | *req, *exc)
-                            || build.deals_no_hit_damage
-                            || build.deals_no_damage =>
+                        if !ctx.matches(TagMask::PROJECTILE | *req, *exc) || !build.can_hit() =>
                     {
                         false
                     }
@@ -1105,7 +1105,15 @@ fn stage2_actor_inputs(
                     }
                 }
                 let val = u.normalize(expr.eval(&bound.slot_values, |v| init_snap.var(v)));
-                if *t == TargetSel::SelfItem {
+                // A local proc belongs to the striking weapon. A dual-wield kill needs a hand.
+                let local_proc = *t == TargetSel::SelfItem
+                    && matches!(
+                        k,
+                        ModKey::OnKillChance | ModKey::OnHitChance | ModKey::GainOnHit
+                    );
+                if local_proc && (is_squire_pkt || build.weapons.len() != 1) {
+                    reject("unexecuted_mod_key");
+                } else if *t == TargetSel::SelfItem && !local_proc {
                     if let Some(ev) = eval_tags(val, tags, &init_snap) {
                         let dst_map = if is_squire_pkt {
                             &mut squire_local_w
@@ -1130,18 +1138,6 @@ fn stage2_actor_inputs(
                             ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
                             ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
                             ModKey::LocalBleedChance => lw.bleed_chance += ev,
-                            ModKey::LifeGainOnHit => mods.add(
-                                TargetSel::Player,
-                                ModKey::LifeGainOnHit,
-                                mod_store::ModEntry {
-                                    skill_only: is_src || *t == TargetSel::SupportedSkill,
-                                    mode: *m,
-                                    val: ev,
-                                    req: *req,
-                                    exc: *exc,
-                                    tags: Vec::new(),
-                                },
-                            ),
                             ModKey::Penetration => DamageType::ALL
                                 .into_iter()
                                 .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
@@ -1160,7 +1156,7 @@ fn stage2_actor_inputs(
                         tags: tags.clone(),
                     };
                     let mut add_m = |dst| mods.add(dst, *k, e.clone());
-                    if *t == TargetSel::BuffOwner {
+                    if local_proc || *t == TargetSel::BuffOwner {
                         add_m(TargetSel::Player);
                     } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
                         if to_p {

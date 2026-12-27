@@ -268,7 +268,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("surpassing_chance_%_for_fissures_to_branch", K::FissureBranches, PERCENT, TM::FISSURE),
         ("chance_%_to_create_additional_remnant", K::AdditionalRemnantChance, PERCENT, TM::NONE),
         ("parried_magnitude_+%", K::ParryEffect, INC, TM::NONE),
-        ("base_gain_x_rage_on_hit", K::RageOnHit, FLAT, TM::NONE),
+        ("base_gain_x_rage_on_hit", K::GainOnHit, FLAT, TM::RAGE),
         ("gain_max_rage_on_rage_gain_from_hit_%_chance", K::MaxRageOnGain, PERCENT, TM::NONE),
         ("maim_on_hit_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM),
         ("area_skill_knockback_chance_%", K::OnHitChance, PERCENT, TM::AREA | TM::KNOCKBACK),

@@ -71,6 +71,7 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     use {ConditionKey as C, ScenarioVar as V};
     &[
         (V::SecondsSinceCrit, C::CritRecently),
+        (V::SecondsSinceKill, C::KilledRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitEnemyRecently),
         (
@@ -568,6 +569,15 @@ impl<'a> ModView<'a> {
             match k {
                 ModKey::AreaOfEffect => inc += 25. * self.snap.ancestral_bonus,
                 ModKey::Damage => more *= 1. + 0.30 * self.snap.ancestral_bonus,
+                _ => {}
+            }
+        }
+        if self.target == TargetSel::Player
+            && self.snap.conditions.contains(&ConditionKey::Onslaught)
+        {
+            match k {
+                ModKey::Speed => inc += 20.,
+                ModKey::MovementSpeed => inc += 10.,
                 _ => {}
             }
         }

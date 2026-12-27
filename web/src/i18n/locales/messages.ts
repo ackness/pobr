@@ -270,6 +270,7 @@ export const messages = {
   /* Conditions */
   "cond.on_full_life": ["On Full Life", "满血时", "滿血時"],
   "cond.on_low_life": ["On Low Life", "低血时", "低血時"],
+  "cond.onslaught": ["Onslaught", "猛攻", "猛攻"],
   "cond.on_low_mana": ["On Low Mana", "低蓝时", "低魔時"],
   "cond.during_flask": ["During Flask", "药剂生效中", "藥劑生效中"],
   "cond.during_mana_flask": ["During Mana Flask", "魔药生效中", "魔藥生效中"],
@@ -524,6 +525,9 @@ export const messages = {
   "var.seconds_since_immobilising_target": ["Since you immobilised this target (s)", "你定身该目标后（秒）", "你定身該目標後（秒）"],
   "var.seconds_since_stealth_broken": ["Since stealth broke (s)", "潜行被打破后（秒）", "潛行被打破後（秒）"],
   "var.seconds_since_glory_skill": ["Since you used a Glory skill (s)", "你使用荣耀技能后（秒）", "你使用榮耀技能後（秒）"],
+  "var.seconds_since_kill": ["Seconds since a kill", "击杀后经过的秒数", "擊殺後經過的秒數"],
+  "var.seconds_since_long_sprint": ["Seconds since ending a sprint of at least 4 s", "冲刺至少 4 秒并结束后经过的秒数", "衝刺至少 4 秒並結束後經過的秒數"],
+  "var.seconds_since_mark_activation": ["Seconds since a Mark activated", "印记生效后经过的秒数", "印記生效後經過的秒數"],
   "var.seconds_since_enemy_hit_you": [
     "Since this enemy last hit you (s)",
     "该敌人上次击中你后（秒）",
@@ -1871,6 +1875,12 @@ export const messages = {
   "local.archon_duration_seconds": ["Archon duration (s)", "执政官持续时间（秒）", "統治者持續時間（秒）"],
   "local.archon_active_effect_pct": ["Active Archon effect", "当前执政官效果", "目前統治者效果"],
   "local.recharge_on_kill_pct": ["ES recharge on kill", "击杀时开始充能的几率", "擊殺時開始充能的機率"],
+  "local.mana_gain_on_hit": ["Mana gained per hit", "每次击中获得的魔力", "每次擊中獲得的魔力"],
+  "local.expected_mana_on_use": ["Expected mana recovered per skill use", "每次使用技能预计回复的魔力", "每次使用技能預計回復的魔力"],
+  "local.onslaught_on_hit_pct": ["Onslaught on hit", "击中获得猛攻的几率", "擊中獲得猛攻的機率"],
+  "local.onslaught_duration_seconds": ["Onslaught duration on hit (s)", "击中获得的猛攻持续时间（秒）", "擊中獲得的猛攻持續時間（秒）"],
+  "local.onslaught_when_hit_pct": ["Chance of 3 s of Onslaught when hit", "被击中时获得 3 秒猛攻的几率", "被擊中時獲得 3 秒猛攻的機率"],
+  "local.mark_spread_pct": ["Chance to spread a consumed Mark to a nearby enemy", "消耗印记时扩散至附近敌人的几率", "消耗印記時擴散至附近敵人的機率"],
   "local.onslaught_on_kill_pct": ["Onslaught on kill", "击杀时获得猛攻的几率", "擊殺時獲得猛攻的機率"],
   "local.recharge_recent_proc_pct": [
     "ES recharge from recent kills",

@@ -176,6 +176,12 @@ pub(super) fn evaluate_survival(
     if ci_flag {
         snap.conditions.insert(ConditionKey::OnFullLife);
     }
+    if mods
+        .view(TargetSel::Player, &snap)
+        .flag(F::GrantOnslaught, none)
+    {
+        snap.conditions.insert(ConditionKey::Onslaught);
+    }
     settle_enemy(&mut snap, mods);
     let v0 = mods.view(TargetSel::Player, &snap);
     let [

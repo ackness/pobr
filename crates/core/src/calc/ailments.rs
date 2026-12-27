@@ -357,10 +357,7 @@ pub(super) fn compute_ailments_dot(
     };
     if actors.mods.contains(ModKey::Decay) {
         let mut per_second = p.eval(ModKey::Decay, dot, 0.).max(0.);
-        if skill_ctx.matches(TagMask::ATTACK, TagMask::HERALD | TagMask::SPELL)
-            && !build.deals_no_hit_damage
-            && !build.deals_no_damage
-        {
+        if skill_ctx.matches(TagMask::ATTACK, TagMask::HERALD | TagMask::SPELL) && build.can_hit() {
             let per_hit = p.eval(ModKey::Decay, skill_ctx, 0.);
             if per_hit > 0. {
                 report.insert("decay_per_hit".into(), per_hit);

@@ -679,13 +679,9 @@ fn project_metric(
             player.mult(K::CharmUtility, T::CHARM)
         }
     };
-    let chance = |effect| {
-        if build.deals_no_hit_damage || build.deals_no_damage {
-            0.
-        } else {
-            player.chance_on_hit(skill, effect)
-        }
-    };
+    let on_hit = |value| if build.can_hit() { value } else { 0. };
+    let chance = |effect| on_hit(player.chance_on_hit(skill, effect));
+    let gain = |resource| on_hit(amount(K::GainOnHit, skill | resource));
     let life_flask = T::FLASK | T::LIFE;
     let mana_flask = T::FLASK | T::MANA;
     let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
@@ -883,7 +879,7 @@ fn project_metric(
         MetricId::LifeOnBlock => amount(K::BlockRecovery, T::LIFE),
         MetricId::ManaOnBlock => amount(K::BlockRecovery, T::MANA),
         MetricId::EsOnBlock => amount(K::BlockRecovery, T::ES),
-        MetricId::LifeGainOnHit => amount(K::LifeGainOnHit, T::LIFE),
+        MetricId::LifeGainOnHit => gain(T::LIFE),
         MetricId::WarcryRecoveryPct => amount(K::WarcryRecoveryPct, T::WARCRY),
         MetricId::BannerRecoveryPct => (player.eval(K::BannerRecoveryPct, T::BANNER | T::LIFE, 0.)
             + player.eval(K::BannerRecoveryPct, T::BANNER | T::MANA, 0.))
@@ -899,7 +895,7 @@ fn project_metric(
             .max(0.),
         MetricId::CurseEffectOnSelf => out.survival.curse_effect_on_self,
         MetricId::BlindEffect => mult(K::BlindEffect, T::BLIND).max(0.),
-        MetricId::RageOnHit => amount(K::RageOnHit, T::MELEE),
+        MetricId::RageOnHit => gain(T::RAGE),
         MetricId::WarcryPowerMult => mult(K::WarcryPower, skill | T::WARCRY),
         MetricId::ExertedAttacks => amount(K::ExertedAttacks, skill | T::WARCRY),
         MetricId::GloryGenMult => mult(K::GloryGen, T::BANNER | T::GLORY),

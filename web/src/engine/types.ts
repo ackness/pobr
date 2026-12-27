@@ -153,6 +153,7 @@ export const PLAYER_CONDS = [
   "on_full_life",
   "on_low_life",
   "on_low_mana",
+  "onslaught",
   "during_flask",
   "during_mana_flask",
   "while_leeching",

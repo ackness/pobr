@@ -28,6 +28,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
         C::ConsumedInfusionRecently,
     ),
     ("buffArcaneSurge", C::ArcaneSurge),
+    ("buffOnslaught", C::Onslaught),
     ("buffLifetap", C::BuffLifetap),
     ("conditionUsedWarcryRecently", C::UsedWarcryRecently),
     ("conditionEnemyArmourBroken", C::EnemyArmourBroken),

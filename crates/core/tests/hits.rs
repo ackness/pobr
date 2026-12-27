@@ -3029,6 +3029,56 @@ fn strike_range_is_per_hand_and_splash_uses_area_damage_only_on_other_targets() 
 }
 
 #[test]
+fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
+    use {ConditionKey as C, ScenarioVar as V};
+    let mut b = physical_with(
+        100.,
+        "events",
+        &[
+            ("life_gained_on_attack_hit_if_crit_recently", 7.),
+            ("life_gained_on_attack_hit_vs_cursed_enemies", 3.),
+            ("mana_gained_on_attack_hit_vs_cursed_enemies", 5.),
+            ("gain_onslaught_for_4_seconds_on_minion_death", 1.),
+            ("unique_gain_onslaught_when_hit_duration_ms", 3000.),
+            ("base_onlsaught_on_hit_%_chance", 20.),
+            ("recover_10%_of_maximum_mana_on_skill_use_%", 25.),
+        ],
+    );
+    let local = "local_chance_to_gain_onslaught_on_killing_blow_%";
+    b.packets
+        .push(item_pkt("local", WeaponMain, &[(local, 25., true)]));
+    let run = |b| eval_build(b, &[LifeGainOnHit, MainHandAps, MovementSpeed]);
+    let first = run(b.clone());
+    assert_complete(&first);
+    approx(first.metrics[&LifeGainOnHit], 0.);
+    approx(first.metrics[&MainHandAps], 1.);
+    approx(first.skill_use["onslaught_on_hit_pct"], 20.);
+    approx(first.skill_use["onslaught_on_kill_pct"], 25.);
+    approx(first.skill_use["expected_mana_on_use"], 7.5);
+    b.scenario
+        .conditions
+        .extend([C::EnemyCursed, C::CritRecently]);
+    for (time, speed) in [(0., 1.2), (3.5, 1.2), (4., 1.)] {
+        b.scenario.vars.extend([
+            (V::SecondsSinceMinionDeath, time),
+            (V::SecondsSinceEnemyHitYou, time),
+        ]);
+        let r = run(b.clone());
+        approx(r.metrics[&MainHandAps], speed);
+        approx(
+            r.metrics[&MovementSpeed],
+            if time < 4. { 110. } else { 100. },
+        );
+        approx(r.metrics[&LifeGainOnHit], 10.);
+        approx(r.skill_use["mana_gain_on_hit"], 5.);
+    }
+    b.spell_base = fire_spell().spell_base;
+    let r = run(b);
+    approx(r.metrics[&LifeGainOnHit], 0.);
+    assert!(!r.skill_use.contains_key("mana_gain_on_hit"));
+}
+
+#[test]
 fn target_debuffs_start_after_the_event_and_use_independent_durations() {
     use {ConditionKey as C, ScenarioVar as V};
     #[rustfmt::skip]
