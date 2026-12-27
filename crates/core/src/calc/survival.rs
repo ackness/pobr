@@ -630,7 +630,10 @@ pub(super) fn evaluate_survival(
             0.
         };
 
-    let eff_enemy_acc = snap.enemy_rating(build.scenario.enemy_accuracy);
+    let mut eff_enemy_acc = snap.enemy_rating(build.scenario.enemy_accuracy);
+    if v.flag(F::EnemyAccuracyFalloff, none) {
+        eff_enemy_acc = eff_enemy_acc.map(|a| v.accuracy_at_range(a, 1.));
+    }
     let evade_chance = if has_us {
         Some(0.0)
     } else {

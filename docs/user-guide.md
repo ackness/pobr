@@ -40,7 +40,7 @@ In **Config**, leave an elapsed time blank until the event occurs. Enter `0` for
 
 For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
 
-**Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-dependent ramps still require a distance. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
+**Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-based modifiers require a distance. An attack’s accuracy penalty rises from zero at 2 m to its maximum at 9 m. It affects the hit check without reducing bonuses based on Accuracy Rating. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
 
 Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.
 

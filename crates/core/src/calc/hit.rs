@@ -107,21 +107,62 @@ pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
     expected_roll_prob(min, max, if lucky { 1.0 } else { 0.0 })
 }
 
+impl super::ModView<'_> {
+    /// Distance affects the hit check, never the character's rating for other bonuses.
+    pub(super) fn accuracy_at_range(self, rating: f64, penalty: f64) -> f64 {
+        let t = ((self.snap.enemy_distance.unwrap_or_default() - 20.) / 70.).clamp(0., 1.);
+        rating * (1. - 0.9 * penalty * t).max(0.)
+    }
+
+    pub(super) fn accuracy_and_crit(
+        self,
+        build: &super::BuildSpec,
+        hand: &super::LocalWeaponMods,
+        ctx: super::TagMask,
+        spell: bool,
+    ) -> (f64, f64) {
+        use super::{FlagId as F, ModKey as K};
+        let s = self.snap;
+        let dex = if build.class_name.is_empty() && hand.accuracy == 0. {
+            0.
+        } else {
+            s.dexterity.max(0.)
+        };
+        let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
+        let rating = self.eval(K::Accuracy, ctx, base);
+        let hit = if spell || hand.always_hit || self.flag(F::AlwaysHit, ctx) {
+            1.
+        } else {
+            let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {
+                rating
+            } else {
+                self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
+            };
+            poe2_hit_chance(at_range, s.enemy_rating(build.scenario.enemy_evasion))
+        };
+        let extra: f64 = self
+            .entries(K::AccuracyPerCritBonus, ctx)
+            .filter_map(|e| super::eval_tags(e.val, &e.tags, s))
+            .filter(|&n| n > 0.)
+            .map(|n| (rating / n).floor())
+            .sum();
+        let base = 100. + hand.crit_mult + if s.impact.diamond { 60. } else { 0. };
+        let (flat, inc, more, _) = self.agg(K::CritMult, ctx);
+        let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
+        (hit, 1. + bonus.max(0.) / 100.)
+    }
+}
+
 /// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
-/// Returns `1.0` when `always_hit` is true or enemy evasion is absent/zero.
-pub(crate) fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>, always_hit: bool) -> f64 {
-    let Some(eva) = enemy_evasion.filter(|&e| !always_hit && e > 0.0) else {
+fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
+    let Some(eva) = enemy_evasion.filter(|&e| e > 0.0) else {
         return 1.0;
     };
     if accuracy <= 0.0 {
         return 0.05;
     }
     let clamped = (accuracy * 1.25 / (accuracy + eva * 0.3)).clamp(0.05, 1.0);
-    if clamped > 0.9999 {
-        1.0
-    } else {
-        (clamped * 100.0).round() / 100.0
-    }
+    (clamped * 100.).round() / 100.
 }
 
 /// PoE2 physical armour damage reduction `armour / (armour + 10 * hit)`, capped at 90%.

@@ -569,7 +569,21 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     acc.level = 90;
     acc.weapons[0].base_crit_pct = 10.0;
     acc.scenario.enemy_evasion = Some(1000.0);
-    assert_metrics(acc, [(MainHandAvgHit, 96.0), (CritChance, 0.096)]);
+    assert_metrics(acc.clone(), [(MainHandAvgHit, 96.0), (CritChance, 0.096)]);
+    for (distance, expected) in [(20., 96.), (55., 81.), (90., 31.), (120., 31.)] {
+        acc.scenario.enemy_distance = Some(distance);
+        assert_metrics(acc.clone(), [(MainHandAvgHit, expected)]);
+    }
+    let per = "critical_hit_damage_bonus_+1%_per_X_accuracy_rating";
+    acc.packets.push(passive_pkt(
+        "range",
+        &[("accuracy_range_penalty_+%", -50.), (per, 333.)],
+    ));
+    assert_metrics(acc.clone(), [(MainHandAvgHit, 81.), (CritMult, 2.03)]);
+    let local = "local_weapon_accuracy_is_unaffected_by_distance";
+    acc.packets
+        .push(item_pkt("main", WeaponMain, &[(local, 1., true)]));
+    assert_metrics(acc, [(MainHandAvgHit, 96.)]);
 
     // Culling strike vs Unique (5% -> /0.95) vs Normal (35% -> /0.65).
     let mut cull = physical_with(
@@ -2944,7 +2958,23 @@ fn target_debuffs_start_after_the_event_and_use_independent_durations() {
     approx(first.skill_use["abyssal_wasting_regen_reduction_pct"], 60.);
     b.scenario.conditions.insert(C::CriticalKill);
     b.scenario.enemy_distance = Some(40.);
-    for (time, hit, regen) in [(0., 85.8, 0.), (4., 78., 0.), (6., 71., 25.)] {
+    let compare = |b: &BuildSpec, ranged, unpenalised| {
+        let r = run(b);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], ranged);
+        let mut free = b.clone();
+        free.packets.push(passive_pkt(
+            "range",
+            &[("deadeye_accuracy_unaffected_by_range", 1.)],
+        ));
+        assert_metrics(free, [(MainHandAvgHit, unpenalised)]);
+        r
+    };
+    for (time, hit, ranged, regen) in [
+        (0., 85.8, 75.9, 0.),
+        (4., 78., 69., 0.),
+        (6., 71., 62., 25.),
+    ] {
         for v in [
             V::SecondsSinceHitOnTarget,
             V::SecondsSinceImmobilisingTarget,
@@ -2952,17 +2982,16 @@ fn target_debuffs_start_after_the_event_and_use_independent_durations() {
         ] {
             b.scenario.vars.insert(v, time);
         }
-        let r = run(&b);
-        approx(r.metrics[&MainHandAvgHit], hit);
+        let r = compare(&b, ranged, hit);
         approx(r.metrics[&ManaOnKill], 10.);
         approx(r.metrics[&MaxRage], 45.);
         approx(r.skill_use["enemy_life_regen_mult"], regen);
     }
     b.scenario.enemy_distance = Some(41.);
     assert!(!run(&b).skill_use.contains_key("enemy_life_regen_mult"));
-    for (t, hit) in [(4.79, 78.), (4.8, 71.)] {
+    for (t, hit, ranged) in [(4.79, 78., 69.), (4.8, 71., 62.)] {
         b.scenario.vars.insert(V::SecondsSinceBlindingTarget, t);
-        approx(run(&b).metrics[&MainHandAvgHit], hit);
+        compare(&b, ranged, hit);
     }
 }
 

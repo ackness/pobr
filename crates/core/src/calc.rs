@@ -871,6 +871,7 @@ pub(crate) struct LocalWeaponMods {
     pen: [f64; 5],
     no_phys: bool,
     always_hit: bool,
+    no_accuracy_penalty: bool,
     add_min: [f64; 5],
     add_max: [f64; 5],
 }
@@ -1038,6 +1039,7 @@ fn stage2_actor_inputs(
                                 .iter()
                                 .any(|w| w.slot == *slot && w.base_range_dm > 0)
                     }
+                    ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
                     ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
                     ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
                         build.minion.is_some()
@@ -1100,6 +1102,9 @@ fn stage2_actor_inputs(
                                 lw.no_phys = true
                             }
                             ModKey::Flag(FlagId::AlwaysHit) if ev != 0.0 => lw.always_hit = true,
+                            ModKey::Flag(FlagId::NoAccuracyPenalty) if ev != 0. => {
+                                lw.no_accuracy_penalty = true
+                            }
                             ModKey::LocalWeaponAttackSpeedPct => lw.aps_pct += ev,
                             ModKey::LocalWeaponCritPct => lw.crit_pct += ev,
                             ModKey::LocalWeaponCritFlat => lw.crit_flat += ev,
@@ -1544,13 +1549,7 @@ fn resolve_5elem_hit(
         0.0
     };
 
-    let crit_mult = (1.0
-        + p.eval(
-            ModKey::CritMult,
-            skill_ctx,
-            100.0 + hand.lw.crit_mult + if snap.impact.diamond { 60. } else { 0. },
-        ) / 100.0)
-        .max(1.0);
+    let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, is_spell);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
     } else {
@@ -1681,27 +1680,6 @@ fn resolve_5elem_hit(
         };
         total_hit += (mitigated * dt_taken_mult).max(0.0);
     }
-
-    let hit_chance = if is_spell {
-        1.0
-    } else {
-        let always = hand.lw.always_hit || p.flag(FlagId::AlwaysHit, skill_ctx);
-        let dex_acc = if build.class_name.is_empty() && hand.lw.accuracy == 0.0 {
-            0.0
-        } else {
-            6.0 * snap.dexterity.max(0.0) + hand.lw.accuracy
-        };
-        let total_acc = p.eval(
-            ModKey::Accuracy,
-            skill_ctx,
-            (-6.0 + 6.0 * snap.level + dex_acc).max(0.0),
-        );
-        hit::poe2_hit_chance(
-            total_acc,
-            snap.enemy_rating(build.scenario.enemy_evasion),
-            always,
-        )
-    };
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
     hit::ResolvedHit {
