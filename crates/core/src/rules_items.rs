@@ -687,9 +687,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     reg.register_single("charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect", vec![
         EffectOp::Mod { target: T::Player, key: K::EnemyUnluckyDamageChance, mode: M::Base, unit: U::PercentPoints, req: TM::CHARM, exc: TM::NONE, expr: ValueExpr::Const(100.0), tags: vec![Tag::Cond(C::CharmActive, false)] },
     ])?;
-    reg.register_single("enemies_in_presence_have_exposure", vec![
-        EffectOp::Mod { target: T::Enemy, key: K::EnemyResist, mode: M::Base, unit: U::PercentPoints, req: TM::ELEM, exc: TM::NONE, expr: ValueExpr::Const(-20.0), tags: vec![] },
-    ])?;
     reg.register_single("freeze_applies_cold_resistance_+", vec![
         mc(T::Enemy, K::EnemyResist, M::Base, U::PercentPoints, TM::COLD, C::EnemyFrozen),
     ])?;

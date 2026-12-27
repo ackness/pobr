@@ -366,25 +366,11 @@ pub(crate) struct AddedRangeEntry {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ConvEntry {
-    pub is_skill_phase: bool,
-    pub req: TagMask,
-    pub exc: TagMask,
-    pub from: Option<DamageType>,
-    pub to: DamageType,
-    pub pct: f64,
-    pub is_gain: bool,
-    pub tags: Vec<ModTag>,
-}
-
-#[derive(Debug, Clone)]
 pub(crate) struct ActorInputs {
     pub settled_weapons: Vec<SettledWeapon>,
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub mods: ModStore,
     pub global_added_ranges: Vec<AddedRangeEntry>,
-    pub conversions: Vec<ConvEntry>,
-    pub minion_conversions: Vec<ConvEntry>,
     pub ally_in_presence_bonus_damage: f64,
 }
 
@@ -847,8 +833,6 @@ fn stage2_actor_inputs(
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut global_added_ranges = Vec::new();
-    let mut conversions = Vec::new();
-    let mut minion_conversions = Vec::new();
     let mut rally_ratios = Vec::new();
     let mut flat_ally_bonus = 0.;
     let mut rejected = None;
@@ -873,12 +857,9 @@ fn stage2_actor_inputs(
                 build.weapons.iter().any(|w| w.slot == *slot)
             };
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
-        let hit_p_ok = |t: TargetSel, req: TagMask, need_p: bool| {
-            to_p && (if need_p {
-                matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
-            } else {
-                t != TargetSel::Minion
-            }) && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill))
+        let hit_p_ok = |t: TargetSel, req: TagMask| {
+            to_p && matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
+                && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill))
                 && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
         };
         let mut check_hit = |ok: bool| {
@@ -1148,7 +1129,7 @@ fn stage2_actor_inputs(
                 } else if *t == TargetSel::AlliesInPresence && build.minion.is_none() {
                     // Solo player holding an ally-in-presence aura weapon (e.g. Sceptre): record into ally bonus.
                     flat_ally_bonus += (lo + hi) * 0.5;
-                } else if check_hit(hit_p_ok(*t, *req, true)) {
+                } else if check_hit(hit_p_ok(*t, *req)) {
                     global_added_ranges.push(AddedRangeEntry {
                         req: *req,
                         exc: *exc,
@@ -1170,32 +1151,22 @@ fn stage2_actor_inputs(
                 }
             }
             EffectOp::ConvertOrGain {
-                target: t,
+                target,
                 req,
-                exc,
-                from,
-                to,
                 pct_slot,
-                is_gain,
-                tags,
+                ..
             } => {
-                let entry = ConvEntry {
-                    is_skill_phase: *t == TargetSel::SupportedSkill,
-                    req: *req,
-                    exc: *exc,
-                    from: *from,
-                    to: *to,
-                    pct: slot_v(*pct_slot),
-                    is_gain: *is_gain,
-                    tags: tags.clone(),
+                let actor = match target {
+                    TargetSel::Minion | TargetSel::AlliesInPresence
+                        if (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE =>
+                    {
+                        TargetSel::Minion
+                    }
+                    TargetSel::Enemy if to_p && !to_m && *req == TagMask::NONE => TargetSel::Enemy,
+                    _ if check_hit(hit_p_ok(*target, *req)) => TargetSel::Player,
+                    _ => continue,
                 };
-                if matches!(*t, TargetSel::Minion | TargetSel::AlliesInPresence)
-                    && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
-                {
-                    minion_conversions.push(entry);
-                } else if check_hit(hit_p_ok(*t, *req, false)) {
-                    conversions.push(entry);
-                }
+                mods.add_conversion(actor, &bound.op, slot_v(*pct_slot), is_src);
             }
             EffectOp::CrossActorSnapshot { .. }
             | EffectOp::Plugin { .. }
@@ -1279,8 +1250,6 @@ fn stage2_actor_inputs(
         settled_squire_weapons,
         mods,
         global_added_ranges,
-        conversions,
-        minion_conversions,
         ally_in_presence_bonus_damage,
     }
 }
@@ -1420,33 +1389,10 @@ fn resolve_5elem_hit(
         base_max[dt.idx()] += flat + flat_max;
     }
 
-    let mut conv = hit::ConversionTable {
-        gain_as_cold_instead: p.flag(FlagId::GainAllAsColdInstead, skill_ctx),
-        gain_all_as: snap.gain_all_as,
-        ..Default::default()
-    };
-    let conversion_ctx = p.mana_context(skill_ctx);
-    for c in &actors.conversions {
-        let Some(pct) = conversion_ctx
-            .matches(c.req, c.exc)
-            .then(|| eval_tags(c.pct, &c.tags, snap))
-            .flatten()
-            .map(|v| v.max(0.0))
-        else {
-            continue;
-        };
-        match (c.is_gain, c.from) {
-            (true, Some(src)) => conv.gains[src.idx()][c.to.idx()] += pct,
-            (true, None) => conv.gain_all_as[c.to.idx()] += pct,
-            (false, Some(src)) => {
-                (if c.is_skill_phase {
-                    &mut conv.skill
-                } else {
-                    &mut conv.global
-                })[src.idx()][c.to.idx()] += pct;
-            }
-            (false, None) => {}
-        }
+    let mut conv = p.conversions(p.mana_context(skill_ctx)).unwrap_or_default();
+    conv.gain_as_cold_instead = p.flag(FlagId::GainAllAsColdInstead, skill_ctx);
+    for (pct, extra) in conv.gain_all_as.iter_mut().zip(snap.gain_all_as) {
+        *pct += extra;
     }
 
     let life_cost = snap.var(ScenarioVar::SkillLifeCost).max(0.0);

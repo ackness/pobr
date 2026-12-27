@@ -366,15 +366,64 @@ pub(crate) struct ModEntry {
     pub tags: Vec<ModTag>,
 }
 
+#[derive(Debug, Clone)]
+struct Conversion {
+    actor: TargetSel,
+    from: Option<crate::DamageType>,
+    to: crate::DamageType,
+    gain: bool,
+    skill_phase: bool,
+    modifier: ModEntry,
+}
+
 /// Private modifier store indexed strictly by `(TargetSel, ModKey)`.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ModStore {
     entries: BTreeMap<(TargetSel, ModKey), Vec<ModEntry>>,
+    conversions: Vec<Conversion>,
 }
 
 impl ModStore {
     pub(crate) fn add(&mut self, target: TargetSel, key: ModKey, entry: ModEntry) {
         self.entries.entry((target, key)).or_default().push(entry);
+    }
+
+    pub(super) fn add_conversion(
+        &mut self,
+        actor: TargetSel,
+        op: &crate::EffectOp,
+        val: f64,
+        local: bool,
+    ) {
+        let crate::EffectOp::ConvertOrGain {
+            target,
+            req,
+            exc,
+            from,
+            to,
+            tags,
+            is_gain,
+            ..
+        } = op
+        else {
+            unreachable!()
+        };
+        let skill_phase = *target == TargetSel::SupportedSkill;
+        self.conversions.push(Conversion {
+            actor,
+            from: *from,
+            to: *to,
+            gain: *is_gain,
+            skill_phase,
+            modifier: ModEntry {
+                skill_only: local || skill_phase,
+                mode: AggMode::Base,
+                val,
+                req: *req,
+                exc: *exc,
+                tags: tags.clone(),
+            },
+        });
     }
 
     pub(crate) fn contains(&self, key: ModKey) -> bool {
@@ -425,6 +474,35 @@ impl<'a> ModView<'a> {
                     .flatten(),
             )
             .filter(move |e| c.matches(e.req, e.exc))
+    }
+
+    pub(super) fn conversions(self, ctx: TagMask) -> Option<super::hit::ConversionTable> {
+        let mut table = None;
+        for c in self
+            .store
+            .conversions
+            .iter()
+            .filter(|c| self.local.is_none() || !c.modifier.skill_only)
+            .chain(self.local.into_iter().flat_map(|m| &m.conversions))
+        {
+            let m = &c.modifier;
+            if c.actor != self.target || !ctx.matches(m.req, m.exc) {
+                continue;
+            }
+            let Some(pct) = eval_tags(m.val, &m.tags, self.snap).filter(|v| *v > 0.) else {
+                continue;
+            };
+            let table = table.get_or_insert_with(super::hit::ConversionTable::default);
+            let dst = c.to.idx();
+            match (c.gain, c.from) {
+                (true, Some(src)) => table.gains[src.idx()][dst] += pct,
+                (true, None) => table.gain_all_as[dst] += pct,
+                (false, Some(src)) if c.skill_phase => table.skill[src.idx()][dst] += pct,
+                (false, Some(src)) => table.global[src.idx()][dst] += pct,
+                (false, None) => unreachable!(),
+            }
+        }
+        table
     }
 
     pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {

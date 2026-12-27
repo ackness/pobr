@@ -275,6 +275,30 @@ fn gain_as_extra_has_no_double_application_or_recursion() {
 }
 
 #[test]
+fn enemy_gains_use_the_original_hit_before_player_mitigation() {
+    #[rustfmt::skip]
+    let mut b = physical_with(100., "nearby", &[
+        ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", 10.),
+        ("enemies_in_presence_physical_damage_%_to_gain_as_fire", 25.),
+        ("base_fire_damage_resistance_%", 60.),
+        ("base_chaos_damage_resistance_%", 50.),
+    ]);
+    b.scenario.enemy_hit_damage = Some([500., 500., 0., 0., 0.]);
+    for (distance, phys, fire, mixed) in [(40., 1.15, 0.45, 0.8), (41., 1., 0.4, 0.7)] {
+        b.scenario.enemy_distance = Some(distance);
+        assert_metrics(
+            b.clone(),
+            [
+                (MainHandAvgHit, 100.),
+                (PhysMaxHit, 1000. / phys),
+                (FireMaxHit, 1000. / fire),
+                (Ehp, 1000. / mixed),
+            ],
+        );
+    }
+}
+
+#[test]
 fn penetration_floors_at_zero_and_skips_non_positive_resist() {
     for (enemy_res, pen, expected) in [
         (50.0, 20.0, 70.0),
@@ -650,6 +674,16 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
         approx(r.metrics[&IgniteDps], hit * 0.2);
         approx(r.buff_stats["WarBannerPlayer"]["banner_exposure_pct"], 20.);
     }
+    b.packets.push(passive_pkt(
+        "nearby",
+        &[("enemies_in_presence_have_exposure", 1.)],
+    ));
+    for (distance, expected) in [(40., 80.), (41., 70.)] {
+        b.scenario.enemy_distance = Some(distance);
+        approx(run(b.clone()).metrics[&MainHandAvgHit], expected);
+    }
+    b.scenario.enemy_distance = None;
+    b.packets.pop();
     b.base_armour = 30_000.;
     approx(run(b.clone()).metrics[&MainHandAvgHit], 100.);
     use ConditionKey::{EnemyMagic, EnemyRare, EnemyUnique};

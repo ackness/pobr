@@ -193,36 +193,9 @@ pub(super) fn evaluate_minion(
                 elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0);
         }
     }
-    let post_dmgs = if actors.minion_conversions.is_empty() || m.deals_no_damage {
-        base_dmgs
-    } else {
-        let mut tbl = super::hit::ConversionTable::default();
-        for c in &actors.minion_conversions {
-            if !base_ctx.matches(c.req, c.exc) {
-                continue;
-            }
-            let Some(pct) = super::mod_store::eval_tags(c.pct, &c.tags, &msnap) else {
-                continue;
-            };
-            if pct <= 0.0 {
-                continue;
-            }
-            if c.is_gain {
-                if let Some(src) = c.from {
-                    tbl.gains[src.idx()][c.to.idx()] += pct;
-                } else {
-                    tbl.gain_all_as[c.to.idx()] += pct;
-                }
-            } else if let Some(src) = c.from {
-                if c.is_skill_phase {
-                    tbl.skill[src.idx()][c.to.idx()] += pct;
-                } else {
-                    tbl.global[src.idx()][c.to.idx()] += pct;
-                }
-            }
-        }
-        super::hit::apply_conversion_and_gain(base_dmgs, &tbl)
-    };
+    let post_dmgs = mv.conversions(base_ctx).map_or(base_dmgs, |table| {
+        super::hit::apply_conversion_and_gain(base_dmgs, &table)
+    });
     let mut avg_hit = 0.0_f64;
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);

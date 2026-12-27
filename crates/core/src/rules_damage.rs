@@ -187,6 +187,23 @@ fn convert(target: T, req: TM, from: D, to: D) -> EffectOp {
 }
 
 fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
+    #[rustfmt::skip]
+    let nearby = [
+        ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", None, D::Chaos),
+        ("enemies_in_presence_physical_damage_%_to_gain_as_fire", Some(D::Physical), D::Fire),
+    ];
+    for (id, from, to) in nearby {
+        reg.register_single(
+            id,
+            vec![gain(
+                T::Enemy,
+                TM::NONE,
+                from,
+                to,
+                vec![Tag::Cond(C::EnemyInPresence, false)],
+            )],
+        )?;
+    }
     for (dest, to) in TYPES {
         for (src, from) in TYPES {
             if from == to {

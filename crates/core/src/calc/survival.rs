@@ -479,14 +479,14 @@ pub(super) fn evaluate_survival(
         };
         armour * pct / 100.
     });
-    let mitigated_max_hit = |pool: f64, i: usize| {
-        let rt = (1. - resists[i] / 100.).max(1e-9);
-        let a = from_armour[i] + from_evasion[i];
-        if a > 0. {
-            solve_armoured_max_hit(pool, a, 0., 0., elem_taken[i]) / rt
-        } else {
-            pool / (rt * elem_taken[i])
-        }
+    let enemy = mods.view(TargetSel::Enemy, &snap);
+    let enemy_conv = enemy.conversions(none);
+    let dealt = enemy.mult(K::Damage, none).max(0.);
+    let incoming = |base: [f64; 5]| {
+        enemy_conv
+            .as_ref()
+            .map_or(base, |t| super::hit::apply_conversion_and_gain(base, t))
+            .map(|amount| amount * dealt)
     };
     let mut phys_shift =
         NON_PHYS.map(|dt| (v.eval(K::PhysTakenAs, TM::element_req(dt), 0.0) / 100.0).max(0.0));
@@ -525,40 +525,50 @@ pub(super) fn evaluate_survival(
             f64::INFINITY
         }
     };
-    let phys_max_hit = if shift_sum <= 0.0 {
-        solve_armoured_max_hit(
-            (full_pool - flat_phys_taken).max(0.0),
-            phys_arm,
-            base_pdr,
-            ovw,
-            dt_mult,
-        )
-    } else if full_pool <= 0.0 {
-        0.0
-    } else {
-        let drain_h = |h: f64| {
-            let (nc, ch) = split_hit([h, 0.0, 0.0, 0.0, 0.0], 1.);
+    let max_hits = D::ALL.map(|dt| {
+        let i = dt.idx();
+        let mut unit = [0.; 5];
+        unit[i] = 1.;
+        let damage = incoming(unit);
+        // Keep the closed form for pure hits. A mixed hit must settle all channels together.
+        if (i != 0 || shift_sum == 0.) && damage.iter().enumerate().all(|(j, &v)| i == j || v == 0.)
+        {
+            if i == 0 {
+                return solve_armoured_max_hit(
+                    (full_pool - flat_phys_taken).max(0.),
+                    phys_arm,
+                    base_pdr,
+                    ovw,
+                    dt_mult,
+                ) / damage[i].max(1e-9);
+            }
+            let pool = if dt == D::Chaos {
+                chaos_pool
+            } else {
+                full_pool
+            };
+            let j = i - 1;
+            let rt = (1. - resists[j] / 100.).max(1e-9);
+            let arm = from_armour[j] + from_evasion[j];
+            return solve_armoured_max_hit(pool, arm, 0., 0., elem_taken[j])
+                / (rt * damage[i].max(1e-9));
+        }
+        let drain = |h: f64| {
+            let (nc, ch) = split_hit(damage.map(|v| v * h), 1.);
             drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)
         };
-        let (mut lo, mut hi) = (0.0_f64, full_pool.max(1.0));
-        while drain_h(hi) < 1.0 && hi.is_finite() {
-            hi *= 2.0;
+        let (mut lo, mut hi) = (0., full_pool.max(1.));
+        while hi.is_finite() && drain(hi) < 1. {
+            hi *= 2.;
         }
         if hi.is_finite() {
             for _ in 0..50 {
                 let m = (lo + hi) * 0.5;
-                *(if drain_h(m) >= 1.0 { &mut hi } else { &mut lo }) = m;
+                *(if drain(m) >= 1. { &mut hi } else { &mut lo }) = m;
             }
         }
         hi
-    };
-    let max_hits = [
-        phys_max_hit,
-        mitigated_max_hit(full_pool, 0),
-        mitigated_max_hit(full_pool, 1),
-        mitigated_max_hit(full_pool, 2),
-        mitigated_max_hit(chaos_pool, 3),
-    ];
+    });
     let worst_max_hit = max_hits.into_iter().fold(f64::INFINITY, f64::min);
 
     let (chaos_es_absorbed, chaos_life_taken) =
@@ -655,8 +665,7 @@ pub(super) fn evaluate_survival(
             1.0 - p * deflect_red
         });
     let hit = build.scenario.enemy_hit().map(|dmg| {
-        let dealt = mods.view(TargetSel::Enemy, &snap).mult(K::Damage, none);
-        let incoming = dmg.map(|v| v * dealt);
+        let incoming = incoming(dmg);
         let (mut nc, mut ch) = split_hit(incoming, 1.);
         // Average post-mitigation hits, not armour. Max-hit remains a guaranteed threshold.
         if double > 0. && double < 1. {
@@ -798,6 +807,8 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     // Undistanced encounters use the in-Presence target. Distance overrides that assumption.
     if snap.enemy_distance.is_none_or(|d| d <= radius * 10.) {
         snap.conditions.insert(C::EnemyInPresence);
+    } else {
+        snap.conditions.remove(&C::EnemyInPresence);
     }
     if active {
         snap.conditions.insert(C::EnemyWasting);
@@ -809,6 +820,7 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
             C::EnemyBlinded,
             p.flag(F::BlindOnHit, T::NONE) || snap.within(V::SecondsSinceBlindingTarget, blind),
         ),
+        (C::EnemyLowLife, p.flag(F::EnemyCountsAsLowLife, T::NONE)),
         (C::EnemyHindered, p.flag(F::EnemyHindered, T::NONE)),
         (C::EnemyIntimidated, p.flag(F::Intimidate, T::NONE)),
     ] {

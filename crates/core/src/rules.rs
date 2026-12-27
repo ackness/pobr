@@ -647,6 +647,8 @@ pub enum FlagId {
     ChaosCanShock,
     ArmourAppliesToChaos,
     ExposureOnHit,
+    NearbyExposure,
+    EnemyCountsAsLowLife,
     BlindOnHit,
     WastingOnHit,
     EnemyHindered,
