@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Button as Action } from "@ui-sdk/react/button";
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
@@ -7,672 +8,487 @@ import {
   XIcon,
 } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
-import { BuildImport } from "../build/BuildImport";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import {
-  useBuild,
-  type WorkbenchRoute,
-} from "../../engine/BuildProvider";
-import { formatDelta, formatMetricValue } from "../../engine/format";
-import { ablate } from "../calcs/attribution";
-import { damageGroups, evaluateGroups } from "../calcs/fullDps";
-import { useSourceLabels } from "../calcs/sourceLabels";
-import { useAnalysis } from "../../engine/useAnalysis";
-import type { MetricId } from "../../engine/types";
-import { enabledActiveGem } from "../../engine/skillGroups";
+import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
+import type { MetricId } from "../../engine/types";
+import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
+import { BuildImport } from "../build/BuildImport";
+import { ablate, ATTR_METRICS } from "../calcs/attribution";
+import { damageGroups, evaluateGroups } from "../calcs/fullDps";
+import { useSourceLabels } from "../calcs/sourceLabels";
 
-export function OverviewPanel() {
-  const { t, locale } = useI18n();
+const JUMPS = {
+  skills: "overview.quickJumpSkills",
+  items: "overview.quickJumpItems",
+  tree: "overview.quickJumpTree",
+  config: "overview.quickJumpConfig",
+  calcs: "overview.quickJumpCalcs",
+} as const;
+
+function damageMetric(combined?: number, minion?: number) {
+  return (combined ?? 0) < 1 && (minion ?? 0) > 0 ? "minion_dps" : "combined_dps";
+}
+
+type DamageMetric = ReturnType<typeof damageMetric>;
+
+function Bar({ percent }: { percent: number }) {
+  return (
+    <span className="mt-1.5 block h-1 rounded-full bg-border/60">
+      <span className="block h-full rounded-full bg-primary/80" style={{ width: `${Math.min(100, percent)}%` }} />
+    </span>
+  );
+}
+
+function Section({ title, action, children }: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="min-w-0 space-y-3 rounded-app border border-border bg-surface p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-fg">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function SkillDamage({ fallback }: { fallback: string }) {
+  const { t } = useI18n();
   const manifest = useArtManifest();
   const {
-    hasContent,
-    build,
-    catalog,
-    ascendancyName,
-    activeBuildName,
-    activeStageName,
-    enemyTier,
-    activeWeaponSet,
-    baseline,
-    importSummary,
-    skillGroups,
-    activeSkillGroupId,
-    selectSkillGroup,
-    notes,
-    localizeAscendancy,
-    localizeSkill,
-    translateName,
-    evalBatch,
-    setActiveRoute,
+    build, catalog, skillGroups, activeWeaponSet, activeSkillGroupId,
+    selectSkillGroup, evalBatch, evalReport, localizeSkill,
   } = useBuild();
+  const main = build.skill_level?.[0];
+  const { active, others } = useMemo(() => {
+    const groups = damageGroups(skillGroups, catalog, activeWeaponSet);
+    const active = groups.find(({ group, gem }) => group.id === activeSkillGroupId && gem.skillId === main);
+    return { active, others: groups.filter((g) => g !== active).slice(0, active ? 7 : 8) };
+  }, [skillGroups, catalog, activeWeaponSet, activeSkillGroupId, main]);
 
-  const [dismissBanner, setDismissBanner] = useState(false);
-  const { index, report: evalReport, label } = useSourceLabels(true);
-  const metrics = evalReport?.metrics ?? {};
-  const useMinionHero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0;
-  const heroMetric: MetricId = useMinionHero ? "minion_dps" : "combined_dps";
-  const heroVal = metrics[heroMetric];
-  const heroBase = baseline?.metrics[heroMetric];
+  const request = useMemo(() => {
+    if (!catalog || !evalReport || !others.length) return null;
+    return async (signal: AbortSignal) =>
+      await evaluateGroups(build, others, evalBatch, signal, ["combined_dps", "minion_dps"]) ?? [];
+  }, [build, catalog, evalReport, others, evalBatch]);
+  const { data, error } = useAnalysis(request);
+  const rows = (active ? [active, ...others] : others).map((item) => {
+    const { gem, group, index } = item;
+    const current = item === active;
+    const entry = catalog?.skillById.get(gem.skillId);
+    const row = data?.find((r) => r.id === group.id);
+    const combined = current ? evalReport?.metrics.combined_dps : row?.values[0];
+    const minion = current ? evalReport?.metrics.minion_dps : row?.values[1];
+    // Other skills can inherit the build's active minion in a batch.
+    const ownsMinion = gem.skillMinion || entry?.is_minion || entry?.types?.includes("Companion");
+    const metric = ownsMinion ? damageMetric(combined, minion) : "combined_dps";
+    const value = metric === "minion_dps" ? minion : combined;
+    const complete = current ? evalReport?.complete : row && row.complete && !row.unsupported;
+    const rank = complete && value !== undefined ? value : -1;
+    const sprite = resolveSkillSprite(manifest, gem.skillId, entry?.base_id);
+    return { group, gem, index, current, metric, value, complete, rank, sprite };
+  }).sort((a, b) => b.rank - a.rank || a.index - b.index);
+  const max = Math.max(1, rows[0]?.rank ?? 0);
 
-  const groupRequest = useMemo(() => {
-    const groups = damageGroups(skillGroups, catalog, activeWeaponSet).slice(0, 8);
-    if (!groups.length) return null;
+  return (
+    <Section title={t("overview.skillDamageTitle")}>
+      <p className="text-muted">
+        {rows.length ? t("overview.skillDamageDesc")
+          : !main ? t("overview.diagNoSkill")
+          : skillGroups.length ? t("calcs.selectGroups")
+          : (
+            <>
+              {fallback}
+              {evalReport && !evalReport.complete && <span className="text-warning"> · {t("plan.incomplete")}</span>}
+            </>
+          )}
+      </p>
+      {request && !data?.length && (
+        <p role="status" className="text-muted">
+          {error || t(data ? "calcs.noBatch" : "results.evaluating")}
+        </p>
+      )}
+      <div className="space-y-1.5">
+        {rows.map(({ group, gem, index, current, metric, value, complete, rank, sprite }) => (
+          <Action
+            key={group.id}
+            aria-pressed={current}
+            onClick={current ? undefined : () => selectSkillGroup(group.id)}
+            className="block w-full cursor-pointer rounded-app-sm border border-border bg-bg/40 px-3 py-2 text-left transition-colors hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-accent/50"
+          >
+            <span className="flex flex-wrap items-center gap-2">
+              <ArtSprite manifest={manifest} frame={sprite} size={20} className="shrink-0 rounded-[3px]" />
+              <span className="min-w-0 flex-1 basis-28">
+                #{index + 1} · {localizeSkill(gem.skillId)}
+                <span className="block text-[11px] text-muted">
+                  {t("skills.supportsTitle", { count: group.gems.filter((g) => g.isSupport && g.enabled).length })}
+                </span>
+              </span>
+              {complete === false && <span className="text-warning">{t("plan.incomplete")}</span>}
+              <strong className="ml-auto text-primary tabular-nums">
+                {metric === "minion_dps" && `${t("metric.minion_dps")} `}
+                {formatMetricValue(metric, value)}
+              </strong>
+            </span>
+            {rank >= 0 && <Bar percent={100 * rank / max} />}
+          </Action>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function RemovalImpact({ hero }: { hero: DamageMetric }) {
+  const { t } = useI18n();
+  const { evalBatch } = useBuild();
+  const { index, report, label } = useSourceLabels(true);
+  const metrics = useMemo(() => {
+    const ordered = [hero, ...ATTR_METRICS.filter((id) => id !== hero)] as const;
+    return ordered.filter((id) => report?.metrics[id] !== undefined);
+  }, [hero, report]);
+  const request = useMemo(() => {
+    if (!index || !report || !metrics.length) return null;
+    const sources = index.sources.filter((s) =>
+      s.patches.length && (s.category === "gear" || s.category === "supports"),
+    );
+    if (!sources.length) return null;
     return async (signal: AbortSignal) => {
-      const rows = await evaluateGroups(build, groups, evalBatch, signal, ["combined_dps", "minion_dps"]);
-      if (!rows) return {};
-      return Object.fromEntries(rows.map(({ id, values: [dps, minionDps] }, i) => {
-        const { gem } = groups[i];
-        const entry = catalog?.skillById.get(gem.skillId);
-        const minion = entry?.is_minion || entry?.types?.includes("Companion") || !!gem.skillMinion;
-        return [id, minion && dps < 1 ? minionDps : dps];
-      }));
+      const data = await ablate(sources, report, evalBatch, signal);
+      return Array.from(data ?? []).sort(([, a], [, b]) => {
+        for (const id of metrics) {
+          const difference = Math.abs(b.deltas[id] ?? 0) - Math.abs(a.deltas[id] ?? 0);
+          if (difference) return difference;
+        }
+        return 0;
+      }).slice(0, 10);
     };
-  }, [skillGroups, build, activeWeaponSet, catalog, evalBatch]);
-  const groupDps = useAnalysis(groupRequest).data ?? {};
+  }, [index, report, metrics, evalBatch]);
+  const { data: rows, pending, run, error } = useAnalysis(request);
+  const base = report?.metrics[hero];
+  const emptyStatus = !metrics.length || rows ? "calcs.noBatch"
+    : request ? "overview.ablationRunning" : "overview.ablationEmpty";
 
-  const ablationRequest = useMemo(() => {
-    if (!index || !evalReport) return null;
-    const sources = index.sources.filter((s) => s.category === "gear" || s.category === "supports");
-    return (signal: AbortSignal) => ablate(sources, evalReport, evalBatch, signal);
-  }, [index, evalReport, evalBatch]);
-  const { data, pending: ablationLoading, run: runAblation, error: ablationError } = useAnalysis(ablationRequest);
-  const ablationRows = Array.from(data ?? [], ([source, { deltas, complete }]) => {
-    const dpsDelta = -(deltas[heroMetric] ?? 0);
-    return {
-      key: `${source.category}:${source.id}`, label: label(source), complete, dpsDelta,
-      dpsPct: heroVal && heroVal > 0 ? 100 * dpsDelta / heroVal : 0,
-      lifeDelta: -(deltas.max_life ?? 0), ehpDelta: -(deltas.ehp ?? 0),
-    };
-  }).filter((r) => Math.abs(r.dpsDelta) > 0.5 || Math.abs(r.ehpDelta) > 1 || Math.abs(r.lifeDelta) > 1)
-    .sort((a, b) => Math.abs(b.dpsPct) - Math.abs(a.dpsPct) || Math.abs(b.ehpDelta) - Math.abs(a.ehpDelta))
-    .slice(0, 10);
-
-  const bottlenecks = useMemo(() => {
-    const list: Array<{
-      id: string;
-      text: string;
-      route: WorkbenchRoute;
-      action: string;
-      tone: "warning" | "negative";
-    }> = [];
-    if (!build.skill_level?.[0]) {
-      list.push({
-        id: "no_skill",
-        text: t("overview.diagNoSkill"),
-        route: "skills",
-        action: t("overview.quickJumpSkills"),
-        tone: "negative",
-      });
-    }
-    const resChecks: Array<[TranslationKey, number | undefined]> = [
-      ["metric.fire_res", metrics.fire_res],
-      ["metric.cold_res", metrics.cold_res],
-      ["metric.lightning_res", metrics.lightning_res],
-    ];
-    for (const [k, v] of resChecks) {
-      if (v !== undefined && v < 75) {
-        list.push({
-          id: k,
-          text: t("overview.diagLowRes", {
-            element: t(k),
-            value: `${v.toFixed(0)}%`,
-          }),
-          route: "items",
-          action: t("overview.quickJumpItems"),
-          tone: "warning",
-        });
+  return (
+    <Section
+      title={t("overview.ablationTitle")}
+      action={
+        <Button
+          variant="ghost" size="sm" disabled={!request || pending}
+          focusableWhenDisabled={pending} onClick={() => void run()}
+        >
+          {t(pending ? "overview.ablationRunning" : "overview.ablationRun")}
+        </Button>
       }
-    }
-    if (metrics.chaos_res !== undefined && metrics.chaos_res < 0) {
-      list.push({
-        id: "chaos_res",
-        text: t("overview.diagLowChaosRes", {
-          value: `${metrics.chaos_res.toFixed(0)}%`,
-        }),
-        route: "items",
-        action: t("overview.quickJumpItems"),
-        tone: "warning",
-      });
-    }
-    if (evalReport && !evalReport.complete) {
-      list.push({
-        id: "incomplete",
-        text: t("overview.diagIncomplete", {
-          count: evalReport.coverage_gate.unsupported.length,
-        }),
-        route: "calcs",
-        action: t("overview.quickJumpCalcs"),
-        tone: "warning",
-      });
-    }
-    return list;
-  }, [build.skill_level, metrics, evalReport, t]);
+    >
+      <p className="text-muted">{t("overview.ablationDesc")}</p>
+      {!rows?.length && (
+        <p role="status" className="text-muted">{error || t(emptyStatus)}</p>
+      )}
+      <div className="divide-y divide-border">
+        {rows?.map(([source, { complete, deltas }]) => {
+          const dps = deltas[hero];
+          const pct = base && base > 0 && dps ? 100 * dps / base : undefined;
+          const changed = metrics.filter((id) => deltas[id]);
+          if (!changed.length) changed.push(metrics[0]);
+          return (
+            <div key={`${source.category}:${source.id}`} className="space-y-1.5 py-2.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-medium">
+                  {label(source)} {!complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
+                </span>
+                <span className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+                  {changed.map((metric) => {
+                    const value = deltas[metric]!;
+                    const color = value > 0 ? "text-positive" : value < 0 ? "text-negative" : "text-muted";
+                    const percent = metric === hero && pct !== undefined && Math.abs(pct) >= 0.05;
+                    return (
+                      <span key={metric} className={color}>
+                        {percent ? formatPct(pct) : formatDelta(value, metric)} {t(`metric.${metric}`)}
+                      </span>
+                    );
+                  })}
+                </span>
+              </div>
+              {pct !== undefined && <Bar percent={Math.abs(pct)} />}
+            </div>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
 
-  const displayClass = ascendancyName
-    ? localizeAscendancy(ascendancyName, ascendancyName)
-    : localizeAscendancy(build.class_name ?? "Warrior", build.class_name ?? "Warrior");
-  const mainSkillId = build.skill_level?.[0];
-  const passiveCount = build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;
+export function OverviewPanel() {
+  const { t } = useI18n();
+  const {
+    hasContent, build, catalog, ascendancyName, activeBuildName, activeStageName, enemyTier,
+    baseline, importSummary, notes, localizeAscendancy, localizeSkill, localizeMinion, translateName,
+    evalReport: report, evalError, runEval, setActiveRoute,
+  } = useBuild();
+  const [dismissed, setDismissed] = useState<typeof importSummary>(null);
+  const main = build.skill_level?.[0];
   const gearCount = build.equipped_bases?.length ?? 0;
-  const supportCount =
-    (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);
-
-  const checklistItems = [
-    { done: !!build.class_name, label: t("overview.guideStepClass"), route: "build" },
-    { done: !!mainSkillId, label: t("overview.guideStepSkill"), route: "skills" },
-    { done: supportCount >= 2, label: t("overview.guideStepSupports"), route: "skills" },
-    { done: gearCount >= 3, label: t("overview.guideStepGear"), route: "items" },
-    { done: passiveCount >= 5, label: t("overview.guideStepTree"), route: "tree" },
-  ] as const;
-  const showBuildGuide = checklistItems.some((c) => !c.done);
+  const passiveCount = build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;
+  const supportCount = (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);
+  const steps: [TranslationKey, WorkbenchRoute, boolean][] = [
+    ["overview.guideStepClass", "build", hasContent && !!build.class_name],
+    ["overview.guideStepSkill", "skills", !!main],
+    ["overview.guideStepSupports", "skills", supportCount >= 2],
+    ["overview.guideStepGear", "items", gearCount >= 3],
+    ["overview.guideStepTree", "tree", passiveCount >= 5],
+  ];
+  if (!hasContent) steps.push(["overview.guideStepConfig", "config", false]);
+  const guide = steps.some(([, , done]) => !done) && (
+    <section className={hasContent ? "rounded-app border border-border bg-surface p-4" : ""}>
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+        <h2 className="text-xs font-semibold">{t("overview.guideTitle")}</h2>
+        {!hasContent && (
+          <Button size="sm" variant="ghost" onClick={() => setActiveRoute("skills")}>
+            {t("overview.startBlankCta")} <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+      <div
+        className={hasContent
+          ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2"
+          : "grid grid-cols-2 sm:grid-cols-3 gap-2"}
+      >
+        {steps.map(([key, route, done], index) => (
+          <Action
+            key={key}
+            onClick={() => setActiveRoute(route)}
+            className={`flex items-center gap-2 rounded-app-sm border p-2.5 text-left text-xs cursor-pointer hover:border-primary/60 transition-colors ${
+              done
+                ? "border-positive/30 bg-positive-bg/40 text-fg-subtle"
+                : "border-border bg-surface hover:bg-surface-raised"
+            }`}
+          >
+            {!hasContent ? (
+              <span className="font-mono text-primary tabular-nums" aria-hidden="true">0{index + 1}</span>
+            ) : done ? (
+              <CheckCircle2Icon
+                className="size-3.5 shrink-0 text-positive" aria-label={t("topbar.coverageComplete")}
+              />
+            ) : (
+              <CircleIcon className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+            )}
+            {t(key)}
+          </Action>
+        ))}
+      </div>
+    </section>
+  );
 
   if (!hasContent) {
-    const steps = [...checklistItems, { label: t("overview.guideStepConfig"), route: "config" as const }];
     return (
-      <div className="mx-auto w-full max-w-2xl lg:min-h-[78dvh] flex flex-col justify-center py-4 sm:py-10 gap-6">
+      <div className="mx-auto flex w-full max-w-2xl flex-col justify-center gap-6 py-4 sm:py-10 lg:min-h-[78dvh]">
         <header className="space-y-2 text-center">
-          <BrandMark className="size-10 mx-auto mb-4" />
+          <BrandMark className="mx-auto mb-4 size-10" />
           <h1 className="text-balance text-2xl sm:text-3xl font-semibold tracking-tight text-fg">
             {t("overview.emptyTitle")}
           </h1>
           <p className="text-pretty text-sm text-muted leading-relaxed">{t("overview.emptyDesc")}</p>
         </header>
         <BuildImport />
-        <section>
-          <div className="flex items-center justify-between pb-2">
-            <h2 className="text-xs font-semibold text-fg-subtle">{t("overview.guideTitle")}</h2>
-            <Button size="sm" variant="ghost" onClick={() => setActiveRoute("skills")}>
-              {t("overview.startBlankCta")} <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {steps.map(({ label, route }, index) => (
-              <button key={label} type="button" onClick={() => setActiveRoute(route)}
-                className="flex items-center gap-2 rounded-app-sm border border-border bg-surface p-3 text-left text-balance text-xs font-medium text-fg hover:border-primary/60 hover:bg-surface-raised cursor-pointer transition-colors">
-                <span className="font-mono text-primary tabular-nums">0{index + 1}</span>{label}
-              </button>
-            ))}
-          </div>
-        </section>
+        {guide}
       </div>
     );
   }
 
-  // Unified skill DPS lookup used identically for sorting, bar scaling, and display
-  // so clicking a skill NEVER swaps its row position!
-  const getGroupDisplayDps = (grp: (typeof skillGroups)[number]): number => {
-    if (grp.id === activeSkillGroupId) {
-      const live = useMinionHero
-        ? (metrics.minion_dps ?? 0)
-        : (metrics.combined_dps ?? 0);
-      return live > 0 ? live : (groupDps[grp.id] ?? 0);
-    }
-    return groupDps[grp.id] ?? 0;
-  };
-  const maxGroupDps = Math.max(
-    1,
-    ...skillGroups.map((g) => getGroupDisplayDps(g)),
-  );
-  const shownStageName = /^Stage\s+(\d+)$/i.test(activeStageName)
-    ? t("library.stageIndex", {
-        index: Number(activeStageName.match(/\d+/)?.[0] ?? 1),
-      })
-    : activeStageName;
+  const name = ascendancyName || build.class_name || "Warrior";
+  const stage = activeStageName.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
+  const metrics = report?.metrics ?? {};
+  const hero = damageMetric(metrics.combined_dps, metrics.minion_dps);
+  const skill = main ? localizeSkill(main) : "—";
+  const minion = build.active_minion?.[0];
+  const damageSource = hero === "minion_dps" && minion
+    ? localizeMinion(minion, catalog?.minionById.get(minion)?.name ?? minion)
+    : skill;
+  const gate = report?.coverage_gate;
+  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const complete = report?.complete && !issues;
+
+  function link(route: WorkbenchRoute, text: string, color = "text-primary") {
+    return (
+      <Action className={`cursor-pointer font-medium hover:underline ${color}`} onClick={() => setActiveRoute(route)}>
+        {text} ›
+      </Action>
+    );
+  }
+
+  function stat(metric: MetricId) {
+    return `${t(`metric.${metric}`)} ${formatMetricValue(metric, metrics[metric])}`;
+  }
+  function tile(metric: MetricId, detail: string, color = "text-fg") {
+    const value = metrics[metric];
+    const base = baseline?.metrics[metric];
+    const delta = value !== undefined && base !== undefined ? value - base : 0;
+    const life = metric === "max_life";
+    return (
+      <div className="min-w-0 rounded-app border border-border bg-surface p-3 @3xl:p-4">
+        <dt className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-muted">
+          <span>{t(`metric.${metric}`)}{life && ` / ${t("metric.max_es")}`}</span>
+          {Math.abs(delta) > 1e-3 && (
+            <span className={delta > 0 ? "text-positive" : "text-negative"}>
+              {life && `${t("metric.max_life")} `}{formatDelta(delta, metric)}
+            </span>
+          )}
+        </dt>
+        <dd className={`mt-1.5 text-xl @3xl:text-2xl font-bold tracking-tight ${color}`}>
+          {formatMetricValue(metric, value)}
+          {life && (
+            <span className="text-[var(--color-es)] [[data-mode=light]_&]:text-fg-subtle">
+              {" / "}{formatMetricValue("max_es", metrics.max_es)}
+            </span>
+          )}
+        </dd>
+        <dd className="mt-1 text-[11px] text-muted">{detail}</dd>
+      </div>
+    );
+  }
+
+  const warnings: [string, string, keyof typeof JUMPS][] = [];
+  if (!main) warnings.push(["skill", t("overview.diagNoSkill"), "skills"]);
+  for (const id of ["fire_res", "cold_res", "lightning_res", "chaos_res"] as const) {
+    const value = metrics[id];
+    const chaos = id === "chaos_res";
+    if (value === undefined || value >= (chaos ? 0 : 75)) continue;
+    warnings.push([id, t(chaos ? "overview.diagLowChaosRes" : "overview.diagLowRes", {
+      element: t(`metric.${id}`), value: formatMetricValue(id, value),
+    }), "items"]);
+  }
+  if (report && !complete) {
+    const text = issues ? t("overview.diagIncomplete", { count: issues }) : t("plan.incomplete");
+    warnings.push(["coverage", text, "calcs"]);
+  }
 
   return (
-    <div className="space-y-6">
-      {/* Editorial Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
+    <div className="@container space-y-5 wrap-anywhere">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-fg">
-              {translateName(activeBuildName)}
-            </h1>
-            <Badge variant="outline">{shownStageName}</Badge>
-            <Badge variant="primary">
-              {t(`enemyTier.${enemyTier}` as TranslationKey)}
-            </Badge>
+            <h1 className="text-xl font-semibold tracking-tight">{translateName(activeBuildName)}</h1>
+            <Badge variant="outline" className="max-w-full"><span className="truncate" title={stage}>{stage}</span></Badge>
+            <Badge variant="primary">{t(`enemyTier.${enemyTier}` as TranslationKey)}</Badge>
           </div>
-          <p className="text-xs text-muted mt-1">
-            {displayClass} · Lv.{build.level}
-            {mainSkillId ? ` · ${localizeSkill(mainSkillId)}` : ""}
-            {` · ${gearCount} ${t("paper.body")} · ${passiveCount} ${t("import.passivesLabel")}`}
+          <p className="mt-1 text-xs text-muted">
+            {localizeAscendancy(name, name)} · {t("import.levelLabel")} {build.level}
+            {main && ` · ${skill}`}
+            {` · ${t("paper.body")} ${gearCount} · ${t("import.passivesLabel")} ${passiveCount}`}
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("skills")}>
-            {t("overview.quickJumpSkills")}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("items")}>
-            {t("overview.quickJumpItems")}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("tree")}>
-            {t("overview.quickJumpTree")}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => setActiveRoute("config")}>
-            {t("overview.quickJumpConfig")}
-          </Button>
+        <div className="grid w-full gap-2 @xs:grid-cols-2 @xl:flex @xl:w-auto @xl:flex-wrap">
+          {(["skills", "items", "tree", "config"] as const).map((route) => (
+            <Button key={route} size="sm" onClick={() => setActiveRoute(route)}>{t(JUMPS[route])}</Button>
+          ))}
         </div>
-      </div>
+      </header>
 
-      {/* Dismissible Import Verification Notice */}
-      {importSummary && !dismissBanner ? (
-        <div className="rounded-app border border-primary/30 bg-accent/45 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-fg">
+      {importSummary && importSummary !== dismissed && (
+        <div className="flex items-start gap-2 rounded-app border border-primary/30 bg-accent/45 px-3 py-2 text-xs">
+          <div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
             <span>{t("overview.importBanner")}</span>
-            <button
-              type="button"
-              onClick={() => setActiveRoute("config")}
-              className="text-primary font-semibold hover:underline cursor-pointer"
-            >
-              {t("overview.importBannerConfig")} ›
-            </button>
-            {evalReport && !evalReport.complete ? (
-              <button
-                type="button"
-                onClick={() => setActiveRoute("calcs")}
-                className="text-warning font-medium hover:underline cursor-pointer"
-              >
-                {t("overview.importBannerUnmodeled", {
-                  count: evalReport.coverage_gate.unsupported.length,
-                })}
-              </button>
-            ) : null}
+            {link("config", t("overview.importBannerConfig"))}
+            {issues > 0 && link("calcs", t("overview.importBannerUnmodeled", { count: issues }), "text-warning")}
           </div>
-          <button
-            type="button"
-            onClick={() => setDismissBanner(true)}
-            aria-label={t("settings.close")}
-            className="text-muted hover:text-fg cursor-pointer"
+          <Button
+            variant="ghost" size="icon" aria-label={t("import.close")} onClick={() => setDismissed(importSummary)}
           >
-            <XIcon className="size-4" />
-          </button>
+            <XIcon className="size-4" aria-hidden="true" />
+          </Button>
         </div>
-      ) : null}
+      )}
 
-      {/* Top 4 Hairline KPI Tiles */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        {(
-          [
-            {
-              label: t(`metric.${heroMetric}` as TranslationKey),
-              val: formatMetricValue(heroMetric, heroVal),
-              sub: mainSkillId ? localizeSkill(mainSkillId) : "—",
-              accent: "text-primary",
-              delta:
-                heroBase !== undefined && heroVal !== undefined
-                  ? heroVal - heroBase
-                  : undefined,
-              metric: heroMetric,
-            },
-            {
-              label: t("metric.ehp"),
-              val: formatMetricValue("ehp", metrics.ehp),
-              sub: `${t("metric.armour")} ${formatMetricValue("armour", metrics.armour)} · ${t("metric.evade_chance")} ${formatMetricValue("evade_chance", metrics.evade_chance)}`,
-              accent: "text-fg",
-              delta:
-                baseline?.metrics.ehp !== undefined && metrics.ehp !== undefined
-                  ? metrics.ehp - baseline.metrics.ehp
-                  : undefined,
-              metric: "ehp",
-            },
-            {
-              label: `${t("metric.max_life")} / ${t("metric.max_es")}`,
-              val: `${formatMetricValue("max_life", metrics.max_life)} / ${formatMetricValue("max_es", metrics.max_es)}`,
-              sub: `${t("metric.max_mana")} ${formatMetricValue("max_mana", metrics.max_mana)}`,
-              accent: "text-[var(--color-life)]",
-              delta:
-                baseline?.metrics.max_life !== undefined &&
-                metrics.max_life !== undefined
-                  ? metrics.max_life - baseline.metrics.max_life
-                  : undefined,
-              metric: "max_life",
-            },
-            {
-              label: t("metric.worst_max_hit"),
-              val: formatMetricValue("worst_max_hit", metrics.worst_max_hit),
-              sub: `${t("metric.phys_max_hit")} ${formatMetricValue("phys_max_hit", metrics.phys_max_hit)}`,
-              accent: "text-fg",
-              delta:
-                baseline?.metrics.worst_max_hit !== undefined &&
-                metrics.worst_max_hit !== undefined
-                  ? metrics.worst_max_hit - baseline.metrics.worst_max_hit
-                  : undefined,
-              metric: "worst_max_hit",
-            },
-          ] as const
-        ).map((tile) => (
-          <div
-            key={tile.label}
-            className="rounded-app border border-border bg-surface px-4 py-3.5"
-          >
-            <div className="flex items-center justify-between gap-2 text-xs text-muted">
-              <span className="truncate">{tile.label}</span>
-              {tile.delta !== undefined && Math.abs(tile.delta) > 1e-3 ? (
-                <span
-                  className={
-                    tile.delta > 0
-                      ? "text-[11px] font-semibold text-positive tabular-nums"
-                      : "text-[11px] font-semibold text-negative tabular-nums"
-                  }
-                >
-                  {formatDelta(tile.delta, tile.metric)}
-                </span>
-              ) : null}
-            </div>
-            <div
-              className={`mt-1.5 text-2xl font-bold tracking-tight tabular-nums ${tile.accent}`}
-            >
-              {tile.val}
-            </div>
-            <div className="mt-1 text-[11px] text-muted truncate">{tile.sub}</div>
-          </div>
-        ))}
-      </div>
+      {baseline && (
+        <p className="text-xs text-muted">
+          {t("results.vsBaseline", { label: baseline.label })}
+          {!baseline.complete && <span className="text-warning"> · {t("plan.incomplete")}</span>}
+        </p>
+      )}
+      <dl className="grid @xs:grid-cols-2 @3xl:grid-cols-4 gap-3 tabular-nums" aria-busy={!report && !evalError}>
+        {tile(hero, damageSource, "text-primary")}
+        {tile("ehp", `${stat("armour")} · ${stat("evade_chance")}`)}
+        {tile("max_life", stat("max_mana"), "text-[var(--color-life)] [[data-mode=light]_&]:text-fg")}
+        {tile("worst_max_hit", stat("phys_max_hit"))}
+      </dl>
+      {guide}
 
-      {/* Build-from-scratch checklist banner (only shown while build is still early) */}
-      {showBuildGuide ? (
-        <section className="rounded-app border border-border bg-surface p-4 space-y-2.5">
-          <div className="text-xs font-semibold text-fg">
-            {t("overview.guideTitle")}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-            {checklistItems.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={() => setActiveRoute(item.route)}
-                className={`flex items-center gap-2 rounded-app-sm border px-2.5 py-2 text-xs text-left cursor-pointer transition-colors ${
-                  item.done
-                    ? "border-positive/30 bg-positive-bg/40 text-fg-subtle"
-                    : "border-border bg-bg/60 text-fg hover:border-primary/50"
-                }`}
-              >
-                {item.done ? (
-                  <CheckCircle2Icon className="size-3.5 text-positive shrink-0" />
-                ) : (
-                  <CircleIcon className="size-3.5 text-muted shrink-0" />
-                )}
-                <span className="truncate">{item.label}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* Ultrawide 2-col / 3-col Adaptive Workbench Grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.15fr)] 2xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1.15fr)_minmax(0,0.8fr)] gap-5 items-start">
-        {/* Column 1: Actionable Bottlenecks + Per-Skill-Group DPS */}
-        <div className="space-y-5 min-w-0">
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-fg">
-              {t("overview.diagnosticsTitle")}
-            </h2>
-            {bottlenecks.length === 0 ? (
-              <div className="flex items-center gap-2 text-xs text-positive">
-                <CheckCircle2Icon className="size-4 shrink-0" />
-                <span>{t("overview.diagnosticsClear")}</span>
+      <div className="grid gap-5 items-start @4xl:grid-cols-2 @4xl:grid-rows-[auto_1fr] @6xl:grid-cols-3 @6xl:grid-rows-1">
+        <div className="min-w-0 space-y-5 @4xl:row-span-2 @6xl:row-span-1">
+          <Section title={t("overview.diagnosticsTitle")}>
+            {evalError ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-negative">
+                {evalError}
+                <Button size="sm" onClick={runEval}>{t("results.retry")}</Button>
               </div>
+            ) : !report ? (
+              <p role="status" className="text-muted">{t("results.evaluating")}</p>
+            ) : !warnings.length ? (
+              <p className="flex items-center gap-2 text-positive">
+                <CheckCircle2Icon className="size-4 shrink-0" aria-hidden="true" />
+                {t("overview.diagnosticsClear")}
+              </p>
             ) : (
               <div className="divide-y divide-border">
-                {bottlenecks.map((b) => (
-                  <div
-                    key={b.id}
-                    className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                {warnings.map(([id, text, route]) => (
+                  <Action
+                    key={id}
+                    onClick={() => setActiveRoute(route)}
+                    className="group flex w-full flex-wrap items-center gap-x-2 gap-y-1 py-2.5 text-left cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AlertTriangleIcon
-                        className={`size-3.5 shrink-0 ${
-                          b.tone === "negative" ? "text-negative" : "text-warning"
-                        }`}
-                      />
-                      <span className="text-fg truncate">{b.text}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setActiveRoute(b.route)}
-                      className="text-primary hover:underline font-medium shrink-0 cursor-pointer"
-                    >
-                      {b.action} ›
-                    </button>
-                  </div>
+                    <AlertTriangleIcon
+                      className={`size-3.5 ${route === "skills" ? "text-negative" : "text-warning"}`}
+                      aria-hidden="true"
+                    />
+                    <span className="flex-1 basis-44">{text}</span>
+                    <span className="ml-auto text-primary group-hover:underline">{t(JUMPS[route])} ›</span>
+                  </Action>
                 ))}
               </div>
             )}
-          </section>
-
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
-            <div>
-              <h2 className="text-sm font-semibold text-fg">
-                {t("overview.skillDamageTitle")}
-              </h2>
-              <p className="text-xs text-muted mt-0.5">
-                {t("overview.skillDamageDesc")}
-              </p>
-            </div>
-            {skillGroups.length === 0 ? (
-              <div className="text-xs text-muted py-2">
-                {mainSkillId
-                  ? `${localizeSkill(mainSkillId)} · ${formatMetricValue("combined_dps", metrics.combined_dps)} DPS`
-                  : t("overview.diagNoSkill")}
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {skillGroups
-                  .map((grp, origIdx) => ({ grp, origIdx, dps: getGroupDisplayDps(grp) }))
-                  .sort((a, b) => {
-                    if (Math.abs(b.dps - a.dps) > 0.5) return b.dps - a.dps;
-                    return a.origIdx - b.origIdx;
-                  })
-                  .slice(0, 8)
-                  .map(({ grp, dps }) => {
-                  const mainGem =
-                    enabledActiveGem(grp, catalog) ?? grp.gems[0];
-                  const active = grp.id === activeSkillGroupId;
-                  const pct = maxGroupDps > 0 ? Math.min(100, (dps / maxGroupDps) * 100) : 0;
-                  const entry = mainGem?.skillId
-                    ? catalog?.skillById.get(mainGem.skillId)
-                    : undefined;
-                  const sprite = resolveSkillSprite(
-                    manifest,
-                    mainGem?.skillId,
-                    entry?.base_id,
-                  );
-
-                  return (
-                    <button
-                      key={grp.id}
-                      type="button"
-                      onClick={() => selectSkillGroup(grp.id)}
-                      className={`w-full rounded-app-sm border px-3 py-2 text-left cursor-pointer transition-colors ${
-                        active
-                          ? "border-primary/50 bg-accent/55"
-                          : "border-border/70 bg-bg/40 hover:border-border-strong"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          {sprite ? (
-                            <ArtSprite
-                              manifest={manifest}
-                              frame={sprite}
-                              size={20}
-                              className="shrink-0 rounded-[3px]"
-                            />
-                          ) : null}
-                          <span className="font-medium text-fg truncate">
-                            {mainGem?.skillId
-                              ? localizeSkill(mainGem.skillId)
-                              : mainGem?.nameSpec || grp.label || grp.id}
-                          </span>
-                          <span className="text-[11px] text-muted shrink-0">
-                            {grp.gems.filter((g) => g.isSupport && g.enabled).length}{" "}
-                            {locale === "zh-TW" ? "輔" : locale === "en" ? "sup" : "辅"}
-                          </span>
-                        </div>
-                        <span className="font-semibold text-primary tabular-nums shrink-0">
-                          {formatMetricValue("combined_dps", dps)}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-1 rounded-full bg-border/60 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-primary/80"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          </Section>
+          <SkillDamage fallback={`${damageSource} · ${stat(hero)}`} />
         </div>
 
-        {/* Column 2: Real CoW Removal Ablation Impact */}
-        <section className="rounded-app border border-border bg-surface p-4 space-y-3 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-fg">
-                {t("overview.ablationTitle")}
-              </h2>
-              <p className="text-xs text-muted mt-0.5">
-                {t("overview.ablationDesc")}
-              </p>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={ablationLoading}
-              onClick={() => void runAblation()}
+        {report && <RemovalImpact hero={hero} />}
+
+        <div className="min-w-0 space-y-5">
+          {gate && (
+            <Section
+              title={t("results.coverageTitle")}
+              action={link("calcs", t("results.inspectCoverage"))}
             >
-              {ablationLoading
-                ? t("overview.ablationRunning")
-                : t("overview.ablationRun")}
-            </Button>
-          </div>
-
-          {ablationError && <p className="text-xs text-negative">{ablationError}</p>}
-          {ablationRows.length === 0 ? (
-            <p className="text-xs text-muted py-4">
-              {ablationLoading
-                ? t("overview.ablationRunning")
-                : t("overview.ablationEmpty")}
-            </p>
-          ) : (
-            <div className="divide-y divide-border">
-              {ablationRows.map((row) => (
-                <div key={row.key} className="py-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-fg truncate">
-                      {row.label} {!row.complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                      {Math.abs(row.dpsDelta) > 0.5 ? (
-                        <span
-                          className={
-                            row.dpsDelta > 0
-                              ? "font-semibold text-primary"
-                              : "font-semibold text-negative"
-                          }
-                        >
-                          {row.dpsDelta > 0 ? "-" : "+"}
-                          {Math.abs(row.dpsPct).toFixed(1)}% DPS
-                        </span>
-                      ) : null}
-                      {Math.abs(row.lifeDelta) > 1 ? (
-                        <span className="text-[11px] text-[var(--color-life)]">
-                          {row.lifeDelta > 0 ? "-" : "+"}
-                          {Math.abs(row.lifeDelta).toFixed(0)} {t("metric.max_life")}
-                        </span>
-                      ) : null}
-                    </div>
+              <dl className="grid grid-cols-3 gap-2 text-center">
+                {([
+                  ["results.modeledSlots", gate.modeled_slots, "text-positive"],
+                  ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
+                  ["plan.incomplete", issues, complete ? "text-positive" : "text-warning"],
+                ] as const).map(([key, count, color]) => (
+                  <div key={key} className="rounded-app-sm border border-border bg-bg/50 px-1 py-2">
+                    <dt className="text-[11px] text-muted">{t(key)}</dt>
+                    <dd className={`mt-0.5 text-sm font-bold tabular-nums ${color}`}>{count}</dd>
                   </div>
-                  <div className="h-1.5 rounded-full bg-border/60 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-primary/75"
-                      style={{
-                        width: `${Math.min(100, Math.max(4, Math.abs(row.dpsPct)))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Column 3 (3rd col on ultrawide 2xl, below on smaller): Coverage & Notes */}
-        <div className="space-y-5 min-w-0 xl:col-span-2 2xl:col-span-1">
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-fg">
-                {t("results.coverageTitle")}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setActiveRoute("calcs")}
-                className="text-xs text-primary hover:underline cursor-pointer"
-              >
-                {t("results.inspectCoverage")} ›
-              </button>
-            </div>
-            {evalReport ? (
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-app-sm border border-border bg-bg/50 py-2 px-1">
-                  <div className="text-[11px] text-muted">
-                    {t("results.modeledSlots")}
-                  </div>
-                  <div className="text-sm font-bold text-positive tabular-nums mt-0.5">
-                    {evalReport.coverage_gate.modeled_slots}
-                  </div>
-                </div>
-                <div className="rounded-app-sm border border-border bg-bg/50 py-2 px-1">
-                  <div className="text-[11px] text-muted">
-                    {t("results.noCombatSlots")}
-                  </div>
-                  <div className="text-sm font-bold text-fg-subtle tabular-nums mt-0.5">
-                    {evalReport.coverage_gate.no_combat_slots}
-                  </div>
-                </div>
-                <div className="rounded-app-sm border border-border bg-bg/50 py-2 px-1">
-                  <div className="text-[11px] text-muted">
-                    {t("plan.incomplete")}
-                  </div>
-                  <div
-                    className={`text-sm font-bold tabular-nums mt-0.5 ${
-                      !evalReport.complete
-                        ? "text-warning"
-                        : "text-positive"
-                    }`}
-                  >
-                    {evalReport.coverage_gate.unsupported.length + evalReport.coverage_gate.ambiguous.length}
-                  </div>
-                </div>
-              </div>
-            ) : null}
-            <p className="text-xs text-muted leading-relaxed">
-              {evalReport?.complete
-                ? t("results.coverageCompleteDesc")
-                : t("results.coverageIncompleteDesc")}
-            </p>
-          </section>
-
-          {notes ? (
-            <section className="rounded-app border border-border bg-surface p-4 space-y-2">
-              <h2 className="text-sm font-semibold text-fg">
-                {t("library.notesHeading")}
-              </h2>
-              <p className="text-xs text-fg-subtle whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto">
-                {notes}
+                ))}
+              </dl>
+              <p className="text-muted leading-relaxed">
+                {t(complete ? "results.coverageCompleteDesc" : "results.coverageIncompleteDesc")}
               </p>
-            </section>
-          ) : null}
+            </Section>
+          )}
+          {notes && (
+            <Section title={t("library.notesHeading")}>
+              <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-fg-subtle leading-relaxed">{notes}</p>
+            </Section>
+          )}
         </div>
       </div>
     </div>
