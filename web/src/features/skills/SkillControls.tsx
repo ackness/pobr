@@ -10,6 +10,7 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Input } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
+import { cleanPoeMarkup } from "../../engine/format";
 import type { UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { LOCALES, type Locale } from "../../i18n/types";
@@ -194,10 +195,47 @@ export function SkillPicker({
   );
 }
 
+export function StatSetSelect({
+  sets,
+  value,
+  onChange,
+}: {
+  sets: UiSkillEntry["stat_sets"];
+  value: number;
+  onChange: (index: number) => void;
+}) {
+  const { t } = useI18n();
+  if (!sets || sets.length < 2) return null;
+  const caption = t("skills.statSet");
+  return (
+    <label className="col-span-2 sm:col-span-1 flex min-w-0 flex-col gap-1 text-xs text-muted">
+      {caption}
+      <select
+        aria-label={caption}
+        className="min-w-0 h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2 text-fg"
+        value={value}
+        onChange={(event) => {
+          const next = sets.find((s) => String(s.index) === event.currentTarget.value);
+          if (next) onChange(next.index);
+        }}
+      >
+        {!sets.some((s) => s.index === value) && (
+          <option value={value} disabled>{t("skills.unlistedStatSet", { index: value })}</option>
+        )}
+        {sets.map(({ index, set_id, label }) => (
+          <option key={index} value={index} title={set_id}>
+            {label ? cleanPoeMarkup(label) : index === 0 ? t("skills.defaultStatSet") : set_id}
+            {label && sets.some((s) => s.index !== index && s.label === label) && ` #${index}`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 const FIELDS = {
   level: ["skills.level", 1, 40],
   quality: ["skills.quality", 0, 30],
-  statSetIndex: ["skills.statSet", 0, 5],
 } as const;
 
 export function GemInput({

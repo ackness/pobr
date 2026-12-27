@@ -164,6 +164,60 @@ fn reject(overrides: &[(&str, &str)], tag: &str, expected: &[&str]) {
 }
 
 #[test]
+fn ui_stat_sets_keep_native_indices_across_hidden_labels() {
+    use serde_json::json;
+
+    let constants =
+        serde_json::to_value(pobr_core::pack_domains::GameConstants::default()).unwrap();
+    let rows: Vec<_> = constants
+        .as_object()
+        .unwrap()
+        .keys()
+        .enumerate()
+        .map(|(i, id)| json!({"_row":i,"values":{"Id":id,"Value":1,"Divisor":1}}))
+        .collect();
+    let constants = json!({"rows":rows}).to_string();
+    let display = r#"{"Ascendancy":{"rows":[]},"GemEffects":{"rows":[]}}"#;
+    let active = r#"{"rows":[{"_row":2,"values":{"Id":"Skill","DisplayedName":"Skill"}}]}"#;
+    let effects = r#"{"rows":[
+        {"_row":0,"values":{"Id":"Test","ActiveSkill":2,"Unknown6":0,"StatSet":9,"AdditionalStatSets":[4,8]}}
+    ]}"#;
+    let sets = r#"{"rows":[
+        {"_row":4,"values":{"Id":"HiddenPart","Label":0}},
+        {"_row":8,"values":{"Id":"SecondHit","Label":5}},
+        {"_row":9,"values":{"Id":"FirstHit","Label":null}}
+    ]}"#;
+    let labels = r#"{"rows":[
+        {"_row":5,"values":{"Id":"Explosion","Text":"Explosion","Flag0":true}},
+        {"_row":0,"values":{"Id":"Hidden","Text":"Hidden","Flag0":false}}
+    ]}"#;
+    let path = minimal_facts_zip(
+        &[
+            ("facts/tables/GameConstants.json", &constants),
+            (
+                "passive-tree/tree-reference/official-tree-test.json",
+                r#"{"skillOverrides":{}}"#,
+            ),
+            ("display-tables/default/tables.json", display),
+            ("facts/tables/SkillGems.json", r#"{"rows":[]}"#),
+            ("facts/tables/ActiveSkills.json", active),
+            ("facts/tables/GrantedEffects.json", effects),
+            ("facts/tables/GrantedEffectStatSets.json", sets),
+            ("facts/tables/GrantedEffectLabels.json", labels),
+        ],
+        "ui_sets",
+    );
+    let compiled = pobr_pack::compile_facts_bundle(&path, None, &[], true);
+    fs::remove_file(path).unwrap();
+    let (pack, _, catalog) = compiled.unwrap();
+    assert_eq!(pack.skill_sets.len(), 3);
+    assert_eq!(
+        json!(catalog.unwrap().skills[0])["stat_sets"],
+        json!([{"index":0,"set_id":"FirstHit"},{"index":2,"set_id":"SecondHit","label":"Explosion"}])
+    );
+}
+
+#[test]
 fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
     reject(
         &[(

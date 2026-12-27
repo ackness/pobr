@@ -13,6 +13,7 @@ import { formatMetricValue } from "../../engine/format";
 import type { ParsedGemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import {
   applySkillGroupToBuild,
+  enabledActiveGem,
   isBuffLikeSkill,
 } from "../../engine/skillGroups";
 import type { BuildSpec, MetricId, UiSkillEntry } from "../../engine/types";
@@ -23,6 +24,7 @@ import {
   GemInput,
   RemoveButton,
   SkillPicker,
+  StatSetSelect,
   skillTags,
   useSkillIcon,
 } from "./SkillControls";
@@ -69,12 +71,13 @@ function inspectGroup(
   catalog: CatalogIndex | null,
 ) {
   const levels = new Map(build.linked_support_levels);
+  const selected = group && enabledActiveGem(group, catalog);
   const gems = (
     group?.gems ??
     (build.linked_supports ?? []).map((id) =>
       newGem(id, id, true, levels.get(id)),
     )
-  ).map((gem, index) => ({ ...gem, index }));
+  ).map((gem, index) => ({ ...gem, index, selected: gem === selected }));
   const active = gems.filter((gem) => !gem.isSupport);
   // The editor shows the container even when another gem supplies the calculated skill.
   const [primary, ...socketed] = active;
@@ -217,8 +220,20 @@ export function SkillEditor({
       (level: number) => activeId && setMainSkill(activeId, level),
     ],
     ["quality", build.skill_quality ?? 0, setSkillQuality],
-    ["statSetIndex", build.skill_set_index ?? 0, setSkillSetIndex],
   ] as const;
+
+  function statSetInput(gem: typeof primary | undefined, skill?: UiSkillEntry) {
+    if (group && !gem?.selected) return null;
+    return (
+      <StatSetSelect
+        sets={skill?.stat_sets}
+        value={gem?.statSetIndex ?? build.skill_set_index ?? 0}
+        onChange={(statSetIndex) =>
+          gem ? editGem(gem.index, { statSetIndex }) : setSkillSetIndex(statSetIndex)
+        }
+      />
+    );
+  }
 
   function gemRows(rows: typeof supports) {
     return (
@@ -273,7 +288,8 @@ export function SkillEditor({
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+              <div className="flex max-w-full flex-wrap items-center gap-1.5 ml-auto">
+                {!isSupport && statSetInput(gem, info)}
                 <GemInput
                   field="level"
                   owner={name}
@@ -371,7 +387,7 @@ export function SkillEditor({
         </div>
 
         {id && (
-          <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border max-w-md">
+          <div className="grid grid-cols-2 sm:grid-cols-[6rem_6rem_minmax(0,1fr)] gap-3 pt-2 border-t border-border max-w-md">
             {fields.map(([field, fallback, setValue]) => (
               <GemInput
                 key={field}
@@ -384,6 +400,7 @@ export function SkillEditor({
                 }
               />
             ))}
+            {statSetInput(primary, entry)}
           </div>
         )}
 
