@@ -1598,20 +1598,9 @@ impl<'a> ResolveCtx<'a> {
             if let Some(psec) = poison_set {
                 out.skill_can_poison = true;
                 slots.push(global_slot("base_chance_to_poison_on_hit_%", 100.0));
-                if psec
-                    .implicit_stats
-                    .iter()
-                    .any(|k| k == "poison_duration_is_skill_duration")
-                    && let Some(&(_, dur_ms)) = psec
-                        .constant_stats
-                        .iter()
-                        .find(|(k, _)| k == "base_skill_effect_duration")
-                    && (dur_ms - 4000.0).abs() > f64::EPSILON
-                {
-                    slots.push(global_slot(
-                        "base_poison_duration_+%",
-                        (dur_ms / 4000.0 - 1.0) * 100.0,
-                    ));
+                let duration = "poison_duration_is_skill_duration";
+                if has_ci(&psec.implicit_stats, duration) {
+                    slots.push(global_slot(duration, 1.));
                 }
             }
             for (id, value) in set.quality(i64::from(q)) {

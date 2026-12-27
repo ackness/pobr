@@ -439,24 +439,27 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         "all_damage_gained_as_cold_instead",
         vec![mflag(T::Player, F::GainAllAsColdInstead, TM::NONE, vec![])],
     )?;
+    // A poison can inherit skill duration. Apply a shared roll only once in that context.
+    let mut skill = m(
+        T::SupportedSkill,
+        K::SkillDuration,
+        M::More,
+        U::PercentPoints,
+        TM::NONE,
+    );
+    if let EffectOp::Mod { exc, .. } = &mut skill {
+        *exc = TM::POISON;
+    }
+    let ailment = m(
+        T::SupportedSkill,
+        K::AilmentDuration,
+        M::More,
+        U::PercentPoints,
+        TM::DAMAGING_AILMENT,
+    );
     reg.register_single(
         "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final",
-        vec![
-            m(
-                T::SupportedSkill,
-                K::SkillDuration,
-                M::More,
-                U::PercentPoints,
-                TM::NONE,
-            ),
-            m(
-                T::SupportedSkill,
-                K::AilmentDuration,
-                M::More,
-                U::PercentPoints,
-                TM::DAMAGING_AILMENT,
-            ),
-        ],
+        vec![skill, ailment],
     )?;
     // The native grammar uses "base_" for pin, electrocution and poison.
     #[rustfmt::skip]
@@ -505,6 +508,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("deal_no_elemental_damage", F::DealNoElementalDamage),
         ("base_deal_no_chaos_damage", F::DealNoChaosDamage),
         ("support_pin_buildup_pin_instead_of_stun", F::StunToPin),
+        (
+            "poison_duration_is_skill_duration",
+            F::PoisonUsesSkillDuration,
+        ),
         ("never_freeze", F::CannotFreeze),
         ("never_ignite", F::CannotIgnite),
         ("never_shock", F::CannotShock),

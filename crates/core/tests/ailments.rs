@@ -447,6 +447,34 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
 }
 
 #[test]
+fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
+    use pobr_core::ScenarioVar::{PoisonStacksOnEnemy, PoisonStacksOnSelf};
+    let mut b = weapon_build(
+        100.,
+        &[
+            ("base_chance_to_poison_on_hit_%", 100.),
+            ("poison_reflected_to_self", 1.),
+            ("chaos_damage_resistance_%_per_poison_stack", 10.),
+            ("damage_+%_per_poison_up_to_75%", 30.),
+            ("movement_speed_+%_per_poison_up_to_50%", 20.),
+            ("self_poison_duration_+%", -25.),
+        ],
+    );
+    b.scenario.enemy_resists[4] = 50.;
+    b.scenario.vars.insert(PoisonStacksOnEnemy, 9.);
+    for (count, hit, speed, taken) in [(0., 100., 100., 20.), (3., 175., 150., 24.5)] {
+        b.scenario.vars.insert(PoisonStacksOnSelf, count);
+        let r = eval_build(b.clone(), &[MainHandAvgHit, PoisonDps, MovementSpeed]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&MovementSpeed], speed);
+        approx(r.metrics[&PoisonDps], hit * 0.1);
+        approx(r.self_effects["poison"]["reflected_dps_per_stack"], taken);
+        approx(r.self_effects["poison"]["reflected_duration_seconds"], 3.);
+    }
+}
+
+#[test]
 fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     // Elemental hit with all_damage_can_poison + +2 additional poison stacks (cap=3) + 100% chance:
     // 1000 fire spell hit at 1.0 cast/s, 4s poison dur -> min(1.0*1.0*4.0, 3.0) = 3 stacks.
@@ -466,4 +494,16 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     mods.push(("faster_poison_%", 100.));
     let fast = fire(&mods);
     approx(fast[&PoisonDps], 800.0);
+
+    // Four overlapping uniform rolls from 100 to 200. The best roll averages 180,
+    // the best two 180 + 160. Each has 20% per second as its base magnitude.
+    let mut rolled = weapon_build(100., &mods[..1]);
+    rolled.weapons[0].base_phys_max = 200.;
+    rolled.scenario.apply_crit_average = true;
+    approx(eval_all(rolled.clone())[&PoisonDps], 36.);
+    rolled.packets.push(item_packet(
+        "second",
+        &[("number_of_additional_poison_stacks", 1.)],
+    ));
+    approx(eval_all(rolled)[&PoisonDps], 68.);
 }

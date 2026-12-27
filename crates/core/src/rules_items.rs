@@ -425,7 +425,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_bleed_chance_is_poison_chance_instead", K::Flag(F::BleedBecomesPoison), FLAG, TM::NONE),
         ("base_poison_chance_is_bleed_chance_instead", K::Flag(F::PoisonBecomesBleed), FLAG, TM::NONE),
         ("poison_on_critical_strike", K::Flag(F::PoisonOnCrit), FLAG, TM::NONE),
-        ("poison_reflected_to_self", K::Unmodeled, FLAG, TM::POISON),
+        ("poison_reflected_to_self", K::Flag(F::ReflectPoison), FLAG, TM::POISON),
         ("apply_anaemia_magnitude_on_hit", K::AilmentEffect, FLAT, TM::BLEED),
         ("decay_inflicted_+%", K::Decay, INC, TM::NONE),
         ("skill_grants_apply_X_decay_on_hit_with_non_herald_attacks", K::Decay, FLAT, TM::ATTACK),
@@ -905,9 +905,9 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     type PerRow<'a> = (&'a str, T, K, M, TM, Tag);
     let per_rows: &[PerRow<'_>] = &[
         ("projectile_damage_+%_per_power_charge", T::Player, K::Damage, M::Inc, TM::PROJECTILE, Tag::per_var(V::PowerCharges, 1.0)),
-        ("chaos_damage_resistance_%_per_poison_stack", T::Player, K::Resist, M::Base, TM::CHAOS, Tag::per_var(V::PoisonStacksOnEnemy, 1.0)),
-        ("damage_+%_per_poison_up_to_75%", T::Player, K::Damage, M::Inc, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnEnemy, div: 1.0, cap: Some(75.0) }),
-        ("movement_speed_+%_per_poison_up_to_50%", T::Player, K::MovementSpeed, M::Inc, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnEnemy, div: 1.0, cap: Some(50.0) }),
+        ("chaos_damage_resistance_%_per_poison_stack", T::Player, K::Resist, M::Base, TM::CHAOS, Tag::per_var(V::PoisonStacksOnSelf, 1.0)),
+        ("damage_+%_per_poison_up_to_75%", T::Player, K::Damage, M::Inc, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(75.0) }),
+        ("movement_speed_+%_per_poison_up_to_50%", T::Player, K::MovementSpeed, M::Inc, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(50.0) }),
         ("damage_vs_cursed_enemies_per_enemy_curse_+%", T::Player, K::Damage, M::Inc, TM::NONE, Tag::per_var(V::CursesOnEnemy, 1.0)),
         ("decay_inflicted_+%_per_100_max_life", T::Player, K::Decay, M::Inc, TM::NONE, Tag::PerStat { stat: SR::MaxLife, div: 100., cap: None }),
         ("attack_area_of_effect_+%_per_10_int", T::Player, K::AreaOfEffect, M::Inc, TM::ATTACK, Tag::PerStat { stat: SR::Intelligence, div: 10.0, cap: None }),

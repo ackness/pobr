@@ -1941,7 +1941,11 @@ Implicits: 0
     ).build;
     assert_eq!(poison.skill_level, Some(level_20("PoisonBurstArrowPlayer")));
     assert_eq!(poison.skill_set_index, 1);
-    let rep_pba = eval_pack(&pack, poison, &[MainHandAvgHit, PoisonDps, CombinedDps]);
+    let rep_pba = eval_pack(
+        &pack,
+        poison.clone(),
+        &[MainHandAvgHit, PoisonDps, CombinedDps],
+    );
     approx_eps(rep_pba.metrics[&MainHandAvgHit], 0.0, 1e-9);
     // Obliterator Bow avg 70 * 2.74 (Set 0 lv20 bm) * 1.05 (5% crit) * 0.20 (poison) * 1.1 (dex/acc) -> ~44.31
     assert!(
@@ -1951,6 +1955,23 @@ Implicits: 0
     );
     approx(rep_pba.metrics[&CombinedDps], rep_pba.metrics[&PoisonDps]);
     assert_no_unsupported_stat(&rep_pba, "poison_duration_+%");
+    let mut extended = poison;
+    extended.packets.push(passive_pkt(
+        "duration",
+        &[
+            ("poison_duration_+%_per_poison_applied_recently", 10.),
+            ("skill_effect_duration_+%", 20.),
+        ],
+    ));
+    extended
+        .scenario
+        .vars
+        .insert(ScenarioVar::PoisonsAppliedRecently, 12.);
+    extended
+        .linked_supports
+        .push("SupportSwiftAfflictionPlayerTwo".into());
+    let r = eval_pack(&pack, extended, &[PoisonDps]);
+    approx(r.skill_use["poison_duration_seconds"], 4. * 2.2 * 0.9);
 
     // 2. `mainActiveSkill="2"` on Despair + SupportDoedresUndoingPlayer selects ChaosFrogExplosionPlayer
     //    with fixed trigger cadence 2 zones / 250ms = 8.0/s, while keeping Despair as active curse debuff.

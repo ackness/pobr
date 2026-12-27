@@ -480,6 +480,8 @@ pub(crate) struct AilmentsDot {
     pub bleed_chance: f64,
     pub poison_dps: f64,
     pub poison_chance: f64,
+    pub poison_per_application: f64,
+    pub poison_duration: f64,
     pub shock_effect: f64,
     pub shock_chance: f64,
     pub chaos_dot_dps: f64,

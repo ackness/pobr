@@ -22,6 +22,8 @@ export const SCENARIO_VARS = [
   "external_decay_per_second",
   "critical_weakness_stacks",
   "poison_stacks_on_enemy",
+  "poison_stacks_on_self",
+  "poisons_applied_recently",
   "curses_on_enemy",
   "strength_motes",
   "dexterity_motes",

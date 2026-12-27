@@ -170,6 +170,16 @@ impl super::ModView<'_> {
     }
 }
 
+/// Mean of the highest k uniform rolls among n overlapping applications. Fractional
+/// overlap and the chance of a critical per winning slot are steady-state estimates.
+fn strongest(stacks: f64, cap: f64, crit: f64) -> (f64, f64) {
+    if stacks <= cap {
+        return (0.5, crit);
+    }
+    let roll = 1. - (cap + 1.) / (2. * (stacks + 1.));
+    (roll, 1. - (1. - crit).powf(stacks / cap))
+}
+
 fn buildup(hit: f64, threshold: Option<f64>, mult: f64, (base, inc, more): (f64, f64, f64)) -> f64 {
     let from_hit = threshold
         .filter(|&t| t > 0.0 && hit > 0.0)
@@ -270,7 +280,12 @@ pub(super) fn compute_ailments_dot(
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
     let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
     let duration = |base: f64, tags| (base * p.mult(ModKey::AilmentDuration, tags)).max(0.);
-    let poison_dur = duration(c.base_poison_duration, psn_ctx) / psn_f;
+    let poison_dur = if flag(FlagId::PoisonUsesSkillDuration) {
+        let (_, inc, more, _) = p.agg(ModKey::SkillDuration, psn_ctx);
+        c.base_poison_duration * p.mult_with_inc(ModKey::AilmentDuration, psn_ctx, inc) * more
+    } else {
+        duration(c.base_poison_duration, psn_ctx)
+    } / psn_f;
     let bleed_duration = duration(c.base_bleeding_duration, bld_ctx) / bld_f;
     let ignite_duration = duration(c.base_ignite_duration, ign_ctx) / ign_f;
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
@@ -299,6 +314,7 @@ pub(super) fn compute_ailments_dot(
         .map(|t| t * p.mult(ModKey::EnemyThreshold, TagMask::AILMENT));
     let contribution = |kind, damage| p.contribution(skill_ctx, kind, damage);
     let [mut hit_ign, mut hit_bld, mut psn_cap_best, mut psn_uncapped] = [0.0_f64; 4];
+    let mut poison_per_application: f64 = 0.;
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
     for (hi, h) in hits.hands.iter().enumerate() {
@@ -336,16 +352,7 @@ pub(super) fn compute_ailments_dot(
                 let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
                 ign_ch = ign_ch.max(ch);
                 let ign_stacks = hit_rate * ch * ignite_duration;
-                let roll_frac = if ign_stacks > 1.0 {
-                    ign_stacks / (ign_stacks + 1.0)
-                } else {
-                    0.5
-                };
-                let ign_crit = if crit_on_hit > 0.0 {
-                    1.0 - (1.0 - crit_on_hit).powf(ign_stacks.max(1.0))
-                } else {
-                    0.0
-                };
+                let (roll_frac, ign_crit) = strongest(ign_stacks, 1., crit_on_hit);
                 let hit_roll = ign_min + (ign_max - ign_min) * roll_frac;
                 let crit_roll = hit_roll * h.hit.crit_mult;
                 let w_nc = ch_nc * (1.0 - ign_crit);
@@ -398,8 +405,33 @@ pub(super) fn compute_ailments_dot(
         } else if h.base_poison_dps > 0.0 {
             h.base_poison_dps
         } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let per_stack = psn_hit * poison_rate * psn_m * crit_ail * psn_f * chaos_res * dt_m;
-            per_stack * (hand_aps * h.hit.hit_chance * hp_ch * poison_dur).min(poison_cap)
+            let scale = poison_rate * psn_m * psn_f;
+            poison_per_application = poison_per_application.max(psn_hit * scale * crit_ail);
+            let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
+            let source = if build.scenario.apply_crit_average {
+                let poison_crit = if psn_crit {
+                    crit_on_hit / hp_ch
+                } else {
+                    crit_on_hit
+                };
+                let (roll, crit) = strongest(applications, poison_cap, poison_crit);
+                let lo = contribution(TagMask::POISON, h.hit.damaging_min);
+                let hi = contribution(TagMask::POISON, h.hit.damaging_max);
+                let mean = psn_hit / (1. + crit_on_hit * (h.hit.crit_mult - 1.));
+                let base = mean + (hi - mean).max(0.) * (2. * roll - 1.);
+                let critical = h.hit.crit_mult * (1. + crit_ailment_eff / 100.).max(0.);
+                base.clamp(lo, hi) * (1. + crit * (critical - 1.))
+            } else {
+                psn_hit
+            };
+            let per_stack = source * scale * chaos_res * dt_m;
+            let active = applications.min(poison_cap);
+            if per_stack * active > psn_cap_best {
+                report.insert("poison_duration_seconds".into(), poison_dur);
+                report.insert("poison_active_stacks".into(), active);
+                report.insert("poison_dps_per_stack".into(), per_stack);
+            }
+            per_stack * active
         } else {
             0.0
         };
@@ -494,6 +526,8 @@ pub(super) fn compute_ailments_dot(
         bleed_chance: if cannot_bleed { 0.0 } else { eff_bleed_ch },
         poison_dps: psn_cap_best + psn_uncapped,
         poison_chance: eff_poison_ch,
+        poison_per_application,
+        poison_duration: poison_dur,
         shock_effect: shk_eff,
         shock_chance: shk_ch,
         chaos_dot_dps,
@@ -529,6 +563,31 @@ impl super::StageOutputs {
             put(name, "effect_mult", mult(K::SelfAilmentEffect), 100.);
             let avoid = p.base(K::SelfAilmentAvoidance, ctx).clamp(0., 100.);
             put(name, "avoidance_pct", avoid, 0.);
+            // A reflected application has its own recipient, not the enemy's active stack pool.
+            if tag == T::POISON && p.flag(FlagId::ReflectPoison, ctx) {
+                let immune = p.entries(K::SelfImmunity, ctx).any(|e| {
+                    e.req == tag && super::eval_tags(e.val, &e.tags, p.snap).is_some_and(|v| v > 0.)
+                });
+                let applies = !immune && avoid < 100. && self.ailments.poison_per_application > 0.;
+                let taken = self.ailments.poison_per_application
+                    * (1. - self.survival.resists[3] / 100.)
+                    * p.incoming_mult(ctx | T::CHAOS | T::DOT)
+                    * p.mult(K::SelfAilmentEffect, ctx);
+                put(
+                    name,
+                    "reflected_dps_per_stack",
+                    if applies { taken } else { 0. },
+                    -1.,
+                );
+                if applies {
+                    put(
+                        name,
+                        "reflected_duration_seconds",
+                        self.ailments.poison_duration * p.mult(K::SelfAilmentDuration, ctx),
+                        -1.,
+                    );
+                }
+            }
         }
         let mult = |k| 100. * p.mult(k, T::NONE);
         put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
