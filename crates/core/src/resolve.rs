@@ -856,6 +856,50 @@ pub(crate) fn jewel_effect(stat: &str) -> Option<bool> {
     }
 }
 
+const VOICES: &str = "unique_jewel_grants_x_voices_jewel_sockets";
+const ZAROKH: &str = "dummy_stat_zarokhs_gift_jewel_slot";
+
+fn is_player_jewel(p: &SourcePacket) -> bool {
+    p.domain.slot() == SlotKind::Jewel && !p.instance_id.is_squire()
+}
+
+impl crate::pack::PassiveNodeRecord {
+    fn is_voices_socket(&self) -> bool {
+        self.is_jewel_socket && self.id.starts_with("voices_jewel_slot")
+    }
+
+    fn is_sinister_socket(&self) -> bool {
+        self.is_voices_socket() || self.stats.iter().any(|(s, _)| s == ZAROKH)
+    }
+}
+
+fn valid_sockets<T>(
+    pack: &GamePack,
+    entries: &[(u32, T)],
+    prefix: &str,
+    unsup: &mut Vec<UnsupportedEntry>,
+) -> BTreeSet<u32> {
+    let mut counts = BTreeMap::<u32, usize>::new();
+    for (gid, _) in entries {
+        *counts.entry(*gid).or_default() += 1;
+    }
+    let mut valid = BTreeSet::new();
+    for (gid, count) in counts {
+        let reason = match pack.passive(gid) {
+            _ if count > 1 => "duplicate_jewel_socket",
+            None => "unknown_passive_graph_id",
+            Some(n) if !n.is_jewel_socket => "non_jewel_socket_node",
+            Some(_) => {
+                valid.insert(gid);
+                continue;
+            }
+        };
+        let key = format!("{prefix}:{gid}");
+        unsup.log(key.clone(), key, f64::from(gid), reason);
+    }
+    valid
+}
+
 pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
     let mut sum = 0.0_f64;
     packets.retain_mut(|pkt| {
@@ -971,6 +1015,91 @@ impl<'a> ResolveCtx<'a> {
         self.emit(id, dom, slots, tgt);
     }
 
+    fn unambiguous_jewel(&self, gid: u32, p: &SourcePacket) -> bool {
+        let allocated = &self.out.allocated_passives;
+        if !is_player_jewel(p) || allocated.iter().filter(|&&id| id == gid).count() > 1 {
+            return false;
+        }
+        // Imports keep the first binding after reporting a conflicting socket or item.
+        let slots = &self.pack.jewel_slots;
+        !self
+            .out
+            .import_unsupported
+            .iter()
+            .any(|u| match u.reason.as_str() {
+                "duplicate_jewel_socket" => {
+                    u.stat_id == format!("node_id:{gid}")
+                        || slots
+                            .iter()
+                            .any(|&(i, id)| id == gid && u.stat_id == format!("PassiveJewel_{i}"))
+                }
+                "duplicate_item_ref" if let Some(id) = u.stat_id.strip_prefix("item_id:") => {
+                    p.instance_id.0.starts_with(&format!("import_item_{id}_"))
+                }
+                _ => false,
+            })
+    }
+
+    fn voices_sockets(&mut self, active: &BTreeSet<u32>) -> BTreeSet<u32> {
+        let pack = self.pack;
+        let parents = || {
+            self.out
+                .socketed_jewels
+                .iter()
+                .filter(|(gid, _)| active.contains(gid))
+                .flat_map(|(gid, packets)| packets.iter().map(move |p| (*gid, p)))
+        };
+        let mut grants = Vec::new();
+        for (gid, p) in parents() {
+            for s in &p.slots {
+                if s.stat_id == VOICES {
+                    grants.push((gid, p, s));
+                }
+            }
+        }
+        let valid_source = |gid, p: &SourcePacket| {
+            let id = &p.instance_id;
+            self.unambiguous_jewel(gid, p)
+                && p.provenance.unique != Some(false)
+                && !self.seen_ids.contains(id)
+                && parents()
+                    .filter(|(_, other)| other.instance_id == *id)
+                    .count()
+                    == 1
+                && pack
+                    .passive(gid)
+                    .is_some_and(|n| n.id.starts_with("jewel_slot"))
+        };
+        // Voices is limited to one. Its three rolls are narrower than the CSD
+        // display range and the number of positions reserved on the tree.
+        if let &[(gid, p, s)] = grants.as_slice()
+            && matches!(s.value, 2. | 3. | 4.)
+            && !s.is_local
+            && valid_source(gid, p)
+        {
+            let count = s.value as usize;
+            let sockets: BTreeSet<_> = pack
+                .jewel_slots
+                .iter()
+                .filter_map(|&(_, id)| pack.passive(id)?.is_voices_socket().then_some(id))
+                .take(count)
+                .collect();
+            if sockets.len() == count {
+                self.out.resolved_slots += 1;
+                return sockets;
+            }
+        }
+        for (_, p, s) in grants {
+            self.unsup.log(
+                &p.instance_id.0,
+                VOICES,
+                s.value,
+                "invalid_voices_jewel_sockets",
+            );
+        }
+        BTreeSet::new()
+    }
+
     fn resolve_passives(&mut self) {
         let pack = self.pack;
         let mut overrides = dedup_node_overrides(
@@ -993,45 +1122,51 @@ impl<'a> ResolveCtx<'a> {
                     .log(i, s, f64::from(id), "unknown_passive_graph_id");
             }
         }
-        let allocated_set: BTreeSet<u32> = self.out.allocated_passives.iter().copied().collect();
-        let valid_sockets = |ids: &[u32], pfx: &str, u: &mut Vec<UnsupportedEntry>| {
-            let mut m = BTreeMap::<u32, usize>::new();
-            ids.iter().for_each(|&g| *m.entry(g).or_insert(0) += 1);
-            let mut ok = BTreeSet::new();
-            for (&g, &c) in &m {
-                let k = format!("{pfx}:{g}");
-                let r = if c > 1 {
-                    "duplicate_jewel_socket"
-                } else if let Some(n) = pack.passive(g) {
-                    if n.is_jewel_socket {
-                        if allocated_set.contains(&g) {
-                            ok.insert(g);
-                        }
-                        continue;
-                    }
-                    "non_jewel_socket_node"
-                } else {
-                    "unknown_passive_graph_id"
-                };
-                u.log(k.clone(), k, f64::from(g), r);
-            }
-            ok
-        };
-        let mut seen = BTreeSet::new();
+        let sinister = |gid| pack.passive(gid).is_some_and(|n| n.is_sinister_socket());
+        let mut allocated_set = BTreeSet::new();
         let mut unique: Vec<u32> = self
             .out
             .allocated_passives
             .iter()
             .copied()
-            .filter(|&id| seen.insert(id))
+            .filter(|&id| {
+                !pack.passive(id).is_some_and(|n| n.is_voices_socket()) && allocated_set.insert(id)
+            })
             .collect();
-        let a_ids: Vec<u32> = self
-            .out
-            .socketed_jewel_anoints
-            .iter()
-            .map(|x| x.0)
+        let j_ok = valid_sockets(pack, &self.out.socketed_jewels, "socket_jewel", self.unsup);
+        let mut active: BTreeSet<_> = j_ok
+            .intersection(&allocated_set)
+            .copied()
+            .filter(|&id| !sinister(id))
             .collect();
-        let a_ok = valid_sockets(&a_ids, "socket_jewel_anoint", self.unsup);
+        // Resolve grants once from ordinary sockets, never from their children.
+        let voices = self.voices_sockets(&active);
+        let enabled = |gid| allocated_set.contains(&gid) || voices.contains(&gid);
+        for (gid, packets) in &self.out.socketed_jewels {
+            if packets.is_empty() || !j_ok.contains(gid) || !sinister(*gid) || !enabled(*gid) {
+                continue;
+            }
+            if packets.iter().any(|p| {
+                !self.unambiguous_jewel(*gid, p)
+                    || p.provenance.unique != Some(false)
+                    || p.slots.iter().any(|s| s.stat_id == VOICES)
+            }) {
+                self.unsup.log0(
+                    format!("socket_jewel:{gid}"),
+                    "jewel",
+                    "invalid_sinister_jewel",
+                );
+            } else {
+                active.insert(*gid);
+            }
+        }
+        let mut seen = allocated_set.clone();
+        let a_ok = valid_sockets(
+            pack,
+            &self.out.socketed_jewel_anoints,
+            "socket_jewel_anoint",
+            self.unsup,
+        );
         for (s, gs) in std::mem::take(&mut self.out.socketed_jewel_anoints) {
             for &ag in &gs {
                 if pack.passive(ag).is_none() {
@@ -1043,7 +1178,16 @@ impl<'a> ResolveCtx<'a> {
                         .log(i, st, f64::from(ag), "unknown_passive_graph_id");
                 }
             }
-            if a_ok.contains(&s) {
+            if a_ok.contains(&s) && enabled(s) {
+                if sinister(s) && !active.contains(&s) {
+                    // An anoint without item packets cannot prove non-unique rarity.
+                    self.unsup.log0(
+                        format!("socket_jewel_anoint:{s}"),
+                        "jewel",
+                        "invalid_sinister_jewel",
+                    );
+                    continue;
+                }
                 unique.extend(
                     gs.into_iter()
                         .filter(|&id| pack.passive(id).is_some() && seen.insert(id)),
@@ -1069,7 +1213,7 @@ impl<'a> ResolveCtx<'a> {
         let mut radius_bonus = BTreeMap::<u32, f64>::new();
         let mut rj_slots = Vec::new();
         for &(sock_gid, radius, notable_only, ref sid, val) in &self.out.radius_jewel_grants {
-            if !allocated_set.contains(&sock_gid) {
+            if !allocated_set.contains(&sock_gid) || sinister(sock_gid) {
                 continue;
             }
             let missing = |u: &mut Vec<UnsupportedEntry>| {
@@ -1161,7 +1305,7 @@ impl<'a> ResolveCtx<'a> {
                 .stats
                 .iter()
                 .filter(|(k, _)| {
-                    let socket = k == SOCKET && position.is_jewel_socket;
+                    let socket = (k == SOCKET || k == ZAROKH) && position.is_jewel_socket;
                     self.out.resolved_slots += usize::from(socket);
                     !socket && k != SMALL
                 })
@@ -1236,21 +1380,25 @@ impl<'a> ResolveCtx<'a> {
             attr_slots,
             None,
         );
-        let j_ids: Vec<u32> = self.out.socketed_jewels.iter().map(|x| x.0).collect();
-        let j_ok = valid_sockets(&j_ids, "socket_jewel", self.unsup);
-        for (gid, pkts) in std::mem::take(&mut self.out.socketed_jewels) {
-            if j_ok.contains(&gid) {
+        for (gid, mut pkts) in std::mem::take(&mut self.out.socketed_jewels) {
+            if !active.contains(&gid) {
+                continue;
+            }
+            pkts.retain(|p| {
+                self.seen_ids.insert(p.instance_id.clone()) || {
+                    self.unsup
+                        .log0(&p.instance_id.0, "", "duplicate_instance_id");
+                    false
+                }
+            });
+            if !sinister(gid) {
+                strip_stat_sum(&mut pkts, VOICES);
                 let pct = bonus(gid, SOCKET);
-                for mut p in pkts {
-                    pack.scale_item(&mut p, pct, false);
-                    if self.seen_ids.insert(p.instance_id.clone()) {
-                        self.out.packets.push(p);
-                    } else {
-                        self.unsup
-                            .log0(p.instance_id.0, "", "duplicate_instance_id");
-                    }
+                for p in &mut pkts {
+                    pack.scale_item(p, pct, false);
                 }
             }
+            self.out.packets.extend(pkts);
         }
         self.emit(
             "radius_jewel_grants".into(),

@@ -487,6 +487,108 @@ your Ailments on them</Item>
 }
 
 #[test]
+fn voices_follows_the_parent_socket_and_native_slot_order() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let tree = socket_tree(344, &[1]);
+    let voices = item_roll(
+        "UNIQUE",
+        &["Voices", "Sapphire", "Selected Variant: 1"],
+        &[
+            "{variant:1}Allocates 2 Sinister Jewel sockets",
+            "{variant:2}Allocates 3 Sinister Jewel sockets",
+            "{variant:3}Allocates 4 Sinister Jewel sockets",
+        ],
+    );
+    // Slot order differs from graph ID order. Zarokh's Gift is independent.
+    let items = item_set_xml(
+        &[
+            &voices,
+            &item_roll("RARE", &["One", "Ruby"], &["{tags:life}+1 to maximum Life"]),
+            &life_roll("Two", "Ruby", 2),
+            &life_roll("Three", "Ruby", 4),
+            &life_roll("Four", "Ruby", 8),
+            &life_roll("Five", "Ruby", 16),
+            &life_roll("Gift", "Ruby", 32),
+        ],
+        &equipped_slots(&[
+            ("Jewel 62152", 2),
+            ("Jewel 26178", 3),
+            ("Jewel 23960", 4),
+            ("Jewel 39087", 5),
+            ("Jewel 3367", 6),
+            ("Jewel 11184", 7),
+        ]),
+    );
+    let xml = build_xml(50, "Witch", &[&tree, &items]);
+    let import = |xml: &str| import_xml(xml, &pack, &dec).build;
+    let build = import(&xml);
+    assert_eq!(build.allocated_passives, [344]);
+    let grant = &build.socketed_jewels[0].1[0].slots[0];
+    assert_eq!(grant.stat_id, "unique_jewel_grants_x_voices_jewel_sockets");
+    approx(grant.value, 2.);
+    let mut session = Session::open_with_pack(build.clone(), pack.clone()).unwrap();
+    let life = |report| complete_metrics(report)[&MaxLife] - 630.;
+    approx(life(session.eval(&[MaxLife])), 3.);
+    let remove = BuildPatch::RemoveJewel { graph_id: 344 };
+    approx(life(session.eval_patched(&[remove], &[MaxLife])), 0.);
+    session.apply_patch(&BuildPatch::DeallocatePassive { graph_id: 344 });
+    approx(life(session.eval(&[MaxLife])), 0.);
+    session.apply_patch(&BuildPatch::AllocatePassive { graph_id: 344 });
+    approx(life(session.eval(&[MaxLife])), 3.);
+    for (variant, bonus) in [(2, 7.), (3, 15.)] {
+        let other = xml.replace(
+            "Selected Variant: 1",
+            &format!("Selected Variant: {variant}"),
+        );
+        approx(life(eval_pack(&pack, import(&other), &[MaxLife])), bonus);
+    }
+    let mut reordered = pack.clone();
+    Arc::make_mut(&mut reordered).jewel_slots.reverse();
+    approx(life(eval_pack(&reordered, build.clone(), &[MaxLife])), 24.);
+
+    let mut explicit = build.clone();
+    explicit
+        .allocated_passives
+        .extend([62152, 23960, 11184, 7218]);
+    explicit.passive_variant_overrides.push((62152, 17788));
+    explicit
+        .radius_jewel_grants
+        .push((62152, u16::MAX, false, "base_maximum_life".into(), 100.));
+    // Only the two children, Zarokh's Gift and 8 Strength from 7218 contribute.
+    approx(life(eval_pack(&pack, explicit, &[MaxLife])), 3. + 32. + 16.);
+
+    let reject = |b, reason, bonus| {
+        let report = eval_pack(&pack, b, &[MaxLife]);
+        assert_reason(&report, reason);
+        approx(report.metrics[&MaxLife] - 630., bonus);
+    };
+    let unique = xml.replacen("Rarity: RARE", "Rarity: UNIQUE", 1);
+    reject(import(&unique), "invalid_sinister_jewel", 2.);
+    let anoint = unique.replace("{tags:life}+1 to maximum Life", "Allocates Cooked");
+    reject(import(&anoint), "invalid_sinister_jewel", 2.);
+    let duplicate = import(&xml.replace("Jewel 62152", "Jewel 344"));
+    reject(duplicate, "duplicate_jewel_socket", 0.);
+    let repeated = xml.replace(&slot_xml("Jewel 62152", 2), &slot_xml("Jewel 2491", 1));
+    reject(import(&repeated), "duplicate_item_ref", 0.);
+    for value in [0., 1., 2.5, 5., f64::NAN] {
+        let mut bad = build.clone();
+        bad.socketed_jewels[0].1[0].slots[0].value = value;
+        reject(bad, "invalid_voices_jewel_sockets", 0.);
+    }
+    // A conflicting grant must not consume sibling combat stats.
+    let mut duplicate = build.clone();
+    let strength = item_pkt("strength", SlotKind::Jewel, &[("base_strength", 4., false)]);
+    let slots = &mut duplicate.socketed_jewels[0].1[0].slots;
+    slots.extend(strength.slots);
+    slots.push(grant.clone());
+    reject(duplicate, "invalid_voices_jewel_sockets", 8.);
+    let recursive = xml.replace("{tags:life}", "Allocates 4 Sinister Jewel sockets\n");
+    reject(import(&recursive), "invalid_sinister_jewel", 2.);
+}
+
+#[test]
 fn mageblood_affinities_prism_megalomaniac_and_shield_wall_isolation() {
     let Some((pack, dec)) = load_pack() else {
         return;

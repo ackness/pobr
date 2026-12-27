@@ -1,5 +1,7 @@
 //! Affinity thresholds refer to distinct equipped items, never to the number of matching lines.
-use super::{BTreeMap, ResolveCtx, SlotKind as S, SourcePacket, UnsupLog, global_slot};
+use super::{
+    BTreeMap, ResolveCtx, SlotKind as S, SourcePacket, UnsupLog, global_slot, is_player_jewel,
+};
 use crate::pack::Affinities;
 
 impl Affinities {
@@ -75,10 +77,9 @@ impl ResolveCtx<'_> {
 
     pub(super) fn resolve_affinities(&mut self) {
         let rules = &self.pack.affinities;
-        let is_jewel = |p: &SourcePacket| p.domain.slot() == S::Jewel && !p.instance_id.is_squire();
         let mut selected = BTreeMap::new();
         self.out.packets.retain(|p| {
-            if !is_jewel(p) {
+            if !is_player_jewel(p) {
                 return true;
             }
             // Older imports stored all tiers as unconditional bonuses and lost the selection.
@@ -100,7 +101,7 @@ impl ResolveCtx<'_> {
         let equipped = self.equipped_tags();
         let b = &mut self.out;
         b.packets.retain_mut(|p| {
-            if !is_jewel(p) || p.slots.is_empty() {
+            if !is_player_jewel(p) || p.slots.is_empty() {
                 return true;
             }
             let mut bonuses = vec![];
