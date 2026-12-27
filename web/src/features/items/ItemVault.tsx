@@ -8,16 +8,17 @@ import { equippedItems } from "../../engine/buildExchange";
 import {
   decodeEquipment,
   evaluateEquipment,
-  findItemBase,
   fitsSlot,
   type Impact,
 } from "../../engine/equipment";
 import type { ItemRarity, ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
+import type { UiBaseItem } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { ImpactSummary } from "./EquipmentImpact";
 import { useEquipItem } from "./ItemDecode";
+import { ItemPreview, RARITY_TEXT } from "./ItemPreview";
 
 const RARITY_CARD_BORDER: Record<ItemRarity, string> = {
   NORMAL: "border-[var(--rarity-normal)]/35 hover:border-[var(--rarity-normal)]/65",
@@ -26,29 +27,26 @@ const RARITY_CARD_BORDER: Record<ItemRarity, string> = {
   UNIQUE: "border-[var(--rarity-unique)]/55 hover:border-[var(--rarity-unique)]/85",
 };
 
-const RARITY_TEXT: Record<ItemRarity, string> = {
-  NORMAL: "text-[var(--rarity-normal)]",
-  MAGIC: "text-[var(--rarity-magic)]",
-  RARE: "text-[var(--rarity-rare)]",
-  UNIQUE: "text-[var(--rarity-unique)]",
-};
+interface VaultEntry {
+  item: ParsedItemMeta;
+  base?: UiBaseItem;
+}
 
 export function ItemVault({
   selectedSlot,
-  handleHoverVaultItem,
   select,
+  vault,
+  preview,
 }: {
   selectedSlot: PaperSlotId;
-  handleHoverVaultItem: (item: ParsedItemMeta | null, rect?: DOMRect) => void;
   select: (slot: PaperSlotId) => void;
+  vault: readonly VaultEntry[];
+  preview: boolean;
 }) {
   const engine = useBuild();
   const {
-    catalog,
-    localeNames,
     translateName,
     translateMod,
-    vaultItems,
     decodeItemText,
     deleteVaultItem,
     notify,
@@ -70,28 +68,24 @@ export function ItemVault({
     setTryOnResult(undefined);
     setTryOnLoadingId(undefined);
     return () => running.current?.abort();
-  }, [build, selectedSlot, catalog, localeNames, locale, decodeItemText, vaultItems]);
-  // Filter vault items (matches both English original & localized names)
+  }, [build, selectedSlot, locale, decodeItemText, vault]);
   const filteredVault = useMemo(() => {
     const q = vaultSearch.trim().toLowerCase();
-    if (!q) return vaultItems;
-    return vaultItems.filter(
-      (i) =>
-        i.title.toLowerCase().includes(q) ||
-        translateName(i.title).toLowerCase().includes(q) ||
-        i.baseName.toLowerCase().includes(q) ||
-        translateName(i.baseName).toLowerCase().includes(q) ||
-        i.explicits.some((l) => l.toLowerCase().includes(q)),
+    if (!q) return vault;
+    const matches = (text: string) => text.toLowerCase().includes(q);
+    return vault.filter(
+      ({ item }) =>
+        [item.title, item.baseName].some((name) => matches(name) || matches(translateName(name))) ||
+        item.explicits.some(matches),
     );
-  }, [vaultItems, vaultSearch, translateName]);
+  }, [vault, vaultSearch, translateName]);
 
-  const handleItem = async (item: ParsedItemMeta, equip: boolean) => {
+  const handleItem = async ({ item, base }: VaultEntry, equip: boolean) => {
     if (!equip && tryOnResult?.itemId === item.id) {
       setTryOnResult(undefined);
       return;
     }
     const target = item.assignedSlot ?? selectedSlot;
-    const base = findItemBase(item, catalog, localeNames);
     if (base && !fitsSlot(target, base)) {
       notify(t("items.noSlot"), "warning");
       return;
@@ -107,7 +101,6 @@ export function ItemVault({
       if (equip) {
         if (!equipItem(target, decoded, item.id)) return;
         select(target);
-        handleHoverVaultItem(null);
       } else {
         const [impact] = await evaluateEquipment(engine, [{ slot: target, item: decoded }], signal);
         if (!signal.aborted) setTryOnResult({ itemId: item.id, impact, omitted: decoded.omitted });
@@ -122,7 +115,7 @@ export function ItemVault({
     <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0 xl:col-span-2 2xl:col-span-1">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-fg">
-          {t("items.vaultTitle")} ({vaultItems.length})
+          {t("items.vaultTitle")} ({vault.length})
         </h2>
       </div>
 
@@ -131,6 +124,7 @@ export function ItemVault({
         <Input
           value={vaultSearch}
           onValueChange={setVaultSearch}
+          aria-label={t("items.searchVault")}
           placeholder={t("items.searchVault")}
           className="pl-8"
         />
@@ -140,15 +134,15 @@ export function ItemVault({
         <p className="text-xs text-muted py-4 leading-relaxed">{t("items.vaultEmpty")}</p>
       ) : (
         <div className="flex flex-col gap-2.5 max-h-[38rem] overflow-y-auto pr-1">
-          {filteredVault.map((item) => {
+          {filteredVault.map((entry) => {
+            const { item, base } = entry;
             const isTryOn = tryOnResult?.itemId === item.id;
             const loadingThis = tryOnLoadingId === item.id;
             const localizedTitle = translateName(item.title);
             const localizedBase = translateName(item.baseName);
-            const itemBaseId = findItemBase(item, catalog, localeNames)?.id;
             const itemSprite = resolveItemSprite(
               manifest,
-              itemBaseId,
+              base?.id,
               item.rarity === "UNIQUE" ? item.title : item.baseName,
               item.baseName,
             );
@@ -161,22 +155,21 @@ export function ItemVault({
             const previewMods = [...item.explicits, ...item.implicits]
               .filter(Boolean)
               .slice(0, 2)
-              .map((m) =>
-                locale !== "en"
-                  ? translateMod(m.replace(/^\{[^}]+\}/g, ""))
-                  : m.replace(/^\{[^}]+\}/g, ""),
-              );
+              .map((m) => {
+                const text = m.replace(/^\{[^}]+\}/, "");
+                return locale === "en" ? text : translateMod(text);
+              });
             return (
-              <div
+              <ItemPreview
                 key={item.id}
-                onMouseEnter={(e) =>
-                  handleHoverVaultItem(item, e.currentTarget.getBoundingClientRect())
-                }
-                onMouseLeave={() => handleHoverVaultItem(null)}
+                render={<div />}
+                item={item}
+                baseId={base?.id}
+                disabled={!preview}
+                side="left"
                 className={`rounded-app-sm border bg-[#0d0f13]/90 p-2.5 flex flex-col gap-2 transition-colors ${RARITY_CARD_BORDER[item.rarity]}`}
               >
                 <div className="flex items-start gap-2.5">
-                  {/* PaperDoll-style Item Art Thumbnail */}
                   <div className="relative size-12 shrink-0 rounded-app-sm border border-white/10 bg-[#08090c] flex items-center justify-center overflow-hidden">
                     {itemSprite ? (
                       <ArtSprite manifest={manifest} frame={itemSprite} size={40} />
@@ -199,7 +192,6 @@ export function ItemVault({
                     ) : null}
                   </div>
 
-                  {/* Title + Base + Equipped Badge + Key Mod Snippet */}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-1.5">
                       <div className="min-w-0">
@@ -258,7 +250,7 @@ export function ItemVault({
                     size="sm"
                     variant="ghost"
                     disabled={!!tryOnLoadingId}
-                    onClick={() => void handleItem(item, false)}
+                    onClick={() => void handleItem(entry, false)}
                   >
                     {loadingThis ? <LoaderCircleIcon className="size-3 animate-spin" /> : null}
                     {isTryOn ? t("items.tryOnStop") : t("items.tryOn")}
@@ -267,12 +259,12 @@ export function ItemVault({
                     size="sm"
                     variant={binding ? "secondary" : "outline"}
                     disabled={!!tryOnLoadingId || !!binding}
-                    onClick={() => void handleItem(item, true)}
+                    onClick={() => void handleItem(entry, true)}
                   >
                     {t("items.equipAction")}
                   </Button>
                 </div>
-              </div>
+              </ItemPreview>
             );
           })}
         </div>
