@@ -148,11 +148,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM),
         ("offering_life_+%", K::Life, INC, TM::OFFERING),
         ("spell_skill_projectile_speed_+%", K::ProjectileSpeed, INC, TM::SPELL),
-        ("damage_+%_while_shapeshifted", K::Damage, INC, TM::SHAPESHIFT),
-        ("skill_speed_+%_while_shapeshifted", K::Speed, INC, TM::SHAPESHIFT),
-        ("elemental_damage_+%_while_shapeshifted", K::Damage, INC, TM::SHAPESHIFT | TM::ELEM),
-        ("physical_damage_+%_while_shapeshifted", K::Damage, INC, TM::SHAPESHIFT | TM::PHYS),
-        ("penetrate_elemental_resistance_%_while_shapeshifted", K::Penetration, PERCENT, TM::SHAPESHIFT | TM::ELEM),
         // Ailments, buildup, stun, and debuffs (Family 2b)
         ("hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
         ("hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::NONE),
@@ -431,6 +426,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_+%_vs_dazed_enemies", K::Damage, INC, TM::NONE, C::EnemyDazed),
         ("attack_speed_while_dual_wielding_+%", K::Speed, INC, TM::ATTACK, C::DualWielding),
         ("accuracy_rating_while_dual_wielding_+%", K::Accuracy, INC, TM::ATTACK, C::DualWielding),
+        ("damage_vs_shocked_enemies_+%", K::Damage, INC, TM::NONE, C::EnemyShocked),
         ("damage_vs_enemies_on_low_life_+%", K::Damage, INC, TM::NONE, C::EnemyLowLife),
         ("attack_damage_+%_vs_maimed_enemies", K::Damage, INC, TM::ATTACK, C::EnemyMaimed),
         ("knockback_chance_%_against_bleeding_enemies_with_hits", K::OnHitChance, PERCENT, TM::KNOCKBACK, C::EnemyBleeding),
@@ -973,6 +969,10 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         expr: ValueExpr::Const(value),
         tags,
     };
+    reg.register_single(
+        "slows_have_no_potency_on_you",
+        vec![fixed(K::SlowEffectOnSelf, M::More, TM::NONE, -100., vec![])],
+    )?;
     #[rustfmt::skip]
     let grants = [
         ("enemy_hits_are_unlucky_vs_rare_and_unique_enemies", K::EnemyUnluckyDamageChance, M::Base, 100., C::EnemyRareOrUnique),

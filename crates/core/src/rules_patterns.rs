@@ -153,7 +153,7 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
 }
 
 /// Condition-suffix decomposition: strips a known PoE2 condition suffix, looks up the base
-/// stat in `single`, and attaches the corresponding `ModTag` onto every `EffectOp::Mod`.
+/// stat in `single`, and gates every modifier or conversion on the same condition.
 fn try_condition_suffix(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
@@ -184,6 +184,13 @@ fn try_condition_suffix(
         (&["_if_used_life_flask_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceLifeFlaskUse, 8), false)),
         (&["_if_used_life_flask_in_past_10_seconds"], Cond(C::Within(V::SecondsSinceLifeFlaskUse, 10), false)),
         (&["_while_shapeshifted"], Cond(C::Shapeshifted, false)),
+        (&["_if_youve_shapeshifted_to_animal_recently"], Cond(C::ChangedToAnimalRecently, false)),
+        (&["_while_missing_ward"], Cond(C::WhileMissingWard, false)),
+        (&["_when_not_sprinting"], Cond(C::Sprinting, true)),
+        (&["_while_sprinting"], Cond(C::Sprinting, false)),
+        (&["_while_dodge_rolling"], Cond(C::DodgeRolling, false)),
+        (&["_if_been_heavy_stunned_recently"], Cond(C::HeavyStunnedRecently, false)),
+        (&["_vs_shocked_enemies"], Cond(C::EnemyShocked, false)),
         (&["_if_you_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, false)),
         (&["_while_affected_by_damaging_ailment"], Cond(C::AffectedByDamagingAilment, false)),
         (&["_while_using_charm"], Cond(C::CharmActive, false)),
@@ -235,6 +242,7 @@ fn try_condition_suffix(
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
             lookup(match stem {
+                "penetrate_elemental_resistance_%" => "base_penetrate_elemental_resistances_%",
                 "movement_speed_+%" => "base_movement_velocity_+%",
                 "area_of_effect_+%" => "base_skill_area_of_effect_+%",
                 "hit_damage_+%" => "damage_+%",
@@ -248,13 +256,16 @@ fn try_condition_suffix(
         })?;
 
     for op in &mut ops {
-        let EffectOp::Mod { key, tags, .. } = op else {
-            return None;
-        };
-        if *key == ModKey::Unmodeled {
-            return None;
+        match op {
+            EffectOp::Mod {
+                key: ModKey::Unmodeled,
+                ..
+            } => return None,
+            EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => {
+                tags.push(tag.clone())
+            }
+            _ => return None,
         }
-        tags.push(tag.clone());
     }
     Some(ops)
 }

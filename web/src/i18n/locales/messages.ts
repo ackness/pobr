@@ -279,7 +279,11 @@ export const messages = {
   "cond.lost_ghost_shroud_recently": ["Lost a Ghost Shroud recently", "近期失去过鬼影缠身", "近期失去過幽魂屍布"],
   "cond.been_hit_recently": ["Been Hit Recently", "近期被击中过", "近期被擊中過"],
   "cond.blocked_recently": ["Blocked Recently", "近期格挡过", "近期格擋過"],
+  "cond.dodge_rolling": ["Dodge rolling", "正在翻滚", "正在翻滾"],
+  "cond.heavy_stunned_recently": ["Heavy Stunned recently", "近期受到重度眩晕", "近期受到重暈"],
   "cond.dodge_rolled_recently": ["Dodge rolled recently", "近期翻滚过", "近期翻滾過"],
+  "cond.shapeshifted": ["Currently shapeshifted", "处于变形状态", "處於變形狀態"],
+  "cond.changed_to_animal_recently": ["Changed to animal form recently", "近期变形为动物", "近期變形為動物"],
   "cond.sprinting": ["Sprinting", "冲刺中", "衝刺中"],
   "cond.majority_green_supports": [
     "Green supports most numerous (including ties)",

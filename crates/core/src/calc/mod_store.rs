@@ -94,6 +94,9 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
 impl StatSnapshot {
     pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
         let mut conditions = build.scenario.conditions.clone();
+        if crate::resolve::has_ci(&build.active_skill_types, "Shapeshift") {
+            conditions.insert(ConditionKey::Shapeshifted);
+        }
         if build.scenario.explicit_enemy_poisoned.unwrap_or_else(|| {
             build
                 .scenario
@@ -324,7 +327,8 @@ impl StatSnapshot {
                     || self.has_cond(C::EnemyElectrocuted)
             }
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
-            C::WhileMoving => has(cond) || has(C::Sprinting),
+            C::WhileMoving => has(cond) || has(C::Sprinting) || has(C::DodgeRolling),
+            C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
             C::WhileLeeching => has(cond) || has(C::WhileManaLeeching),
             C::DualWielding => self.dual_wielding,
             C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,

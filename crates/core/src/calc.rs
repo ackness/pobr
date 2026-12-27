@@ -1453,6 +1453,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Banner" => TM::BANNER,
             "CanGainGlory" => TM::GLORY,
             "Shapeshift" => TM::SHAPESHIFT,
+            "Bear" => TM::BEAR,
             "Herald" => TM::HERALD,
             _ => TM::NONE,
         }

@@ -480,12 +480,6 @@ pub(crate) fn resolve_build_with_pack(
                     .extend(ctx.out.linked_supports.drain(..).map(|s| (eid.clone(), s)));
             }
         }
-        if has_ci(&set.skill_types, "Shapeshift") {
-            ctx.out
-                .scenario
-                .conditions
-                .insert(crate::rules::ConditionKey::Shapeshifted);
-        }
     }
     if ctx.out.minion.is_none()
         && let Some((ref mid, _, sidx)) = ctx.out.active_minion
@@ -2228,6 +2222,9 @@ impl<'a> ResolveCtx<'a> {
                 has_ci(&ss.skill_types, "Banner"),
                 has_ci(&ss.skill_types, "AppliesCurse"),
             );
+            if has_ci(&ss.skill_types, "Shapeshift") {
+                self.out.scenario.conditions.insert(C::Shapeshifted);
+            }
             let inactive_banner = is_banner && !banner_planted;
             let is_aura = has_ci(&ss.skill_types, "Aura")
                 && !is_banner

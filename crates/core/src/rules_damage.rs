@@ -56,6 +56,10 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             reg.register_single(id, vec![stat(key, mode, req)])?;
         }
         if ELEMENTS.contains(&dt) {
+            reg.register_single(
+                format!("maximum_{name}_damage_resistance_+%"),
+                vec![stat(K::MaxResist, M::Base, req)],
+            )?;
             reg.register_single(format!("{prefix}_{name}_damage"), vec![broken(req)])?;
             reg.register_single(
                 format!("base_reduce_enemy_{name}_resistance_%"),
@@ -200,6 +204,10 @@ fn convert(target: T, req: TM, from: D, to: D) -> EffectOp {
 }
 
 fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg.register_single(
+        "non_skill_physical_damage_%_to_convert_to_fire_with_bear_skills",
+        vec![convert(T::Player, TM::BEAR, D::Physical, D::Fire)],
+    )?;
     #[rustfmt::skip]
     let nearby = [
         ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", None, D::Chaos),
@@ -265,7 +273,6 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
         #[rustfmt::skip]
         let gains = [
             (format!("{all}_with_spells"), T::Player, TM::SPELL, None, vec![]),
-            (format!("{all}_while_missing_ward"), T::Player, TM::NONE, None, vec![Tag::Cond(C::WhileMissingWard, false)]),
             (format!("active_skill_base_all_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, None, vec![]),
             (format!("active_skill_base_physical_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, Some(D::Physical), vec![]),
             (format!("companion_%_damage_as_{dest}"), T::Minion, TM::NONE, None, vec![]),

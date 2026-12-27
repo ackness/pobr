@@ -15,6 +15,9 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionCritRecently", C::CritRecently),
     ("conditionBeenHitRecently", C::BeenHitRecently),
     ("conditionMoving", C::WhileMoving),
+    ("conditionSprinting", C::Sprinting),
+    ("conditionInDodgeRoll", C::DodgeRolling),
+    ("conditionDodgeRolledRecently", C::DodgeRolledRecently),
     ("conditionLowLife", C::OnLowLife),
     ("conditionLowMana", C::OnLowMana),
     ("conditionEnemyIgnited", C::EnemyIgnited),
@@ -67,6 +70,8 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionRaisingShield", C::RaisingShield),
     ("conditionHitRecentlyWithMelee", C::MeleeHitEnemyRecently),
     ("conditionShapeshifted", C::Shapeshifted),
+    ("conditionShapeshiftToAnimal", C::ChangedToAnimalRecently),
+    ("conditionEnemyDebilitated", C::EnemyDebilitated),
     ("conditionChannelling", C::Channelling),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[

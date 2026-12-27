@@ -269,6 +269,40 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
 }
 
 #[test]
+fn form_gains_follow_the_actor_and_do_not_imply_a_recent_change() {
+    use ConditionKey::*;
+    let stats = [
+        ("base_fire_damage_resistance_%", 80.),
+        ("maximum_fire_damage_resistance_+%_while_shapeshifted", 2.),
+        (
+            "non_skill_base_all_damage_%_to_gain_as_cold_while_shapeshifted",
+            20.,
+        ),
+        (
+            "attack_damage_+%_if_youve_shapeshifted_to_animal_recently",
+            40.,
+        ),
+        ("damage_+%_while_shapeshifted", 10.),
+    ];
+    let mut b = physical_with(100., "form", &stats);
+    let check = |b: &BuildSpec, hit, res| {
+        common::assert_values(b.clone(), [(MainHandAvgHit, hit, 1e-8), (FireRes, res, 0.)])
+    };
+    check(&b, 100., 75.);
+    b.scenario.conditions.insert(Shapeshifted);
+    check(&b, 132., 77.);
+    b.scenario.conditions.insert(ChangedToAnimalRecently);
+    check(&b, 180., 77.);
+
+    let convert = "non_skill_physical_damage_%_to_convert_to_fire_with_bear_skills";
+    let mut animal = physical_with(100., "bear", &[(convert, 50.), ("fire_damage_+%", 100.)]);
+    for (form, hit) in [("Wolf", 100.), ("Bear", 150.)] {
+        animal.active_skill_types = vec!["Shapeshift".into(), form.into()];
+        assert_hit(animal.clone(), hit);
+    }
+}
+
+#[test]
 fn gain_as_extra_has_no_double_application_or_recursion() {
     // Gain uses the post-conversion pool once and cannot gain from other gains.
     for (id, first, second, expected) in [

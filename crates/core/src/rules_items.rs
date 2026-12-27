@@ -724,10 +724,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         target: T::Player, from: Some(D::Cold), to: D::Fire, is_gain: true, pct_slot: 0,
         req: TM::NONE, exc: TM::NONE, tags: vec![Tag::Cond(C::EnemyFrozen, false)],
     }])?;
-    reg.register_single("non_skill_physical_damage_%_to_convert_to_fire_with_bear_skills", vec![EffectOp::ConvertOrGain {
-        target: T::Player, from: Some(D::Physical), to: D::Fire, is_gain: false, pct_slot: 0,
-        req: TM::SHAPESHIFT, exc: TM::NONE, tags: vec![],
-    }])?;
     reg.register_single("grant_unholy_might_to_self_while_not_on_low_mana", vec![EffectOp::ConvertOrGain {
         target: T::Player, from: None, to: D::Chaos, is_gain: true, pct_slot: 0,
         req: TM::NONE, exc: TM::NONE, tags: vec![Tag::Cond(C::OnLowMana, true), Tag::Scale(30.0)],
@@ -853,7 +849,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("cast_speed_+%_during_mana_flask_effect", K::Speed, INC, TM::SPELL, C::DuringManaFlask),
         ("chaos_resistance_+_while_using_flask", K::Resist, PERCENT, TM::CHAOS, C::DuringFlask),
         ("elemental_penetration_%_during_flask_effect", K::Penetration, PERCENT, TM::ELEM, C::DuringFlask),
-        ("attack_speed_+%_while_missing_ward", K::Speed, INC, TM::ATTACK, C::WhileMissingWard),
         ("critical_strike_chance_+%_vs_marked_enemies", K::CritChance, INC, TM::NONE, C::EnemyMarked),
         ("damage_+%_against_enemies_marked_by_you", K::Damage, INC, TM::NONE, C::EnemyMarked),
         ("life_gained_on_attack_hit_if_crit_recently", K::GainOnHit, FLAT, TM::ATTACK | TM::LIFE, C::CritRecently),
@@ -904,7 +899,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     reg.register_single("attack_speed_+%_while_not_on_low_mana", vec![
         mt(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::ATTACK, vec![Tag::Cond(C::OnLowMana, true)]),
     ])?;
-    reg.register_single("attack_and_cast_speed_+%_during_flask_effect", vec![mc(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::ATTACK, C::DuringFlask), mc(T::Player, K::Speed, M::Inc, U::PercentPoints, TM::SPELL, C::DuringFlask)])?;
 
     type PerRow<'a> = (&'a str, T, K, M, TM, Tag);
     let per_rows: &[PerRow<'_>] = &[

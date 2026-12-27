@@ -127,6 +127,7 @@ impl TagMask {
     pub const ELECTROCUTE: Self = Self(1 << 99);
     pub const WEAPON: Self = Self(1 << 100);
     pub const DEBILITATE: Self = Self(1 << 101);
+    pub const BEAR: Self = Self(1 << 102);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -324,6 +325,8 @@ pub enum ConditionKey {
     ShieldWallSlammed,
     HasStoneSkin,
     Shapeshifted,
+    ChangedToAnimalRecently,
+    DodgeRolling,
     DodgeRolledRecently,
     AffectedByDamagingAilment,
     EnemyChilled,
@@ -334,6 +337,7 @@ pub enum ConditionKey {
     WhileManaLeeching,
     HitEnemyRecently,
     StunnedRecently,
+    HeavyStunnedRecently,
     StunnedWithTwoHandedMeleeRecently,
     HeavyStunnedEnemyRecently,
     ChilledEnemyRecently,

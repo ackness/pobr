@@ -475,6 +475,28 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
 }
 
 #[test]
+fn current_actions_are_distinct_from_recent_actions() {
+    use pobr_core::ConditionKey::*;
+    let stats = [
+        ("base_slow_potency_+%", -20.),
+        ("slows_have_no_potency_on_you_while_dodge_rolling", 1.),
+        ("attack_damage_+%_if_been_heavy_stunned_recently", 25.),
+    ];
+    for (action, hit, slow) in [
+        (DodgeRolledRecently, 100., 80.),
+        (DodgeRolling, 100., 0.),
+        (HeavyStunnedRecently, 125., 80.),
+    ] {
+        let mut b = weapon_build(100., &stats);
+        b.scenario.conditions.insert(action);
+        let r = eval_build(b, &[MainHandAvgHit]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.self_effects["slow"]["effect_mult"], slow);
+    }
+}
+
+#[test]
 fn self_curses_respect_magnitude_and_immunity() {
     for (immune, res, hit) in [(0., -22., 110.), (1., 0., 100.)] {
         let b = weapon_build(
