@@ -276,7 +276,7 @@ export function Poe2ItemFrame({
     const shown: ModSourceTag[] = section === "rune" ? ["rune"] : sources;
     const style = section === "rune" ? "" : "font-medium leading-tight";
     return shown.map((source) => {
-      if (section === "explicit" && source === "rune") return null;
+      if (!Object.hasOwn(SOURCE_BADGES, source) || (section === "explicit" && source === "rune")) return null;
       const [key, color] = SOURCE_BADGES[source];
       return (
         <span key={source} className={`${BADGE} border ${style} ${color}`}>
