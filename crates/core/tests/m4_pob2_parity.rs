@@ -340,7 +340,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
             )],
         )],
         scenario: ScenarioInput {
-            enemy_armour: 10_000.0,
+            enemy_armour: Some(10_000.0),
             ..Default::default()
         },
         ..Default::default()

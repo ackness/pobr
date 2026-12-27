@@ -11,7 +11,7 @@ import {
 import { useI18n } from "../i18n";
 import { buildDocument } from "./buildExchange";
 import { type WeaponSetHandSlots } from "./pobXmlMeta";
-import { cloneBuildSpec } from "./presets";
+import { cloneBuildSpec, detectEnemyTier } from "./presets";
 import { type EngineAdapter, type MetricId } from "./types";
 import { loadPinnedMetrics, savePinnedMetrics, type BaselineSnapshot } from "./workspaceStore";
 import { useLibrary, useWorkspace } from "./useWorkspace";
@@ -20,9 +20,9 @@ import { useCatalog } from "./useCatalog";
 import { useEquipment } from "./useEquipment";
 import { useSkillGroups } from "./skillGroups";
 import { importStage } from "./importBuild";
-import { detectEnemyTier, useBuildEdits } from "./buildEdits";
+import { useBuildEdits } from "./buildEdits";
 export { isBuffLikeSkill, applySkillGroupToBuild } from "./skillGroups";
-export { ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./buildEdits";
+export { ENEMY_TIERS, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 
 export const WORKBENCH_ROUTES = [
   "overview",

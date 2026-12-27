@@ -186,6 +186,7 @@ export const messages = {
   "library.namePlaceholder": ["Build name…", "BD 名称…", "流派名稱…"],
 
   /* Enemy Tiers */
+  "enemyTier.custom": ["Custom", "自定义", "自訂"],
   "enemyTier.label": ["Enemy Tier", "敌人档位", "敵人檔位"],
   "enemyTier.mapping": ["Mapping", "刷图", "刷圖"],
   "enemyTier.boss": ["Map Boss", "Boss", "Boss"],
@@ -1503,6 +1504,7 @@ export const messages = {
   "scenario.baseLife": ["Base Life", "基础生命", "基礎生命"],
   "scenario.baseMana": ["Base Mana", "基础魔力", "基礎魔力"],
   "scenario.baseEs": ["Base ES", "基础护盾", "基礎護盾"],
+  "scenario.byLevel": ["By level", "按等级", "依等級"],
   "scenario.enemyLevel": ["Enemy Level", "敌人等级", "敵人等級"],
   "scenario.enemyArmour": ["Enemy Armour", "敌人护甲", "敵人護甲"],
   "scenario.enemyEvasion": ["Enemy Evasion", "敌人闪避", "敵人閃避"],

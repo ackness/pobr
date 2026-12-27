@@ -1420,7 +1420,7 @@ fn parse_pob_config(
         {
             seen |= 1u16 << b;
             match b {
-                0 => s.enemy_armour = v.max(0.0),
+                0 => s.enemy_armour = Some(v.max(0.0)),
                 1..=4 => s.enemy_resists[b] = v,
                 5..=9 => dmg[b - 5] = v.max(0.0),
                 10 => s.enemy_level = Some(v.round() as u16),

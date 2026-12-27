@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { buildDocument, looksLikePlanner, parseBuildFile } from "./buildExchange";
 import { importStage } from "./importBuild";
-import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
 import { parseRawItemText } from "./pobXmlMeta";
-import { createBlankBuild } from "./presets";
+import { createBlankBuild, ENEMY_TIER_SCENARIOS } from "./presets";
 import { removeVaultItem } from "./useEquipment";
 import { createBlankStage } from "./workspaceStore";
 

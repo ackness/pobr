@@ -129,8 +129,8 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   const first = tabs.a.activeStageId;
   await act(async () => tabs.a.createStage("B"));
   await act(async () => {
-    tabs.a.updatePoolStats({ level: 20 });
-    tabs.a.updatePoolStats({ level: 30 });
+    tabs.a.setLevel(20);
+    tabs.a.setLevel(30);
     tabs.a.undo();
   });
   expect(tabs.a.build.level).toBe(20);
@@ -143,7 +143,7 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   expect(tabs.a.activeStageId).toBe(first);
   expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
   expect(tabs.a.build.level).toBe(1);
-  await act(async () => tabs.a.updatePoolStats({ level: 42 }));
+  await act(async () => tabs.a.setLevel(42));
   await act(async () => { tabs.a.duplicateBuild(tabs.a.activeBuildId); tabs.a.undo(); });
   expect(tabs.a.build.level).toBe(42);
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
@@ -159,7 +159,7 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
   await open("a");
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe");
   await act(async () => {
-    tabs.a.updatePoolStats({ level: 20 });
+    tabs.a.setLevel(20);
     tabs.a.setNotes("keep");
     tabs.a.upsertVaultItem(item);
     tabs.a.undo();
@@ -231,7 +231,7 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   await using app = workspaceTabs();
   const { open, tabs, restore, quotaFull } = app;
   await open("a");
-  await act(async () => tabs.a.updatePoolStats({ level: 42 }));
+  await act(async () => tabs.a.setLevel(42));
   await open("a", "b");
   window.confirm = () => true;
   const read = Promise.withResolvers<string>();
@@ -279,7 +279,7 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   expect(stored()).toBe(original);
   window.HTMLAnchorElement.prototype.click = () => {};
   await app.click("workspace.backup");
-  await act(async () => tabs.a.updatePoolStats({ level: 42 }));
+  await act(async () => tabs.a.setLevel(42));
   for (const action of ["cancel", "full", "restore"]) {
     window.confirm = () => action !== "cancel";
     quotaFull(action === "full");

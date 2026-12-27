@@ -244,7 +244,8 @@ pub(super) fn evaluate_minion(
         let mit = if no_mit {
             1.0
         } else if dt == DamageType::Physical {
-            let pdr = super::hit::phys_pdr(build.scenario.enemy_armour.max(0.0), pre_mit);
+            let pdr =
+                super::hit::phys_pdr(build.scenario.enemy_armour.unwrap_or_default(), pre_mit);
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
             let pen = mv.base(ModKey::Penetration, ctx) + local_pen[dt.idx()];

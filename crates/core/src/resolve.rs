@@ -2646,7 +2646,7 @@ impl<'a> ResolveCtx<'a> {
                 .iter_mut()
                 .zip(res)
                 .for_each(|(d, r)| *d += r);
-            sc.enemy_armour = (sc.enemy_armour - arm_red).max(0.0);
+            sc.enemy_armour = sc.enemy_armour.map(|a| (a - arm_red).max(0.0));
             unmod
                 .into_iter()
                 .for_each(|(i, s, v)| u.log(i, s, v, "unmodeled_curse_stat"));
@@ -2710,9 +2710,7 @@ impl<'a> ResolveCtx<'a> {
         };
         let (m, sc): (&MonsterLevelRecord, _) =
             (&self.pack.monster_levels[idx], &mut self.out.scenario);
-        if sc.enemy_armour == 0.0 {
-            sc.enemy_armour = f64::from(m.armour.max(0));
-        }
+        sc.enemy_armour.get_or_insert(f64::from(m.armour.max(0)));
         sc.enemy_accuracy
             .get_or_insert(f64::from(m.accuracy.max(0)));
         sc.enemy_evasion.get_or_insert(f64::from(m.evasion.max(0)));

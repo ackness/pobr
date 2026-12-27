@@ -194,7 +194,7 @@ mod tests {
                 provenance: Provenance::default(),
             }],
             scenario: ScenarioInput {
-                enemy_armour: 10_000.0,
+                enemy_armour: Some(10_000.0),
                 enemy_resists: [0.0, 75.0, 0.0, 0.0, 0.0],
                 apply_crit_average: true,
                 ..Default::default()
@@ -208,7 +208,7 @@ mod tests {
         let b2 = BuildSpec {
             weapons: vec![w],
             scenario: ScenarioInput {
-                enemy_armour: 10_000.0,
+                enemy_armour: Some(10_000.0),
                 ..Default::default()
             },
             ..Default::default()

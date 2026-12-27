@@ -320,7 +320,8 @@ impl Session {
                 "skill_attack_speed_multiplier",
             ),
             (b.skill_added_attack_time_ms, "skill_added_attack_time_ms"),
-            (Some(sc.enemy_armour), "enemy_armour"),
+            (sc.enemy_armour, "enemy_armour"),
+            (sc.enemy_evasion, "enemy_evasion"),
             (sc.enemy_accuracy, "enemy_accuracy"),
             (sc.enemy_ailment_threshold, "enemy_ailment_threshold"),
         ] {

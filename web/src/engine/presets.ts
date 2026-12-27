@@ -3,6 +3,7 @@ import type { TranslationKey } from "../i18n";
 import {
   METRIC_IDS,
   type ScenarioPatch,
+  type ScenarioSpec,
   type BuildSpec,
   type MetricId,
   type SlotKind,
@@ -86,6 +87,59 @@ export const PAPER_SLOT_MAP = new Map<PaperSlotId, PaperSlotMeta>(
   PAPER_SLOTS.map((s) => [s.id, s]),
 );
 
+export const ENEMY_TIER_SCENARIOS = {
+  mapping: {
+    enemy_level: 80,
+    enemy_armour: 5500,
+    enemy_evasion: 1100,
+    enemy_accuracy: 1050,
+    enemy_ailment_threshold: 45000,
+    enemy_resists: [0, 0, 0, 0, 0],
+    enemy_hit_damage: [1800, 0, 0, 0, 0],
+  },
+  boss: {
+    enemy_level: 82,
+    enemy_armour: 14000,
+    enemy_evasion: 2400,
+    enemy_accuracy: 1350,
+    enemy_ailment_threshold: 180000,
+    enemy_resists: [0, 40, 40, 40, 20],
+    enemy_hit_damage: [2800, 0, 0, 0, 0],
+  },
+  pinnacle: {
+    enemy_level: 84,
+    enemy_armour: 24000,
+    enemy_evasion: 3600,
+    enemy_accuracy: 1650,
+    enemy_ailment_threshold: 650000,
+    enemy_resists: [0, 75, 75, 75, 30],
+    enemy_hit_damage: [4200, 0, 0, 0, 0],
+  },
+  uber: {
+    enemy_level: 85,
+    enemy_armour: 34000,
+    enemy_evasion: 4800,
+    enemy_accuracy: 1950,
+    enemy_ailment_threshold: 1200000,
+    enemy_resists: [0, 75, 75, 75, 40],
+    enemy_hit_damage: [6200, 0, 0, 0, 0],
+  },
+} satisfies Record<string, ScenarioSpec>;
+
+export type EnemyTierId = keyof typeof ENEMY_TIER_SCENARIOS;
+export const ENEMY_TIERS = Object.keys(ENEMY_TIER_SCENARIOS) as EnemyTierId[];
+
+export function detectEnemyTier(sc?: ScenarioSpec) {
+  return ENEMY_TIERS.find((id) =>
+    Object.entries(ENEMY_TIER_SCENARIOS[id]).every(([key, value]) => {
+      const current = sc?.[key];
+      return Array.isArray(value)
+        ? Array.isArray(current) && value.every((n, i) => n === current[i])
+        : value === current;
+    }),
+  ) ?? "custom";
+}
+
 /** Clean blank Lv.1 starting character (no hardcoded demo presets). */
 export function createBlankBuild(className = "Warrior"): BuildSpec {
   return {
@@ -97,13 +151,7 @@ export function createBlankBuild(className = "Warrior"): BuildSpec {
     equipped_bases: [],
     allocated_passives: [],
     scenario: {
-      enemy_level: 82,
-      enemy_armour: 14000,
-      enemy_evasion: 2400,
-      enemy_accuracy: 1350,
-      enemy_ailment_threshold: 180000,
-      enemy_resists: [0, 40, 40, 40, 20],
-      enemy_hit_damage: [2800, 0, 0, 0, 0],
+      ...structuredClone(ENEMY_TIER_SCENARIOS.boss),
       apply_crit_average: true,
       conditions: [],
       vars: {},

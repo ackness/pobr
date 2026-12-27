@@ -124,7 +124,7 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
     }
     for (i, key) in ENEMY_KEYS.split('|').enumerate() {
         let value = match i {
-            0 => Some(s.enemy_armour),
+            0 => s.enemy_armour,
             1..=4 => Some(s.enemy_resists[i]),
             5..=9 => s.enemy_hit_damage.map(|d| d[i - 5]),
             10 => s.enemy_level.map(f64::from),

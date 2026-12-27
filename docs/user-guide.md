@@ -28,6 +28,8 @@ In **Tree → N-Point Route**, choose a metric and **Refund** to compare connect
 
 In **Tree → Jewels**, select a radius jewel. Violet circles show equipped ranges. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.
 
+In **Config**, choose a preset or edit the enemy stats. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
+
 In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook boons or choose one effect per quest. Imported choices use the same controls. PoB2 configuration sets default omitted campaign checkboxes to on when the tree has no reward nodes. Clearing the tree preserves these rewards.
 
 In **Config**, leave elapsed time blank when the event has not occurred. Enter `0` for an event now. Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.

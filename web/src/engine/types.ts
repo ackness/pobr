@@ -398,8 +398,8 @@ export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
   projectile?: ProjectilePath | null;
   stolen_mods?: [string, number][];
-  enemy_level?: number;
-  enemy_armour?: number;
+  enemy_level?: number | null;
+  enemy_armour?: number | null;
   enemy_evasion?: number | null;
   enemy_accuracy?: number | null;
   enemy_distance?: number | null;

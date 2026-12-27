@@ -179,11 +179,18 @@ if (isMainThread) {
       await navigate("#/config?field=enemy_level");
       expect(focusedLabel()).toContain(en["scenario.enemyLevel"]);
       expect(stored()).toBe(before);
-      const missingLife = () => JSON.parse(stored()).builds[0].stages[0].build.scenario.vars.missing_life_pct;
-      await setValue(en["var.missing_life_pct"], "0");
-      expect(missingLife()).toBe(0);
-      await setValue(en["var.missing_life_pct"], "");
-      expect(missingLife()).toBeUndefined();
+      const scenario = () => JSON.parse(stored()).builds[0].stages[0].build.scenario;
+      for (const [label, read] of [
+        [en["var.missing_life_pct"], () => scenario().vars.missing_life_pct],
+        [en["scenario.enemyArmour"], () => scenario().enemy_armour],
+      ] as const) {
+        await setValue(label, "0");
+        expect(read()).toBe(0);
+        await setValue(label, "");
+        expect(read()).toBeUndefined();
+      }
+      await act(async () => toggle.click());
+      expect(find("aside select").value).toBe("custom");
       await navigate("#/config?field=stolen_mods");
       const saved = stored();
       for (const locale of ["zh-CN", "zh-TW"] as const) {

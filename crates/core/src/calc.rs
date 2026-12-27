@@ -110,7 +110,7 @@ pub struct ScenarioInput {
     pub explicit_enemy_poisoned: Option<bool>,
     pub incoming_chaos_hit: f64,
     pub chaos_no_double_es_loss: bool,
-    pub enemy_armour: f64,
+    pub enemy_armour: Option<f64>,
     pub enemy_level: Option<u16>,
     pub base_resistance_penalty: f64,
     pub enemy_phys_overwhelm: f64,
@@ -1516,7 +1516,7 @@ fn resolve_5elem_hit(
         1.0
     };
 
-    let enemy_armour = build.scenario.enemy_armour.max(0.0);
+    let enemy_armour = build.scenario.enemy_armour.unwrap_or_default();
     let mark_scale = p.mult(ModKey::MarkEffect, TagMask::MARK);
     let base_dt_inc = e.inc(ModKey::EnemyDamageTaken, skill_ctx);
     let mark_dt_inc = if snap.has_cond(ConditionKey::EnemyMarked) {

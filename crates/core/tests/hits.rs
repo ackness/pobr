@@ -366,13 +366,19 @@ fn m2_monster_level_armour_reduces_physical_dps() {
         return;
     };
 
-    let at_level = |level| {
+    let at_level = |level, armour, evasion| {
         let mut b = BuildSpec::default();
         b.scenario.enemy_level = Some(level);
-        eval_pack(&pack, b, &[CombinedDps])
+        b.scenario.enemy_armour = armour;
+        b.scenario.enemy_evasion = evasion;
+        eval_pack(&pack, b, &[CombinedDps, MainHandAvgHit])
     };
-    let r1 = at_level(1);
-    let r80 = at_level(80);
+    let r1 = at_level(1, None, None);
+    let r80 = at_level(80, None, None);
+    let bare = at_level(80, Some(0.0), Some(0.0));
+    assert!(bare.complete);
+    approx(bare.metrics[&MainHandAvgHit], 150.0);
+    assert!(at_level(80, None, Some(0.0)).metrics[&MainHandAvgHit] < 150.0);
 
     assert!(r1.complete && r80.complete);
     let dps1 = r1.metrics[&CombinedDps];
@@ -442,7 +448,7 @@ fn m2_armour_does_not_mitigate_gain_as_extra_elemental() {
         "extra_fire",
         &[("non_skill_base_physical_damage_%_to_gain_as_fire", 12.0)],
     );
-    build.scenario.enemy_armour = 1500.0;
+    build.scenario.enemy_armour = Some(1500.0);
     let rep = eval_build(build, &[CombinedDps]);
     assert!(rep.complete);
     let dps = rep.metrics[&CombinedDps];

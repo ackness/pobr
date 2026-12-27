@@ -35,7 +35,7 @@ export function BuildPage() {
     notes,
     setNotes,
     setClassName,
-    updatePoolStats,
+    setLevel,
     selectBuild,
     createBuild,
     duplicateBuild,
@@ -291,7 +291,7 @@ export function BuildPage() {
                   value={String(build.level)}
                   onValueChange={(v) => {
                     const n = Math.max(1, Math.min(100, Number(v) || 1));
-                    updatePoolStats({ level: n });
+                    setLevel(n);
                   }}
                 />
               </label>

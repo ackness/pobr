@@ -2501,13 +2501,22 @@ fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
     assert!(native.meta.unwrap().has_native_inputs);
     assert_eq!(native.build.base_life, 321.0);
     assert_eq!(native.build.allocated_passives, [34570]);
-    for config in [
-        "",
-        "<Config/>",
-        r#"<Config><Input name="enemyArmour" number="3000"/></Config>"#,
+    for (config, armour) in [
+        ("", None),
+        ("<Config/>", None),
+        (
+            r#"<Config><Input name="enemyArmour" number="0"/></Config>"#,
+            Some(0.0),
+        ),
+        (
+            r#"<Config><Input name="enemyArmour" number="3000"/></Config>"#,
+            Some(3000.0),
+        ),
     ] {
         let xml = format!("<PathOfBuilding2><Build/>{config}</PathOfBuilding2>");
-        assert_eq!(import_without_pack(&xml).summary.passive_count, 0);
+        let imported = import_without_pack(&xml);
+        assert_eq!(imported.summary.passive_count, 0);
+        assert_eq!(imported.build.scenario.enemy_armour, armour);
     }
 }
 

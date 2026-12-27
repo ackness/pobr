@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import type { Locale } from "../i18n/types";
 import { detectModLocale } from "./pobXmlMeta";
-import { applyScenarioPatches, cloneBuildSpec } from "./presets";
+import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
 import {
   hasExplicitZero,
@@ -13,68 +13,7 @@ import {
 import type { useWorkspace } from "./useWorkspace";
 import { createBlankStage } from "./workspaceStore";
 
-export type EnemyTierId = "mapping" | "boss" | "pinnacle" | "uber";
-
 const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
-
-export const ENEMY_TIER_SCENARIOS: Record<
-  EnemyTierId,
-  {
-    enemy_level: number;
-    enemy_armour: number;
-    enemy_evasion: number;
-    enemy_accuracy: number;
-    enemy_ailment_threshold: number;
-    enemy_resists: [number, number, number, number, number];
-    enemy_hit_damage: [number, number, number, number, number];
-  }
-> = {
-  mapping: {
-    enemy_level: 80,
-    enemy_armour: 5500,
-    enemy_evasion: 1100,
-    enemy_accuracy: 1050,
-    enemy_ailment_threshold: 45000,
-    enemy_resists: [0, 0, 0, 0, 0],
-    enemy_hit_damage: [1800, 0, 0, 0, 0],
-  },
-  boss: {
-    enemy_level: 82,
-    enemy_armour: 14000,
-    enemy_evasion: 2400,
-    enemy_accuracy: 1350,
-    enemy_ailment_threshold: 180000,
-    enemy_resists: [0, 40, 40, 40, 20],
-    enemy_hit_damage: [2800, 0, 0, 0, 0],
-  },
-  pinnacle: {
-    enemy_level: 84,
-    enemy_armour: 24000,
-    enemy_evasion: 3600,
-    enemy_accuracy: 1650,
-    enemy_ailment_threshold: 650000,
-    enemy_resists: [0, 75, 75, 75, 30],
-    enemy_hit_damage: [4200, 0, 0, 0, 0],
-  },
-  uber: {
-    enemy_level: 85,
-    enemy_armour: 34000,
-    enemy_evasion: 4800,
-    enemy_accuracy: 1950,
-    enemy_ailment_threshold: 1200000,
-    enemy_resists: [0, 75, 75, 75, 40],
-    enemy_hit_damage: [6200, 0, 0, 0, 0],
-  },
-};
-
-export function detectEnemyTier(sc: ScenarioSpec | undefined): EnemyTierId {
-  const lv = sc?.enemy_level ?? 82;
-  const fire = sc?.enemy_resists?.[1] ?? 0;
-  if (lv >= 85 && (sc?.enemy_armour ?? 0) >= 30000) return "uber";
-  if (lv >= 84 || fire >= 70) return "pinnacle";
-  if (lv >= 82 || fire >= 30) return "boss";
-  return "mapping";
-}
 
 export function useBuildEdits(
   { updateStage, commitBuild, activeStageRef }: ReturnType<typeof useWorkspace>,
@@ -302,28 +241,9 @@ export function useBuildEdits(
         });
       },
 
-      updatePoolStats: (patch: {
-        level?: number;
-        base_life?: number;
-        base_mana?: number;
-        base_es?: number;
-        enemy_level?: number;
-        enemy_armour?: number;
-      }) => {
-        edit((next) => {
-          if (patch.level !== undefined) next.level = patch.level;
-          if (patch.base_life !== undefined) next.base_life = patch.base_life;
-          if (patch.base_mana !== undefined) next.base_mana = patch.base_mana;
-          if (patch.base_es !== undefined) next.base_es = patch.base_es;
-          if (patch.enemy_level !== undefined || patch.enemy_armour !== undefined) {
-            next.scenario = {
-              ...next.scenario,
-              ...(patch.enemy_level !== undefined ? { enemy_level: patch.enemy_level } : {}),
-              ...(patch.enemy_armour !== undefined ? { enemy_armour: patch.enemy_armour } : {}),
-            };
-          }
-        });
-      },
+      setLevel: (level: number) => edit((next) => {
+        next.level = level;
+      }),
 
       setScenarioVar: (key: string, value?: number) => {
         commitBuild((prev) => {

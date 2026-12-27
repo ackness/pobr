@@ -5,14 +5,13 @@ import { Toggle } from "@ui-sdk/react/toggle";
 import { AlertTriangleIcon, ChevronRightIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
-import { ENEMY_TIER_SCENARIOS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
+import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
 
-const ENEMY_TIERS = Object.keys(ENEMY_TIER_SCENARIOS) as EnemyTierId[];
 const AILMENTS = ["ignite_dps", "bleed_dps", "poison_dps", "shock_effect"] as const;
 const POOL_COLORS: Partial<Record<MetricId, string>> = {
   max_life: "text-[var(--color-life)]",
@@ -87,6 +86,7 @@ function SkillControls() {
           onChange={(e) => setEnemyTier(e.target.value as EnemyTierId)}
           className="h-8 min-w-0 rounded-app-sm border border-border bg-bg/70 px-2 text-[11px] font-medium text-fg focus:border-primary cursor-pointer"
         >
+          {enemyTier === "custom" && <option value="custom" disabled>{t("enemyTier.custom")}</option>}
           {ENEMY_TIERS.map((tier) => (
             <option key={tier} value={tier}>
               {t(`enemyTier.${tier}`)}

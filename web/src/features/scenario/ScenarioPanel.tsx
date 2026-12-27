@@ -9,10 +9,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input, Textarea } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
-import {
-  useBuild,
-  type EnemyTierId,
-} from "../../engine/BuildProvider";
+import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import {
@@ -31,13 +28,6 @@ import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
 
 type ConfigTab = "options" | "rewards" | "custom" | "whatif";
-
-const ENEMY_TIERS: readonly EnemyTierId[] = [
-  "mapping",
-  "boss",
-  "pinnacle",
-  "uber",
-];
 
 export function ScenarioPanel() {
   const { t, locale } = useI18n();
@@ -191,7 +181,7 @@ export function ScenarioPanel() {
         >
           <span>
             {t("scenario.enemyDetailsToggle", {
-              level: sc.enemy_level ?? 82,
+              level: sc.enemy_level ?? "—",
             })}
           </span>
           {showEnemyDetails ? (
@@ -204,14 +194,16 @@ export function ScenarioPanel() {
         {showEnemyDetails ? (
           <div className="pt-2 border-t border-border space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {ENEMY_FIELDS.map(([field, label, fallback]) => (
+              {ENEMY_FIELDS.map(([field, label]) => (
                 <label key={field} className="flex flex-col gap-1 text-xs text-muted">
                   <span>{t(label)}</span>
                   <Input
                     ref={focusField === field ? focusInput : undefined}
                     type="number"
-                    value={String(sc[field] ?? fallback)}
-                    onValueChange={(v) => updateScenario({ [field]: Number(v) || 0 })}
+                    value={String(sc[field] ?? "")}
+                    placeholder={field === "base_resistance_penalty" ? "0"
+                      : t(sc.enemy_level ? "scenario.byLevel" : "scenario.unknownDrops")}
+                    onValueChange={(v) => updateScenario({ [field]: v === "" ? undefined : Number(v) })}
                   />
                 </label>
               ))}

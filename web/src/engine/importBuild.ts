@@ -12,7 +12,7 @@ import {
 } from "./wegameMeta";
 import { type EngineAdapter, type ImportedBuild } from "./types";
 import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
-import { ENEMY_TIER_SCENARIOS } from "./buildEdits";
+import { ENEMY_TIER_SCENARIOS } from "./presets";
 
 export async function importStage(
   input: string | File,

@@ -66,12 +66,12 @@ export const SCENARIO_VARS = [
 ] as const;
 
 export const ENEMY_FIELDS = [
-  ["enemy_level", "scenario.enemyLevel", 82],
-  ["enemy_armour", "scenario.enemyArmour", 0],
-  ["enemy_evasion", "scenario.enemyEvasion", 0],
-  ["enemy_accuracy", "scenario.enemyAccuracy", 0],
-  ["enemy_ailment_threshold", "scenario.enemyAilmentThreshold", 0],
-  ["base_resistance_penalty", "scenario.resPenalty", 0],
+  ["enemy_level", "scenario.enemyLevel"],
+  ["enemy_armour", "scenario.enemyArmour"],
+  ["enemy_evasion", "scenario.enemyEvasion"],
+  ["enemy_accuracy", "scenario.enemyAccuracy"],
+  ["enemy_ailment_threshold", "scenario.enemyAilmentThreshold"],
+  ["base_resistance_penalty", "scenario.resPenalty"],
 ] as const;
 
 export const ENEMY_DAMAGE = [
