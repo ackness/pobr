@@ -94,7 +94,9 @@ test("PoB import uses the engine's active hands, group and rewards, including an
     ...build,
     scenario: { ...build.scenario, enemy_ailment_threshold: ENEMY_TIER_SCENARIOS.boss.enemy_ailment_threshold },
   });
-  expect(buildDocument(stage, "Test").meta.items).toHaveLength(6);
+  const exported = buildDocument(stage, "Test").meta;
+  expect(exported.items).toHaveLength(6);
+  expect(exported.slotItemIds).toEqual(meta.slotItemIds);
   meta.hasNativeInputs = true;
   expect((await load()).build).toEqual(build);
 });

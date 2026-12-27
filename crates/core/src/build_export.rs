@@ -218,9 +218,23 @@ fn write_tree_items(
         write!(xml, r#"<VariantOverride nodeId="{id}" effectId="{e}"/>"#).unwrap();
     }
     xml.push_str("</Overrides><Sockets>");
+    // Reserve original IDs first. Packets and import diagnostics reference these IDs.
+    let mut used = std::collections::BTreeSet::new();
+    let mut ids: Vec<_> = m
+        .items
+        .iter()
+        .map(|(slot, _)| {
+            m.slot_item_ids
+                .get(slot)?
+                .parse::<u32>()
+                .ok()
+                .filter(|&n| n > 0 && used.insert(n))
+        })
+        .collect();
+    let mut fresh = (1..).filter(|n| !used.contains(n));
     let mut slots = String::new();
-    for (i, (slot, _)) in m.items.iter().enumerate() {
-        let id = i + 1;
+    for ((slot, _), id) in m.items.iter().zip(&mut ids) {
+        let id = id.get_or_insert_with(|| fresh.next().unwrap());
         if let Some(node) = slot.strip_prefix("Jewel ") {
             let node = node.parse::<u32>().map_err(|_| "invalid jewel socket")?;
             write!(xml, r#"<Socket nodeId="{node}" itemId="{id}"/>"#).unwrap();
@@ -234,8 +248,8 @@ fn write_tree_items(
         }
     }
     xml.push_str(r#"</Sockets></Spec></Tree><Items activeItemSet="1">"#);
-    for (i, (_, raw)) in m.items.iter().enumerate() {
-        writeln!(xml, "<Item id=\"{}\">\n{}\n</Item>", i + 1, text(raw)).unwrap();
+    for ((_, raw), id) in m.items.iter().zip(ids) {
+        writeln!(xml, "<Item id=\"{}\">\n{}\n</Item>", id.unwrap(), text(raw)).unwrap();
     }
     write!(
         xml,

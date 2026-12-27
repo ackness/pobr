@@ -1835,6 +1835,15 @@ Implicits: 0
     let import = |code: &str| import_build_code(code, Some(&pack), Some(&dec)).unwrap();
     let export =
         |build, meta| export_build_code(BuildDocument { build, meta }, &pack, None, &dec).unwrap();
+    let unknown = import(&encode_pob_xml(
+        &xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power"),
+    ));
+    let copy = import(&export(unknown.build.clone(), unknown.meta.unwrap()));
+    assert_eq!(unknown.build.import_unsupported.len(), 1);
+    assert_eq!(
+        copy.build.import_unsupported,
+        unknown.build.import_unsupported
+    );
     let original = encode_pob_xml(xml);
     let imported = import(&original);
     let mut build = imported.build;
@@ -1857,6 +1866,7 @@ Implicits: 0
     }
     assert_eq!(direct_meta.active_weapon_set, 2);
     assert_eq!(direct_meta.slot_item_ids.len(), 3);
+    assert_eq!(direct_meta.slot_item_ids["Jewel 344"], "2");
     assert!(
         direct_meta.vault_items[&direct_meta.slot_item_ids["Weapon 1 Swap"]]
             .contains("Withered Wand")

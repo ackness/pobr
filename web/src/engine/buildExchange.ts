@@ -96,16 +96,19 @@ export function equippedItems(
 
 export function buildDocument(stage: BuildStageEntry, name: string) {
   const items: [string, string][] = [];
+  const slotItemIds: Record<string, string> = {};
   const vault = new Map(stage.vaultItems?.map((item) => [item.id, item.rawText]));
   for (const { slot, id, text } of equippedItems(stage)) {
     const raw = (id && vault.get(id)) || text;
-    if (raw) items.push([slot, raw]);
+    if (!raw) continue;
+    items.push([slot, raw]);
+    if (id) slotItemIds[slot] = id;
   }
   const skillGroups = stage.skillGroups ?? [];
   return {
     build: stage.build,
     meta: {
-      name, items, skillGroups, activeWeaponSet: stage.activeWeaponSet ?? 1,
+      name, items, slotItemIds, skillGroups, activeWeaponSet: stage.activeWeaponSet ?? 1,
       mainSocketGroup: Math.max(1, skillGroups.findIndex((g) => g.id === stage.activeSkillGroupId) + 1),
       ascendancyName: stage.ascendancyName,
       notes: stage.notes,
