@@ -457,6 +457,7 @@ pub fn compile_facts_bundle(
                 set_index,
                 is_support: ge.is_support,
                 is_primary,
+                use_set_attack_multi: ss.use_set_attack_multi,
                 constant_stats,
                 implicit_stats,
                 ignored_stats,
@@ -781,6 +782,8 @@ struct TypeIdRow {
 struct StatSetRow {
     id: String,
     label: Option<usize>,
+    #[serde(default)]
+    use_set_attack_multi: bool,
     #[serde(default)]
     constant_stats: Vec<usize>,
     #[serde(default)]

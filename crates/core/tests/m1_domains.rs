@@ -46,12 +46,13 @@ fn pack_lookups_are_independent_of_input_order() {
     assert_eq!(pack.item_mod(&modifier.id), Some(&modifier));
     assert_eq!(pack.primary_skill_set(&skill.effect_id), Some(&skill));
     assert!(pack.skill_set("nonexistent-effect", 0).is_none());
+    assert!(pack.skill_set(&skill.effect_id, u8::MAX).is_none());
 }
 
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 11);
+    assert_eq!(pack.meta.schema_version, 12);
     assert_eq!(pack.constants, Default::default());
     assert_eq!(pack.jewel_radii["Medium"], [966, 924, 1176]);
     for (id, cap) in [

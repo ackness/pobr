@@ -269,6 +269,41 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
 }
 
 #[test]
+fn combo_parts_inherit_conversion_but_only_ordinary_strikes_gain_speed() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = physical_with(100., "cold", &[("cold_damage_+%", 100.)]);
+    b.skill_level = Some(level_20("IceStrikePlayer"));
+    let repeat = "SupportCrescendoPlayerTwo";
+    let boost = "SupportCrescendoPlayerThree";
+    for (index, link, speed, hit, echoes) in [
+        (0, repeat, 1.75, 187., None),
+        (1, repeat, 0.7, 405., None),
+        (0, boost, 1.4, 187., None),
+        (1, boost, 0.7, 405., Some(2.)),
+    ] {
+        b.skill_set_index = index;
+        let r = eval_pack(
+            &pack,
+            with_support(b.clone(), link),
+            &[MainHandAps, MainHandAvgHit],
+        );
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAps], speed);
+        approx(r.metrics[&MainHandAvgHit], hit * 1.8);
+        approx(
+            r.skill_use["consecutive_final_strikes"],
+            1. + f64::from(link == repeat),
+        );
+        assert_eq!(r.skill_use.get("ancestral_echoes").copied(), echoes);
+    }
+    b.skill_level = Some(level_20("TempestFlurryPlayer"));
+    b.skill_set_index = 1;
+    let r = eval_pack(&pack, b, &[MainHandAvgHit, MainHandAps]);
+    approx(r.metrics[&MainHandAvgHit], 140.);
+    approx(r.metrics[&MainHandAps], 1.4 * 0.65);
+}
+
+#[test]
 fn form_gains_follow_the_actor_and_do_not_imply_a_recent_change() {
     use ConditionKey::*;
     let stats = [

@@ -57,7 +57,7 @@ impl Hit {
             )
         } else if has("Attack") && !has("NonWeaponAttack") && !is_no_dmg_set(Some(set)) {
             Source::Weapon(
-                1. + f64::from(raw.level.base_multiplier?) / 10_000.,
+                raw.level.attack_multiplier()?,
                 set.constant("wind_dancer_damage_+%_final_per_stage"),
             )
         } else {

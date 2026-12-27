@@ -128,6 +128,8 @@ impl TagMask {
     pub const WEAPON: Self = Self(1 << 100);
     pub const DEBILITATE: Self = Self(1 << 101);
     pub const BEAR: Self = Self(1 << 102);
+    pub const NORMAL_STRIKE: Self = Self(1 << 103);
+    pub const FINAL_STRIKE: Self = Self(1 << 104);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -730,6 +732,7 @@ pub enum FlagId {
     WitherOnEntry,
     AncestralReady,
     AlternateSlam,
+    RepeatFinalStrike,
     DoubleAncestral,
     DealNoDot,
     EnemyHindered,

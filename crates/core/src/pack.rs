@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 11;
+pub const PACK_SCHEMA_VERSION: u32 = 12;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -92,6 +92,8 @@ pub struct SkillStatSetRecord {
     #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
     pub socket_level_cap: u16,
     pub is_primary: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_set_attack_multi: bool,
     pub constant_stats: Vec<(String, f64)>,
     pub implicit_stats: Vec<String>,
     pub ignored_stats: Vec<String>,
@@ -124,6 +126,11 @@ pub struct SkillStatSetRecord {
 }
 
 impl SkillLevelRecord {
+    pub(crate) fn attack_multiplier(&self) -> Option<f64> {
+        self.base_multiplier
+            .map(|v| (1. + f64::from(v) / 10_000.).max(0.))
+    }
+
     pub(crate) fn cost_factor(&self) -> f64 {
         f64::from(self.cost_multiplier) / 100.
     }
@@ -412,10 +419,9 @@ impl GamePack {
     }
 
     pub fn skill_set(&self, effect_id: &str, set_index: u8) -> Option<&SkillStatSetRecord> {
-        let sets = self.effect_sets(effect_id);
-        sets.iter()
+        self.effect_sets(effect_id)
+            .iter()
             .find(|s| s.set_index == set_index)
-            .or_else(|| sets.iter().find(|s| s.is_primary))
     }
 
     pub fn skill_level_slice(&self, effect_id: &str, set_index: u8) -> &[SkillLevelRecord] {

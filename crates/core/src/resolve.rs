@@ -1409,17 +1409,14 @@ impl<'a> ResolveCtx<'a> {
             if is_no_dmg_set(selected_set) && fake_hit_poison {
                 out.deals_no_hit_damage = true;
             }
-            let eff_bm = if fake_hit_poison && set_i > 0 && rec.base_multiplier.unwrap_or(0) == 0 {
+            let attack = if fake_hit_poison && set_i > 0 && rec.base_multiplier.unwrap_or(0) == 0 {
                 pack.find_skill_level(eid, 0, rec.level)
-                    .and_then(|r| r.base_multiplier)
-                    .or(rec.base_multiplier)
+                    .and_then(|r| r.attack_multiplier())
             } else {
-                rec.base_multiplier
+                None
             };
-            match eff_bm {
-                Some(bm) => {
-                    out.skill_base_multiplier = Some((1.0 + f64::from(bm) / 10_000.0).max(0.0))
-                }
+            match attack.or_else(|| rec.attack_multiplier()) {
+                Some(mult) => out.skill_base_multiplier = Some(mult),
                 None => err(
                     u,
                     level,
@@ -1502,6 +1499,7 @@ impl<'a> ResolveCtx<'a> {
                 return;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            gems::combo_part(pack, out, set, rec.level, &mut slots);
             // Some spells pair a primary hit with a separate debuff on the same target.
             let scales = |s: &crate::SkillStatSetRecord| {
                 has_ci(
@@ -1513,9 +1511,7 @@ impl<'a> ResolveCtx<'a> {
             if rec.set_index == 0
                 && out.spell_base.is_some()
                 && has_ci(&set.skill_types, "DamageOverTime")
-                && let Some(dot) = pack
-                    .skill_set(eid, 1)
-                    .filter(|s| s.set_index == 1 && scales(s))
+                && let Some(dot) = pack.skill_set(eid, 1).filter(|s| scales(s))
                 && let Some(lv) = pack.find_skill_level(eid, 1, rec.level)
                 && stat_of(lv, Some(dot), "base_chaos_damage_to_deal_per_minute") > 0.
             {
@@ -1707,9 +1703,7 @@ impl<'a> ResolveCtx<'a> {
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
             spec.is_spell = true;
         } else {
-            spec.base_damage *= ge_lv
-                .and_then(|lv| lv.base_multiplier)
-                .map_or(1.0, |b| (1.0 + f64::from(b) / 10_000.0).max(0.0));
+            spec.base_damage *= ge_lv.and_then(|lv| lv.attack_multiplier()).unwrap_or(1.);
             spec.damage_type = Some(D::Physical);
         }
         self.out.minion = Some(spec);

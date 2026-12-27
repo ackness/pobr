@@ -64,6 +64,11 @@ impl super::StatSnapshot {
     ) {
         use crate::{ConditionKey as C, ScenarioVar as V, TargetSel, resolve::has_ci};
         let p = mods.view(TargetSel::Player, self);
+        if ctx & (T::NORMAL_STRIKE | T::FINAL_STRIKE) != T::NONE {
+            // A second finisher costs a second action. It is not a second hit per use.
+            let repeat = p.flag(F::RepeatFinalStrike, ctx);
+            out.insert("consecutive_final_strikes".into(), 1. + f64::from(repeat));
+        }
         let echo = p.base(K::EchoChance, ctx).clamp(0., 100.);
         if echo > 0. {
             out.insert("echo_chance_pct".into(), echo);

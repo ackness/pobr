@@ -8,6 +8,62 @@ use crate::{
     SourcePacket, UnsupportedEntry,
 };
 
+/// Secondary strikes inherit primary modifiers, except those explicitly ignored.
+/// Other secondary sets (spirits, explosions) are outside the attack sequence.
+pub(super) fn combo_part(
+    pack: &GamePack,
+    b: &mut BuildSpec,
+    selected: &Skill,
+    level: u16,
+    slots: &mut Vec<crate::StatSlot>,
+) {
+    use crate::TagMask as T;
+    let id = &selected.effect_id;
+    if !has_ci(&b.active_skill_types, "PerformsFinalStrike") {
+        return;
+    }
+    let Some(base) = pack.primary_skill_set(id) else {
+        return;
+    };
+    let route =
+        |s: &str| s.starts_with("statset_index_for_") && s.ends_with("_animation_combo_index");
+    let mut linked = selected.is_primary;
+    for (_, n) in base.constant_stats.iter().filter(|(k, _)| route(k)) {
+        let i = *n as u8;
+        if i == 0 || f64::from(i) != *n || pack.skill_set(id, i).is_none() {
+            return;
+        }
+        linked |= i == selected.set_index;
+    }
+    if !linked {
+        return;
+    }
+    if !selected.is_primary {
+        let Some(lv) = pack.find_skill_level(id, 0, level) else {
+            return;
+        };
+        if !selected.use_set_attack_multi {
+            let Some(mult) = lv.attack_multiplier() else {
+                return;
+            };
+            b.skill_base_multiplier = Some(mult);
+        }
+        for s in super::collect_skill_slots(base, &lv.level_stats, true) {
+            if !route(&s.stat_id) && !selected.ignored_stats.contains(&s.stat_id) {
+                slots.push(s);
+            }
+        }
+    }
+    b.combo_part = if has_ci(&selected.implicit_stats, "is_final_strike") {
+        T::FINAL_STRIKE
+    } else {
+        T::NORMAL_STRIKE
+    };
+    let before = slots.len();
+    slots.retain(|s| !route(&s.stat_id) && s.stat_id != "is_final_strike");
+    b.resolved_slots += before - slots.len();
+}
+
 /// A support can apply to the gem that owns the sockets, its granted hit, or both.
 pub(super) fn route_grant(
     pack: &GamePack,

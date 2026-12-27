@@ -259,6 +259,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub active_skill_types: Vec<String>,
     #[serde(skip)]
+    pub combo_part: TagMask,
+    #[serde(skip)]
     pub active_minion_skill_types: Vec<String>,
     #[serde(skip)]
     pub deals_no_damage: bool,
@@ -368,6 +370,7 @@ impl Default for BuildSpec {
             active_minion: None,
             passive_variant_overrides: Vec::new(),
             active_skill_types: Vec::new(),
+            combo_part: TagMask::NONE,
             active_minion_skill_types: Vec::new(),
             deals_no_damage: false,
             deals_no_hit_damage: false,
@@ -1472,7 +1475,7 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     } else {
         hand_slot.unwrap_or(SlotKind::WeaponMain)
     };
-    ctx |= weapon_context(build, slot);
+    ctx |= weapon_context(build, slot) | build.combo_part;
     if build.active_skill_types.is_empty() && !is_spell {
         ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED

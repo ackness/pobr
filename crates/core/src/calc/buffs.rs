@@ -128,8 +128,7 @@ impl BuffInput {
             if !has_ci(&set.skill_types, "Herald") {
                 return None;
             }
-            pack.skill_set(&set.effect_id, 1)
-                .filter(|s| s.set_index == 1)?
+            pack.skill_set(&set.effect_id, 1)?
                 .constant_stats
                 .iter()
                 .find_map(|(id, v)| (id == radius_id && *v > 0.0).then_some(*v))
