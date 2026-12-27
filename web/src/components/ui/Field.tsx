@@ -8,71 +8,59 @@ import { Input as SdkInput } from "@ui-sdk/react/input";
 import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import { cn } from "./cn";
 
-export function Field({ className, ...props }: ComponentProps<typeof SdkField>) {
-  return (
-    <SdkField
-      className={cn(
-        "flex flex-col gap-1.5 min-w-0",
-        typeof className === "string" ? className : undefined,
-      )}
-      {...props}
-    />
-  );
+const control =
+  "min-w-0 rounded-app-sm border border-border-strong bg-surface-raised text-fg text-xs focus:border-primary disabled:opacity-50";
+const singleLine = cn(control, "h-[var(--control-h)] px-2.5");
+const text = "w-full placeholder:text-muted transition-colors";
+
+function withClass<Props extends { className?: unknown }>(props: Props, ...base: string[]) {
+  return { ...props, className: cn(...base, typeof props.className === "string" && props.className) };
 }
 
-export function FieldLabel({
-  className,
-  ...props
-}: ComponentProps<typeof SdkFieldLabel>) {
-  return (
-    <SdkFieldLabel
-      className={cn(
-        "text-xs font-medium text-fg-subtle leading-none",
-        typeof className === "string" ? className : undefined,
-      )}
-      {...props}
-    />
-  );
+export function Field(props: ComponentProps<typeof SdkField>) {
+  return <SdkField {...withClass(props, "flex flex-col gap-1.5 min-w-0")} />;
 }
 
-export function FieldDescription({
-  className,
-  ...props
-}: ComponentProps<typeof SdkFieldDescription>) {
-  return (
-    <SdkFieldDescription
-      className={cn(
-        "text-[11px] text-muted leading-relaxed",
-        typeof className === "string" ? className : undefined,
-      )}
-      {...props}
-    />
-  );
+export function FieldLabel(props: ComponentProps<typeof SdkFieldLabel>) {
+  return <SdkFieldLabel {...withClass(props, "text-xs font-medium text-fg-subtle leading-none")} />;
 }
 
-export function Input({ className, ...props }: ComponentProps<typeof SdkInput>) {
-  return (
-    <SdkInput
-      className={cn(
-        "h-[var(--control-h)] w-full min-w-0 px-2.5 rounded-app-sm border border-border-strong bg-surface-raised text-fg text-xs placeholder:text-muted focus:border-primary transition-colors disabled:opacity-50",
-        typeof className === "string" ? className : undefined,
-      )}
-      {...props}
-    />
-  );
+export function FieldDescription(props: ComponentProps<typeof SdkFieldDescription>) {
+  return <SdkFieldDescription {...withClass(props, "text-[11px] text-muted leading-relaxed")} />;
 }
 
-export function Textarea({
-  className,
-  ...props
-}: ComponentProps<typeof SdkTextarea>) {
+export function Input(props: ComponentProps<typeof SdkInput>) {
+  return <SdkInput {...withClass(props, singleLine, text)} />;
+}
+
+export function boundedNumberProps(
+  [min, max]: readonly [number, number],
+  value: number,
+  onChange: (value: number) => void,
+  fallback = min,
+) {
+  return {
+    type: "number",
+    min,
+    max,
+    value: String(value),
+    onValueChange: (raw: string) => onChange(Math.max(min, Math.min(max, Number(raw) || fallback))),
+  };
+}
+
+export function Textarea(props: ComponentProps<typeof SdkTextarea>) {
+  return <SdkTextarea {...withClass(props, control, text, "px-3 py-2 font-mono leading-relaxed resize-y")} />;
+}
+
+export function NativeSelect({
+  onValueChange, ...props
+}: Omit<ComponentProps<"select">, "multiple" | "onChange"> & {
+  onValueChange: (value: string) => void;
+}) {
   return (
-    <SdkTextarea
-      className={cn(
-        "w-full min-w-0 px-3 py-2 rounded-app-sm border border-border-strong bg-surface-raised text-fg text-xs font-mono leading-relaxed placeholder:text-muted focus:border-primary transition-colors disabled:opacity-50 resize-y",
-        typeof className === "string" ? className : undefined,
-      )}
-      {...props}
+    <select
+      {...withClass(props, singleLine, "max-w-full")}
+      onChange={(event) => onValueChange(event.currentTarget.value)}
     />
   );
 }

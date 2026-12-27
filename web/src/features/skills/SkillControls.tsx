@@ -7,7 +7,7 @@ import {
 } from "@ui-sdk/react/command";
 import { CheckIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
-import { Input } from "../../components/ui/Field";
+import { boundedNumberProps, Input, NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import { cleanPoeMarkup } from "../../engine/format";
@@ -210,12 +210,11 @@ export function StatSetSelect({
   return (
     <label className="col-span-2 sm:col-span-1 flex min-w-0 flex-col gap-1 text-xs text-muted">
       {caption}
-      <select
+      <NativeSelect
         aria-label={caption}
-        className="min-w-0 h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2 text-fg"
         value={value}
-        onChange={(event) => {
-          const next = sets.find((s) => String(s.index) === event.currentTarget.value);
+        onValueChange={(id) => {
+          const next = sets.find((s) => String(s.index) === id);
           if (next) onChange(next.index);
         }}
       >
@@ -228,14 +227,14 @@ export function StatSetSelect({
             {label && sets.some((s) => s.index !== index && s.label === label) && ` #${index}`}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
 }
 
 const FIELDS = {
-  level: ["skills.level", 1, 40],
-  quality: ["skills.quality", 0, 30],
+  level: ["skills.level", [1, 40]],
+  quality: ["skills.quality", [0, 30]],
 } as const;
 
 export function GemInput({
@@ -252,7 +251,7 @@ export function GemInput({
   fallback?: number;
 }) {
   const { t } = useI18n();
-  const [key, min, max] = FIELDS[field];
+  const [key, range] = FIELDS[field];
   const label = t(key);
   return (
     <label
@@ -264,17 +263,9 @@ export function GemInput({
     >
       {!owner && <span>{label}</span>}
       <Input
-        type="number"
-        min={min}
-        max={max}
-        value={String(value)}
+        {...boundedNumberProps(range, value, onChange, fallback)}
         aria-label={owner ? `${owner} · ${label}` : label}
         title={label}
-        onValueChange={(raw) =>
-          onChange(
-            Math.max(min, Math.min(max, Number(raw) || (fallback ?? min))),
-          )
-        }
         className="tabular-nums"
       />
     </label>

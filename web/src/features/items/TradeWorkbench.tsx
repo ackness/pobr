@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Button } from "../../components/ui/Button";
-import { Input, Textarea } from "../../components/ui/Field";
+import { Input, NativeSelect, Textarea } from "../../components/ui/Field";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { parseTradeItems, type Candidate } from "../../engine/trade";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -52,8 +52,6 @@ const weapons = [
   "onesword",
   "oneaxe",
 ] as const;
-const selectClass =
-  "min-w-0 h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2 text-xs text-fg";
 
 function TradeSearch({
   slot,
@@ -146,12 +144,11 @@ function TradeSearch({
     <div className="space-y-2.5">
       <fieldset disabled={busy || blocked} className="min-w-0 space-y-2.5">
         <div className="flex flex-wrap gap-2">
-          <select
-            className={selectClass}
+          <NativeSelect
             aria-label={t("trade.realm")}
             value={realm}
-            onChange={(e) => {
-              setRealm(e.target.value);
+            onValueChange={(value) => {
+              setRealm(value);
               setLeague("");
               setLeagues([]);
               setUrl("");
@@ -159,7 +156,7 @@ function TradeSearch({
           >
             <option value="intl">{t("trade.intl")}</option>
             <option value="cn">{t("trade.cn")}</option>
-          </select>
+          </NativeSelect>
           <Input
             className="flex-1 min-w-28"
             placeholder={t("trade.league")}
@@ -179,18 +176,17 @@ function TradeSearch({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {options.length > 1 && (
-            <select
-              className={selectClass}
+            <NativeSelect
               aria-label={t("items.editBase")}
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onValueChange={setCategory}
             >
               {options.map((o) => (
                 <option key={o} value={o}>
                   {t(`trade.${o.split(".")[1]}` as TranslationKey)}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           )}
           <Input
             type="number"
@@ -200,18 +196,17 @@ function TradeSearch({
             value={price}
             onValueChange={setPrice}
           />
-          <select
-            className={selectClass}
+          <NativeSelect
             aria-label={t("trade.currency")}
             value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
+            onValueChange={setCurrency}
           >
             {(["divine", "exalted", "chaos"] as const).map((c) => (
               <option key={c} value={c}>
                 {t(`trade.${c}`)}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <details open={jewels} className="rounded-app-sm border border-border bg-bg/50 p-2.5">
           <summary className="cursor-pointer text-fg-subtle">{t("trade.filters")}</summary>
