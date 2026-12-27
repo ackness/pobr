@@ -88,6 +88,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("conditionShockEffect", V::EnemyShockEffect),
     ("scavengedPlatingStacks", V::ScavengedPlatingStacks),
     ("configResonanceCount", V::TrinityResonance),
+    ("elementalConfluxElement", V::ConfluxElement),
     ("multiplierRage", V::Rage),
     ("decayInflictedPerSecond", V::ExternalDecayPerSecond),
     ("windDancerStacks", V::WindDancerStacks),
@@ -147,6 +148,7 @@ impl Inputs<'_> {
             v.is_finite()
                 && match key {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
+                    "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
                     MANA => (0.0..=100.0).contains(&v),
                     _ if CHARGES.iter().any(|&(_, name)| key == name) => v >= 0. && v.fract() == 0.,
                     _ => true,

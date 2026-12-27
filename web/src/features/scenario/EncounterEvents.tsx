@@ -7,12 +7,13 @@ import { useI18n } from "../../i18n";
 const selectClass = "min-w-0 max-w-full h-8 rounded-app-sm border border-border bg-surface px-2 focus:border-primary";
 
 export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref<HTMLSelectElement> | undefined }) {
-  const { build, updateScenario, catalog, evalReport, configField } = useBuild();
+  const { build, updateScenario, setScenarioVar, localizeSkill, catalog, evalReport, configField } = useBuild();
   const { t } = useI18n();
   const sc = build.scenario ?? {};
   const issues = evalReport?.coverage_gate.unsupported;
   const needs = (field: string) => configField === field ||
     issues?.some((u) => u.reason === `missing_scenario_input:${field}`);
+  const conflux = "ElementalConfluxPlayer";
   const observed = sc.stolen_mods;
   const path = sc.projectile;
   const showArrow = path?.arrow || needs("projectile.arrow");
@@ -22,21 +23,32 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const name = (id: string) => id.replace(/^PlayerMonster/, "").replace(/1$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
   const save = (stolen_mods?: [string, number][]) => updateScenario({ stolen_mods });
   return <>
-      {(sc.charm_event || build.equipped_bases?.some(([slot]) => slot === "charm")) && (
-        <label className="flex items-center gap-3 text-xs text-fg">
-          {t("scenario.charmEvent")}
-          <select
-            value={sc.charm_event ?? ""}
-            onChange={(e) => updateScenario({
-              charm_event: CHARM_EVENTS.find((id) => id === e.target.value) ?? null,
-            })}
-            className={selectClass}
-          >
-            <option value="">{t("charm.none")}</option>
-            {CHARM_EVENTS.map((id) => <option key={id} value={id}>{t(`charm.${id}`)}</option>)}
-          </select>
-        </label>
-      )}
+    {(sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
+      <label className="flex items-center gap-3 text-xs text-fg">
+        {localizeSkill(conflux)}
+        <select className={selectClass} value={sc.vars?.conflux_element ?? ""}
+          onChange={(e) => setScenarioVar("conflux_element", Number(e.target.value) || undefined)}>
+          <option value="">{t("scenario.unknownDrops")}</option>
+          {(["scenario.meanBonus", "damage.light", "damage.cold", "damage.fire"] as const).map((label, i) =>
+            <option key={label} value={i + 1}>{t(label)}</option>)}
+        </select>
+      </label>
+    )}
+    {(sc.charm_event || build.equipped_bases?.some(([slot]) => slot === "charm")) && (
+      <label className="flex items-center gap-3 text-xs text-fg">
+        {t("scenario.charmEvent")}
+        <select
+          value={sc.charm_event ?? ""}
+          onChange={(e) => updateScenario({
+            charm_event: CHARM_EVENTS.find((id) => id === e.target.value) ?? null,
+          })}
+          className={selectClass}
+        >
+          <option value="">{t("charm.none")}</option>
+          {CHARM_EVENTS.map((id) => <option key={id} value={id}>{t(`charm.${id}`)}</option>)}
+        </select>
+      </label>
+    )}
 
     {(path || needs("projectile") || showArrow) && (
       <section className="space-y-2 rounded-app border border-border p-3 text-xs">

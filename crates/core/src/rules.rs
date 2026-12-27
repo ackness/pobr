@@ -381,6 +381,7 @@ pub enum ScenarioVar {
     SecondsSinceMountainTeaching,
     ScavengedPlatingStacks,
     TrinityResonance,
+    ConfluxElement,
     EnemyElementalAilments,
     FreezeConsumed,
     PlayerLevel,

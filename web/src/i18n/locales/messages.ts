@@ -1678,6 +1678,7 @@ export const messages = {
   "metric.curse_delay_mult": ["Curse delay multiplier", "诅咒延迟倍率", "詛咒延遲倍率"],
   "metric.slow_potency": ["Slow Magnitude", "减速强度", "緩速幅度"],
   "var.stolen_mods": ["Stolen rare modifiers", "窃取的稀有怪物词缀", "竊取的稀有怪物詞綴"],
+  "scenario.meanBonus": ["Average bonus", "平均增幅", "平均增幅"],
   "scenario.unknownDrops": ["Unspecified", "未指定", "未指定"],
   "scenario.noDrops": ["No active modifiers", "当前无生效词缀", "目前無生效詞綴"],
   "scenario.addDrop": ["Add a modifier…", "添加词缀…", "新增詞綴…"],

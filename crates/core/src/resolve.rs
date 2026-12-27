@@ -42,6 +42,36 @@ fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
     }
 }
 
+impl crate::ScenarioInput {
+    fn buff_slot(&self, id: &str, mut value: f64) -> Option<StatSlot> {
+        let stat = match id {
+            "skill_elemental_conflux_active_element_damage_+%_final" => {
+                match self.vars.get(&crate::ScenarioVar::ConfluxElement)? {
+                    1. => {
+                        // Only average the modifier for an explicitly requested uniform cycle.
+                        value /= 3.;
+                        "elemental_damage_+%_final"
+                    }
+                    2. => "lightning_damage_+%_final",
+                    3. => "cold_damage_+%_final",
+                    4. => "fire_damage_+%_final",
+                    _ => return None,
+                }
+            }
+            "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute" => {
+                "generate_x_charges_for_any_flask_per_minute"
+            }
+            _ if id.starts_with("gem_barrier_")
+                || DIRECT_BUFF_STATS.split('|').any(|k| k == id) =>
+            {
+                id
+            }
+            _ => return None,
+        };
+        Some(global_slot(stat, value))
+    }
+}
+
 pub(crate) const DEMON_DAMAGE: &str = "demon_form_spell_damage_+%_final_per_stack";
 const DIRECT_BUFF_STATS: &str = concat!(
     "recovery_from_flasks_applies_to_allies_in_presence_%|",
@@ -2406,23 +2436,8 @@ impl<'a> ResolveCtx<'a> {
                         u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                     }
                     slots.extend(grants.iter().map(|&dst| global_slot(dst, sc)));
-                } else if sid == "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute"
-                {
-                    slots.push(global_slot(
-                        "generate_x_charges_for_any_flask_per_minute",
-                        val,
-                    ));
-                } else if sid.starts_with("gem_barrier_")
-                    || DIRECT_BUFF_STATS.split('|').any(|k| k == sid)
-                {
-                    if sid == "trinity_damage_+%_final_to_grant_per_50_resonance"
-                        && let Some(v) = target.vars.get_mut(&V::TrinityResonance)
-                    {
-                        *v = v.clamp(0.0, 300.0);
-                    }
-                    if val != 0.0 {
-                        slots.push(global_slot(sid, val));
-                    }
+                } else if let Some(slot) = target.buff_slot(sid, val) {
+                    slots.push(slot);
                 } else if matches!(
                     sid,
                     "secondary_minimum_base_fire_damage" | "secondary_maximum_base_fire_damage"

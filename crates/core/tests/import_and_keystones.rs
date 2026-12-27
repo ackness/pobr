@@ -877,6 +877,16 @@ Allocates MissingNotable",
         "skill_elemental_conflux_active_element_damage_+%_final",
     );
 
+    let baseline = rep.metrics[&CombinedDps];
+    assert!(baseline > 0.);
+    for (choice, bonus) in [(1, 59. / 3.), (2, 59.), (3, 0.), (4, 0.)] {
+        let config = format!(
+            r#"<Config><Input name="elementalConfluxElement" number="{choice}"/></Config>"#
+        );
+        let xml = xml_conflux.replace(EMPTY_ITEMS, &config);
+        check_metric(&xml, CombinedDps, baseline * (1. + bonus / 100.));
+    }
+
     // Indent markup and multiline attributes, leaving item text in column zero.
     let indent_xml = |xml: String| xml.replace("\n    ", "\n        ");
     let indented_skills = |groups: &[&str]| indent_xml(witch_skills(groups));
