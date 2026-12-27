@@ -109,7 +109,7 @@ impl ClipboardDecoder {
             other => return Err(format!("unsupported locale-pack lang '{other}'")),
         };
         self.skill_names(pack, loc, Some(lp));
-        if loc != LocaleCode::En || lp.csd != pack.csd {
+        if loc != LocaleCode::En || !pack.csd.starts_with(&lp.csd) {
             self.add_locale_templates(loc, &lp.csd, &pack_local_map(pack));
         }
         Ok(())

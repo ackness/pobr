@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 16;
+pub const PACK_SCHEMA_VERSION: u32 = 17;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -244,6 +244,21 @@ pub struct BuffTemplate {
     pub stats: BTreeMap<String, i32>,
 }
 
+/// A selected affinity unlocks one stat per matching equipped item, in client order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Affinity {
+    pub tag: u32,
+    pub stats: Vec<(String, i32)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Affinities {
+    pub tags: BTreeMap<String, u32>,
+    /// Possible modifier tags by stat on non-unique and unique items, as intersection/union.
+    pub modifiers: BTreeMap<String, [Option<[u32; 2]>; 2]>,
+    pub choices: BTreeMap<String, BTreeMap<u16, Affinity>>,
+}
+
 /// Single immutable offline-compiled runtime pack consumed by `pobr-core`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GamePack {
@@ -266,10 +281,8 @@ pub struct GamePack {
     pub monster_varieties: Vec<MonsterVarietyRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub minion_level_scaling: Vec<(u16, u16)>,
-    /// Named stat grants compiled from `stat-descriptions/supplement/tables.json`
-    /// (`UniqueMagesLegacy` as `"Legacy of <Name>"` and `Affinities` by exact `Id`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub named_grants: Vec<(String, Vec<(String, i32)>)>,
+    pub legacies: BTreeMap<String, Vec<(String, i32)>>,
+    pub affinities: Affinities,
     /// `PassiveJewelSlots` row index -> `PassiveSkillGraphId` (for WeGame `PassiveJewel_<n>`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jewel_slots: Vec<(u32, u32)>,

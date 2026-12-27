@@ -236,6 +236,27 @@ pub fn compile_facts_bundle(
         });
     }
 
+    let supplement: SupplementTablesDoc = parse_member(&member_bytes, consumed[17])?;
+    let mut affinities = pobr_core::pack::Affinities::default();
+    let mut tag_masks = BTreeMap::new();
+    {
+        let tags: TableDoc<TypeIdRow> =
+            verified_json(zip, root_manifest, "facts/tables/Tags.json")?;
+        let tags = tags.index(|t| t.id);
+        for row in supplement.affinity_types.rows {
+            let tag = row.values.tag;
+            let name = tags.get(&tag).ok_or("unknown affinity tag")?;
+            let mask = 1u32
+                .checked_shl(row.row.try_into().map_err(|_| "invalid affinity type")?)
+                .ok_or("too many affinities")?;
+            if tag_masks.insert(tag, mask).is_some()
+                || affinities.tags.insert(name.clone(), mask).is_some()
+            {
+                return Err("duplicate affinity tag".into());
+            }
+        }
+    }
+
     let mods_table: TableDoc<ModRow> = parse_member(&member_bytes, consumed[1])?;
     let mut mod_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
     let mut mods = Vec::new();
@@ -256,6 +277,35 @@ pub fn compile_facts_bundle(
             && v.granted_effects_per_level.is_empty();
         let is_item_affix = v.domain == 1 && matches!(v.generation_type, 1 | 2);
         let is_base_implicit = base_inputs.implicits.contains(&row.row);
+        let rolls = [
+            (v.stat1, v.stat1_min, v.stat1_max),
+            (v.stat2, v.stat2_min, v.stat2_max),
+            (v.stat3, v.stat3_min, v.stat3_max),
+            (v.stat4, v.stat4_min, v.stat4_max),
+            (v.stat5, v.stat5_min, v.stat5_max),
+            (v.stat6, v.stat6_min, v.stat6_max),
+            (v.stat7, v.stat7_min, v.stat7_max),
+            (v.stat8, v.stat8_min, v.stat8_max),
+        ];
+        if v.domain == 1 || is_base_implicit {
+            let mask = v
+                .implicit_tags
+                .iter()
+                .filter_map(|t| tag_masks.get(t))
+                .fold(0, |a, b| a | b);
+            for (stat, ..) in &rolls {
+                if let Some((id, _)) = stat.and_then(|key| stat_by_row.get(&key)) {
+                    let groups = affinities.modifiers.entry(id.clone()).or_default();
+                    for (i, group) in groups.iter_mut().enumerate() {
+                        if is_base_implicit || i == usize::from(v.generation_type == 3) {
+                            let bounds = group.get_or_insert([mask; 2]);
+                            bounds[0] &= mask;
+                            bounds[1] |= mask;
+                        }
+                    }
+                }
+            }
+        }
         if !is_item_affix
             && !is_base_implicit
             && !player_mod
@@ -265,16 +315,7 @@ pub fn compile_facts_bundle(
         }
         let id = v.id.ok_or("Mod row missing Id")?;
         let mut mod_stats = Vec::new();
-        for (stat_fk, min_opt, max_opt) in [
-            (v.stat1, v.stat1_min, v.stat1_max),
-            (v.stat2, v.stat2_min, v.stat2_max),
-            (v.stat3, v.stat3_min, v.stat3_max),
-            (v.stat4, v.stat4_min, v.stat4_max),
-            (v.stat5, v.stat5_min, v.stat5_max),
-            (v.stat6, v.stat6_min, v.stat6_max),
-            (v.stat7, v.stat7_min, v.stat7_max),
-            (v.stat8, v.stat8_min, v.stat8_max),
-        ] {
+        for (stat_fk, min_opt, max_opt) in rolls {
             let Some(fk) = stat_fk else {
                 continue;
             };
@@ -479,9 +520,8 @@ pub fn compile_facts_bundle(
     let csd_doc: CsdDoc = parse_member(&member_bytes, consumed[4])?;
     // GamePack keeps ONLY canonical English CSD (lang = None);
     // all translated CSD templates live exclusively in decoupled LocalePacks.
-    let csd = collect_csd_records(&csd_doc, None);
+    let mut csd = collect_csd_records(&csd_doc, None);
 
-    let supplement: SupplementTablesDoc = parse_member(&member_bytes, consumed[17])?;
     let bases: TableDoc<BaseNameRow> =
         parse_member(&member_bytes, "facts/tables/BaseItemTypes.json")?;
     let bases = bases.index(|v| v);
@@ -515,7 +555,16 @@ pub fn compile_facts_bundle(
             return Err(format!("invalid specific gem index {}", v.index));
         }
     }
-    let named_grants = compile_named_grants(supplement, &stat_by_row)?;
+    affinities
+        .modifiers
+        .retain(|_, groups| groups.iter().flatten().any(|b| b[1] != 0));
+    let legacies = compile_grants(
+        supplement.unique_mages_legacy,
+        supplement.affinities,
+        &stat_by_row,
+        &mut affinities,
+        &mut csd,
+    )?;
     let compiled_domains =
         domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
 
@@ -582,7 +631,8 @@ pub fn compile_facts_bundle(
         monster_levels: compiled_domains.monster_levels,
         monster_varieties: compiled_domains.monster_varieties,
         minion_level_scaling: compiled_domains.minion_level_scaling,
-        named_grants,
+        legacies,
+        affinities,
         jewel_slots: Vec::new(),
         jewel_radii: BTreeMap::new(),
         constants: compile_constants(zip, root_manifest)?,
@@ -718,6 +768,7 @@ pub(crate) struct TableRow<T> {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 struct ModRow {
+    implicit_tags: Vec<usize>,
     id: Option<String>,
     domain: u16,
     generation_type: u16,
@@ -886,6 +937,7 @@ pub(crate) struct CsdRawBranch {
 struct SupplementTablesDoc {
     unique_mages_legacy: TableDoc<UniqueMagesLegacyRow>,
     affinities: TableDoc<AffinityRow>,
+    affinity_types: TableDoc<AffinityType>,
     skill_gems_for_unique_stat: TableDoc<SpecificGem>,
 }
 
@@ -904,9 +956,18 @@ struct UniqueMagesLegacyRow {
     stat_values: Vec<i32>,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "PascalCase", default)]
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AffinityType {
+    tag: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct AffinityRow {
+    affinity_type: u32,
+    affinity_tier: usize,
+    key: u16,
     id: String,
     stat1: Option<usize>,
     stat2: Option<usize>,
@@ -924,27 +985,18 @@ struct AffinityRow {
     value7: i32,
 }
 
-type NamedGrant = (String, Vec<(String, i32)>);
+type Grants = BTreeMap<String, Vec<(String, i32)>>;
 
-fn compile_named_grants(
-    doc: SupplementTablesDoc,
+fn compile_grants(
+    legacies: TableDoc<UniqueMagesLegacyRow>,
+    choices: TableDoc<AffinityRow>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
-) -> Result<Vec<NamedGrant>, String> {
-    let mut map: BTreeMap<String, Vec<(String, i32)>> = BTreeMap::new();
-    let mut insert_grant =
-        |key: String, pairs: Vec<(String, i32)>, table: &str| -> Result<(), String> {
-            if key.trim().is_empty() {
-                return Err(format!("{table} row has empty grant key"));
-            }
-            if pairs.is_empty() {
-                return Ok(());
-            }
-            if map.insert(key.clone(), pairs).is_some() {
-                return Err(format!("duplicate named grant key `{key}` in {table}"));
-            }
-            Ok(())
-        };
-    for row in doc.unique_mages_legacy.rows {
+    affinities: &mut pobr_core::pack::Affinities,
+    csd: &mut Vec<CsdRecord>,
+) -> Result<Grants, String> {
+    let mut map = Grants::new();
+    let mut labels = BTreeMap::new();
+    for row in legacies.rows {
         let v = row.values;
         if v.name.trim().is_empty() {
             return Err("UniqueMagesLegacy row has empty name".to_string());
@@ -965,9 +1017,11 @@ fn compile_named_grants(
             })?;
             pairs.push((stat_id.clone(), val));
         }
-        insert_grant(format!("Legacy of {}", v.name), pairs, "UniqueMagesLegacy")?;
+        if !pairs.is_empty() && map.insert(format!("Legacy of {}", v.name), pairs).is_some() {
+            return Err(format!("duplicate Mage's Legacy {}", v.name));
+        }
     }
-    for row in doc.affinities.rows {
+    for row in choices.rows {
         let v = row.values;
         if v.id.trim().is_empty() {
             return Err("Affinities row has empty id".to_string());
@@ -990,9 +1044,38 @@ fn compile_named_grants(
                 pairs.push((stat_id.clone(), val));
             }
         }
-        insert_grant(v.id, pairs, "Affinities")?;
+        let tier = ["lesser", "medium", "greater"]
+            .get(v.affinity_tier)
+            .ok_or("invalid affinity tier")?;
+        let stat = format!("unique_jewel_conquerors_demand_{tier}_affinity_selection");
+        let tag = 1u32
+            .checked_shl(v.affinity_type)
+            .ok_or("invalid affinity type")?;
+        let grant = pobr_core::pack::Affinity { tag, stats: pairs };
+        if !affinities.tags.values().any(|&v| v == tag)
+            || v.key == 0
+            || grant.stats.len() != 3 + v.affinity_tier * 2
+            || affinities
+                .choices
+                .entry(stat.clone())
+                .or_default()
+                .insert(v.key, grant)
+                .is_some()
+        {
+            return Err(format!("invalid affinity {}", v.id));
+        }
+        let label = labels.entry(stat.clone()).or_insert_with(|| CsdRecord {
+            ids: vec![stat],
+            ..Default::default()
+        });
+        label.branches.push(CsdBranch {
+            conditions: vec![v.key.to_string()],
+            template: format!("Grants {}", v.id),
+            ..Default::default()
+        });
     }
-    Ok(map.into_iter().collect())
+    csd.extend(labels.into_values());
+    Ok(map)
 }
 
 #[derive(Deserialize)]

@@ -476,11 +476,62 @@ Allocates Cooked</Item>
     let xml = build_xml(1, "Witch", &[&tree, items, NO_PENALTY, &skills]);
     let imp = import_xml(&xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, Arc::clone(&pack)).unwrap();
-    let r1 = sess.eval(&[CritChance, CritMult, FireRes, CombinedDps]);
-    // Spark starts at 9% critical chance. Lesser Defiance grants fire resistance.
+    let r1 = sess.eval(&[CritChance, CritMult, FireRes, CombinedDps, AilmentThreshold]);
+    // Spark starts at 9% critical chance. The belt has no resistance modifiers.
     approx(r1.metrics[&CritChance], 0.09 * 2.08);
-    approx(r1.metrics[&FireRes], 8.0);
+    approx(r1.metrics[&FireRes], 0.);
     approx(r1.metrics[&CritMult], 2.50);
+
+    // Each ring has two matching lines. The second ring unlocks only the second tier.
+    let ring = item_roll(
+        "RARE",
+        &["Test Ring", "Iron Ring"],
+        &[
+            "+12% to Lightning Resistance",
+            "{tags:cold,resistance}+16% to Cold Resistance",
+        ],
+    );
+    let with_rings = xml
+        .replace(
+            "<ItemSet ",
+            &format!(r#"<Item id="3">{ring}</Item><Item id="4">{ring}</Item><ItemSet "#),
+        )
+        .replace(
+            "</ItemSet>",
+            &format!(
+                "{}{}</ItemSet>",
+                slot_xml("Ring 1", 3),
+                slot_xml("Ring 2", 4)
+            ),
+        );
+    let rings = import_xml(&with_rings, &pack, &dec).build;
+    let mut s = Session::open_with_pack(rings, pack.clone()).unwrap();
+    for (n, res, factor) in [(2, 8., 1.14), (1, 8., 1.), (0, 0., 1.)] {
+        let r = s.eval(&[FireRes, AilmentThreshold, ChaosRes]);
+        assert_eq!(r.coverage_gate.added_since(&r1.coverage_gate), 0);
+        approx(r.metrics[&FireRes], res);
+        approx(
+            r.metrics[&AilmentThreshold],
+            r1.metrics[&AilmentThreshold] * factor,
+        );
+        approx(r.metrics[&ChaosRes], 0.);
+        if n > 0 {
+            s.apply_patch(&BuildPatch::UnequipBaseAt { index: n });
+        }
+    }
+    let raw = with_rings.replace("{tags:cold,resistance}", "");
+    let normal = eval_pack(&pack, import_xml(&raw, &pack, &dec).build, &[FireRes]);
+    approx(normal.metrics[&FireRes], 8.);
+    let unique = raw.replace("Rarity: RARE", "Rarity: UNIQUE");
+    let unknown = eval_pack(&pack, import_xml(&unique, &pack, &dec).build, &[FireRes]);
+    approx(unknown.metrics[&FireRes], 0.);
+    assert!(
+        unknown
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "ambiguous_affinity_tags")
+    );
 
     // The jewel already grants Cooked, so allocating it again adds nothing.
     let cooked_gid = pack

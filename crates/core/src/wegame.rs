@@ -399,7 +399,7 @@ impl<'a> LookupIndex<'a> {
     fn decode_mod_lines(
         &self,
         lines: &[String],
-        ctx: (SlotKind, &str, bool, [f64; 4], f64),
+        ctx: (SlotKind, &str, bool, f64),
         out: (
             &mut Vec<SourcePacket>,
             &mut Vec<u32>,
@@ -407,7 +407,7 @@ impl<'a> LookupIndex<'a> {
         ),
         counts: (&mut usize, &mut usize),
     ) -> Result<(), String> {
-        let (slot, inst_prefix, has_augments, hdr_def, hdr_spirit) = ctx;
+        let (slot, inst_prefix, has_augments, hdr_spirit) = ctx;
         let (out_packets, out_anoints, unsup) = out;
         let (decoded_cnt, unmatched_cnt) = counts;
         let mut to_decode = Vec::new();
@@ -504,7 +504,7 @@ impl<'a> LookupIndex<'a> {
             match res {
                 LineDecode::Resolved(c) => {
                     for s in c.slots {
-                        if is_redundant_local_header_stat(&s.stat_id, hdr_def, hdr_spirit) {
+                        if is_redundant_local_header_stat(&s.stat_id, None, hdr_spirit) {
                             continue;
                         }
                         if s.is_local {
@@ -532,27 +532,18 @@ impl<'a> LookupIndex<'a> {
                 }
             }
         }
-        if !local_slots.is_empty() {
+        for (kind, slots) in [("local", local_slots), ("global", global_slots)] {
+            if slots.is_empty() {
+                continue;
+            }
             *decoded_cnt += 1;
             out_packets.push(SourcePacket {
-                instance_id: SourceInstanceId(format!("{inst_prefix}:local")),
+                instance_id: SourceInstanceId(format!("{inst_prefix}:{kind}")),
                 domain: SourceDomain::Item {
                     slot,
-                    is_local_section: true,
+                    is_local_section: kind == "local",
                 },
-                slots: local_slots,
-                provenance: Provenance::default(),
-            });
-        }
-        if !global_slots.is_empty() {
-            *decoded_cnt += 1;
-            out_packets.push(SourcePacket {
-                instance_id: SourceInstanceId(format!("{inst_prefix}:global")),
-                domain: SourceDomain::Item {
-                    slot,
-                    is_local_section: false,
-                },
-                slots: global_slots,
+                slots,
                 provenance: Provenance::default(),
             });
         }
@@ -560,7 +551,7 @@ impl<'a> LookupIndex<'a> {
     }
 }
 
-fn collect_item_mod_strings(item: &Value) -> Vec<String> {
+fn collect_item_mod_strings(item: &Value) -> [Vec<String>; 2] {
     const FIELDS: &[&str] = &[
         "implicitMods",
         "enchantMods",
@@ -571,7 +562,7 @@ fn collect_item_mod_strings(item: &Value) -> Vec<String> {
         "explicitMods",
         "craftedMods",
     ];
-    let mut out = Vec::new();
+    let mut out = [Vec::new(), Vec::new()];
     for &f in FIELDS {
         if let Some(arr) = item.get(f).and_then(Value::as_array) {
             for v in arr {
@@ -579,7 +570,7 @@ fn collect_item_mod_strings(item: &Value) -> Vec<String> {
                     .as_str()
                     .or_else(|| v.get("description").and_then(Value::as_str))
                 {
-                    out.push(s.to_owned());
+                    out[usize::from(f == "runeMods")].push(s.to_owned());
                 }
             }
         }
@@ -756,7 +747,6 @@ pub fn import_wegame_json(
                     SlotKind::Jewellery,
                     &format!("wg_override:{gid}"),
                     false,
-                    [0.0; 4],
                     0.0,
                 ),
                 (
@@ -837,7 +827,7 @@ pub fn import_wegame_json(
                 let sub_base = item_name(sub);
                 let base = idx.resolve_base(sub_base, "/Jewels/");
                 if base.is_some_and(|b| b.id.contains("/Jewels/")) {
-                    let jmods = collect_item_mod_strings(sub);
+                    let jmods = collect_item_mod_strings(sub).concat();
                     let mut janoints = Vec::new();
                     idx.decode_mod_lines(
                         &jmods,
@@ -845,7 +835,6 @@ pub fn import_wegame_json(
                             SlotKind::Jewel,
                             &format!("wg_gear_jewel:{i}:{si}"),
                             false,
-                            [0.0; 4],
                             0.0,
                         ),
                         (
@@ -861,25 +850,34 @@ pub fn import_wegame_json(
                 }
             }
         }
-        let mods = collect_item_mod_strings(item);
         let mut item_anoints = Vec::new();
         let start = build.packets.len();
-        idx.decode_mod_lines(
-            &mods,
-            (
-                dslot,
-                &format!("wg_item:{i}:{inv}"),
-                !runes.is_empty(),
-                def,
-                spirit,
-            ),
-            (
-                &mut build.packets,
-                &mut item_anoints,
-                &mut build.import_unsupported,
-            ),
-            (&mut decoded_cnt, &mut unmatched_cnt),
-        )?;
+        let unique = item["frameType"].as_u64().map(|n| matches!(n, 3 | 9));
+        for (suffix, mods) in ["", ":rune"]
+            .into_iter()
+            .zip(collect_item_mod_strings(item))
+        {
+            let from = build.packets.len();
+            idx.decode_mod_lines(
+                &mods,
+                (
+                    dslot,
+                    &format!("wg_item:{i}:{inv}{suffix}"),
+                    !runes.is_empty(),
+                    spirit,
+                ),
+                (
+                    &mut build.packets,
+                    &mut item_anoints,
+                    &mut build.import_unsupported,
+                ),
+                (&mut decoded_cnt, &mut unmatched_cnt),
+            )?;
+            for packet in &mut build.packets[from..] {
+                packet.provenance.unique = unique;
+                packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
+            }
+        }
         if let Some(p) = build.packets.get_mut(start)
             && !runes.is_empty()
         {
@@ -894,12 +892,7 @@ pub fn import_wegame_json(
                 item["x"]
                     .as_u64()
                     .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
-                    .map(|x| {
-                        (
-                            (x - 1) as u8,
-                            item["frameType"].as_u64().map(|n| matches!(n, 3 | 9)),
-                        )
-                    }),
+                    .map(|x| ((x - 1) as u8, unique)),
             );
         }
         if let Some(ring) = ["Ring", "Ring2", "Ring3"].iter().position(|&id| inv == id) {
@@ -956,19 +949,13 @@ pub fn import_wegame_json(
                 }
             }
         } else {
-            lines = collect_item_mod_strings(jewel);
+            lines = collect_item_mod_strings(jewel).concat();
         }
         let mut pkts = Vec::new();
         let mut anoints = Vec::new();
         idx.decode_mod_lines(
             &lines,
-            (
-                SlotKind::Jewel,
-                &format!("wg_tree_jewel:{gid}"),
-                false,
-                [0.0; 4],
-                0.0,
-            ),
+            (SlotKind::Jewel, &format!("wg_tree_jewel:{gid}"), false, 0.0),
             (&mut pkts, &mut anoints, &mut build.import_unsupported),
             (&mut decoded_cnt, &mut unmatched_cnt),
         )?;

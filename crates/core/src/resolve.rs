@@ -3,6 +3,7 @@
 //! Any unknown ID, duplicate weapon slot, or missing primary scaling row is recorded explicitly
 //! as an `UnsupportedEntry` (fail-closed).
 
+mod affinity;
 pub(crate) mod equipment;
 pub(crate) mod gems;
 
@@ -1384,6 +1385,7 @@ impl<'a> ResolveCtx<'a> {
         }
         crate::augments::apply(self.out, pack, self.unsup);
         pack.item_bonuses(self.out, false);
+        self.resolve_affinities();
         if !self.out.equipped_bases.is_empty() {
             self.resolve_defences(&gear);
         }

@@ -88,7 +88,7 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         ),
         (
             "stat-descriptions/supplement/tables.json",
-            br#"{"UniqueMagesLegacy":{"rows":[]},"Affinities":{"rows":[]},"SkillGemsForUniqueStat":{"rows":[]}}"#.to_vec(),
+            br#"{"UniqueMagesLegacy":{"rows":[]},"Affinities":{"rows":[]},"AffinityTypes":{"rows":[]},"SkillGemsForUniqueStat":{"rows":[]}}"#.to_vec(),
         ),
     ]);
     for path in [
@@ -121,6 +121,7 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         "facts/tables/SoulCoreStats.json",
         "facts/tables/SoulCoreTypes.json",
         "facts/tables/SoulCores.json",
+        "facts/tables/Tags.json",
         "facts/tables/WeaponTypes.json",
     ] {
         files.insert(path, br#"{"rows":[]}"#.to_vec());

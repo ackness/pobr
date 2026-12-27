@@ -448,7 +448,7 @@ pub(crate) fn import_build_xml(
     if !quest_lines.is_empty() {
         let q = quest_lines.join("\n");
         let meta = (SlotKind::Jewellery, "config_quest", "quest_reward");
-        sink.decode_lines(&q, meta, None, &mut build.packets)?;
+        sink.decode_lines(&q, meta, None, &[], &mut build.packets)?;
     }
     let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
     build.import_unsupported.append(&mut unsup);
@@ -515,21 +515,23 @@ impl<'a> ItemDecodeSink<'a> {
         rec
     }
 
-    fn push(
+    fn push<'p>(
         &mut self,
-        dst: &mut Vec<SourcePacket>,
+        dst: &'p mut Vec<SourcePacket>,
         id: String,
         dom: &SourceDomain,
         slots: Vec<crate::types::StatSlot>,
-    ) {
-        if !slots.is_empty() {
-            self.decoded_item_packets += 1;
-            dst.push_src(
-                format!("{id}_{}", self.decoded_item_packets),
-                dom.clone(),
-                slots,
-            );
+    ) -> Option<&'p mut SourcePacket> {
+        if slots.is_empty() {
+            return None;
         }
+        self.decoded_item_packets += 1;
+        dst.push_src(
+            format!("{id}_{}", self.decoded_item_packets),
+            dom.clone(),
+            slots,
+        );
+        dst.last_mut()
     }
 
     fn decode_lines(
@@ -537,6 +539,7 @@ impl<'a> ItemDecodeSink<'a> {
         text: &str,
         (slot, prefix, reason_kind): (SlotKind, &str, &str),
         item: Option<(&ItemHeaderInfo, usize)>,
+        tags: &[Option<&str>],
         out_packets: &mut Vec<SourcePacket>,
     ) -> Result<(), String> {
         if text.is_empty() {
@@ -565,11 +568,19 @@ impl<'a> ItemDecodeSink<'a> {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
                     if let Some((h, _)) = item {
-                        cand.slots.retain(|s| {
-                            !is_redundant_local_header_stat(&s.stat_id, h.def, h.spirit)
-                        });
+                        let def = h.socket_class.is_none().then_some(h.def);
+                        cand.slots
+                            .retain(|s| !is_redundant_local_header_stat(&s.stat_id, def, h.spirit));
                     }
-                    self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots);
+                    if let Some(packet) =
+                        self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots)
+                    {
+                        packet.provenance.mod_tags =
+                            tags.get(li).copied().flatten().map(Into::into);
+                        if packet.provenance.mod_tags.is_none() {
+                            packet.provenance.unique = item.and_then(|(h, _)| h.unique);
+                        }
+                    }
                     continue;
                 }
                 LineDecode::Ambiguous { raw_line, .. } => (raw_line, "ambiguous"),
@@ -604,6 +615,7 @@ impl<'a> ItemDecodeSink<'a> {
             }
         };
         let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr);
+        let mut tags = vec![Some(""); runes.len()];
         for t in &anoints {
             if let Some(p) = self.pack
                 && let Some(n) = p
@@ -642,23 +654,9 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some(pack) = self.pack {
             let (mut legacy_pct, mut legacies, mut uniq) =
                 (0.0_f64, Vec::<&[(String, i32)]>::new(), BTreeSet::new());
-            let find_grant = |k: &str| {
-                pack.named_grants
-                    .binary_search_by(|(g, _)| g.as_str().cmp(k))
-                    .ok()
-                    .map(|i| pack.named_grants[i].1.as_slice())
-            };
             let decoder = self.decoder;
-            let mut push_s = |tag: &str, slots| {
-                self.push(
-                    out_packets,
-                    format!("import_{tag}_{item_id}"),
-                    &item_dom,
-                    slots,
-                );
-            };
             for line in &clean_mods {
-                let t = line.trim();
+                let t = line.text.trim();
                 if let Some(pct) = t
                     .strip_prefix("All Mage's Legacies have ")
                     .and_then(|s| {
@@ -668,19 +666,9 @@ impl<'a> ItemDecodeSink<'a> {
                     .filter(|v| v.is_finite())
                 {
                     legacy_pct = pct;
-                } else if t.starts_with("Legacy of ")
-                    && let Some(stats) = find_grant(t)
-                {
+                } else if let Some(stats) = pack.legacies.get(t) {
                     legacies.push(stats);
                     uniq.insert(t);
-                } else if let Some(rest) = t.strip_prefix("Grants ")
-                    && let Some(stats) = find_grant(rest)
-                {
-                    let sl = stats
-                        .iter()
-                        .map(|(s, v)| global_slot(s, f64::from(*v)))
-                        .collect();
-                    push_s("named_grant", sl);
                 } else if matches!(
                     t,
                     "Greater Forgemark"
@@ -707,7 +695,8 @@ impl<'a> ItemDecodeSink<'a> {
                         radius_grants.push((nid, radius, notable_only, s.stat_id, s.value));
                     }
                 } else {
-                    lines.push(line);
+                    lines.push(line.text.as_str());
+                    tags.push(line.tags.as_deref());
                 }
             }
             if !legacies.is_empty() {
@@ -721,10 +710,17 @@ impl<'a> ItemDecodeSink<'a> {
                         global_slot(s, (sc + sc.signum() * 1e-9).trunc())
                     })
                     .collect();
-                push_s("named_legacy", sl);
+                if let Some(packet) = self.push(
+                    out_packets,
+                    format!("import_named_legacy_{item_id}"),
+                    &item_dom,
+                    sl,
+                ) {
+                    packet.provenance.mod_tags = Some("".into());
+                }
             }
         } else {
-            lines.extend(clean_mods.iter().map(String::as_str));
+            lines.extend(clean_mods.iter().map(|line| line.text.as_str()));
         }
         let pfx = if matches!(source, ItemSource::Squire(_)) {
             format!("import_squire_{item_id}")
@@ -736,6 +732,7 @@ impl<'a> ItemDecodeSink<'a> {
             &lines.join("\n"),
             (slot, pfx.as_str(), "item_line"),
             Some((hdr, runes.len())),
+            &tags,
             out_packets,
         )?;
         if let (ItemSource::TreeJewel(nid), Some(pack)) = (source, self.pack) {
@@ -778,10 +775,12 @@ impl<'a> ItemDecodeSink<'a> {
     }
 }
 
-pub(crate) fn is_redundant_local_header_stat(s: &str, def: [f64; 4], spirit: f64) -> bool {
+pub(crate) fn is_redundant_local_header_stat(s: &str, def: Option<[f64; 4]>, spirit: f64) -> bool {
     (spirit > 0. && matches!(s, "local_spirit_+%" | "local_spirit"))
-        || crate::resolve::equipment::channels(s)
-            .is_some_and(|fields| fields.iter().all(|&i| def.get(i).is_some_and(|&v| v > 0.)))
+        || def.is_some_and(|d| {
+            crate::resolve::equipment::channels(s)
+                .is_some_and(|fields| fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.)))
+        })
 }
 
 type SlotSpec = (
@@ -1146,10 +1145,15 @@ fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> 
     line
 }
 
+struct ItemLine {
+    text: String,
+    tags: Option<String>,
+}
+
 fn parse_item_mods_and_anoints(
     raw_text: &str,
     hdr: &ItemHeaderInfo,
-) -> (Vec<String>, Vec<String>, Vec<String>) {
+) -> (Vec<ItemLine>, Vec<String>, Vec<String>) {
     let mut runes = Vec::new();
     let (mut out, mut anoints, mut logical) = (Vec::new(), Vec::new(), Vec::<String>::new());
     let (mut seen_end, mut non_hdr, mut can_join) = (false, 0usize, false);
@@ -1269,7 +1273,14 @@ fn parse_item_mods_and_anoints(
             if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {
                 runes.push(s);
             } else {
-                out.push(s);
+                out.push(ItemLine {
+                    text: s,
+                    tags: if rune {
+                        Some(String::new())
+                    } else {
+                        (!tags_str.is_empty()).then(|| tags_str.to_owned())
+                    },
+                });
             }
         }
     }

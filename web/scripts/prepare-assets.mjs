@@ -171,8 +171,6 @@ for sc in ("Ascendancy.Name", "Characters.Name"):
             lp_tw["ascendancies"].setdefault(key, strip_markup(pair[1]))
             if pair[0]:
                 lp_tw["ascendancies"].setdefault(pair[0].strip(), strip_markup(pair[1]))
-with open(f"{data_dir}/locale-zh-TW.json", "w", encoding="utf-8") as fh:
-    json.dump(lp_tw, fh, ensure_ascii=False, separators=(",", ":"))
 
 # 2. Build compact browser display dictionaries (display-zh-CN.json & display-zh-TW.json)
 #    for live translation of Unique names, Runes, Support texts, Minions, and EN item/passive mod lines!
@@ -283,8 +281,6 @@ for key, source in sources.items():
     extra.setdefault(ids[0], []).append(dict(branch, template=text))
 for stat, branches in extra.items():
     lp_cn["csd"].append({"ids": [stat], "lang": "Simplified Chinese", "branches": branches})
-with open(zh_path, "w", encoding="utf-8") as fh:
-    json.dump(lp_cn, fh, ensure_ascii=False, separators=(",", ":"))
 
 disp_cn["rare_words"] = {
     k.strip(): v.strip()
@@ -292,6 +288,23 @@ disp_cn["rare_words"] = {
     if k and isinstance(v, str) and v.strip()
 }
 disp_tw = build_display_pack(dt_tw, None, tw_stat_rows)
+
+# Resolve named selections through the same native keys in every locale.
+pack = json.load(open(f"{data_dir}/game-pack.json", encoding="utf-8"))
+choices = pack["affinities"]["choices"]
+for path, locale, display in [(zh_path, lp_cn, disp_cn), (tw_path, lp_tw, disp_tw)]:
+    records = {tuple(r["ids"]): r["branches"] for r in locale["csd"]}
+    for rec in pack["csd"]:
+        ids = tuple(rec["ids"])
+        if len(ids) != 1 or ids[0] not in choices or ids not in records: continue
+        branches = records[ids]
+        for branch in rec["branches"]:
+            label = display["entries"].get(branch["template"])
+            if label and branch["conditions"][0] in choices[ids[0]]:
+                entry = dict(branch, template=label)
+                if entry not in branches: branches.append(entry)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(locale, fh, ensure_ascii=False, separators=(",", ":"))
 
 with open(f"{data_dir}/display-zh-CN.json", "w", encoding="utf-8") as fh:
     json.dump(disp_cn, fh, ensure_ascii=False, separators=(",", ":"))

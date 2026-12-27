@@ -8,6 +8,9 @@ import { inspectSources, type Source } from "./attribution";
 const REASON_LABELS: Record<string, [string, string, string]> = {
   in_game_random_effect: ["Random in-game effect not simulated", "暂不支持模拟游戏内随机效果", "暫不支援模擬遊戲內隨機效果"],
   unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
+  ambiguous_affinity_tags: ["Item tags cannot confirm the next Affinity tier", "装备标签不足以确认下一档亲和", "裝備標籤不足以確認下一階親和"],
+  missing_affinity_selection: ["Reimport to recover the Affinity selection", "请重新导入以恢复亲和选择", "請重新匯入以還原親和選擇"],
+  invalid_affinity_selection: ["Invalid or duplicate Affinity", "亲和选择无效或重复", "親和選擇無效或重複"],
   missing_mote_limit: ["Missing Essence of Virtue", "缺少美德壁垒的升华来源", "缺少高尚禦盾的昇華來源"],
   orphan_socket_grants: ["Augments have no equipped base", "增幅物缺少已装备的底材", "增幅物缺少已裝備的基底"],
   unknown_socket_grants: ["Cannot verify socket bonuses", "无法确认插槽加成", "無法確認插槽加成"],
