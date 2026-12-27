@@ -218,7 +218,7 @@ function validStage(s: BuildStageEntry) {
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
     optionalBoolean(b.skill_corrupted) && optionalList(b.active_buff_supports, stringPair) &&
-    [b.socketed_skills, b.corrupted_buffs, b.linked_supports].every((v) => optionalList(v, isText)) &&
+    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports].every((v) => optionalList(v, isText)) &&
     [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
       [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&

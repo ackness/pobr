@@ -95,7 +95,27 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
 
 impl StatSnapshot {
     pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
+        use ConditionKey::{
+            MajorityBlueSupports, MajorityGreenSupports, MajorityRedSupports, MostSupports,
+        };
         let mut conditions = build.scenario.conditions.clone();
+        let colours = [
+            MajorityRedSupports,
+            MajorityGreenSupports,
+            MajorityBlueSupports,
+        ];
+        let counts =
+            ScenarioVar::SUPPORTS.map(|v| build.scenario.vars.get(&v).copied().unwrap_or_default());
+        let top = counts.into_iter().fold(0., f64::max);
+        let sole = counts.iter().filter(|&&n| n == top).count() == 1;
+        for (i, flag) in colours.into_iter().enumerate() {
+            if top > 0. && counts[i] == top || conditions.contains(&flag) {
+                conditions.insert(MostSupports(ScenarioVar::SUPPORTS[i]));
+                if sole {
+                    conditions.insert(flag);
+                }
+            }
+        }
         if crate::resolve::has_ci(&build.active_skill_types, "Shapeshift") {
             conditions.insert(ConditionKey::Shapeshifted);
         }
@@ -401,7 +421,16 @@ impl StatSnapshot {
 
 /// Evaluates a composable tag chain against a modifier value and immutable snapshot.
 /// Returns `None` if any gating predicate fails.
-pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Option<f64> {
+pub(crate) fn eval_tags(val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Option<f64> {
+    eval_with_links(val, tags, snap, [0; 3])
+}
+
+fn eval_with_links(
+    mut val: f64,
+    tags: &[ModTag],
+    snap: &StatSnapshot,
+    links: [u32; 3],
+) -> Option<f64> {
     let scale_per = |v: f64, base: f64, div: f64, cap: Option<f64>| -> Option<f64> {
         (div > 0.0).then(|| {
             let s = v * (base / div).floor().max(0.0);
@@ -413,6 +442,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
             ModTag::Cond(c, neg) if snap.has_cond(c) == neg => return None,
             ModTag::VarThresh { var, op, val: t } if !op.test(snap.var(var), t) => return None,
             ModTag::StatThresh { stat, op, val: t } if !op.test(snap.stat(stat), t) => return None,
+            ModTag::PerConnectedSupport(i) => val *= f64::from(*links.get(i)?),
             ModTag::PerVar { var, div, cap } => val = scale_per(val, snap.var(var), div, cap)?,
             ModTag::PerStat { stat, div, cap } => val = scale_per(val, snap.stat(stat), div, cap)?,
             ModTag::InvPerStat { .. } if val <= 0.0 => return None,
@@ -475,6 +505,7 @@ struct Conversion {
 /// Private modifier store indexed strictly by `(TargetSel, ModKey)`.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ModStore {
+    pub(super) connected: [u32; 3],
     entries: BTreeMap<(TargetSel, ModKey), Vec<ModEntry>>,
     conversions: Vec<Conversion>,
 }
@@ -555,6 +586,15 @@ impl<'a> ModView<'a> {
         }
     }
 
+    fn entry_value(self, e: &ModEntry) -> Option<f64> {
+        eval_with_links(
+            e.val,
+            &e.tags,
+            self.snap,
+            self.local.unwrap_or(self.store).connected,
+        )
+    }
+
     pub(crate) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
         let key = (self.target, k);
         self.store
@@ -585,7 +625,7 @@ impl<'a> ModView<'a> {
             if c.actor != self.target || !ctx.matches(m.req, m.exc) {
                 continue;
             }
-            let Some(pct) = eval_tags(m.val, &m.tags, self.snap).filter(|v| *v > 0.) else {
+            let Some(pct) = self.entry_value(m).filter(|v| *v > 0.) else {
                 continue;
             };
             let table = table.get_or_insert_with(super::hit::ConversionTable::default);
@@ -605,7 +645,7 @@ impl<'a> ModView<'a> {
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
         for e in self.entries(k, c) {
-            let Some(v) = eval_tags(e.val, &e.tags, self.snap) else {
+            let Some(v) = self.entry_value(e) else {
                 continue;
             };
             match e.mode {
@@ -635,7 +675,7 @@ impl<'a> ModView<'a> {
                 .view(TargetSel::Minion, self.snap)
                 .entries(k, TagMask::COMPANION)
                 .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req == TagMask::COMPANION)
-                .filter_map(|e| eval_tags(e.val, &e.tags, self.snap))
+                .filter_map(|e| self.entry_value(e))
                 .sum::<f64>();
         }
         if self.snap.ancestral_bonus > 0.
@@ -718,7 +758,7 @@ impl<'a> ModView<'a> {
     pub(super) fn reserved_life(self, groups: &[f64]) -> f64 {
         // Each reservation costs whole life, rounded up separately.
         self.entries(ModKey::LifeReservedPct, TagMask::NONE)
-            .filter_map(|e| eval_tags(e.val, &e.tags, self.snap))
+            .filter_map(|e| self.entry_value(e))
             .chain(groups.iter().copied())
             .map(|pct| (self.snap.max_life * pct / 100. - 1e-9).ceil().max(0.))
             .sum()
@@ -777,6 +817,6 @@ impl<'a> ModView<'a> {
 
     pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {
         self.entries(ModKey::Flag(f), c)
-            .any(|e| eval_tags(e.val, &e.tags, self.snap).is_some_and(|v| v != 0.0))
+            .any(|e| self.entry_value(e).is_some_and(|v| v != 0.0))
     }
 }

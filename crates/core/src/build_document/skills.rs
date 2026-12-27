@@ -155,6 +155,8 @@ impl BuildMeta {
         let mut seen = BTreeMap::new();
         let mut main_name = String::new();
         for (i, group) in groups.iter().enumerate().filter(|(_, g)| g.active_on(ws)) {
+            b.socketed_supports
+                .extend(group.enabled(true).map(|g| g.skill_id.clone()));
             let mut skip = None;
             if selected == Some(i) {
                 let Some((gem, granted)) = group.main(pack) else {

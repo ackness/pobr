@@ -327,6 +327,7 @@ export interface BuildSpec {
   use_max_charges?: [boolean, boolean, boolean];
   skill_level?: [string, number] | null;
   socketed_skills?: string[];
+  socketed_supports?: string[];
   skill_nodes?: Record<string, number>;
   skill_parent?: string;
   skill_quality?: number;

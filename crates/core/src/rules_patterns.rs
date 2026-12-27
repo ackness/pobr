@@ -227,9 +227,9 @@ fn try_condition_suffix(
         (&["_if_used_flask_in_past_8_seconds"], Cond(C::UsedFlaskWithin(8), false)),
         (&["_if_energy_shield_recharge_started_in_past_2_seconds"], Cond(C::Within(V::SecondsSinceEsRechargeStart, 2), false)),
         (&["_while_you_have_energy_shield"], ModTag::StatThresh {stat: StatRef::CurrentEsPct, op: CmpOp::Gt, val: 0.}),
-        (&["_if_10_red_supports_socketed"], ModTag::VarThresh { var: V::RedSupportsSocketed, op: CmpOp::Ge, val: 10. }),
-        (&["_if_10_green_supports_socketed"], ModTag::VarThresh { var: V::GreenSupportsSocketed, op: CmpOp::Ge, val: 10. }),
-        (&["_if_10_blue_supports_socketed"], ModTag::VarThresh { var: V::BlueSupportsSocketed, op: CmpOp::Ge, val: 10. }),
+        (&["_if_10_red_supports_socketed"], ModTag::at_least(V::RedSupportsSocketed, 10.)),
+        (&["_if_10_green_supports_socketed"], ModTag::at_least(V::GreenSupportsSocketed, 10.)),
+        (&["_if_10_blue_supports_socketed"], ModTag::at_least(V::BlueSupportsSocketed, 10.)),
     ];
     let (stem, tag) = SUFFIXES.iter().find_map(|(aliases, tag)| {
         aliases

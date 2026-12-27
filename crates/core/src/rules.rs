@@ -322,6 +322,7 @@ pub enum ConditionKey {
     MajorityRedSupports,
     MajorityGreenSupports,
     MajorityBlueSupports,
+    MostSupports(ScenarioVar),
     HelmetArmourGtEvasion,
     HelmetEvasionGtArmour,
     HasRubyEmerald,
@@ -491,6 +492,11 @@ impl ScenarioVar {
         format!("missing_scenario_input:{}", name.as_str().unwrap())
     }
 
+    pub(crate) const SUPPORTS: [Self; 3] = [
+        Self::RedSupportsSocketed,
+        Self::GreenSupportsSocketed,
+        Self::BlueSupportsSocketed,
+    ];
     pub(crate) const CHARGES: [Self; 3] = [
         Self::PowerCharges,
         Self::FrenzyCharges,
@@ -637,6 +643,7 @@ pub enum ModTag {
     Scale(f64),
     ScaleWhen(ConditionKey, f64),
     BuffGrant(StatRef),
+    PerConnectedSupport(usize),
     DistanceRamp {
         near: f64,
         far: f64,
@@ -646,6 +653,14 @@ pub enum ModTag {
 }
 
 impl ModTag {
+    pub(crate) const fn at_least(var: ScenarioVar, val: f64) -> Self {
+        Self::VarThresh {
+            var,
+            op: CmpOp::Ge,
+            val,
+        }
+    }
+
     pub(crate) fn per_var(var: ScenarioVar, div: f64) -> Self {
         Self::PerVar {
             var,

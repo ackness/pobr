@@ -493,6 +493,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   for (const skills of [["First"], ["First", "Second"]]) {
     await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
     expect(tabs.a.build.socketed_skills).toEqual(skills);
+    expect(tabs.a.build.socketed_supports).toEqual(skills.includes("Second") ? ["SupportTest"] : []);
   }
   expect(tabs.a.build.life_reserved_groups).toEqual([["Second", 20, ["SupportTest"]]]);
   expect(tabs.a.build.active_buff_qualities).toContainEqual(["Second", 17]);

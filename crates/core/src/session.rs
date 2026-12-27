@@ -554,20 +554,28 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.has_squire = *has_squire;
         }
         P::LinkSupport { id, buffs } => {
-            if buffs.is_empty() {
-                if !build.linked_supports.contains(id) {
-                    build.linked_supports.push(id.clone());
+            let mut added = false;
+            if buffs.is_empty() && !build.linked_supports.contains(id) {
+                build.linked_supports.push(id.clone());
+                added = true;
+            }
+            for buff in buffs {
+                let link = (buff.clone(), id.clone());
+                if !build.active_buff_supports.contains(&link) {
+                    build.active_buff_supports.push(link);
+                    added = true;
                 }
-            } else {
-                for buff in buffs {
-                    let link = (buff.clone(), id.clone());
-                    if !build.active_buff_supports.contains(&link) {
-                        build.active_buff_supports.push(link);
-                    }
-                }
+            }
+            if added && !build.socketed_supports.is_empty() {
+                build.socketed_supports.push(id.clone());
             }
         }
         P::RemoveLinkedSupport { id } => {
+            if build.linked_supports.contains(id)
+                && let Some(i) = build.socketed_supports.iter().position(|v| v == id)
+            {
+                build.socketed_supports.remove(i);
+            }
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
         }

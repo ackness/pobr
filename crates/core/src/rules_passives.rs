@@ -452,7 +452,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("critical_hit_damage_bonus_+%_vs_enemies_within_2m_distance", K::CritMult, PERCENT, TM::PROJECTILE, C::EnemyCloseRange),
         ("boosted_skills_%_chance_to_intimidate_on_hit", K::IntimidateChance, PERCENT, TM::NONE, C::Boosted),
         ("effect_of_initimidate_applied_by_boosted_skills_+%", K::IntimidateEffect, INC, TM::NONE, C::Boosted),
-        ("movement_speed_penalty_+%_final_while_performing_action_if_green_support_count_highest", K::MovementPenalty, MORE, TM::NONE, C::MajorityGreenSupports),
+        ("movement_speed_penalty_+%_final_while_performing_action_if_green_support_count_highest", K::MovementPenalty, MORE, TM::NONE, C::MostSupports(V::GreenSupportsSocketed)),
         ("armour_+%_if_hit_enemy_with_melee_attack_recently", K::Armour, INC, TM::NONE, C::MeleeHitEnemyRecently),
         ("stone_skin_grants_damage_taken_+%_final", K::SmallHitTaken, MORE, TM::NONE, C::HasStoneSkin),
         ("stone_skin_grants_stun_threshold_+%_final", K::StunThreshold, MORE, TM::NONE, C::HasStoneSkin),
@@ -471,7 +471,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_while_dual_wielding_+%", K::Damage, INC, TM::NONE, C::DualWielding),
         ("melee_damage_+%_at_close_range", K::Damage, INC, TM::MELEE, C::EnemyCloseRange),
         ("knight_damage_taken_+%_final_while_surrounded", K::DamageTaken, MORE, TM::NONE, C::WhileSurrounded),
-        ("skill_cost_+%_final_if_blue_support_count_highest", K::Cost, MORE, TM::NONE, C::MajorityBlueSupports),
+        ("skill_cost_+%_final_if_blue_support_count_highest", K::Cost, MORE, TM::NONE, C::MostSupports(V::BlueSupportsSocketed)),
         ("evasion_rating_+_when_on_low_life", K::Evasion, FLAT, TM::NONE, C::OnLowLife),
         ("ailment_chance_+%_vs_rare_or_unique_enemy", K::AilmentChance, INC, TM::AILMENT, C::EnemyRareOrUnique),
         ("while_curse_is_50%_expired_curse_effect_+%", K::BuffEffect, INC, TM::CURSE, C::EnemyCursed),
@@ -516,6 +516,34 @@ fn positive(var: V) -> Tag {
 }
 
 fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
+    let five = |v| Tag::at_least(v, 5.);
+    let max_res = |mask, tags| {
+        vec![mt(
+            T::Player,
+            K::MaxResist,
+            M::Base,
+            U::PercentPoints,
+            mask,
+            tags,
+        )]
+    };
+    for ((name, colour, element), var) in [
+        ("fire", "red", TM::FIRE),
+        ("lightning", "green", TM::LIGHTNING),
+        ("cold", "blue", TM::COLD),
+    ]
+    .into_iter()
+    .zip(V::SUPPORTS)
+    {
+        reg.register_single(
+            format!("maximum_{name}_resistance_+%_if_at_least_5_{colour}_supports_socketed"),
+            max_res(element, vec![five(var)]),
+        )?;
+    }
+    reg.register_single(
+        "additional_maximum_all_elemental_resistances_%_if_at_least_5_red_green_blue_supports_socketed",
+        max_res(TM::ELEM, V::SUPPORTS.map(five).into()),
+    )?;
     reg.register_input(
         "life_recovery_rate_+%_per_5%_missing_life",
         V::MissingLifePct,
@@ -578,9 +606,12 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("charge_mastery_skill_speed_+%_with_frenzy_charges", K::Speed, INC, TM::NONE, positive(V::FrenzyCharges)),
         ("charge_mastery_crit_chance_+%_with_power_charges", K::CritChance, INC, TM::NONE, positive(V::PowerCharges)),
         ("attack_speed_+%_per_sacrificial_flame", K::Speed, INC, TM::ATTACK, Tag::per_var(V::SacrificialFlames, 1.)),
-        ("gain_frenzy_charge_every_x_ms_at_maximum_sacrificial_flame", K::Charge(crate::rules::Charge::Interval), MILLISECONDS, TM::FRENZY, Tag::VarThresh { var: V::SacrificialFlames, op: CmpOp::Ge, val: 3. }),
+        ("gain_frenzy_charge_every_x_ms_at_maximum_sacrificial_flame", K::Charge(crate::rules::Charge::Interval), MILLISECONDS, TM::FRENZY, Tag::at_least(V::SacrificialFlames, 3.)),
         ("attack_speed_+%_if_rare_or_unique_enemy_nearby", K::Speed, INC, TM::ATTACK, positive(V::NearbyRareOrUniqueEnemies)),
         ("knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence", K::Damage, MORE, TM::NONE, Tag::VarThresh { var: V::NearbyRareOrUniqueEnemies, op: CmpOp::Eq, val: 1. }),
+        ("skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem", K::Damage, INC, TM::NONE, Tag::PerConnectedSupport(0)),
+        ("skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem", K::Speed, INC, TM::NONE, Tag::PerConnectedSupport(1)),
+        ("skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem", K::CritChance, INC, TM::NONE, Tag::PerConnectedSupport(2)),
         ("wind_dancer_evasion_rating_+%_final_per_stage", K::Evasion, MORE, TM::NONE, Tag::per_var(V::WindDancerStacks, 1.0)),
         ("scavenged_plating_armour_+%_final_per_stack", K::Armour, MORE, TM::NONE, Tag::per_var(V::ScavengedPlatingStacks, 1.0)),
         // The native ID retains the old step. The client description uses 30 total Affinity.
@@ -589,7 +620,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("gain_%_life_from_body_es", K::Life, PERCENT, TM::NONE, percent(SR::BodyEs)),
         ("unique_body_armour_maximum_energy_shield_override_is_%_of_strength", K::EnergyShield, (M::Override, U::PercentPoints), TM::NONE, percent(SR::Strength)),
         ("base_life_regeneration_rate_per_minute_per_10_intelligence", K::LifeRegen, PER_MINUTE, TM::NONE, per(SR::Intelligence, 10.0)),
-        ("trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant", K::Speed, INC, TM::NONE, Tag::VarThresh { var: V::TrinityResonance, op: CmpOp::Ge, val: 250.0 }),
+        ("trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant", K::Speed, INC, TM::NONE, Tag::at_least(V::TrinityResonance, 250.0)),
         ("armour_+_from_%_strength_requirements_from_boots_gloves_helmets", K::Armour, FLAT, TM::NONE, percent(SR::BootsGlovesHelmetReqStr)),
         ("armour_+_per_1_spirit", K::Armour, FLAT, TM::NONE, per(SR::Spirit, 1.0)),
         ("armour_+_per_1_boots_energy_shield", K::Armour, FLAT, TM::NONE, per(SR::BootsEs, 1.0)),
@@ -637,9 +668,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("physical_damage_+%_per_blind_enemy_in_your_presence", K::Damage, TM::PHYS, V::BlindedEnemiesInPresence, 1.0, None),
         ("attack_area_of_effect_+%_per_enemy_ignited_last_8_seconds", K::AreaOfEffect, TM::ATTACK, V::EnemiesIgnitedLastEightSeconds, 1.0, Some(40.0)),
         ("skill_effect_duration_+%_per_enemy_frozen_last_8_seconds", K::SkillDuration, TM::NONE, V::EnemiesFrozenLastEightSeconds, 1.0, Some(40.0)),
-        ("skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem", K::Damage, TM::NONE, V::RedSupportsSocketed, 1.0, None),
-        ("skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem", K::Speed, TM::NONE, V::GreenSupportsSocketed, 1.0, None),
-        ("skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem", K::CritChance, TM::NONE, V::BlueSupportsSocketed, 1.0, None),
         // Despite the native ID, the current client counts blocks in a ten-second window.
         ("movement_speed_+%_for_4_seconds_on_block", K::MovementSpeed, TM::NONE, V::BlocksLastTenSeconds, 1., None),
         ("cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", K::Speed, TM::SPELL, V::UniqueSpellsCastRecently, 1.0, None),
@@ -776,7 +804,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             T::Player,
             F::NoExtraCritDamageTaken,
             TM::NONE,
-            vec![Tag::Cond(C::MajorityRedSupports, false)],
+            vec![Tag::Cond(C::MostSupports(V::RedSupportsSocketed), false)],
         )],
     )?;
 

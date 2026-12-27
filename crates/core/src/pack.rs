@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 17;
+pub const PACK_SCHEMA_VERSION: u32 = 18;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -102,6 +102,9 @@ pub struct SkillStatSetRecord {
     /// Native gem tags include attribute requirements and can differ from support eligibility.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gem_tags: Vec<String>,
+    /// Native SkillGems.GemColour for socketable supports. White grants no RGB bonus.
+    #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
+    pub support_colour: u8,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub minion_skill_types: Vec<String>,
     /// Unique player-summoned variety for a skill explicitly tagged CreatesPackCompanion.
@@ -145,6 +148,16 @@ impl SkillLevelRecord {
 }
 
 impl SkillStatSetRecord {
+    pub(crate) fn support_counts<'a>(links: impl Iterator<Item = &'a Self>) -> [u32; 3] {
+        let mut counts = [0; 3];
+        for set in links {
+            if let 1..=3 = set.support_colour {
+                counts[usize::from(set.support_colour - 1)] += 1;
+            }
+        }
+        counts
+    }
+
     /// Classify always-on effects, including native level rows that lack the Buff tag.
     pub fn is_buff(&self, level: Option<&SkillLevelRecord>, in_demon_form: bool) -> bool {
         if self.is_support {

@@ -572,6 +572,9 @@ pub fn compile_facts_bundle(
         if let Some(grant) = grants.get_mut(&set.effect_id) {
             set.additional_granted_effects = std::mem::take(&mut grant.additional);
             set.gem_tags = grant.tags.take().unwrap_or_default();
+            if set.is_support {
+                set.support_colour = grant.colour;
+            }
         }
         if let Some(suffix) = pack_types.get(&set.effect_id) {
             // The grant has a MinionType, not a variety FK. Accept only a unique exact native ID.
@@ -1265,10 +1268,7 @@ fn compile_gem_effects(
             let Some(parent) = row.values.granted_effect.and_then(|fk| effects.get(&fk)) else {
                 continue;
             };
-            by_row.insert(
-                row.row,
-                (&parent.id, row.values.name, row.values.support_text),
-            );
+            by_row.insert(row.row, (parent, row.values.name, row.values.support_text));
             let grant = grants.entry(parent.id.clone()).or_default();
             if !parent.is_support {
                 let native = row
@@ -1296,9 +1296,16 @@ fn compile_gem_effects(
             let Some(base) = gem.base_item_type.and_then(|k| bases.get(&k)) else {
                 continue;
             };
-            for (id, name, text) in gem.gem_effects.iter().filter_map(|k| by_row.get(k)) {
-                map.entry(base.id.clone()).or_insert_with(|| (*id).clone());
-                let grant = grants.get_mut(*id).unwrap();
+            for (effect, name, text) in gem.gem_effects.iter().filter_map(|k| by_row.get(k)) {
+                let id = &effect.id;
+                map.entry(base.id.clone()).or_insert_with(|| id.clone());
+                let grant = grants.get_mut(id).unwrap();
+                if grant.base_id.is_some()
+                    && grant.colour != gem.gem_colour.unwrap_or_default()
+                    && effect.is_support
+                {
+                    return Err(format!("conflicting support gem colours for {id}"));
+                }
                 if grant.base_id.is_none() {
                     grant.base_id = Some(base.id.clone());
                     grant.name = if base.name.is_empty() {

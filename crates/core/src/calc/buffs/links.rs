@@ -56,11 +56,14 @@ impl LocalBonuses {
             has_ci(&s.added_skill_types, "Cooldown")
                 && s.constant("support_hourglass_display_cooldown_time_ms") > 0.
         });
-        Self {
+        let mut local = Self {
             added_cooldown,
             cost_multiplier: Some(cost_multiplier),
             ..Self::default()
-        }
+        };
+        // A connected support can count even when it cannot modify this particular child.
+        local.mods.connected = SkillStatSetRecord::support_counts(sets.iter().copied());
+        local
     }
 
     pub fn is_empty(&self) -> bool {

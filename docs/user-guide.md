@@ -110,6 +110,8 @@ A support can give a skill a cooldown. **Stored skill uses** counts the initial 
 
 PoB2 imports use the format’s default Pinnacle boss when a versioned configuration omits its boss setting. An explicit **No** overrides that default. The number of nearby rare or unique enemies is independent of the target. Magic, rare and unique targets reduce curse, exposure and slow effects by 15%, 30% and 50% respectively.
 
+The active weapon set determines which support gems count toward colour bonuses. Gem Studded includes ties. Crystallised Immunities requires one leading colour. Integrated Efficiency counts only supports connected to the skill, including other gems in its meta skill.
+
 For Trinity, enter total Affinity in **Trinity Resonance**. Each full 30 grants one damage step, up to 300. The quality speed bonus starts at 250.
 
 For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.

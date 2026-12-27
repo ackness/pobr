@@ -1616,6 +1616,38 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         approx(rep.metrics[&MovementSpeed], 100.0);
     }
 
+    let red = "SupportAddedFireDamagePlayer".to_owned();
+    let blue = "SupportAddedChaosDamagePlayer".to_owned();
+    let mut group = lightning_bolt([]);
+    group.allocated_passives = vec![32976, 5332, 30996];
+    group.linked_supports.push(blue.clone());
+    group.socketed_supports = vec![red.clone(); 10];
+    group.socketed_supports.extend(vec![blue.clone(); 10]);
+    for (extra, immunity) in [(0, 0.), (1, 1.)] {
+        group.socketed_supports.extend(vec![red.clone(); extra]);
+        let r = eval_pack(
+            &pack,
+            group.clone(),
+            &[MaxLife, MaxMana, CritDamageReduction, SelfImmunityCount],
+        );
+        assert_complete(&r);
+        approx(r.metrics[&MaxLife], 1050.);
+        approx(r.metrics[&MaxMana], 315.);
+        approx(r.metrics[&CritDamageReduction], 100.);
+        approx(r.metrics[&SelfImmunityCount], immunity);
+    }
+    let before = eval_pack(&pack, group.clone(), &[MainHandAvgHit, CritChance]);
+    group.allocated_passives.push(57819);
+    let linked = eval_pack(&pack, group, &[MainHandAvgHit, CritChance]);
+    assert_complete(&linked);
+    approx(
+        linked.metrics[&MainHandAvgHit],
+        before.metrics[&MainHandAvgHit],
+    );
+    approx(
+        linked.metrics[&CritChance],
+        before.metrics[&CritChance] * 1.2,
+    );
     // Distinguish unsupported passives from bonuses that leave damage unchanged.
     let rep_21453 = eval_dps(with_passive(21453));
     assert!(

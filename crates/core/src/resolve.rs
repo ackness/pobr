@@ -239,6 +239,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.flask_quality.is_empty()
         || build.skill_level.is_some()
         || !build.socketed_skills.is_empty()
+        || !build.socketed_supports.is_empty()
         || !build.skill_nodes.is_empty()
         || build.skill_parent.is_some()
         || build.skill_quality > 0
@@ -472,6 +473,7 @@ pub(crate) fn resolve_build_with_pack(
     ctx.out.packets.retain(|p| keep(&p.instance_id));
     ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
     equipment::restore_rolls(ctx.out, ctx.unsup);
+    ctx.support_colours();
     for id in ctx.out.flask_quality.keys() {
         if !ctx
             .out

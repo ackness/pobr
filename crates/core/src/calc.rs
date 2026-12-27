@@ -230,6 +230,9 @@ pub struct BuildSpec {
     /// Equipped active gems in this weapon set, excluding skills granted by items and passives.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub socketed_skills: Vec<String>,
+    /// All socketed supports in the active set, with one entry per physical gem.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub socketed_supports: Vec<String>,
     /// Tree-owned effects retain their source across refunds and variant changes.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_nodes: BTreeMap<String, u32>,
@@ -364,6 +367,7 @@ impl Default for BuildSpec {
             equipped_bases: Vec::new(),
             skill_level: None,
             socketed_skills: Vec::new(),
+            socketed_supports: Vec::new(),
             skill_nodes: BTreeMap::new(),
             skill_parent: None,
             skill_quality: 0,
@@ -979,6 +983,14 @@ fn stage2_actor_inputs(
 ) -> ActorInputs {
     let mut archon = None;
     let mut mods = ModStore::default();
+    if let Some(pack) = pack {
+        mods.connected = crate::SkillStatSetRecord::support_counts(
+            build
+                .linked_supports
+                .iter()
+                .filter_map(|id| pack.primary_skill_set(id)),
+        );
+    }
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut global_added_ranges = Vec::new();

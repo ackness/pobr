@@ -28,9 +28,16 @@ function groupEffects(group: Group, catalog: CatalogIndex | null) {
 }
 
 export function socketedSkills(groups: readonly ParsedSkillGroup[], set = 1) {
-  return groups.flatMap((group) => group.enabled && !group.source && group.sets?.[set - 1] !== false
-    ? group.gems.filter((g) => g.enabled && !g.isSupport && g.skillId).map((g) => g.skillId)
-    : []);
+  const socketed_skills: string[] = [], socketed_supports: string[] = [];
+  for (const group of groups) {
+    if (!group.enabled || group.sets?.[set - 1] === false) continue;
+    for (const gem of group.gems) {
+      if (!gem.enabled || !gem.skillId) continue;
+      if (gem.isSupport) socketed_supports.push(gem.skillId);
+      else if (!group.source) socketed_skills.push(gem.skillId);
+    }
+  }
+  return { socketed_skills, socketed_supports };
 }
 
 // Only replace group-owned entries, preserving manual buffs and untouched group order.
@@ -40,7 +47,7 @@ function syncGroupBuffsToBuild(
   const old = groupEffects(before, catalog);
   const next = groupEffects(after, catalog);
   const ids = new Set([...old.buffs, ...next.buffs].map((g) => g.skillId));
-  const build = { ...prev, socketed_skills: socketedSkills(groups, set) };
+  const build = { ...prev, ...socketedSkills(groups, set) };
   if (!ids.size && !old.reservation && !next.reservation) return build;
 
   const quality = new Map<string, number>();

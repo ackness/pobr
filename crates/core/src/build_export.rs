@@ -273,6 +273,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "base_life",
     "base_mana",
     "base_pool_level",
+    "socketed_supports",
     "base_es",
     "base_armour",
     "base_evasion",

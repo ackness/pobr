@@ -242,6 +242,31 @@ impl Bonuses<'_> {
 }
 
 impl<'a> ResolveCtx<'a> {
+    pub(super) fn support_colours(&mut self) {
+        let b = &mut self.out;
+        let ids = if b.socketed_supports.is_empty() {
+            &b.linked_supports
+        } else {
+            &b.socketed_supports
+        };
+        let counts = Skill::support_counts(ids.iter().filter_map(|id| {
+            let set = self
+                .pack
+                .primary_skill_set(id)
+                .filter(|s| s.is_support && s.support_colour != 0);
+            if set.is_none() && !b.socketed_supports.is_empty() {
+                self.unsup
+                    .log0("socketed_supports", id, "unknown_support_colour");
+            }
+            set
+        }));
+        for (var, count) in crate::ScenarioVar::SUPPORTS.into_iter().zip(counts) {
+            if count > 0 {
+                b.scenario.vars.entry(var).or_insert(f64::from(count));
+            }
+        }
+    }
+
     pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
         let (b, pack) = (&mut *self.out, self.pack);
         let active = b
