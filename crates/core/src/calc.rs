@@ -189,6 +189,9 @@ pub struct BuildSpec {
     pub allocated_passives: Vec<u32>,
     pub equipped_bases: Vec<(SlotKind, String)>,
     pub skill_level: Option<(String, u16)>,
+    /// Socketed gem whose level a support-granted skill copies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_parent: Option<String>,
     pub skill_quality: u16,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub skill_corrupted: bool,
@@ -296,6 +299,7 @@ impl Default for BuildSpec {
             allocated_passives: Vec::new(),
             equipped_bases: Vec::new(),
             skill_level: None,
+            skill_parent: None,
             skill_quality: 0,
             skill_corrupted: false,
             corrupted_buffs: BTreeSet::new(),

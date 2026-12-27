@@ -236,7 +236,11 @@ impl BuildMeta {
         if self.skill_groups.is_empty()
             && let Some((id, level)) = &b.skill_level
         {
-            let mut gem = Gem::new(id, *level, b.skill_quality, false);
+            let host = b.skill_parent.as_ref().unwrap_or(id);
+            let mut gem = Gem::new(host, *level, b.skill_quality, false);
+            if b.skill_parent.is_some() {
+                gem.quality = lookup(&b.active_buff_qualities, host, 0);
+            }
             gem.stat_set_index = b.skill_set_index;
             gem.corrupted = b.skill_corrupted;
             if let Some((name, _, idx)) = &b.active_minion {
@@ -247,6 +251,13 @@ impl BuildMeta {
             for s in &b.linked_supports {
                 g.gems
                     .push(Gem::new(s, lookup(&b.linked_support_levels, s, 1), 0, true));
+            }
+            if b.skill_parent.is_some() {
+                let offset = g
+                    .granted(Some(pack))
+                    .position(|k| k == id)
+                    .ok_or("missing skill grant")?;
+                g.main_active_skill = 2 + offset;
             }
         }
         for (id, level) in &b.active_buffs {

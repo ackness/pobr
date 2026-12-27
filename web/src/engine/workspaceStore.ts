@@ -191,7 +191,7 @@ function validStage(s: BuildStageEntry) {
   if (s.activeWeaponSet !== undefined && ![1, 2, 3].includes(s.activeWeaponSet)) return false;
   if (s.weaponSetSlotIds && s.weaponSetSlotIds.length !== 3) return false;
   if (s.weaponSetNodes && s.weaponSetNodes.length !== 3) return false;
-  return [b.class_name, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,
+  return [b.class_name, b.skill_parent, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,
       s.activeSkillGroupId, s.importSummary?.ascendancy_name].every(optionalText) &&
     [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds]
       .every((v) => v === undefined || (record(v) && strings(Object.values(v)))) &&

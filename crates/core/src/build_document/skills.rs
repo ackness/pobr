@@ -2,7 +2,6 @@
 use super::{BuildMeta, Gem, SkillGroup};
 use crate::resolve::UnsupLog;
 use crate::{BuildSpec, ConditionKey, GamePack};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 impl SkillGroup {
@@ -17,20 +16,22 @@ impl SkillGroup {
     }
 
     // PoB numbers effects granted by supports after the active gems.
-    fn main(&self, pack: Option<&GamePack>) -> Option<Cow<'_, Gem>> {
+    pub(super) fn granted<'a>(
+        &'a self,
+        pack: Option<&'a GamePack>,
+    ) -> impl Iterator<Item = &'a String> {
+        self.enabled(true)
+            .filter_map(move |s| pack?.primary_skill_set(&s.skill_id))
+            .flat_map(|s| &s.additional_granted_effects)
+    }
+
+    fn main<'a>(&'a self, pack: Option<&'a GamePack>) -> Option<(&'a Gem, Option<&'a String>)> {
         let i = self.main_active_skill.checked_sub(1)?;
         if let Some(gem) = self.enabled(false).nth(i) {
-            return Some(Cow::Borrowed(gem));
+            return Some((gem, None));
         }
-        let first = self.enabled(false).next()?;
-        let id = self
-            .enabled(true)
-            .filter_map(|s| pack?.primary_skill_set(&s.skill_id))
-            .flat_map(|s| &s.additional_granted_effects)
-            .nth(i - self.enabled(false).count())?;
-        let mut gem = Gem::new(id, first.level, 0, false);
-        gem.name_spec.clone_from(id);
-        Some(Cow::Owned(gem))
+        let id = self.granted(pack).nth(i - self.enabled(false).count())?;
+        Some((self.enabled(false).next()?, Some(id)))
     }
 
     fn normalize_selection(&mut self) {
@@ -103,7 +104,7 @@ impl BuildMeta {
         for (i, group) in groups.iter().enumerate().filter(|(_, g)| g.active_on(ws)) {
             let mut skip = None;
             if selected == Some(i) {
-                let Some(gem) = group.main(pack) else {
+                let Some((gem, granted)) = group.main(pack) else {
                     if group.main_active_skill > 0 {
                         issues.log0(
                             format!("skill_main:{i}"),
@@ -113,29 +114,32 @@ impl BuildMeta {
                     }
                     continue;
                 };
-                main_name.clone_from(&gem.name_spec);
-                let id = &gem.skill_id;
+                main_name.clone_from(granted.unwrap_or(&gem.name_spec));
+                b.skill_parent = granted.map(|_| gem.skill_id.clone());
+                let id = granted.unwrap_or(&gem.skill_id);
                 if !id.is_empty() {
                     b.has_squire |= id == "SquireCompanionPlayer";
                     b.skill_level = Some((id.clone(), gem.level));
                 }
-                b.skill_quality = gem.quality;
-                b.skill_set_index = gem.stat_set_index;
                 b.skill_corrupted = gem.corrupted;
-                b.active_minion = gem
-                    .skill_minion
-                    .clone()
-                    .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
+                if granted.is_none() {
+                    if !pack
+                        .and_then(|p| p.primary_skill_set(id))
+                        .is_some_and(crate::SkillStatSetRecord::projects_buff)
+                    {
+                        skip = Some(id);
+                    }
+                    b.skill_quality = gem.quality;
+                    b.skill_set_index = gem.stat_set_index;
+                    b.active_minion = gem
+                        .skill_minion
+                        .clone()
+                        .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
+                }
                 for link in group.enabled(true) {
                     b.linked_supports.push(link.skill_id.clone());
                     b.linked_support_levels
                         .push((link.skill_id.clone(), link.level));
-                }
-                if !pack
-                    .and_then(|p| p.primary_skill_set(id))
-                    .is_some_and(crate::SkillStatSetRecord::projects_buff)
-                {
-                    skip = Some(gem);
                 }
             }
 
@@ -160,9 +164,7 @@ impl BuildMeta {
             let mut buffs = Vec::new();
             for gem in active() {
                 let id = &gem.skill_id;
-                if skip.as_ref().is_some_and(|g| g.skill_id == *id)
-                    || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode")
-                {
+                if skip == Some(id) || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode") {
                     continue;
                 }
                 b.has_squire |= id == "SquireCompanionPlayer";

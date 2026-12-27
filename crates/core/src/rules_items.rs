@@ -350,6 +350,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("exposure_effect_+%", K::ExposureEffect, INC, TM::NONE),
         ("curse_effect_+%", K::BuffEffect, INC, TM::CURSE),
         ("base_curse_duration_+%", K::SkillDuration, INC, TM::CURSE),
+        ("unique_jewel_curse_duration_+%_final", K::SkillDuration, MORE, TM::CURSE),
         ("number_of_additional_curses_allowed", K::Unmodeled, FLAT, TM::CURSE),
         ("curse_delay_+%", K::CurseDelay, INC, TM::CURSE),
         ("mark_effect_+%", K::MarkEffect, INC, TM::MARK),

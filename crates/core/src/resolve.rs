@@ -226,6 +226,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.equipped_bases.is_empty()
         || !build.flask_quality.is_empty()
         || build.skill_level.is_some()
+        || build.skill_parent.is_some()
         || build.skill_quality > 0
         || build.skill_set_index > 0
         || !build.linked_supports.is_empty()
@@ -1498,20 +1499,6 @@ impl<'a> ResolveCtx<'a> {
                     .spell_crit_chance
                     .map_or(0.0, |bp| f64::from(bp) / 100.0),
             });
-            // Support-granted inbuilt trigger cadence (e.g. Doedre's Undoing Witchtoads: zones / spawn_interval).
-            if has_ci(&out.active_skill_types, "SkillGrantedBySupport") {
-                for sup_id in &out.linked_supports {
-                    if let Some(sup_ss) = pack.primary_skill_set(sup_id)
-                        && let Some(zones) = sup_ss.curse_zones()
-                        && let interval_ms =
-                            sup_ss.constant("doedre_cursed_ground_toad_spawn_interval_ms")
-                        && interval_ms > 0.
-                    {
-                        out.fixed_trigger_rate = Some(zones * 1000.0 / interval_ms);
-                        break;
-                    }
-                }
-            }
         } else if (is_no_dmg_set(selected_set) && !fake_hit_poison) || chaos_dot_pm > 0.0 {
             out.deals_no_damage = true;
             if rec.cast_time_ms > 0 {
@@ -1619,6 +1606,14 @@ impl<'a> ResolveCtx<'a> {
                 return;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
+            if let Some(rate) = &mut out.fixed_trigger_rate
+                && let Some(i) = slots
+                    .iter()
+                    .position(|s| s.stat_id == "triggered_by_chaos_frog_explosion_chance_%")
+            {
+                *rate *= (slots.remove(i).value / 100.).clamp(0., 1.);
+                out.resolved_slots += 1;
+            }
             // Periodic-hit skills (Twister, Ball Lightning, Tornado, Firestorm, Solar Orb, etc.)
             // report hit DPS at `1000 / hit_interval_ms` while preserving attack/cast Speed.
             const HIT_INTERVAL_MS_STATS: &[&str] = &[
@@ -1865,6 +1860,8 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_linked_supports(&mut self) {
         let pack = self.pack;
         if self.out.linked_supports.is_empty()
+            && self.out.skill_parent.is_none()
+            && !has_ci(&self.out.active_skill_types, "SkillGrantedBySupport")
             && self.out.supports.is_empty()
             && self.out.linked_support_levels.is_empty()
         {
@@ -1953,6 +1950,7 @@ impl<'a> ResolveCtx<'a> {
             .map(|x| x.2)
             .chain(pack_sups.iter().map(|x| x.2))
             .collect();
+        let host = gems::route_grant(pack, out, &all_sets[..resolved_sets.len()], u);
         let (pm, pc) = eval_actor_rpn(&out.active_skill_types, &all_sets, false);
         let (mm, mc) = eval_actor_rpn(&out.active_minion_skill_types, &all_sets, true);
         let mask_of =
@@ -1978,7 +1976,9 @@ impl<'a> ResolveCtx<'a> {
             }
             let mask = mask_of(i);
             if mask == 0 {
-                fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
+                if !host.get(i).copied().unwrap_or(false) {
+                    fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
+                }
                 continue;
             }
             if mask & PKT_PLAYER != 0
@@ -2396,7 +2396,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             local.curse_inc = curse_effect + bonus.curse;
-            let ground = local.curse_zones.is_some();
+            let ground = local.ground.is_some();
             if let Some(input) =
                 BuffInput::new(ss, lv_rec, &mut all_stats, local, pack, self.registry)
             {

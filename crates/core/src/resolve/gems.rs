@@ -1,9 +1,60 @@
 //! Gem levels and quality use the socketed gem's tags, independently of support compatibility.
 use std::collections::BTreeMap;
 
-use super::{ResolveCtx, UnsupLog, has_ci};
+use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci};
 use crate::calc::{PKT_MINION, PKT_PLAYER};
-use crate::{GamePack, SkillLevelRecord, SkillStatSetRecord as Skill, SourcePacket};
+use crate::{
+    BuildSpec, GamePack, SkillLevelRecord, SkillStatSetRecord as Skill, SourcePacket,
+    UnsupportedEntry,
+};
+
+/// A support can apply to the gem that owns the sockets, its granted hit, or both.
+pub(super) fn route_grant(
+    pack: &GamePack,
+    b: &mut BuildSpec,
+    links: &[&Skill],
+    issues: &mut Vec<UnsupportedEntry>,
+) -> Vec<bool> {
+    let granted = has_ci(&b.active_skill_types, "SkillGrantedBySupport");
+    if !granted && b.skill_parent.is_none() {
+        return Vec::new();
+    }
+    let grant = || {
+        let host = b.skill_parent.as_ref()?;
+        let (id, level) = b.skill_level.as_ref()?;
+        let owner = pack.primary_skill_set(host)?;
+        if !granted || owner.is_support {
+            return None;
+        }
+        pack.find_skill_level(host, 0, *level)?;
+        let (applies, _) = eval_actor_rpn(&owner.skill_types, links, false);
+        let i = links
+            .iter()
+            .enumerate()
+            .position(|(i, s)| applies[i] && s.additional_granted_effects.contains(id))?;
+        Some((host, links[i], applies))
+    };
+    let Some((host, source, applies)) = grant() else {
+        issues.log0(
+            "skill_parent",
+            b.skill_parent.take().unwrap_or_default(),
+            "invalid_skill_grant",
+        );
+        return Vec::new();
+    };
+    b.fixed_trigger_rate = source.curse_ground().and_then(|g| g.spawn_rate());
+    if !b.active_buffs.iter().any(|(bf, _)| bf == host) {
+        return Vec::new();
+    }
+    b.active_buff_supports.retain(|(bf, _)| bf != host);
+    for (&s, &include) in links.iter().zip(&applies) {
+        if include {
+            b.active_buff_supports
+                .push((host.clone(), s.effect_id.clone()));
+        }
+    }
+    applies
+}
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Bonus {
@@ -110,9 +161,10 @@ impl<'a> ResolveCtx<'a> {
     pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
         let (b, pack) = (&mut *self.out, self.pack);
         let active = b
-            .skill_level
+            .skill_parent
             .as_ref()
-            .and_then(|(id, _)| pack.primary_skill_set(id))
+            .or_else(|| b.skill_level.as_ref().map(|g| &g.0))
+            .and_then(|id| pack.primary_skill_set(id))
             .filter(|s| !s.is_support);
         let minion = b.active_minion.is_some() && b.minion.is_none();
         let summoner = active.filter(|s| matches("minion", s, false));

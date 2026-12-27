@@ -39,7 +39,7 @@ pub(crate) struct LocalBonuses {
     remnant_effect: f64,
     pickup: f64,
     pub curse_inc: f64,
-    pub curse_zones: Option<f64>,
+    pub ground: Option<links::Ground>,
     remnant_delay: f64,
     shared: bool,
 }
@@ -490,8 +490,12 @@ impl BuffInput {
             };
             put(key, seconds);
         }
-        if let Some(limit) = l.curse_zones {
-            put("curse_zone_limit", limit);
+        if let Some(ground) = &l.ground {
+            put("curse_zone_limit", ground.limit);
+            if let Some((max, seconds)) = ground.spawns {
+                put("spawn_limit", max * ground.limit);
+                put("spawn_interval_seconds", seconds);
+            }
         }
         if self.delay.is_some() || l.mods.contains(K::CurseDelay) {
             let delay = p.mult(K::CurseDelay, tags);

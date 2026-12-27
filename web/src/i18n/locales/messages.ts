@@ -2194,6 +2194,8 @@ export const messages = {
   "local.duration_mult": ["Duration multiplier", "持续时间倍率", "持續時間倍率"],
   "local.cooldown_recovery_mult": ["Cooldown recovery", "冷却回复倍率", "冷卻回復倍率"],
   "local.interval_seconds": ["Interval (s)", "间隔（秒）", "間隔（秒）"],
+  "local.spawn_limit": ["Total spawn limit", "同时存在数量上限", "同時存在數量上限"],
+  "local.spawn_interval_seconds": ["Spawn interval per area (s)", "每片区域生成间隔（秒）", "每片區域生成間隔（秒）"],
   "local.curse_zone_limit": ["Cursed Ground limit", "诅咒地面数量上限", "詛咒地面數量上限"],
   "local.curse_delay_mult": ["Curse delay multiplier", "诅咒延迟倍率", "詛咒延遲倍率"],
   "local.curse_delay_seconds": ["Curse delay (s)", "诅咒延迟（秒）", "詛咒延遲（秒）"],

@@ -293,6 +293,7 @@ export interface BuildSpec {
   life_reserved_groups?: Array<[string, number, string[]]>;
   use_max_charges?: [boolean, boolean, boolean];
   skill_level?: [string, number] | null;
+  skill_parent?: string;
   skill_quality?: number;
   skill_corrupted?: boolean;
   corrupted_buffs?: string[];
@@ -363,6 +364,7 @@ export type SimulationPatch =
   | {
       op: "set_skill_group";
       skill_level: [string, number];
+      skill_parent?: string;
       skill_quality: number;
       skill_corrupted?: boolean;
       skill_set_index: number;

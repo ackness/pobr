@@ -150,6 +150,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_mobility_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_deceleration_projectile_damage_+%_final", K::Damage, MORE, TM::PROJECTILE),
         ("support_spell_cascade_damage_+%_final", K::Damage, MORE, TM::SPELL),
+        ("support_spell_cascade_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
+        ("support_impending_doom_curse_duration_+%_final", K::SkillDuration, MORE, TM::CURSE),
         ("support_slow_cast_spell_damage_+%_final", K::Damage, MORE, TM::SPELL),
         ("support_slow_cast_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
         ("support_gem_elemental_damage_+%_final", K::Damage, MORE, TM::ELEM),

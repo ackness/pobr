@@ -184,6 +184,7 @@ pub enum MetricId {
 pub enum BuildPatch {
     SetSkillGroup {
         skill_level: (String, u16),
+        skill_parent: Option<String>,
         skill_quality: u16,
         #[serde(default)]
         skill_corrupted: bool,
@@ -516,6 +517,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     match patch {
         P::SetSkillGroup {
             skill_level,
+            skill_parent,
             skill_quality,
             skill_corrupted,
             skill_set_index,
@@ -525,6 +527,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             has_squire,
         } => {
             build.skill_level = Some(skill_level.clone());
+            build.skill_parent.clone_from(skill_parent);
             build.skill_quality = *skill_quality;
             build.skill_corrupted = *skill_corrupted;
             build.skill_set_index = *skill_set_index;

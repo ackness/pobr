@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { applySkillGroupToBuild } from "../../engine/skillGroups";
 import { createBlankBuild } from "../../engine/presets";
 import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import type { EvalReport, SimulationPatch } from "../../engine/types";
@@ -197,6 +198,9 @@ test("Full DPS selects the requested granted effect without reusing the parent g
   expect(damageGroups([granted], catalog)[0].gem).toMatchObject({
     skillId: "B", level: 19, quality: 0, statSetIndex: 0,
   });
+  const b = applySkillGroupToBuild(createBlankBuild(), granted, catalog);
+  expect(b).toMatchObject({ skill_level: ["B", 19], skill_parent: "First", skill_quality: 0 });
+  expect(applySkillGroupToBuild(b, group, null).skill_parent).toBeUndefined();
   expect(damageGroups([{ ...granted, mainActiveSkill: 4 }], catalog)).toEqual([]);
 });
 

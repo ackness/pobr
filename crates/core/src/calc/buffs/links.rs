@@ -12,11 +12,32 @@ use crate::{
 const GROUND: &str = "curse_apply_as_curse_zone";
 const ZONES: &str = "maximum_curse_zones_allowed";
 
+const SPAWN: &str = "spawn_doedre_toads_on_cursed_ground";
+const PER_ZONE: &str = "max_toads_per_doedre_cursed_ground";
+const INTERVAL: &str = "doedre_cursed_ground_toad_spawn_interval_ms";
+
+pub(crate) struct Ground {
+    pub limit: f64,
+    pub spawns: Option<(f64, f64)>,
+}
+
+impl Ground {
+    pub fn spawn_rate(&self) -> Option<f64> {
+        Some(self.limit / self.spawns?.1)
+    }
+}
+
 impl SkillStatSetRecord {
-    pub(crate) fn curse_zones(&self) -> Option<f64> {
-        let n = self.constant(ZONES);
-        (n > 0. && n.fract() == 0. && self.implicit_stats.iter().any(|id| id == GROUND))
-            .then_some(n)
+    pub(crate) fn curse_ground(&self) -> Option<Ground> {
+        let flag = |stat| self.implicit_stats.iter().any(|id| id == stat);
+        let limit = self.constant(ZONES);
+        if limit < 1. || limit.fract() != 0. || !flag(GROUND) {
+            return None;
+        }
+        let max = self.constant(PER_ZONE);
+        let seconds = self.constant(INTERVAL) / 1000.;
+        let spawns = (flag(SPAWN) && max > 0. && seconds > 0.).then_some((max, seconds));
+        Some(Ground { limit, spawns })
     }
 }
 
@@ -54,12 +75,17 @@ impl LocalBonuses {
     ) {
         use super::{RECOUP, SHARE};
         if has_ci(&owner.skill_types, "AppliesCurse")
-            && self.curse_zones.is_none()
-            && let Some(n) = support.curse_zones()
+            && self.ground.is_none()
+            && let Some(g) = support.curse_ground()
         {
-            self.curse_zones = Some(n);
-            slots.retain(|s| !matches!(s.stat_id.as_str(), GROUND | ZONES));
-            self.count += 2;
+            let n = slots.len();
+            slots.retain(|s| match s.stat_id.as_str() {
+                GROUND | ZONES => false,
+                SPAWN | PER_ZONE | INTERVAL => g.spawns.is_none(),
+                _ => true,
+            });
+            self.count += n - slots.len();
+            self.ground = Some(g);
         }
         if owner.pack_member.is_none() {
             return;

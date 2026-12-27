@@ -2035,17 +2035,40 @@ Implicits: 0
             .iter()
             .any(|(id, _)| id == "DespairPlayer")
     );
-    let rep_d = eval_pack(
-        &pack,
-        triggered,
-        &[CombinedAps, MainHandAvgHit, CombinedDps],
-    );
+    let run = |b| eval_pack(&pack, b, &[CombinedAps, MainHandAvgHit, CombinedDps]);
+    let rep_d = run(triggered.clone());
+    let curse = &rep_d.buff_stats["DespairPlayer"];
+    approx(curse["spawn_limit"], 8.);
+    approx(curse["spawn_interval_seconds"], 0.25);
     approx(rep_d.metrics[&CombinedAps], 8.0);
+    assert_eq!(triggered.skill_quality, 0);
     assert!(rep_d.metrics[&MainHandAvgHit] > 200.0);
     approx(
         rep_d.metrics[&CombinedDps],
         rep_d.metrics[&MainHandAvgHit] * 8.0,
     );
+
+    let mut boosted = triggered.clone();
+    boosted
+        .packets
+        .push(passive_pkt("level", &[("curse_skill_gem_level_+", 1.)]));
+    let mut higher = triggered.clone();
+    higher.skill_level.as_mut().unwrap().1 += 1;
+    higher.active_buffs[0].1 += 1;
+    let hit = run(boosted).metrics[&MainHandAvgHit];
+    assert!(hit > rep_d.metrics[&MainHandAvgHit]);
+    approx(hit, run(higher).metrics[&MainHandAvgHit]);
+    let mut sibling = triggered.clone();
+    sibling.skill_level = Some(("DoomBlastPlayerTwo".into(), 20));
+    sibling
+        .linked_supports
+        .push("SupportImpendingDoomTwoPlayer".into());
+    let other = run(sibling);
+    assert_ne!(other.metrics[&CombinedAps], 8.);
+    approx(other.buff_stats["DespairPlayer"]["duration_mult"], 40.);
+    let mut detached = triggered;
+    detached.linked_supports.clear();
+    assert_rejected(&run(detached), |u| u.reason == "invalid_skill_grant");
 
     for (support, expected) in [
         (

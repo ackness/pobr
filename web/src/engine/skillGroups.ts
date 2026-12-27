@@ -86,10 +86,12 @@ function syncGroupBuffsToBuild(
   return build;
 }
 
+type SelectedGem = ParsedGemMeta & { parentId?: string };
+
 export function enabledActiveGem(
   group: ParsedSkillGroup,
   catalog: CatalogIndex | null,
-): ParsedGemMeta | undefined {
+): SelectedGem | undefined {
   const active = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
   const index = group.mainActiveSkill - 1;
   if (index < active.length || !active.length) return active[index];
@@ -99,10 +101,8 @@ export function enabledActiveGem(
   );
   const skillId = granted[index - active.length];
   if (!skillId) return;
-  return {
-    skillId, nameSpec: skillId, level: active[0].level, quality: 0,
-    enabled: true, isSupport: false, statSetIndex: 0,
-  };
+  const { skillId: parentId, level, corrupted } = active[0];
+  return { parentId, skillId, nameSpec: skillId, level, corrupted, quality: 0, enabled: true, isSupport: false, statSetIndex: 0 };
 }
 
 function linkedSupports(group: ParsedSkillGroup) {
@@ -118,15 +118,16 @@ function linkedSupports(group: ParsedSkillGroup) {
 export function groupFields(
   build: BuildSpec,
   group: ParsedSkillGroup,
-  gem: ParsedGemMeta,
+  gem: SelectedGem,
 ): Omit<Extract<SimulationPatch, { op: "set_skill_group" }>, "op"> {
   const squire = gem.skillId === "SquireCompanionPlayer";
   return {
     skill_level: [gem.skillId, gem.level],
+    skill_parent: gem.parentId,
     skill_quality: gem.quality,
     ...(gem.corrupted || build.skill_corrupted ? { skill_corrupted: !!gem.corrupted } : {}),
     skill_set_index: gem.statSetIndex,
-    active_minion: squire
+    active_minion: squire || gem.parentId
       ? undefined
       : gem.skillMinion
         ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
@@ -144,7 +145,7 @@ export function applySkillGroupToBuild(
   const gem = group && enabledActiveGem(group, catalog);
   if (!group || !gem) {
     return {
-      ...prev, skill_level: null, skill_set_index: 0, skill_quality: 0, skill_corrupted: false, active_minion: null,
+      ...prev, skill_level: null, skill_parent: undefined, skill_set_index: 0, skill_quality: 0, skill_corrupted: false, active_minion: null,
       linked_supports: [], linked_support_levels: [],
     };
   }

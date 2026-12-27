@@ -101,7 +101,10 @@ export function useBuildEdits(
 
       setMainSkill: (effectId: string | null, level?: number) => {
         edit((next) => {
-          if (effectId !== next.skill_level?.[0]) delete next.skill_corrupted;
+          if (effectId !== next.skill_level?.[0]) {
+            delete next.skill_corrupted;
+            delete next.skill_parent;
+          }
           if (!effectId) {
             next.skill_level = null;
           } else {
