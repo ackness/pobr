@@ -14,25 +14,18 @@ import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
 
 type CalcsTab = "metrics" | "full" | "attribution" | "coverage" | "json";
-type CoverageFilter = "all" | "combat" | "flask" | "buff" | "parse";
+const filters = {
+  all: "calcs.filterAll", input: "calcs.filterInput", live: "calcs.filterLive",
+  combat: "calcs.filterCombat", flask: "calcs.filterFlaskCharm", buff: "calcs.filterBuffs", parse: "calcs.filterParse",
+} as const;
+type CoverageFilter = keyof typeof filters;
 
-function categorizeUnsupported(u: UnsupportedEntry): Exclude<CoverageFilter, "all"> {
-  if (
-    u.reason === "unmodeled_buff_support" ||
-    u.reason === "unmodeled_buff_stat" ||
-    u.reason === "unmodeled_curse_stat" ||
-    u.reason === "conflicting_duplicate_buff"
-  ) {
-    return "buff";
-  }
-  if (u.reason === "unmatched_item_line" || u.reason === "ambiguous_item_line") {
-    return "parse";
-  }
-  const s = u.stat_id.toLowerCase();
-  if (/flask|charm|^local_(max_)?charges/.test(s) || u.reason.includes("flask")) {
-    return "flask";
-  }
-  return "combat";
+function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
+  if (reason.startsWith("missing_scenario_input:")) return "input";
+  if (reason === "in_game_random_effect") return "live";
+  if (reason.startsWith("unmodeled_buff_") || reason === "unmodeled_curse_stat" || reason === "conflicting_duplicate_buff") return "buff";
+  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line") return "parse";
+  return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";
 }
 
 export function CalcsPanel() {
@@ -49,29 +42,19 @@ export function CalcsPanel() {
   const activeStats = evalReport?.active_skill_stats ?? {};
   const q = search.trim().toLowerCase();
 
-  const covCounts = useMemo(() => {
-    const counts = { all: 0, combat: 0, flask: 0, buff: 0, parse: 0 };
-    for (const u of gate?.unsupported ?? []) {
-      counts.all += 1;
-      counts[categorizeUnsupported(u)] += 1;
+  const issues = useMemo(() => {
+    const groups = new Map<CoverageFilter, UnsupportedEntry[]>();
+    const all = gate?.unsupported ?? [];
+    groups.set("all", all);
+    for (const issue of all) {
+      const key = category(issue);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(issue);
     }
-    return counts;
+    return groups;
   }, [gate]);
-
-  const filteredUnsupported = useMemo(() => {
-    const list = gate?.unsupported ?? [];
-    return list.filter((u) => {
-      if (covFilter !== "all" && categorizeUnsupported(u) !== covFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        u.stat_id.toLowerCase().includes(q) ||
-        u.instance_id.toLowerCase().includes(q) ||
-        u.reason.toLowerCase().includes(q)
-      );
-    });
-  }, [gate, covFilter, q]);
+  const filteredUnsupported = (issues.get(covFilter) ?? []).filter(({ stat_id, instance_id, reason }) =>
+    !q || [stat_id, instance_id, reason].some((s) => s.toLowerCase().includes(q)));
 
   const filteredSkillStats = useMemo(() => {
     const entries = Object.entries(activeStats);
@@ -241,20 +224,12 @@ export function CalcsPanel() {
             </div>
           </div>
 
-          {/* Semantic Category Filter Chips */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ["all", "calcs.filterAll"],
-                ["combat", "calcs.filterCombat"],
-                ["flask", "calcs.filterFlaskCharm"],
-                ["buff", "calcs.filterBuffs"],
-                ["parse", "calcs.filterParse"],
-              ] as const
-            ).map(([cat, key]) => (
+            {(Object.keys(filters) as CoverageFilter[]).map((cat) => (
               <button
                 key={cat}
                 type="button"
+                aria-pressed={covFilter === cat}
                 onClick={() => setCovFilter(cat)}
                 className={
                   covFilter === cat
@@ -262,7 +237,7 @@ export function CalcsPanel() {
                     : "px-2.5 py-1 rounded-app-sm border border-border bg-surface text-xs text-muted hover:text-fg cursor-pointer"
                 }
               >
-                {t(key)} ({covCounts[cat]})
+                {t(filters[cat])} ({issues.get(cat)?.length ?? 0})
               </button>
             ))}
           </div>

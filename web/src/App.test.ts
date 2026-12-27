@@ -29,6 +29,7 @@ if (isMainThread) {
     .map((field) => `missing_scenario_input:${field}`);
   const unsupported = links ? [
     "missing_scenario_input:stolen_mods", "missing_scenario_input:missing_life_pct", ...invalid,
+    "in_game_random_effect",
   ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
   let failure = false;
   localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
@@ -167,6 +168,12 @@ if (isMainThread) {
       await loadCalcs();
       await clickMain(en[tab]);
       if (tab === "calcs.attribution") await setValue(en["calcs.searchStats"], "missing_scenario_input");
+      else {
+        await clickMain(`${en["calcs.filterLive"]} (1)`);
+        expect(document.querySelectorAll("main tbody tr")).toHaveLength(1);
+        expect(document.querySelector('main a[href^="#/config"]')).toBeNull();
+        await clickMain(`${en["calcs.filterInput"]} (${invalid.length + 2})`);
+      }
       for (const reason of invalid) expect(find("main").textContent).toContain(reason);
       expect(document.querySelectorAll('main a[href^="#/config"]')).toHaveLength(2);
       const link = find(`main a[href="#/config?field=${field}"]`);

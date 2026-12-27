@@ -57,7 +57,8 @@ Without a pack, this checks the built-in rules only.
 pobr calc -b @build.json --metrics max_life,max_mana --csv
 CSV includes complete and counts of unsupported and ambiguous inputs for each metric.
 Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
-Check complete and coverage_gate for unresolved inputs, including missing game data.
+Inspect coverage_gate.unsupported[].reason. Set missing_scenario_input fields in scenario.
+in_game_random_effect means a live outcome is unavailable. Neither counts as modeled.
 "#),
     ("explore", "Use what-if for deltas, verify for a pass/fail check and ablate for per-source impact.
 None changes the baseline.

@@ -119,7 +119,13 @@ Treat incomplete comparisons as estimates. The engine can supply base implicits 
 
 The preview implements part of the PoE2 ruleset. An import can succeed while leaving item lines, skills, or effects unresolved. Treat numbers from incomplete evaluations as partial estimates, and check both the baseline and the candidate before interpreting a ranking or what-if delta.
 
-`coverage_gate` lists unsupported and ambiguous inputs. Its counters describe what reached the engine. In **Calcs → Coverage** or **Attribution**, follow a missing input link to focus its field in **Config**. This only reveals the control. Enter an observed value, or leave it blank to keep that input unresolved. Check the import summary separately for unmatched item lines. The draft's [parity status](https://github.com/ackness/pobr/pull/604) describes known gaps.
+Use **Calcs → Coverage** to tell what can change the result.
+
+- **Needs input** links to the missing field in **Config**. Enter the observed value or leave it unresolved. For Headhunter, an empty list means no stolen effects are active.
+- **In-game rolls** covers random outcomes such as shrine buffs or possession that the engine cannot simulate. Both categories leave the result incomplete.
+- **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
+
+The CLI reports these cases as `missing_scenario_input:<field>` and `in_game_random_effect` in `coverage_gate.unsupported`. **Attribution** also links to the missing fields.
 
 ## Use the CLI
 

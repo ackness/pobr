@@ -975,6 +975,7 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_item_max_sockets_+",
         "local_charm_slots",
         "local_item_can_be_instilled",
+        "item_can_have_catalyst_quality_in_addition_to_base_quality",
         "local_can_have_additional_crafted_mods",
         "local_no_attribute_requirements",
         "global_equipment_no_attribute_requirements",

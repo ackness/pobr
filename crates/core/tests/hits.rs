@@ -2601,6 +2601,9 @@ fn combat_mechanics_are_never_presentation_metadata() {
     );
     assert_eq!(report.coverage_gate.unsupported.len(), ids.len());
     assert_eq!(report.coverage_gate.no_combat_slots, 0);
+    assert_rejected(&report, |u| {
+        u.stat_id == "local_gain_shrine_buff_on_kill" && u.reason == "in_game_random_effect"
+    });
     approx(report.metrics[&MeleeRange], 3.0);
 }
 

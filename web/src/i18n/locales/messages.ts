@@ -2252,6 +2252,8 @@ export const messages = {
   ],
   "items.statusNormal": ["Normal", "普通", "普通"],
   "calcs.filterAll": ["All", "全部", "全部"],
+  "calcs.filterInput": ["Needs input", "待补充条件", "待補充條件"],
+  "calcs.filterLive": ["In-game rolls", "游戏内随机效果", "遊戲內隨機效果"],
   "calcs.filterCombat": ["Combat & Passives", "核心战斗与词缀", "核心戰鬥與詞綴"],
   "calcs.filterFlaskCharm": ["Flasks & Charms", "药剂与咒符", "藥劑與護符"],
   "calcs.filterBuffs": ["Buffs & Supports", "常驻增益与辅助", "常駐增益與輔助"],

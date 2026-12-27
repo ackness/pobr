@@ -142,6 +142,21 @@ fn import_code_pipes_build_and_diagnostics_into_calc() -> std::io::Result<()> {
 
 #[test]
 fn calc_csv_reports_coverage_per_metric() {
+    for (stat, reason) in [
+        ("randomly_possessed_every_x_ms", "in_game_random_effect"),
+        (
+            "missing_life_%_gained_as_life_before_hit",
+            "missing_scenario_input",
+        ),
+    ] {
+        let out = run(&["calc", "-b", &UNMAPPED.replace("unmapped", stat)]);
+        assert!(out.status.success());
+        assert!(
+            str::from_utf8(&out.stdout)
+                .unwrap()
+                .contains(&format!("{reason}: 1\n"))
+        );
+    }
     for flags in [&["--csv"][..], &["--format", "csv"]] {
         let out = run(&[flags, &["calc", "-b", UNMAPPED, "--metrics", "max_life"]].concat());
         assert!(out.status.success());

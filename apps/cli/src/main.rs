@@ -221,6 +221,17 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
             rep.complete,
             rep.coverage_gate.unsupported.len()
         );
+        for reason in ["missing_scenario_input", "in_game_random_effect"] {
+            let count = rep
+                .coverage_gate
+                .unsupported
+                .iter()
+                .filter(|u| u.reason.split(':').next() == Some(reason))
+                .count();
+            if count > 0 {
+                writeln!(out, "{reason}: {count}").unwrap();
+            }
+        }
         if !rep.coverage_gate.ambiguous.is_empty() {
             writeln!(out, "ambiguous: {}", rep.coverage_gate.ambiguous.len()).unwrap();
         }

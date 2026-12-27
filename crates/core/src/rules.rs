@@ -1391,8 +1391,12 @@ impl BindingRegistry {
             {
                 emit(&ops, vec![slot.clone()]);
             } else {
-                gate.unsupported
-                    .log(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");
+                gate.unsupported.log(
+                    id.0.clone(),
+                    &slot.stat_id,
+                    slot.value,
+                    crate::rules_patterns::unbound_reason(&slot.stat_id),
+                );
             }
         }
         (effects, gate)
