@@ -64,6 +64,7 @@ pub(crate) struct StatSnapshot {
     pub withered_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
+    pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
     pub charged_repeats: f64,
     pub ancestral_bonus: f64,
@@ -185,6 +186,8 @@ impl StatSnapshot {
                 }
             }
             S::MinionMaxLife => self.minion_max_life,
+            S::ArchonEffect => self.archon_effect,
+            S::StolenSightEffect => self.stolen_sight,
         }
     }
 
@@ -216,6 +219,12 @@ impl StatSnapshot {
             | ScenarioVar::MissingEnergyShieldPct => value.clamp(0., 100.),
             _ => value,
         }
+    }
+
+    pub(super) fn after_hit(&self, seconds: f64) -> bool {
+        let clock = ScenarioVar::SecondsSinceHitOnTarget;
+        self.within(clock, seconds)
+            || !self.vars.contains_key(&clock) && self.has_cond(ConditionKey::EffectiveMode)
     }
 
     pub(crate) fn within(&self, clock: ScenarioVar, seconds: f64) -> bool {
@@ -387,7 +396,7 @@ pub(crate) fn eval_tags(mut val: f64, tags: &[ModTag], snap: &StatSnapshot) -> O
                     return None;
                 }
             }
-            ModTag::ArchonGrant => val = (val * snap.archon_effect).trunc(),
+            ModTag::BuffGrant(stat) => val = (val * snap.stat(stat)).trunc(),
             ModTag::Scale(f) => val *= f,
             ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,
             ModTag::DistanceRamp {
@@ -620,7 +629,12 @@ impl<'a> ModView<'a> {
         }
         if self.target == TargetSel::Enemy {
             match k {
-                ModKey::Damage => inc -= self.snap.intimidate_pct,
+                ModKey::Damage => {
+                    inc -= self.snap.intimidate_pct;
+                    if self.snap.has_cond(ConditionKey::EnemyDebilitated) {
+                        more *= 0.9;
+                    }
+                }
                 ModKey::EnemyDamageTaken => {
                     inc += self.snap.intimidate_pct;
                     if self.snap.has_cond(ConditionKey::EnemyShocked) {

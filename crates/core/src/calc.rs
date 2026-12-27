@@ -1347,7 +1347,7 @@ fn stage2_actor_inputs(
                     tags: if time {
                         Vec::new()
                     } else {
-                        vec![ModTag::ArchonGrant]
+                        vec![ModTag::BuffGrant(crate::rules::StatRef::ArchonEffect)]
                     },
                 },
             );

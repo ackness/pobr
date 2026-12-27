@@ -284,6 +284,7 @@ impl ModView<'_> {
             }
         }
         for (tag, name, seconds) in [
+            (T::DEBILITATE, "debilitate", 1.),
             (T::HINDER, "hinder", 4.),
             (T::DAZE, "daze", 8.),
             (T::CRUSH, "crush", 4.),

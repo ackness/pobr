@@ -345,6 +345,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("keystone_unwavering_stance", F::UnwaveringStance),
         ("keystone_zealots_oath", F::ZealotsOath),
         ("keystone_hex_master", F::HexMaster),
+        ("warcries_debilitate_enemies_for_1_second", F::WarcryDebilitate),
         ("unique_no_curse_delay", F::NoCurseDelay),
         ("you_are_cursed_with_despair", F::SelfDespair),
         ("immune_to_curses", F::CurseImmune),
@@ -438,15 +439,15 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("attack_damage_vs_bleeding_enemies_+%", K::Damage, INC, TM::ATTACK, C::EnemyBleeding),
         ("enemies_in_presence_lightning_resist_equal_to_yours", K::Flag(F::EnemyLightningResEqualsYours), FLAG, TM::LIGHTNING, C::EnemyInPresence),
         ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::IgnoreEnemyRes), FLAG, TM::CHAOS, C::EnemyInPresence),
-        ("enemies_in_presence_are_blinded", K::Flag(F::BlindOnHit), FLAG, TM::NONE, C::EnemyInPresence),
-        ("enemies_in_presence_are_blinded_by_the_wendigo", K::Flag(F::BlindOnHit), FLAG, TM::NONE, C::EnemyInPresence),
+        ("enemies_in_presence_are_blinded", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyInPresence),
+        ("enemies_in_presence_are_blinded_by_the_wendigo", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_are_intimidated", K::Flag(F::Intimidate), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_have_no_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM, C::EnemyInPresence),
         ("enemies_in_presence_have_exposure", K::Flag(F::NearbyExposure), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_count_as_low_life", K::Flag(F::EnemyCountsAsLowLife), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_life_regeneration_+%", K::EnemyLifeRegen, INC, TM::NONE, C::EnemyInPresence),
         ("enemies_you_blind_have_critical_strike_chance_+%", K::EnemyCritChance, INC, TM::NONE, C::EnemyBlinded),
-        ("abyssal_wasting_also_blinds", K::Flag(F::BlindOnHit), FLAG, TM::NONE, C::EnemyWasting),
+        ("abyssal_wasting_also_blinds", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyWasting),
         ("abyssal_wasting_also_hinders", K::Flag(F::EnemyHindered), FLAG, TM::NONE, C::EnemyWasting),
         ("abyssal_wasting_also_prevents_enemies_from_applying_elemental_ailments", K::Flag(F::EnemyCannotInflictElementalAilments), FLAG, TM::NONE, C::EnemyWasting),
         ("recover_%_maximum_life_on_killing_poisoned_enemy", K::LifeOnKillPct, PERCENT, TM::LIFE, C::EnemyPoisoned),
@@ -602,10 +603,10 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     let rows = [
-        ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::ArchonGrant),
-        ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, Tag::ArchonGrant),
-        ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE, Tag::ArchonGrant),
-        ("archon_grants_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, Tag::ArchonGrant),
+        ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
+        ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, Tag::BuffGrant(SR::ArchonEffect)),
+        ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
+        ("archon_grants_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("add_%_maximum_energy_shield_to_stun_threshold", K::StunThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("add_%_maximum_energy_shield_to_ailment_threshold", K::AilmentThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("add_%_maximum_energy_shield_to_freeze_threshold", K::AilmentThreshold, PERCENT, TM::FREEZE, percent(SR::ThresholdEsPool)),
@@ -900,6 +901,8 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let guaranteed = [
         ("global_knockback", K::OnHitChance, TM::KNOCKBACK, None),
+        ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::OnHitChance, TM::DEBILITATE, Some(C::HasEmeraldSapphire)),
+        ("apply_blind_on_hit_while_ruby_sapphire_socketed", K::OnHitChance, TM::BLIND, Some(C::HasRubySapphire)),
         ("blind_on_hit_vs_enemies_on_full_life", K::OnHitChance, TM::BLIND, Some(C::EnemyFullLife)),
         ("physical_spells_inflict_bleed", K::AilmentChance, TM::BLEED | TM::SPELL | TM::PHYS, None),
         ("support_rupture_aggravate_bleeding_on_hitting_heavy_stunned_enemy", K::OnHitChance, TM::BLEED, Some(C::EnemyHeavyStunned)),
@@ -951,15 +954,6 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         )],
     )?;
     reg.register_single(
-        "apply_blind_on_hit_while_ruby_sapphire_socketed",
-        vec![mflag(
-            T::Player,
-            F::BlindOnHit,
-            TM::NONE,
-            vec![Tag::Cond(C::HasRubySapphire, false)],
-        )],
-    )?;
-    reg.register_single(
         "no_self_critical_strike_multiplier_if_red_support_count_highest",
         vec![mflag(
             T::Player,
@@ -982,8 +976,6 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let grants = [
         ("enemy_hits_are_unlucky_vs_rare_and_unique_enemies", K::EnemyUnluckyDamageChance, M::Base, 100., C::EnemyRareOrUnique),
-        ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::DamageTaken, M::More, -10., C::HasEmeraldSapphire),
-        ("warcries_debilitate_enemies_for_1_second", K::DamageTaken, M::More, -10., C::UsedWarcryRecently),
         ("blind_reflected_to_self", K::Accuracy, M::More, -20., C::EnemyBlinded),
         ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, M::Base, 15., C::EnemyCursedByYou),
     ];
@@ -1049,7 +1041,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
                 mode,
                 TM::NONE,
                 value,
-                vec![Tag::Cond(C::EnemyBlinded, false)],
+                vec![Tag::BuffGrant(SR::StolenSightEffect)],
             )
         })
         .into(),

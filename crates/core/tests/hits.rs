@@ -2098,6 +2098,20 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
         ConditionKey::HasEmeraldSapphire,
         ConditionKey::HasRubySapphire,
     ]);
+    for (time, taken) in [(0.99, 0.9), (1., 1.), (4., 1.)] {
+        let mut timed = tri.clone();
+        timed
+            .scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceHitOnTarget, time);
+        let r = eval_build(timed, &tri_metrics);
+        assert_complete(&r);
+        approx(r.metrics[&PhysMaxHit], t0.metrics[&PhysMaxHit] / taken);
+        assert_eq!(
+            r.metrics[&EvadeChance] > t0.metrics[&EvadeChance],
+            time < 4.
+        );
+    }
     let t1 = eval_build(tri, &tri_metrics);
     assert_complete(&t0);
     assert_complete(&t1);
@@ -2820,6 +2834,45 @@ fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
     let r = run(b);
     approx(r.metrics[&LifeGainOnHit], 0.);
     assert!(!r.skill_use.contains_key("mana_gain_on_hit"));
+}
+
+#[test]
+fn blind_on_hit_does_not_grant_stolen_sight_until_a_blinded_enemy_is_nearby() {
+    let mut b = physical_with(
+        100.,
+        "sight",
+        &[
+            ("apply_blind_on_hit_while_ruby_sapphire_socketed", 1.),
+            (
+                "you_have_stolen_sight_while_blind_enemy_in_your_presence",
+                1.,
+            ),
+            ("blind_effect_+%", 20.),
+        ],
+    );
+    b.weapons[0].base_crit_pct = 5.;
+    b.base_evasion = 100.;
+    b.scenario.conditions.insert(ConditionKey::HasRubySapphire);
+    for (distance, age, count, crit, evade) in [
+        (40., 4., 0., 0.05, 100.),
+        (40., 1., 0., 0.068, 124.),
+        (41., 1., 0., 0.05, 100.),
+        (41., 4., 1., 0.068, 124.),
+    ] {
+        b.scenario.enemy_distance = Some(distance);
+        b.scenario.vars.extend([
+            (ScenarioVar::SecondsSinceBlindingTarget, age),
+            (ScenarioVar::BlindedEnemiesInPresence, count),
+        ]);
+        common::assert_values(
+            b.clone(),
+            [
+                (BlindChance, 1., 0.),
+                (CritChance, crit, 1e-8),
+                (Evasion, evade, 1e-8),
+            ],
+        );
+    }
 }
 
 #[test]

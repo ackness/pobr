@@ -196,7 +196,7 @@ pub(super) fn evaluate_survival(
     if immune || despair && snap.var(curses) < 1. {
         snap.vars.insert(curses, f64::from(despair));
     }
-    settle_enemy(&mut snap, mods);
+    settle_enemy(&mut snap, mods, build.can_hit());
     let v0 = mods.view(TargetSel::Player, &snap);
     let [
         has_ci,
@@ -846,7 +846,7 @@ pub(super) fn evaluate_survival(
 }
 
 // A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
-fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
+fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore, can_hit: bool) {
     use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
     // Slowing a target's timers by 75% quadruples elapsed duration.
     snap.debuff_duration = mods
@@ -901,10 +901,21 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     } else {
         p.base(K::HinderMagnitude, T::NONE)
     } * p.mult(K::SlowPotency, T::HINDER);
+    let guaranteed =
+        |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
+    let blind_clock = V::SecondsSinceBlindingTarget;
     for (state, granted) in [
         (
             C::EnemyBlinded,
-            p.flag(F::BlindOnHit, T::NONE) || snap.within(V::SecondsSinceBlindingTarget, blind),
+            p.flag(F::EnemyBlinded, T::NONE)
+                || snap.within(blind_clock, blind)
+                || !snap.vars.contains_key(&blind_clock) && guaranteed(T::BLIND, blind),
+        ),
+        (
+            C::EnemyDebilitated,
+            guaranteed(T::DEBILITATE, snap.debuff_duration)
+                || p.flag(F::WarcryDebilitate, T::NONE)
+                    && snap.within(V::SecondsSinceWarcryHit, snap.debuff_duration),
         ),
         (C::EnemyLowLife, p.flag(F::EnemyCountsAsLowLife, T::NONE)),
         (C::EnemyHindered, hinder > 0.),
@@ -923,7 +934,7 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     let crit = p.mult(K::EnemyCritChance, T::NONE);
     let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
-    let reduction = 0.20 * p.mult(K::BlindEffect, T::BLIND);
+    let blind_effect = p.mult(K::BlindEffect, T::BLIND);
     let stacks = snap.var(V::WitheredStacks);
     if stacks > 0. {
         let hits = [T::CHAOS, T::FIRE]
@@ -934,7 +945,13 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
         snap.withered_hits = hits;
     }
     if snap.has_cond(C::EnemyBlinded) {
-        snap.blind_penalty = reduction.clamp(0., 0.80);
+        snap.blind_penalty = (0.20 * blind_effect).clamp(0., 0.80);
+        if snap.has_cond(C::EnemyInPresence) && snap.var(V::BlindedEnemiesInPresence) < 1. {
+            snap.vars.insert(V::BlindedEnemiesInPresence, 1.);
+        }
+    }
+    if snap.var(V::BlindedEnemiesInPresence) >= 1. {
+        snap.stolen_sight = blind_effect;
     }
     if snap.has_cond(C::EnemyIntimidated) {
         snap.intimidate_pct = intimidate;

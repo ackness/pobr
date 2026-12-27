@@ -126,6 +126,7 @@ impl TagMask {
     pub const PIN: Self = Self(1 << 98);
     pub const ELECTROCUTE: Self = Self(1 << 99);
     pub const WEAPON: Self = Self(1 << 100);
+    pub const DEBILITATE: Self = Self(1 << 101);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -296,6 +297,7 @@ pub enum ConditionKey {
     CharmActive,
     GuardActive,
     EnemyIntimidated,
+    EnemyDebilitated,
     EnemyIgnited,
     EnemyElectrocuted,
     EnemyElectrocutedByYou,
@@ -574,6 +576,8 @@ pub enum StatRef {
     BootsGlovesHelmetReqStr,
     ThresholdEsPool,
     MinionMaxLife,
+    ArchonEffect,
+    StolenSightEffect,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -610,7 +614,7 @@ pub enum ModTag {
     During(ScenarioVar),
     Scale(f64),
     ScaleWhen(ConditionKey, f64),
-    ArchonGrant,
+    BuffGrant(StatRef),
     DistanceRamp {
         near: f64,
         far: f64,
@@ -715,7 +719,8 @@ pub enum FlagId {
     ExposureOnHit,
     NearbyExposure,
     EnemyCountsAsLowLife,
-    BlindOnHit,
+    EnemyBlinded,
+    WarcryDebilitate,
     WastingOnHit,
     WitheredHits,
     WitherOnEntry,
