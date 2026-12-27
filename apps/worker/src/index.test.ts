@@ -60,6 +60,8 @@ function makeFakeWasm(opts?: { failEval?: boolean }): {
       }),
     decodeItemText: () => JSON.stringify({}),
     decodeBuildCode: () => JSON.stringify({}),
+    importPlannerFile: (json) => json,
+    importWeGameJson: (json) => json,
     importBuildCode: (code) => {
       if (code === "invalid") {
         throw new Error("invalid build code");

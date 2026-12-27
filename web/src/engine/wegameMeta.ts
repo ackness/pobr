@@ -1,20 +1,19 @@
 /**
  * WeGame PoE2 share URL / JSON & shortlink import helpers + UI metadata extractor.
- * Mirrors `crates/core/src/wegame.rs` without duplicating calculation logic.
+ * Rust owns the character, skill groups and active weapon set.
  */
 
 import { serializeItemRawText } from "./pobXmlMeta";
+import type { ImportedBuild } from "./types";
 import type { CatalogIndex } from "./catalog";
 import { cleanPoeMarkup } from "./format";
 import type {
   ItemRarity,
   ModSourceTag,
   ParsedBuildMeta,
-  ParsedGemMeta,
   ParsedItemMeta,
   ParsedItemProperty,
   ParsedModLine,
-  ParsedSkillGroup,
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
 import { CHARM_SLOTS, type PaperSlotId } from "./presets";
@@ -353,14 +352,8 @@ function mapPaperSlot(
 export function parseWeGameMetadata(
   bundle: WeGameBundle,
   catalog: CatalogIndex | null,
-  summary: { class_name: string; ascendancy_name: string; level: number; main_skill: string },
-  zhNameToSkillId?: (zhName: string, isSupport: boolean) => string | undefined,
+  { activeWeaponSet }: ImportedBuild["meta"],
 ): ParsedBuildMeta {
-  const hasWs1 = bundle.equipments.some((e) => e.inventoryId === "Weapon" || e.inventoryId === "Offhand");
-  const hasWs2 = bundle.equipments.some((e) => e.inventoryId === "Weapon2" || e.inventoryId === "Offhand2");
-  const hasWs3 = bundle.equipments.some((e) => e.inventoryId === "Weapon3" || e.inventoryId === "Offhand3");
-  const activeWeaponSet: 1 | 2 | 3 = hasWs1 ? 1 : hasWs2 ? 2 : hasWs3 ? 3 : 1;
-
   const items: ParsedItemMeta[] = [];
   const slotItemIds: Partial<Record<PaperSlotId, string>> = {};
   const weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] = [
@@ -456,81 +449,5 @@ export function parseWeGameMetadata(
     }
   });
 
-  // Skill groups from `bundle.skills`.
-  const skillGroups: ParsedSkillGroup[] = [];
-  let mainSocketGroup = 1;
-  bundle.skills.forEach((sk, idx) => {
-    const nameSpec = cleanText(sk.baseType) || cleanText(sk.typeLine);
-    if (!nameSpec) return;
-    const sid = zhNameToSkillId?.(nameSpec, false) ?? nameSpec;
-    const lv = extractPropNum(sk, 5) ?? 20;
-    const q = extractPropNum(sk, 6) ?? 0;
-    const gems: ParsedGemMeta[] = [
-      {
-        skillId: sid,
-        nameSpec,
-        level: Math.max(1, Math.round(lv)),
-        quality: Math.max(0, Math.round(q)),
-        enabled: true,
-        statSetIndex: 0,
-        isSupport: false,
-      },
-    ];
-    const subs = Array.isArray(sk.socketedItems) ? sk.socketedItems : [];
-    for (const sub of subs) {
-      if (!sub || typeof sub !== "object") continue;
-      const rec = sub as Record<string, unknown>;
-      const sName = cleanText(rec.baseType) || cleanText(rec.typeLine);
-      if (!sName) continue;
-      const isSup = rec.support !== false;
-      const sSid = zhNameToSkillId?.(sName, isSup) ?? sName;
-      gems.push({
-        skillId: sSid,
-        nameSpec: sName,
-        level: Math.max(1, Math.round(extractPropNum(rec, 5) ?? 1)),
-        quality: Math.max(0, Math.round(extractPropNum(rec, 6) ?? 0)),
-        enabled: true,
-        statSetIndex: 0,
-        isSupport: isSup,
-      });
-    }
-    const groupIdx = skillGroups.length + 1;
-    if (summary.main_skill && sid === summary.main_skill) {
-      mainSocketGroup = groupIdx;
-    }
-    skillGroups.push({
-      id: `wg_grp_${idx + 1}`,
-      label: nameSpec,
-      enabled: true,
-      mainActiveSkill: 1,
-      gems,
-    });
-  });
-
-  const specs = bundle.talent_tree?.specialisations ?? {};
-  const weaponSetNodes: [number[], number[], number[]] = [
-    Array.isArray(specs.set1) ? specs.set1 : [],
-    Array.isArray(specs.set2) ? specs.set2 : [],
-    Array.isArray(specs.set3) ? specs.set3 : [],
-  ];
-
-  const notes = [
-    "[WeGame 导入提示]",
-    "WeGame 接口未提供战斗配置（如怒火、球数、诅咒生效状态）与骑士侍从（Squire）的 6 件装备；如需精确计算请在「配置」与「装备 -> 侍从装备」中手动补充。",
-  ].join("\n");
-
-  return {
-    className: summary.class_name,
-    ascendancyName: summary.ascendancy_name,
-    level: summary.level,
-    mainSocketGroup,
-    notes,
-    skillGroups,
-    items,
-    slotItemIds,
-    weaponSetSlotIds,
-    jewelSocketItemIds,
-    weaponSetNodes,
-    activeWeaponSet,
-  };
+  return { items, slotItemIds, weaponSetSlotIds, jewelSocketItemIds };
 }

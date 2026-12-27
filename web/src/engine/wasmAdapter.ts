@@ -1,5 +1,5 @@
 import type { WorkerCall } from "./wasmWorker";
-import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
+import type { BuildDocument, PlannerExport } from "./buildExchange";
 import type {
   BatchEvalResult,
   SimulationPatch,
@@ -134,8 +134,8 @@ export class WasmEngineAdapter implements EngineAdapter {
     return this.call<CandidatePlanReport>({ op: "plan", req }, signal);
   }
 
-  importBuildCode(code: string, signal?: AbortSignal): Promise<PobImport> {
-    return this.call<PobImport>({ op: "importBuildCode", code }, signal);
+  importBuildCode(code: string, signal?: AbortSignal): Promise<ImportedBuild> {
+    return this.call<ImportedBuild>({ op: "importBuildCode", code }, signal);
   }
 
   exportBuildCode(doc: BuildDocument) {
@@ -147,7 +147,7 @@ export class WasmEngineAdapter implements EngineAdapter {
   }
 
   importPlannerFile(rawJson: string) {
-    return this.call<PlannerImport>({ op: "importPlannerFile", rawJson });
+    return this.call<ImportedBuild>({ op: "importPlannerFile", rawJson });
   }
 
   importWeGameJson(rawJson: string, signal?: AbortSignal): Promise<ImportedBuild> {

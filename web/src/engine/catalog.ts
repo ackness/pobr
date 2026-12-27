@@ -165,7 +165,6 @@ function names(lang: Locale) {
 }
 
 const namePacks = { en: names("en"), "zh-CN": names("zh-CN"), "zh-TW": names("zh-TW") };
-export const loadChineseNames = namePacks["zh-CN"];
 
 export async function loadLocaleNames(locale: Locale): Promise<LocaleNameMaps> {
   const result: LocaleNameMaps = { en: {}, "zh-TW": {}, "zh-CN": {} };

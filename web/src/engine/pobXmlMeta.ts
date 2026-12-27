@@ -38,31 +38,7 @@ export interface ParsedItemProperty {
   value: string;
 }
 
-export interface ParsedGemMeta {
-  skillId: string;
-  corrupted?: boolean;
-  gemId?: string;
-  nameSpec: string;
-  level: number;
-  quality: number;
-  enabled: boolean;
-  statSetIndex: number;
-  isSupport: boolean;
-  skillMinion?: string;
-  skillMinionSkill?: number;
-}
-
-export interface ParsedSkillGroup {
-  id: string;
-  label: string;
-  slot?: string;
-  source?: string;
-  enabled: boolean;
-  includeInFullDps?: boolean;
-  mainActiveSkill: number;
-  sets?: [boolean, boolean, boolean];
-  gems: ParsedGemMeta[];
-}
+export type { ParsedGemMeta, ParsedSkillGroup } from "../../../packages/sdk/src/index";
 
 export interface ParsedItemMeta {
   id: string;
@@ -103,19 +79,10 @@ export interface WeaponSetHandSlots {
 }
 
 export interface ParsedBuildMeta {
-  className: string;
-  ascendancyName: string;
-  level: number;
-  mainSocketGroup: number;
-  notes: string;
-  hasNativeInputs?: boolean;
-  skillGroups: ParsedSkillGroup[];
   items: ParsedItemMeta[];
   slotItemIds: Partial<Record<PaperSlotId, string>>;
   weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots];
   jewelSocketItemIds: Record<number, string>;
-  weaponSetNodes: [number[], number[], number[]];
-  activeWeaponSet: 1 | 2 | 3;
 }
 
 export const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {

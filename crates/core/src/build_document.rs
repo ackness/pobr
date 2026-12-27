@@ -1,4 +1,6 @@
-//! Active stage shared by PoB2 and Build Planner exchange.
+//! Active stage shared by PoB2, WeGame and Build Planner exchange.
+mod skills;
+
 use crate::build_code::{SLOTS, base_matches_pat};
 use crate::{BuildSpec, ConditionKey as C, GamePack, LocalePack, SlotKind};
 use serde::{Deserialize, Serialize};
@@ -119,13 +121,51 @@ impl Gem {
             self.name_spec = self
                 .gem_id
                 .as_ref()
-                .and_then(|id| pack.base_items.iter().find(|b| &b.id == id))
+                .and_then(|id| pack.base_item(id))
                 .map_or_else(|| self.skill_id.clone(), |b| b.name.clone());
         }
     }
 }
 
+impl BuildSpec {
+    /// Real characters have level-based pools and no example weapon. Gear supplies its own implicits.
+    pub(crate) fn imported(level: u8, class_name: String) -> Self {
+        Self {
+            level,
+            class_name,
+            base_life: 28.0 + f64::from(level) * 12.0,
+            base_mana: 34.0 + f64::from(level) * 4.0,
+            weapons: Vec::new(),
+            skip_base_implicits: true,
+            scenario: crate::ScenarioInput {
+                base_resistance_penalty: -60.0,
+                apply_crit_average: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
 impl BuildMeta {
+    pub(crate) fn summary(
+        &self,
+        build: &BuildSpec,
+        main_skill: String,
+        counts: (usize, usize),
+    ) -> crate::ImportSummary {
+        crate::ImportSummary {
+            decoded_item_packets: counts.0,
+            unmatched_item_lines: counts.1,
+            level: build.level,
+            class_name: build.class_name.clone(),
+            ascendancy_name: self.ascendancy_name.clone(),
+            main_skill,
+            passive_count: build.allocated_passives.len(),
+            equipped_bases_count: build.equipped_bases.len(),
+        }
+    }
+
     pub(crate) fn add_group(&mut self, gem: Gem) -> &mut SkillGroup {
         self.skill_groups.push_mut(SkillGroup {
             id: format!("grp_{}", self.skill_groups.len() + 1),
@@ -236,9 +276,7 @@ impl BuildMeta {
         let mut used = std::collections::BTreeSet::new();
         for (kind, id) in &b.equipped_bases {
             let base = pack
-                .base_items
-                .iter()
-                .find(|v| &v.id == id)
+                .base_item(id)
                 .ok_or_else(|| format!("unknown base {id}"))?;
             let Some(slot) = SLOTS
                 .iter()

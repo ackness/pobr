@@ -322,14 +322,43 @@ export interface ImportSummary {
   unmatched_item_lines: number;
 }
 
-export interface ImportedBuild {
-  build: Record<string, unknown>;
+export interface ParsedGemMeta {
+  skillId: string;
+  corrupted?: boolean;
+  gemId?: string;
+  nameSpec: string;
+  level: number;
+  quality: number;
+  enabled: boolean;
+  statSetIndex: number;
+  isSupport: boolean;
+  skillMinion?: string;
+  skillMinionSkill?: number;
+}
+
+export interface ParsedSkillGroup {
+  id: string;
+  label: string;
+  slot?: string;
+  source?: string;
+  enabled: boolean;
+  includeInFullDps?: boolean;
+  mainActiveSkill: number;
+  sets?: [boolean, boolean, boolean] | null;
+  gems: ParsedGemMeta[];
+}
+
+export interface ImportedBuild<T = Record<string, unknown>> {
+  build: T;
   summary: ImportSummary;
   meta: Record<string, unknown> & {
     mainSocketGroup: number;
     activeWeaponSet: 1 | 2 | 3;
     hasNativeInputs: boolean;
-    skillGroups: Record<string, unknown>[];
+    name: string;
+    notes: string;
+    plannerSource?: string | null;
+    skillGroups: ParsedSkillGroup[];
     weaponSetNodes: [number[], number[], number[]];
     slotItemIds?: Record<string, string>;
     vaultItems?: Record<string, string>;
@@ -374,6 +403,8 @@ export interface PobrWasmBindings {
   decodeItemText(text: string, localeJson: string, slotJson: string): string;
   decodeBuildCode(code: string): string;
   importBuildCode(code: string): string;
+  importPlannerFile(json: string): string;
+  importWeGameJson(json: string): string;
   closeSession(sessionId: number): boolean;
 }
 
@@ -478,7 +509,15 @@ export class PobrClient {
   }
 
   importBuildCode(code: string): ImportedBuild {
-    return JSON.parse(this.wasm.importBuildCode(code)) as ImportedBuild;
+    return JSON.parse(this.wasm.importBuildCode(code));
+  }
+
+  importPlannerFile(json: string): ImportedBuild {
+    return JSON.parse(this.wasm.importPlannerFile(json));
+  }
+
+  importWeGameJson(json: string): ImportedBuild {
+    return JSON.parse(this.wasm.importWeGameJson(json));
   }
 }
 

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { importStage } from "./importBuild";
+import { createBlankBuild } from "./presets";
 import { shareKey } from "../../public/_worker.js";
 import { buildCodeTarget } from "../../public/build-import.mjs";
 import {
   isBuildShortLink,
   isWeGameShareUrl,
   parseWeGameJsonBundle,
-  parseWeGameMetadata,
   type WeGameBundle,
 } from "./wegameMeta";
 
@@ -35,7 +36,7 @@ describe("WeGame & shortlink URL detection", () => {
     );
   });
 
-  test("extracts UI metadata from WeGame PoE2 1.0 object-format mods and jewel slots", () => {
+  test("extracts UI metadata from WeGame PoE2 1.0 object-format mods and jewel slots", async () => {
     const bundle: WeGameBundle = {
       format: "wegame",
       version: 1,
@@ -76,8 +77,18 @@ describe("WeGame & shortlink URL detection", () => {
       ],
     };
     expect(parseWeGameJsonBundle(JSON.stringify(bundle))).not.toBeNull();
-    const meta = parseWeGameMetadata(
-      bundle,
+    const { nextStage: meta } = await importStage(
+      JSON.stringify(bundle),
+      { async importWeGameJson() {
+        return {
+          build: createBlankBuild("Duelist"),
+          summary: { class_name: "Duelist", ascendancy_name: "Knight", level: 99, main_skill: "SquireCompanionPlayer" },
+          meta: {
+            mainSocketGroup: 1, activeWeaponSet: 2, weaponSetNodes: [[101], [202], []],
+            skillGroups: [{ id: "squire", gems: [{ skillId: "SquireCompanionPlayer" }, { isSupport: true }] }],
+          },
+        };
+      } },
       {
         raw: {
           meta: { schema_version: 1, game_patch: "1.0.1.2.2", realm: "international", facts_sha256: "" },
@@ -96,13 +107,15 @@ describe("WeGame & shortlink URL detection", () => {
         supportSkills: [],
         buffSkills: [],
       },
-      { class_name: "Duelist", ascendancy_name: "Knight", level: 99, main_skill: "SquireCompanionPlayer" },
+      (id) => id, "Test",
     );
     expect(meta.slotItemIds.bodyarmour).toBe("wg_eq_1");
-    expect(meta.items[0].modLines?.[0].isBonded).toBe(true);
-    expect(meta.items[0].modLines?.some((m) => m.sources.includes("fractured"))).toBe(true);
-    expect(meta.items[0].modLines?.some((m) => m.sources.includes("crafted"))).toBe(true);
+    expect(meta.vaultItems[0].modLines?.[0].isBonded).toBe(true);
+    expect(meta.vaultItems[0].modLines?.some((m) => m.sources.includes("fractured"))).toBe(true);
+    expect(meta.vaultItems[0].modLines?.some((m) => m.sources.includes("crafted"))).toBe(true);
     expect(meta.jewelSocketItemIds[41263]).toBe("wg_jewel_1");
+    expect(meta.activeWeaponSet).toBe(2);
+    expect(meta.activeSkillGroupId).toBe("squire");
     expect(meta.skillGroups[0].gems).toHaveLength(2);
     expect(meta.weaponSetNodes[0]).toEqual([101]);
     expect(meta.weaponSetNodes[1]).toEqual([202]);

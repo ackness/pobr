@@ -103,9 +103,9 @@ export const messages = {
     "貼上 PoB2 代碼、分享連結、WeGame 資料或 .build 內容…",
   ],
   "library.importHint": [
-    "Supports PoB2, WeGame, pobb.in, poe.ninja, poe2db and maxroll. Planner .build files start at level 1 and store equipment as hints only.",
-    "支持 PoB2、WeGame、pobb.in、poe.ninja、poe2db 和 maxroll。游戏内 .build 导入后角色为 1 级，装备仅作为建议保存。",
-    "支援 PoB2、WeGame、pobb.in、poe.ninja、poe2db 和 maxroll。匯入遊戲內 .build 後角色為 1 級，裝備僅作為建議儲存。",
+    "PoB2, pobb.in, poe.ninja, poe2db and maxroll links are supported. After WeGame import, check combat settings and Squire gear. A .build starts at level 1 with gear suggestions only.",
+    "支持 PoB2、pobb.in、poe.ninja、poe2db 和 maxroll。导入 WeGame 后请补充战斗配置和侍从装备。导入 .build 后角色为 1 级，装备仅作为建议保存。",
+    "支援 PoB2、pobb.in、poe.ninja、poe2db 和 maxroll。匯入 WeGame 後請補上戰鬥設定和侍從裝備。匯入 .build 後角色為 1 級，裝備僅作為建議儲存。",
   ],
   "library.importAction": ["Import", "导入", "匯入"],
   "library.importModeLabel": ["Import into:", "导入方式：", "匯入方式："],

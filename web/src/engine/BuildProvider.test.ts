@@ -339,7 +339,7 @@ const bundle = {
   jewel_data: [],
   skills: [
     { baseType: "First" },
-    { baseType: "Second", socketedItems: [{ baseType: "SupportTest", support: true }] },
+    { baseType: "中文名称", properties: [{ type: 5, values: [["21", 0]] }], socketedItems: [{ baseType: "SupportTest", support: true }] },
   ],
 };
 
@@ -350,7 +350,10 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     ? ["1", "2", "import_item_1_0"]
     : ["wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"];
   const imported = {
-    meta: isPob ? pobMeta : undefined,
+    meta: isPob ? pobMeta : {
+      ...pobMeta,
+      skillGroups: pobMeta.skillGroups.map((g) => ({...g, includeInFullDps: false})),
+    },
     build: {
       ...createBlankBuild(),
       skill_level: ["First", 20],
@@ -425,13 +428,12 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     linked_supports: ["SupportTest"],
     scenario: { conditions: ["weapon_set_two"] },
   });
-  if (isPob)
-    expect(selected).toMatchObject({
-      skill_quality: 17,
-      skill_corrupted: true,
-      skill_set_index: 1,
-      linked_support_levels: [["SupportTest", 3]],
-    });
+  expect(selected).toMatchObject({
+    skill_quality: 17,
+    skill_corrupted: true,
+    skill_set_index: 1,
+    linked_support_levels: [["SupportTest", 3]],
+  });
   expect(tabs.a.evalReport?.metrics.combined_dps).toBe(123.75);
   for (const text of ["7.21", "145%", "120%", "58%", "31%", en["charm.freeze"]]) {
     expect(app.container.textContent).toContain(text);

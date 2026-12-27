@@ -81,11 +81,13 @@ Load a game pack and its English locale pack for ascendancy names. The following
 {"op":"import_planner_file","json":"{\"name\":\"Act 2\",\"passives\":[],\"skills\":[],\"inventory_slots\":[]}"}
 ```
 
-PoB2 imports (`import_build_code` over stdio and `importBuildCode` in WASM) return `build`, `summary` and `meta`. Keep `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
+The [SDK](../packages/sdk/src/index.ts) and WASM share three import methods. Pass a PoB2 code to `importBuildCode`, raw Planner text to `importPlannerFile`, or a WeGame JSON string to `importWeGameJson` after loading the China locale. Use `import_build_code`, `import_planner_file` or `import_wegame` over stdio. Keep the returned `meta` with `build` and `summary`. Read gem levels, IDs and the main group from `meta.skillGroups` and `meta.mainSocketGroup`. The latter is one-based, with zero for no selection.
+
+For PoB2, use `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
 
 The [one-shot CLI](user-guide.md#use-the-cli) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. You can repeat `--locale-pack`. Each locale must match the game pack. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
 
-WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. Pass raw planner text to `importPlannerFile` and retain the returned `meta` alongside `build` for subsequent exports. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
+WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
 
 ## Where changes belong
 

@@ -32,7 +32,7 @@ fn csv(ids: impl Iterator<Item = u32>) -> String {
     ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",")
 }
 
-pub(crate) fn write_skills(xml: &mut String, m: &BuildMeta) {
+fn write_skills(xml: &mut String, m: &BuildMeta) {
     xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1">"#);
     for group in &m.skill_groups {
         let [a, b, c] = group.sets.unwrap_or([true; 3]);

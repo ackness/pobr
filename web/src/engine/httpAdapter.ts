@@ -1,5 +1,5 @@
-import type { PobImport } from "./buildExchange";
 import type {
+  ImportedBuild,
   BatchEvalResult,
   SimulationPatch,
   BuildSpec,
@@ -133,7 +133,7 @@ export class HttpEngineAdapter implements EngineAdapter {
   importBuildCode(
     code: string,
     signal?: AbortSignal,
-  ): Promise<PobImport> {
+  ): Promise<ImportedBuild> {
     return this.post("/api/import-code", { code }, signal);
   }
 

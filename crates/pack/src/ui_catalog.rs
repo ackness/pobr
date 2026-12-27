@@ -416,11 +416,8 @@ pub(crate) fn compile_ui_catalog_from_zip(
         };
         let has_t = |k: &str| ss.skill_types.iter().any(|t| t.eq_ignore_ascii_case(k));
         let is_curse = has_t("AppliesCurse");
-        let is_buff = !ss.is_support
-            && (has_t("Herald")
-                || has_t("Banner")
-                || has_t("Aura")
-                || (has_t("Buff") && has_t("Persistent")));
+        let is_buff =
+            !is_curse && ss.is_buff(pack.skill_level_slice(&ss.effect_id, 0).first(), true);
         let is_minion = !ss.is_support && (has_t("CreatesMinion") || has_t("Minion"));
         skills.push(UiSkillEntry {
             id: ss.effect_id.clone(),

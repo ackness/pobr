@@ -1,6 +1,6 @@
-export { ARROWS, CHARM_EVENTS, type ProjectilePath } from "../../../packages/sdk/src/index";
-import type { CharmEvent, ProjectilePath, EvalReport as SdkReport } from "../../../packages/sdk/src/index";
-import type { BuildDocument, PlannerExport, PlannerImport, PobImport } from "./buildExchange";
+export { ARROWS, CHARM_EVENTS, type ProjectilePath, type ImportSummary } from "../../../packages/sdk/src/index";
+import type { CharmEvent, ProjectilePath, EvalReport as SdkReport, ImportedBuild as SdkImport } from "../../../packages/sdk/src/index";
+import type { BuildDocument, PlannerExport } from "./buildExchange";
 
 // Generated from core by bun scripts/sync-metric-ids.ts.
 export type MetricId =
@@ -656,21 +656,7 @@ export interface PlanRequest {
   top_k: number;
 }
 
-export interface ImportSummary {
-  level: number;
-  class_name: string;
-  ascendancy_name: string;
-  main_skill: string;
-  passive_count: number;
-  equipped_bases_count: number;
-  decoded_item_packets: number;
-  unmatched_item_lines: number;
-}
-
-export interface ImportedBuild {
-  build: BuildSpec;
-  summary: ImportSummary;
-}
+export type ImportedBuild = SdkImport<BuildSpec>;
 
 export interface DecodeCandidate {
   stat_ids: string[];
@@ -723,8 +709,8 @@ export interface EngineAdapter {
   importBuildCode(
     code: string,
     signal?: AbortSignal,
-  ): Promise<PobImport>;
-  importPlannerFile?(rawJson: string): Promise<PlannerImport>;
+  ): Promise<ImportedBuild>;
+  importPlannerFile?(rawJson: string): Promise<ImportedBuild>;
   exportPlannerFile?(doc: BuildDocument): Promise<PlannerExport>;
   exportBuildCode?(doc: BuildDocument): Promise<string>;
   importWeGameJson?(

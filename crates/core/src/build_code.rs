@@ -15,7 +15,7 @@ use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
-use crate::resolve::{PktLog, UnsupLog, global_slot, has_ci};
+use crate::resolve::{PktLog, UnsupLog, global_slot};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
 
@@ -176,16 +176,8 @@ pub(crate) fn import_build_xml(
         }
     }
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"))?;
-    let mut build = BuildSpec {
-        level: decoded.level,
-        class_name: decoded.class_name.clone(),
-        base_life: 28.0 + f64::from(decoded.level) * 12.0,
-        base_mana: 34.0 + f64::from(decoded.level) * 4.0,
-        weapons: Vec::new(),
-        skip_base_implicits: true,
-        allocated_passives: decoded.passive_nodes,
-        ..BuildSpec::default()
-    };
+    let mut build = BuildSpec::imported(decoded.level, decoded.class_name);
+    build.allocated_passives = decoded.passive_nodes;
     let spec = root.active_spec()?;
     let native = root.unique_child("PoBR")?;
     parse_attribute_overrides(spec, &mut build.passive_attribute_choices, &mut unsup);
@@ -213,7 +205,7 @@ pub(crate) fn import_build_xml(
     build.use_max_charges = use_max_charges;
     let mut meta = BuildMeta {
         notes: decoded.notes,
-        ascendancy_name: decoded.ascendancy_name.clone(),
+        ascendancy_name: decoded.ascendancy_name,
         has_native_inputs: native.is_some(),
         ..Default::default()
     };
@@ -225,10 +217,6 @@ pub(crate) fn import_build_xml(
         &mut build,
         &mut meta,
     )?;
-    meta.active_weapon_set = (eff_ws + 1) as u8;
-    if let Some(ck) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(eff_ws) {
-        build.scenario.conditions.insert(*ck);
-    }
     let mut seen_item_ids = BTreeSet::new();
     let (equipped_slots, slot_jewels, squire_slots, equip_jewels, active_flasks) =
         parse_equipped_slots(
@@ -670,17 +658,8 @@ pub(crate) fn import_build_xml(
     meta.slot_item_ids
         .retain(|_, id| meta.vault_items.contains_key(id));
     Ok(ImportedBuild {
+        summary: meta.summary(&build, main_skill_name, counts),
         meta: Some(meta),
-        summary: ImportSummary {
-            decoded_item_packets: counts.0,
-            unmatched_item_lines: counts.1,
-            level: decoded.level,
-            class_name: decoded.class_name,
-            ascendancy_name: decoded.ascendancy_name,
-            main_skill: main_skill_name,
-            passive_count: build.allocated_passives.len(),
-            equipped_bases_count: build.equipped_bases.len(),
-        },
         build,
     })
 }
@@ -1344,11 +1323,7 @@ fn parse_pob_config(
     unsup: &mut Vec<UnsupportedEntry>,
 ) -> Result<ParsedPobConfig, String> {
     use {ConditionKey as C, ScenarioVar as V};
-    let mut sc = crate::calc::ScenarioInput {
-        base_resistance_penalty: -60.0,
-        apply_crit_average: true,
-        ..Default::default()
-    };
+    let mut sc = std::mem::take(&mut build.scenario);
     let (mut bonded, mut in_demon_form) = (false, true);
     let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"))? else {
         return Ok((sc, bonded, Vec::new(), [false; 3], in_demon_form));
@@ -1868,8 +1843,9 @@ fn parse_skills(
             )
         })
     });
+    meta.active_weapon_set = raw_ws + 1;
     let Some(skill_set) = root.active_set(("Skills", "activeSkillSet", "SkillSet"))? else {
-        return Ok((String::new(), raw_ws));
+        return Ok(meta.project_skills(build, pack, None, in_demon_form));
     };
     let is_sup = |sid: &str| {
         !sid.is_empty()
@@ -1878,16 +1854,8 @@ fn parse_skills(
                 .unwrap_or_else(|| sid.starts_with("Support") || sid.contains("SupportPlayer"))
     };
 
-    struct SkillGroup {
-        sets: [bool; 3],
-        chosen: Option<usize>,
-        oob_main: Option<usize>,
-        chosen_override: Option<Gem>,
-        supports: Vec<(String, Option<u16>)>,
-        gems: Vec<Gem>,
-        missing: Vec<(String, &'static str)>,
-    }
-    let mut skills = Vec::<SkillGroup>::new();
+    let mut issues = Vec::new();
+    let mut implicit_levels = BTreeMap::<usize, BTreeSet<String>>::new();
     for (gi, snode) in skill_set.children("Skill").enumerate() {
         let mut flag = |a: &str, d: bool| match snode.attr(a) {
             None => d,
@@ -1904,15 +1872,14 @@ fn parse_skills(
             flag("set2", true),
         );
         let mask = [s1, s2, flag("set3", s1 && s2)];
-        let sets = if en { mask } else { [false; 3] };
-        let (mut main_idx, mut oob_main) = (None, None);
-        let (mut gems, mut supports, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+        let mut main_idx = 1;
+        let mut missing = Vec::new();
         if let Some(s) = snode.non_nil("mainActiveSkill") {
             match s.parse::<std::num::NonZeroUsize>() {
-                Ok(v) => main_idx = Some(v.get()),
+                Ok(v) => main_idx = v.get(),
                 Err(_) => {
                     missing.push((s.to_owned(), "invalid_main_active_skill"));
-                    oob_main = Some(0);
+                    main_idx = 0;
                 }
             }
         }
@@ -1925,7 +1892,7 @@ fn parse_skills(
                 source: snode.attr("source").map(str::to_owned),
                 enabled: en,
                 include_in_full_dps: snode.attr("includeInFullDPS") == Some("true"),
-                main_active_skill: main_idx.unwrap_or(1),
+                main_active_skill: main_idx,
                 sets: Some(mask),
                 gems: Vec::new(),
             });
@@ -2002,7 +1969,13 @@ fn parse_skills(
             } else {
                 0
             };
-            let gem = group.gems.push_mut(Gem {
+            if enabled && is_support && raw_lvl.is_none() {
+                implicit_levels
+                    .entry(gi + 1)
+                    .or_default()
+                    .insert(sid.clone());
+            }
+            group.gems.push(Gem {
                 gem_id: gnode.non_nil("gemId").map(str::to_owned),
                 name_spec: if name.is_empty() { sid.clone() } else { name },
                 skill_id: sid,
@@ -2015,256 +1988,29 @@ fn parse_skills(
                 skill_minion_skill: minion_skill,
                 skill_minion: minion.map(str::to_owned),
             });
-            if enabled {
-                if is_support {
-                    supports.push((gem.skill_id.clone(), raw_lvl.map(|_| level)));
-                } else {
-                    gems.push(gem.clone());
-                }
-            }
         }
-        let mut chosen_override = None;
-        let mut chosen = match main_idx.filter(|_| oob_main.is_none()) {
-            Some(mi) if mi <= gems.len() => Some(mi - 1),
-            // PoB2 counts support-granted sub-skills (e.g. Doedre's Undoing -> ChaosFrogExplosionPlayer) in mainActiveSkill.
-            Some(mi) if !gems.is_empty() => {
-                let granted = supports
-                    .iter()
-                    .filter_map(|(id, _)| pack?.primary_skill_set(id))
-                    .flat_map(|ss| &ss.additional_granted_effects)
-                    .nth(mi - gems.len() - 1);
-                if let Some(sid) = granted {
-                    let mut granted = Gem::new(sid, gems[0].level, 0, false);
-                    granted.name_spec.clone_from(sid);
-                    chosen_override = Some(granted);
-                    Some(0)
-                } else {
-                    oob_main = Some(mi);
-                    None
-                }
-            }
-            Some(mi) => {
-                oob_main = (mi > 1).then_some(mi);
-                None
-            }
-            None => (oob_main.is_none() && !gems.is_empty()).then_some(0),
-        };
-        if chosen_override.is_none()
-            && chosen.is_some_and(|i| gems[i].skill_id.starts_with("Meta"))
-            && let Some(i) = gems
-                .iter()
-                .position(|g| !g.skill_id.starts_with("Meta") && !g.skill_id.is_empty())
-        {
-            chosen = Some(i);
-            group.main_active_skill = i + 1;
+        if !missing.is_empty() {
+            issues.push((gi, missing));
         }
-        skills.push(SkillGroup {
-            sets,
-            chosen,
-            oob_main,
-            chosen_override,
-            supports,
-            gems,
-            missing,
-        });
     }
 
-    fn chosen_gem(g: &SkillGroup) -> Option<&Gem> {
-        g.chosen_override.as_ref().or_else(|| g.gems.get(g.chosen?))
-    }
-    let has_skill = |g: &SkillGroup| {
-        g.sets.iter().any(|&b| b)
-            && (g.oob_main.is_some()
-                || chosen_gem(g).is_some_and(|c| !c.name_spec.is_empty() || !c.skill_id.is_empty()))
-    };
-    let chosen_idx = match main_grp {
-        Some(0) => None,
-        Some(mg) if mg > skills.len() => {
-            unsup.log0(
-                "build:mainSocketGroup",
-                mg.to_string(),
-                "invalid_main_socket_group",
-            );
-            None
-        }
-        Some(mg) if has_skill(&skills[mg - 1]) => Some(mg - 1),
-        _ => skills
-            .iter()
-            .position(|g| has_skill(g) && g.sets[raw_ws])
-            .or_else(|| skills.iter().position(has_skill)),
-    };
-    meta.main_socket_group = chosen_idx.map_or(0, |i| i + 1);
-    let eff_ws = chosen_idx
-        .and_then(|i| (!skills[i].sets[raw_ws]).then(|| skills[i].sets.iter().position(|&b| b)))
-        .flatten()
-        .unwrap_or(raw_ws);
-
-    const BUFF_PFX: &str = "base_skill_buff_|base_skill_aura_buff_|archmage_|charge_mastery_|wind_dancer_evasion_|scavenged_plating_armour_|trinity_damage_";
-    let is_buff_stat = |s: &str| BUFF_PFX.split('|').any(|p| s.starts_with(p));
-    let mut seen_buffs = BTreeMap::new();
-    for (i, grp) in skills.iter().enumerate().filter(|(_, g)| g.sets[eff_ws]) {
-        for (mi, (name, r)) in grp.missing.iter().enumerate() {
-            unsup.log0(format!("missing_gem:{i}:{mi}"), name, *r);
-        }
-        let (is_main_grp, mut grp_buffs) = (Some(i) == chosen_idx, Vec::new());
-        if is_main_grp && grp.oob_main.is_some() {
-            continue;
-        }
-        // Track persistent skill groups linked to life-instead-of-spirit reservation supports
-        // independently of active_buffs so non-buff/canary skills still reserve life.
-        let reserves_life = grp.supports.iter().any(|(s, _)| {
-            pack.and_then(|p| p.primary_skill_set(s))
-                .is_some_and(|ss| ss.life_reservation_per_spirit() > 0.0)
-        });
-        if reserves_life && let Some(first_gem) = grp.gems.iter().find(|g| !g.skill_id.is_empty()) {
-            let mut others: Vec<String> = grp.supports.iter().map(|(s, _)| s.clone()).collect();
-            for g in &grp.gems {
-                if !g.skill_id.is_empty() && g.skill_id != first_gem.skill_id {
-                    others.push(g.skill_id.clone());
-                }
-            }
-            if first_gem.corrupted {
-                build.corrupted_buffs.insert(first_gem.skill_id.clone());
-            }
-            build
-                .life_reserved_groups
-                .push((first_gem.skill_id.clone(), first_gem.level, others));
-        }
-        let main_sid = chosen_gem(grp).map_or("", |c| c.skill_id.as_str());
-        // Keep independently projected groups enabled when the selected skill changes.
-        let skip_main = is_main_grp
-            && !pack
-                .and_then(|p| p.primary_skill_set(main_sid))
-                .is_some_and(crate::SkillStatSetRecord::projects_buff);
-        for gem in grp
-            .gems
-            .iter()
-            .filter(|g| !g.skill_id.is_empty() && !(skip_main && g.skill_id == main_sid))
-        {
-            if gem.skill_id == "SquireCompanionPlayer" {
-                build.has_squire = true;
-            }
-            if matches!(gem.skill_id.as_str(), "ThornsPlayer" | "EnemyExplode") {
-                continue;
-            }
-            let Some(p) = pack else {
-                let k = format!("secondary_skill:{i}:{}", gem.skill_id);
-                unsup.log(k, &gem.skill_id, f64::from(gem.level), "missing_game_pack");
-                continue;
-            };
-            let eff_id = gem.skill_id.clone();
-            let Some(ss) = p.primary_skill_set(&eff_id) else {
-                let k = format!("secondary_skill:{i}:{}", gem.skill_id);
-                unsup.log(
-                    k,
-                    &gem.skill_id,
-                    f64::from(gem.level),
-                    "unknown_secondary_skill",
-                );
-                continue;
-            };
-            let t = |k| has_ci(&ss.skill_types, k);
-            let level = p.find_skill_level(&eff_id, 0, gem.level);
-            let is_barrage_buff = t("Buff")
-                && t("EmpowersOtherSkill")
-                && ss.constant("empower_barrage_base_number_of_barrage_repeats") > 0.;
-            let is_demon_form =
-                in_demon_form && ss.has_stat(level, |k| k == crate::resolve::DEMON_DAMAGE);
-            let is_typed = t("CreatesPackCompanion")
-                || t("Herald")
-                || t("AppliesCurse")
-                || t("Banner")
-                || is_barrage_buff
-                || is_demon_form
-                || (t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
-                || (t("Buff") && t("Persistent") && !t("CreatesMinion") && !t("Meta"));
-            if !(is_typed || ss.has_stat(level, is_buff_stat)) {
-                if reserves_life
-                    && gem.quality > 0
-                    && build
-                        .life_reserved_groups
-                        .last()
-                        .is_some_and(|(s, ..)| s == &eff_id)
-                {
-                    build.active_buff_qualities.push((eff_id, gem.quality));
-                }
-                continue;
-            }
-            grp_buffs.push(eff_id.clone());
-            let properties = (gem.level, gem.quality, gem.corrupted);
-            if let Some(&prev) = seen_buffs.get(&eff_id) {
-                if prev != properties {
-                    let k = format!("duplicate_buff:{i}:{eff_id}");
-                    unsup.log(
-                        k,
-                        &eff_id,
-                        f64::from(gem.level),
-                        "conflicting_duplicate_buff",
-                    );
-                }
-                continue;
-            }
-            seen_buffs.insert(eff_id.clone(), properties);
-            if gem.corrupted {
-                build.corrupted_buffs.insert(eff_id.clone());
-            }
-            if gem.quality > 0 {
+    let (name, ws) = meta.project_skills(build, pack, main_grp, in_demon_form);
+    for (i, errors) in issues {
+        if meta.skill_groups[i].active_on(ws) {
+            for (mi, (name, r)) in errors.into_iter().enumerate() {
                 build
-                    .active_buff_qualities
-                    .push((eff_id.clone(), gem.quality));
-            }
-            build.active_buffs.push((eff_id, gem.level));
-        }
-        if !skip_main && let Some(p) = pack {
-            for (si, (sup, _)) in grp.supports.iter().enumerate() {
-                if p.primary_skill_set(sup).is_none() {
-                    unsup.log0(
-                        format!("secondary_support:{i}:{si}:{sup}"),
-                        sup,
-                        "unknown_linked_support",
-                    );
-                } else if !grp_buffs.is_empty() {
-                    for bf in &grp_buffs {
-                        build.active_buff_supports.push((bf.clone(), sup.clone()));
-                    }
-                }
+                    .import_unsupported
+                    .log0(format!("missing_gem:{i}:{mi}"), &name, r);
             }
         }
     }
-    let mut main_name = String::new();
-    if let Some(ci) = chosen_idx {
-        let g = &skills[ci];
-        if let Some(oob) = g.oob_main {
-            if oob > 0 {
-                unsup.log0(
-                    format!("skill_main:{ci}"),
-                    oob.to_string(),
-                    "invalid_main_active_skill",
-                );
-            }
-        } else if let Some(c) = chosen_gem(g) {
-            if !c.skill_id.is_empty() {
-                if c.skill_id == "SquireCompanionPlayer" {
-                    build.has_squire = true;
-                }
-                build.skill_level = Some((c.skill_id.clone(), c.level));
-            }
-            (build.skill_quality, build.skill_set_index) = (c.quality, c.stat_set_index);
-            build.skill_corrupted = c.corrupted;
-            build.active_minion = c
-                .skill_minion
-                .clone()
-                .map(|m| (m, c.level, c.skill_minion_skill.unwrap_or(1)));
-            for (s, l) in &g.supports {
-                build.linked_supports.push(s.clone());
-                if let Some(lv) = *l {
-                    build.linked_support_levels.push((s.clone(), lv));
-                }
-            }
-            main_name.clone_from(&c.name_spec);
-        }
+    // Omitted support levels select the first native row, which can be above level one.
+    if let Some(implicit) = implicit_levels.get(&meta.main_socket_group) {
+        build
+            .linked_support_levels
+            .retain(|(id, _)| !implicit.contains(id));
     }
-    Ok((main_name, eff_ws))
+    Ok((name, ws))
 }
 
 const MAX_XML_DEPTH: usize = 64;

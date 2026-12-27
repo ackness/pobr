@@ -55,7 +55,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
       },
       { ...group, id: "aura", gems: [{ ...gem, skillId: "Aura" }] },
     ],
-    { skillById: new Map([["Aura", { types: ["Aura"] }]]) },
+    { skillById: new Map([["Aura", { types: ["Aura"], is_buff: true }]]) },
   );
   expect(groups.map((g) => g.group.id)).toEqual(["A", "unchecked", "B"]);
   const batch = mock(async () => ({

@@ -124,6 +124,41 @@ impl SkillLevelRecord {
 }
 
 impl SkillStatSetRecord {
+    /// Classify always-on effects, including native level rows that lack the Buff tag.
+    pub fn is_buff(&self, level: Option<&SkillLevelRecord>, in_demon_form: bool) -> bool {
+        if self.is_support {
+            return false;
+        }
+        let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
+        has("CreatesPackCompanion")
+            || has("Herald")
+            || has("AppliesCurse")
+            || has("Banner")
+            || (has("Aura")
+                && !self
+                    .implicit_stats
+                    .iter()
+                    .any(|x| x == "curse_apply_as_aura"))
+            || (has("Buff") && has("Persistent") && !has("CreatesMinion") && !has("Meta"))
+            || (has("Buff")
+                && has("EmpowersOtherSkill")
+                && self.constant("empower_barrage_base_number_of_barrage_repeats") > 0.)
+            || self.has_stat(level, |id| {
+                (in_demon_form && id == crate::resolve::DEMON_DAMAGE)
+                    || [
+                        "base_skill_buff_",
+                        "base_skill_aura_buff_",
+                        "archmage_",
+                        "charge_mastery_",
+                        "wind_dancer_evasion_",
+                        "scavenged_plating_armour_",
+                        "trinity_damage_",
+                    ]
+                    .iter()
+                    .any(|s| id.starts_with(s))
+            })
+    }
+
     pub(crate) fn projects_buff(&self) -> bool {
         self.pack_member.is_some() || self.skill_types.iter().any(|t| t == "Banner")
     }

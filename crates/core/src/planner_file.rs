@@ -1,10 +1,9 @@
 //! Game Build Planner v1. Inventory entries and level ranges are recommendations only.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::build_code::{MAX_DECODED_BYTES, import_build_xml};
+use crate::build_code::MAX_DECODED_BYTES;
 use crate::build_document::Gem;
-use crate::build_export::write_skills;
-use crate::{BuildDocument, BuildMeta, GamePack, ImportedBuild, LocalePack};
+use crate::{BuildDocument, BuildMeta, BuildSpec, GamePack, ImportedBuild, LocalePack};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Deserialize, Serialize)]
@@ -149,7 +148,6 @@ pub fn import_planner_file(
         name: file.name,
         notes: file.description.unwrap_or_default(),
         active_weapon_set: 1,
-        main_socket_group: 1,
         planner_source: Some(raw.to_owned()),
         ..Default::default()
     };
@@ -234,28 +232,16 @@ pub fn import_planner_file(
             g.gems.push(resolve(&s.detail(), true)?);
         }
     }
-    if let Some(index) = m
-        .skill_groups
-        .iter()
-        .position(|g| g.sets.is_none_or(|s| s[0]))
-    {
-        m.main_socket_group = index + 1;
-    } else if let Some(mask) = m.skill_groups.first().and_then(|g| g.sets) {
-        m.active_weapon_set = if mask[1] { 2 } else { 3 };
-    }
-    allocated.extend(&m.weapon_set_nodes[usize::from(m.active_weapon_set - 1)]);
-    // Use the same main-skill, support, buff and weapon-set selection as the PoB importer.
-    let mut xml = String::from("<PathOfBuilding2><Build level=\"1\"/>");
-    write_skills(&mut xml, &m);
-    xml.push_str("</PathOfBuilding2>");
-    let mut imported = import_build_xml(&xml, Some(pack), None)?;
-    imported.meta = None; // PlannerImport carries the original planner metadata.
-    imported.build.class_name = class.clone();
-    imported.summary.class_name = class;
-    imported.summary.ascendancy_name = m.ascendancy_name.clone();
-    imported.summary.passive_count = allocated.len();
-    imported.build.allocated_passives = allocated;
-    imported.build.passive_attribute_choices = choices;
+    let mut build = BuildSpec::imported(1, class);
+    let (main, ws) = m.project_skills(&mut build, Some(pack), None, true);
+    allocated.extend(&m.weapon_set_nodes[ws]);
+    build.allocated_passives = allocated;
+    build.passive_attribute_choices = choices;
+    let imported = ImportedBuild {
+        summary: m.summary(&build, main, (0, 0)),
+        build,
+        meta: None,
+    };
     Ok(PlannerImport { imported, meta: m })
 }
 

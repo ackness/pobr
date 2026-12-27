@@ -87,11 +87,13 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
       calls.push(`decodeBuildCode:${code}`);
       return JSON.stringify({ ok: true });
     },
+    importPlannerFile: (json) => json,
+    importWeGameJson: (json) => json,
     importBuildCode: (code) => {
       calls.push(`importBuildCode:${code}`);
       return JSON.stringify({
         build: { level: 89 },
-        meta: { mainSocketGroup: 1, activeWeaponSet: 2, skillGroups: [], hasNativeInputs: false, weaponSetNodes: [[], [], []] },
+        meta: { name: "", notes: "", mainSocketGroup: 1, activeWeaponSet: 2, skillGroups: [], hasNativeInputs: false, weaponSetNodes: [[], [], []] },
         summary: {
           level: 89,
           class_name: "Warrior",
@@ -144,6 +146,9 @@ describe("@pobr/sdk", () => {
     expect(imported.summary.class_name).toBe("Warrior");
     expect(imported.summary.main_skill).toBe("Infernal Step");
     expect(imported.meta.activeWeaponSet).toBe(2);
+    for (const load of ["importPlannerFile", "importWeGameJson"] as const) {
+      expect(client[load](JSON.stringify(imported))).toEqual(imported);
+    }
     expect(session.evalBatch([[]], ["combined_dps"]).added_unsupported_counts).toEqual([0]);
     expect(session.close()).toBe(true);
     expect(calls.length).toBe(10);

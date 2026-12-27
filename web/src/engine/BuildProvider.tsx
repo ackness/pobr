@@ -85,7 +85,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const stageKey = `${activeBuild.id}:${activeStage.id}`;
 
   const names = useCatalog(locale, build.class_name);
-  const { catalog, localeNames, localizeBase, localizeAscendancy } = names;
+  const { catalog, localizeBase, localizeAscendancy } = names;
   const { adapter, resetAnalysis, evaluation } = useEvaluation(
     build,
     stageKey,
@@ -177,7 +177,6 @@ function useBuildState(adapterOverride?: EngineAdapter) {
         rawInput,
         adapter,
         catalog,
-        localeNames,
         localizeAscendancy,
         t("library.defaultStageName"),
         {
@@ -206,7 +205,6 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       adapter,
       catalog,
       activeStageRef,
-      localeNames,
       localizeAscendancy,
       t,
       updateStage,

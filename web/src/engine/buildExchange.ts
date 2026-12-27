@@ -4,29 +4,12 @@ import type { BuildStageEntry } from "./workspaceStore";
 
 export const MAX_BUILD_BYTES = 4 * 1024 * 1024;
 
-type StageMeta = Pick<
-  ParsedBuildMeta,
-  "notes" | "skillGroups" | "mainSocketGroup" | "weaponSetNodes" | "activeWeaponSet"
->;
-
-export interface PlannerImport extends ImportedBuild {
-  meta: StageMeta & { name: string; plannerSource: string };
-}
-
-export interface PobImport extends ImportedBuild {
-  meta: StageMeta & {
-    hasNativeInputs: boolean;
-    vaultItems?: Record<string, string>;
-    slotItemIds?: Record<string, string>;
-  };
-}
-
 function weaponSetForSlot(slot: string) {
   return slot.endsWith("Swap") ? 2 : slot.endsWith("Set 3") ? 3 : 1;
 }
 
 // Only translate PoB slot names and format item text. Core selected the active set and groups.
-export function pobStageMetadata({ summary, meta }: PobImport): ParsedBuildMeta {
+export function pobStageMetadata({ meta }: ImportedBuild): ParsedBuildMeta {
   const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
   const jewelSocketItemIds: Record<number, string> = {};
@@ -47,10 +30,6 @@ export function pobStageMetadata({ summary, meta }: PobImport): ParsedBuildMeta 
     slots.set(id, paper);
   }
   return {
-    ...meta,
-    className: summary.class_name,
-    ascendancyName: summary.ascendancy_name,
-    level: summary.level,
     slotItemIds,
     weaponSetSlotIds,
     jewelSocketItemIds,

@@ -79,7 +79,7 @@ test("PoB import uses the engine's active hands, group and rewards, including an
       return { build, meta, summary: { class_name: "Witch", level: 80 } };
     },
   };
-  const load = async () => (await importStage("opaque", adapter, null, {}, (id) => id, "Test")).nextStage;
+  const load = async () => (await importStage("opaque", adapter, null, (id) => id, "Test")).nextStage;
   const stage = await load();
   expect(stage).toMatchObject({
     activeWeaponSet: 3, weaponSetNodes: meta.weaponSetNodes, activeSkillGroupId: "second",

@@ -1,0 +1,230 @@
+//! Project enabled groups once. Importers only decode their file format and select a preferred group.
+use super::{BuildMeta, Gem, SkillGroup};
+use crate::resolve::UnsupLog;
+use crate::{BuildSpec, ConditionKey, GamePack};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+impl SkillGroup {
+    pub(crate) fn active_on(&self, ws: usize) -> bool {
+        self.enabled && self.sets.is_none_or(|s| s[ws])
+    }
+
+    fn enabled(&self, support: bool) -> impl Iterator<Item = &Gem> {
+        self.gems
+            .iter()
+            .filter(move |g| g.enabled && g.is_support == support)
+    }
+
+    // PoB numbers effects granted by supports after the active gems.
+    fn main(&self, pack: Option<&GamePack>) -> Option<Cow<'_, Gem>> {
+        let i = self.main_active_skill.checked_sub(1)?;
+        if let Some(gem) = self.enabled(false).nth(i) {
+            return Some(Cow::Borrowed(gem));
+        }
+        let first = self.enabled(false).next()?;
+        let id = self
+            .enabled(true)
+            .filter_map(|s| pack?.primary_skill_set(&s.skill_id))
+            .flat_map(|s| &s.additional_granted_effects)
+            .nth(i - self.enabled(false).count())?;
+        let mut gem = Gem::new(id, first.level, 0, false);
+        gem.name_spec.clone_from(id);
+        Some(Cow::Owned(gem))
+    }
+
+    fn normalize_selection(&mut self) {
+        if self
+            .enabled(false)
+            .nth(self.main_active_skill.saturating_sub(1))
+            .is_some_and(|g| g.skill_id.starts_with("Meta"))
+            && self.main_active_skill > 0
+        {
+            let other = self
+                .enabled(false)
+                .position(|g| !g.skill_id.starts_with("Meta") && !g.skill_id.is_empty());
+            if let Some(i) = other {
+                self.main_active_skill = i + 1;
+            }
+        }
+    }
+}
+
+impl BuildMeta {
+    pub(crate) fn project_skills(
+        &mut self,
+        b: &mut BuildSpec,
+        pack: Option<&GamePack>,
+        requested: Option<usize>,
+        in_demon_form: bool,
+    ) -> (String, usize) {
+        let raw = usize::from(self.active_weapon_set - 1);
+        let groups = &mut self.skill_groups;
+        for g in groups.iter_mut() {
+            g.normalize_selection();
+        }
+        let available = |g: &SkillGroup| {
+            g.enabled
+                && g.sets.is_none_or(|s| s.contains(&true))
+                && (g.main_active_skill != 1
+                    || g.enabled(false)
+                        .next()
+                        .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
+        };
+        let issues = &mut b.import_unsupported;
+        let selected = match requested {
+            Some(0) => None,
+            Some(i) if i > groups.len() => {
+                issues.log0(
+                    "build:mainSocketGroup",
+                    i.to_string(),
+                    "invalid_main_socket_group",
+                );
+                None
+            }
+            Some(i) if available(&groups[i - 1]) => Some(i - 1),
+            _ => groups
+                .iter()
+                .position(|g| g.active_on(raw) && available(g))
+                .or_else(|| groups.iter().position(available)),
+        };
+        self.main_socket_group = selected.map_or(0, |i| i + 1);
+        let ws = selected
+            .and_then(|i| groups[i].sets)
+            .filter(|sets| !sets[raw])
+            .and_then(|sets| sets.iter().position(|&b| b))
+            .unwrap_or(raw);
+        self.active_weapon_set = (ws + 1) as u8;
+        if let Some(&key) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(ws) {
+            b.scenario.conditions.insert(key);
+        }
+        let mut seen = BTreeMap::new();
+        let mut main_name = String::new();
+        for (i, group) in groups.iter().enumerate().filter(|(_, g)| g.active_on(ws)) {
+            let mut skip = None;
+            if selected == Some(i) {
+                let Some(gem) = group.main(pack) else {
+                    if group.main_active_skill > 0 {
+                        issues.log0(
+                            format!("skill_main:{i}"),
+                            group.main_active_skill.to_string(),
+                            "invalid_main_active_skill",
+                        );
+                    }
+                    continue;
+                };
+                main_name.clone_from(&gem.name_spec);
+                let id = &gem.skill_id;
+                if !id.is_empty() {
+                    b.has_squire |= id == "SquireCompanionPlayer";
+                    b.skill_level = Some((id.clone(), gem.level));
+                }
+                b.skill_quality = gem.quality;
+                b.skill_set_index = gem.stat_set_index;
+                b.skill_corrupted = gem.corrupted;
+                b.active_minion = gem
+                    .skill_minion
+                    .clone()
+                    .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
+                for link in group.enabled(true) {
+                    b.linked_supports.push(link.skill_id.clone());
+                    b.linked_support_levels
+                        .push((link.skill_id.clone(), link.level));
+                }
+                if !pack
+                    .and_then(|p| p.primary_skill_set(id))
+                    .is_some_and(crate::SkillStatSetRecord::projects_buff)
+                {
+                    skip = Some(gem);
+                }
+            }
+
+            // A meta gem can own a reservation even when its socketed curses own the buffs.
+            let active = || group.enabled(false).filter(|g| !g.skill_id.is_empty());
+            let owner = active().next().filter(|_| {
+                group.enabled(true).any(|s| {
+                    pack.and_then(|p| p.primary_skill_set(&s.skill_id))
+                        .is_some_and(|s| s.life_reservation_per_spirit() > 0.)
+                })
+            });
+            if let Some(gem) = owner {
+                let others = group
+                    .enabled(true)
+                    .chain(active().skip(1))
+                    .map(|g| g.skill_id.clone())
+                    .collect();
+                b.life_reserved_groups
+                    .push((gem.skill_id.clone(), gem.level, others));
+            }
+
+            let mut buffs = Vec::new();
+            for gem in active() {
+                let id = &gem.skill_id;
+                if skip.as_ref().is_some_and(|g| g.skill_id == *id)
+                    || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode")
+                {
+                    continue;
+                }
+                b.has_squire |= id == "SquireCompanionPlayer";
+                let Some(set) = pack.and_then(|p| p.primary_skill_set(id)) else {
+                    let why = if pack.is_none() {
+                        "missing_game_pack"
+                    } else {
+                        "unknown_secondary_skill"
+                    };
+                    issues.log(
+                        format!("secondary_skill:{i}:{id}"),
+                        id,
+                        f64::from(gem.level),
+                        why,
+                    );
+                    continue;
+                };
+                let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
+                if set.is_buff(level, in_demon_form) {
+                    buffs.push(id);
+                    let props = (gem.level, gem.quality, gem.corrupted);
+                    if let Some(&prev) = seen.get(id) {
+                        if prev != props {
+                            issues.log(
+                                format!("duplicate_buff:{i}:{id}"),
+                                id,
+                                f64::from(gem.level),
+                                "conflicting_duplicate_buff",
+                            );
+                        }
+                        continue;
+                    }
+                    seen.insert(id, props);
+                    b.active_buffs.push((id.clone(), gem.level));
+                } else if owner.is_none_or(|g| g.skill_id != *id) {
+                    continue;
+                }
+                if gem.corrupted {
+                    b.corrupted_buffs.insert(id.clone());
+                }
+                if gem.quality > 0 {
+                    b.active_buff_qualities.push((id.clone(), gem.quality));
+                }
+            }
+            if skip.is_none()
+                && let Some(p) = pack
+            {
+                for (si, link) in group.enabled(true).enumerate() {
+                    let id = &link.skill_id;
+                    if p.primary_skill_set(id).is_none() {
+                        issues.log0(
+                            format!("secondary_support:{i}:{si}:{id}"),
+                            id,
+                            "unknown_linked_support",
+                        );
+                    } else {
+                        b.active_buff_supports
+                            .extend(buffs.iter().map(|&bf| (bf.clone(), id.clone())));
+                    }
+                }
+            }
+        }
+        (main_name, ws)
+    }
+}

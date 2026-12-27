@@ -7,9 +7,9 @@ use pobr_core::{ClipboardDecoder, GamePack, LocalePack, MetricId, Session, impor
 fn load_pack_and_zh() -> Option<(Arc<GamePack>, LocalePack, ClipboardDecoder)> {
     let pack_path = env::var("POBR_NEXT_PACK").ok()?;
     let cn_path = env::var("POBR_NEXT_LOCALE_CN").ok()?;
-    let pack = GamePack::from_json_slice(&fs::read(pack_path).ok()?).ok()?;
-    let zh = LocalePack::from_json_slice(&fs::read(cn_path).ok()?).ok()?;
-    let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[&zh]).ok()?;
+    let pack = GamePack::from_json_slice(&fs::read(pack_path).unwrap()).unwrap();
+    let zh = LocalePack::from_json_slice(&fs::read(cn_path).unwrap()).unwrap();
+    let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[&zh]).unwrap();
     Some((Arc::new(pack), zh, dec))
 }
 
@@ -75,7 +75,9 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
           "baseType": "召唤侍从",
           "typeLine": "召唤侍从",
           "support": false,
-          "properties": [{ "type": 5, "name": "等级", "values": [["20", 0]] }],
+          "corrupted": true,
+          "properties": [{ "type": 5, "name": "等级", "values": [["21", 0]] },
+                         { "name": "由辅助宝石增加", "values": [["+1", 0]] }],
           "socketedItems": [
             { "baseType": "元素大军", "typeLine": "元素大军", "support": true }
           ]
@@ -95,6 +97,19 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
     assert_eq!(imp.summary.class_name, "Duelist");
     assert_eq!(imp.summary.ascendancy_name, "Knight");
     assert_eq!(imp.summary.level, 90);
+    let meta = imp.meta.as_ref().unwrap();
+    assert_eq!((meta.active_weapon_set, meta.main_socket_group), (2, 2));
+    assert_eq!(meta.weapon_set_nodes[1], [34483]);
+    let first = &meta.skill_groups[0].gems;
+    assert_eq!(
+        (first[0].level, first[0].corrupted, first[1].is_support),
+        (20, true, true)
+    );
+    assert_eq!(
+        meta.skill_groups[1].gems[0].skill_id,
+        imp.summary.main_skill
+    );
+    assert_eq!(imp.build.base_life, 1108.);
     assert!(imp.build.has_squire, "Summon Squire detected");
     assert_eq!(
         imp.build.skill_level,

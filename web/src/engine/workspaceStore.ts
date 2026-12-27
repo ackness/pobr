@@ -179,7 +179,7 @@ function validGroup(g: ParsedSkillGroup) {
     Array.isArray(g.gems) && g.gems.every((gem) => isText(gem?.skillId) && isText(gem.nameSpec) &&
       optionalText(gem.gemId) && optionalText(gem.skillMinion) && optionalNumber(gem.skillMinionSkill) &&
       [gem.level, gem.quality, gem.statSetIndex].every(Number.isFinite) &&
-      isBoolean(gem.enabled) && isBoolean(gem.isSupport));
+      (gem.corrupted === undefined || isBoolean(gem.corrupted)) && isBoolean(gem.enabled) && isBoolean(gem.isSupport));
 }
 
 function validStage(s: BuildStageEntry) {
@@ -205,6 +205,7 @@ function validStage(s: BuildStageEntry) {
     optionalList(b.socketed_jewel_anoints, (v) => indexedPair(v) && integers(v[1])) &&
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
+    (b.skill_corrupted === undefined || isBoolean(b.skill_corrupted)) && optionalList(b.corrupted_buffs, isText) &&
     optionalList(b.linked_supports, isText) && optionalList(b.active_buff_supports, stringPair) &&
     [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&

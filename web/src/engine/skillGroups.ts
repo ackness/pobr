@@ -8,17 +8,7 @@ import type { UpdateStage } from "./useWorkspace";
 /** Returns true when a skill acts as a persistent buff, aura, herald, banner, or curse in `active_buffs`. */
 export function isBuffLikeSkill(skillId: string, catalog: CatalogIndex | null): boolean {
   const entry = catalog?.skillById.get(skillId);
-  if (!entry || entry.is_support) return false;
-  const types = entry.types ?? [];
-  if (types.includes("CreatesPackCompanion")) return true;
-  if (types.includes("Meta") || types.includes("CreatesMinion")) return false;
-  return (
-    types.includes("Herald") ||
-    types.includes("AppliesCurse") ||
-    types.includes("Banner") ||
-    types.includes("Aura") ||
-    (types.includes("Buff") && types.includes("Persistent"))
-  );
+  return !!(entry?.is_buff || entry?.is_curse);
 }
 
 type Group = ParsedSkillGroup | null | undefined;

@@ -4,12 +4,13 @@
 //! `zh-CN` item/jewel lines directly through [`ClipboardDecoder`] + [`LocalePack`]
 //! and resolves bases, gems, passives, and `PassiveJewel_<n>` sockets from [`GamePack`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::build_code::{ImportSummary, ImportedBuild, is_redundant_local_header_stat};
+use crate::build_code::{ImportedBuild, is_redundant_local_header_stat};
+use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::locale::LocalePack;
@@ -210,38 +211,19 @@ fn leading_f64(raw: &str) -> Option<f64> {
 }
 
 fn prop_num(item: &Value, prop_type: u64) -> Option<f64> {
-    item.get("properties")?.as_array()?.iter().find_map(|p| {
-        (p.get("type").and_then(Value::as_u64) == Some(prop_type))
-            .then(|| {
-                p.get("values")?
-                    .as_array()?
-                    .first()?
-                    .as_array()?
-                    .first()?
-                    .as_str()
-                    .and_then(leading_f64)
-            })
-            .flatten()
-    })
+    item["properties"]
+        .as_array()?
+        .iter()
+        .filter(|p| p["type"].as_u64() == Some(prop_type))
+        .find_map(|p| leading_f64(p["values"][0][0].as_str()?))
 }
 
 fn support_granted_level_bonus(item: &Value) -> u16 {
-    let Some(props) = item.get("properties").and_then(Value::as_array) else {
-        return 0;
-    };
-    for p in props {
+    for p in item["properties"].as_array().into_iter().flatten() {
         let name = clean_wegame_text(str_field(p, "name"));
         if name.contains("由辅助宝石增加") || name.to_ascii_lowercase().contains("from support")
         {
-            if let Some(n) = p
-                .get("values")
-                .and_then(Value::as_array)
-                .and_then(|vs| vs.first())
-                .and_then(Value::as_array)
-                .and_then(|v| v.first())
-                .and_then(Value::as_str)
-                .and_then(leading_f64)
-            {
+            if let Some(n) = p["values"][0][0].as_str().and_then(leading_f64) {
                 return n.clamp(0.0, 20.0) as u16;
             }
             if let Some(n) = name
@@ -699,16 +681,11 @@ fn pick_active_weapon_set(equipments: &[Value]) -> u8 {
     }
 }
 
-fn is_buff_or_curse(pack: &GamePack, effect_id: &str) -> bool {
-    let Some(ss) = pack.primary_skill_set(effect_id) else {
-        return false;
-    };
-    let t = |k| has_ci(&ss.skill_types, k);
-    t("Herald")
-        || t("AppliesCurse")
-        || t("Banner")
-        || (t("Aura") && !ss.implicit_stats.iter().any(|x| x == "curse_apply_as_aura"))
-        || (t("Buff") && t("Persistent") && !t("CreatesMinion") && !t("Meta"))
+fn item_name(item: &Value) -> &str {
+    match str_field(item, "baseType") {
+        "" => str_field(item, "typeLine"),
+        name => name,
+    }
 }
 
 /// Imports a WeGame share JSON bundle (`{ "format": "wegame", "version": 1, ... }`)
@@ -721,7 +698,7 @@ pub fn import_wegame_json(
 ) -> Result<ImportedBuild, String> {
     (raw_json.len() <= MAX_WEGAME_BYTES)
         .ok_or_else(|| format!("wegame payload exceeds {MAX_WEGAME_BYTES} bytes"))?;
-    let share: WeGameShare =
+    let mut share: WeGameShare =
         serde_json::from_str(raw_json).map_err(|e| format!("invalid wegame json: {e}"))?;
     (share.format == "wegame").ok_or_else(|| format!("unexpected format '{}'", share.format))?;
     (share.version == 1).ok_or_else(|| format!("unsupported wegame version {}", share.version))?;
@@ -731,32 +708,29 @@ pub fn import_wegame_json(
     let level = share.role.level.clamp(1, 100) as u8;
     let active_ws = pick_active_weapon_set(&share.equipments);
 
-    let mut build = BuildSpec {
-        level,
-        class_name: class_name.clone(),
+    let mut build = BuildSpec::imported(level, class_name);
+    let mut meta = BuildMeta {
+        active_weapon_set: active_ws,
+        ascendancy_name,
+        weapon_set_nodes: ["set1", "set2", "set3"].map(|k| {
+            share
+                .talent_tree
+                .specialisations
+                .remove(k)
+                .unwrap_or_default()
+        }),
         ..Default::default()
     };
-    build.scenario.apply_crit_average = true;
-    build.scenario.base_resistance_penalty = -60.0;
     build.scenario.enemy_level = Some(82);
     build.scenario.enemy_resists = [0.0, 50.0, 50.0, 50.0, 0.0];
     build
         .scenario
         .conditions
         .insert(ConditionKey::EnemyRareOrUnique);
-    if active_ws == 1 {
-        build.scenario.conditions.insert(ConditionKey::WeaponSetOne);
-    } else if active_ws == 2 {
-        build.scenario.conditions.insert(ConditionKey::WeaponSetTwo);
-    }
-
-    // 1. Passive tree: hashes + active weapon-set specialisation + skill_overrides.
-    let mut alloc_set: BTreeSet<u32> = share.talent_tree.hashes.iter().copied().collect();
-    let spec_key = format!("set{active_ws}");
-    if let Some(ws_nodes) = share.talent_tree.specialisations.get(&spec_key) {
-        alloc_set.extend(ws_nodes.iter().copied());
-    }
-    build.allocated_passives = alloc_set.into_iter().collect();
+    build.allocated_passives = share.talent_tree.hashes;
+    build
+        .allocated_passives
+        .extend(&meta.weapon_set_nodes[usize::from(active_ws - 1)]);
 
     let (mut decoded_cnt, mut unmatched_cnt) = (0usize, 0usize);
     for (gid_str, ov) in &share.talent_tree.skill_overrides {
@@ -813,7 +787,7 @@ pub fn import_wegame_json(
         }
     }
 
-    let enable_bonded = ascendancy_name.eq_ignore_ascii_case("Shaman")
+    let enable_bonded = meta.ascendancy_name.eq_ignore_ascii_case("Shaman")
         || build.allocated_passives.iter().any(|&g| {
             pack.passive(g)
                 .is_some_and(|p| p.id.to_ascii_lowercase().contains("bonded"))
@@ -827,13 +801,7 @@ pub fn import_wegame_json(
         let Some((mut slot, pat)) = classify_slot(inv, active_ws) else {
             continue;
         };
-        let raw_base = str_field(item, "baseType");
-        let fallback_type = str_field(item, "typeLine");
-        let base_name = if raw_base.is_empty() {
-            fallback_type
-        } else {
-            raw_base
-        };
+        let base_name = item_name(item);
         let br = idx.resolve_base(base_name, pat);
         if slot == SlotKind::Flask && br.is_some_and(|b| b.id.contains("Charm")) {
             slot = SlotKind::Charm;
@@ -871,10 +839,7 @@ pub fn import_wegame_json(
                 "unknown_base_item",
             );
         }
-        if item
-            .get("corrupted")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+        if item["corrupted"].as_bool().unwrap_or_default()
             && !matches!(slot, SlotKind::Flask | SlotKind::Charm)
         {
             corrupted_items += 1;
@@ -1038,165 +1003,78 @@ pub fn import_wegame_json(
     build.socketed_jewels = jewel_map.into_iter().collect();
     build.socketed_jewel_anoints = jewel_anoints.into_iter().collect();
 
-    // 4. Skills: resolve active gems, embedded meta skills, buffs/curses, supports, and default main skill.
-    struct ParsedGroup {
-        main_eff: String,
-        level: u16,
-        quality: u16,
-        supports: Vec<(String, u16)>,
-        is_buff_curse: bool,
-        is_meta: bool,
-        deals_damage: bool,
-    }
-    let mut groups: Vec<ParsedGroup> = Vec::new();
-    let mut seen_buffs: BTreeSet<String> = BTreeSet::new();
-    for (si, sk) in share.skills.iter().enumerate() {
-        let raw_name = {
-            let b = str_field(sk, "baseType");
-            if b.is_empty() {
-                str_field(sk, "typeLine")
-            } else {
-                b
-            }
-        };
-        let clean_name = clean_wegame_text(raw_name);
-        let raw_lv = prop_num(sk, 5).map(|v| v.clamp(1.0, 40.0) as u16);
-        let lv = match raw_lv {
-            Some(v) if v > 1 => v,
-            other => granted_levels
-                .get(&clean_name)
-                .copied()
-                .or(other)
-                .unwrap_or(20),
-        }
-        .saturating_sub(support_granted_level_bonus(sk))
-        .max(1);
-        let qual = prop_num(sk, 6)
-            .map(|v| v.clamp(0.0, 30.0) as u16)
-            .unwrap_or(0);
-        let Some(main_eff) = idx.resolve_skill(raw_name, false) else {
-            build.import_unsupported.log0(
-                format!("wg_skill:{si}"),
-                clean_wegame_text(raw_name),
-                "unknown_skill",
-            );
-            continue;
-        };
-        if main_eff == "SquireCompanionPlayer" {
-            build.has_squire = true;
-        }
-        let mut supports: Vec<(String, u16)> = Vec::new();
-        let mut embedded_actives: Vec<(String, u16, u16)> = Vec::new();
-        if let Some(subs) = sk.get("socketedItems").and_then(Value::as_array) {
-            for (gi, sub) in subs.iter().enumerate() {
-                let sname = {
-                    let b = str_field(sub, "baseType");
-                    if b.is_empty() {
-                        str_field(sub, "typeLine")
-                    } else {
-                        b
-                    }
-                };
-                let is_sup = sub.get("support").and_then(Value::as_bool).unwrap_or(true);
-                let slv = prop_num(sub, 5)
-                    .map(|v| v.clamp(1.0, 40.0) as u16)
-                    .unwrap_or(1);
-                let sq = prop_num(sub, 6)
-                    .map(|v| v.clamp(0.0, 30.0) as u16)
-                    .unwrap_or(0);
-                if let Some(seff) = idx.resolve_skill(sname, is_sup) {
-                    if is_sup {
-                        supports.push((seff, slv));
-                    } else {
-                        embedded_actives.push((seff, slv, sq));
-                    }
+    // WeGame reports the displayed level, including any bonus from linked supports.
+    for (si, skill) in share.skills.iter().enumerate() {
+        let subs = skill["socketedItems"].as_array();
+        for (i, item) in std::iter::once(skill)
+            .chain(subs.into_iter().flatten())
+            .enumerate()
+        {
+            let raw = item_name(item);
+            let name = clean_wegame_text(raw);
+            let support = i != 0 && item.get("support").and_then(Value::as_bool).unwrap_or(true);
+            let Some(id) = idx.resolve_skill(raw, support) else {
+                if i == 0 {
+                    build
+                        .import_unsupported
+                        .log0(format!("wg_skill:{si}"), name, "unknown_skill");
+                    break;
+                }
+                let why = if support {
+                    "unknown_linked_support"
                 } else {
-                    build.import_unsupported.log0(
-                        format!("wg_subgem:{si}:{gi}"),
-                        clean_wegame_text(sname),
-                        if is_sup {
-                            "unknown_linked_support"
-                        } else {
-                            "unknown_secondary_skill"
-                        },
-                    );
-                }
-            }
-        }
-        let ss = pack.primary_skill_set(&main_eff);
-        let is_meta = ss.is_some_and(|s| has_ci(&s.skill_types, "Meta"));
-        let is_bc = is_buff_or_curse(pack, &main_eff);
-        let deals_damage = ss.is_some_and(|s| {
-            has_ci(&s.skill_types, "Hit") || has_ci(&s.skill_types, "DamageOverTime")
-        });
-        if is_bc && seen_buffs.insert(main_eff.clone()) {
-            build.active_buffs.push((main_eff.clone(), lv));
-            if qual > 0 {
-                build.active_buff_qualities.push((main_eff.clone(), qual));
-            }
-            for (sup, _) in &supports {
+                    "unknown_secondary_skill"
+                };
                 build
-                    .active_buff_supports
-                    .push((main_eff.clone(), sup.clone()));
+                    .import_unsupported
+                    .log0(format!("wg_subgem:{si}:{}", i - 1), name, why);
+                continue;
+            };
+            let mut level = prop_num(item, 5).map(|v| v.clamp(1., 40.) as u16);
+            if i == 0 && level.is_none_or(|lv| lv <= 1) {
+                level = granted_levels.get(&name).copied().or(level);
+            }
+            let level = level
+                .unwrap_or(if i == 0 { 20 } else { 1 })
+                .saturating_sub(support_granted_level_bonus(item))
+                .max(1);
+            let quality = prop_num(item, 6).unwrap_or_default().clamp(0., 30.) as u16;
+            let mut gem = Gem::new(&id, level, quality, support);
+            gem.name_spec = name;
+            gem.corrupted = item["corrupted"].as_bool().unwrap_or_default();
+            if i == 0 {
+                meta.add_group(gem);
+            } else {
+                meta.skill_groups.last_mut().unwrap().gems.push(gem);
             }
         }
-        for (aeff, alv, aq) in embedded_actives {
-            if is_buff_or_curse(pack, &aeff) && seen_buffs.insert(aeff.clone()) {
-                build.active_buffs.push((aeff.clone(), alv));
-                if aq > 0 {
-                    build.active_buff_qualities.push((aeff.clone(), aq));
-                }
-                for (sup, _) in &supports {
-                    build.active_buff_supports.push((aeff.clone(), sup.clone()));
-                }
-            }
-        }
-        groups.push(ParsedGroup {
-            main_eff,
-            level: lv,
-            quality: qual,
-            supports,
-            is_buff_curse: is_bc,
-            is_meta,
-            deals_damage,
-        });
     }
-
-    let best_main = groups.iter().max_by_key(|g| {
-        (
-            g.deals_damage && !g.is_buff_curse && !g.is_meta,
-            !g.is_buff_curse && !g.is_meta,
-            g.supports.len(),
-            g.level,
-        )
-    });
-    let mut main_skill_name = String::new();
-    if let Some(g) = best_main {
-        build.skill_level = Some((g.main_eff.clone(), g.level));
-        build.skill_quality = g.quality;
-        for (s, slv) in &g.supports {
-            build.linked_supports.push(s.clone());
-            if *slv > 1 {
-                build.linked_support_levels.push((s.clone(), *slv));
-            }
-        }
-        main_skill_name.clone_from(&g.main_eff);
-    }
-
+    // No main group is marked in the share. Prefer a damaging skill, then links and level.
+    let best = meta
+        .skill_groups
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, group)| {
+            let gem = &group.gems[0];
+            let set = pack.primary_skill_set(&gem.skill_id).unwrap();
+            let direct = !has_ci(&set.skill_types, "Meta")
+                && !set.is_buff(pack.find_skill_level(&gem.skill_id, 0, gem.level), true);
+            let hit = has_ci(&set.skill_types, "Hit") || has_ci(&set.skill_types, "DamageOverTime");
+            (
+                direct && hit,
+                direct,
+                group.gems.iter().filter(|g| g.is_support).count(),
+                gem.level,
+            )
+        })
+        .map(|(i, _)| i + 1);
+    meta.project_skills(&mut build, Some(pack), best, true);
+    let main = build.skill_level.as_ref().map_or_default(|g| g.0.clone());
     build.allocated_passives.sort_unstable();
     build.allocated_passives.dedup();
     Ok(ImportedBuild {
-        meta: None,
-        summary: ImportSummary {
-            decoded_item_packets: decoded_cnt,
-            unmatched_item_lines: unmatched_cnt,
-            level,
-            class_name,
-            ascendancy_name,
-            main_skill: main_skill_name,
-            passive_count: build.allocated_passives.len(),
-            equipped_bases_count: build.equipped_bases.len(),
-        },
+        summary: meta.summary(&build, main, (decoded_cnt, unmatched_cnt)),
+        meta: Some(meta),
         build,
     })
 }
