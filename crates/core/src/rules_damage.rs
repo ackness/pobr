@@ -1,13 +1,14 @@
 //! Closed families shared by items, passives, active skills and supports.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, ModKey as K, ModTag as Tag,
-    ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
+    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
+    ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
+    ValueExpr,
 };
-use crate::rules_items::m;
+use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, per, reg_all};
 use crate::types::DamageType as D;
 
-fn types() -> impl Iterator<Item = (&'static str, D)> {
+pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
     D::NAMES.into_iter().zip(D::ALL)
 }
 
@@ -16,8 +17,7 @@ const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
-    let broken =
-        |tag| crate::rules_items::mflag(T::Player, crate::FlagId::BrokenArmourHits, tag, vec![]);
+    let broken = |tag| mflag(T::Player, F::BrokenArmourHits, tag, vec![]);
     let prefix = "fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to";
     reg.register_single(
         format!("{prefix}_cold_and_lightning_damage"),
@@ -34,46 +34,30 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         if dt == D::Physical {
             continue;
         }
-        let stat = |key, mode, mask| m(T::Player, key, mode, U::PercentPoints, mask);
-        for (id, key, mode) in [
-            (format!("{name}_damage_+%"), K::Damage, M::Inc),
-            (
-                format!("base_{name}_damage_resistance_%"),
-                K::Resist,
-                M::Base,
-            ),
-            (
-                format!("base_maximum_{name}_damage_resistance_%"),
-                K::MaxResist,
-                M::Base,
-            ),
-            (
-                format!("physical_damage_taken_%_as_{name}"),
-                K::PhysTakenAs,
-                M::Base,
-            ),
-        ] {
-            reg.register_single(id, vec![stat(key, mode, req)])?;
-        }
+        #[rustfmt::skip]
+        reg_all(reg, T::Player, &[
+            (&format!("base_{name}_damage_resistance_%"), K::Resist, PERCENT, req),
+            (&format!("base_maximum_{name}_damage_resistance_%"), K::MaxResist, PERCENT, req),
+            (&format!("hits_ignore_enemy_{name}_resistance"), K::Flag(F::IgnoreEnemyRes), FLAG, req),
+            (&format!("base_armour_%_applies_to_{name}_damage"), K::ArmourAppliesToElem, PERCENT, req),
+            (&format!("physical_damage_taken_%_as_{name}"), K::PhysTakenAs, PERCENT, req),
+            (&format!("physical_hit_and_dot_damage_%_taken_as_{name}"), K::PhysTakenAs, PERCENT, req),
+            (&format!("charm_empowerment_{name}_damage_taken_+%_final"), K::DamageTaken, MORE, req),
+        ])?;
         if ELEMENTS.contains(&dt) {
-            reg.register_single(
-                format!("maximum_{name}_damage_resistance_+%"),
-                vec![stat(K::MaxResist, M::Base, req)],
-            )?;
+            #[rustfmt::skip]
+            reg_all(reg, T::Player, &[
+                (&format!("maximum_{name}_damage_resistance_+%"), K::MaxResist, PERCENT, req),
+                (&format!("base_reduce_enemy_{name}_resistance_%"), K::Penetration, PERCENT, req),
+                (&format!("{name}_damage_taken_goes_to_life_over_4_seconds_%"), K::LifeRecoup, PERCENT, req),
+                (&format!("life_leech_also_recovers_based_on_{name}_damage"), K::Flag(F::Contributes), FLAG, TM::LIFE | req),
+            ])?;
             reg.register_single(format!("{prefix}_{name}_damage"), vec![broken(req)])?;
-            reg.register_single(
-                format!("base_reduce_enemy_{name}_resistance_%"),
-                vec![stat(K::Penetration, M::Base, req)],
-            )?;
             reg.register_single(
                 format!("{name}_and_chaos_damage_resistance_%"),
                 [req, TM::CHAOS]
-                    .map(|mask| stat(K::Resist, M::Base, mask))
+                    .map(|mask| m(T::Player, K::Resist, M::Base, U::PercentPoints, mask))
                     .into(),
-            )?;
-            reg.register_single(
-                format!("{name}_damage_taken_goes_to_life_over_4_seconds_%"),
-                vec![stat(K::LifeRecoup, M::Base, req)],
             )?;
         }
     }
@@ -146,29 +130,18 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
             T::SelfItem,
             TM::ATTACK,
             dt,
-            vec![Tag::PerStat {
-                stat: SR::Level,
-                div: 1.,
-                cap: None,
-            }],
+            vec![per(SR::Level, 1.)],
         )?;
         if ELEMENTS.contains(&dt) {
             pair("spell_", &suffix, T::Player, TM::SPELL, dt, vec![])?;
         }
     }
-    let per = |var| {
-        vec![Tag::PerVar {
-            var,
-            div: 1.,
-            cap: None,
-        }]
-    };
     #[rustfmt::skip]
     let ranges = [
         ("thorns_", "base_physical_damage", T::Player, TM::THORNS, D::Physical, vec![]),
-        ("", "added_cold_damage_per_frenzy_charge", T::Player, TM::NONE, D::Cold, per(V::FrenzyCharges)),
+        ("", "added_cold_damage_per_frenzy_charge", T::Player, TM::NONE, D::Cold, vec![Tag::per_var(V::FrenzyCharges, 1.)]),
         ("", "added_fire_damage_if_blocked_recently", T::Player, TM::NONE, D::Fire, vec![Tag::Cond(C::BlockedRecently, false)]),
-        ("skill_buff_grants_jagged_edge_melee_attack_", "added_physical_damage", T::Player, TM::ATTACK | TM::MELEE, D::Physical, per(V::JaggedEdges)),
+        ("skill_buff_grants_jagged_edge_melee_attack_", "added_physical_damage", T::Player, TM::ATTACK | TM::MELEE, D::Physical, vec![Tag::per_var(V::JaggedEdges, 1.)]),
         ("local_display_socketed_gems_", "added_fire_damage", T::SelfItem, TM::NONE, D::Fire, vec![]),
     ];
     for (prefix, suffix, target, req, dt, tags) in ranges {
@@ -177,7 +150,7 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn gain(target: T, req: TM, from: Option<D>, to: D, tags: Vec<Tag>) -> EffectOp {
+fn gain(target: T, req: TM, from: Option<D>, to: D, tags: Vec<Tag>) -> EffectOp {
     EffectOp::ConvertOrGain {
         target,
         req,
@@ -208,23 +181,10 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
         "non_skill_physical_damage_%_to_convert_to_fire_with_bear_skills",
         vec![convert(T::Player, TM::BEAR, D::Physical, D::Fire)],
     )?;
-    #[rustfmt::skip]
-    let nearby = [
-        ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", None, D::Chaos),
-        ("enemies_in_presence_physical_damage_%_to_gain_as_fire", Some(D::Physical), D::Fire),
-    ];
-    for (id, from, to) in nearby {
-        reg.register_single(
-            id,
-            vec![gain(
-                T::Enemy,
-                TM::NONE,
-                from,
-                to,
-                vec![Tag::Cond(C::EnemyInPresence, false)],
-            )],
-        )?;
-    }
+    reg.register_single(
+        "non_skill_lightning_damage_%_to_convert_to_chaos_with_attacks",
+        vec![convert(T::Player, TM::ATTACK, D::Lightning, D::Chaos)],
+    )?;
     for (dest, to) in types() {
         for (src, from) in types() {
             if from == to {
@@ -272,14 +232,14 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
         }
         #[rustfmt::skip]
         let gains = [
-            (format!("{all}_with_spells"), T::Player, TM::SPELL, None, vec![]),
-            (format!("active_skill_base_all_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, None, vec![]),
-            (format!("active_skill_base_physical_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, Some(D::Physical), vec![]),
-            (format!("companion_%_damage_as_{dest}"), T::Minion, TM::NONE, None, vec![]),
-            (format!("allies_in_presence_non_skill_base_all_damage_%_to_gain_as_{dest}"), T::AlliesInPresence, TM::NONE, None, vec![]),
+            (format!("{all}_with_spells"), T::Player, TM::SPELL, None),
+            (format!("active_skill_base_all_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, None),
+            (format!("active_skill_base_physical_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, Some(D::Physical)),
+            (format!("companion_%_damage_as_{dest}"), T::Minion, TM::NONE, None),
+            (format!("allies_in_presence_{all}"), T::AlliesInPresence, TM::NONE, None),
         ];
-        for (id, target, req, from, tags) in gains {
-            reg.register_single(id, vec![gain(target, req, from, to, tags)])?;
+        for (id, target, req, from) in gains {
+            reg.register_single(id, vec![gain(target, req, from, to, vec![])])?;
         }
         reg.register_single(
             format!("non_skill_base_elemental_damage_%_to_gain_as_{dest}"),
@@ -305,32 +265,39 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
                 .into(),
         )?;
     }
-    reg.register_single(
-        "non_skill_lightning_damage_%_to_convert_to_chaos_with_attacks",
-        vec![convert(T::Player, TM::ATTACK, D::Lightning, D::Chaos)],
-    )?;
-    reg.register_single(
-        "non_skill_base_physical_damage_%_to_gain_as_cold_vs_dazed_enemies",
-        vec![gain(
-            T::Player,
-            TM::NONE,
-            Some(D::Physical),
-            D::Cold,
-            vec![Tag::Cond(C::EnemyDazed, false)],
-        )],
-    )?;
-    reg.register_single(
-        "non_skill_physical_damage_%_to_gain_as_fire_per_rage",
-        vec![gain(
-            T::Player,
-            TM::NONE,
-            Some(D::Physical),
-            D::Fire,
-            vec![Tag::PerVar {
-                var: V::Rage,
-                div: 1.,
-                cap: None,
-            }],
-        )],
-    )
+    register_named_gains(reg)
+}
+
+fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
+    let when = |cond| vec![Tag::Cond(cond, false)];
+    let unholy_might = || vec![Tag::Cond(C::OnLowMana, true), Tag::Scale(30.)];
+    #[rustfmt::skip]
+    let gains = [
+        ("support_ice_bite_buff_grant_%_added_cold_attack_damage", T::SupportedSkill, TM::ATTACK, None, D::Cold, when(C::HasIceBite)),
+        ("support_innervate_buff_grant_%_added_lightning_attack_damage", T::SupportedSkill, TM::ATTACK, None, D::Lightning, vec![]),
+        ("support_charged_shots_%_damage_to_gain_as_lightning", T::SupportedSkill, TM::ATTACK, None, D::Lightning, vec![]),
+        ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", T::Enemy, TM::NONE, None, D::Chaos, when(C::EnemyInPresence)),
+        ("enemies_in_presence_physical_damage_%_to_gain_as_fire", T::Enemy, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyInPresence)),
+        ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),
+        ("allies_in_presence_have_unholy_might_while_you_not_on_low_mana", T::AlliesInPresence, TM::NONE, None, D::Chaos, unholy_might()),
+        ("grant_unholy_might_to_self_while_not_on_low_mana", T::Player, TM::NONE, None, D::Chaos, unholy_might()),
+        ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyHeavyStunned)),
+        ("non_skill_base_physical_damage_%_to_gain_as_cold_vs_dazed_enemies", T::Player, TM::NONE, Some(D::Physical), D::Cold, when(C::EnemyDazed)),
+        ("non_skill_cold_damage_%_to_gain_as_fire_vs_frozen_enemies", T::Player, TM::NONE, Some(D::Cold), D::Fire, when(C::EnemyFrozen)),
+        ("non_skill_base_all_damage_%_to_gain_as_fire_with_skills_that_have_consumed_frenzy_charges", T::Player, TM::NONE, None, D::Fire, when(C::ConsumedFrenzyChargeRecently)),
+        ("non_skill_base_all_damage_%_to_gain_as_cold_with_skills_that_have_consumed_frenzy_charges", T::Player, TM::NONE, None, D::Cold, when(C::ConsumedFrenzyChargeRecently)),
+        ("non_skill_physical_damage_%_to_gain_as_fire_per_rage", T::Player, TM::NONE, Some(D::Physical), D::Fire, vec![Tag::per_var(V::Rage, 1.)]),
+        ("non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame", T::Player, TM::NONE, None, D::Fire, vec![Tag::per_var(V::SacrificialFlames, 1.)]),
+    ];
+    for (id, target, req, from, to, tags) in gains {
+        reg.register_single(id, vec![gain(target, req, from, to, tags)])?;
+    }
+    for div in [1, 2] {
+        let tags = vec![per(SR::BlockChance, f64::from(div))];
+        reg.register_single(
+            format!("non_skill_all_damage_%_to_gain_as_fire_+_per_{div}%_attack_block_chance"),
+            vec![gain(T::Player, TM::NONE, None, D::Fire, tags)],
+        )?;
+    }
+    Ok(())
 }

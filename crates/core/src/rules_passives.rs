@@ -2,14 +2,14 @@
 //! Zero per-stat calc branches; `PerStat`/`InvPerStat`/`StatThresh` handle all cross-stat scaling.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
+    AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
     ValueExpr,
 };
 use crate::rules_items::{
-    FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, m, mc, mflag, mt, reg_all,
+    FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, m, mflag, modifier, mt,
+    per, percent, reg_all, reg_conditions, reg_tagged,
 };
-use crate::types::DamageType as D;
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
     // The green template grants maximum ES despite the legacy delay stat name.
@@ -54,13 +54,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             )],
         )?;
     }
-    for id in [
-        "display_passive_attribute_text",
-        "display_travellers_wisdom_extra_attribute_options",
-    ] {
-        reg.register_single(id, vec![EffectOp::NoCombatEffect])?;
-    }
-
     for (kind, tag) in [
         ("sword", TM::SWORD),
         ("dagger", TM::DAGGER),
@@ -107,10 +100,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("evasion_rating_+%_final", K::Evasion, MORE, TM::NONE),
         ("physical_damage_reduction_rating_+%_final", K::Armour, MORE, TM::NONE),
         ("maximum_energy_shield_+%_final", K::EnergyShield, MORE, TM::NONE),
-        ("base_armour_%_applies_to_fire_damage", K::ArmourAppliesToElem, PERCENT, TM::FIRE),
-        ("base_armour_%_applies_to_cold_damage", K::ArmourAppliesToElem, PERCENT, TM::COLD),
-        ("base_armour_%_applies_to_lightning_damage", K::ArmourAppliesToElem, PERCENT, TM::LIGHTNING),
-        ("base_armour_%_applies_to_chaos_damage", K::ArmourAppliesToElem, PERCENT, TM::CHAOS),
         // Surrounded threshold offset & broader weapon-class offence (Family 1 + u128 weapon classes)
         ("required_enemies_to_be_considered_surrounded_offset", K::SurroundedOffset, FLAT, TM::NONE),
         ("damage_+%_with_one_handed_melee_weapons", K::Damage, INC, TM::MELEE | TM::ONE_HAND),
@@ -229,10 +218,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("exposure_you_inflict_lowers_affected_resistance_by_extra_%", K::ExposureEffect, PERCENT, TM::NONE),
         ("damage_+%_with_invocated_spells", K::Damage, INC, TM::SPELL | TM::TRIGGERED),
         ("base_mana_cost_efficiency_+%_of_command_skills", K::CostEfficiency, INC, TM::MANA | TM::COMMAND),
-        ("physical_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
-        ("physical_hit_and_dot_damage_%_taken_as_cold", K::PhysTakenAs, PERCENT, TM::COLD),
-        ("physical_hit_and_dot_damage_%_taken_as_lightning", K::PhysTakenAs, PERCENT, TM::LIGHTNING),
-        ("physical_hit_and_dot_damage_%_taken_as_chaos", K::PhysTakenAs, PERCENT, TM::CHAOS),
         ("all_damage_taken_%_as_fire_damage", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance", K::LifeToArmourPerChaosRes, PERCENT, TM::NONE),
         ("shade_maximum_life_+%", K::Life, INC, TM::MINION),
@@ -395,19 +380,18 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     ])?;
     reg.register_single(
         "stone_skin_grants_attack_damage_+%_final_you_use_yourself",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            key: K::Damage,
-            mode: M::More,
-            unit: U::PercentPoints,
-            req: TM::ATTACK,
-            exc: TM::TRIGGERED | TM::TOTEM | TM::TRAP,
-            expr: ValueExpr::Slot(0),
-            tags: vec![Tag::Cond(C::HasStoneSkin, false)],
-        }],
+        vec![modifier(
+            T::Player,
+            K::Damage,
+            MORE,
+            TM::ATTACK,
+            TM::TRIGGERED | TM::TOTEM | TM::TRAP,
+            ValueExpr::Slot(0),
+            vec![Tag::Cond(C::HasStoneSkin, false)],
+        )],
     )?;
     #[rustfmt::skip]
-    let rows = [
+    reg_conditions(reg, T::Player, &[
         ("mana_regeneration_rate_+%_if_enemy_shocked_recently", K::ManaRegen, INC, TM::NONE, C::ShockedEnemyRecently),
         ("elemental_damage_+%_if_enemy_chilled_recently", K::Damage, INC, TM::ELEM, C::ChilledEnemyRecently),
         ("elemental_damage_+%_if_enemy_ignited_recently", K::Damage, INC, TM::ELEM, C::IgnitedEnemyRecently),
@@ -495,10 +479,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("while_curse_is_50%_expired_curse_effect_+%", K::BuffEffect, INC, TM::CURSE, C::EnemyCursed),
         ("damage_+%_while_in_presence_of_companion", K::Damage, INC, TM::NONE, C::CompanionInPresence),
         ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, INC, TM::LIFE, C::CompanionInPresence),
-    ];
-    for (id, key, (mode, unit), req, cond) in rows {
-        reg.register_single(id, vec![mc(T::Player, key, mode, unit, req, cond)])?;
-    }
+    ])?;
 
     reg.register_single(
         "keystone_withering_disintegration",
@@ -519,23 +500,13 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         )],
     )?;
     #[rustfmt::skip]
-    let enemies = [
+    reg_conditions(reg, T::Enemy, &[
+        ("freeze_applies_cold_resistance_+", K::EnemyResist, PERCENT, TM::COLD, C::EnemyFrozen),
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
         ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursed),
-    ];
-    for (id, key, (mode, unit), tag, cond) in enemies {
-        reg.register_single(id, vec![mc(T::Enemy, key, mode, unit, tag, cond)])?;
-    }
+    ])?;
     Ok(())
-}
-
-fn per(stat: SR, div: f64) -> Tag {
-    Tag::PerStat {
-        stat,
-        div,
-        cap: None,
-    }
 }
 
 fn positive(var: V) -> Tag {
@@ -556,11 +527,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             M::Inc,
             U::PercentPoints,
             TM::LIFE,
-            vec![Tag::PerVar {
-                var: V::MissingLifePct,
-                div: 5.,
-                cap: None,
-            }],
+            vec![Tag::per_var(V::MissingLifePct, 5.)],
         ),
     )?;
     reg.register_input(
@@ -575,7 +542,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ),
     )?;
 
-    let percent = |stat| Tag::PercentStat { stat, cap: None };
     let pickup = V::SecondsSinceRemnantPickup;
     for (pool, key, stat) in [
         ("life", K::LifeRegen, SR::MaxLife),
@@ -595,7 +561,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         )?;
     }
     #[rustfmt::skip]
-    let rows = [
+    reg_tagged(reg, T::Player, &[
         ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
@@ -638,29 +604,18 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("defend_with_%_of_armour_while_not_on_low_energy_shield", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Gt, val: 35.0 }),
         ("energy_shield_+_per_8_helmet_armour", K::EnergyShield, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("damage_+%_per_1%_block_chance", K::Damage, INC, TM::NONE, per(SR::BlockChance, 1.0)),
-    ];
-    for (id, key, (mode, unit), req, tag) in rows {
-        reg.register_single(id, vec![mt(T::Player, key, mode, unit, req, vec![tag])])?;
-    }
-    for (id, key) in [
-        ("minion_damage_+%_per_100_max_life", K::Damage),
-        (
-            "minion_critical_strike_chance_+%_per_100_max_life",
-            K::CritChance,
-        ),
-    ] {
-        reg.register_single(
-            id,
-            vec![mt(
-                T::Minion,
-                key,
-                M::Inc,
-                U::PercentPoints,
-                TM::MINION,
-                vec![per(SR::MinionMaxLife, 100.)],
-            )],
-        )?;
-    }
+        ("damage_+%_vs_enemies_affected_by_status_ailments", K::Damage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
+        ("hit_damage_+%_vs_enemies_affected_by_ailments", K::Damage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
+        ("abyss_mod_spell_damage_+%_final_with_spells_that_cost_life", K::Damage, MORE, TM::SPELL, positive(V::SkillLifeCost)),
+        ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
+        ("ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life", K::EnergyShield, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
+        ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", K::Spirit, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
+    ])?;
+    #[rustfmt::skip]
+    reg_tagged(reg, T::Minion, &[
+        ("minion_damage_+%_per_100_max_life", K::Damage, INC, TM::MINION, per(SR::MinionMaxLife, 100.)),
+        ("minion_critical_strike_chance_+%_per_100_max_life", K::CritChance, INC, TM::MINION, per(SR::MinionMaxLife, 100.)),
+    ])?;
 
     #[rustfmt::skip]
     let per_var = [
@@ -690,17 +645,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_+%_per_active_curse_on_self", K::Damage, TM::NONE, V::SelfCurses, 1.0, None),
     ];
     for (id, key, req, var, div, cap) in per_var {
-        reg.register_single(
-            id,
-            vec![mt(
-                T::Player,
-                key,
-                M::Inc,
-                U::PercentPoints,
-                req,
-                vec![Tag::PerVar { var, div, cap }],
-            )],
-        )?;
+        let tag = Tag::PerVar { var, div, cap };
+        let op = mt(T::Player, key, M::Inc, U::PercentPoints, req, vec![tag]);
+        reg.register_single(id, vec![op])?;
     }
     // Both slots must come from the same packet. A lone value or cap stays unsupported.
     for (stat, key, req) in [
@@ -708,112 +655,26 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("area_of_effect", K::AreaOfEffect, TM::SWORD),
     ] {
         let stem = format!("sword_notable_{stat}_+%_per_enemy_killed_recently");
+        let expr = ValueExpr::CappedPerVar {
+            var: V::EnemiesKilledRecently,
+            per_slot: 0,
+            cap_slot: 1,
+        };
         reg.register_multi(
             vec![format!("{stem}_with_cap"), format!("{stem}_cap")],
-            vec![EffectOp::Mod {
-                target: T::Player,
-                key,
-                mode: M::Inc,
-                unit: U::PercentPoints,
-                req,
-                exc: TM::NONE,
-                expr: ValueExpr::CappedPerVar {
-                    var: V::EnemiesKilledRecently,
-                    per_slot: 0,
-                    cap_slot: 1,
-                },
-                tags: vec![],
-            }],
-        )?;
-    }
-    for (id, req) in [
-        ("damage_+%_vs_enemies_affected_by_status_ailments", TM::NONE),
-        ("hit_damage_+%_vs_enemies_affected_by_ailments", TM::NONE),
-    ] {
-        reg.register_single(
-            id,
-            vec![mt(
-                T::Player,
-                K::Damage,
-                M::Inc,
-                U::PercentPoints,
-                req,
-                vec![positive(V::EnemyElementalAilments)],
-            )],
-        )?;
-    }
-    for (id, key) in [
-        ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana),
-        (
-            "ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life",
-            K::EnergyShield,
-        ),
-        (
-            "ascendancy_beidats_will_spirit_+_per_X_maximum_life",
-            K::Spirit,
-        ),
-    ] {
-        reg.register_single(
-            id,
-            vec![mt(
-                T::Player,
-                key,
-                M::Base,
-                U::Flat,
-                TM::NONE,
-                vec![Tag::InvPerStat { stat: SR::MaxLife }],
-            )],
+            vec![modifier(T::Player, key, INC, req, TM::NONE, expr, vec![])],
         )?;
     }
     #[rustfmt::skip]
     let base_costs = [
-        ("attacks_base_mana_cost_+_%_of_maximum_mana", U::PercentPoints, TM::ATTACK | TM::MANA, TM::NONE, SR::MaxMana),
-        ("base_life_cost_+_with_non_channelling_spells_%_maximum_life", U::PercentPoints, TM::SPELL | TM::LIFE, TM::CHANNEL, SR::MaxLife),
+        ("attacks_base_mana_cost_+_%_of_maximum_mana", K::BaseCost, PERCENT, TM::ATTACK | TM::MANA, TM::NONE, vec![percent(SR::MaxMana)]),
+        ("base_life_cost_+_with_non_channelling_spells_%_maximum_life", K::BaseCost, PERCENT, TM::SPELL | TM::LIFE, TM::CHANNEL, vec![percent(SR::MaxLife)]),
+        ("base_mana_cost_+_with_non_channelling_skills", K::Cost, FLAT, TM::MANA, TM::CHANNEL, vec![]),
     ];
-    for (id, unit, req, exc, stat) in base_costs {
-        reg.register_single(
-            id,
-            vec![EffectOp::Mod {
-                target: T::Player,
-                key: K::BaseCost,
-                mode: M::Base,
-                unit,
-                req,
-                exc,
-                expr: ValueExpr::Slot(0),
-                tags: vec![Tag::PercentStat { stat, cap: None }],
-            }],
-        )?;
+    for (id, key, kind, req, exc, tags) in base_costs {
+        let op = modifier(T::Player, key, kind, req, exc, ValueExpr::Slot(0), tags);
+        reg.register_single(id, vec![op])?;
     }
-    reg.register_single(
-        "base_mana_cost_+_with_non_channelling_skills",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            key: K::Cost,
-            mode: M::Base,
-            unit: U::Flat,
-            req: TM::MANA,
-            exc: TM::CHANNEL,
-            expr: ValueExpr::Slot(0),
-            tags: vec![],
-        }],
-    )?;
-    reg.register_single(
-        "abyss_mod_spell_damage_+%_final_with_spells_that_cost_life",
-        vec![mt(
-            T::Player,
-            K::Damage,
-            M::More,
-            U::PercentPoints,
-            TM::SPELL,
-            vec![Tag::VarThresh {
-                var: V::SkillLifeCost,
-                op: CmpOp::Gt,
-                val: 0.,
-            }],
-        )],
-    )?;
-
     Ok(())
 }
 
@@ -844,6 +705,8 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let groups = [
         ("global_armour_evasion_energy_shield_+%", &defences[..], M::Inc, TM::NONE, None),
+        ("maximum_life_mana_and_energy_shield_+%", &[K::Life, K::Mana, K::EnergyShield], M::Inc, TM::NONE, None),
+        ("stun_and_ailment_threshold_+%_while_surrounded", &[K::StunThreshold, K::AilmentThreshold], M::Inc, TM::NONE, Some(Tag::Cond(C::WhileSurrounded, false))),
         ("hand_wraps_evasion_rating_and_energy_shield_+%_final", &defences[1..], M::More, TM::NONE, None),
         ("all_attributes_+%", &attributes[..], M::Inc, TM::NONE, None),
         ("evasion_and_physical_damage_reduction_rating_+%", &[K::Evasion, K::Armour], M::Inc, TM::NONE, None),
@@ -855,18 +718,10 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("global_armour_evasion_energy_shield_while_in_presence_of_companion_+%", &defences, M::Inc, TM::NONE, Some(Tag::Cond(C::CompanionInPresence, false))),
     ];
     for (id, keys, mode, req, tag) in groups {
+        let tags = tag.as_slice();
         let ops = keys
             .iter()
-            .map(|&key| {
-                mt(
-                    T::Player,
-                    key,
-                    mode,
-                    U::PercentPoints,
-                    req,
-                    tag.as_slice().to_vec(),
-                )
-            })
+            .map(|&key| mt(T::Player, key, mode, U::PercentPoints, req, tags.to_vec()))
             .collect();
         reg.register_single(id, ops)?;
     }
@@ -914,27 +769,6 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![mt(T::Player, key, M::Base, U::PercentPoints, tag, tags)],
         )?;
     }
-    let gain = |to, tags| crate::rules_damage::gain(T::Player, TM::NONE, None, to, tags);
-    reg.register_single(
-        "non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame",
-        vec![gain(D::Fire, vec![Tag::per_var(V::SacrificialFlames, 1.)])],
-    )?;
-    for div in [1, 2] {
-        reg.register_single(
-            format!("non_skill_all_damage_%_to_gain_as_fire_+_per_{div}%_attack_block_chance"),
-            vec![gain(D::Fire, vec![per(SR::BlockChance, f64::from(div))])],
-        )?;
-    }
-
-    reg.register_single(
-        "aura_grant_%_base_main_hand_attack_damage_to_nearby_allies",
-        vec![EffectOp::CrossActorSnapshot {
-            from_target: T::SelfItem,
-            to_target: T::AlliesInPresence,
-            ratio_slot: 0,
-            tags: vec![],
-        }],
-    )?;
     reg.register_single(
         "no_self_critical_strike_multiplier_if_red_support_count_highest",
         vec![mflag(
@@ -945,56 +779,35 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         )],
     )?;
 
-    let fixed = |key, mode, req, value, tags| EffectOp::Mod {
-        target: T::Player,
-        key,
-        mode,
-        req,
-        exc: TM::NONE,
-        unit: U::PercentPoints,
-        expr: ValueExpr::Const(value),
-        tags,
+    let fixed = |key, kind, req, value, tags| {
+        modifier(
+            T::Player,
+            key,
+            kind,
+            req,
+            TM::NONE,
+            ValueExpr::Const(value),
+            tags,
+        )
     };
-    reg.register_single(
-        "slows_have_no_potency_on_you",
-        vec![fixed(K::SlowEffectOnSelf, M::More, TM::NONE, -100., vec![])],
-    )?;
     #[rustfmt::skip]
     let grants = [
-        ("enemy_hits_are_unlucky_vs_rare_and_unique_enemies", K::EnemyUnluckyDamageChance, M::Base, 100., C::EnemyRareOrUnique),
-        ("blind_reflected_to_self", K::Accuracy, M::More, -20., C::EnemyBlinded),
-        ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, M::Base, 15., C::EnemyCursedByYou),
+        ("slows_have_no_potency_on_you", K::SlowEffectOnSelf, MORE, TM::NONE, -100., vec![]),
+        ("enemy_hits_are_unlucky_vs_rare_and_unique_enemies", K::EnemyUnluckyDamageChance, PERCENT, TM::NONE, 100., vec![Tag::Cond(C::EnemyRareOrUnique, false)]),
+        ("charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect", K::EnemyUnluckyDamageChance, PERCENT, TM::CHARM, 100., vec![Tag::Cond(C::CharmActive, false)]),
+        ("blind_reflected_to_self", K::Accuracy, MORE, TM::NONE, -20., vec![Tag::Cond(C::EnemyBlinded, false)]),
+        ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, PERCENT, TM::NONE, 15., vec![Tag::Cond(C::EnemyCursedByYou, false)]),
+        ("keystone_pain_attunement", K::Damage, MORE, TM::NONE, 20., vec![Tag::Cond(C::OnLowLife, false), Tag::Cond(C::BeenHitRecently, false)]),
+        ("gain_accuracy_rating_equal_to_intelligence", K::Accuracy, FLAT, TM::NONE, 1., vec![per(SR::Intelligence, 1.)]),
     ];
-    for (id, key, mode, value, cond) in grants {
-        reg.register_single(
-            id,
-            vec![fixed(
-                key,
-                mode,
-                TM::NONE,
-                value,
-                vec![Tag::Cond(cond, false)],
-            )],
-        )?;
+    for (id, key, kind, req, value, tags) in grants {
+        reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
-    reg.register_single(
-        "keystone_pain_attunement",
-        vec![fixed(
-            K::Damage,
-            M::More,
-            TM::NONE,
-            20.,
-            vec![
-                Tag::Cond(C::OnLowLife, false),
-                Tag::Cond(C::BeenHitRecently, false),
-            ],
-        )],
-    )?;
     reg.register_single(
         "keystone_oasis",
         vec![
             mflag(T::Player, F::CannotUseCharms, TM::NONE, vec![]),
-            fixed(K::FlaskRecovery, M::More, TM::FLASK, 30., vec![]),
+            fixed(K::FlaskRecovery, MORE, TM::FLASK, 30., vec![]),
         ],
     )?;
     reg.register_single(
@@ -1003,7 +816,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             .map(|(key, value)| {
                 fixed(
                     key,
-                    M::Inc,
+                    INC,
                     TM::NONE,
                     value,
                     vec![
@@ -1017,14 +830,14 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
         "you_have_stolen_sight_while_blind_enemy_in_your_presence",
         [
-            (K::Accuracy, M::More, 20.),
-            (K::Evasion, M::More, 20.),
-            (K::CritChance, M::Inc, 30.),
+            (K::Accuracy, MORE, 20.),
+            (K::Evasion, MORE, 20.),
+            (K::CritChance, INC, 30.),
         ]
-        .map(|(key, mode, value)| {
+        .map(|(key, kind, value)| {
             fixed(
                 key,
-                mode,
+                kind,
                 TM::NONE,
                 value,
                 vec![Tag::BuffGrant(SR::StolenSightEffect)],
@@ -1041,7 +854,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     .map(|(key, req, value)| {
         fixed(
             key,
-            M::Inc,
+            INC,
             req,
             value,
             vec![Tag::PerVar {
@@ -1051,24 +864,5 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             }],
         )
     });
-    reg.register_single("gain_tailwind_stack_on_skill_use", tailwind.into())?;
-
-    reg.register_single(
-        "gain_accuracy_rating_equal_to_intelligence",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            key: K::Accuracy,
-            mode: M::Base,
-            unit: U::Flat,
-            req: TM::NONE,
-            exc: TM::NONE,
-            expr: ValueExpr::Const(1.0),
-            tags: vec![Tag::PerStat {
-                stat: SR::Intelligence,
-                div: 1.0,
-                cap: None,
-            }],
-        }],
-    )?;
-    Ok(())
+    reg.register_single("gain_tailwind_stack_on_skill_use", tailwind.into())
 }
