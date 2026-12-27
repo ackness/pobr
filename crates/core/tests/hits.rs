@@ -168,6 +168,37 @@ fn assert_hit(build: BuildSpec, expected: f64) {
 }
 
 #[test]
+fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = weapon_without_implicits("Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1");
+    b.packets.push(passive_pkt(
+        "bow",
+        &[
+            ("bow_damage_+%", 20.),
+            ("weapon_elemental_damage_+%", 50.),
+            ("fire_bow_damage_+%", 50.),
+            ("spell_bow_damage_+%", 30.),
+        ],
+    ));
+    let hit = |b| {
+        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        assert_complete(&r);
+        r.metrics[&MainHandAvgHit]
+    };
+    approx(hit(b.clone()), 7.5 * 1.2);
+    b.spell_base = fire_spell().spell_base;
+    approx(hit(b), 130.);
+    for id in [
+        "lightning_arrow_damage_+%",
+        "fire_trap_damage_+%",
+        "lightning_spear_spear_damage_+%_final",
+    ] {
+        let r = eval_build(passive_build("named", &[(id, 50.)]), &[MainHandAvgHit]);
+        assert_rejected_stat(&r, "unmapped_stat_id", id);
+    }
+}
+
+#[test]
 fn shared_tree_positions_use_the_selected_class_effect() {
     let Some(pack) = load_pack() else { return };
     let hit = |class: &str, nodes: &[u32]| {

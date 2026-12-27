@@ -73,6 +73,7 @@ fn is_blocked_stat(s: &str) -> bool {
 fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
     use TagMask as TM;
     let mut t = TM::NONE;
+    let mut with_weapon = false;
     let mut tokens = prefix.split('_').peekable();
     while let Some(word) = tokens.next() {
         let pair = match (word, tokens.peek().copied()) {
@@ -87,29 +88,46 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             tokens.next();
             continue;
         }
+        let weapon = match word {
+            "bow" | "bows" => TM::BOW,
+            "crossbow" | "crossbows" => TM::CROSSBOW,
+            "sword" | "swords" => TM::SWORD,
+            "mace" | "maces" => TM::MACE,
+            "dagger" | "daggers" => TM::DAGGER,
+            "staff" | "staves" => TM::STAFF,
+            "axe" | "axes" => TM::AXE,
+            "quarterstaff" | "quarterstaves" => TM::QUARTERSTAFF,
+            "spear" | "spears" => TM::SPEAR,
+            "flail" | "flails" => TM::FLAIL,
+            "claw" | "claws" => TM::CLAW,
+            "wand" | "wands" => TM::WAND,
+            "weapon" | "weapons" => TM::WEAPON,
+            _ => TM::NONE,
+        };
+        if weapon != TM::NONE {
+            // A second weapon token can be part of a named skill, e.g. Lightning Spear.
+            if with_weapon {
+                return None;
+            }
+            t |= weapon;
+            with_weapon = true;
+            continue;
+        }
         match word {
             // Pure grammatical glue words
             "base" | "global" | "skill" | "skills" | "active" | "with" | "and" | "of" | "your"
-            | "for" | "weapon" | "weapons" => {}
+            | "for" => {}
             "attack" | "attacks" => t |= TM::ATTACK,
             "strike" | "strikes" => t |= TM::STRIKE,
             "spell" | "spells" | "cast" => t |= TM::SPELL,
             "melee" => t |= TM::MELEE,
             "projectile" | "projectiles" => t |= TM::PROJECTILE,
             "area" => t |= TM::AREA,
-            "bow" | "bows" | "arrow" | "arrows" => t |= TM::BOW,
-            "crossbow" | "crossbows" => t |= TM::CROSSBOW,
-            "sword" | "swords" => t |= TM::SWORD,
-            "mace" | "maces" => t |= TM::MACE,
-            "dagger" | "daggers" => t |= TM::DAGGER,
-            "staff" | "staves" => t |= TM::STAFF,
-            "axe" | "axes" => t |= TM::AXE,
-            "quarterstaff" | "quarterstaves" => t |= TM::QUARTERSTAFF,
-            "spear" | "spears" => t |= TM::SPEAR,
-            "flail" | "flails" => t |= TM::FLAIL,
-            "claw" | "claws" => t |= TM::CLAW,
-            "wand" | "wands" => t |= TM::WAND,
             "totem" | "totems" => t |= TM::TOTEM,
+            "grenade" | "grenades" => t |= TM::GRENADE,
+            // Element + Trap is a skill name, not a damage qualifier.
+            "trap" | "traps" if t == TM::NONE => t |= TM::TRAP,
+            "channelled" | "channelling" => t |= TM::CHANNEL,
             "warcry" | "warcries" => t |= TM::WARCRY,
             "banner" | "banners" => t |= TM::BANNER,
             "curse" | "curses" => t |= TM::CURSE,
@@ -126,6 +144,10 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             "elemental" => t |= TM::ELEM,
             _ => return None,
         }
+    }
+    // A weapon qualifier restricts attacks. "spell_bow" instead means while wielding.
+    if with_weapon && !t.matches(TM::SPELL, TM::NONE) {
+        t |= TM::ATTACK;
     }
     Some(t)
 }
@@ -207,8 +229,8 @@ fn try_condition_suffix(
             .map(|stem| (stem, tag))
     })?;
 
-    let lookup = |k: &str| single.get(k);
-    let base_ops = lookup(stem)
+    let lookup = |k: &str| single.get(k).cloned().or_else(|| numeric(k));
+    let mut ops = lookup(stem)
         .or_else(|| lookup(&format!("base_{stem}")))
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
@@ -225,7 +247,6 @@ fn try_condition_suffix(
             })
         })?;
 
-    let mut ops = base_ops.clone();
     for op in &mut ops {
         let EffectOp::Mod { key, tags, .. } = op else {
             return None;
@@ -243,7 +264,6 @@ pub(crate) fn resolve_pattern_stat(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
 ) -> Option<Vec<EffectOp>> {
-    use {AggMode as M, ModKey as K, TagMask as TM, TargetSel as T, UnitKind as U};
     if is_blocked_stat(stat_id) {
         return None;
     }
@@ -258,31 +278,15 @@ pub(crate) fn resolve_pattern_stat(
         return Some(vec![EffectOp::NoCombatEffect]);
     }
 
-    // Plain numerical tails cannot have a condition suffix.
-    if !stat_id.ends_with(['%', '+']) && !stat_id.ends_with("_final") {
-        return try_condition_suffix(stat_id, single);
+    if stat_id.ends_with(['%', '+']) || stat_id.ends_with("_final") {
+        numeric(stat_id)
+    } else {
+        try_condition_suffix(stat_id, single)
     }
+}
 
-    let is_complex_scaling = stat_id.contains("_per_")
-        || stat_id.contains("_from_")
-        || stat_id.contains("_equal_to_")
-        || stat_id.contains("_instead")
-        || stat_id.contains("_override")
-        || stat_id.contains("_convert");
-
-    if is_complex_scaling
-        || stat_id.starts_with("local_")
-        || stat_id.contains("enemy")
-        || stat_id.contains("enemies")
-        || stat_id.contains("ally")
-        || stat_id.contains("allies")
-        || stat_id.contains("taken")
-        || stat_id.contains("minion")
-        || stat_id.contains("companion")
-    {
-        return None;
-    }
-
+fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
+    use {AggMode as M, ModKey as K, TagMask as TM, TargetSel as T, UnitKind as U};
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
     const TAILS: &[(&str, K, M, TM)] = &[
@@ -317,6 +321,14 @@ pub(crate) fn resolve_pattern_stat(
     ];
     TAILS.iter().find_map(|&(suffix, key, mode, req)| {
         let tags = strict_prefix_tags(stat_id.strip_suffix(suffix)?)?;
-        Some(vec![m(T::Player, key, mode, U::PercentPoints, req | tags)])
+        if key == K::SkillDuration && tags == TM::TRAP {
+            return None;
+        }
+        let owner = if stat_id.starts_with("active_skill_") {
+            T::SupportedSkill
+        } else {
+            T::Player
+        };
+        Some(vec![m(owner, key, mode, U::PercentPoints, req | tags)])
     })
 }

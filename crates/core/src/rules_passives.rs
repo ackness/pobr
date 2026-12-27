@@ -76,35 +76,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             vec![m(T::Player, K::MeleeRange, M::Base, U::Flat, tag)],
         )?;
     }
-    for (weapon, tag) in [
-        ("sword", TM::SWORD),
-        ("mace", TM::MACE),
-        ("axe", TM::AXE),
-        ("dagger", TM::DAGGER),
-        ("bow", TM::BOW),
-        ("crossbow", TM::CROSSBOW),
-        ("quarterstaff", TM::QUARTERSTAFF),
-        ("spear", TM::SPEAR),
-    ] {
-        reg_all(
-            reg,
-            T::Player,
-            &[
-                (
-                    &format!("{weapon}_damage_+%"),
-                    K::Damage,
-                    INC,
-                    TM::ATTACK | tag,
-                ),
-                (
-                    &format!("{weapon}_attack_speed_+%"),
-                    K::Speed,
-                    INC,
-                    TM::ATTACK | tag,
-                ),
-            ],
-        )?;
-    }
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
         ("base_strength", K::Strength, FLAT, TM::NONE),
@@ -114,9 +85,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_speed_+%", K::Speed, INC, TM::NONE),
         ("reload_speed_+%", K::ReloadSpeed, INC, TM::NONE),
         ("active_skill_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
-        ("physical_damage_+%", K::Damage, INC, TM::PHYS),
-        ("elemental_damage_+%", K::Damage, INC, TM::ELEM),
-        ("melee_damage_+%", K::Damage, INC, TM::MELEE),
         ("damage_+%_with_two_handed_weapons", K::Damage, INC, TM::ATTACK | TM::TWO_HAND),
         ("critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
         ("accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
@@ -126,14 +94,10 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("lose_%_of_life_loss_over_4_seconds_instead", K::DelayedLifeLoss, PERCENT, TM::NONE),
         ("damage_taken_+%", K::DamageTaken, INC, TM::NONE),
         ("damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE),
-        ("bow_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::ATTACK | TM::BOW),
-        ("quarterstaff_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::ATTACK | TM::QUARTERSTAFF),
         ("critical_strike_multiplier_with_dagger_+", K::CritMult, PERCENT, TM::ATTACK | TM::DAGGER),
         ("damage_+%_with_two_handed_melee_weapons", K::Damage, INC, TM::MELEE | TM::TWO_HAND),
         ("damage_+%_with_one_handed_weapons", K::Damage, INC, TM::ATTACK | TM::ONE_HAND),
         ("attack_skills_damage_+%_while_holding_shield", K::Damage, INC, TM::ATTACK | TM::SHIELD),
-        ("projectile_attack_damage_+%", K::Damage, INC, TM::ATTACK | TM::PROJECTILE),
-        ("lightning_attack_damage_+%", K::Damage, INC, TM::ATTACK | TM::LIGHTNING),
         // Defences & slot scaling
         ("base_physical_damage_reduction_rating_no_display", K::Armour, FLAT, TM::NONE),
         ("body_armour_+%", K::SlotArmourPct, PERCENT, TM::BODY_ARMOUR),
@@ -150,13 +114,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         // Surrounded threshold offset & broader weapon-class offence (Family 1 + u128 weapon classes)
         ("required_enemies_to_be_considered_surrounded_offset", K::SurroundedOffset, FLAT, TM::NONE),
         ("damage_+%_with_one_handed_melee_weapons", K::Damage, INC, TM::MELEE | TM::ONE_HAND),
-        ("one_handed_melee_attack_speed_+%", K::Speed, INC, TM::MELEE | TM::ONE_HAND),
         ("one_handed_attack_ailment_chance_+%", K::AilmentChance, INC, TM::ATTACK | TM::ONE_HAND),
-        ("bow_accuracy_rating_+%", K::Accuracy, INC, TM::ATTACK | TM::BOW),
-        ("physical_bow_damage_+%", K::Damage, INC, TM::ATTACK | TM::BOW | TM::PHYS),
-        ("crossbow_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::ATTACK | TM::CROSSBOW),
         ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, INC, TM::CROSSBOW),
-        ("quarterstaff_accuracy_rating_+%", K::Accuracy, INC, TM::ATTACK | TM::QUARTERSTAFF),
         ("attack_area_of_effect_+%_while_wielding_quarterstaff", K::AreaOfEffect, INC, TM::ATTACK | TM::QUARTERSTAFF),
         ("quarterstaff_hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN | TM::QUARTERSTAFF),
         ("mace_hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN | TM::MACE),
@@ -165,12 +124,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("spell_critical_strike_multiplier_+_while_wielding_staff", K::CritMult, PERCENT, TM::SPELL | TM::STAFF),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
         ("damage_+%_with_shield_skills", K::Damage, INC, TM::SHIELD_SKILL),
-        ("flail_damage_+%", K::Damage, INC, TM::ATTACK | TM::FLAIL),
-        ("spear_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::ATTACK | TM::SPEAR),
-        ("spear_accuracy_rating_+%", K::Accuracy, INC, TM::ATTACK | TM::SPEAR),
         ("damage_+%_while_wielding_wand", K::Damage, INC, TM::WAND),
-        ("claw_damage_+%", K::Damage, INC, TM::ATTACK | TM::CLAW),
-        ("claw_accuracy_rating_+%", K::Accuracy, INC, TM::ATTACK | TM::CLAW),
         ("spell_damage_+%_while_wielding_martial_weapon", K::Damage, INC, TM::SPELL | TM::MARTIAL_WEAPON),
         // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
         ("totem_life_+%", K::Life, INC, TM::TOTEM),
@@ -181,10 +135,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_number_of_totems_allowed", K::Unmodeled, FLAT, TM::TOTEM),
         ("number_of_additional_totems_allowed", K::Unmodeled, FLAT, TM::TOTEM),
         ("skills_used_by_totem_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::TOTEM | TM::MANA),
-        ("grenade_skill_damage_+%", K::Damage, INC, TM::GRENADE),
         ("thorns_damage_+%", K::Thorns, INC, TM::THORNS),
-        ("trap_damage_+%", K::Damage, INC, TM::TRAP),
-        ("channelled_skill_damage_+%", K::Damage, INC, TM::CHANNEL),
         ("skill_speed_+%_with_channelling_skills", K::Speed, INC, TM::CHANNEL),
         ("attack_and_cast_speed_+%_with_elemental_skills", K::Speed, INC, TM::ELEM),
         ("attack_and_cast_speed_+%_with_lightning_skills", K::Speed, INC, TM::LIGHTNING),
@@ -250,7 +201,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("reservation_efficiency_+%_of_aura_skills", K::ReservationEfficiency, INC, TM::AURA),
         ("reservation_efficiency_+%_of_non_minion_skills", K::ReservationEfficiency, INC, TM::NONE),
         ("gain_arcane_surge_for_8_seconds_after_spending_100%_of_maximum_mana", K::UseThreshold, PERCENT, TM::MANA),
-        ("base_skill_cost_efficiency_+%", K::CostEfficiency, INC, TM::NONE),
         ("base_life_cost_efficiency_+%", K::CostEfficiency, INC, TM::LIFE),
         ("base_mana_cost_-%", K::Cost, (M::Inc, U::NegatedPercent), TM::MANA),
         ("base_life_cost_+%", K::Cost, INC, TM::LIFE),
@@ -471,7 +421,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final", K::Damage, MORE, TM::NONE, C::EnemyRareOrUnique),
         ("hit_damage_electrocute_multiplier_+%_vs_shocked_enemies", K::Buildup, INC, TM::ELECTROCUTE, C::EnemyShocked),
         ("shock_chance_+%_vs_electrocuted_enemies", K::AilmentChance, INC, TM::SHOCK, C::EnemyElectrocuted),
-        ("immune_to_bleeding_while_shapeshifted", K::SelfImmunity, FLAT, TM::BLEED, C::Shapeshifted),
         ("armour_+%_while_bleeding", K::Armour, INC, TM::NONE, C::WhileBleeding),
         ("damage_+%_vs_dazed_enemies", K::Damage, INC, TM::NONE, C::EnemyDazed),
         ("attack_speed_while_dual_wielding_+%", K::Speed, INC, TM::ATTACK, C::DualWielding),

@@ -1482,7 +1482,11 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
 
 fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
     use TagMask as TM;
-    let mut ctx = TM::NONE;
+    let mut ctx = if build.weapons.iter().any(|w| w.slot == weapon_slot) {
+        TM::WEAPON
+    } else {
+        TM::NONE
+    };
     if weapon_slot.is_weapon()
         && let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot)
     {
