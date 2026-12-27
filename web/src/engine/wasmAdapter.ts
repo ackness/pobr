@@ -1,23 +1,6 @@
 import type { WorkerCall } from "./wasmWorker";
 import type { BuildDocument } from "./buildExchange";
-import type {
-  BatchEvalResult,
-  SimulationPatch,
-  BuildSpec,
-  CandidatePlanReport,
-  EngineAdapter,
-  EvalReport,
-  HealthResponse,
-  ImportedBuild,
-  LineDecode,
-  MetricId,
-  PlanRequest,
-  PlannerExport,
-  SlotKind,
-  TreeRequest,
-  TreeResult,
-  WhatIfReport,
-} from "./types";
+import type { EngineAdapter, HealthResponse, ImportedBuild, PlannerExport } from "./types";
 
 interface WorkerResp {
   id: number;
@@ -102,42 +85,26 @@ export class WasmEngineAdapter implements EngineAdapter {
     return this.call<HealthResponse>({ op: "health" }, signal);
   }
 
-  eval(build: BuildSpec, metrics: MetricId[], signal?: AbortSignal): Promise<EvalReport> {
-    return this.call<EvalReport>({ op: "eval", build, metrics }, signal);
-  }
+  eval: EngineAdapter["eval"] = (build, metrics, signal) =>
+    this.call({ op: "eval", build, metrics }, signal);
 
-  evalBatch(
-    build: BuildSpec,
-    patches: SimulationPatch[][],
-    metrics: MetricId[],
-    signal?: AbortSignal,
-  ): Promise<BatchEvalResult> {
-    return this.call<BatchEvalResult>(
-      { op: "evalBatch", build, patches, metrics },
-      signal,
-    );
-  }
+  evalBatch: NonNullable<EngineAdapter["evalBatch"]> = (build, patches, metrics, signal) =>
+    this.call({ op: "evalBatch", build, patches, metrics }, signal);
 
-  whatIf(
-    build: BuildSpec,
-    patches: SimulationPatch[],
-    metrics: MetricId[],
-    signal?: AbortSignal,
-  ): Promise<WhatIfReport> {
-    return this.call<WhatIfReport>({ op: "whatIf", build, patches, metrics }, signal);
-  }
+  whatIf: EngineAdapter["whatIf"] = (build, patches, metrics, signal) =>
+    this.call({ op: "whatIf", build, patches, metrics }, signal);
 
-  planTree(build: BuildSpec, request: TreeRequest, signal?: AbortSignal) {
-    return this.call<TreeResult>({ op: "planTree", build, request }, signal);
-  }
+  planTree: EngineAdapter["planTree"] = (build, request, signal) =>
+    this.call({ op: "planTree", build, request }, signal);
 
-  plan(req: PlanRequest, signal?: AbortSignal): Promise<CandidatePlanReport> {
-    return this.call<CandidatePlanReport>({ op: "plan", req }, signal);
-  }
+  plan: EngineAdapter["plan"] = (req, signal) =>
+    this.call({ op: "plan", req }, signal);
 
-  importBuildCode(code: string, signal?: AbortSignal): Promise<ImportedBuild> {
-    return this.call<ImportedBuild>({ op: "importBuildCode", code }, signal);
-  }
+  importBuildCode: EngineAdapter["importBuildCode"] = (code, signal) =>
+    this.call({ op: "importBuildCode", code }, signal);
+
+  decodeItemText: NonNullable<EngineAdapter["decodeItemText"]> = (text, locale, slot, signal) =>
+    this.call({ op: "decodeItemText", text, locale, slot }, signal);
 
   exportBuildCode(doc: BuildDocument) {
     return this.call<string>({ op: "exportBuildCode", doc });
@@ -153,18 +120,6 @@ export class WasmEngineAdapter implements EngineAdapter {
 
   importWeGameJson(rawJson: string, signal?: AbortSignal): Promise<ImportedBuild> {
     return this.call<ImportedBuild>({ op: "importWeGameJson", rawJson }, signal);
-  }
-
-  decodeItemText(
-    text: string,
-    locale: "en" | "zh-CN" | "zh-TW",
-    slot: SlotKind,
-    signal?: AbortSignal,
-  ): Promise<LineDecode[]> {
-    return this.call<LineDecode[]>(
-      { op: "decodeItemText", text, locale, slot },
-      signal,
-    );
   }
 
   async setLocale(locale: "en" | "zh-CN" | "zh-TW"): Promise<void> {

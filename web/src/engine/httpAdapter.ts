@@ -1,21 +1,4 @@
-import type {
-  ImportedBuild,
-  BatchEvalResult,
-  SimulationPatch,
-  BuildSpec,
-  CandidatePlanReport,
-  EngineAdapter,
-  EvalReport,
-  HealthResponse,
-  LineDecode,
-  MetricId,
-  PlanRequest,
-  SampleBuild,
-  SlotKind,
-  TreeRequest,
-  TreeResult,
-  WhatIfReport,
-} from "./types";
+import type { EngineAdapter, HealthResponse, SampleBuild } from "./types";
 
 export const API_BASE_STORAGE_KEY = "pobr.apiBase.v1";
 
@@ -93,58 +76,26 @@ export class HttpEngineAdapter implements EngineAdapter {
     return info;
   }
 
-  eval(
-    build: BuildSpec,
-    metrics: MetricId[],
-    signal?: AbortSignal,
-  ): Promise<EvalReport> {
-    return this.post("/api/eval", { build, metrics }, signal);
-  }
+  eval: EngineAdapter["eval"] = (build, metrics, signal) =>
+    this.post("/api/eval", { build, metrics }, signal);
 
-  evalBatch(
-    build: BuildSpec,
-    patches: SimulationPatch[][],
-    metrics: MetricId[],
-    signal?: AbortSignal,
-  ): Promise<BatchEvalResult> {
-    return this.post("/api/eval-batch", { build, patches, metrics }, signal);
-  }
+  evalBatch: NonNullable<EngineAdapter["evalBatch"]> = (build, patches, metrics, signal) =>
+    this.post("/api/eval-batch", { build, patches, metrics }, signal);
 
-  whatIf(
-    build: BuildSpec,
-    patches: SimulationPatch[],
-    metrics: MetricId[],
-    signal?: AbortSignal,
-  ): Promise<WhatIfReport> {
-    return this.post("/api/what-if", { build, patches, metrics }, signal);
-  }
+  whatIf: EngineAdapter["whatIf"] = (build, patches, metrics, signal) =>
+    this.post("/api/what-if", { build, patches, metrics }, signal);
 
-  planTree(build: BuildSpec, request: TreeRequest, signal?: AbortSignal) {
-    return this.post<TreeResult>("/api/plan", { kind: "tree", build, request }, signal);
-  }
+  planTree: EngineAdapter["planTree"] = (build, request, signal) =>
+    this.post("/api/plan", { kind: "tree", build, request }, signal);
 
-  plan(
-    req: PlanRequest,
-    signal?: AbortSignal,
-  ): Promise<CandidatePlanReport> {
-    return this.post("/api/plan", req, signal);
-  }
+  plan: EngineAdapter["plan"] = (req, signal) =>
+    this.post("/api/plan", req, signal);
 
-  importBuildCode(
-    code: string,
-    signal?: AbortSignal,
-  ): Promise<ImportedBuild> {
-    return this.post("/api/import-code", { code }, signal);
-  }
+  importBuildCode: EngineAdapter["importBuildCode"] = (code, signal) =>
+    this.post("/api/import-code", { code }, signal);
 
-  decodeItemText(
-    text: string,
-    locale: "en" | "zh-CN" | "zh-TW",
-    slot: SlotKind,
-    signal?: AbortSignal,
-  ): Promise<LineDecode[]> {
-    return this.post("/api/decode-item", { text, locale, slot }, signal);
-  }
+  decodeItemText: NonNullable<EngineAdapter["decodeItemText"]> = (text, locale, slot, signal) =>
+    this.post("/api/decode-item", { text, locale, slot }, signal);
 
   async fetchSampleBuilds(signal?: AbortSignal): Promise<SampleBuild[]> {
     try {
