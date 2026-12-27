@@ -33,7 +33,7 @@ pub use build_export::export_build_code;
 pub use calc::{
     ArmourOverride, Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, MinionSpec,
     ProjectilePath, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, SupportSpec,
-    TriggerSpec, WeaponSpec,
+    TriggerGroup, TriggerSpec, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};

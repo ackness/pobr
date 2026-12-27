@@ -3226,6 +3226,65 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
 }
 
 #[test]
+fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let comet = gem_xml("CometPlayer", 20);
+    let load = |host, extra: &str| {
+        let group = gem_xml(host, 20) + &comet + extra;
+        let xml = build_xml(90, "Witch", &[&skill_set_xml(2, &[&group])]);
+        let (mut b, copy) = round_trip(&encode_pob_xml(&xml), &pack, &dec);
+        assert_eq!(b.trigger_group, copy.build.trigger_group);
+        b.scenario.apply_crit_average = false;
+        b
+    };
+    let metrics = [
+        MainHandAvgHit,
+        CombinedAps,
+        HitDps,
+        TotalTriggerRate,
+        MetaEnergyGenMult,
+    ];
+    let run = |b| eval_pack(&pack, b, &metrics);
+    let mut b = load(
+        "MetaCastOnElementalAilmentPlayer",
+        &gem_xml("SupportBoundlessEnergyPlayerTwo", 1),
+    );
+    let r = run(b.clone());
+    approx(r.metrics[&MainHandAvgHit], 984.);
+    approx(r.metrics[&HitDps], 0.);
+    assert_reason(&r, "missing_scenario_input:trigger_rate");
+    approx(r.metrics[&MetaEnergyGenMult], 202.);
+    approx(r.skill_use["max_trigger_energy"], 240.);
+    set_var(&mut b, ScenarioVar::TriggerEventsPerSecond, 3.);
+    for (energy, rate) in [(50., 1.), (120., 3.), (520., 3.)] {
+        set_var(&mut b, ScenarioVar::TriggerEnergyPerEvent, energy);
+        let r = run(b.clone());
+        approx(r.metrics[&HitDps], 984. * rate);
+        approx(r.metrics[&TotalTriggerRate], rate);
+        approx(r.trigger_rates["CometPlayer"], rate);
+    }
+    let mut two = load("MetaCastOnCritPlayer", &gem_xml("ArcPlayer", 20));
+    set_var(&mut two, ScenarioVar::TriggerRate, 0.);
+    let r = run(two);
+    approx(r.skill_use["max_trigger_energy"], 350.);
+    approx(r.metrics[&HitDps], 0.);
+    assert_no_unsupported_stat(&r, "trigger_rate");
+    for (id, factor) in [
+        ("MetaCastOnCritPlayer", 0.8),
+        ("MetaSpellslingerPlayer", 1.5),
+    ] {
+        let mut b = load(id, "");
+        add_stat(&mut b, "passive", "damage_+%_with_invocated_spells", 50.);
+        b.scenario.vars.insert(ScenarioVar::TriggerRate, 2.);
+        let r = run(b);
+        approx(r.metrics[&CombinedAps], 2.);
+        approx(r.metrics[&HitDps], 984. * factor * 2.);
+    }
+}
+
+#[test]
 fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
     let Some((pack, dec)) = load_pack() else {
         return;

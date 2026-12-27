@@ -96,6 +96,17 @@ pub struct SkillSetInput {
     pub ignored_stats: Vec<String>,
 }
 
+/// Only the selected copy of a spell belongs to this trigger group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerGroup {
+    pub owner: (String, u16),
+    #[serde(default)]
+    pub quality: u16,
+    #[serde(default)]
+    pub others: Vec<(String, u16)>,
+}
+
 /// Triggered skill timing specification for tick quantization & shared-opportunity checks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriggerSpec {
@@ -222,6 +233,8 @@ pub struct BuildSpec {
     pub supports: Vec<SupportSpec>,
     pub skill_set: Option<SkillSetInput>,
     pub triggers: Vec<TriggerSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_group: Option<TriggerGroup>,
     pub skill_can_poison: bool,
     pub base_ignite_dps: f64,
     pub allocated_passives: Vec<u32>,
@@ -280,7 +293,7 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub active_skill_types: Vec<String>,
     #[serde(skip)]
-    pub combo_part: TagMask,
+    pub skill_tags: TagMask,
     #[serde(skip)]
     pub active_minion_skill_types: Vec<String>,
     #[serde(skip)]
@@ -289,6 +302,8 @@ pub struct BuildSpec {
     pub deals_no_hit_damage: bool,
     #[serde(skip)]
     pub fixed_trigger_rate: Option<f64>,
+    #[serde(skip)]
+    pub trigger_energy: Option<(f64, f64)>,
     #[serde(skip)]
     pub hit_rate_override: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -364,6 +379,7 @@ impl Default for BuildSpec {
             supports: Vec::new(),
             skill_set: None,
             triggers: Vec::new(),
+            trigger_group: None,
             skill_can_poison: false,
             base_ignite_dps: 0.0,
             allocated_passives: Vec::new(),
@@ -399,11 +415,12 @@ impl Default for BuildSpec {
             active_minion: None,
             passive_variant_overrides: Vec::new(),
             active_skill_types: Vec::new(),
-            combo_part: TagMask::NONE,
+            skill_tags: TagMask::NONE,
             active_minion_skill_types: Vec::new(),
             deals_no_damage: false,
             deals_no_hit_damage: false,
             fixed_trigger_rate: None,
+            trigger_energy: None,
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
             radius_jewel_grants: Vec::new(),
@@ -655,7 +672,14 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut skill_use,
     );
-    let rates = stage4_rates(build, &actors, &snap, &hits, &mut skill_use);
+    let rates = stage4_rates(
+        build,
+        &actors,
+        &snap,
+        &hits,
+        &mut skill_use,
+        &mut resolved.coverage_gate,
+    );
     let average = std::array::from_fn(|i| {
         let dmg = hits.hands.iter().map(|h| h.hit.damaging_hit[i]);
         rates.damage_per_second(build, dmg) / rates.hit_rate.unwrap_or(rates.combined_aps).max(1e-9)
@@ -756,7 +780,7 @@ pub(crate) fn evaluate_pipeline(
         + ailments.bleed_dps
         + ailments.poison_dps
         + ailments.chaos_dot_dps;
-    let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
+    let skill_ctx = hits.skill_ctx;
     if raw_dps > 0.0 {
         let p_cull = actors.mods.view(TargetSel::Player, &snap);
         let cull_thresh = if snap.has_cond(ConditionKey::EnemyRare) {
@@ -1561,7 +1585,7 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     } else {
         hand_slot.unwrap_or(SlotKind::WeaponMain)
     };
-    ctx |= weapon_context(build, slot) | build.combo_part;
+    ctx |= weapon_context(build, slot) | build.skill_tags;
     if build.active_skill_types.is_empty() && !is_spell {
         ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
@@ -1993,43 +2017,71 @@ fn skill_elem_mask(types: &[String]) -> TagMask {
     })
 }
 
+fn trigger_budget(triggers: &[TriggerSpec]) -> BTreeMap<String, f64> {
+    let Some(first) = triggers.first() else {
+        return BTreeMap::new();
+    };
+    let mut rates: BTreeMap<_, _> = triggers
+        .iter()
+        .map(|t| {
+            let ticks = (t.cooldown_s / SERVER_TICK_S).ceil().max(1.);
+            (t.skill_id.clone(), 1. / (ticks * SERVER_TICK_S))
+        })
+        .collect();
+    let fraction = (first.source_trigger_rate / rates.values().sum::<f64>()).clamp(0., 1.);
+    for rate in rates.values_mut() {
+        *rate *= fraction;
+    }
+    rates
+}
+
 fn stage4_rates(
     build: &BuildSpec,
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hits: &HandHits,
     row: &mut BTreeMap<String, f64>,
+    gate: &mut CoverageGate,
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
-    let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
+    let skill_ctx = hits.skill_ctx;
     let speed_ctx = skill_ctx | skill_elem_mask(&build.active_skill_types);
     let scale = p.action_speed(speed_ctx, build.spell_base.is_some());
 
-    let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
-    let (mut combined_aps, mut per_hand_aps) = if let Some(rate) = build.fixed_trigger_rate {
-        (rate, vec![rate; hits.hands.len()])
+    let mut trigger_rates = trigger_budget(&build.triggers);
+    let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
+    let scheduled = skill_id.and_then(|id| trigger_rates.get(id)).copied();
+    let triggered = if build.trigger_group.is_some() {
+        Some(p.trigger_rate(build, skill_ctx, scheduled, row, gate))
     } else {
-        match raw_hand_aps.as_slice() {
-            [] => (
-                build.skill_base_cast_rate.map_or(0.0, |r| r * scale),
-                Vec::new(),
-            ),
-            [a] => (*a, vec![*a]),
-            [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
-                let ph = if *mh > 0.0 && *oh > 0.0 {
-                    1.0 / (1.0 / *mh + 1.0 / *oh)
-                } else {
-                    0.0
-                };
-                (ph * 2.0, vec![ph, ph])
-            }
-            [mh, oh] => {
-                let s = (*mh + *oh) * 0.5;
-                (s, vec![s, s])
-            }
-            many => (many[0], many.to_vec()),
-        }
+        scheduled
     };
+    let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
+    let (mut combined_aps, mut per_hand_aps) =
+        if let Some(rate) = build.fixed_trigger_rate.or(triggered) {
+            (rate, vec![rate; hits.hands.len()])
+        } else {
+            match raw_hand_aps.as_slice() {
+                [] => (
+                    build.skill_base_cast_rate.map_or(0.0, |r| r * scale),
+                    Vec::new(),
+                ),
+                [a] => (*a, vec![*a]),
+                [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
+                    let ph = if *mh > 0.0 && *oh > 0.0 {
+                        1.0 / (1.0 / *mh + 1.0 / *oh)
+                    } else {
+                        0.0
+                    };
+                    (ph * 2.0, vec![ph, ph])
+                }
+                [mh, oh] => {
+                    let s = (*mh + *oh) * 0.5;
+                    (s, vec![s, s])
+                }
+                many => (many[0], many.to_vec()),
+            }
+        };
 
     let cooldown = p.cooldown(
         speed_ctx,
@@ -2069,36 +2121,21 @@ fn stage4_rates(
         }
     }
 
-    let mut trigger_rates = BTreeMap::new();
-    let mut total_trigger_rate = 0.0_f64;
-    if let Some(first) = build.triggers.first() {
-        let shared = first.source_trigger_rate.max(0.0);
-        let caps: Vec<_> = build
-            .triggers
-            .iter()
-            .map(|t| {
-                let q = (t.cooldown_s.max(SERVER_TICK_S) / SERVER_TICK_S).ceil() * SERVER_TICK_S;
-                (t.skill_id.as_str(), 1.0 / q)
-            })
-            .collect();
-        let sum: f64 = caps.iter().map(|(_, c)| *c).sum();
-        let budget = if sum > shared && sum > 0.0 {
-            shared / sum
-        } else {
-            1.0
-        };
-        for (id, cap) in caps {
-            let r = cap * budget;
-            total_trigger_rate += r;
-            trigger_rates.insert(id.to_owned(), r);
-        }
+    if triggered.is_some()
+        && let Some(id) = skill_id
+    {
+        trigger_rates.insert(id.clone(), combined_aps);
     }
     let echoes = p.echoes(skill_ctx, |k, v| {
         row.insert(k.into(), v);
     });
-    let hit_rate = build
-        .hit_rate_override
-        .or_else(|| (echoes > 0. && build.can_hit()).then_some(combined_aps * (1. + echoes)));
+    let hit_rate = if triggered.is_some() && combined_aps == 0. {
+        Some(0.)
+    } else {
+        build
+            .hit_rate_override
+            .or_else(|| (echoes > 0. && build.can_hit()).then_some(combined_aps * (1. + echoes)))
+    };
     if let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);
     }
@@ -2107,7 +2144,7 @@ fn stage4_rates(
         hit_rate,
         combined_aps,
         per_hand_aps,
+        total_trigger_rate: trigger_rates.values().sum(),
         trigger_rates,
-        total_trigger_rate,
     }
 }

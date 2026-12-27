@@ -246,7 +246,21 @@ impl BuildMeta {
                 gem.skill_minion = Some(name.clone());
                 gem.skill_minion_skill = Some(*idx);
             }
-            let g = self.add_group(gem);
+            let g = if let Some(trigger) = &b.trigger_group {
+                let (id, level) = &trigger.owner;
+                let group = self.add_group(Gem::new(id, *level, trigger.quality, false));
+                group.main_active_skill = 2;
+                group.gems.push(gem);
+                group.gems.extend(
+                    trigger
+                        .others
+                        .iter()
+                        .map(|(id, lv)| Gem::new(id, *lv, 0, false)),
+                );
+                group
+            } else {
+                self.add_group(gem)
+            };
             for s in &b.linked_supports {
                 g.gems
                     .push(Gem::new(s, lookup(&b.linked_support_levels, s, 1), 0, true));

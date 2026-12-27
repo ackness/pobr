@@ -13,7 +13,8 @@ use crate::rules_items::m;
 
 /// These outcomes belong to a live encounter. A roll or its index cannot identify the grant.
 pub(crate) fn unbound_reason(id: &str) -> &'static str {
-    if id.starts_with("headhunter_corruption_mod_index_X_into_random_")
+    if id.starts_with("support_randomise_")
+        || id.starts_with("headhunter_corruption_mod_index_X_into_random_")
         || matches!(
             id,
             "local_gain_shrine_buff_every_10_seconds"

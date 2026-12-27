@@ -242,6 +242,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.socketed_supports.is_empty()
         || !build.skill_nodes.is_empty()
         || build.skill_parent.is_some()
+        || build.trigger_group.is_some()
         || build.skill_quality > 0
         || build.skill_set_index > 0
         || !build.linked_supports.is_empty()
@@ -1812,6 +1813,7 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         if self.out.linked_supports.is_empty()
             && self.out.skill_parent.is_none()
+            && self.out.trigger_group.is_none()
             && !has_ci(&self.out.active_skill_types, "SkillGrantedBySupport")
             && self.out.supports.is_empty()
             && self.out.linked_support_levels.is_empty()
@@ -1901,7 +1903,26 @@ impl<'a> ResolveCtx<'a> {
             .map(|x| x.2)
             .chain(pack_sups.iter().map(|x| x.2))
             .collect();
-        let host = gems::route_grant(pack, out, &all_sets[..resolved_sets.len()], u);
+        let trigger = out
+            .trigger_group
+            .as_ref()
+            .filter(|_| out.skill_parent.is_none())
+            .and_then(|g| g.resolve(pack, out.skill_level.as_ref()?));
+        let host = if let Some((owner, link, energy)) = trigger {
+            out.trigger_energy = Some(energy);
+            out.active_skill_types
+                .extend_from_slice(&link.added_skill_types);
+            if has_ci(&owner.skill_types, "Invocation") {
+                out.skill_tags |= crate::TagMask::INVOCATION;
+            }
+            eval_actor_rpn(&owner.skill_types, &all_sets, false).0
+        } else {
+            if let Some(g) = &out.trigger_group {
+                u.log0("trigger_group", &g.owner.0, "invalid_trigger_group");
+                out.deals_no_damage = true;
+            }
+            gems::route_grant(pack, out, &all_sets[..resolved_sets.len()], u)
+        };
         let (pm, pc) = eval_actor_rpn(&out.active_skill_types, &all_sets, false);
         let (mm, mc) = eval_actor_rpn(&out.active_minion_skill_types, &all_sets, true);
         let mask_of =
@@ -1940,6 +1961,31 @@ impl<'a> ResolveCtx<'a> {
             if mask == 0 {
                 if !host.get(i).copied().unwrap_or(false) {
                     fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
+                } else if trigger.is_some() {
+                    let instance = format!("trigger_support:{idx}:{sid}");
+                    let mut slots = collect_skill_slots(set, level);
+                    slots.retain(|s| {
+                        use crate::ModKey::{
+                            EnergyRefundChance, InvocationCapacity, MetaEnergyGen,
+                        };
+                        if matches!(
+                            self.registry.single_ops(&s.stat_id).as_deref(),
+                            Some([crate::EffectOp::Mod {
+                                key: MetaEnergyGen | InvocationCapacity | EnergyRefundChance,
+                                ..
+                            }])
+                        ) {
+                            return true;
+                        }
+                        self.unsup.log(
+                            &instance,
+                            &s.stat_id,
+                            s.value,
+                            crate::rules_patterns::unbound_reason(&s.stat_id),
+                        );
+                        false
+                    });
+                    self.emit_skill(instance, set, slots, Some(PKT_PLAYER | PKT_SKILL_SRC));
                 }
                 continue;
             }
@@ -1969,6 +2015,9 @@ impl<'a> ResolveCtx<'a> {
         }
         // Level-granting supports and equipment settle before level-copying supports.
         let gems = self.gem_bonuses();
+        if let Some((owner, link, _)) = trigger {
+            self.bind_trigger(&gems, owner, link);
+        }
         for (idx, support, mask) in scaled {
             let id = format!("linked_support:{idx}:{}", support.effect_id);
             let host = gems.active.socket_level(pack, self.out);

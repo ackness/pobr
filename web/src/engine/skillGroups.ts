@@ -79,7 +79,7 @@ export function syncSkillGroups(
   return build;
 }
 
-type SelectedGem = ParsedGemMeta & { parentId?: string };
+type SelectedGem = ParsedGemMeta & { parentId?: string; trigger?: BuildSpec["trigger_group"] };
 
 export function enabledActiveGem(
   group: ParsedSkillGroup,
@@ -87,7 +87,15 @@ export function enabledActiveGem(
 ): SelectedGem | undefined {
   const active = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
   const index = group.mainActiveSkill - 1;
-  if (index < active.length || !active.length) return active[index];
+  if (!active.length || index < 1) return active[index];
+  if (index < active.length) {
+    const owner = active[0];
+    if (!catalog?.skillById.get(owner.skillId)?.types?.includes("TriggersOtherSkill")) return active[index];
+    const pair = (g: ParsedGemMeta): [string, number] => [g.skillId, g.level];
+    return { ...active[index], trigger: {
+      owner: pair(owner), quality: owner.quality, others: active.filter((_, i) => i && i !== index).map(pair),
+    } };
+  }
   // PoB2 numbers support-granted effects after the active gems.
   const granted = group.gems.flatMap((g) =>
     g.isSupport && g.enabled ? catalog?.skillById.get(g.skillId)?.additional_granted_effects ?? [] : [],
@@ -117,6 +125,7 @@ export function groupFields(
   return {
     skill_level: [gem.skillId, gem.level],
     skill_parent: gem.parentId,
+    trigger_group: gem.trigger,
     skill_quality: gem.quality,
     ...(gem.corrupted || build.skill_corrupted ? { skill_corrupted: !!gem.corrupted } : {}),
     skill_set_index: gem.statSetIndex,
@@ -138,7 +147,7 @@ export function applySkillGroupToBuild(
   const gem = group && enabledActiveGem(group, catalog);
   if (!group || !gem) {
     return {
-      ...prev, skill_level: null, skill_parent: undefined, skill_set_index: 0, skill_quality: 0, skill_corrupted: false, active_minion: null,
+      ...prev, skill_level: null, skill_parent: undefined, trigger_group: undefined, skill_set_index: 0, skill_quality: 0, skill_corrupted: false, active_minion: null,
       linked_supports: [], linked_support_levels: [],
     };
   }

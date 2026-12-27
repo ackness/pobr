@@ -522,7 +522,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("chance_%_to_gain_archon_of_undeath_when_you_create_an_offering", K::Unmodeled, PERCENT, TM::ARCHON),
         ("base_movement_velocity_+%", K::MovementSpeed, INC, TM::NONE),
         ("sprint_movement_speed_+%", K::MovementSpeed, INC, TM::SPRINT),
-        ("invocation_skill_maximum_energy_+%", K::MetaEnergyGen, INC, TM::TRIGGERED),
+        ("invocation_skill_maximum_energy_+%", K::InvocationCapacity, INC, TM::INVOCATION),
         ("bell_hit_limit", K::Unmodeled, FLAT, TM::TOTEM),
         ("elemental_skill_limit_+", K::Unmodeled, FLAT, TM::TOTEM),
         ("base_number_of_essence_spirits_allowed", K::Unmodeled, FLAT, TM::MINION),

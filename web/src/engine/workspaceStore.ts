@@ -208,6 +208,8 @@ function validStage(s: BuildStageEntry) {
       .every((v) => v === undefined || (record(v) && strings(Object.values(v)))) &&
     optionalList(b.allocated_passives, Number.isInteger) && numericMap(b.flask_quality) &&
     (b.meta_links === undefined || (record(b.meta_links) && Object.values(b.meta_links).every(namedValue))) &&
+    (b.trigger_group === undefined || (record(b.trigger_group) && namedValue(b.trigger_group.owner) &&
+      Number.isFinite(b.trigger_group.quality) && Array.isArray(b.trigger_group.others) && b.trigger_group.others.every(namedValue))) &&
     numericMap(b.skill_nodes) && Object.values(b.skill_nodes ?? {}).every(Number.isInteger) &&
     (b.use_max_charges === undefined || flags(b.use_max_charges)) &&
     optionalList(b.passive_attribute_choices, (v) => indexedPair(v) && isText(v[1])) &&

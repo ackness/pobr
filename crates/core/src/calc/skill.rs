@@ -130,6 +130,53 @@ impl super::StatSnapshot {
 }
 
 impl ModView<'_> {
+    pub(super) fn trigger_rate(
+        self,
+        build: &super::BuildSpec,
+        ctx: T,
+        scheduled: Option<f64>,
+        row: &mut BTreeMap<String, f64>,
+        gate: &mut crate::CoverageGate,
+    ) -> f64 {
+        use crate::ScenarioVar as V;
+        let Some((cost, max)) = build.trigger_energy else {
+            return 0.;
+        };
+        let maximum = max * self.mult(K::InvocationCapacity, ctx);
+        let half = self.base(K::HalfEnergyChance, ctx).clamp(0., 100.) / 100.;
+        let refund = self.base(K::EnergyRefundChance, ctx).clamp(0., 100.) / 100.;
+        row.insert("max_trigger_energy".into(), maximum);
+        row.insert("trigger_energy_cost".into(), cost);
+        row.insert(
+            "expected_trigger_energy_spent".into(),
+            cost * (1. - half / 2.) * (1. - refund / 2.),
+        );
+        let input = |key| self.snap.vars.get(&key).copied().filter(|v| *v >= 0.);
+        if let Some(rate) = input(V::TriggerRate).or(scheduled) {
+            return rate;
+        }
+        // Automatic hosts discharge at most once per event and discard overflow.
+        // Invocations instead spend energy on demand and can fire several times per use.
+        if !ctx.matches(T::INVOCATION, T::NONE)
+            && let (Some(events), Some(base)) = (
+                input(V::TriggerEventsPerSecond),
+                input(V::TriggerEnergyPerEvent),
+            )
+            && (refund == 0. || maximum == cost)
+        {
+            let gain = base * self.mult(K::MetaEnergyGen, ctx);
+            row.insert("trigger_energy_gain".into(), gain);
+            if gain <= 0. {
+                return 0.;
+            }
+            let need = |fraction: f64| (maximum * fraction / gain).ceil().max(1.);
+            return events / ((1. - refund) * need(1.) + refund * need(0.5));
+        }
+        gate.unsupported
+            .log0("scenario", "trigger_rate", V::TriggerRate.missing());
+        0.
+    }
+
     pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
         let chance = self.base(K::EchoChance, ctx).clamp(0., 100.);
         if chance > 0. {
@@ -172,7 +219,7 @@ impl ModView<'_> {
         let ctx = self.mana_context(ctx);
         let mut out = BTreeMap::new();
         gate.modeled_slots += native.bound;
-        if native.free {
+        if native.free || support == 0. {
             return out;
         }
         // Keep ongoing amounts in integer units per minute until the final projection.

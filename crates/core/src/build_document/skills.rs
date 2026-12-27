@@ -194,6 +194,26 @@ impl BuildMeta {
                 }
                 b.skill_corrupted = gem.corrupted;
                 if granted.is_none() {
+                    let mut active = group.enabled(false);
+                    if let Some(host) = active.next()
+                        && group.main_active_skill > 1
+                        && pack
+                            .and_then(|p| p.primary_skill_set(&host.skill_id))
+                            .is_some_and(|s| {
+                                crate::resolve::has_ci(&s.skill_types, "TriggersOtherSkill")
+                            })
+                    {
+                        let pair = |g: &Gem| (g.skill_id.clone(), g.level);
+                        b.trigger_group = Some(crate::TriggerGroup {
+                            owner: pair(host),
+                            quality: host.quality,
+                            others: active
+                                .enumerate()
+                                .filter(|(i, _)| i + 2 != group.main_active_skill)
+                                .map(|(_, g)| pair(g))
+                                .collect(),
+                        });
+                    }
                     if !pack
                         .and_then(|p| p.primary_skill_set(id))
                         .is_some_and(crate::SkillStatSetRecord::projects_buff)

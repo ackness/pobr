@@ -133,6 +133,7 @@ impl TagMask {
     pub const EXPOSURE: Self = Self(1 << 105);
     pub const CASCADABLE: Self = Self(1 << 106);
     pub const ECHO: Self = Self(1 << 107);
+    pub const INVOCATION: Self = Self(1 << 108);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -411,6 +412,9 @@ pub enum ScenarioVar {
     GreenSupportsSocketed,
     BlueSupportsSocketed,
     SkillLifeCost,
+    TriggerRate,
+    TriggerEventsPerSecond,
+    TriggerEnergyPerEvent,
     Combo,
     PurpleFlames,
     SacrificialFlames,
@@ -986,6 +990,9 @@ pub enum ModKey {
     GloryGen,
     Glory(Glory),
     MetaEnergyGen,
+    InvocationCapacity,
+    HalfEnergyChance,
+    EnergyRefundChance,
     ProjectileChains,
     Projectile(ProjectileStat),
     MarkEffect,

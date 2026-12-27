@@ -71,7 +71,7 @@ pub(super) fn combo_part(
             }
         }
     }
-    b.combo_part = if has_ci(&selected.implicit_stats, "is_final_strike") {
+    b.skill_tags |= if has_ci(&selected.implicit_stats, "is_final_strike") {
         T::FINAL_STRIKE
     } else {
         T::NORMAL_STRIKE
@@ -235,6 +235,59 @@ pub(super) struct Bonuses<'a> {
     other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
 }
 
+fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+    let [id] = owner.additional_granted_effects.as_slice() else {
+        return None;
+    };
+    let link = pack.primary_skill_set(id)?;
+    (has_ci(&owner.skill_types, "Meta")
+        && link.is_support
+        && eval_actor_rpn(&target.skill_types, &[link], false).0[0])
+        .then_some(link)
+}
+
+const ENERGY_STEP: &str = "generic_ongoing_trigger_1_maximum_energy_per_Xms_total_cast_time";
+
+impl crate::TriggerGroup {
+    /// Resolve the host before checking ordinary links, including exclusions for triggered spells.
+    pub(super) fn resolve<'a>(
+        &self,
+        pack: &'a GamePack,
+        main: &(String, u16),
+    ) -> Option<(&'a Skill, &'a Skill, (f64, f64))> {
+        let owner = pack.primary_skill_set(&self.owner.0)?;
+        let spell = pack.primary_skill_set(&main.0)?;
+        let link = meta_link(pack, owner, spell)?;
+        let step = link.constant(ENERGY_STEP);
+        let invoked = has_ci(&owner.skill_types, "Invocation");
+        if !has_ci(&owner.skill_types, "TriggersOtherSkill")
+            || !has_ci(&link.added_skill_types, "Triggered")
+            || step <= 0.
+        {
+            return None;
+        }
+        let cost = |(id, level): &(String, u16)| {
+            let time = pack.find_skill_level(id, 0, *level)?.cast_time_ms;
+            (time > 0).then_some(f64::from(time) / step)
+        };
+        let energy = cost(main)?;
+        let mut capacity = energy;
+        for other in &self.others {
+            meta_link(pack, owner, pack.primary_skill_set(&other.0)?)?;
+            capacity += cost(other)?;
+        }
+        if invoked {
+            capacity = owner.constant("generic_ongoing_trigger_maximum_energy");
+        } else if !has_ci(
+            &owner.implicit_stats,
+            "generic_ongoing_trigger_maximum_energy_is_total_of_socketed_skills",
+        ) {
+            return None;
+        }
+        (capacity > 0.).then_some((owner, link, (energy, capacity)))
+    }
+}
+
 impl Bonuses<'_> {
     pub(super) fn meta_support<'a>(
         &self,
@@ -243,16 +296,8 @@ impl Bonuses<'_> {
         target: &Skill,
     ) -> Option<(&'a Skill, &'a SkillLevelRecord)> {
         let owner = pack.primary_skill_set(host)?;
-        let [id] = owner.additional_granted_effects.as_slice() else {
-            return None;
-        };
-        let support = pack.primary_skill_set(id)?;
-        if !has_ci(&owner.skill_types, "Meta")
-            || !support.is_support
-            || !eval_actor_rpn(&target.skill_types, &[support], false).0[0]
-        {
-            return None;
-        }
+        let support = meta_link(pack, owner, target)?;
+        let id = &support.effect_id;
         let level = self.for_group(host).record(pack, host, 0, *level)?.level;
         Some((support, pack.find_skill_level(id, 0, level)?))
     }
@@ -263,6 +308,53 @@ impl Bonuses<'_> {
 }
 
 impl<'a> ResolveCtx<'a> {
+    pub(super) fn bind_trigger(&mut self, gems: &Bonuses<'_>, owner: &Skill, link: &Skill) {
+        let Some(g) = &self.out.trigger_group else {
+            return;
+        };
+        let bonus = gems.for_group(&owner.effect_id);
+        let level = bonus.record(self.pack, &owner.effect_id, 0, g.owner.1);
+        let Some((base, support)) =
+            level.and_then(|r| Some((r, self.pack.find_skill_level(&link.effect_id, 0, r.level)?)))
+        else {
+            self.unsup
+                .log0("trigger_group", &g.owner.0, "unknown_trigger_level");
+            self.out.deals_no_damage = true;
+            return;
+        };
+        let mut slots = super::collect_skill_slots(link, Some(support));
+        slots.retain(|s| {
+            if s.stat_id == "no_cost" && s.value == 1. {
+                self.out.skill_cost_multiplier = 0.;
+                self.out.resolved_slots += 1;
+                return false;
+            }
+            !matches!(
+                s.stat_id.as_str(),
+                ENERGY_STEP
+                    | "triggered_by_generic_ongoing_trigger"
+                    | "generic_ongoing_trigger_triggers_at_maximum_energy"
+                    | "generic_ongoing_triggerer_is_invocation_skill"
+            )
+        });
+        let stats = super::buff_stats(owner, base, i64::from(bonus.quality(g.quality)));
+        if let Some(&v) = stats.get("energy_generated_+%") {
+            slots.push(super::global_slot("energy_generated_+%", v));
+        }
+        if let Some(&v) = stats.get("generic_ongoing_trigger_maximum_energy")
+            && let Some((_, max)) = &mut self.out.trigger_energy
+        {
+            *max = v;
+        }
+        self.apply_link_level(link, support);
+        self.emit_skill(
+            format!("trigger:{}", owner.effect_id),
+            link,
+            slots,
+            Some(PKT_PLAYER | super::PKT_SKILL_SRC),
+        );
+    }
+
     pub(super) fn support_colours(&mut self) {
         let b = &mut self.out;
         let ids = if b.socketed_supports.is_empty() {
@@ -304,6 +396,7 @@ impl<'a> ResolveCtx<'a> {
             .map(|g| &g.0)
             .chain(b.life_reserved_groups.iter().map(|g| &g.0))
             .chain(b.meta_links.values().map(|g| &g.0))
+            .chain(b.trigger_group.iter().map(|g| &g.owner.0))
             .filter_map(|id| pack.primary_skill_set(id))
             .map(|set| (set.effect_id.as_str(), (set, Bonus::default())))
             .collect();

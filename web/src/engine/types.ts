@@ -266,7 +266,7 @@ export type ConditionKey = (typeof CONDITION_KEYS)[number];
 
 // These inputs distinguish an explicit zero from an unspecified event or resource state.
 export const hasExplicitZero = (key: string) =>
-  key.startsWith("seconds_since_") || key.endsWith("_motes") || ["missing_life_pct", "missing_mana_pct", "skill_life_cost", "wildshards", "demon_flame_stacks", "metres_moved_during_skill"].includes(key);
+  key.startsWith("seconds_since_") || key.startsWith("trigger_") || key.endsWith("_motes") || ["missing_life_pct", "missing_mana_pct", "skill_life_cost", "wildshards", "demon_flame_stacks", "metres_moved_during_skill"].includes(key);
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
@@ -329,6 +329,7 @@ export interface BuildSpec {
   socketed_skills?: string[];
   socketed_supports?: string[];
   meta_links?: Record<string, [string, number]>;
+  trigger_group?: { owner: [string, number]; quality: number; others: [string, number][] };
   skill_nodes?: Record<string, number>;
   skill_parent?: string;
   skill_quality?: number;
@@ -407,6 +408,7 @@ export type SimulationPatch =
       op: "set_skill_group";
       skill_level: [string, number];
       skill_parent?: string;
+      trigger_group?: BuildSpec["trigger_group"];
       skill_quality: number;
       skill_corrupted?: boolean;
       skill_set_index: number;

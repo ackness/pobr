@@ -293,6 +293,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "squire_weapons",
     "has_squire",
     "meta_links",
+    "triggers",
     "active_buffs",
     "active_buff_qualities",
     "corrupted_buffs",
