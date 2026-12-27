@@ -1073,25 +1073,5 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             }],
         }],
     )?;
-    reg.register_single(
-        "local_unique_flask_life_loss_%_per_minute_while_you_have_no_runic_ward_during_flask_effect",
-        vec![EffectOp::Mod {
-            target: T::Player,
-            key: K::LifeRegenPct,
-            mode: M::Base,
-            unit: U::PerMinute,
-            req: TM::NONE,
-            exc: TM::NONE,
-            expr: ValueExpr::Scale {
-                slot: 0,
-                factor: -1.0,
-            },
-            tags: vec![
-                Tag::Cond(C::DuringFlask, false),
-                Tag::Cond(C::WhileMissingWard, false),
-            ],
-        }],
-    )?;
-
     Ok(())
 }

@@ -2712,6 +2712,7 @@ Used when you become Frozen
         &[
             ("flasks_%_chance_to_not_consume_charges", 20.),
             ("mana_recovery_from_flasks_also_recovers_life_%", 10.),
+            ("life_recovery_from_flasks_also_recovers_ward_%", 15.),
             (
                 "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
                 100.,
@@ -2727,6 +2728,8 @@ Used when you become Frozen
         assert_complete(&r);
         let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
         approx(f.life, 34.1);
+        let lf = r.flasks.iter().find(|f| f.base_id == life.base_id).unwrap();
+        approx(lf.on_use["ward_recovered"], 0.15 * lf.life);
         approx(
             f.on_use["expected_uses_from_full"],
             f64::from(f.uses_from_full) * 1.25,

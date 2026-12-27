@@ -20,6 +20,7 @@ pub(crate) struct StatSnapshot {
     pub max_life: f64,
     pub max_mana: f64,
     pub max_es: f64,
+    pub ward: f64,
     pub armour: f64,
     pub evasion: f64,
     pub block_chance: f64,
@@ -166,6 +167,7 @@ impl StatSnapshot {
             ScenarioVar::PlayerMaxLife => self.max_life,
             ScenarioVar::PlayerMaxMana => self.max_mana,
             ScenarioVar::MissingLifePct
+            | ScenarioVar::MissingWardPct
             | ScenarioVar::MissingManaPct
             | ScenarioVar::MissingEnergyShieldPct => self
                 .vars

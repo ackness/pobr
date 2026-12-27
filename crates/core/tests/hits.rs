@@ -944,6 +944,40 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
 }
 
 #[test]
+fn ward_only_absorbs_lethal_damage_and_recovery_does_not_inflate_capacity() {
+    let mut b = passive_build(
+        "ward",
+        &[
+            ("base_maximum_ward", 200.),
+            ("ward_regeneration_rate_+%", 20.),
+            ("recover_X_ward_on_block", 40.),
+            ("maximum_darkness", 5.),
+            ("recover_ward_as_well_as_mana_from_mana_regeneration", 1.),
+        ],
+    );
+    for (missing, hit, loss) in [(0., 500., 500.), (50., 1050., 999.), (100., 1050., 1050.)] {
+        b.scenario.vars.insert(ScenarioVar::MissingWardPct, missing);
+        b.scenario.incoming_chaos_hit = hit;
+        let r = eval_build(
+            b.clone(),
+            &[MaxWard, ChaosLifeTaken, PhysMaxHit, LifeBeforeHit],
+        );
+        assert!(r.complete);
+        for (k, v) in [
+            (MaxWard, 200.),
+            (ChaosLifeTaken, loss),
+            (PhysMaxHit, 1200. - 2. * missing),
+            (LifeBeforeHit, 1000.),
+        ] {
+            approx(r.metrics[&k], v);
+        }
+        approx(r.skill_use["ward_per_second"], 24.);
+        approx(r.skill_use["ward_on_block"], 40.);
+        approx(r.skill_use["max_darkness"], 35.);
+    }
+}
+
+#[test]
 fn local_defences_and_printed_totals_feed_the_same_shield() {
     let Some(pack) = load_pack() else { return };
     let id = "Metadata/Items/Armours/Shields/FourShieldStr6EndgameVerisium";

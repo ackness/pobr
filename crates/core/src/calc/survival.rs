@@ -375,6 +375,19 @@ pub(super) fn evaluate_survival(
             snap.vars.insert(var, life);
         }
     }
+    let v = mods.view(TargetSel::Player, &snap);
+    let body_ward = ((snap.body_armour + snap.body_evasion) / 5.0).floor()
+        * v.base(K::WardFromBodyDef, TM::BODY_ARMOUR).max(0.0)
+        + (snap.body_es / 5.0).floor() * v.base(K::WardFromBodyDef, TM::ES).max(0.0);
+    let max_ward = v
+        .eval(K::Ward, none, build.base_ward + body_ward)
+        .max(0.0)
+        .floor();
+    let missing_ward = snap.var(crate::ScenarioVar::MissingWardPct);
+    snap.ward = max_ward * (1. - missing_ward / 100.);
+    if missing_ward > 0. && max_ward > 0. {
+        snap.conditions.insert(ConditionKey::WhileMissingWard);
+    }
     let mut uses = flasks::Uses::default();
     let v = mods.view(TargetSel::Player, &snap);
     for item in items {
@@ -415,10 +428,12 @@ pub(super) fn evaluate_survival(
         .base(K::MissingLifeRecoveredBeforeHit, none)
         .clamp(0., 100.);
     let life_before_hit = unreserved - missing * (1. - before / 100.);
+    // Runic Ward takes the lethal portion of damage after ES. It cannot pay life costs.
+    let protected_life = life_before_hit + snap.ward;
     let mom_pool = if mom_frac >= 1.0 {
         max_mana.max(0.0)
     } else if mom_frac > 0.0 {
-        (life_before_hit * mom_frac / (1.0 - mom_frac)).min(max_mana.max(0.0))
+        (protected_life * mom_frac / (1.0 - mom_frac)).min(max_mana.max(0.0))
     } else {
         0.0
     };
@@ -433,7 +448,7 @@ pub(super) fn evaluate_survival(
     let (share, available) = BuffInput::hit_share(buffs, mods, &snap, gate);
     let redirect = |hit: f64| (hit * share).min(available);
     let pool = |es: f64| {
-        let own = (life_before_hit + es + mom_pool + active_guard).max(0.);
+        let own = (protected_life + es + mom_pool + active_guard).max(0.);
         own + redirect(own / (1. - share))
     };
     let full_pool = pool(eff_es);
@@ -560,7 +575,13 @@ pub(super) fn evaluate_survival(
             let absorbed = inc_ch.min(es_chaos_cap);
             let after_es = (inc_ch - absorbed).max(0.0);
             let mana_taken = (after_es * mom_frac).min(max_mana.max(0.0));
-            (absorbed, (after_es - mana_taken).max(0.0))
+            let loss = (after_es - mana_taken).max(0.);
+            let protected = if loss >= life_before_hit {
+                (loss - (life_before_hit - 1.).max(0.)).min(snap.ward)
+            } else {
+                0.
+            };
+            (absorbed, loss - protected)
         };
 
     let rage_degen_pct = v.eval(K::RageLifeDegenPct, none, 0.0).max(0.0);
@@ -579,7 +600,8 @@ pub(super) fn evaluate_survival(
         + max_life * (regen_pct / 100.0) * v.mult(K::LifeRegen, none))
         * life_as_mult
         * v.mult(K::RecoveryRate, TM::LIFE)
-        - max_life * (rage_degen_pct * cur_rage / 100.0);
+        - max_life * (rage_degen_pct * cur_rage / 100.0)
+        - uses.life_loss;
     let base_mr = if v.flag(F::NoInherentManaRegen, none) {
         0.0
     } else {
@@ -588,9 +610,14 @@ pub(super) fn evaluate_survival(
     let mom_m = if has_mom { 0.5 } else { 1.0 };
     let mana_rec_rate = v.mult(K::RecoveryRate, TM::MANA);
     let mana_degen = max_mana * (v.eval(K::ManaDegenPct, none, 0.0).max(0.0) / 100.0);
-    let mana_regen = (v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate
-        - mana_degen)
-        .max(0.0);
+    let recovery = v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate;
+    let mana_regen = (recovery - mana_degen).max(0.);
+    let ward_regen = v.eval(K::WardRegen, none, 0.05 * max_ward)
+        + if v.flag(F::ManaRegenAlsoWard, none) {
+            recovery
+        } else {
+            0.
+        };
 
     let blind_effect = (100.0 + v.inc(K::BlindEffect, TM::BLIND)).max(0.0);
     let enemy_blinded = snap.has_cond(ConditionKey::EnemyBlinded) || v.flag(F::BlindOnHit, none);
@@ -697,10 +724,6 @@ pub(super) fn evaluate_survival(
     let freeze_threshold = vu
         .eval(K::FreezeThreshold, TM::FREEZE, ailment_threshold)
         .max(0.0);
-    let body_ward = ((snap.body_armour + snap.body_evasion) / 5.0).floor()
-        * vu.base(K::WardFromBodyDef, TM::BODY_ARMOUR).max(0.0)
-        + (snap.body_es / 5.0).floor() * vu.base(K::WardFromBodyDef, TM::ES).max(0.0);
-    let max_ward = vu.eval(K::Ward, none, build.base_ward + body_ward).max(0.0);
     let es_regen = (if snap.has_cond(ConditionKey::BeenHitRecently) {
         (evasion * vu.eval(K::EsRegenFromEvasion, TM::ES, 0.0) / 100.0).max(0.0)
     } else {
@@ -715,6 +738,31 @@ pub(super) fn evaluate_survival(
     let remnant_effect_mult = 100.0 * vu.mult(K::RemnantEffect, none);
     let mana_remnant_gain =
         vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0) * (remnant_effect_mult / 100.0);
+    for (name, value) in [
+        ("ward_before_hit", snap.ward),
+        ("ward_per_second", ward_regen),
+        ("ward_on_block", vu.base(K::BlockRecovery, TM::WARD)),
+        (
+            "ward_on_charm_use",
+            if vu.flag(F::CannotUseCharms, none) {
+                0.
+            } else {
+                vu.base(K::CharmRecovery, TM::WARD)
+            },
+        ),
+        (
+            "max_darkness",
+            if mods.contains(K::Darkness) {
+                vu.eval(K::Darkness, none, 30.)
+            } else {
+                0.
+            },
+        ),
+    ] {
+        if value > 0. || max_ward > 0. && name == "ward_before_hit" {
+            snap.skill_use.insert(name.into(), value);
+        }
+    }
     (
         Survival {
             max_life,

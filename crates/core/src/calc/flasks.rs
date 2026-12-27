@@ -77,6 +77,7 @@ pub(super) struct Uses {
     pub reports: Vec<FlaskReport>,
     pub guard: f64,
     pub bloodwell: f64,
+    pub life_loss: f64,
 }
 
 impl ModView<'_> {
@@ -105,6 +106,8 @@ struct Rolls {
     no_mana: bool,
     guard: f64,
     transfer: f64,
+    ward: f64,
+    loss_without_ward: f64,
     retain: f64,
     gain: f64,
     generated: f64,
@@ -215,6 +218,7 @@ pub(super) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> bool {
             }
             ("life_recovery_from_flasks_also_recovers_mana_%", true)
             | ("mana_recovery_from_flasks_also_recovers_life_%", false) => &mut r.transfer,
+            ("life_recovery_from_flasks_also_recovers_ward_%", true) => &mut r.ward,
             ("flasks_%_chance_to_not_consume_charges", _) if r.retain + slot.value < 100. => {
                 &mut r.retain
             }
@@ -241,6 +245,11 @@ impl Equipped<'_> {
                 if self.base.mana > 0 && v > 0. =>
             {
                 r.charges_per_life_pct += v
+            }
+            "local_unique_flask_life_loss_%_per_minute_while_you_have_no_runic_ward_during_flask_effect"
+                if self.base.mana > 0 && v > 0. =>
+            {
+                r.loss_without_ward += v / 60.
             }
             "local_unique_flask_mana_flask_recovery_can_overcap_mana_during_flask_effect"
                 if self.base.mana > 0 && v == 1. =>
@@ -391,6 +400,20 @@ impl Equipped<'_> {
                 put("guard_4s", guard);
                 if snap.within(clock, 4.) {
                     uses.guard = uses.guard.max(guard);
+                }
+            }
+            if r.ward > 0. {
+                put("ward_recovered", life * r.ward / 100.);
+            }
+            if r.loss_without_ward > 0. {
+                let loss = snap.max_life * r.loss_without_ward / 100.;
+                put("life_loss_without_ward", loss);
+                let active = snap.vars.get(&clock).map_or_else(
+                    || snap.has_cond(ConditionKey::DuringManaFlask),
+                    |_| snap.within(clock, seconds),
+                );
+                if snap.ward == 0. && active {
+                    uses.life_loss += loss;
                 }
             }
             if r.mana_overflow {
