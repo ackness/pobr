@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { buildCatalogIndex } from "./catalog";
 import { importStage } from "./importBuild";
 import { createBlankBuild } from "./presets";
 import { shareKey } from "../../public/_worker.js";
@@ -12,16 +13,14 @@ import {
 
 describe("WeGame & shortlink URL detection", () => {
   test("accepts standard and hcfrom-query WeGame share URLs", () => {
-    const withQuery =
-      "https://www.wegame.com.cn/helper/poe2/?hcfrom=WeGame.helper#/share/yHjGhZB1D04motu6mkGPXwNS6zM1-c1TMXx-IgG4N3A2quowlDIYpjwO8K0G64ZP";
-    const plain =
-      "https://www.wegame.com.cn/helper/poe2/#/share/lldY05rzxGJWJlrBXTyU9OBvxxgc1bc1Wt0RKCGylMrxFqgkSEr-L69CM4E1xHOt";
+    const helperUrl = "https://www.wegame.com.cn/helper/poe2/";
+    const shareId = "yHjGhZB1D04motu6mkGPXwNS6zM1-c1TMXx-IgG4N3A2quowlDIYpjwO8K0G64ZP";
+    const withQuery = `${helperUrl}?hcfrom=WeGame.helper#/share/${shareId}`;
+    const plain = `${helperUrl}#/share/lldY05rzxGJWJlrBXTyU9OBvxxgc1bc1Wt0RKCGylMrxFqgkSEr-L69CM4E1xHOt`;
     expect(isWeGameShareUrl(withQuery)).toBe(true);
     expect(isWeGameShareUrl(plain)).toBe(true);
-    expect(shareKey(withQuery)).toBe(
-      "yHjGhZB1D04motu6mkGPXwNS6zM1-c1TMXx-IgG4N3A2quowlDIYpjwO8K0G64ZP",
-    );
-    expect(isWeGameShareUrl("https://www.wegame.com.cn/helper/poe2/#/rank")).toBe(false);
+    expect(shareKey(withQuery)).toBe(shareId);
+    expect(isWeGameShareUrl(`${helperUrl}#/rank`)).toBe(false);
     expect(() => shareKey("https://evil.example/helper/poe2/#/share/1234567890123456")).toThrow();
   });
 
@@ -76,9 +75,10 @@ describe("WeGame & shortlink URL detection", () => {
         },
       ],
     };
-    expect(parseWeGameJsonBundle(JSON.stringify(bundle))).not.toBeNull();
+    const raw = JSON.stringify(bundle);
+    expect(parseWeGameJsonBundle(raw)).not.toBeNull();
     const { nextStage: meta } = await importStage(
-      JSON.stringify(bundle),
+      raw,
       { async importWeGameJson() {
         return {
           build: createBlankBuild("Duelist"),
@@ -89,30 +89,23 @@ describe("WeGame & shortlink URL detection", () => {
           },
         };
       } },
-      {
-        raw: {
-          meta: { schema_version: 1, game_patch: "1.0.1.2.2", realm: "international", facts_sha256: "" },
-          classes: [],
-          passives: [],
-          skills: [],
-          bases: [],
-          minions: [],
-          jewel_slots: [[3, 41263]],
-        },
-        passiveById: new Map(),
-        skillById: new Map(),
-        baseById: new Map(),
-        minionById: new Map(),
-        activeSkills: [],
-        supportSkills: [],
-        buffSkills: [],
-      },
+      buildCatalogIndex({
+        meta: { schema_version: 1, game_patch: "1.0.1.2.2", realm: "international", facts_sha256: "" },
+        classes: [],
+        passives: [],
+        skills: [],
+        bases: [],
+        minions: [],
+        jewel_slots: [[3, 41263]],
+      }),
       (id) => id, "Test",
     );
     expect(meta.slotItemIds.bodyarmour).toBe("wg_eq_1");
-    expect(meta.vaultItems[0].modLines?.[0].isBonded).toBe(true);
-    expect(meta.vaultItems[0].modLines?.some((m) => m.sources.includes("fractured"))).toBe(true);
-    expect(meta.vaultItems[0].modLines?.some((m) => m.sources.includes("crafted"))).toBe(true);
+    const lines = meta.vaultItems[0].modLines;
+    expect(lines?.[0].isBonded).toBe(true);
+    for (const source of ["fractured", "crafted"] as const) {
+      expect(lines?.some((m) => m.sources.includes(source))).toBe(true);
+    }
     expect(meta.jewelSocketItemIds[41263]).toBe("wg_jewel_1");
     expect(meta.activeWeaponSet).toBe(2);
     expect(meta.activeSkillGroupId).toBe("squire");
