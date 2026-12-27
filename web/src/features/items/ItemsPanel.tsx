@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { findItemBase } from "../../engine/equipment";
 import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
@@ -22,8 +23,6 @@ import { PaperDoll, type SlotItem } from "./PaperDoll";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
 import { TradeWorkbench } from "./TradeWorkbench";
 import { UniqueGallery } from "./UniqueGallery";
-
-type InspectorTab = "details" | "edit" | "bases" | "paste" | "trade" | "unique";
 
 export function ItemsPanel({
   incomingPaste,
@@ -49,9 +48,17 @@ export function ItemsPanel({
     removePaperSlotBase,
   } = useBuild();
 
+  const tabs = [
+    ["details", t("items.tabDetails")],
+    ["edit", t("items.tabEdit")],
+    ["bases", t("items.tabBases")],
+    ["unique", t("items.unique")],
+    ["trade", t("trade.title")],
+    ["paste", t("items.tabPaste")],
+  ] as const;
   const [selectedSlot, setSelectedSlot] = useState<PaperSlotId>("weapon1");
   const [hoverPreviewOn, setHoverPreviewOn] = useState(true);
-  const [activeTab, setActiveTab] = useState<InspectorTab>("details");
+  const [activeTab, setActiveTab] = useState<(typeof tabs)[number][0]>("details");
   useEffect(() => {
     if (incomingPaste) setActiveTab("paste");
   }, [incomingPaste]);
@@ -102,12 +109,7 @@ export function ItemsPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-fg tracking-tight">{t("items.title")}</h1>
-          <p className="text-xs text-muted mt-1">{t("items.description")}</p>
-        </div>
-
+      <PanelHeader title={t("items.title")} description={t("items.description")}>
         <label className="inline-flex items-center gap-2 text-xs text-fg-subtle cursor-pointer">
           <EyeIcon className="size-3.5 text-muted" aria-hidden="true" />
           <input
@@ -118,7 +120,7 @@ export function ItemsPanel({
           />
           <span>{t("items.hoverPreview")}</span>
         </label>
-      </div>
+      </PanelHeader>
 
       <div className="grid grid-cols-1 xl:grid-cols-[24rem_minmax(0,1fr)] 2xl:grid-cols-[24rem_minmax(0,1.2fr)_21rem] gap-5 items-start">
         <div className="min-w-0">
@@ -166,29 +168,7 @@ export function ItemsPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
-            {(
-              [
-                ["details", "items.tabDetails"],
-                ["edit", "items.tabEdit"],
-                ["bases", "items.tabBases"],
-                ["unique", "items.unique"],
-                ["trade", "trade.title"],
-                ["paste", "items.tabPaste"],
-              ] as const
-            ).map(([tab, key]) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                className={
-                  activeTab === tab
-                    ? "px-3 py-1.5 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                    : "px-3 py-1.5 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-                }
-              >
-                {t(key)}
-              </button>
-            ))}
+            <PanelChoices options={tabs} value={activeTab} onValueChange={setActiveTab} />
           </div>
 
           {activeTab === "details" ? (

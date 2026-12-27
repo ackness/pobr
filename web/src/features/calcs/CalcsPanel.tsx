@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { AlertTriangleIcon, CheckCircle2Icon, SearchIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
-import { Input } from "../../components/ui/Field";
+import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
 import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
@@ -13,7 +13,6 @@ import { AttributionView } from "./AttributionView";
 import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
 
-type CalcsTab = "metrics" | "full" | "attribution" | "coverage" | "json";
 const filters = {
   all: "calcs.filterAll", input: "calcs.filterInput", live: "calcs.filterLive",
   combat: "calcs.filterCombat", flask: "calcs.filterFlaskCharm", buff: "calcs.filterBuffs", parse: "calcs.filterParse",
@@ -31,7 +30,14 @@ function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
 export function CalcsPanel() {
   const { t } = useI18n();
   const { pinnedMetrics, hasContent, evalError } = useBuild();
-  const [tab, setTab] = useState<CalcsTab>("metrics");
+  const tabs = [
+    ["metrics", t("calcs.tabMetrics")],
+    ["full", t("calcs.fullDps")],
+    ["attribution", t("calcs.attribution")],
+    ["coverage", t("calcs.tabCoverage")],
+    ["json", t("calcs.tabJson")],
+  ] as const;
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("metrics");
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
 
@@ -39,6 +45,8 @@ export function CalcsPanel() {
   const evalReport = labels.report;
   const metrics = evalReport?.metrics ?? {};
   const gate = evalReport?.coverage_gate;
+  const complete = evalReport?.complete;
+  const CoverageIcon = complete ? CheckCircle2Icon : AlertTriangleIcon;
   const activeStats = evalReport?.active_skill_stats ?? {};
   const q = search.trim().toLowerCase();
 
@@ -66,69 +74,31 @@ export function CalcsPanel() {
 
   return (
     <div className="space-y-5">
-      <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-fg tracking-tight">{t("calcs.title")}</h1>
-          <p className="text-xs text-muted mt-1">{t("calcs.desc")}</p>
-        </div>
-
-        {evalReport && tab !== "full" ? (
-          <Badge variant={evalReport.complete ? "positive" : "warning"}>
-            {evalReport.complete ? (
-              <CheckCircle2Icon className="size-3.5" />
-            ) : (
-              <AlertTriangleIcon className="size-3.5" />
-            )}
-            {evalReport.complete
+      <PanelHeader title={t("calcs.title")} description={t("calcs.desc")}>
+        {gate && tab !== "full" && (
+          <Badge variant={complete ? "positive" : "warning"}>
+            <CoverageIcon className="size-3.5" aria-hidden="true" />
+            {complete
               ? t("topbar.coverageComplete")
               : t("topbar.coverageIncomplete", {
-                  count:
-                    evalReport.coverage_gate.unsupported.length +
-                    evalReport.coverage_gate.ambiguous.length,
+                  count: gate.unsupported.length + gate.ambiguous.length,
                 })}
           </Badge>
-        ) : null}
-      </div>
+        )}
+      </PanelHeader>
 
-      {/* Sub-Tabs + Search */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2.5">
         <div className="flex flex-wrap items-center gap-1">
-          {(
-            [
-              ["metrics", "calcs.tabMetrics"],
-              ["full", "calcs.fullDps"],
-              ["attribution", "calcs.attribution"],
-              ["coverage", "calcs.tabCoverage"],
-              ["json", "calcs.tabJson"],
-            ] as const
-          ).map(([id, key]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={tab === id}
-              onClick={() => setTab(id)}
-              className={
-                tab === id
-                  ? "px-3 py-1.5 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                  : "px-3 py-1.5 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-              }
-            >
-              {t(key)}
-            </button>
-          ))}
+          <PanelChoices options={tabs} value={tab} onValueChange={setTab} />
         </div>
 
         {tab !== "json" && tab !== "full" ? (
-          <div className="relative w-full sm:w-64">
-            <SearchIcon className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              value={search}
-              onValueChange={setSearch}
-              aria-label={t("calcs.searchStats")}
-              placeholder={t("calcs.searchStats")}
-              className="pl-8"
-            />
-          </div>
+          <PanelSearch
+            label={t("calcs.searchStats")}
+            value={search}
+            onValueChange={setSearch}
+            className="sm:w-64"
+          />
         ) : null}
       </div>
 
@@ -225,21 +195,14 @@ export function CalcsPanel() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {(Object.keys(filters) as CoverageFilter[]).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                aria-pressed={covFilter === cat}
-                onClick={() => setCovFilter(cat)}
-                className={
-                  covFilter === cat
-                    ? "px-2.5 py-1 rounded-app-sm border border-primary bg-accent text-accent-fg text-xs font-semibold cursor-pointer"
-                    : "px-2.5 py-1 rounded-app-sm border border-border bg-surface text-xs text-muted hover:text-fg cursor-pointer"
-                }
-              >
-                {t(filters[cat])} ({issues.get(cat)?.length ?? 0})
-              </button>
-            ))}
+            <PanelChoices
+              variant="filter"
+              value={covFilter}
+              onValueChange={setCovFilter}
+              options={(Object.keys(filters) as CoverageFilter[]).map((cat) => [
+                cat, `${t(filters[cat])} (${issues.get(cat)?.length ?? 0})`,
+              ])}
+            />
           </div>
 
           <section className="rounded-app border border-border bg-surface overflow-hidden">
