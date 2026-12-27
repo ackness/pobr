@@ -7,10 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pobr_core::GamePack;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    ActiveSkillRow, BaseNameRow, GrantedEffectRow, SkillGemLinkRow, StatSetRow, TableDoc,
-    parse_member,
-};
+use crate::{ActiveSkillRow, GemGrant, GrantedEffectRow, StatSetRow, TableDoc, parse_member};
 
 pub const UI_CATALOG_SCHEMA_VERSION: u32 = 1;
 
@@ -206,8 +203,7 @@ pub(super) fn compile(
     ge_by_row: &BTreeMap<usize, GrantedEffectRow>,
     as_by_row: &BTreeMap<usize, ActiveSkillRow>,
     stat_sets: &BTreeMap<usize, StatSetRow>,
-    gems: &TableDoc<SkillGemLinkRow>,
-    bases: &BTreeMap<usize, BaseNameRow>,
+    gems: &BTreeMap<String, GemGrant>,
 ) -> Result<UiCatalog, String> {
     let ot: OfficialTree = parse_member(members, "passive-tree/tree-reference/official-tree.json")?;
     let ps_doc: TableDoc<PassiveUiRow> = parse_member(members, "facts/tables/PassiveSkills.json")?;
@@ -225,7 +221,6 @@ pub(super) fn compile(
         .into_iter()
         .map(|r| (r.values.id, r.values.name))
         .collect();
-    let gem_ef_by_row: BTreeMap<usize, GemEffectRow> = dt.gem_effects.index(|v| v);
 
     // 1. Passive tree nodes + class start nodes
     let effect = |node: &OtNode| {
@@ -353,35 +348,6 @@ pub(super) fn compile(
         .collect::<Result<Vec<_>, String>>()?;
 
     // 2. Player-usable skills & supports joined with SkillGems/GemEffects/ActiveSkills
-    type GemMeta = (Option<String>, Option<String>, u8, Option<String>);
-    let mut gem_meta_by_effect: BTreeMap<String, GemMeta> = BTreeMap::new();
-    for sg in &gems.rows {
-        let v = &sg.values;
-        let base = v.base_item_type.and_then(|r| bases.get(&r));
-        for ef_row in &v.gem_effects {
-            let Some(ef) = gem_ef_by_row.get(ef_row) else {
-                continue;
-            };
-            let Some(ge_row) = ef.granted_effect else {
-                continue;
-            };
-            let Some(ge) = ge_by_row.get(&ge_row) else {
-                continue;
-            };
-            let name = base
-                .map(|b| b.name.clone())
-                .filter(|n| !n.is_empty())
-                .or_else(|| (!ef.name.is_empty()).then(|| ef.name.clone()));
-            let base_id = base.map(|b| b.id.clone());
-            let sup_text = (!ef.support_text.is_empty()).then(|| ef.support_text.clone());
-            gem_meta_by_effect.entry(ge.id.clone()).or_insert((
-                base_id,
-                name,
-                v.gem_colour.unwrap_or(0),
-                sup_text,
-            ));
-        }
-    }
     let mut active_by_effect: BTreeMap<String, (String, String)> = BTreeMap::new();
     for ge in ge_by_row.values() {
         if let Some(ar) = ge.active_skill
@@ -410,12 +376,12 @@ pub(super) fn compile(
         let Some(ss) = sets.iter().find(|s| s.is_primary) else {
             continue;
         };
-        let gm = gem_meta_by_effect.get(&ss.effect_id);
+        let gm = gems.get(&ss.effect_id);
         let am = active_by_effect.get(&ss.effect_id);
         // Include only player-facing skills/supports (those backed by a SkillGem or ActiveSkill with a display name).
         let Some(name) = am
             .map(|(_, n)| n.clone())
-            .or_else(|| gm.and_then(|(_, n, _, _)| n.clone()))
+            .or_else(|| gm.map(|g| g.name.clone()))
             .filter(|n| !n.is_empty() && !n.starts_with("[DNT"))
         else {
             continue;
@@ -441,19 +407,19 @@ pub(super) fn compile(
         }
         skills.push(UiSkillEntry {
             id: ss.effect_id.clone(),
-            base_id: gm.and_then(|(b, ..)| b.clone()),
+            base_id: gm.and_then(|g| g.base_id.clone()),
             active_id: am.map(|(a, _)| a.clone()),
             name,
             stat_sets,
             is_support: ss.is_support,
             additional_granted_effects: ss.additional_granted_effects.clone(),
             reserves_life: ss.life_reservation_per_spirit() > 0.0,
-            color: gm.map_or(0, |(_, _, c, _)| *c),
+            color: gm.map_or(0, |g| g.colour),
             types: ss.skill_types.clone(),
             is_buff,
             is_curse,
             is_minion,
-            support_text: gm.and_then(|(_, _, _, t)| t.clone()),
+            support_text: gm.and_then(|g| g.support_text.clone()),
             allowed: ss.allowed_skill_types.clone(),
             excluded: ss.excluded_skill_types.clone(),
         });
@@ -597,7 +563,6 @@ struct PassiveUiRow {
 #[serde(rename_all = "PascalCase")]
 struct DisplayTablesUi {
     ascendancy: TableDoc<AscNameRow>,
-    gem_effects: TableDoc<GemEffectRow>,
 }
 
 #[derive(Default, Deserialize)]
@@ -605,14 +570,6 @@ struct DisplayTablesUi {
 struct AscNameRow {
     id: String,
     name: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-struct GemEffectRow {
-    name: String,
-    support_text: String,
-    granted_effect: Option<usize>,
 }
 
 #[derive(Deserialize)]

@@ -493,22 +493,24 @@ pub fn compile_facts_bundle(
         };
     let (gem_effects, mut grants) =
         compile_gem_effects(zip, root_manifest, &gems, &bases, &active_skills, &effects)?;
+    let gem_bases: BTreeMap<_, _> = gems
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let base = bases.get(&row.values.base_item_type?)?;
+            Some((row.row, &base.id))
+        })
+        .collect();
     let mut specific_gems = BTreeMap::new();
     for row in &supplement.skill_gems_for_unique_stat.rows {
         let v = &row.values;
         let [key] = v.skill_gems.as_slice() else {
             return Err("ambiguous specific gem".into());
         };
-        let base = gems
-            .rows
-            .iter()
-            .find(|r| r.row == *key)
-            .and_then(|r| r.values.base_item_type)
-            .and_then(|id| bases.get(&id))
-            .ok_or("unknown specific gem base")?;
+        let &base = gem_bases.get(key).ok_or("unknown specific gem base")?;
         if v.index == 0
-            || !gem_effects.contains_key(&base.id)
-            || specific_gems.insert(v.index, base.id.clone()).is_some()
+            || !gem_effects.contains_key(base)
+            || specific_gems.insert(v.index, base.clone()).is_some()
         {
             return Err(format!("invalid specific gem index {}", v.index));
         }
@@ -518,9 +520,9 @@ pub fn compile_facts_bundle(
         domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
 
     for set in skill_sets.iter_mut().filter(|s| s.is_primary) {
-        if let Some(grant) = grants.remove(&set.effect_id) {
-            set.additional_granted_effects = grant.additional;
-            set.gem_tags = grant.tags.unwrap_or_default();
+        if let Some(grant) = grants.get_mut(&set.effect_id) {
+            set.additional_granted_effects = std::mem::take(&mut grant.additional);
+            set.gem_tags = grant.tags.take().unwrap_or_default();
         }
         if let Some(suffix) = pack_types.get(&set.effect_id) {
             // The grant has a MinionType, not a variety FK. Accept only a unique exact native ID.
@@ -588,8 +590,7 @@ pub fn compile_facts_bundle(
                 &effects,
                 &active_skills,
                 &gss_by_row,
-                &gems,
-                &bases,
+                &grants,
             )
         })
         .transpose()?;
@@ -1095,6 +1096,8 @@ struct SkillGemLinkRow {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 struct GemEffectLinkRow {
+    name: String,
+    support_text: String,
     granted_effect: Option<usize>,
     additional_granted_effects: Vec<usize>,
     gem_tags: Vec<usize>,
@@ -1102,6 +1105,10 @@ struct GemEffectLinkRow {
 
 #[derive(Default)]
 struct GemGrant {
+    base_id: Option<String>,
+    name: String,
+    colour: u8,
+    support_text: Option<String>,
     additional: Vec<String>,
     tags: Option<Vec<String>>,
 }
@@ -1157,7 +1164,10 @@ fn compile_gem_effects(
             let Some(parent) = row.values.granted_effect.and_then(|fk| effects.get(&fk)) else {
                 continue;
             };
-            by_row.insert(row.row, &parent.id);
+            by_row.insert(
+                row.row,
+                (&parent.id, row.values.name, row.values.support_text),
+            );
             let grant = grants.entry(parent.id.clone()).or_default();
             if !parent.is_support {
                 let native = row
@@ -1181,10 +1191,24 @@ fn compile_gem_effects(
             }
         }
         for r in &gems.rows {
-            if let Some(base) = r.values.base_item_type.and_then(|k| bases.get(&k))
-                && let Some(&id) = r.values.gem_effects.iter().find_map(|k| by_row.get(k))
-            {
-                map.insert(base.id.clone(), id.clone());
+            let gem = &r.values;
+            let Some(base) = gem.base_item_type.and_then(|k| bases.get(&k)) else {
+                continue;
+            };
+            for (id, name, text) in gem.gem_effects.iter().filter_map(|k| by_row.get(k)) {
+                map.entry(base.id.clone()).or_insert_with(|| (*id).clone());
+                let grant = grants.get_mut(*id).unwrap();
+                if grant.base_id.is_none() {
+                    grant.base_id = Some(base.id.clone());
+                    grant.name = if base.name.is_empty() {
+                        name
+                    } else {
+                        &base.name
+                    }
+                    .clone();
+                    grant.colour = gem.gem_colour.unwrap_or_default();
+                    grant.support_text = (!text.is_empty()).then(|| text.clone());
+                }
             }
         }
     }
