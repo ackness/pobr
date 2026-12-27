@@ -2980,6 +2980,68 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
 }
 
 #[test]
+fn charges_keep_their_type_source_and_recipient() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let (frenzy, drain) = ("CombatFrenzyPlayer", "ChargeRegulationPlayer");
+    let mut b = BuildSpec {
+        active_buffs: [frenzy, drain, "MagmaBarrierPlayer"].map(level_20).into(),
+        active_buff_qualities: [frenzy, drain].map(level_20).into(),
+        active_buff_supports: buff_links(&[(frenzy, "SupportChargeProfusionPlayerTwo")]),
+        packets: vec![passive_pkt(
+            "charges",
+            &[
+                ("chance_to_gain_1_more_frenzy_charge_%", 20.),
+                ("chance_to_gain_1_more_charge_%", 5.),
+                ("power_charge_duration_+%", 20.),
+                ("charge_skip_consume_chance_%", 10.),
+                ("add_power_charge_on_critical_strike_%", 40.),
+                ("chance_to_grant_power_charge_to_nearby_allies_on_hit_%", 8.),
+                (
+                    "gain_a_power_charge_when_you_consume_an_elemental_infusion",
+                    1.,
+                ),
+            ],
+        )],
+        ..Default::default()
+    };
+    b.scenario.vars.insert(ScenarioVar::PowerCharges, 3.);
+    let eval = |b| eval_pack(&pack, b, &[ChargeGenChance, SkillDuration]);
+    let r = eval(b.clone());
+    assert_complete(&r);
+    approx(r.metrics[&ChargeGenChance], 5.);
+    approx(r.metrics[&SkillDuration], 100.);
+    approx(r.skill_use["power_on_crit_pct"], 40.);
+    approx(r.skill_use["power_charges_per_infusion"], 1.05);
+    approx(r.skill_use["power_charge_seconds"], 18.);
+    approx(r.buff_stats[frenzy]["frenzy_charges_per_trigger"], 1.65);
+    approx(r.buff_stats[frenzy]["random_charges_per_trigger"], 0.15);
+    approx(
+        r.buff_stats["MagmaBarrierPlayer"]["endurance_charges_per_trigger"],
+        1.05,
+    );
+    approx(r.buff_stats[drain]["charge_drain_seconds"], 12.4);
+    approx(r.buff_stats[drain]["expected_charge_drain"], 0.9);
+    b.allocated_passives.push(33979);
+    for ally in [0., 1.] {
+        let r = eval(b.clone());
+        assert_complete(&r);
+        assert!(!r.buff_stats[frenzy].contains_key("frenzy_charges_per_trigger"));
+        assert!(!r.skill_use.contains_key("power_on_crit_pct"));
+        approx(
+            r.buff_stats[frenzy]["ally_frenzy_charges_per_trigger"],
+            1.65 * ally,
+        );
+        approx(r.skill_use["ally_power_on_hit_pct"], 8. * ally);
+        approx(r.skill_use["ally_power_on_crit_pct"], 40. * ally);
+        b.scenario
+            .conditions
+            .insert(ConditionKey::HasAllyInPresence);
+    }
+}
+
+#[test]
 fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     let Some(pack) = common::load_pack() else {
         return;

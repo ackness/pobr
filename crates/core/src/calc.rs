@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod ailments;
 pub(crate) mod buffs;
+mod charges;
 mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
@@ -330,6 +331,7 @@ pub(crate) struct ResolvedBuild {
     pub action: Option<Action>,
     pub pack_order: Option<PackOrder>,
     charge_types: TagMask,
+    regulation: bool,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
 }
@@ -792,6 +794,7 @@ fn stage1_resolve(
             } else {
                 TagMask::NONE
             },
+        regulation: buffs.iter().any(|b| b.charge_interval.is_some()),
         active_skill_stats,
         coverage_gate: gate,
     }
@@ -942,6 +945,8 @@ fn stage2_actor_inputs(
                     ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
                         let kinds = if is_src {
                             resolved.action.map_or(TagMask::NONE, Action::charges)
+                        } else if resolved.regulation && *k == ModKey::ChargeRetention {
+                            TagMask::POWER | TagMask::FRENZY | TagMask::ENDURANCE
                         } else {
                             resolved.charge_types
                         };

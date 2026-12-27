@@ -50,6 +50,8 @@ pub(crate) struct BuffInput {
     tags: TagMask,
     local: LocalBonuses,
     pub(super) barrage_per_charge: Option<f64>,
+    pub(super) charge_interval: Option<f64>,
+    grant: Option<TagMask>,
     demon_loss_per_minute: Option<f64>,
     demon_cap: Option<f64>,
     cooldown_after_form: bool,
@@ -108,6 +110,11 @@ impl BuffInput {
             .remove("base_reservation_efficiency_+%")
             .unwrap_or_default();
         let barrage_per_charge = stats.remove(BARRAGE_PER_CHARGE);
+        let charge_interval = stats.remove("consume_frenzy_power_and_endurance_charge_every_x_ms");
+        let grant = super::charges::grant_kind(set, pack);
+        if grant == Some(TagMask::ENDURANCE) {
+            stats.remove("igneous_shield_gain_endurance_charge_on_block");
+        }
         let demon_loss_per_minute = stats
             .contains_key(crate::resolve::DEMON_DAMAGE)
             .then(|| stats.remove("demon_form_life_loss_per_minute_per_stack"))
@@ -149,6 +156,8 @@ impl BuffInput {
         if companions.is_none()
             && demon_loss_per_minute.is_none()
             && barrage_per_charge.is_none()
+            && charge_interval.is_none()
+            && grant.is_none()
             && !remnants
             && !level.has_cost()
             && local.count == 0
@@ -165,6 +174,8 @@ impl BuffInput {
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             local,
             barrage_per_charge,
+            charge_interval,
+            grant,
             demon_loss_per_minute,
             demon_cap: None,
             cooldown_after_form,
@@ -396,6 +407,15 @@ impl BuffInput {
         }
         if l.no_elemental_ailments {
             put("prevent_elemental_ailments", 1.0);
+        }
+        if let Some(tag) = self.grant {
+            p.grant_charges(tag, 1., "per_trigger", &mut put);
+            gate.modeled_slots += 1;
+        }
+        if let Some(ms) = self.charge_interval {
+            put("charge_drain_seconds", ms / 1000.);
+            put("expected_charge_drain", p.charge_drain());
+            gate.modeled_slots += 1;
         }
         p.glory(tags, &mut put);
         let exposures = (l.mods.contains(K::ExposureDuration)

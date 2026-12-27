@@ -258,12 +258,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_skill_ward_cost_as_%_of_life_and_mana_cost", K::ExtraCost, PERCENT, TM::WARD),
         ("skill_cost_base_life_equal_to_base_mana", K::Flag(F::MatchManaCostWithLife), FLAG, TM::NONE),
         ("skills_deal_you_x%_of_mana_cost_as_physical_damage", K::SelfHitFromManaCost, PERCENT, TM::NONE),
-        ("base_frenzy_charge_duration_+%", K::SkillDuration, INC, TM::NONE),
-        ("power_charge_duration_+%", K::SkillDuration, INC, TM::NONE),
-        ("endurance_charge_duration_+%", K::SkillDuration, INC, TM::NONE),
-        ("charge_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("infusion_duration_+%", K::SkillDuration, INC, TM::NONE),
-        ("chance_to_gain_1_more_charge_%", K::ChargeGenChance, PERCENT, TM::NONE),
         ("rage_decay_speed_+%", K::Unmodeled, INC, TM::NONE),
         ("energy_generated_+%", K::MetaEnergyGen, INC, TM::TRIGGERED),
         ("active_skill_energy_generated_+%_final", K::MetaEnergyGen, MORE, TM::TRIGGERED),
@@ -972,7 +967,6 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         ("warcries_debilitate_enemies_for_1_second", K::DamageTaken, M::More, -10., C::UsedWarcryRecently),
         ("blind_reflected_to_self", K::Accuracy, M::More, -20., C::EnemyBlinded),
         ("enemies_you_curse_have_15%_hinder", K::SlowPotency, M::Base, 15., C::EnemyCursed),
-        ("igneous_shield_gain_endurance_charge_on_block", K::ChargeGenChance, M::Base, 100., C::BlockedRecently),
     ];
     for (id, key, mode, value, cond) in grants {
         reg.register_single(

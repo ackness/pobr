@@ -62,7 +62,6 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "empower_barrage_damage_-%_final_with_repeated_projectiles|",
     "demon_form_spell_damage_+%_final_per_stack|",
     "demon_form_grants_cast_speed_+%|",
-    "igneous_shield_gain_endurance_charge_on_block|",
     "skill_buff_grants_jagged_edge_melee_attack_minimum_added_physical_damage|",
     "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage"
 );
@@ -74,7 +73,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
     "cooldown_recovery_modifiers_also_apply_to_repeat_interval|ghost_dance_max_stacks|",
     "wind_dancer_stages_gained_every_x_ms|herald_of_ash_overkill_threshold_%|",
-    "herald_of_thunder_storm_max_hits|consume_frenzy_power_and_endurance_charge_every_x_ms|",
+    "herald_of_thunder_storm_max_hits|",
     "mana_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
     "mana_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
     "ward_remnants_chance_to_spawn_orb_on_killing_enemy_%|",
@@ -2493,12 +2492,13 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
-            if has_ci(&ss.skill_types, "CanGainGlory") {
-                all_stats.retain(|id, v| {
-                    !id.contains("glory")
-                        || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, false)
-                });
-            }
+            let glory = has_ci(&ss.skill_types, "CanGainGlory");
+            let charges = has_ci(&ss.skill_types, "GeneratesCharges");
+            all_stats.retain(|id, v| {
+                !(glory && id.contains("glory")
+                    || charges && id.starts_with("chance_to_gain_1_more_"))
+                    || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, false)
+            });
             if ss.pack_member.is_some() {
                 let key = "active_skill_minion_life_+%_final";
                 if let Some(value) = all_stats.remove(key) {

@@ -2,9 +2,9 @@
 //! Zero regexes, zero control flow in rule tables; families expand deterministically over closed sets.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, Glory as G,
-    ModKey as K, ModTag as Tag, PluginId, ProjectileStat as P, ScenarioVar as V, StageId,
-    StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
+    AggMode as M, BindingRegistry, Charge as Q, ConditionKey as C, EffectOp, FlagId as F,
+    Glory as G, ModKey as K, ModTag as Tag, PluginId, ProjectileStat as P, ScenarioVar as V,
+    StageId, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::types::DamageType as D;
 
@@ -288,7 +288,9 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         reg_all(reg, T::Player, &[
             (&format!("max_{name}_charges"), K::MaxCharges, FLAT, tag),
             (&format!("base_{name}_charge_skip_consume_chance_%"), K::ChargeRetention, PERCENT, tag),
-            (&format!("chance_to_gain_1_more_{name}_charge_%"), K::ChargeGenChance, PERCENT, TM::NONE),
+            (&format!("chance_to_gain_1_more_{name}_charge_%"), K::Charge(Q::Extra), PERCENT, tag),
+            (&format!("chance_to_grant_{name}_charge_to_nearby_allies_on_hit_%"), K::Charge(Q::AllyOnHit), PERCENT, tag),
+            (&format!("{}{name}_charge_duration_+%", if name == "frenzy" { "base_" } else { "" }), K::Charge(Q::Duration), INC, tag),
         ])?;
     }
     reg.register_single("ignite_shock_chill_duration_+%", [TM::IGNITE,TM::SHOCK,TM::CHILL]
@@ -476,11 +478,15 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("charge_skip_consume_chance_%", K::ChargeRetention, PERCENT, TM::NONE),
         ("chance_%_to_double_effect_of_removing_charges", K::ChargeDoubleEffect, PERCENT, TM::NONE),
         ("chance_%_to_double_effect_of_removing_frenzy_charges", K::ChargeDoubleEffect, PERCENT, TM::FRENZY),
-        ("chance_to_gain_1_more_random_charge_%", K::ChargeGenChance, PERCENT, TM::NONE),
-        ("add_power_charge_on_critical_strike_%", K::ChargeGenChance, PERCENT, TM::NONE),
-        ("chance_to_gain_power_charge_on_stun_%", K::ChargeGenChance, PERCENT, TM::NONE),
-        ("power_charge_on_block_%_chance", K::ChargeGenChance, PERCENT, TM::NONE),
-        ("power_frenzy_or_endurance_charge_on_kill_%", K::ChargeGenChance, PERCENT, TM::NONE),
+        ("keystone_conduit", K::Flag(F::Conduit), FLAG, TM::NONE),
+        ("charge_duration_+%", K::Charge(Q::Duration), INC, TM::NONE),
+        ("chance_to_gain_1_more_charge_%", K::Charge(Q::Extra), PERCENT, TM::NONE),
+        ("chance_to_gain_1_more_random_charge_%", K::Charge(Q::ExtraRandom), PERCENT, TM::NONE),
+        ("gain_a_power_charge_when_you_consume_an_elemental_infusion", K::Charge(Q::PowerOnInfusion), FLAT, TM::NONE),
+        ("add_power_charge_on_critical_strike_%", K::Charge(Q::PowerOnCrit), PERCENT, TM::NONE),
+        ("chance_to_gain_power_charge_on_stun_%", K::Charge(Q::PowerOnStun), PERCENT, TM::NONE),
+        ("power_charge_on_block_%_chance", K::Charge(Q::PowerOnBlock), PERCENT, TM::NONE),
+        ("power_frenzy_or_endurance_charge_on_kill_%", K::Charge(Q::RandomOnKill), PERCENT, TM::NONE),
         ("chance_%_to_gain_archon_of_nature_on_overgrowing_plant", K::Unmodeled, PERCENT, TM::ARCHON),
         ("chance_%_to_gain_archon_of_undeath_when_you_create_an_offering", K::Unmodeled, PERCENT, TM::ARCHON),
         ("chance_to_not_consume_infusion_%_if_lost_archon_in_past_6_seconds", K::Unmodeled, PERCENT, TM::ARCHON),
@@ -587,8 +593,8 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("local_flask_always_drinking", K::Flag(F::FlaskAlwaysActive), FLAG, TM::NONE),
         ("energy_shield_recharges_on_kill_%", K::OnKillChance, PERCENT, TM::ES),
         ("chance_to_gain_onslaught_on_kill_%", K::OnKillChance, PERCENT, TM::ONSLAUGHT),
-        ("body_armour_implicit_gain_power_charge_every_x_ms", K::ChargeInterval, MILLISECONDS, TM::POWER),
-        ("body_armour_implicit_gain_frenzy_charge_every_x_ms", K::ChargeInterval, MILLISECONDS, TM::FRENZY),
+        ("body_armour_implicit_gain_power_charge_every_x_ms", K::Charge(Q::Interval), MILLISECONDS, TM::POWER),
+        ("body_armour_implicit_gain_frenzy_charge_every_x_ms", K::Charge(Q::Interval), MILLISECONDS, TM::FRENZY),
         ("generate_x_charges_for_any_flask_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK),
         ("generate_x_charges_for_life_flasks_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK | TM::LIFE),
         ("generate_x_charges_for_mana_flasks_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK | TM::MANA),
@@ -810,7 +816,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     let conds = [
         ("projectile_attacks_%_chance_to_fire_2_additional_projectiles_while_moving", K::ExtraPairChance, PERCENT, TM::ATTACK, C::WhileMoving),
         ("charm_gain_X_guard_for_duration", K::GuardPool, FLAT, TM::NONE, C::CharmActive),
-        ("gain_a_power_charge_every_x_ms_while_sprinting", K::ChargeInterval, MILLISECONDS, TM::POWER, C::Sprinting),
+        ("gain_a_power_charge_every_x_ms_while_sprinting", K::Charge(Q::Interval), MILLISECONDS, TM::POWER, C::Sprinting),
         ("gain_x_rage_per_minute_while_sprinting", K::RageRegen, PER_MINUTE, TM::NONE, C::Sprinting),
         ("wildwood_empowerment_damage_over_time_taken_+%_final_while_poisoned", K::DamageTaken, MORE, TM::DOT, C::WhilePoisoned),
         ("hand_wraps_damage_taken_+%_final_on_low_life", K::DamageTaken, MORE, TM::NONE, C::OnLowLife),

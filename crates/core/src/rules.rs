@@ -637,6 +637,22 @@ pub enum FlagId {
     NoLightningResForLightning,
     CritCullingStrike,
     FullManaOnLowMana,
+    Conduit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Charge {
+    Extra,
+    ExtraRandom,
+    Duration,
+    Interval,
+    PowerOnCrit,
+    PowerOnBlock,
+    PowerOnStun,
+    PowerOnInfusion,
+    RandomOnKill,
+    AllyOnHit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -781,7 +797,7 @@ pub enum ModKey {
     GroundIgniteLifePct,
     GuardPool,
     MaxCharges,
-    ChargeGenChance,
+    Charge(Charge),
     ChargeRetention,
     ChargeDoubleEffect,
     EnemyUnluckyDamageChance,
@@ -794,7 +810,6 @@ pub enum ModKey {
     RageRegen,
     MaxRageOnGain,
     OnKillChance,
-    ChargeInterval,
     UseThreshold,
     RageRetention,
     WarcryPower,

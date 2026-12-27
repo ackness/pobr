@@ -881,7 +881,9 @@ fn project_metric(
         MetricId::MaxFrenzyCharges => max_charges(T::FRENZY),
         MetricId::MaxPowerCharges => max_charges(T::POWER),
         MetricId::MaxEnduranceCharges => max_charges(T::ENDURANCE),
-        MetricId::ChargeGenChance => amount(K::ChargeGenChance, T::NONE),
+        MetricId::ChargeGenChance => player
+            .base(K::Charge(crate::rules::Charge::Extra), T::NONE)
+            .clamp(0., 100.),
         MetricId::EnemyUnluckyDamageChance => pct(K::EnemyUnluckyDamageChance, T::CHARM),
         MetricId::IntimidateChance => pct(K::IntimidateChance, skill),
         MetricId::IntimidateEffectMult => mult(K::IntimidateEffect, T::NONE),

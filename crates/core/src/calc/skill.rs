@@ -247,20 +247,7 @@ impl ModView<'_> {
                 );
             }
         }
-        for (tag, name) in [
-            (T::POWER, "power_charges_per_minute"),
-            (T::FRENZY, "frenzy_charges_per_minute"),
-        ] {
-            let rate: f64 = self
-                .entries(K::ChargeInterval, tag)
-                .filter_map(|e| super::eval_tags(e.val, &e.tags, self.snap))
-                .filter(|&seconds| seconds > 0.)
-                .map(|seconds| 60. / seconds)
-                .sum();
-            if rate > 0. {
-                row.insert(name.into(), rate);
-            }
-        }
+        self.charge_events(row);
     }
 
     /// Resolve each inflicter with its own links before comparing debuffs on the target.
