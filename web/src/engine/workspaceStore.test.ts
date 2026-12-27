@@ -29,12 +29,12 @@ const read = (text: string) => readWorkspaceBackup(new Blob([text]));
 
 test("workspace backups round-trip all stages and reject partial or oversized input", async () => {
   const ws = createBlankWorkspace("A");
-  const build = ws.builds[0], stage = build.stages[0];
+  const [stage] = ws.builds[0].stages;
   stage.build.socketed_skills = ["First", "Second"];
   const other = createBlankStage(createBlankBuild(), "B");
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\nImplicits: 0\n+10 to Strength");
   other.vaultItems = [item];
-  build.stages.push(other);
+  ws.builds[0].stages.push(other);
   const json = workspaceBackup(ws);
   expect(await read(json)).toEqual(ws);
   expect(await read(JSON.stringify(stage.build))).toBeNull();
@@ -147,12 +147,11 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
     const labels = Object.keys(messages).filter((key) => key.startsWith("metric."));
     expect(metrics).toHaveLength(labels.length);
     expect(new Set(metrics.map((id) => `metric.${id}`))).toEqual(new Set(labels));
-    expect(metrics).toContain("ehp");
-    expect(metrics).toContain("evade_chance");
+    const guarded = ["ehp", "evade_chance"] as const;
+    for (const id of guarded) expect(metrics).toContain(id);
 
     const noEnemy = { ...withBoss, scenario: { enemy_level: 80, enemy_armour: 0 } };
-    expect(selectEvalMetrics(noEnemy)).not.toContain("ehp");
-    expect(selectEvalMetrics(noEnemy)).not.toContain("evade_chance");
+    for (const id of guarded) expect(selectEvalMetrics(noEnemy)).not.toContain(id);
   });
 
   test("formats block_chance/evade_chance as 0..100% and crit_chance as 0..1 ratio", () => {
@@ -191,22 +190,17 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
   });
 
   test("parses PoE2 item rarity, sockets, ilvl, implicits, and explicits", () => {
-    const parsed = parseRawItemText(
-      "item1",
-      [
-        "Rarity: RARE",
-        "Oblivion Charm",
-        "Duelling Wand",
-        "Quality: 20",
-        "Sockets: S S",
-        "Item Level: 82",
-        "Implicits: 1",
-        "Grants Skill: Level 19 Spellslinger",
-        "{desecrated}+5 to Level of all Lightning Spell Skills",
-        "102% increased Spell Damage",
-        "Corrupted",
-      ].join("\n"),
-    );
+    const parsed = parseRawItemText("item1", `Rarity: RARE
+Oblivion Charm
+Duelling Wand
+Quality: 20
+Sockets: S S
+Item Level: 82
+Implicits: 1
+Grants Skill: Level 19 Spellslinger
+{desecrated}+5 to Level of all Lightning Spell Skills
+102% increased Spell Damage
+Corrupted`);
     expect(parsed.rarity).toBe("RARE");
     expect(parsed.title).toBe("Oblivion Charm");
     expect(parsed.baseName).toBe("Duelling Wand");
