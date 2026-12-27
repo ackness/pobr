@@ -6,6 +6,7 @@ import {
   createBlankStage,
   createBlankWorkspace,
   createEntryId,
+  createSavedBuild,
   downloadJson,
   loadWorkspace,
   pushHistory,
@@ -188,6 +189,12 @@ export function useWorkspace() {
   };
 }
 
+function useStageTextSetter(updateStage: UpdateStage, field: "ascendancyName" | "notes") {
+  return useCallback((value: string) => {
+    updateStage((s) => s[field] === value ? s : { ...s, [field]: value }, { pushUndo: false });
+  }, [updateStage, field]);
+}
+
 export function useLibrary(
   {
     activeBuild,
@@ -220,15 +227,8 @@ export function useLibrary(
   }, [setWorkspace]);
 
   const insertBuild = useCallback((stage: BuildStageEntry, name: string) => {
-    const id = createEntryId("bd");
-    const entry: SavedBuildEntry = {
-      id,
-      name,
-      updatedAt: Date.now(),
-      activeStageId: stage.id,
-      stages: [stage],
-    };
-    setWorkspace((ws) => ({ activeId: id, builds: [entry, ...ws.builds] }));
+    const entry = createSavedBuild(stage, name);
+    setWorkspace((ws) => ({ activeId: entry.id, builds: [entry, ...ws.builds] }));
   }, [setWorkspace]);
   const createBuild = useCallback(
     (name?: string, className = "Warrior") => {
@@ -246,7 +246,7 @@ export function useLibrary(
       if (!src) return ws;
       const copy: SavedBuildEntry = {
         ...structuredClone(src),
-        id: createEntryId("bd"),
+        id: createEntryId(),
         name: `${src.name} (Copy)`,
         updatedAt: Date.now(),
       };
@@ -309,20 +309,8 @@ export function useLibrary(
     });
   }, [changeBuild]);
 
-  /* ── Stage Rich Metadata Mutators ── */
-  const setAscendancyName = useCallback(
-    (asc: string) => {
-      updateStage((s) => s.ascendancyName === asc ? s : { ...s, ascendancyName: asc }, { pushUndo: false });
-    },
-    [updateStage],
-  );
-
-  const setNotes = useCallback(
-    (text: string) => {
-      updateStage((s) => s.notes === text ? s : { ...s, notes: text }, { pushUndo: false });
-    },
-    [updateStage],
-  );
+  const setAscendancyName = useStageTextSetter(updateStage, "ascendancyName");
+  const setNotes = useStageTextSetter(updateStage, "notes");
 
   return {
     insertBuild,

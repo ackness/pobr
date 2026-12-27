@@ -83,23 +83,27 @@ export function createBlankStage(
   };
 }
 
-export function createBlankWorkspace(stageName: string): WorkspaceState {
-  const stage = createBlankStage(createBlankBuild(), stageName);
-  const initial: SavedBuildEntry = {
+export function createSavedBuild(stage: BuildStageEntry, name: string): SavedBuildEntry {
+  return {
     id: createEntryId(),
-    name: "BD 1",
+    name,
     updatedAt: Date.now(),
     activeStageId: stage.id,
     stages: [stage],
   };
+}
+
+export function createBlankWorkspace(stageName: string): WorkspaceState {
+  const stage = createBlankStage(createBlankBuild(), stageName);
+  const initial = createSavedBuild(stage, "BD 1");
   return { activeId: initial.id, builds: [initial] };
 }
 
 function namedEntries<T extends { id: string; name: string; updatedAt: number }>(entries: T[]) {
   const seen = new Set<string>();
   return entries.filter((entry) => {
-    if (typeof entry?.id !== "string" || !entry.id || seen.has(entry.id)) return false;
-    if (typeof entry.name !== "string" || (entry.updatedAt !== undefined && !Number.isFinite(entry.updatedAt))) return false;
+    if (!isText(entry?.id) || !entry.id || seen.has(entry.id)) return false;
+    if (!isText(entry.name) || (entry.updatedAt !== undefined && !Number.isFinite(entry.updatedAt))) return false;
     seen.add(entry.id);
     return true;
   });
@@ -111,6 +115,7 @@ function selectedId(entries: { id: string }[], id: string) {
 
 const isText = (v: unknown) => typeof v === "string";
 const isBoolean = (v: unknown) => typeof v === "boolean";
+const optionalBoolean = (v: unknown) => v === undefined || isBoolean(v);
 const optionalText = (v: unknown) => v == null || isText(v);
 const optionalNumber = (v: unknown) => v == null || Number.isFinite(v);
 const strings = (v: unknown) => Array.isArray(v) && v.every(isText);
@@ -134,7 +139,7 @@ function validScenario(sc: ScenarioSpec) {
   return (path == null || (record(path) &&
     (path.arrow == null || ARROWS.includes(path.arrow)) &&
     [path.pierced, path.chained].every((n) => n === undefined || (Number.isInteger(n) && n >= 0 && n <= 65535)) &&
-    [path.forked, path.terrain_chain].every((v) => v === undefined || isBoolean(v)))) &&
+    [path.forked, path.terrain_chain].every(optionalBoolean))) &&
     numericMap(sc.vars) && optionalList(sc.conditions, isText) &&
     optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) &&
     [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold]
@@ -152,12 +157,12 @@ function validPacket(p: SourcePacket) {
   const charm = source?.charm;
   if (charm != null && (!Number.isInteger(charm.slot) || charm.slot < 1 || charm.slot > 6 ||
       !Number.isInteger(charm.quality) || charm.quality < 0 || charm.quality > 65535 ||
-      (charm.unique !== undefined && !isBoolean(charm.unique)))) return false;
+      !optionalBoolean(charm.unique))) return false;
   if (source !== undefined && (!isText(source?.entity_id) || !optionalText(source.origin) ||
       !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
   return [p.domain.slot, p.domain.locale, p.domain.effect_id, p.domain.set_id].every(optionalText) &&
     Array.isArray(p.slots) && p.slots.every((slot) => isText(slot?.stat_id) &&
-      Number.isFinite(slot.value) && (slot.is_local === undefined || isBoolean(slot.is_local)));
+      Number.isFinite(slot.value) && optionalBoolean(slot.is_local));
 }
 
 function validItem(item: ParsedItemMeta) {
@@ -175,11 +180,11 @@ function validItem(item: ParsedItemMeta) {
 function validGroup(g: ParsedSkillGroup) {
   return isText(g?.id) && isText(g.label) && isBoolean(g.enabled) && Number.isInteger(g.mainActiveSkill) &&
     optionalText(g.slot) && optionalText(g.source) && (g.sets == null || flags(g.sets)) &&
-    (g.includeInFullDps === undefined || isBoolean(g.includeInFullDps)) &&
+    optionalBoolean(g.includeInFullDps) &&
     Array.isArray(g.gems) && g.gems.every((gem) => isText(gem?.skillId) && isText(gem.nameSpec) &&
       optionalText(gem.gemId) && optionalText(gem.skillMinion) && optionalNumber(gem.skillMinionSkill) &&
       [gem.level, gem.quality, gem.statSetIndex].every(Number.isFinite) &&
-      (gem.corrupted === undefined || isBoolean(gem.corrupted)) && isBoolean(gem.enabled) && isBoolean(gem.isSupport));
+      optionalBoolean(gem.corrupted) && isBoolean(gem.enabled) && isBoolean(gem.isSupport));
 }
 
 function validStage(s: BuildStageEntry) {
@@ -205,8 +210,8 @@ function validStage(s: BuildStageEntry) {
     optionalList(b.socketed_jewel_anoints, (v) => indexedPair(v) && integers(v[1])) &&
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
-    (b.skill_corrupted === undefined || isBoolean(b.skill_corrupted)) && optionalList(b.corrupted_buffs, isText) &&
-    optionalList(b.linked_supports, isText) && optionalList(b.active_buff_supports, stringPair) &&
+    optionalBoolean(b.skill_corrupted) && optionalList(b.active_buff_supports, stringPair) &&
+    [b.socketed_skills, b.corrupted_buffs, b.linked_supports].every((v) => optionalList(v, isText)) &&
     [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
       [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&
@@ -391,11 +396,7 @@ export interface HistoryStack<T> {
 export const MAX_HISTORY = 50;
 
 export function pushHistory<T>(stack: HistoryStack<T>, prev: T): HistoryStack<T> {
-  const past =
-    stack.past.length >= MAX_HISTORY
-      ? [...stack.past.slice(stack.past.length - MAX_HISTORY + 1), prev]
-      : [...stack.past, prev];
-  return { past, future: [] };
+  return { past: [...stack.past, prev].slice(-MAX_HISTORY), future: [] };
 }
 
 export function stepUndo<T>(
@@ -404,7 +405,7 @@ export function stepUndo<T>(
 ): { next: T; stack: HistoryStack<T> } | null {
   if (stack.past.length === 0) return null;
   const past = stack.past.slice(0, -1);
-  const next = stack.past[stack.past.length - 1]!;
+  const next = stack.past.at(-1)!;
   return { next, stack: { past, future: [current, ...stack.future] } };
 }
 
