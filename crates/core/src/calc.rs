@@ -646,6 +646,7 @@ pub(crate) fn evaluate_pipeline(
         let n = snap.var(ScenarioVar::SacrificialFlames);
         snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
     }
+    snap.consume_charges(&actors.mods, &build.active_skill_types, &resolved);
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(ctx, build.can_hit(), &mut skill_use);

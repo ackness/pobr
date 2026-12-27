@@ -357,7 +357,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", K::Damage, MORE, TM::MELEE | TM::PHYS, C::EnemyBleeding),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", K::Damage, MORE, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
         ("shield_wall_damage_+%_final_when_slammed", K::Damage, MORE, TM::NONE, C::ShieldWallSlammed),
-        ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", K::Damage, MORE, TM::PROJECTILE, C::ConsumedFrenzyChargeRecently),
+        ("support_charge_inhibitor_damage_+%_final_if_you_have_charge", K::Damage, MORE, TM::NONE, C::HasCharge),
         // Defy II uses (min + 2 * max) / 3 for lucky attack damage while surrounded.
         ("attack_damage_is_lucky_if_surrounded", K::Flag(F::LuckyDamage), FLAG, TM::ATTACK, C::WhileSurrounded),
     ])?;
@@ -444,6 +444,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     for &(id, flag) in &[
         ("global_always_hit", F::AlwaysHit),
         ("global_cannot_crit", F::CannotCrit),
+        (
+            "cannot_consume_power_frenzy_endurance_charges",
+            F::CannotConsumeCharges,
+        ),
         ("deal_no_elemental_damage", F::DealNoElementalDamage),
         ("base_deal_no_chaos_damage", F::DealNoChaosDamage),
         ("support_pin_buildup_pin_instead_of_stun", F::StunToPin),
@@ -486,6 +490,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     };
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
+        ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::at_least(V::FrenzyChargesOnUse, 1.)),
+        ("spiral_volley_damage_+%_final_per_frenzy_charge_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::per_var(V::FrenzyChargesOnUse, 1.)),
+        ("spiral_volley_X_chains_per_frenzy_charge_consumed", K::ProjectileChains, FLAT, TM::PROJECTILE, Tag::per_var(V::FrenzyChargesOnUse, 1.)),
         ("support_rage_attack_speed_+%_while_not_at_maximum_rage", K::Speed, INC, TM::ATTACK, Tag::Cond(C::AtMaxRage, true)),
         ("support_double_number_of_cooldown_uses", K::CooldownUses, MORE, TM::NONE, Tag::Scale(100.)),
         ("support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour", K::BannerExposure, PERCENT, TM::BANNER, Tag::PerStat { stat: SR::Armour, div: 1000., cap: Some(50.) }),
@@ -508,26 +515,5 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("empower_barrage_number_of_barrage_repeats_per_frenzy_charge", K::BarrageRepeats, FLAT, TM::NONE, Tag::per_var(V::FrenzyCharges, 1.)),
         ("damage_+%_per_enemy_elemental_ailment", K::Damage, INC, TM::NONE, Tag::per_var(V::EnemyElementalAilments, 1.)),
     ])?;
-    for (id, key, (mode, unit)) in [
-        (
-            "spiral_volley_damage_+%_final_per_frenzy_charge_consumed",
-            K::Damage,
-            MORE,
-        ),
-        (
-            "spiral_volley_X_chains_per_frenzy_charge_consumed",
-            K::ProjectileChains,
-            FLAT,
-        ),
-    ] {
-        let tags = vec![
-            Tag::Cond(C::ConsumedFrenzyChargeRecently, false),
-            Tag::per_var(V::FrenzyCharges, 1.),
-        ];
-        reg.register_single(
-            id,
-            vec![mt(T::SupportedSkill, key, mode, unit, TM::PROJECTILE, tags)],
-        )?;
-    }
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Charge events are forecasts. Only observed charges affect the current hit.
-use super::{ModView, eval_tags};
+use super::{ModStore, ModView, ResolvedBuild, StatSnapshot, eval_tags};
 use crate::rules::{Charge as Q, ConditionKey as C, FlagId as F, ModKey as K, TagMask as T};
-use crate::{GamePack, SkillStatSetRecord};
+use crate::{GamePack, ScenarioVar as V, SkillStatSetRecord, TargetSel};
 use std::collections::BTreeMap;
 
 const KINDS: [(T, &str); 3] = [
@@ -25,6 +25,41 @@ pub(super) fn grant_kind(set: &SkillStatSetRecord, pack: &GamePack) -> Option<T>
             id == "skill_combat_frenzy_x_ms_cooldown"
         })
         .then_some(T::FRENZY)
+    }
+}
+
+impl StatSnapshot {
+    // Record this use only after secondary skills settle. Retained charges still count.
+    pub(super) fn consume_charges(
+        &mut self,
+        mods: &ModStore,
+        types: &[String],
+        resolved: &ResolvedBuild,
+    ) {
+        if mods
+            .view(TargetSel::Player, self)
+            .flag(F::CannotConsumeCharges, T::NONE)
+        {
+            return;
+        }
+        let count = self.var(V::FrenzyCharges).floor();
+        if count >= 1.
+            && crate::resolve::has_ci(types, "SkillConsumesFrenzyChargesOnUse")
+            && resolved
+                .active_skill_stats
+                .get("active_skill_requires_X_frenzy_charges")
+                .is_none_or(|(min, _)| count >= *min)
+        {
+            self.vars.insert(V::FrenzyChargesOnUse, count);
+            self.vars.insert(V::SecondsSinceFrenzyChargeConsumed, 0.);
+            self.conditions.insert(C::ConsumedFrenzyChargeRecently);
+        }
+        if self.var(V::PowerCharges) >= 1.
+            && matches!(resolved.action, Some(super::Action::Power(_)))
+        {
+            self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
+            self.conditions.insert(C::ConsumedPowerChargeRecently);
+        }
     }
 }
 

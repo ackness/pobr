@@ -301,6 +301,8 @@ pub enum ConditionKey {
     ConsumedPowerChargeRecently,
     ConsumedEnduranceChargeRecently,
     ConsumedFrenzyChargeRecently,
+    #[serde(skip)]
+    HasCharge,
     RaisingShield,
     MeleeHitEnemyRecently,
     CharmActive,
@@ -371,6 +373,8 @@ pub enum ConditionKey {
 pub enum ScenarioVar {
     PowerCharges,
     FrenzyCharges,
+    #[serde(skip)]
+    FrenzyChargesOnUse,
     EnduranceCharges,
     EnemyArmourRemoved,
     PoisonStacksOnEnemy,
@@ -785,6 +789,7 @@ pub enum FlagId {
     CritCullingStrike,
     FullManaOnLowMana,
     CannotConsumeInfusion,
+    CannotConsumeCharges,
     ChainingLightning,
     Conduit,
 }

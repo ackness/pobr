@@ -179,10 +179,10 @@ impl SkillUse {
         }
         let Some(action) = action else { return out };
         let count = |var| s.var(var).max(0.).floor();
+        let (charges, double, left) = p.charge_use(action.charges());
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
             Action::Frenzy([min, per, speed, step, n, m, r, radius, growth, cap, _, _]) => {
-                let charges = count(V::FrenzyCharges);
                 if charges < min {
                     out.speed = 0.;
                     out.damage = 0.;
@@ -236,7 +236,6 @@ impl SkillUse {
                 return out;
             }
         };
-        let (charges, double, left) = p.charge_use(action.charges());
         let normal = first + extra + charges * per;
         let doubled = normal + charges * per;
         let strikes = normal + (doubled - normal) * double;

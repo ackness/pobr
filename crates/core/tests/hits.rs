@@ -2654,6 +2654,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
     for (id, charges, kills, hits) in [
         ("FlickerStrikePlayer", 2., 0., 5.),
         (eviscerate, 0., 0., 0.),
+        (eviscerate, 0.99, 0., 0.),
         (eviscerate, 1., 0., 4.),
         (eviscerate, 2., 1., 14.),
     ] {
@@ -2666,12 +2667,22 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
             (MagicKillsDuringSkill, kills),
             (RareOrUniqueKillsDuringSkill, kills),
         ]);
-        let r = eval_pack(&pack, b, &[CombinedDps, CombinedAps]);
+        let r = eval_pack(&pack, b.clone(), &[CombinedDps, CombinedAps]);
         if hits == 0. {
             assert_eq!(r.metrics[&CombinedDps], 0.);
             assert_eq!(r.skill_use["frenzy_charges_needed"], 1.);
             continue;
         }
+        b.allocated_passives.push(24753);
+        b.scenario.vars.insert(SecondsSinceFrenzyChargeConsumed, 8.);
+        add_stat(&mut b, "retain", "charge_skip_consume_chance_%", 100.);
+        let boosted = eval_pack(&pack, b, &[CombinedAps]);
+        approx(boosted.skill_use["expected_charges_left"], charges);
+        let speed = if id == eviscerate { 1.12 } else { 1. };
+        approx(
+            boosted.metrics[&CombinedAps],
+            speed * r.metrics[&CombinedAps],
+        );
         let usage = &r.skill_use;
         approx(usage["strikes_per_use"], hits);
         approx(usage["seconds_per_use"] * r.metrics[&CombinedAps], hits);
@@ -2682,6 +2693,40 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
             );
             approx(usage["zone_radius_m"], 6. * (1. + 0.3 * kills));
             approx(usage["slice_delay_seconds"], 0.05);
+        }
+    }
+    let gain = "non_skill_base_all_damage_%_to_gain_as_lightning_with_skills_that_have_consumed_frenzy_charges";
+    for (n, age, more, speed, chains) in [
+        (0., 0., 1., 1.12, 0.),
+        (0.9, 4., 1., 1.12, 0.),
+        (0., 8., 1., 1., 0.),
+        (1.9, 8., 2. * 1.6 * 1.15, 1.12, 2.),
+    ] {
+        let mut b = skill("SpiralVolleyPlayer", 20);
+        b.allocated_passives.push(24753);
+        add_stat(&mut b, "gain", gain, 15.);
+        b.scenario
+            .conditions
+            .insert(ConditionKey::ConsumedFrenzyChargeRecently);
+        b.scenario
+            .vars
+            .extend([(FrenzyCharges, n), (SecondsSinceFrenzyChargeConsumed, age)]);
+        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps, ProjectileChains]);
+        approx(r.metrics[&MainHandAvgHit], 309. * more);
+        approx(r.metrics[&CombinedAps], 0.9375 * speed);
+        approx(r.metrics[&ProjectileChains], chains);
+    }
+    for (id, hit) in [("SpiralVolleyPlayer", 309.), ("FlickerStrikePlayer", 490.5)] {
+        let mut b = with_support(skill(id, 20), "SupportChargeInhibitionPlayer");
+        b.scenario
+            .vars
+            .extend([(FrenzyCharges, 2.), (PowerCharges, 2.)]);
+        let r = eval_pack(&pack, b, &[MainHandAvgHit, ProjectileChains]);
+        approx(r.metrics[&MainHandAvgHit], hit * 1.15);
+        approx(r.metrics[&ProjectileChains], 0.);
+        if id == "FlickerStrikePlayer" {
+            approx(r.skill_use["strikes_per_use"], 1.);
+            approx(r.skill_use["expected_charges_left"], 2.);
         }
     }
 }

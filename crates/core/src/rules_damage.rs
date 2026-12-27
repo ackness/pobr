@@ -245,6 +245,11 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
             ("", TM::NONE, vec![]),
             ("_with_attacks", TM::ATTACK, vec![]),
             (
+                "_with_skills_that_have_consumed_frenzy_charges",
+                TM::NONE,
+                vec![Tag::at_least(V::FrenzyChargesOnUse, 1.)],
+            ),
+            (
                 "_with_empowered_attacks",
                 TM::ATTACK,
                 vec![Tag::Cond(C::EmpoweredAttack, false)],
@@ -327,8 +332,6 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
         ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyHeavyStunned)),
         ("non_skill_base_physical_damage_%_to_gain_as_cold_vs_dazed_enemies", T::Player, TM::NONE, Some(D::Physical), D::Cold, when(C::EnemyDazed)),
         ("non_skill_cold_damage_%_to_gain_as_fire_vs_frozen_enemies", T::Player, TM::NONE, Some(D::Cold), D::Fire, when(C::EnemyFrozen)),
-        ("non_skill_base_all_damage_%_to_gain_as_fire_with_skills_that_have_consumed_frenzy_charges", T::Player, TM::NONE, None, D::Fire, when(C::ConsumedFrenzyChargeRecently)),
-        ("non_skill_base_all_damage_%_to_gain_as_cold_with_skills_that_have_consumed_frenzy_charges", T::Player, TM::NONE, None, D::Cold, when(C::ConsumedFrenzyChargeRecently)),
         ("non_skill_physical_damage_%_to_gain_as_fire_per_rage", T::Player, TM::NONE, Some(D::Physical), D::Fire, vec![Tag::per_var(V::Rage, 1.)]),
         ("non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame", T::Player, TM::NONE, None, D::Fire, vec![Tag::per_var(V::SacrificialFlames, 1.)]),
     ];

@@ -410,6 +410,7 @@ impl StatSnapshot {
                     || self.var(ScenarioVar::NearbyEnemies)
                         >= (5.0 + self.surrounded_offset).max(1.0)
             }
+            C::HasCharge => V::CHARGES.into_iter().any(|v| self.var(v) >= 1.),
             C::HasRage => self
                 .vars
                 .get(&ScenarioVar::Rage)
@@ -789,6 +790,9 @@ impl<'a> ModView<'a> {
             _ => return (0., 0., 0.),
         };
         let charges = self.snap.var(var).max(0.).floor();
+        if self.flag(FlagId::CannotConsumeCharges, kind) {
+            return (0., 0., charges);
+        }
         let chance = |key| (self.base(key, kind) / 100.).clamp(0., 1.);
         (
             charges,
