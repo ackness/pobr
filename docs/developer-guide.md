@@ -114,6 +114,8 @@ WASM accepts the serialized document without `op` in `exportBuildCode` and `expo
 
 Use a separate worktree for each writer. In a fresh clone, enable the tracked hooks with `git -C . config core.hooksPath .githooks`. In a shared clone with different hook layouts, scope the setting to the worktree or use `git -C . -c core.hooksPath=.githooks` on each write. Review staged files and commit messages before pushing. If a sensitive value is found, remove it from the outgoing history and rotate any exposed credential. Never paste the value into a report.
 
+On the first push of a branch or tag, the hook scans its entire file tree and all commits outside the destination's published `master` history. It checks annotated tag messages and tagger emails too. If the destination has no `master` or its tip is missing locally, it scans all reachable history. A failed remote lookup stops the push. Existing refs use their previous remote tip.
+
 Run checks for the affected modules while developing. Update this guide or the [user guide](user-guide.md) with interface and workflow changes. Run the complete [PR gate](../.github/workflows/pr.yml) locally before pushing changes to the engine, adapters, packaging or data.
 
 ```sh
