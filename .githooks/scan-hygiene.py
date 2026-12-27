@@ -78,6 +78,8 @@ def main(args: list[str]) -> int:
             author = os.fsencode(os.getenv("GIT_AUTHOR_EMAIL", "")) or git("config", "user.email")
             check_email("author", author, errors)
             check_email("committer", os.fsencode(os.getenv("GIT_COMMITTER_EMAIL", "")) or author, errors)
+        case ["tree"]:
+            changes(errors, EMPTY_TREE, "HEAD")
         case ["commit-msg", file]:
             lines = Path(file).read_bytes().splitlines()
             check_text("commit-msg", b"\n".join(s for s in lines if not s.startswith(b"#")), errors)
@@ -101,7 +103,7 @@ def main(args: list[str]) -> int:
                     elif file.is_file() and allowed(rel, errors):
                         check_text(rel, file.read_bytes(), errors)
         case _:
-            sys.stderr.write("usage: scan-hygiene.py pre-commit | commit-msg FILE | history [RANGE] | files PATH...\n")
+            sys.stderr.write("usage: scan-hygiene.py pre-commit | commit-msg FILE | tree | history [RANGE] | files PATH...\n")
             return 2
     for error in errors:
         print(error, file=sys.stderr)

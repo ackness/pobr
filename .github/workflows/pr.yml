@@ -1,69 +1,41 @@
-name: PR Checks (PoBR v2)
+name: Contribution checks
 
 on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [master]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  hygiene-and-rust:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+  gate:
+    name: PR gate
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Hygiene scan (no local paths, secrets, or scratch artifacts)
-        run: python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
-      - name: Install Rust from rust-toolchain.toml
-        run: rustup toolchain install --no-self-update
-      - name: Format check
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Build WASM
-        run: cargo build --locked -p pobr-wasm --target wasm32-unknown-unknown
-      - name: Workspace tests without game data
-        # Discover new targets by default. Only these cases require external packs.
+      - name: Scan tracked files and incoming history
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          cargo test --locked --workspace -- --exact \
-            --skip e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates \
-            --skip pack_lookups_are_independent_of_input_order \
-            --skip m1_full_domains_and_referential_integrity \
-            --skip m1_locale_pack_decoupled_from_calc_and_drives_decoding \
-            --skip planner_v1_ids_hints_and_invalid_files \
-            --skip shared_store_pins_sessions_and_replaces_locale_templates_atomically \
-            --skip pob2_real_reference_build_passive_coverage_and_attribute_scaling
-      - name: Run documented CLI session
-        run: |
-          set -o pipefail
-          cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson |
-            jq -e -s 'length == 4 and all(.[]; .ok == true)
-              and .[0].result.session_id == 1
-              and .[1].result.complete == true
-              and .[1].result.deltas[0].metric == "max_mana"
-              and .[1].result.deltas[0].delta == 20
-              and .[2].result.complete == true
-              and .[2].result.metrics.max_mana == 300
-              and .[3].result.closed == true'
-
-  sdk-worker-web:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+          python3 -I .githooks/scan-hygiene.py tree
+          if [[ -n $BASE && ! $BASE =~ ^0+$ ]]; then
+            python3 -I .githooks/scan-hygiene.py history "$BASE..HEAD"
+          fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -74,15 +46,23 @@ jobs:
           node-version: 26.15.1
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
-      - name: SDK & Worker unit tests
-        run: |
-          bun test --cwd packages/sdk
-          bun test --cwd apps/worker
-      - name: Typecheck SDK and Worker, build and test Web
-        working-directory: web
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm exec tsc --strict --noEmit --target ES2022 --module NodeNext --allowImportingTsExtensions \
-            ../packages/sdk/src/index.ts ../apps/worker/src/index.ts
-          pnpm run build
-          bun test
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: wasm-pack@0.15.1
+          fallback: none
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/data-import-downloads
+          key: pobr-inputs-${{ hashFiles('pipeline/data.lock.json', 'web/art.lock.json') }}
+      - name: Run the full suite and load the production WASM bundle
+        run: scripts/check.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: pobr-assets
+          path: target/delivery/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
