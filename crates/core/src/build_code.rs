@@ -54,12 +54,12 @@ pub struct ImportedBuild {
     pub meta: Option<BuildMeta>,
 }
 
-type RadiusJewelGrant = (u32, u16, bool, String, f64);
-type ItemDecodeOutputs<'a> = (
-    &'a mut Vec<u32>,
-    &'a mut Vec<SourcePacket>,
-    &'a mut Vec<RadiusJewelGrant>,
-);
+enum ItemSource {
+    Equipped(SlotKind),
+    Squire(SlotKind),
+    TreeJewel(u32),
+}
+
 #[derive(Debug, Default)]
 struct ItemHeaderInfo {
     unique: Option<bool>,
@@ -149,25 +149,23 @@ pub(crate) fn import_build_xml(
 ) -> Result<ImportedBuild, String> {
     let root = parse_xml(xml)?;
     let decoded = parse_minimal_pob_xml(&root)?;
-    let (mut items_by_id, mut unsup) =
-        (BTreeMap::<String, Result<String, bool>>::new(), Vec::new());
+    let (mut vault_items, mut duplicates, mut unsup) =
+        (BTreeMap::new(), BTreeSet::new(), Vec::new());
     for item in root
         .unique_child("Items")?
         .into_iter()
         .flat_map(|n| n.children("Item"))
     {
         let Some(id) = item.attr("id") else { continue };
-        let txt = item.text.trim();
-        let entry = (!txt.is_empty()).then(|| txt.to_owned()).ok_or(false);
-        if let Some(slot) = items_by_id.get_mut(id) {
-            if *slot != Err(true) {
-                log_item_err(&mut unsup, "item_def_dup", id, "duplicate_item_id");
-            }
-            *slot = Err(true);
-        } else {
-            items_by_id.insert(id.to_owned(), entry);
+        if vault_items
+            .insert(id.to_owned(), item.text.trim().to_owned())
+            .is_some()
+            && duplicates.insert(id)
+        {
+            log_item_err(&mut unsup, "item_def_dup", id, "duplicate_item_id");
         }
     }
+    vault_items.retain(|id, raw| !raw.is_empty() && !duplicates.contains(id.as_str()));
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"))?;
     let mut build = BuildSpec::imported(decoded.level, decoded.class_name);
     build.allocated_passives = decoded.passive_nodes;
@@ -197,6 +195,7 @@ pub(crate) fn import_build_xml(
     let mut meta = BuildMeta {
         notes: decoded.notes,
         ascendancy_name: decoded.ascendancy_name,
+        vault_items,
         has_native_inputs: native.is_some(),
         ..Default::default()
     };
@@ -238,7 +237,6 @@ pub(crate) fn import_build_xml(
         }
         build.allocated_passives.retain(|n| !inactive.contains(n));
     }
-    build.import_unsupported.append(&mut unsup);
     let mut sink = ItemDecodeSink {
         pack,
         decoder,
@@ -247,108 +245,81 @@ pub(crate) fn import_build_xml(
         bonded: enable_bonded_mods,
         decoded_item_packets: 0,
         unmatched_item_lines: 0,
-        unsupported: &mut build.import_unsupported,
+        unsupported: &mut unsup,
     };
 
-    let get_raw = |id: &str, inst: String, u: &mut Vec<UnsupportedEntry>| match items_by_id.get(id)
-    {
-        Some(Ok(r)) => Some(r.as_str()),
-        Some(Err(true)) => None,
-        _ => {
-            u.log0(inst, format!("item_id:{id}"), "missing_item_ref");
-            None
-        }
-    };
-    let (mut total_socketed_runes, mut corrupted_items, mut grand_spectrums) =
-        (0usize, 0usize, 0usize);
+    let get_item =
+        |id: &str, prefix: &str, u: &mut Vec<UnsupportedEntry>| match meta.vault_items.get(id) {
+            Some(raw) => Some((raw.as_str(), extract_item_header_info(raw))),
+            None if duplicates.contains(id) => None,
+            None => {
+                log_item_err(u, prefix, id, "missing_item_ref");
+                None
+            }
+        };
+    let (mut total_socketed_runes, mut corrupted_items) = (0usize, 0usize);
     for (slot, base_pat, id, position) in equipped_slots {
-        let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
+        let Some((raw, mut hdr)) = get_item(&id, "slot_item", sink.unsupported) else {
             continue;
         };
-        let (mut hdr, mut dslot) = (extract_item_header_info(raw), slot);
-        let mut equipped = None;
         if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
             corrupted_items += 1;
         }
-        if let Some(p) = pack {
-            if let Some(br) = sink.resolve_base(p, raw, false, format!("slot_base:{id}")) {
-                if !base_matches_pat(br, base_pat) {
-                    sink.unsupported
-                        .log0(format!("slot_mismatch:{id}"), &br.id, "slot_mismatch");
-                    continue;
-                }
-                hdr.socket_class = Some(br.item_class);
-                equipped = Some(br);
-                dslot = br.mod_slot(slot);
-                br.record_defences(
-                    &mut build.item_armour_overrides,
-                    slot,
-                    hdr.def,
-                    hdr.ward,
-                    hdr.quality,
-                );
-                build.equipped_bases.push((slot, br.id.clone()));
-                if slot == SlotKind::Flask && active_flasks.contains(&id) {
-                    build.scenario.conditions.insert(ConditionKey::DuringFlask);
-                    if br.id.contains("FlaskLife") {
-                        build
-                            .scenario
-                            .conditions
-                            .insert(ConditionKey::UsedLifeFlaskRecently);
-                    }
-                    if br.id.contains("FlaskMana") {
-                        build
-                            .scenario
-                            .conditions
-                            .insert(ConditionKey::UsedManaFlaskRecently);
-                    }
-                }
+        let equipped = sink.resolve_base(raw, false, format!("slot_base:{id}"));
+        if let Some(base) = equipped {
+            if !base_matches_pat(base, base_pat) {
+                sink.unsupported
+                    .log0(format!("slot_mismatch:{id}"), &base.id, "slot_mismatch");
+                continue;
             }
-        } else {
-            if slot == SlotKind::Flask && active_flasks.contains(&id) {
-                build.scenario.conditions.insert(ConditionKey::DuringFlask);
-                if raw.contains("Life Flask") {
-                    build
-                        .scenario
-                        .conditions
-                        .insert(ConditionKey::UsedLifeFlaskRecently);
-                }
-                if raw.contains("Mana Flask") {
-                    build
-                        .scenario
-                        .conditions
-                        .insert(ConditionKey::UsedManaFlaskRecently);
-                }
-            }
-            (build.base_armour, build.base_evasion, build.base_es) = (
-                build.base_armour + hdr.def[0],
-                build.base_evasion + hdr.def[1],
-                build.base_es + hdr.def[2],
+            hdr.socket_class = Some(base.item_class);
+            base.record_defences(
+                &mut build.item_armour_overrides,
+                slot,
+                hdr.def,
+                hdr.ward,
+                hdr.quality,
             );
+            build.equipped_bases.push((slot, base.id.clone()));
+        } else if pack.is_none() {
+            build.base_armour += hdr.def[0];
+            build.base_evasion += hdr.def[1];
+            build.base_es += hdr.def[2];
             if hdr.def[3] > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
                 build.base_block_chance = build.base_block_chance.max(hdr.def[3]);
+            }
+        }
+        if slot == SlotKind::Flask
+            && active_flasks.contains(&id)
+            && (pack.is_none() || equipped.is_some())
+        {
+            let (life, mana) = match equipped {
+                Some(base) => (base.id.contains("FlaskLife"), base.id.contains("FlaskMana")),
+                None => (raw.contains("Life Flask"), raw.contains("Mana Flask")),
+            };
+            let conditions = &mut build.scenario.conditions;
+            conditions.insert(ConditionKey::DuringFlask);
+            if life {
+                conditions.insert(ConditionKey::UsedLifeFlaskRecently);
+            }
+            if mana {
+                conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
         }
         if !matches!(slot, SlotKind::Jewel | SlotKind::Flask | SlotKind::Charm) {
             total_socketed_runes += hdr.runes.len();
         }
-        if hdr.quality > 0.0 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff) {
+        if hdr.quality > 0.0 && slot.is_weapon() {
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
         }
         let pkt_start = build.packets.len();
-        sink.decode_item(
-            (raw, dslot, &id, false, None),
-            &hdr,
-            (
-                &mut build.allocated_passives,
-                &mut build.packets,
-                &mut build.radius_jewel_grants,
-            ),
-        )?;
+        let dslot = equipped.map_or(slot, |base| base.mod_slot(slot));
+        sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
+        let packets = &mut build.packets[pkt_start..];
         if let Some(base) = equipped {
             crate::resolve::attach_item(
                 &mut build.flask_quality,
-                &mut build.packets[pkt_start..],
+                packets,
                 base,
                 hdr.quality as u16,
                 position
@@ -357,98 +328,57 @@ pub(crate) fn import_build_xml(
             );
         }
         if base_pat == "/Rings/" {
-            for packet in &mut build.packets[pkt_start..] {
+            for packet in packets {
                 packet.provenance.ring = position;
             }
         }
     }
-    for (squire_slot, id) in squire_slots {
-        let Some(raw) = get_raw(&id, format!("squire_item:{id}"), sink.unsupported) else {
+    for (slot, id) in squire_slots {
+        let Some((raw, hdr)) = get_item(&id, "squire_item", sink.unsupported) else {
             continue;
         };
         build.has_squire = true;
-        let hdr = extract_item_header_info(raw);
-        if squire_slot.is_weapon()
-            && let Some(p) = pack
-            && let Some(br) = sink.resolve_base(p, raw, false, format!("squire_base:{id}"))
+        if slot.is_weapon()
+            && let Some(br) = sink.resolve_base(raw, false, format!("squire_base:{id}"))
             && let Some(w) = &br.weapon
         {
             let q = 1.0 + hdr.quality.max(0.0) / 100.0;
             build.squire_weapons.push(crate::calc::WeaponSpec {
-                slot: squire_slot,
+                slot,
                 base_phys_min: f64::from(w.damage_min) * q,
                 base_phys_max: f64::from(w.damage_max) * q,
-                base_aps: if w.speed_ms > 0 {
-                    1000.0 / f64::from(w.speed_ms)
-                } else {
-                    1.0
-                },
+                base_aps: crate::resolve::rate_from_ms(w.speed_ms),
                 base_crit_pct: f64::from(w.crit_chance) / 100.0,
                 ..Default::default()
             });
         }
-        sink.decode_item(
-            (raw, squire_slot, &id, true, None),
-            &hdr,
-            (
-                &mut build.allocated_passives,
-                &mut build.packets,
-                &mut build.radius_jewel_grants,
-            ),
-        )?;
+        sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr)?;
     }
-    let (mut has_ruby, mut has_emerald, mut has_sapphire) = (false, false, false);
-    let mut record_jewel_color = |raw: &str, base_name: Option<&str>| {
-        let mut hit = |n: &str| {
-            let t = n.trim();
-            has_ruby |= t == "Ruby" || t.ends_with(" Ruby");
-            has_emerald |= t == "Emerald" || t.ends_with(" Emerald");
-            has_sapphire |= t == "Sapphire" || t.ends_with(" Sapphire");
-        };
-        if let Some(bn) = base_name {
-            hit(bn);
-        } else {
-            for line in raw.lines().take(5) {
-                hit(line);
-            }
-        }
+    let mut grand_spectrums = 0usize;
+    let mut get_jewel = |id: &str, prefix: &str, u: &mut Vec<UnsupportedEntry>| {
+        let (raw, hdr) = get_item(id, prefix, u)?;
+        corrupted_items += usize::from(hdr.corrupted);
+        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+        Some((raw, hdr))
     };
-    for (eq_slot, id) in equip_jewels {
-        let Some(raw) = get_raw(&id, format!("equip_jewel:{id}"), sink.unsupported) else {
+    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
+    let mut record_color = |line: &str| match line.trim().rsplit(' ').next() {
+        Some("Ruby") => ruby = true,
+        Some("Emerald") => emerald = true,
+        Some("Sapphire") => sapphire = true,
+        _ => {}
+    };
+    for (slot, id) in equip_jewels {
+        let Some((raw, hdr)) = get_jewel(&id, "equip_jewel", sink.unsupported) else {
             continue;
         };
-        let hdr = extract_item_header_info(raw);
-        if hdr.corrupted {
-            corrupted_items += 1;
+        if slot == SlotKind::Jewel {
+            raw.lines().take(5).for_each(&mut record_color);
         }
-        if raw.contains("Grand Spectrum") {
-            grand_spectrums += 1;
-        }
-        if eq_slot == SlotKind::Jewel {
-            record_jewel_color(raw, None);
-        }
-        sink.decode_item(
-            (raw, eq_slot, &id, false, None),
-            &hdr,
-            (
-                &mut build.allocated_passives,
-                &mut build.packets,
-                &mut build.radius_jewel_grants,
-            ),
-        )?;
-    }
-    if total_socketed_runes > 0 {
-        build
-            .scenario
-            .vars
-            .insert(ScenarioVar::SocketedRunes, total_socketed_runes as f64);
+        sink.decode_item(&mut build, ItemSource::Equipped(slot), &id, raw, &hdr)?;
     }
 
-    let (mut jewel_map, mut jewel_anoints, mut seen_sockets) = (
-        BTreeMap::<u32, Vec<SourcePacket>>::new(),
-        BTreeMap::<u32, Vec<u32>>::new(),
-        BTreeMap::<u32, String>::new(),
-    );
+    let mut seen_sockets = BTreeMap::new();
     let tree_sockets = spec
         .into_iter()
         .flat_map(|s| s.children("Sockets"))
@@ -477,27 +407,17 @@ pub(crate) fn import_build_xml(
             continue;
         }
         seen_sockets.insert(nid, id.clone());
-        let Some(raw) = get_raw(
-            &id,
-            format!("socket_jewel_item:{nid}:{id}"),
-            sink.unsupported,
-        ) else {
+        let Some((raw, mut hdr)) =
+            get_jewel(&id, &format!("socket_jewel_item:{nid}"), sink.unsupported)
+        else {
             continue;
         };
-        let mut hdr = extract_item_header_info(raw);
-        if hdr.corrupted {
-            corrupted_items += 1;
-        }
-        if raw.contains("Grand Spectrum") {
-            grand_spectrums += 1;
-        }
-        let mut jewel_base_name: Option<&str> = None;
-        if let Some(p) = pack {
-            let Some(br) = sink.resolve_base(p, raw, true, format!("socket_jewel_base:{nid}:{id}"))
+        if pack.is_some() {
+            let Some(br) = sink.resolve_base(raw, true, format!("socket_jewel_base:{nid}:{id}"))
             else {
                 continue;
             };
-            jewel_base_name = Some(br.name.as_str());
+            record_color(&br.name);
             if hdr.radius.is_empty()
                 && br
                     .implicit_mods
@@ -506,50 +426,31 @@ pub(crate) fn import_build_xml(
             {
                 hdr.radius = "Small".into();
             }
+        } else {
+            raw.lines().take(5).for_each(&mut record_color);
         }
-        record_jewel_color(raw, jewel_base_name);
-        let mut gids = Vec::new();
-        let pkts = jewel_map.entry(nid).or_default();
-        sink.decode_item(
-            (raw, SlotKind::Jewel, &id, false, Some(nid)),
-            &hdr,
-            (&mut gids, pkts, &mut build.radius_jewel_grants),
-        )?;
-        if !gids.is_empty() {
-            jewel_anoints.entry(nid).or_default().extend(gids);
+        sink.decode_item(&mut build, ItemSource::TreeJewel(nid), &id, raw, &hdr)?;
+    }
+    // XML order determines packet IDs. Publish the unique sockets in node order.
+    build.socketed_jewels.sort_unstable_by_key(|j| j.0);
+    build.socketed_jewel_anoints.sort_unstable_by_key(|j| j.0);
+    for (active, condition) in [
+        (ruby && emerald, ConditionKey::HasRubyEmerald),
+        (emerald && sapphire, ConditionKey::HasEmeraldSapphire),
+        (ruby && sapphire, ConditionKey::HasRubySapphire),
+    ] {
+        if active {
+            build.scenario.conditions.insert(condition);
         }
     }
-    if has_ruby && has_emerald {
-        build
-            .scenario
-            .conditions
-            .insert(ConditionKey::HasRubyEmerald);
-    }
-    if has_emerald && has_sapphire {
-        build
-            .scenario
-            .conditions
-            .insert(ConditionKey::HasEmeraldSapphire);
-    }
-    if has_ruby && has_sapphire {
-        build
-            .scenario
-            .conditions
-            .insert(ConditionKey::HasRubySapphire);
-    }
-    build.socketed_jewels = jewel_map.into_iter().collect();
-    build.socketed_jewel_anoints = jewel_anoints.into_iter().collect();
-    if corrupted_items > 0 {
-        build
-            .scenario
-            .vars
-            .insert(ScenarioVar::CorruptedItems, corrupted_items as f64);
-    }
-    if grand_spectrums > 0 {
-        build
-            .scenario
-            .vars
-            .insert(ScenarioVar::GrandSpectrumCount, grand_spectrums as f64);
+    for (key, count) in [
+        (ScenarioVar::SocketedRunes, total_socketed_runes),
+        (ScenarioVar::CorruptedItems, corrupted_items),
+        (ScenarioVar::GrandSpectrumCount, grand_spectrums),
+    ] {
+        if count > 0 {
+            build.scenario.vars.insert(key, count as f64);
+        }
     }
 
     if !quest_lines.is_empty() {
@@ -558,6 +459,7 @@ pub(crate) fn import_build_xml(
         sink.decode_lines(&q, meta, None, &mut build.packets)?;
     }
     let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
+    build.import_unsupported.append(&mut unsup);
     if let Some(pack) = pack {
         pack.item_bonuses(&mut build, true);
     }
@@ -567,10 +469,6 @@ pub(crate) fn import_build_xml(
     for (node, id) in seen_sockets {
         meta.slot_item_ids.insert(format!("Jewel {node}"), id);
     }
-    meta.vault_items = items_by_id
-        .into_iter()
-        .filter_map(|(id, raw)| Some((id, raw.ok()?)))
-        .collect();
     meta.slot_item_ids
         .retain(|_, id| meta.vault_items.contains_key(id));
     Ok(ImportedBuild {
@@ -594,11 +492,11 @@ struct ItemDecodeSink<'a> {
 impl<'a> ItemDecodeSink<'a> {
     fn resolve_base(
         &mut self,
-        p: &'a GamePack,
         raw: &str,
         jewel: bool,
         inst: String,
     ) -> Option<&'a crate::pack::BaseItemRecord> {
+        let p = self.pack?;
         let bn = extract_item_base_name(raw);
         let rec = bn
             .and_then(|n| {
@@ -695,16 +593,22 @@ impl<'a> ItemDecodeSink<'a> {
 
     fn decode_item(
         &mut self,
-        (raw_text, slot, item_id, is_squire, socket_node): (
-            &str,
-            SlotKind,
-            &str,
-            bool,
-            Option<u32>,
-        ),
+        build: &mut BuildSpec,
+        source: ItemSource,
+        item_id: &str,
+        raw_text: &str,
         hdr: &ItemHeaderInfo,
-        (anoint_dst, out_packets, radius_grants): ItemDecodeOutputs<'_>,
     ) -> Result<(), String> {
+        let mut jewel_anoints = Vec::new();
+        let (slot, anoint_dst, out_packets) = match source {
+            ItemSource::Equipped(slot) | ItemSource::Squire(slot) => {
+                (slot, &mut build.allocated_passives, &mut build.packets)
+            }
+            ItemSource::TreeJewel(nid) => {
+                let (_, packets) = build.socketed_jewels.push_mut((nid, Vec::new()));
+                (SlotKind::Jewel, &mut jewel_anoints, packets)
+            }
+        };
         let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr, self.bonded);
         for t in &anoints {
             if let Some(p) = self.pack
@@ -726,6 +630,11 @@ impl<'a> ItemDecodeSink<'a> {
             };
             self.unsupported.log0(format!("anoint:{t}"), t, r);
         }
+        if let ItemSource::TreeJewel(nid) = source
+            && !jewel_anoints.is_empty()
+        {
+            build.socketed_jewel_anoints.push((nid, jewel_anoints));
+        }
         if clean_mods.is_empty() && runes.is_empty() {
             return Ok(());
         }
@@ -733,6 +642,7 @@ impl<'a> ItemDecodeSink<'a> {
             slot,
             is_local_section: false,
         };
+        let radius_grants = &mut build.radius_jewel_grants;
         let grant_start = radius_grants.len();
         let mut lines: Vec<_> = runes.iter().map(String::as_str).collect();
         if let Some(pack) = self.pack {
@@ -815,7 +725,7 @@ impl<'a> ItemDecodeSink<'a> {
                 ) || t.starts_with("Bloodmarked by ")
                 {
                     // Audited non-combat crafting/flavor/dodge-roll item metadata.
-                } else if let Some(nid) = socket_node
+                } else if let ItemSource::TreeJewel(nid) = source
                     && let Some(&[radius, ..]) = pack.jewel_radii.get(&hdr.radius)
                     && let Some((notable_only, rest)) = t
                         .strip_prefix("Notable Passive Skills in Radius also grant ")
@@ -852,7 +762,7 @@ impl<'a> ItemDecodeSink<'a> {
         } else {
             lines.extend(clean_mods.iter().map(String::as_str));
         }
-        let pfx = if is_squire {
+        let pfx = if matches!(source, ItemSource::Squire(_)) {
             format!("import_squire_{item_id}")
         } else {
             format!("import_item_{item_id}")
@@ -864,7 +774,7 @@ impl<'a> ItemDecodeSink<'a> {
             Some((hdr, runes.len())),
             out_packets,
         )?;
-        if let (Some(nid), Some(pack)) = (socket_node, self.pack) {
+        if let (ItemSource::TreeJewel(nid), Some(pack)) = (source, self.pack) {
             let packets = &mut out_packets[out_start..];
             let mut changes = packets
                 .iter()
