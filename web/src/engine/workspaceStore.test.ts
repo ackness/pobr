@@ -29,6 +29,7 @@ const read = (text: string) => readWorkspaceBackup(new Blob([text]));
 test("workspace backups round-trip all stages and reject partial or oversized input", async () => {
   const ws = createBlankWorkspace("A");
   const build = ws.builds[0], stage = build.stages[0];
+  stage.build.socketed_skills = ["First", "Second"];
   const other = createBlankStage(createBlankBuild(), "B");
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\nImplicits: 0\n+10 to Strength");
   other.vaultItems = [item];
@@ -69,12 +70,13 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
       { packets: [{ ...packet, provenance: { entity_id: "p", reflection: [1, 2] } }] },
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
+      { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
       { life_reserved_groups: [["Buff", 1, {}]] }, { socketed_jewel_anoints: [[1, [null]]] },
     ].map(withBuild),
     { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
     { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
-    ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }].map(withGem),
+    ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }, { corrupted: null }].map(withGem),
     ...[{ properties: [null] }, { runes: {} }, { sockets: [] }, { quality: {} },
       { modLines: [{ ...item.modLines![0], sources: null }] }].map(withItem),
   ];
