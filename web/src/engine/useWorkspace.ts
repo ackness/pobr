@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { createBlankBuild } from "./presets";
-import { type BuildSpec, type ImportSummary } from "./types";
+import type { BuildSpec } from "./types";
 import {
   createBlankStage,
   createBlankWorkspace,
-  createEntryId,
+  createNamedEntry,
   createSavedBuild,
   downloadJson,
   loadWorkspace,
@@ -36,19 +36,26 @@ export function useWorkspace() {
   const { t } = useI18n();
   const [initial] = useState(() => loadWorkspace(t("library.defaultStageName")));
   const synced = useRef<WorkspaceSnapshot>(initial);
-  const [{ workspace, history, editorKey }, setSession] = useState({
+  const [session, renderSession] = useState({
     workspace: initial.workspace, history: emptyHistory, editorKey: 0,
   });
+  const { workspace, history, editorKey } = session;
   const [saveError, setSaveError] = useState<SaveError | null>(initial.readFailed ? "read" : null);
   const { activeBuild, activeStage } = current(workspace);
   const activeStageRef = useRef(activeStage);
-  useLayoutEffect(() => { activeStageRef.current = activeStage; }, [activeStage]);
-  // Invalidate pending file reads as soon as an edit is queued, before React commits it.
+
+  // A file read or a lock request can finish before React renders the next edit.
   const restoreSeq = useRef(0);
+  const queued = useRef(session);
+  const setSession = useCallback((change: (prev: typeof session) => typeof session) => {
+    restoreSeq.current++;
+    queued.current = change(queued.current);
+    activeStageRef.current = current(queued.current.workspace).activeStage;
+    renderSession(queued.current);
+  }, []);
 
   // Library changes and undo can be batched. Only the same stage keeps its history.
   const setWorkspace = useCallback((update: (ws: WorkspaceState) => WorkspaceState) => {
-    restoreSeq.current++;
     setSession((prev) => {
       const next = update(prev.workspace);
       if (next === prev.workspace) return prev;
@@ -60,7 +67,7 @@ export function useWorkspace() {
       return same ? { ...prev, workspace: next }
         : { workspace: next, history: emptyHistory, editorKey: prev.editorKey + 1 };
     });
-  }, []);
+  }, [setSession]);
 
   const paused = saveError === "read" || saveError === "conflict";
   // The read, three-way merge and write must share a lock across tabs.
@@ -77,6 +84,7 @@ export function useWorkspace() {
   }, [paused]);
 
   const save = useCallback((next: WorkspaceState, replace = false, raw?: string | null) => {
+    if (workspace !== queued.current.workspace) return false;
     const saved = saveWorkspace(synced.current, next, replace, raw);
     if (typeof saved === "string") {
       if (next === workspace && !paused) setSaveError(saved);
@@ -96,7 +104,6 @@ export function useWorkspace() {
   }, [workspace, paused, save, write]);
 
   const edit = useCallback((change: typeof stepUndo<BuildStageEntry>, buildName?: string) => {
-    restoreSeq.current++;
     setSession((prev) => {
       const { activeBuild: build, activeStage: stage } = current(prev.workspace);
       const step = change(prev.history, stage);
@@ -111,12 +118,12 @@ export function useWorkspace() {
         ),
       };
       return {
+        ...prev,
         workspace: { ...prev.workspace, builds: prev.workspace.builds.map((b) => b === build ? next : b) },
         history: step.stack,
-        editorKey: prev.editorKey,
       };
     });
-  }, []);
+  }, [setSession]);
 
   const updateStage = useCallback(
     (
@@ -140,19 +147,8 @@ export function useWorkspace() {
   );
 
   const commitBuild = useCallback(
-    (
-      updater: (prev: BuildSpec) => BuildSpec,
-      opts?: { summary?: ImportSummary | null; name?: string },
-    ) => {
-      updateStage(
-        (stage) => ({
-          ...stage,
-          build: updater(stage.build),
-          ...(opts?.summary !== undefined ? { importSummary: opts.summary } : {}),
-        }),
-        { pushUndo: true, buildName: opts?.name },
-      );
-    },
+    (update: (build: BuildSpec) => BuildSpec) =>
+      updateStage((stage) => ({ ...stage, build: update(stage.build) })),
     [updateStage],
   );
 
@@ -189,12 +185,6 @@ export function useWorkspace() {
   };
 }
 
-function useStageTextSetter(updateStage: UpdateStage, field: "ascendancyName" | "notes") {
-  return useCallback((value: string) => {
-    updateStage((s) => s[field] === value ? s : { ...s, [field]: value }, { pushUndo: false });
-  }, [updateStage, field]);
-}
-
 export function useLibrary(
   {
     activeBuild,
@@ -215,106 +205,89 @@ export function useLibrary(
   const { t } = useI18n();
   useEffect(resetAnalysis, [activeBuild.id, activeStage.id, resetAnalysis]);
 
-  const changeBuild = useCallback((change: (b: SavedBuildEntry) => SavedBuildEntry, id?: string) => {
-    setWorkspace((ws) => ({
-      ...ws,
-      builds: ws.builds.map((b) => b.id === (id ?? ws.activeId) ? change(b) : b),
-    }));
-  }, [setWorkspace]);
-
-  const selectBuild = useCallback((id: string) => {
-    setWorkspace((ws) => (ws.builds.some((b) => b.id === id) ? { ...ws, activeId: id } : ws));
-  }, [setWorkspace]);
-
   const insertBuild = useCallback((stage: BuildStageEntry, name: string) => {
     const entry = createSavedBuild(stage, name);
     setWorkspace((ws) => ({ activeId: entry.id, builds: [entry, ...ws.builds] }));
   }, [setWorkspace]);
-  const createBuild = useCallback(
-    (name?: string, className = "Warrior") => {
-      const stage = createBlankStage(
-        createBlankBuild(className),
-        t("library.defaultStageName"),
-      );
-      insertBuild(stage, name?.trim() || `BD ${Date.now().toString().slice(-3)}`);
-    },
-    [t, insertBuild],
-  );
-  const duplicateBuild = useCallback((id: string) => {
-    setWorkspace((ws) => {
-      const src = ws.builds.find((b) => b.id === id);
-      if (!src) return ws;
-      const copy: SavedBuildEntry = {
-        ...structuredClone(src),
-        id: createEntryId(),
-        name: `${src.name} (Copy)`,
-        updatedAt: Date.now(),
-      };
-      return { activeId: copy.id, builds: [copy, ...ws.builds] };
-    });
-  }, [setWorkspace]);
 
-  const renameBuild = useCallback((id: string, name: string) => {
-    const clean = name.trim();
-    if (clean) changeBuild((b) => ({ ...b, name: clean, updatedAt: Date.now() }), id);
-  }, [changeBuild]);
+  const actions = useMemo(() => {
+    const changeBuild = (change: (b: SavedBuildEntry) => SavedBuildEntry, id?: string) =>
+      setWorkspace((ws) => ({
+        ...ws,
+        builds: ws.builds.map((b) => b.id === (id ?? ws.activeId) ? change(b) : b),
+      }));
 
-  const deleteBuild = useCallback(
-    (id: string) => {
-      setWorkspace((ws) => {
-        const remaining = ws.builds.filter((b) => b.id !== id);
-        if (!remaining.length) return createBlankWorkspace(t("library.defaultStageName"));
-        const activeId = ws.activeId === id ? remaining[0]!.id : ws.activeId;
-        return { activeId, builds: remaining };
-      });
-    },
-    [t, setWorkspace],
-  );
-
-  const selectStage = useCallback((id: string) => {
-    changeBuild((b) => b.stages.some((s) => s.id === id) ? { ...b, activeStageId: id } : b);
-  }, [changeBuild]);
-
-  const appendStage = useCallback(
-    (duplicate: boolean, name?: string) => {
+    const appendStage = (duplicate: boolean, name?: string) =>
       changeBuild((b) => {
         const cur = b.stages.find((s) => s.id === b.activeStageId)!;
         const label = name?.trim() || t("library.stageIndex", { index: b.stages.length + 1 });
         const fresh = duplicate
-          ? { ...structuredClone(cur), id: createEntryId("stg"), name: label, updatedAt: Date.now() }
+          ? { ...structuredClone(cur), ...createNamedEntry(label, "stg") }
           : {
               ...createBlankStage(createBlankBuild(cur.build.class_name || "Warrior"), label),
               ascendancyName: cur.ascendancyName ?? "",
             };
         return { ...b, activeStageId: fresh.id, stages: [...b.stages, fresh], updatedAt: fresh.updatedAt };
       });
-    },
-    [t, changeBuild],
-  );
-  const createStage = useCallback((name?: string) => appendStage(false, name), [appendStage]);
-  const duplicateStage = useCallback((name?: string) => appendStage(true, name), [appendStage]);
-  const renameStage = useCallback((stageId: string, name: string) => {
-    const clean = name.trim();
-    if (clean) changeBuild((b) => ({
-      ...b,
-      stages: b.stages.map((s) => s.id === stageId ? { ...s, name: clean } : s),
-    }));
-  }, [changeBuild]);
 
-  const deleteStage = useCallback((stageId: string) => {
-    changeBuild((b) => {
-      if (b.stages.length <= 1) return b;
-      const stages = b.stages.filter((s) => s.id !== stageId);
-      return { ...b, stages, activeStageId: b.activeStageId === stageId ? stages[0]!.id : b.activeStageId };
-    });
-  }, [changeBuild]);
+    const setText = (field: "ascendancyName" | "notes") => (value: string) =>
+      updateStage((s) => s[field] === value ? s : { ...s, [field]: value }, { pushUndo: false });
 
-  const setAscendancyName = useStageTextSetter(updateStage, "ascendancyName");
-  const setNotes = useStageTextSetter(updateStage, "notes");
+    return {
+      selectBuild(id: string) {
+        setWorkspace((ws) => ws.builds.some((b) => b.id === id) ? { ...ws, activeId: id } : ws);
+      },
+      createBuild(name?: string, className?: string) {
+        const stage = createBlankStage(createBlankBuild(className), t("library.defaultStageName"));
+        insertBuild(stage, name?.trim() || `BD ${Date.now().toString().slice(-3)}`);
+      },
+      duplicateBuild(id: string) {
+        setWorkspace((ws) => {
+          const src = ws.builds.find((b) => b.id === id);
+          if (!src) return ws;
+          const copy = { ...structuredClone(src), ...createNamedEntry(`${src.name} (Copy)`) };
+          return { activeId: copy.id, builds: [copy, ...ws.builds] };
+        });
+      },
+      renameBuild(id: string, name: string) {
+        const clean = name.trim();
+        if (clean) changeBuild((b) => ({ ...b, name: clean, updatedAt: Date.now() }), id);
+      },
+      deleteBuild(id: string) {
+        setWorkspace((ws) => {
+          const builds = ws.builds.filter((b) => b.id !== id);
+          if (!builds.length) return createBlankWorkspace(t("library.defaultStageName"));
+          return { activeId: ws.activeId === id ? builds[0]!.id : ws.activeId, builds };
+        });
+      },
+      selectStage(id: string) {
+        changeBuild((b) => b.stages.some((s) => s.id === id) ? { ...b, activeStageId: id } : b);
+      },
+      createStage: (name?: string) => appendStage(false, name),
+      duplicateStage: (name?: string) => appendStage(true, name),
+      renameStage(id: string, name: string) {
+        const clean = name.trim();
+        if (clean) changeBuild((b) => ({
+          ...b,
+          stages: b.stages.map((s) => s.id === id ? { ...s, name: clean } : s),
+        }));
+      },
+      deleteStage(id: string) {
+        changeBuild((b) => {
+          if (b.stages.length <= 1) return b;
+          const stages = b.stages.filter((s) => s.id !== id);
+          return { ...b, stages, activeStageId: b.activeStageId === id ? stages[0]!.id : b.activeStageId };
+        });
+      },
+      setAscendancyName: setText("ascendancyName"),
+      setNotes: setText("notes"),
+    };
+  }, [setWorkspace, updateStage, insertBuild, t]);
 
   return {
     insertBuild,
     library: {
+      ...actions,
       editorKey,
       saveError,
       retrySave,
@@ -326,23 +299,10 @@ export function useLibrary(
       stages: activeBuild.stages,
       activeStageId: activeStage.id,
       activeStageName: activeStage.name,
-      selectBuild,
-      createBuild,
-      duplicateBuild,
-      renameBuild,
-      deleteBuild,
-      selectStage,
-      createStage,
-      duplicateStage,
-      renameStage,
-      deleteStage,
       canUndo: history.past.length > 0,
       canRedo: history.future.length > 0,
       undo,
       redo,
-
-      setAscendancyName,
-      setNotes,
     },
   };
 }

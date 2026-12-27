@@ -29,22 +29,23 @@ const read = (text: string) => readWorkspaceBackup(new Blob([text]));
 
 test("workspace backups round-trip all stages and reject partial or oversized input", async () => {
   const ws = createBlankWorkspace("A");
-  const [stage] = ws.builds[0].stages;
+  const stages = ws.builds[0].stages;
+  const [stage] = stages;
+  const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
-  const other = createBlankStage(createBlankBuild(), "B");
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\nImplicits: 0\n+10 to Strength");
   other.vaultItems = [item];
-  ws.builds[0].stages.push(other);
+  stages.push(other);
   const json = workspaceBackup(ws);
+  const data = JSON.parse(json);
   expect(await read(json)).toEqual(ws);
   expect(await read(JSON.stringify(stage.build))).toBeNull();
-  expect(await read(JSON.stringify({ ...JSON.parse(json), version: 2 }))).toBeNull();
+  expect(await read(JSON.stringify({ ...data, version: 2 }))).toBeNull();
   expect(await readWorkspaceBackup({ size: MAX_WORKSPACE_BYTES + 1, text: async () => json } as Blob)).toBeNull();
   const packet = { instance_id: "p", domain: { kind: "passive" }, slots: [{ stat_id: "s", value: 1 }] };
   const gem = { skillId: "s", nameSpec: "", level: 1, quality: 0, statSetIndex: 0, enabled: true, isSupport: false };
   const group = { id: "g", label: "", enabled: true, mainActiveSkill: 1, gems: [gem], sets: null };
   const withStage = (candidate: unknown) => {
-    const data = JSON.parse(json);
     data.workspace.builds[0].stages[1] = candidate;
     return read(JSON.stringify(data));
   };
@@ -68,6 +69,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { projectile: { pierced: -1 } }, { projectile: { arrow: "all" } }, { projectile: { forked: 1 } },
       { enemy_resists: {} }].map((scenario) => withBuild({ scenario })),
     ...[
+      { level: 0 }, { base_pool_level: 101 }, { skill_nodes: { First: 1.5 } }, { meta_links: { First: [] } },
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
       ...[{ reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] }, { augments: { names: [1] } }].map(withProvenance),
@@ -82,7 +84,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     ...[{ properties: [null] }, { runes: {} }, { sockets: [] }, { quality: {} },
       { modLines: [{ ...item.modLines![0], sources: null }] }].map(withItem),
   ];
-  for (const result of await Promise.all(malformed.map(withStage))) expect(result).toBeNull();
+  for (const candidate of malformed) expect(await withStage(candidate)).toBeNull();
 });
 
 const historyOf = (edits: number[]) =>
@@ -90,17 +92,14 @@ const historyOf = (edits: number[]) =>
 
 describe("workspaceStore history stack", () => {
   test("supports undo/redo and truncates future on new edit", () => {
-    const u1 = stepUndo(historyOf([1, 2]), 3);
-    expect(u1?.next).toBe(2);
-    const u2 = stepUndo(u1!.stack, 2);
-    expect(u2?.next).toBe(1);
-    expect(stepUndo(u2!.stack, 1)).toBeNull();
-
-    const r1 = stepRedo(u2!.stack, 1);
-    expect(r1?.next).toBe(2);
-
-    const branched = pushHistory(r1!.stack, 2);
-    expect(branched.future).toEqual([]);
+    const previous = stepUndo(historyOf([1, 2]), 3)!;
+    expect(previous.next).toBe(2);
+    const start = stepUndo(previous.stack, previous.next)!;
+    expect(start.next).toBe(1);
+    expect(stepUndo(start.stack, start.next)).toBeNull();
+    const redone = stepRedo(start.stack, start.next)!;
+    expect(redone).toStrictEqual(previous);
+    expect(pushHistory(redone.stack, redone.next).future).toEqual([]);
   });
 
   test("caps history length at MAX_HISTORY", () => {

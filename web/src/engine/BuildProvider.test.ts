@@ -129,17 +129,18 @@ const storedNotes = (build: number, stage: number) => JSON.parse(stored()).build
 function workspaceTabs() {
   const app = createWorkbench();
   const open = (ids?: string[]) => app.render(h(BuildPage), { ids });
-  const { setItem } = window.localStorage;
-  const quotaFull = (full: boolean) => Object.defineProperty(window.localStorage, "setItem", {
-    configurable: true,
-    value: full ? () => { throw new DOMException("Full", "QuotaExceededError"); } : setItem,
+  const storage = window.localStorage;
+  const setItem = mock(storage.setItem.bind(storage));
+  Object.defineProperty(storage, "setItem", { configurable: true, value: setItem });
+  const failNextSave = () => setItem.mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
   });
   const restore = (file: Blob) => edit(() => {
     const picker = app.query<HTMLInputElement>('input[accept=".json,application/json"]')!;
     Object.defineProperty(picker, "files", { configurable: true, value: [file] });
     picker.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
-  return { ...app, open, restore, quotaFull };
+  return { ...app, open, restore, failNextSave };
 }
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
@@ -237,9 +238,8 @@ test("malformed edits, partial recovery and failed replacements leave storage in
   expect(tabs.b.stages).toEqual([good]);
   expect(tabs.b.activeStageId).toBe(good.id);
   expect(tabs.b.saveError).toBe("read");
-  app.quotaFull(true);
+  app.failNextSave();
   await edit(() => { expect(tabs.b.retrySave()).toBe(false); });
-  app.quotaFull(false);
   await edit(tabs.b.setNotes, "unsaved");
   expect(stored()).toBe(raw);
   expect(tabs.b.saveError).toBe("read");
@@ -256,9 +256,8 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   const read = Promise.withResolvers<string>();
   await app.restore({ size: 1, text: () => read.promise } as Blob);
   const id = kind === "remote" ? "b" : "a";
-  app.quotaFull(kind === "local"); // Local edits may not have reached storage.
+  if (kind === "local") app.failNextSave();
   if (kind !== "batched") await edit(tabs[id].setNotes, id);
-  app.quotaFull(false);
   const saved = stored();
   await edit(() => {
     if (kind === "batched") tabs.a.setNotes(id);
@@ -284,7 +283,16 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   expect(tabs.b.stages.map((s) => s.notes)).toEqual(["first", "second"]);
   await edit(tabs.a.createBuild, "new");
   expect(storedNotes(1, 1)).toBe("second");
-  await edit(tabs.b.setNotes, "changed");
+  app.failNextSave();
+  await edit(tabs.b.setLevel, 20);
+  expect(tabs.b.saveError).toBe("write");
+  await edit(() => {
+    tabs.b.setNotes("changed");
+    tabs.b.retrySave();
+  });
+  expect(storedNotes(0, 1)).toBe("changed");
+  expect(tabs.b.build.level).toBe(20);
+  expect(tabs.b.canUndo).toBe(true);
   expect(tabs.b.builds).toHaveLength(2);
   const original = stored();
   await edit(() => {
@@ -300,7 +308,7 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   await edit(tabs.a.setLevel, 42);
   for (const action of ["cancel", "full", "restore"]) {
     window.confirm = () => action !== "cancel";
-    app.quotaFull(action === "full");
+    if (action === "full") app.failNextSave();
     await app.restore(download.mock.calls[0][0] as Blob);
     expect(tabs.a.canUndo).toBe(action !== "restore");
     expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
@@ -560,6 +568,12 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   await expect(pending).rejects.toThrow();
   expect(tabs.a.activeBuildId).toBe(previousId);
   expect(tabs.a.build.level).not.toBe(58);
+  await edit(async () => {
+    const importing = tabs.a.importBuildCode(native);
+    tabs.a.setNotes("keep");
+    await expect(importing).rejects.toThrow(en["library.importSuperseded"]);
+  });
+  expect(tabs.a.notes).toBe("keep");
 });
 
 test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
