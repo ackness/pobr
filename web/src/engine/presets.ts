@@ -15,31 +15,47 @@ import {
 
 export const CHARM_SLOTS = ["charm1", "charm2", "charm3", "charm4", "charm5", "charm6"] as const;
 
-export type PaperSlotId =
-  | "weapon1"
-  | "helmet"
-  | "weapon2"
-  | "amulet"
-  | "ring1"
-  | "bodyarmour"
-  | "ring2"
-  | "ring3"
-  | "gloves"
-  | "belt"
-  | "boots"
-  | "flask1"
-  | "flask2"
-  | (typeof CHARM_SLOTS)[number]
-  | "arm1"
-  | "arm2"
-  | "leg1"
-  | "leg2"
-  | "squire_weapon1"
-  | "squire_weapon2"
-  | "squire_helmet"
-  | "squire_bodyarmour"
-  | "squire_gloves"
-  | "squire_boots";
+function defineSlot<Id extends string, Kind extends SlotKind>(
+  id: Id,
+  engineSlot: Kind,
+  allowedGroups: readonly [UiSlotGroup, ...UiSlotGroup[]],
+  section: PaperSlotMeta["section"] = "body",
+) {
+  return { id, engineSlot, allowedGroups, labelKey: `paper.${id}` as const, section };
+}
+
+const bodySlots = [
+  defineSlot("weapon1", "weapon_main", ["weapon_main"]),
+  defineSlot("helmet", "armour", ["helmet"]),
+  defineSlot("weapon2", "weapon_off", ["shield", "focus", "quiver", "weapon_main"]),
+  defineSlot("amulet", "jewellery", ["amulet"]),
+  defineSlot("ring1", "jewellery", ["ring"]),
+  defineSlot("bodyarmour", "armour", ["body"]),
+  defineSlot("ring2", "jewellery", ["ring"]),
+  defineSlot("gloves", "armour", ["gloves"]),
+  defineSlot("belt", "jewellery", ["belt"]),
+  defineSlot("boots", "armour", ["boots"]),
+];
+
+const playerSlots = [
+  ...bodySlots,
+  defineSlot("flask1", "flask", ["flask"], "utility"),
+  ...CHARM_SLOTS.map((id, i) => defineSlot(id, "charm", ["charm"], i < 3 ? "utility" : "extra")),
+  defineSlot("flask2", "flask", ["flask"], "utility"),
+  defineSlot("ring3", "jewellery", ["ring"], "extra"),
+  defineSlot("arm1", "armour", ["arm"], "limb"),
+  defineSlot("arm2", "armour", ["arm"], "limb"),
+  defineSlot("leg1", "armour", ["leg"], "limb"),
+  defineSlot("leg2", "armour", ["leg"], "limb"),
+];
+
+const squireSlots = bodySlots
+  .filter((s) => s.engineSlot !== "jewellery")
+  .map(({ id, engineSlot, allowedGroups }) =>
+    defineSlot(`squire_${id}`, engineSlot, allowedGroups, "squire"),
+  );
+
+export type PaperSlotId = (typeof playerSlots | typeof squireSlots)[number]["id"];
 
 export function isSquireSlot(slot: PaperSlotId): boolean {
   return slot.startsWith("squire_");
@@ -50,43 +66,20 @@ export interface PaperSlotMeta {
   engineSlot: SlotKind;
   allowedGroups: readonly UiSlotGroup[];
   labelKey: TranslationKey;
-  shortLabel: string;
   section: "body" | "utility" | "limb" | "squire" | "extra";
 }
 
-export const PAPER_SLOTS: readonly PaperSlotMeta[] = [
-  { id: "weapon1", engineSlot: "weapon_main", allowedGroups: ["weapon_main"], labelKey: "paper.weapon1", shortLabel: "W1", section: "body" },
-  { id: "helmet", engineSlot: "armour", allowedGroups: ["helmet"], labelKey: "paper.helmet", shortLabel: "Helm", section: "body" },
-  { id: "weapon2", engineSlot: "weapon_off", allowedGroups: ["shield", "focus", "quiver", "weapon_main"], labelKey: "paper.weapon2", shortLabel: "W2", section: "body" },
-  { id: "amulet", engineSlot: "jewellery", allowedGroups: ["amulet"], labelKey: "paper.amulet", shortLabel: "Amu", section: "body" },
-  { id: "ring1", engineSlot: "jewellery", allowedGroups: ["ring"], labelKey: "paper.ring1", shortLabel: "R1", section: "body" },
-  { id: "bodyarmour", engineSlot: "armour", allowedGroups: ["body"], labelKey: "paper.bodyarmour", shortLabel: "Body", section: "body" },
-  { id: "ring2", engineSlot: "jewellery", allowedGroups: ["ring"], labelKey: "paper.ring2", shortLabel: "R2", section: "body" },
-  { id: "gloves", engineSlot: "armour", allowedGroups: ["gloves"], labelKey: "paper.gloves", shortLabel: "Glov", section: "body" },
-  { id: "belt", engineSlot: "jewellery", allowedGroups: ["belt"], labelKey: "paper.belt", shortLabel: "Belt", section: "body" },
-  { id: "boots", engineSlot: "armour", allowedGroups: ["boots"], labelKey: "paper.boots", shortLabel: "Boot", section: "body" },
-  { id: "flask1", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask1", shortLabel: "F1", section: "utility" },
-  ...CHARM_SLOTS.map((id, i): PaperSlotMeta => ({
-    id, engineSlot: "charm", allowedGroups: ["charm"], labelKey: `paper.${id}`,
-    shortLabel: `C${i + 1}`, section: i < 3 ? "utility" : "extra",
-  })),
-  { id: "flask2", engineSlot: "flask", allowedGroups: ["flask"], labelKey: "paper.flask2", shortLabel: "F2", section: "utility" },
-  { id: "ring3", engineSlot: "jewellery", allowedGroups: ["ring"], labelKey: "paper.ring3", shortLabel: "R3", section: "extra" },
-  { id: "arm1", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm1", shortLabel: "Arm1", section: "limb" },
-  { id: "arm2", engineSlot: "armour", allowedGroups: ["arm"], labelKey: "paper.arm2", shortLabel: "Arm2", section: "limb" },
-  { id: "leg1", engineSlot: "armour", allowedGroups: ["leg"], labelKey: "paper.leg1", shortLabel: "Leg1", section: "limb" },
-  { id: "leg2", engineSlot: "armour", allowedGroups: ["leg"], labelKey: "paper.leg2", shortLabel: "Leg2", section: "limb" },
-  { id: "squire_weapon1", engineSlot: "weapon_main", allowedGroups: ["weapon_main"], labelKey: "paper.squire_weapon1", shortLabel: "SW1", section: "squire" },
-  { id: "squire_helmet", engineSlot: "armour", allowedGroups: ["helmet"], labelKey: "paper.squire_helmet", shortLabel: "SHlm", section: "squire" },
-  { id: "squire_weapon2", engineSlot: "weapon_off", allowedGroups: ["shield", "focus", "quiver", "weapon_main"], labelKey: "paper.squire_weapon2", shortLabel: "SW2", section: "squire" },
-  { id: "squire_bodyarmour", engineSlot: "armour", allowedGroups: ["body"], labelKey: "paper.squire_bodyarmour", shortLabel: "SBdy", section: "squire" },
-  { id: "squire_gloves", engineSlot: "armour", allowedGroups: ["gloves"], labelKey: "paper.squire_gloves", shortLabel: "SGlv", section: "squire" },
-  { id: "squire_boots", engineSlot: "armour", allowedGroups: ["boots"], labelKey: "paper.squire_boots", shortLabel: "SBt", section: "squire" },
-] as const;
+export const PAPER_SLOTS: readonly PaperSlotMeta[] = [...playerSlots, ...squireSlots];
+export const PAPER_SLOT_MAP = new Map(PAPER_SLOTS.map((s) => [s.id, s]));
 
-export const PAPER_SLOT_MAP = new Map<PaperSlotId, PaperSlotMeta>(
-  PAPER_SLOTS.map((s) => [s.id, s]),
-);
+const slotsByGroup = new Map<UiSlotGroup, PaperSlotId[]>();
+for (const { id, allowedGroups } of playerSlots) {
+  for (const group of allowedGroups) {
+    const ids = slotsByGroup.get(group);
+    if (ids) ids.push(id);
+    else slotsByGroup.set(group, [id]);
+  }
+}
 
 export const ENEMY_TIER_SCENARIOS = {
   mapping: {
@@ -215,11 +208,9 @@ function inferSlotGroup(
   if (baseId.includes("/Charms/") || baseId.includes("Charm")) return "charm";
   if (baseId.includes("/Flasks/")) return "flask";
   if (baseId.includes("/Jewels/")) return "jewel";
-  if (slot === "shield") return "shield";
-  if (slot === "quiver") return "quiver";
-  if (slot === "flask") return "flask";
-  if (slot === "charm") return "charm";
-  if (slot === "jewel") return "jewel";
+  if (slot === "shield" || slot === "quiver" || slot === "flask" || slot === "charm" || slot === "jewel") {
+    return slot;
+  }
   if (slot === "jewellery") return "ring";
   if (slot === "armour") return "body";
   return "weapon_main";
@@ -236,6 +227,19 @@ type SlotHints = {
   slotItemTexts?: Record<string, string>;
 };
 
+function slotsForBase(slot: SlotKind, group: UiSlotGroup): readonly PaperSlotId[] {
+  // Explicit hands take precedence over group compatibility, even for dual wielding.
+  if (slot === "weapon_main") return ["weapon1"];
+  if (slot === "weapon_off") return ["weapon2"];
+  return slotsByGroup.get(group) ?? slotsByGroup.get("weapon_main")!;
+}
+
+export function playerSlotFamily(id: PaperSlotId): readonly PaperSlotId[] {
+  const meta = PAPER_SLOT_MAP.get(id);
+  if (!meta || meta.section === "squire") return [];
+  return slotsForBase(meta.engineSlot, meta.allowedGroups[0]);
+}
+
 export function assignBasesToPaperSlots(
   equippedBases: ReadonlyArray<[SlotKind, string]> | undefined,
   baseById?: ReadonlyMap<string, UiBaseItem>,
@@ -246,52 +250,15 @@ export function assignBasesToPaperSlots(
 
   // Bare engine bases carry no paper slot index. Use the stage bindings to
   // preserve holes (for example Ring 2 with no Ring 1) within each family.
-  const families = new Map<string, readonly PaperSlotId[]>();
-  const claim = (candidates: readonly PaperSlotId[], entry: PaperSlotBinding) => {
-    if (hints && candidates.length > 1) families.set(candidates[0], candidates);
-    for (const id of candidates) {
-      if (!map.has(id)) {
-        map.set(id, entry);
-        return;
-      }
-    }
-  };
-
+  const families = new Set<readonly PaperSlotId[]>();
   equippedBases.forEach(([slot, baseId], index) => {
-    const entry: PaperSlotBinding = { index, slot, baseId };
-    const group = inferSlotGroup(slot, baseId, baseById);
-    if (slot === "weapon_main") {
-      claim(["weapon1"], entry);
-    } else if (slot === "weapon_off" || group === "shield" || group === "quiver" || group === "focus") {
-      claim(["weapon2"], entry);
-    } else if (group === "body") {
-      claim(["bodyarmour"], entry);
-    } else if (group === "helmet") {
-      claim(["helmet"], entry);
-    } else if (group === "gloves") {
-      claim(["gloves"], entry);
-    } else if (group === "boots") {
-      claim(["boots"], entry);
-    } else if (group === "amulet") {
-      claim(["amulet"], entry);
-    } else if (group === "ring") {
-      claim(["ring1", "ring2", "ring3"], entry);
-    } else if (group === "belt") {
-      claim(["belt"], entry);
-    } else if (group === "flask") {
-      claim(["flask1", "flask2"], entry);
-    } else if (group === "charm") {
-      claim(CHARM_SLOTS, entry);
-    } else if (group === "arm") {
-      claim(["arm1", "arm2"], entry);
-    } else if (group === "leg") {
-      claim(["leg1", "leg2"], entry);
-    } else {
-      claim(["weapon1", "weapon2"], entry);
-    }
+    const candidates = slotsForBase(slot, inferSlotGroup(slot, baseId, baseById));
+    if (hints && candidates.length > 1) families.add(candidates);
+    const id = candidates.find((candidate) => !map.has(candidate));
+    if (id) map.set(id, { index, slot, baseId });
   });
 
-  for (const family of families.values()) {
+  for (const family of families) {
     const ids = family.filter((id) => hints?.slotItemIds?.[id] || hints?.slotItemTexts?.[id]);
     const entries = family.flatMap((id) => map.get(id) ?? []);
     if (ids.length !== entries.length) continue;
@@ -303,19 +270,15 @@ export function assignBasesToPaperSlots(
 
 export function engineSlotForBase(
   paperSlot: PaperSlotId,
-  baseId: string,
+  baseId: string | null,
   baseById?: ReadonlyMap<string, UiBaseItem>,
 ): SlotKind {
-  const meta = PAPER_SLOT_MAP.get(paperSlot);
-  if (!meta) return "weapon_main";
-  if (paperSlot === "weapon2") {
+  if (paperSlot === "weapon2" && baseId) {
     const group = inferSlotGroup("weapon_off", baseId, baseById);
-    if (group === "shield") return "shield";
-    if (group === "quiver") return "quiver";
+    if (group === "shield" || group === "quiver") return group;
     if (group === "focus") return "armour";
-    return "weapon_off";
   }
-  return meta.engineSlot;
+  return PAPER_SLOT_MAP.get(paperSlot)?.engineSlot ?? "weapon_main";
 }
 
 export function setPaperSlotBase(
@@ -328,10 +291,10 @@ export function setPaperSlotBase(
 ): BuildSpec {
   const next = cloneBuildSpec(build);
   clearSlotSources(next, paperSlot, previousId);
+  const slot = PAPER_SLOT_MAP.get(paperSlot)?.engineSlot;
   if (isSquireSlot(paperSlot)) {
     if (baseId) next.has_squire = true;
-    if (paperSlot === "squire_weapon1" || paperSlot === "squire_weapon2") {
-      const slot = paperSlot === "squire_weapon1" ? "weapon_main" : "weapon_off";
+    if (slot === "weapon_main" || slot === "weapon_off") {
       const hands = (next.squire_weapons ?? []).filter((w) => w.slot !== slot);
       const weapon = baseId && bases?.get(baseId)?.weapon;
       if (weapon) {
@@ -353,13 +316,12 @@ export function setPaperSlotBase(
     }
   }
   if (baseId) {
+    const family = playerSlotFamily(paperSlot);
+    const position = family.indexOf(paperSlot);
+    const following = family.find((id, i) => i > position && assigned.has(id));
+    const index = old?.index ?? (following ? assigned.get(following)!.index : current.length);
     // All off-hand bases share a storage slot, including shields, foci and quivers.
-    const slot = paperSlot === "weapon2" ? "weapon_off" : engineSlotForBase(paperSlot, baseId, bases);
-    const family = paperSlot.replace(/\d+$/, "");
-    const following = [...assigned].find(
-      ([id]) => family !== "weapon" && id.replace(/\d+$/, "") === family && id > paperSlot,
-    );
-    current.splice(old?.index ?? following?.[1].index ?? current.length, 0, [slot, baseId]);
+    current.splice(index, 0, [slot ?? "weapon_main", baseId]);
     next.equipped_bases = current;
   }
   return next;
@@ -420,9 +382,7 @@ export function replaceSlotItem(
 ): BuildSpec {
   const { baseId, rawText, slots, locale, quality } = item;
   const next = baseId ? setPaperSlotBase(build, slot, baseId, bases, undefined, hints) : build;
-  const engineSlot = baseId
-    ? engineSlotForBase(slot, baseId, bases)
-    : PAPER_SLOT_MAP.get(slot)!.engineSlot;
+  const engineSlot = engineSlotForBase(slot, baseId, bases);
   const packet: SourcePacket = {
     instance_id: `ui_slot:${slot}`,
     domain: { kind: "clipboard", slot: engineSlot, locale },
