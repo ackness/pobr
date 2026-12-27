@@ -107,10 +107,23 @@ pub fn render_csv<const N: usize>(
     out
 }
 
-/// Automatic verdicts and diagnostics don't count as requested matches.
 fn project_fields(val: &mut Value, fields: &[&str]) -> bool {
     let mut out = Map::new();
-    let mut matched = false;
+    for &path in fields {
+        let found = path.split('.').try_fold(&*val, |cur, part| match cur {
+            Value::Array(rows) => rows.get(part.parse::<usize>().ok()?),
+            Value::Object(obj) => obj
+                .iter()
+                .find_map(|(k, v)| k.eq_ignore_ascii_case(part).then_some(v)),
+            _ => None,
+        });
+        if let Some(v) = found {
+            out.insert(path.to_owned(), v.clone());
+        }
+    }
+
+    // Move diagnostics only after resolving nested paths. They don't count as matches.
+    let matched = !out.is_empty();
     for guard in [
         "complete",
         "coverage_gate",
@@ -120,23 +133,8 @@ fn project_fields(val: &mut Value, fields: &[&str]) -> bool {
         "passed",
         "status",
     ] {
-        if let Some(v) = val.get(guard) {
-            out.insert(guard.to_owned(), v.clone());
-        }
-    }
-    for &path in fields {
-        let found = path.split('.').try_fold(&*val, |cur, part| {
-            if let Some(rows) = cur.as_array() {
-                return rows.get(part.parse::<usize>().ok()?);
-            }
-            cur.as_object()?
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(part))
-                .map(|(_, v)| v)
-        });
-        if let Some(v) = found {
-            matched = true;
-            out.insert(path.to_owned(), v.clone());
+        if let Some(v) = val.get_mut(guard) {
+            out.entry(guard).or_insert_with(|| v.take());
         }
     }
     *val = Value::Object(out);
