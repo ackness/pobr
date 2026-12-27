@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { Button } from "@ui-sdk/react/button";
 import { useBuild } from "../../engine/BuildProvider";
 import { jewelCoverage, type JewelCircle } from "../../engine/jewelRadius";
 import { useI18n } from "../../i18n";
@@ -40,21 +41,24 @@ export function JewelCoverage({
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ area, counts }) => (
-              <tr key={area.center.id} className={area === (comparison ?? circle) ? "bg-accent text-accent-fg" : "hover:bg-surface-raised"}>
-                <td className="text-left">
-                  <button type="button" className="p-1.5 w-full text-left cursor-pointer hover:underline"
-                    aria-pressed={area === (comparison ?? circle)}
-                    onClick={() => onFocus(area)}>
-                    {fixed ? localizePassive(area.center.id) : `#${area.center.id}`}
-                    {area === circle ? " ●" : allocated.has(area.center.id) ? " ✓" : ""}
-                  </button>
-                </td>
-                {kinds.map((kind) => (
-                  <td key={kind} className="px-1.5">{counts[kind].allocated}/{counts[kind].total}</td>
-                ))}
-              </tr>
-            ))}
+            {rows.map(({ area, counts }) => {
+              const id = area.center.id;
+              const selected = id === (comparison ?? circle).center.id;
+              return (
+                <tr key={id} className={selected ? "bg-accent text-accent-fg" : "hover:bg-surface-raised"}>
+                  <td className="text-left">
+                    <Button className="p-1.5 w-full text-left cursor-pointer hover:underline"
+                      aria-pressed={selected} onClick={() => onFocus(area)}>
+                      {fixed ? localizePassive(id) : `#${id}`}
+                      {area === circle ? " ●" : allocated.has(id) ? " ✓" : ""}
+                    </Button>
+                  </td>
+                  {kinds.map((kind) => (
+                    <td key={kind} className="px-1.5">{counts[kind].allocated}/{counts[kind].total}</td>
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button as PlainButton } from "@ui-sdk/react/button";
+import { Input } from "@ui-sdk/react/input";
 import {
   CompassIcon,
   CrosshairIcon,
@@ -16,33 +18,39 @@ import {
 import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { Textarea } from "../../components/ui/Field";
-import { findItemBase } from "../../engine/equipment";
+import { cn } from "../../components/ui/cn";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
 import { isVisibleTreeNode } from "../../engine/passiveGraph";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
-import {
-  detectModLocale,
-  parseRawItemText,
-  type ParsedItemMeta,
-} from "../../engine/pobXmlMeta";
-import type { MetricId, TreeScope, UiPassiveNode, WhatIfReport } from "../../engine/types";
+import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
+import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
 import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
-import { Poe2ItemFrame } from "../items/Poe2ItemFrame";
+import { JewelEditor } from "./JewelEditor";
 import {
   TreeCanvas,
   WEAPON_SET_STYLES,
+  WEAPON_SETS,
   type TreeCameraCommand,
   type TreeHoverState,
   type TreeWeaponViewMode,
 } from "./TreeCanvas";
 
-type SidebarTab = "power" | "route" | "attr";
+const tabs = [
+  ["route", "tree.tabRoute", RouteIcon],
+  ["power", "tree.tabPower", SparklesIcon],
+  ["attr", "tree.tabJewels", GemIcon],
+] as const;
+type SidebarTab = (typeof tabs)[number][0];
+
+const toolbar = "absolute left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10";
+const controls = "pointer-events-auto flex items-center bg-surface/92 backdrop-blur border border-border rounded-app shadow-[var(--shadow-md)]";
+const selectStyle = "h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg cursor-pointer";
+const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:border aria-pressed:border-primary/40 aria-pressed:font-semibold";
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_DEFAULT = 396;
@@ -62,36 +70,17 @@ function readStoredTreeSideWidth(): number {
 }
 
 export function TreePanel() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const {
-    build,
-    catalog,
-    evalReport,
-    ascendancyName,
-    setAscendancyName,
-    setClassName,
-    localizePassive,
-    localizeAscendancy,
-    translateName,
-    translateMod,
-    displayPacks,
-    vaultItems,
-    localeNames,
-    jewelSocketItemIds,
-    weaponSetNodes,
-    setPassiveNodes,
-    setAttributeChoice,
-    setJewelSocketPackets,
-    upsertVaultItem,
-    decodeItemText,
-    planTree,
-    previewWhatIf,
-    notify,
+    build, catalog, evalReport, ascendancyName, setAscendancyName, setClassName,
+    localizePassive, localizeAscendancy, translateName, translateMod, displayPacks,
+    vaultItems, jewelSocketItemIds, weaponSetNodes, setPassiveNodes, setAttributeChoice,
+    planTree, previewWhatIf, notify,
   } = useBuild();
 
   const [search, setSearch] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [sideWidth, setSideWidth] = useState<number>(readStoredTreeSideWidth);
+  const [sideWidth, setSideWidth] = useState(readStoredTreeSideWidth);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
 
   const handleSideWidth = (next: number) => {
@@ -99,83 +88,75 @@ export function TreePanel() {
     try {
       window.localStorage.setItem(TREE_SIDE_STORAGE_KEY, String(next));
     } catch {
-      // ignore storage quota errors
+      // Resizing still works when storage is disabled.
     }
   };
+
   const [heatmapOn, setHeatmapOn] = useState(true);
-  const [weaponViewMode, setWeaponViewMode] = useState<TreeWeaponViewMode>("all");
+  const [weaponView, setWeaponView] = useState<TreeWeaponViewMode>("all");
   const [exclusiveOnly, setExclusiveOnly] = useState(false);
   const [includeSmall, setIncludeSmall] = useState(false);
-  const [metric, setMetric] = useState<MetricId>("combined_dps");
-  const userPickedMetricRef = useRef(false);
+  const [selectedMetric, setMetric] = useState<MetricId>();
+  const gate = evalReport?.coverage_gate;
+  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const metrics = evalReport?.metrics;
+  const metric = selectedMetric ?? (
+    (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0 ? "minion_dps" : "combined_dps"
+  );
 
-  // Auto-select `minion_dps` on pure summon/Squire builds so Route/Power planners never stick at 0.00!
-  const isMinionPrimary =
-    (evalReport?.metrics.combined_dps ?? 0) < 1 &&
-    (evalReport?.metrics.minion_dps ?? 0) > 0;
-  useEffect(() => {
-    if (userPickedMetricRef.current) return;
-    if (isMinionPrimary && metric === "combined_dps") {
-      setMetric("minion_dps");
-    } else if (!isMinionPrimary && metric === "minion_dps") {
-      setMetric("combined_dps");
-    }
-  }, [isMinionPrimary, metric]);
-
-  const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({
-    seq: 1,
-    kind: "fitBuild",
-  });
+  const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
-  const [hoverDelta, setHoverDelta] = useState<{ path: number[]; report: WhatIfReport } | null>(null);
   const [preview, setPreview] = useState<TreePreview | null>(null);
-  const focusNode = (nodeId: number, radius?: number) =>
-    setCameraCmd((c) => ({ seq: c.seq + 1, kind: "focusNode", nodeId, radius }));
+  const focusNode = (nodeId: number, radius?: number) => setCameraCmd({ kind: "focusNode", nodeId, radius });
 
-  const [selectedJewelSocket, setSelectedJewelSocket] = useState<number | null>(
-    null,
-  );
-  const [jewelDraft, setJewelDraft] = useState("");
-
-  const allocated = useMemo(
-    () => new Set(build.allocated_passives ?? []),
-    [build.allocated_passives],
-  );
-  const treeCount = [...allocated].filter((id) => !isReward(id)).length;
-  const attrChoiceMap = useMemo(
-    () => new Map(build.passive_attribute_choices ?? []),
-    [build.passive_attribute_choices],
-  );
+  const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
+  const { rewards, attrNodes, attributes, attributeFor, sockets } = useMemo(() => {
+    const attributes = ([
+      ["str", "#ef7a68"],
+      ["dex", "#6bc482"],
+      ["int", "#75b9ef"],
+    ] as const).map(([code, color]) => ({
+      code, color, label: t(`attr.${code}`), short: t(`attr.${code}Short`), count: 0,
+    }));
+    const choices = new Map(build.passive_attribute_choices);
+    const attributeFor = (id: number) => {
+      const code = choices.get(id)?.toLowerCase();
+      return attributes.find((attr) => attr.code === code) ?? attributes[0];
+    };
+    const rewards: number[] = [];
+    const attrNodes = new Map<number, string>();
+    const sockets: UiPassiveNode[] = [];
+    for (const id of allocated) {
+      const node = catalog?.passiveById.get(id);
+      if (isReward(id)) rewards.push(id);
+      if (node?.kind === "jewel_socket") sockets.push(node);
+      if (node?.is_attr) {
+        const attr = attributeFor(id);
+        attr.count++;
+        attrNodes.set(id, attr.code);
+      }
+    }
+    return { rewards, attrNodes, attributes, attributeFor, sockets };
+  }, [allocated, catalog, build.passive_attribute_choices, t]);
+  const treeCount = allocated.size - rewards.length;
 
   const classes = catalog?.raw.classes ?? [];
-  const activeClass = useMemo(
-    () =>
-      classes.find(
-        (c) => c.name.toLowerCase() === (build.class_name ?? "").toLowerCase(),
-      ) ?? classes[0],
-    [classes, build.class_name],
+  const activeClass = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase()) ?? classes[0];
+  const asc = ascendancyName.toLowerCase();
+  const activeAsc = asc ? activeClass?.ascendancies.find((a) =>
+    a.name.toLowerCase() === asc || a.id.toLowerCase() === asc,
+  ) : undefined;
+  const activeAscId = activeAsc?.id;
+
+  const visibleNodes = useMemo(
+    () => catalog?.raw.passives.filter((node) => isVisibleTreeNode(node, activeAscId)) ?? [],
+    [catalog, activeAscId],
   );
-
-  // Match ascendancyName -> exact `UiAscendancy` ID (e.g. "Oracle" -> "Druid2")
-  const activeAscObj = useMemo(() => {
-    if (!ascendancyName || !activeClass) return null;
-    const low = ascendancyName.toLowerCase();
-    return (
-      activeClass.ascendancies.find(
-        (a) => a.name.toLowerCase() === low || a.id.toLowerCase() === low,
-      ) ?? null
-    );
-  }, [activeClass, ascendancyName]);
-
-  const activeAscId = activeAscObj?.id ?? null;
-
-  // Search matches restricted to visible tree nodes
   const searchMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
     const set = new Set<number>();
-    if (!q || !catalog) return set;
-    for (const n of catalog.raw.passives) {
-      if (!isVisibleTreeNode(n, activeAscId)) continue;
+    if (!q) return set;
+    for (const n of visibleNodes) {
       const loc = localizePassive(n.id).toLowerCase();
       if (
         loc.includes(q) ||
@@ -186,16 +167,16 @@ export function TreePanel() {
       }
     }
     return set;
-  }, [search, catalog, activeAscId, localizePassive]);
+  }, [search, visibleNodes, localizePassive]);
 
   const scope = useMemo<TreeScope>(() => ({
-    class_starts: catalog?.raw.passives.filter((n) => n.kind === "class_start").map((n) => n.id) ?? [],
+    class_starts: visibleNodes.filter((n) => n.kind === "class_start").map((n) => n.id),
     start_node: activeClass?.start_node,
     ascendancy_start: activeAscId
-      ? catalog?.raw.passives.find((n) => n.asc === activeAscId && n.kind === "ascendancy_start")?.id
+      ? visibleNodes.find((n) => n.asc === activeAscId && n.kind === "ascendancy_start")?.id
       : undefined,
     weapon_sets: weaponSetNodes,
-  }), [catalog, activeClass, activeAscId, weaponSetNodes]);
+  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes]);
 
   const loadPaths = useMemo(() => catalog
     ? (signal: AbortSignal) => planTree({ mode: "paths", scope }, signal)
@@ -208,409 +189,223 @@ export function TreePanel() {
     : null, [catalog, scope, planTree, metric, includeSmall]);
   const { data: scan, run: scanPower, pending: powerLoading, error: powerError } = useManualAnalysis(powerQuery);
   const powerScan = scan?.mode === "power" ? scan.rows : null;
-  const handleScanNodePower = () => {
+  const scanNodes = () => {
     setHeatmapOn(true);
     void scanPower();
   };
 
-  const hoverPath = useMemo(() => {
-    const node = hover?.node;
+  const heatmap = useMemo(() => {
+    const scores = new Map<number, number>();
+    const ranks = new Map<number, number>();
+    for (const row of powerScan ?? []) {
+      if (row.per_point <= 0) continue;
+      const id = row.ids.at(-1)!;
+      scores.set(id, row.per_point);
+      if (row.complete && ranks.size < 5) ranks.set(id, ranks.size + 1);
+    }
+    return { scores, ranks };
+  }, [powerScan]);
+  const showHeatmap = heatmapOn && heatmap.scores.size > 0;
+
+  const pathFor = useCallback((node?: UiPassiveNode) => {
     if (!node || !graph || allocated.has(node.id) || !isVisibleTreeNode(node, activeAscId) ||
         node.kind === "class_start" || node.kind === "ascendancy_start") return [];
     return graph.paths[node.id] ?? [node.id];
-  }, [hover, graph, allocated, activeAscId]);
-
-  useEffect(() => {
-    if (!hoverPath.length || !evalReport) return;
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => {
-      const patches = hoverPath.map((graph_id) => ({ op: "allocate_passive" as const, graph_id }));
-      void previewWhatIf(patches, ["combined_dps", "minion_dps", "max_life", "ehp"], ctrl.signal)
-        .then((report) => { if (!ctrl.signal.aborted) setHoverDelta({ path: hoverPath, report }); })
-        .catch(() => {});
-    }, 65);
-    return () => {
-      window.clearTimeout(timer);
-      ctrl.abort();
-    };
+  }, [graph, allocated, activeAscId]);
+  const hoverPath = useMemo(() => pathFor(hover?.node), [pathFor, hover?.node]);
+  const hoverRequest = useMemo(() => {
+    if (!hoverPath.length || !evalReport) return null;
+    const patches = hoverPath.map((graph_id) => ({ op: "allocate_passive" as const, graph_id }));
+    return (signal: AbortSignal) =>
+      previewWhatIf(patches, ["combined_dps", "minion_dps", "max_life", "ehp"], signal);
   }, [hoverPath, evalReport, previewWhatIf]);
+  const { data: hoverDelta, run: previewHover } = useManualAnalysis(hoverRequest);
+  useEffect(() => {
+    if (!hoverRequest) return;
+    const timer = window.setTimeout(previewHover, 65);
+    return () => window.clearTimeout(timer);
+  }, [hoverRequest, previewHover]);
 
-  const handleToggleNode = (node: UiPassiveNode, path: number[]) => {
-    const next = new Set(allocated);
-    if (next.has(node.id)) {
-      if (graph?.bridges.includes(node.id)) {
-        notify(t("tree.bridge"), "warning");
-        return;
-      }
-      next.delete(node.id);
-    } else {
-      for (const id of path) next.add(id);
+  const filledSockets = useMemo(() => {
+    const vault = new Map(vaultItems.map((item) => [item.id, item]));
+    const filled = new Map<number, ParsedItemMeta | null>();
+    for (const [node, id] of Object.entries(jewelSocketItemIds)) {
+      const item = vault.get(id);
+      if (Number(node) > 0 && item) filled.set(Number(node), item);
     }
-    setPassiveNodes([...next].sort((a, b) => a - b));
-  };
-
-  // Allocated Attribute Travel Nodes & Jewel Sockets
-  const allocatedAttrNodes = useMemo(() => {
-    if (!catalog) return [];
-    const out: UiPassiveNode[] = [];
-    for (const id of allocated) {
-      const n = catalog.passiveById.get(id);
-      if (n?.is_attr) out.push(n);
+    // Even packets without display text protect a socket from refunds.
+    for (const [id, packets] of build.socketed_jewels ?? []) {
+      if (!packets.length || filled.has(id)) continue;
+      const raw = packets.find((p) => p.provenance?.raw_text)?.provenance?.raw_text;
+      filled.set(id, raw ? parseRawItemText(`jewel:${id}`, raw) : null);
     }
-    return out;
-  }, [catalog, allocated]);
-
-  const attrCounts = useMemo(() => {
-    let str = 0;
-    let dex = 0;
-    let int = 0;
-    for (const n of allocatedAttrNodes) {
-      const ch = (attrChoiceMap.get(n.id) ?? "str").toLowerCase();
-      if (ch === "dex") dex++;
-      else if (ch === "int") int++;
-      else str++;
-    }
-    return { str, dex, int };
-  }, [allocatedAttrNodes, attrChoiceMap]);
-
-  const setAllAttrNodes = (attr: "str" | "dex" | "int") => {
-    const nextChoices: Array<[number, string]> = [
-      ...(build.passive_attribute_choices ?? []).filter(
-        ([id]) => !allocatedAttrNodes.some((n) => n.id === id),
-      ),
-      ...allocatedAttrNodes.map((n): [number, string] => [n.id, attr]),
-    ];
-    setPassiveNodes(build.allocated_passives ?? [], nextChoices);
-  };
-
-  const allocatedJewelSockets = useMemo(() => {
-    if (!catalog) return [];
-    const out: UiPassiveNode[] = [];
-    for (const id of allocated) {
-      const n = catalog.passiveById.get(id);
-      if (n?.kind === "jewel_socket") out.push(n);
-    }
-    return out;
-  }, [catalog, allocated]);
-
-  // Resolve socketed jewel ParsedItemMeta for each allocated jewel socket from `jewelSocketItemIds` + `build.socketed_jewels`
-  const vaultById = useMemo(
-    () => new Map(vaultItems.map((i) => [i.id, i])),
-    [vaultItems],
-  );
-  const socketJewelMeta = useMemo(() => {
-    const out = new Map<number, ParsedItemMeta>();
-    for (const [nodeIdStr, itemId] of Object.entries(jewelSocketItemIds)) {
-      const nid = Number(nodeIdStr);
-      const hit = vaultById.get(itemId);
-      if (nid > 0 && hit) out.set(nid, hit);
-    }
-    for (const [nid, pkts] of build.socketed_jewels ?? []) {
-      if (out.has(nid)) continue;
-      const raw = pkts.find((p) => p.provenance?.raw_text)?.provenance?.raw_text;
-      if (raw) out.set(nid, parseRawItemText(`jewel:${nid}`, raw));
-    }
-    return out;
-  }, [jewelSocketItemIds, vaultById, build.socketed_jewels]);
-
-  const filledJewelSockets = useMemo(() => {
-    const s = new Set<number>(socketJewelMeta.keys());
-    for (const [nid, pkts] of build.socketed_jewels ?? []) {
-      if (pkts.length > 0) s.add(nid);
-    }
-    return s;
-  }, [socketJewelMeta, build.socketed_jewels]);
+    return filled;
+  }, [vaultItems, jewelSocketItemIds, build.socketed_jewels]);
 
   const circles = useMemo(() => {
-    const result = new Map<number, JewelCircle>();
-    if (!catalog) return result;
-    for (const socket of allocatedJewelSockets) {
-      const jewel = socketJewelMeta.get(socket.id);
-      if (!jewel) continue;
-      const area = jewelCircle(socket, jewel.rawText, catalog.raw.passives, displayPacks);
-      if (area) result.set(socket.id, area);
+    const areas = new Map<number, JewelCircle>();
+    for (const socket of sockets) {
+      const item = filledSockets.get(socket.id);
+      if (!catalog || !item) continue;
+      const area = jewelCircle(socket, item.rawText, catalog.raw.passives, displayPacks);
+      if (area) areas.set(socket.id, area);
     }
-    return result;
-  }, [allocatedJewelSockets, socketJewelMeta, catalog, displayPacks]);
-  const selectedCircle = selectedJewelSocket == null ? undefined : circles.get(selectedJewelSocket);
+    return areas;
+  }, [sockets, filledSockets, catalog, displayPacks]);
+
+  const [socketChoice, selectSocket] = useState<number>();
+  const socketId = (sockets.find((socket) => socket.id === socketChoice) ?? sockets[0])?.id;
+  const selectedCircle = socketId == null ? undefined : circles.get(socketId);
+  const jewel = socketId == null ? undefined : filledSockets.get(socketId);
   const [comparison, setComparison] = useState<JewelCircle | null>(null);
+  const [jewelDraft, setJewelDraft] = useState("");
+  const rawJewel = jewel ? jewel.rawText || [...jewel.implicits, ...jewel.explicits].join("\n") : "";
+  useEffect(() => {
+    selectSocket(socketId);
+    setJewelDraft(rawJewel);
+  }, [socketId, rawJewel]);
   useEffect(() => setComparison(null), [selectedCircle, sidebarTab]);
 
-  // All jewel items available in Vault for 1-click quick swap
-  const vaultJewels = useMemo(() => {
-    return vaultItems.filter((item) => {
-      if (item.assignedSlot) return false;
-      const low = item.baseName.toLowerCase();
-      if (
-        low.includes("jewel") ||
-        low.includes("ruby") ||
-        low.includes("emerald") ||
-        low.includes("sapphire") ||
-        low.includes("diamond") ||
-        low.includes("time-lost")
-      ) {
-        return true;
-      }
-      const catHit = findItemBase(item, catalog, localeNames);
-      return catHit?.slot_group === "jewel";
-    });
-  }, [vaultItems, catalog, localeNames]);
-
-  // Auto-select the first allocated jewel socket and sync editor text when switching sockets
-  useEffect(() => {
-    if (allocatedJewelSockets.length === 0) {
-      if (selectedJewelSocket !== null) setSelectedJewelSocket(null);
+  const applyNodes = ({ added = [], removed = [] }: Partial<TreePreview>) => {
+    const keep = new Set(allocated);
+    for (const id of removed) keep.delete(id);
+    setPassiveNodes([...keep, ...added]);
+  };
+  const selectNode = (node: UiPassiveNode) => {
+    if (!allocated.has(node.id)) {
+      const path = pathFor(node);
+      if (path.length) applyNodes({ added: path });
       return;
     }
-    const stillValid =
-      selectedJewelSocket !== null &&
-      allocatedJewelSockets.some((s) => s.id === selectedJewelSocket);
-    if (!stillValid) {
-      setSelectedJewelSocket(allocatedJewelSockets[0]!.id);
+    if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
+    if (node.is_attr || node.kind === "jewel_socket") {
+      setSidebarOpen(true);
+      setSidebarTab("attr");
+      if (node.kind === "jewel_socket") selectSocket(node.id);
+      return;
     }
-  }, [allocatedJewelSockets, selectedJewelSocket]);
-
-  const selectedJewelMeta =
-    selectedJewelSocket !== null
-      ? (socketJewelMeta.get(selectedJewelSocket) ?? null)
-      : null;
-
-  useEffect(() => {
-    if (selectedJewelMeta) {
-      setJewelDraft(
-        selectedJewelMeta.rawText ||
-          [...selectedJewelMeta.implicits, ...selectedJewelMeta.explicits].join(
-            "\n",
-          ),
-      );
-    } else {
-      setJewelDraft("");
-    }
-  }, [selectedJewelSocket, selectedJewelMeta]);
-
-  const applyJewelRawToSocket = async (
-    nodeId: number,
-    rawText: string,
-    existingVaultId?: string,
-  ) => {
-    const clean = rawText.trim();
-    if (!clean) return;
-    const parsed = parseRawItemText(existingVaultId ?? `jwl_${nodeId}`, clean);
-    const modLines = [...parsed.implicits, ...parsed.explicits];
-    const decodeTarget = modLines.length > 0 ? modLines.join("\n") : clean;
-    const modLocale = detectModLocale(decodeTarget, locale);
-    const decoded = await decodeItemText(decodeTarget, modLocale, "jewel");
-    const slots = decoded.flatMap((d) =>
-      d.status === "resolved" ? d.slots : [],
-    );
-    const vaultId = existingVaultId ?? parsed.id;
-    if (!existingVaultId) upsertVaultItem(parsed);
-    setJewelSocketPackets(
-      nodeId,
-      [
-        {
-          instance_id: `ui_jewel:${nodeId}`,
-          domain: { kind: "clipboard", slot: "jewel", locale: modLocale },
-          slots,
-          provenance: {
-            entity_id: parsed.title || `jewel_${nodeId}`,
-            origin: "authored",
-            raw_text: clean,
-          },
-        },
-      ],
-      vaultId,
-    );
-    notify(t("items.pasteResolved", { count: slots.length }), "positive");
+    if (!graph) return;
+    if (graph.bridges.includes(node.id)) return notify(t("tree.bridge"), "warning");
+    applyNodes({ removed: [node.id] });
   };
 
-  const handleApplyJewel = async () => {
-    if (selectedJewelSocket === null || !jewelDraft.trim()) return;
-    await applyJewelRawToSocket(selectedJewelSocket, jewelDraft);
-  };
-
-  // Heatmap scores map (positive per-point gains only) + Top-5 rank badges for colorblind users
-  const { powerScores, topPowerRanks } = useMemo(() => {
-    const scores = new Map<number, number>();
-    const ranks = new Map<number, number>();
-    if (!heatmapOn || !powerScan) {
-      return { powerScores: scores, topPowerRanks: ranks };
-    }
-    let rank = 1;
-    for (const row of powerScan) {
-      if (row.per_point > 0) {
-        scores.set(row.ids.at(-1)!, row.per_point);
-        if (row.complete && rank <= 5) {
-          ranks.set(row.ids.at(-1)!, rank);
-          rank += 1;
-        }
-      }
-    }
-    return { powerScores: scores, topPowerRanks: ranks };
-  }, [heatmapOn, powerScan]);
-
-  const wsCounts: readonly [number, number, number] = [
-    weaponSetNodes[0].length,
-    weaponSetNodes[1].length,
-    weaponSetNodes[2].length,
-  ];
-  const hasThirdWs = wsCounts[2] > 0;
-  const attrBadges = useMemo<readonly [string, string, string]>(
-    () => [t("attr.strShort"), t("attr.dexShort"), t("attr.intShort")],
-    [t],
-  );
+  const hasThird = weaponSetNodes[2].length > 0;
+  const weaponViewMode = weaponView === 3 && !hasThird ? "all" : weaponView;
 
   return (
     <div className="h-full w-full flex flex-col lg:flex-row relative overflow-hidden">
-      {/* Main Full-Bleed Passive Tree Canvas Viewport */}
       <div className="flex-1 min-w-0 min-h-0 relative h-full">
         {catalog ? (
           <TreeCanvas
-            nodes={catalog.raw.passives}
+            visibleNodes={visibleNodes}
             passiveById={catalog.passiveById}
             allocated={allocated}
             paths={graph?.paths}
             hover={hover}
             hoverPath={hoverPath}
-            attrChoiceMap={attrChoiceMap}
+            attributeFor={attributeFor}
             searchMatches={searchMatches}
-            powerScores={powerScores}
-            topPowerRanks={topPowerRanks}
+            heatmap={showHeatmap ? heatmap : undefined}
             preview={preview}
             weaponSetNodes={weaponSetNodes}
             weaponViewMode={weaponViewMode}
             exclusiveOnly={exclusiveOnly}
-            filledJewelSockets={filledJewelSockets}
+            filledSockets={filledSockets}
             circles={circles}
             comparison={comparison}
-            attrBadges={attrBadges}
-            className={activeClass?.name}
+            activeClass={activeClass}
             activeAscId={activeAscId}
-            startNode={activeClass?.start_node}
             cameraCmd={cameraCmd}
-            onToggleNode={handleToggleNode}
-            onSelectSpecial={(node) => {
-              setSidebarOpen(true);
-              setSidebarTab("attr");
-              if (node.kind === "jewel_socket") {
-                setSelectedJewelSocket(node.id);
-              }
-            }}
+            onSelect={selectNode}
             onHoverChange={setHover}
           />
         ) : null}
 
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
 
-        {/* Floating Top Overlay: Search + Heatmap + Sidebar Toggle */}
-        <div className="absolute top-3 left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10">
-          <div className="pointer-events-auto flex items-center gap-2 bg-surface/92 backdrop-blur border border-border rounded-app px-2.5 py-1.5 shadow-[var(--shadow-md)]">
+        <div className={cn(toolbar, "top-3")}>
+          <div className={cn(controls, "gap-2 px-2.5 py-1.5")}>
             <SearchIcon className="size-3.5 text-muted shrink-0" />
-            <input
+            <Input
+              type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onValueChange={setSearch}
+              aria-label={t("tree.searchPlaceholder")}
+              aria-keyshortcuts="Enter Shift+Enter"
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing || !searchMatches.size) return;
+                e.preventDefault();
+                const ids = [...searchMatches];
+                const index = cameraCmd.kind === "focusNode" ? ids.indexOf(cameraCmd.nodeId) : -1;
+                const next = e.shiftKey ? (index <= 0 ? ids.length - 1 : index - 1) : (index + 1) % ids.length;
+                focusNode(ids[next]);
+              }}
               placeholder={t("tree.searchPlaceholder")}
-              className="w-48 sm:w-64 bg-transparent text-xs text-fg placeholder:text-muted outline-none"
+              className="w-48 sm:w-64 bg-transparent text-xs text-fg placeholder:text-muted"
             />
             {searchMatches.size > 0 ? (
-              <Badge variant="primary">{searchMatches.size}</Badge>
+              <Badge variant="primary" aria-live="polite">
+                {searchMatches.size}
+                {cameraCmd.kind === "focusNode" && searchMatches.has(cameraCmd.nodeId) ? (
+                  <span className="sr-only">{localizePassive(cameraCmd.nodeId)}</span>
+                ) : null}
+              </Badge>
             ) : null}
           </div>
 
-          {/* Colorblind-Safe Weapon Set 1 / 2 / 3 & Shared View Control (always accessible) */}
           <div
             role="group"
             aria-label={t("tree.weaponView")}
-            className="pointer-events-auto flex flex-wrap items-center gap-1 bg-surface/92 backdrop-blur border border-border rounded-app p-1 shadow-[var(--shadow-md)] text-xs"
+            className={cn(controls, "flex-wrap gap-1 p-1 text-xs")}
           >
-            {(
-              [
-                ["all", t("tree.viewAll")],
-                ["shared", t("tree.viewShared")],
-              ] as const
-            ).map(([mode, lbl]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setWeaponViewMode(mode)}
-                className={
-                  weaponViewMode === mode
-                    ? "h-7 px-2 rounded-app-sm bg-accent text-accent-fg border border-primary/40 font-semibold cursor-pointer"
-                    : "h-7 px-2 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-                }
-              >
-                {lbl}
-              </button>
-            ))}
-            {((hasThirdWs ? [1, 2, 3] : [1, 2]) as Array<1 | 2 | 3>).map(
-              (set) => {
-                const st = WEAPON_SET_STYLES[set];
-                const cnt = wsCounts[set - 1];
-                const active = weaponViewMode === set;
-                return (
-                  <button
-                    key={set}
-                    type="button"
-                    onClick={() => setWeaponViewMode(set)}
-                    className={
-                      active
-                        ? "h-7 px-2 rounded-app-sm bg-accent text-accent-fg border border-primary/50 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                        : "h-7 px-2 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised inline-flex items-center gap-1.5 cursor-pointer"
-                    }
-                  >
-                    <svg
-                      viewBox="0 0 18 6"
-                      className="w-4 h-1.5 shrink-0"
-                      aria-hidden="true"
-                    >
+            {(["all", "shared", ...WEAPON_SETS] as const).map((mode) => {
+              if (mode === 3 && !hasThird) return null;
+              const style = typeof mode === "number" ? WEAPON_SET_STYLES[mode] : null;
+              const count = typeof mode === "number" ? weaponSetNodes[mode - 1].length : 0;
+              const label = typeof mode === "number" ? t("tree.viewSetShort", { set: mode })
+                : t(mode === "all" ? "tree.viewAll" : "tree.viewShared");
+              return (
+                <PlainButton
+                  key={mode}
+                  aria-pressed={weaponViewMode === mode}
+                  aria-label={count ? `${label} · ${t("tree.allocatedCount", { count })}` : undefined}
+                  onClick={() => setWeaponView(mode)}
+                  className={cn(toggleStyle, "h-7 px-2")}
+                >
+                  {style ? (
+                    <svg viewBox="0 0 18 6" className="w-4 h-1.5 shrink-0" aria-hidden="true">
                       <line
-                        x1="1"
-                        y1="3"
-                        x2="17"
-                        y2="3"
-                        stroke={st.color}
+                        x1="1" y1="3" x2="17" y2="3"
+                        stroke={style.color}
                         strokeWidth="2.5"
                         strokeLinecap="round"
-                        strokeDasharray={st.svgDash}
+                        strokeDasharray={style.svgDash}
                       />
                     </svg>
-                    <span>{t("tree.viewSetShort", { set })}</span>
-                    {cnt > 0 ? (
-                      <span className="font-mono text-[10px] opacity-80">
-                        {cnt}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              },
-            )}
-            <button
-              type="button"
+                  ) : null}
+                  {label}
+                  {count > 0 ? <span className="font-mono text-[10px] opacity-80">{count}</span> : null}
+                </PlainButton>
+              );
+            })}
+            <PlainButton
               disabled={weaponViewMode === "shared"}
+              aria-pressed={weaponViewMode !== "shared" && exclusiveOnly}
               title={t("tree.viewExclusiveOnlyHint")}
               onClick={() => setExclusiveOnly((v) => !v)}
-              className={
-                weaponViewMode !== "shared" && exclusiveOnly
-                  ? "h-7 px-2 rounded-app-sm border border-[#38bdf8]/60 bg-[#38bdf8]/15 text-[#38bdf8] font-semibold cursor-pointer disabled:opacity-35"
-                  : "h-7 px-2 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer disabled:opacity-35"
-              }
+              className="h-7 px-2 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer disabled:opacity-35 aria-pressed:border-[#38bdf8]/60 aria-pressed:bg-[#38bdf8]/15 aria-pressed:text-[#38bdf8] aria-pressed:font-semibold"
             >
               {t("tree.viewExclusiveOnly")}
-            </button>
+            </PlainButton>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 bg-surface/92 backdrop-blur border border-border rounded-app p-1 shadow-[var(--shadow-md)]">
+          <div className={cn(controls, "gap-1.5 p-1")}>
             <Button
               size="sm"
-              variant={heatmapOn && powerScores.size > 0 ? "primary" : "ghost"}
-              disabled={powerLoading}
-              onClick={() => {
-                if (!powerScan || powerScores.size === 0) {
-                  handleScanNodePower();
-                } else {
-                  setHeatmapOn((v) => !v);
-                }
-              }}
+              variant={showHeatmap ? "primary" : "ghost"}
+              aria-pressed={showHeatmap}
+              disabled={powerLoading || !powerQuery}
+              onClick={() => heatmap.scores.size ? setHeatmapOn(!heatmapOn) : scanNodes()}
             >
               {powerLoading ? (
                 <LoaderCircleIcon className="size-3.5 animate-spin" />
@@ -622,6 +417,7 @@ export function TreePanel() {
             <Button
               size="sm"
               variant={sidebarOpen ? "secondary" : "ghost"}
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
             >
               {sidebarOpen ? (
@@ -634,7 +430,6 @@ export function TreePanel() {
           </div>
         </div>
 
-        {/* Floating Hover Node Tooltip */}
         {hover ? (
           <div
             className="pointer-events-none absolute z-20 max-w-xs rounded-app border border-primary/45 bg-surface-overlay/96 backdrop-blur p-3 shadow-[var(--shadow-lg)] space-y-1.5"
@@ -653,16 +448,17 @@ export function TreePanel() {
                 </Badge>
               ) : null}
             </div>
-            {(hover.node.stats ?? []).length > 0 ? (
+            {hover.node.stats?.length ? (
               <ul className="p-0 list-none space-y-0.5 text-[11px] text-fg-subtle">
-                {hover.node.stats!.slice(0, 6).map((s, i) => (
+                {hover.node.stats.slice(0, 6).map((s, i) => (
                   <li key={i}>{translateMod(s)}</li>
                 ))}
               </ul>
             ) : null}
-            {hoverDelta?.path === hoverPath ? (
+            {hoverDelta ? (
               <div className="pt-1.5 border-t border-border flex flex-wrap gap-2.5 text-[11px] tabular-nums">
-                {hoverDelta.report.deltas.map(({ metric, delta }) => (
+                {!hoverDelta.complete ? <span className="text-warning">{t("plan.incomplete")}</span> : null}
+                {hoverDelta.deltas.map(({ metric, delta }) => (
                   Math.abs(delta) > (metric.endsWith("_dps") ? 0.1 : 0.5) ? (
                     <span key={metric} className={delta > 0 ? "text-positive" : "text-negative"}>
                       {t(`metric.${metric}` as TranslationKey)} {formatDelta(delta, metric)}
@@ -674,9 +470,8 @@ export function TreePanel() {
           </div>
         ) : null}
 
-        {/* Floating Bottom Toolbar: Points + Class/Ascendancy + Camera Controls */}
-        <div className="absolute bottom-3 left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2 bg-surface/92 backdrop-blur border border-border rounded-app px-3 py-1.5 shadow-[var(--shadow-md)] text-xs">
+        <div className={cn(toolbar, "bottom-3")}>
+          <div className={cn(controls, "flex-wrap gap-2 px-3 py-1.5 text-xs")}>
             <Badge variant="primary">
               {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
@@ -686,10 +481,9 @@ export function TreePanel() {
               value={activeClass?.name ?? "Warrior"}
               onChange={(e) => {
                 setClassName(e.target.value);
-                setAscendancyName("");
-                setCameraCmd((c) => ({ seq: c.seq + 1, kind: "fitBuild" }));
+                setCameraCmd({ kind: "fitBuild" });
               }}
-              className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none cursor-pointer"
+              className={selectStyle}
             >
               {classes.map((c) => (
                 <option key={c.name} value={c.name}>
@@ -700,15 +494,12 @@ export function TreePanel() {
 
             <select
               aria-label={t("tree.ascLabel")}
-              value={ascendancyName}
+              value={activeAsc?.name ?? ""}
               onChange={(e) => {
                 setAscendancyName(e.target.value);
-                setCameraCmd((c) => ({
-                  seq: c.seq + 1,
-                  kind: e.target.value ? "focusAsc" : "fitBuild",
-                }));
+                setCameraCmd({ kind: e.target.value ? "focusAsc" : "fitBuild" });
               }}
-              className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none cursor-pointer"
+              className={selectStyle}
             >
               <option value="">{t("library.ascendancyNone")}</option>
               {(activeClass?.ascendancies ?? []).map((a) => (
@@ -722,9 +513,7 @@ export function TreePanel() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() =>
-                  setCameraCmd((c) => ({ seq: c.seq + 1, kind: "focusAsc" }))
-                }
+                onClick={() => setCameraCmd({ kind: "focusAsc" })}
               >
                 <CompassIcon className="size-3.5" />
                 {t("tree.focusAsc")}
@@ -732,35 +521,17 @@ export function TreePanel() {
             ) : null}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 bg-surface/92 backdrop-blur border border-border rounded-app p-1 shadow-[var(--shadow-md)]">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                setCameraCmd((c) => ({ seq: c.seq + 1, kind: "fitBuild" }))
-              }
-            >
+          <div className={cn(controls, "gap-1.5 p-1")}>
+            <Button size="sm" variant="ghost" onClick={() => setCameraCmd({ kind: "fitBuild" })}>
               <CrosshairIcon className="size-3.5" />
               {t("tree.fitBuild")}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                setCameraCmd((c) => ({ seq: c.seq + 1, kind: "reset" }))
-              }
-            >
+            <Button size="sm" variant="ghost" onClick={() => setCameraCmd({ kind: "reset" })}>
               <RotateCcwIcon className="size-3.5" />
               {t("tree.resetView")}
             </Button>
             {treeCount > 0 ? (
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={() => {
-                  setPassiveNodes([...allocated].filter(isReward));
-                }}
-              >
+              <Button size="sm" variant="danger" onClick={() => setPassiveNodes(rewards)}>
                 <Trash2Icon className="size-3.5" />
                 {t("tree.clearAll")}
               </Button>
@@ -769,7 +540,6 @@ export function TreePanel() {
         </div>
       </div>
 
-      {/* Draggable Resizer + Collapsible Right Docked Inspector: N-Point Route | Node Power | Attributes & Jewels */}
       {sidebarOpen ? (
         <>
           <ResizeHandle
@@ -785,459 +555,256 @@ export function TreePanel() {
             style={{ "--tree-side-w": `${sideWidth}px` } as React.CSSProperties}
             className="w-full lg:w-[var(--tree-side-w)] shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-surface flex flex-col max-h-[52dvh] lg:max-h-full lg:h-full overflow-hidden z-10"
           >
-          {/* Inspector Sub-Tabs */}
-          <div className="shrink-0 flex items-center gap-1 p-2 border-b border-border bg-bg/40">
-            {(
-              [
-                ["route", "tree.tabRoute", RouteIcon],
-                ["power", "tree.tabPower", SparklesIcon],
-                ["attr", "tree.tabJewels", GemIcon],
-              ] as const
-            ).map(([tab, key, Icon]) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setSidebarTab(tab)}
-                className={
-                  sidebarTab === tab
-                    ? "min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                    : "min-w-0 flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-                }
-              >
-                <Icon className="size-3.5 shrink-0" />
-                <span className="truncate">{t(key)}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
-            {/* Shared Metric Selector for Route & Power Tabs */}
-            {sidebarTab !== "attr" ? (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted">
-                  {t("items.targetMetric")}
-                </span>
-                <select
-                  aria-label={t("items.targetMetric")}
-                  value={metric}
-                  onChange={(e) => {
-                    userPickedMetricRef.current = true;
-                    setMetric(e.target.value as MetricId);
-                  }}
-                  className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none cursor-pointer"
+            <div className="shrink-0 flex items-center gap-1 p-2 border-b border-border bg-bg/40">
+              {tabs.map(([tab, key, Icon]) => (
+                <PlainButton
+                  key={tab}
+                  aria-pressed={sidebarTab === tab}
+                  onClick={() => setSidebarTab(tab)}
+                  className={cn(toggleStyle, "min-w-0 flex-1 justify-center h-8 text-xs")}
                 >
-                  <option value="combined_dps">
-                    {t("metric.combined_dps")}
-                  </option>
-                  <option value="minion_dps">
-                    {t("metric.minion_dps")}
-                  </option>
-                  <option value="ehp">{t("metric.ehp")}</option>
-                  <option value="max_life">{t("metric.max_life")}</option>
-                  <option value="max_es">{t("metric.max_es")}</option>
-                </select>
-              </div>
-            ) : null}
+                  <Icon className="size-3.5 shrink-0" />
+                  <span className="truncate">{t(key)}</span>
+                </PlainButton>
+              ))}
+            </div>
 
-            {/* Honest notice if build baseline already has unmodeled stats elsewhere */}
-            {sidebarTab !== "attr" &&
-            evalReport &&
-            !evalReport.complete &&
-            evalReport.coverage_gate.unsupported.length > 0 ? (
-              <p className="text-[11px] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
-                {t("tree.baselineUnmodeledHint", {
-                  count: evalReport.coverage_gate.unsupported.length,
-                })}
-              </p>
-            ) : null}
-
-            {sidebarTab === "route" ? (
-              <TreeOptimizer
-                allocated={allocated}
-                metric={metric}
-                scope={scope}
-                filledSockets={filledJewelSockets}
-                focus={focusNode}
-                preview={preview}
-                setPreview={setPreview}
-              />
-            ) : null}
-
-            {/* TAB 2: Full-Path Node Power Scanner */}
-            {sidebarTab === "power" ? (
-              <div className="space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
+              {sidebarTab !== "attr" ? (
                 <div className="flex items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeSmall}
-                      onChange={(e) => setIncludeSmall(e.target.checked)}
-                      className="accent-[var(--primary)]"
-                    />
-                    <span>{t("tree.includeSmall")}</span>
-                  </label>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={powerLoading || !evalReport}
-                    onClick={() => void handleScanNodePower()}
+                  <span className="text-xs text-muted">
+                    {t("items.targetMetric")}
+                  </span>
+                  <select
+                    aria-label={t("items.targetMetric")}
+                    value={metric}
+                    onChange={(e) => setMetric(e.target.value as MetricId)}
+                    className={selectStyle}
                   >
-                    {powerLoading ? (
-                      <LoaderCircleIcon className="size-3.5 animate-spin" />
-                    ) : (
-                      <SparklesIcon className="size-3.5" />
-                    )}
-                    {powerLoading
-                      ? t("tree.powerScanning")
-                      : t("tree.powerRun")}
-                  </Button>
+                    {(["combined_dps", "minion_dps", "ehp", "max_life", "max_es"] as const).map((id) => (
+                      <option key={id} value={id}>{t(`metric.${id}`)}</option>
+                    ))}
+                  </select>
                 </div>
+              ) : null}
 
-                {powerScan && powerScan.length > 0 ? (
-                  <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                    {powerScan.slice(0, 30).map((row, idx) => (
-                      <div
-                        key={row.ids.at(-1)!}
-                        onClick={() => focusNode(row.ids.at(-1)!)}
-                        className="p-2.5 space-y-1.5 hover:bg-surface-raised/50 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            className="text-xs font-semibold text-fg hover:text-primary truncate text-left cursor-pointer flex items-center gap-1.5 min-w-0"
-                          >
-                            {row.complete && idx < 5 && row.per_point > 0 ? (
-                              <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
-                                {idx + 1}
-                              </span>
-                            ) : null}
-                            <span className="truncate">
-                              {localizePassive(row.ids.at(-1)!)}
-                            </span>
-                          </button>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <Badge variant="outline">
-                              {t("tree.pathPoints", { count: row.ids.length })}
-                            </Badge>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const next = new Set(allocated);
-                                for (const id of row.ids) next.add(id);
-                                setPassiveNodes([...next].sort((a, b) => a - b));
-                                focusNode(row.ids.at(-1)!);
-                              }}
-                            >
-                              {t("passives.allocate")}
-                            </Button>
-                          </div>
-                        </div>
+              {sidebarTab !== "attr" && issues > 0 ? (
+                <p className="text-[11px] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
+                  {t("tree.baselineUnmodeledHint", { count: issues })}
+                </p>
+              ) : null}
 
-                        <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={
-                                row.delta > 0
-                                  ? "font-semibold text-positive"
-                                  : row.delta < 0
-                                    ? "font-semibold text-negative"
-                                    : "text-muted"
-                              }
-                            >
-                              {formatDelta(row.delta, metric)} (
-                              {formatPct(row.pct_change)})
-                            </span>
-                            <span className="text-muted">
-                              {t("tree.perPoint", {
-                                value: formatDelta(row.per_point, metric),
-                              })}
-                            </span>
-                          </div>
+              {sidebarTab === "route" ? (
+                <TreeOptimizer
+                  onApply={applyNodes}
+                  metric={metric}
+                  scope={scope}
+                  filledSockets={filledSockets}
+                  focus={focusNode}
+                  preview={preview}
+                  setPreview={setPreview}
+                />
+              ) : null}
 
-                          {row.complete ? (
-                            <span className="text-positive font-medium">
-                              {t("plan.complete")}
-                            </span>
-                          ) : row.added_unsupported === 0 ? (
-                            <span className="text-warning font-medium">
-                              {t("plan.incomplete")}
-                            </span>
-                          ) : (
-                            <span className="text-warning font-medium">
-                              {t("tree.addsUnsupported", {
-                                count: row.added_unsupported,
-                              })}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted">{t("tree.powerDesc")}</p>
-                )}
-              </div>
-            ) : null}
-
-            {/* TAB 3: Batch Attribute Travel Nodes & Allocated Jewel Sockets */}
-            {sidebarTab === "attr" ? (
-              <div className="space-y-5">
-                {/* Batch Attribute Nodes (100% localized) */}
-                <div className="space-y-2.5">
-                  <div className="text-xs font-semibold text-fg">
-                    {t("tree.attrSummary", { count: allocatedAttrNodes.length })}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    {(
-                      [
-                        ["str", t("attr.str"), attrCounts.str, "#ef7a68"],
-                        ["dex", t("attr.dex"), attrCounts.dex, "#6bc482"],
-                        ["int", t("attr.int"), attrCounts.int, "#75b9ef"],
-                      ] as const
-                    ).map(([code, label, count, color]) => (
-                      <div
-                        key={code}
-                        className="rounded-app-sm border border-border bg-bg/60 p-2 space-y-1"
-                      >
-                        <div
-                          className="text-[11px] font-bold"
-                          style={{ color }}
-                        >
-                          {label}
-                        </div>
-                        <div className="text-sm font-bold text-fg tabular-nums">
-                          {count} (+{count * 5})
-                        </div>
-                        <button
-                          type="button"
-                          disabled={allocatedAttrNodes.length === 0}
-                          onClick={() => setAllAttrNodes(code)}
-                          className="w-full py-0.5 rounded bg-surface-raised hover:bg-accent text-[10px] text-fg-subtle hover:text-accent-fg cursor-pointer disabled:opacity-40"
-                        >
-                          {t("tree.attrSetAll", { attr: label })}
-                        </button>
-                      </div>
-                    ))}
+              {sidebarTab === "power" ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeSmall}
+                        onChange={(e) => setIncludeSmall(e.target.checked)}
+                        className="accent-[var(--primary)]"
+                      />
+                      <span>{t("tree.includeSmall")}</span>
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={powerLoading || !evalReport}
+                      onClick={scanNodes}
+                    >
+                      {powerLoading ? (
+                        <LoaderCircleIcon className="size-3.5 animate-spin" />
+                      ) : (
+                        <SparklesIcon className="size-3.5" />
+                      )}
+                      {powerLoading
+                        ? t("tree.powerScanning")
+                        : t("tree.powerRun")}
+                    </Button>
                   </div>
 
-                  {allocatedAttrNodes.length > 0 ? (
-                    <div className="max-h-40 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                      {allocatedAttrNodes.map((n) => {
-                        const cur = (
-                          attrChoiceMap.get(n.id) ?? "str"
-                        ).toLowerCase();
+                  {powerScan && powerScan.length > 0 ? (
+                    <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
+                      {powerScan.slice(0, 30).map((row) => {
+                        const id = row.ids.at(-1)!;
+                        const rank = heatmap.ranks.get(id);
+                        const name = localizePassive(id);
                         return (
-                          <div
-                            key={n.id}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                focusNode(n.id)
-                              }
-                              className="text-muted hover:text-fg truncate cursor-pointer text-left"
-                            >
-                              {localizePassive(n.id)}{" "}
-                              <span className="font-mono text-[10px] opacity-70">
-                                #{n.id}
-                              </span>
-                            </button>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {(
-                                [
-                                  ["str", t("attr.strShort")],
-                                  ["dex", t("attr.dexShort")],
-                                  ["int", t("attr.intShort")],
-                                ] as const
-                              ).map(([ch, shortLabel]) => (
-                                <button
-                                  key={ch}
-                                  type="button"
-                                  onClick={() => setAttributeChoice(n.id, ch)}
-                                  className={
-                                    cur === ch
-                                      ? "px-1.5 py-0.5 rounded bg-primary text-primary-fg text-[10px] font-bold cursor-pointer"
-                                      : "px-1.5 py-0.5 rounded border border-border text-[10px] text-muted hover:text-fg cursor-pointer"
-                                  }
+                          <div key={id} className="relative p-2.5 space-y-1.5 hover:bg-surface-raised/50 transition-colors">
+                            <div className="flex items-center justify-between gap-2">
+                              <PlainButton
+                                onClick={() => focusNode(id)}
+                                className="text-xs font-semibold text-fg hover:text-primary text-left cursor-pointer flex items-center gap-1.5 min-w-0 after:absolute after:inset-0"
+                              >
+                                {rank ? (
+                                  <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
+                                    {rank}
+                                  </span>
+                                ) : null}
+                                <span className="truncate">{name}</span>
+                              </PlainButton>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <Badge variant="outline">{t("tree.pathPoints", { count: row.ids.length })}</Badge>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="relative"
+                                  aria-label={`${t("passives.allocate")} ${name}`}
+                                  onClick={() => {
+                                    applyNodes({ added: row.ids });
+                                    focusNode(id);
+                                  }}
                                 >
-                                  {shortLabel}
-                                </button>
-                              ))}
+                                  {t("passives.allocate")}
+                                </Button>
+                              </div>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                              <div className="flex items-center gap-2">
+                                <span className={row.delta > 0 ? "font-semibold text-positive" :
+                                  row.delta < 0 ? "font-semibold text-negative" : "text-muted"}>
+                                  {formatDelta(row.delta, metric)} ({formatPct(row.pct_change)})
+                                </span>
+                                <span className="text-muted">
+                                  {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
+                                </span>
+                              </div>
+                              <span className={row.complete ? "text-positive font-medium" : "text-warning font-medium"}>
+                                {row.complete ? t("plan.complete") : row.added_unsupported
+                                  ? t("tree.addsUnsupported", { count: row.added_unsupported })
+                                  : t("plan.incomplete")}
+                              </span>
                             </div>
                           </div>
                         );
                       })}
                     </div>
-                  ) : null}
-                </div>
-
-                {/* Jewel Sockets with Live Chinese Poe2ItemFrame + Quick Vault Swap + Mod Editor */}
-                <div className="space-y-3 border-t border-border pt-4">
-                  <div className="text-xs font-semibold text-fg">
-                    {t("tree.jewelSelect")} ({allocatedJewelSockets.length})
-                  </div>
-                  {allocatedJewelSockets.length === 0 ? (
-                    <p className="text-xs text-muted">{t("passives.empty")}</p>
                   ) : (
-                    <>
-                      <div className="flex flex-wrap gap-1.5">
-                        {allocatedJewelSockets.map((sock) => {
-                          const jMeta = socketJewelMeta.get(sock.id);
-                          const jLabel = jMeta
-                            ? translateName(jMeta.title)
-                            : `#${sock.id}`;
-                          return (
-                            <button
-                              key={sock.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedJewelSocket(sock.id);
-                                setComparison(null);
-                                const area = circles.get(sock.id);
-                                focusNode(area?.center.id ?? sock.id, area?.radius);
-                              }}
-                              className={
-                                selectedJewelSocket === sock.id
-                                  ? "px-2.5 py-1 rounded-app-sm border border-primary bg-accent text-accent-fg text-xs font-medium cursor-pointer max-w-full truncate"
-                                  : "px-2.5 py-1 rounded-app-sm border border-border bg-bg text-xs text-muted hover:text-fg cursor-pointer max-w-full truncate"
-                              }
-                            >
-                              {jLabel}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {selectedJewelSocket !== null ? (
-                        <div className="space-y-3">
-                          <div className="text-xs font-medium text-fg-subtle">
-                            {t("tree.jewelSocketTitle", {
-                              id: selectedJewelSocket,
-                            })}
-                          </div>
-
-                          {selectedCircle ? (
-                            <JewelCoverage
-                              circle={selectedCircle}
-                              allocated={allocated}
-                              comparison={comparison}
-                              onFocus={(area) => {
-                                setComparison(area === selectedCircle ? null : area);
-                                focusNode(area.center.id, area.radius);
-                              }}
-                            />
-                          ) : null}
-
-                          {/* Live Localized Jewel Card Preview */}
-                          {selectedJewelMeta ? (
-                            <Poe2ItemFrame
-                              item={selectedJewelMeta}
-                              engineSlot="jewel"
-                            />
-                          ) : (
-                            <p className="text-xs text-muted">
-                              {t("tree.jewelEmpty")}
-                            </p>
-                          )}
-
-                          {/* 1-Click Quick Swap from Vault Jewels */}
-                          {vaultJewels.length > 0 ? (
-                            <div className="space-y-1.5">
-                              <div className="text-[11px] font-medium text-fg-subtle">
-                                {t("tree.jewelFromVault")}
-                              </div>
-                              <div className="max-h-32 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                                {vaultJewels.map((jItem) => {
-                                  const isCur =
-                                    jewelSocketItemIds[selectedJewelSocket] ===
-                                    jItem.id;
-                                  return (
-                                    <div
-                                      key={jItem.id}
-                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
-                                    >
-                                      <div className="min-w-0">
-                                        <div className="font-medium text-fg truncate">
-                                          {translateName(jItem.title)}
-                                        </div>
-                                        <div className="text-[10px] text-muted truncate">
-                                          {translateName(jItem.baseName)}
-                                        </div>
-                                      </div>
-                                      <Button
-                                        size="sm"
-                                        variant={isCur ? "secondary" : "outline"}
-                                        disabled={isCur}
-                                        onClick={() =>
-                                          void applyJewelRawToSocket(
-                                            selectedJewelSocket,
-                                            jItem.rawText,
-                                            jItem.id,
-                                          )
-                                        }
-                                      >
-                                        {t("plan.equip")}
-                                      </Button>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {/* Quick Paste / Edit Jewel Text (collapsed when jewel already displays in card above) */}
-                          <details
-                            open={!selectedJewelMeta}
-                            className="rounded-app-sm border border-border bg-bg/40 p-2.5 space-y-2"
-                          >
-                            <summary className="text-[11px] font-medium text-fg-subtle cursor-pointer select-none">
-                              {t("tree.jewelEditRaw")}
-                            </summary>
-                            <div className="space-y-2 pt-2">
-                              <Textarea
-                                rows={4}
-                                value={jewelDraft}
-                                onValueChange={setJewelDraft}
-                                placeholder={t("tree.jewelPasteHint")}
-                              />
-                              <div className="flex items-center gap-2">
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  disabled={!jewelDraft.trim()}
-                                  onClick={() => void handleApplyJewel()}
-                                >
-                                  {t("items.saveChanges")}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => {
-                                    setJewelSocketPackets(
-                                      selectedJewelSocket,
-                                      [],
-                                      null,
-                                    );
-                                    setJewelDraft("");
-                                  }}
-                                >
-                                  {t("items.remove")}
-                                </Button>
-                              </div>
-                            </div>
-                          </details>
-                        </div>
-                      ) : null}
-                    </>
+                    <p className="text-xs text-muted">{t("tree.powerDesc")}</p>
                   )}
                 </div>
-              </div>
-            ) : null}
-          </div>
-        </aside>
+              ) : null}
+
+              {sidebarTab === "attr" ? (
+                <div className="space-y-5">
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-semibold text-fg">
+                      {t("tree.attrSummary", { count: attrNodes.size })}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      {attributes.map(({ code, label, color, count }) => (
+                        <div key={code} className="rounded-app-sm border border-border bg-bg/60 p-2 space-y-1">
+                          <div className="text-[11px] font-bold" style={{ color }}>{label}</div>
+                          <div className="text-sm font-bold text-fg tabular-nums">{count} (+{count * 5})</div>
+                          <PlainButton
+                            disabled={!attrNodes.size}
+                            onClick={() => {
+                              const choices = new Map(build.passive_attribute_choices);
+                              for (const id of attrNodes.keys()) choices.set(id, code);
+                              setPassiveNodes([...allocated], [...choices]);
+                            }}
+                            className="w-full py-0.5 rounded bg-surface-raised hover:bg-accent text-[10px] text-fg-subtle hover:text-accent-fg cursor-pointer disabled:opacity-40"
+                          >
+                            {t("tree.attrSetAll", { attr: label })}
+                          </PlainButton>
+                        </div>
+                      ))}
+                    </div>
+
+                    {attrNodes.size > 0 ? (
+                      <div className="max-h-40 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
+                        {[...attrNodes].map(([id, selected]) => (
+                          <div key={id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
+                            <PlainButton onClick={() => focusNode(id)} className="text-muted hover:text-fg truncate cursor-pointer text-left">
+                              {localizePassive(id)} <span className="font-mono text-[10px] opacity-70">#{id}</span>
+                            </PlainButton>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {attributes.map(({ code, short, label }) => (
+                                <PlainButton
+                                  key={code}
+                                  aria-label={`${label} #${id}`}
+                                  aria-pressed={selected === code}
+                                  onClick={() => setAttributeChoice(id, code)}
+                                  className="px-1.5 py-0.5 rounded text-[10px] cursor-pointer text-muted hover:text-fg aria-pressed:bg-primary aria-pressed:text-primary-fg aria-pressed:font-bold aria-[pressed=false]:border aria-[pressed=false]:border-border"
+                                >
+                                  {short}
+                                </PlainButton>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-3 border-t border-border pt-4">
+                    <div className="text-xs font-semibold text-fg">
+                      {t("tree.jewelSelect")} ({sockets.length})
+                    </div>
+                    {socketId == null ? (
+                      <p className="text-xs text-muted">{t("passives.empty")}</p>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {sockets.map(({ id }) => {
+                            const item = filledSockets.get(id);
+                            return (
+                              <PlainButton
+                                key={id}
+                                aria-pressed={socketId === id}
+                                onClick={() => {
+                                  selectSocket(id);
+                                  setComparison(null);
+                                  const area = circles.get(id);
+                                  focusNode(area?.center.id ?? id, area?.radius);
+                                }}
+                                className="px-2.5 py-1 rounded-app-sm border border-border bg-bg text-xs text-muted hover:text-fg cursor-pointer max-w-full truncate aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:font-medium"
+                              >
+                                {item ? translateName(item.title) : `#${id}`}
+                              </PlainButton>
+                            );
+                          })}
+                        </div>
+                        <div className="text-xs font-medium text-fg-subtle">
+                          {t("tree.jewelSocketTitle", { id: socketId })}
+                        </div>
+                        {selectedCircle ? (
+                          <JewelCoverage
+                            circle={selectedCircle}
+                            allocated={allocated}
+                            comparison={comparison}
+                            onFocus={(area) => {
+                              setComparison(area === selectedCircle ? null : area);
+                              focusNode(area.center.id, area.radius);
+                            }}
+                          />
+                        ) : null}
+                        <JewelEditor
+                          key={socketId}
+                          socketId={socketId}
+                          jewel={jewel}
+                          draft={jewelDraft}
+                          setDraft={setJewelDraft}
+                        />
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </aside>
         </>
       ) : null}
     </div>

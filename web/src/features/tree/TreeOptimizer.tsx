@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { Button as PlainButton } from "@ui-sdk/react/button";
+import { Input } from "@ui-sdk/react/input";
 import { LoaderCircleIcon, RouteIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { useManualAnalysis } from "../../engine/useAnalysis";
@@ -13,30 +15,28 @@ export interface TreePreview {
 }
 
 interface Props {
-  allocated: ReadonlySet<number>;
+  onApply: (preview: TreePreview) => void;
   scope: TreeScope;
   metric: MetricId;
-  filledSockets: ReadonlySet<number>;
+  filledSockets: ReadonlyMap<number, unknown>;
   focus: (id: number) => void;
   preview: TreePreview | null;
   setPreview: (value: TreePreview | null) => void;
 }
 
 export function TreeOptimizer({
-  allocated, scope, metric, filledSockets, focus, preview, setPreview,
+  onApply, scope, metric, filledSockets, focus, preview, setPreview,
 }: Props) {
   const { t } = useI18n();
-  const {
-    catalog, evalReport, planTree,
-    localizePassive, setPassiveNodes,
-  } = useBuild();
+  const { catalog, evalReport, planTree, localizePassive } = useBuild();
   const [mode, setMode] = useState<"add" | "refund" | "swap">("add");
-  const [budget, setBudget] = useState(10);
+  const [budgetText, setBudgetText] = useState("10");
+  const budget = Math.max(1, Math.min(30, Math.round(Number(budgetText)) || 1));
   const refund = mode === "refund";
   const swap = mode === "swap";
   const request = useMemo(() => {
     if (!catalog || evalReport?.metrics[metric] == null) return null;
-    const options = { metric, scope: { ...scope, protected_ids: [...filledSockets] } };
+    const options = { metric, scope: { ...scope, protected_ids: [...filledSockets.keys()] } };
     return (signal: AbortSignal) => planTree(
       refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
       signal,
@@ -67,15 +67,6 @@ export function TreeOptimizer({
     }
   };
 
-  const apply = () => {
-    if (!preview) return;
-    const next = new Set(allocated);
-    for (const id of preview.removed) next.delete(id);
-    for (const id of preview.added) next.add(id);
-    setPassiveNodes([...next]);
-    clear();
-  };
-
   const applyKey = refund ? "tree.applyRefund" : swap ? "tree.applySwap" : "tree.routeApply";
   const runKey = refund ? "tree.scanRefund" : swap ? "tree.runSwap" : "tree.routeRun";
   return (
@@ -93,13 +84,13 @@ export function TreeOptimizer({
           <span className="text-muted">{t("tree.budgetLabel")}</span>
           <div className="flex items-center gap-1">
             {(swap ? [1, 2, 3, 5] : [5, 10, 15, 20]).map((n) => (
-              <button type="button" key={n} onClick={() => setBudget(n)} aria-pressed={budget === n}
+              <PlainButton key={n} onClick={() => setBudgetText(String(n))} aria-pressed={budget === n}
                 className="px-2 h-7 rounded border border-border cursor-pointer aria-pressed:bg-accent aria-pressed:text-accent-fg">
                 {n}
-              </button>
+              </PlainButton>
             ))}
-            <input type="number" min={1} max={30} aria-label={t("tree.budgetLabel")}
-              value={budget} onChange={(e) => setBudget(Math.max(1, Math.min(30, Math.round(Number(e.target.value)) || 1)))}
+            <Input type="number" min={1} max={30} aria-label={t("tree.budgetLabel")}
+              value={budgetText} onValueChange={setBudgetText} onBlur={() => setBudgetText(String(budget))}
               className="w-12 h-7 rounded border border-border bg-bg text-center tabular-nums" />
           </div>
         </div>
@@ -136,7 +127,10 @@ export function TreeOptimizer({
               delta={plan?.refund_delta ?? rows?.find((row) => row.ids === preview.removed)?.delta ?? 0} />
           ) : null}
           <div className="flex flex-wrap gap-1">
-            <Button size="sm" variant="primary" className="flex-1" onClick={apply}>
+            <Button size="sm" variant="primary" className="flex-1" onClick={() => {
+              onApply(preview);
+              clear();
+            }}>
               {t(applyKey, { count: preview.removed.length || preview.added.length })}
             </Button>
             <Button size="sm" variant="ghost" onClick={clear}>{t("tree.routeClear")}</Button>
@@ -146,7 +140,7 @@ export function TreeOptimizer({
       {rows?.length ? (
         <div className="divide-y divide-border">
           {rows.map((row) => (
-            <button key={row.ids[0]} type="button" onClick={() => selectCut(row.ids)}
+            <PlainButton key={row.ids[0]} onClick={() => selectCut(row.ids)}
               aria-pressed={preview?.removed === row.ids}
               className="w-full p-2 text-left cursor-pointer hover:bg-surface-raised aria-pressed:bg-accent">
               <span className="flex justify-between gap-2">
@@ -157,12 +151,12 @@ export function TreeOptimizer({
                 <span>#{row.ids[0]} {!row.complete ? t("plan.incomplete") : null}</span>
                 {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
               </span>
-            </button>
+            </PlainButton>
           ))}
         </div>
       ) : null}
       {plan?.steps.map((step) => (
-        <button key={step.ids.at(-1)!} type="button" onClick={() => focus(step.ids.at(-1)!)}
+        <PlainButton key={step.ids.at(-1)!} onClick={() => focus(step.ids.at(-1)!)}
           className="w-full text-left p-2 rounded-app-sm border border-border hover:bg-surface-raised cursor-pointer">
           <span className="flex justify-between gap-2">
             <strong className="truncate">+ {localizePassive(step.ids.at(-1)!)}</strong>
@@ -172,7 +166,7 @@ export function TreeOptimizer({
             <span>{formatDelta(step.delta, metric)}</span>
             {t("tree.perPoint", { value: formatDelta(step.per_point, metric) })}
           </span>
-        </button>
+        </PlainButton>
       ))}
     </div>
   );
@@ -194,10 +188,10 @@ function TreeRefundNotice({ ids, focus, metric, delta }: {
       </div>
       <div className="mt-1 max-h-32 overflow-auto">
         {ids.map((id) => (
-          <button type="button" key={id} className="block truncate max-w-full py-1 hover:underline cursor-pointer"
+          <PlainButton key={id} className="block truncate max-w-full py-1 hover:underline cursor-pointer"
             onClick={() => focus(id)}>
             {localizePassive(id)} · #{id}
-          </button>
+          </PlainButton>
         ))}
       </div>
     </div>
