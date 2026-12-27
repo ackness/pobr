@@ -14,11 +14,11 @@ use crate::types::DamageType as D;
 // All parameters of a linked effect must come from the same support instance.
 #[rustfmt::skip]
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
-    let mut group = |fields: &[crate::rules_items::Field<'_>]| crate::rules_items::bundle(reg, T::SupportedSkill, fields);
-    group(&[
+    crate::rules_items::bundle(reg, T::BuffOwner, &[
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
     ])?;
+    let mut group = |fields: &[crate::rules_items::Field<'_>]| crate::rules_items::bundle(reg, T::SupportedSkill, fields);
     group(&[
         ("base_decay_to_consume_per_minute", K::DecayConsumption, PER_MINUTE, TM::DOT, None),
         ("base_chaos_damage_to_deal_per_minute_if_target_has_decay", K::DecayBonusDps, PER_MINUTE, TM::DOT, None),

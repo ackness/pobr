@@ -648,6 +648,14 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut resolved.coverage_gate,
     );
+    buffs::spell::apply(
+        &buffs,
+        &mut buff_stats,
+        &actors.mods,
+        &mut snap,
+        ctx,
+        &mut resolved.coverage_gate,
+    );
     let mut skill_use = std::mem::take(&mut snap.skill_use);
     actors
         .mods
@@ -1026,12 +1034,11 @@ fn stage1_resolve(
         post_hit,
         action,
         pack_order,
-        charge_types: action.map_or(TagMask::NONE, Action::charges)
-            | if buffs.iter().any(|b| b.barrage_per_charge.is_some()) {
-                TagMask::FRENZY
-            } else {
-                TagMask::NONE
-            },
+        charge_types: buffs
+            .iter()
+            .fold(action.map_or(TagMask::NONE, Action::charges), |k, b| {
+                k | b.charge_kind
+            }),
         regulation: buffs.iter().any(|b| b.charge_interval.is_some()),
         active_skill_stats,
         coverage_gate: gate,

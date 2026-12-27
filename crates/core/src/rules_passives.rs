@@ -242,6 +242,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("wither_inflicted_also_does_fire_hits", K::Flag(F::WitheredHits), FLAG, TM::FIRE),
         ("deal_no_damage_over_time", K::Flag(F::DealNoDot), FLAG, TM::NONE),
         ("base_deal_no_damage_over_time", K::Flag(F::DealNoDot), FLAG, TM::NONE),
+        ("mana_tempest_affects_attacks", K::Flag(F::TempestAttacks), FLAG, TM::NONE),
         ("archmage_affects_attacks", K::Flag(F::ArchmageAttacks), FLAG, TM::NONE),
         ("ignore_armour_movement_penalties", K::Flag(F::IgnoreArmourMovementPenalties), FLAG, TM::NONE),
         ("buff_time_passed_+%_only_buff_category", K::SkillDuration, INC, TM::NONE),
@@ -633,6 +634,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem", K::Damage, INC, TM::NONE, Tag::PerConnectedSupport(0)),
         ("skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem", K::Speed, INC, TM::NONE, Tag::PerConnectedSupport(1)),
         ("skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem", K::CritChance, INC, TM::NONE, Tag::PerConnectedSupport(2)),
+        ("circle_of_power_spell_damage_+%_final_per_stage", K::Damage, MORE, TM::SPELL, Tag::per_var(V::SigilStages, 1.)),
+        ("sacred_ground_life_regeneration_for_allies_per_minute_per_stage", K::LifeRegen, PER_MINUTE, TM::NONE, Tag::per_var(V::RestorationStages, 1.)),
         ("wind_dancer_evasion_rating_+%_final_per_stage", K::Evasion, MORE, TM::NONE, Tag::per_var(V::WindDancerStacks, 1.0)),
         ("scavenged_plating_armour_+%_final_per_stack", K::Armour, MORE, TM::NONE, Tag::per_var(V::ScavengedPlatingStacks, 1.0)),
         // The native ID retains the old step. The client description uses 30 total Affinity.
@@ -754,6 +757,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
     let defences = [K::Armour, K::Evasion, K::EnergyShield];
     #[rustfmt::skip]
     let groups = [
+        ("sacred_ground_armour_evasion_energy_shield_+%_final_per_stage", &defences[..], M::More, TM::NONE, Some(Tag::per_var(V::RestorationStages, 1.))),
         ("global_armour_evasion_energy_shield_+%", &defences[..], M::Inc, TM::NONE, None),
         ("maximum_life_mana_and_energy_shield_+%", &[K::Life, K::Mana, K::EnergyShield], M::Inc, TM::NONE, None),
         ("stun_and_ailment_threshold_+%_while_surrounded", &[K::StunThreshold, K::AilmentThreshold], M::Inc, TM::NONE, Some(Tag::Cond(C::WhileSurrounded, false))),

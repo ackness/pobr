@@ -314,6 +314,11 @@ pub(super) fn evaluate_survival(
     let p = mods.view(TargetSel::Player, &snap);
     let spent = p.base(K::UseThreshold, TM::MANA);
     let on_crit = p.chance_on_hit(TM::CRITICAL, TM::ARCANE_SURGE);
+    let linked = p
+        .entries(K::UseThreshold, TM::ARCANE_SURGE)
+        .map(|m| m.val)
+        .reduce(f64::min)
+        .unwrap_or_default();
     if p.flag(F::GrantArcaneSurge, none)
         || on_crit == 1.
             && snap.has_cond(ConditionKey::Within(
@@ -326,6 +331,15 @@ pub(super) fn evaluate_survival(
                     && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.))))
     {
         snap.conditions.insert(ConditionKey::ArcaneSurge);
+    }
+    for (name, threshold) in [
+        ("surge_mana_threshold", spent),
+        ("linked_surge_mana_threshold", linked),
+    ] {
+        if threshold > 0. && max_mana > 0. {
+            snap.skill_use
+                .insert(name.into(), (max_mana * threshold / 100.).ceil());
+        }
     }
     if on_crit > 0. {
         snap.skill_use
@@ -381,7 +395,6 @@ pub(super) fn evaluate_survival(
         let ctx = super::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
         let var = crate::ScenarioVar::SkillLifeCost;
         let p = mods.view(TargetSel::Player, &snap);
-        let linked = p.base(K::UseThreshold, TM::ARCANE_SURGE);
         snap.skill_use.extend(p.costs(
             ctx,
             costs,
@@ -390,15 +403,6 @@ pub(super) fn evaluate_survival(
             "active_skill",
             gate,
         ));
-        for (name, threshold) in [
-            ("surge_mana_threshold", spent),
-            ("linked_surge_mana_threshold", linked),
-        ] {
-            if threshold > 0. && max_mana > 0. {
-                snap.skill_use
-                    .insert(name.into(), (max_mana * threshold / 100.).ceil());
-            }
-        }
         if let Some(&life) = snap.skill_use.get("life_cost") {
             snap.vars.insert(var, life);
         }

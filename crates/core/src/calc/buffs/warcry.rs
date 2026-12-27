@@ -46,10 +46,7 @@ impl Warcry {
             "dark_whispers_cry_damage_shared_per_affected_target_+%_final",
             "dark_whispers_cry_damage_shared_per_affected_target_+%_final_min",
         ];
-        let share = keys
-            .iter()
-            .all(|k| stats.contains_key(k))
-            .then(|| keys.map(|k| stats.remove(k).unwrap()));
+        let share = super::take_stats(stats, keys);
         Some(Self {
             share,
             step,

@@ -68,18 +68,31 @@ mod links;
 pub(super) mod marks;
 mod remnants;
 
+pub(super) mod spell;
 mod stages;
 pub(super) mod warcry;
 use stages::Cycle;
 
+// Do not consume any member if a linked native stat is missing.
+fn take_stats<const N: usize>(
+    stats: &mut BTreeMap<&str, f64>,
+    keys: [&str; N],
+) -> Option<[f64; N]> {
+    keys.iter()
+        .all(|k| stats.contains_key(k))
+        .then(|| keys.map(|k| stats.remove(k).unwrap()))
+}
+
 pub(crate) struct BuffInput {
+    spell: Option<spell::Grant>,
+    pub(super) charge_kind: TagMask,
     pub(super) id: String,
     hit: Option<hits::Hit>,
     debuff: Option<debuff::Debuff>,
     pub(super) pack: Option<CompanionPack>,
     tags: TagMask,
     local: LocalBonuses,
-    pub(super) barrage_per_charge: Option<f64>,
+    barrage_per_charge: Option<f64>,
     pub(super) charge_interval: Option<f64>,
     grant: Option<TagMask>,
     demon_loss_per_minute: Option<f64>,
@@ -152,6 +165,7 @@ impl BuffInput {
             stats.retain(|id, _| !d.params().0.contains(id));
         }
         stats.retain(|id, v| !local.detail(id, *v, set));
+        let spell = spell::Grant::take(stats);
         let cycle = Cycle::take(stats);
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
@@ -205,6 +219,8 @@ impl BuffInput {
             pack: companions,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage_per_charge,
+            spell,
+            charge_kind: set.charge_kind(),
             charge_interval,
             grant,
             demon_loss_per_minute,
@@ -491,7 +507,11 @@ impl BuffInput {
             );
         }
         if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
-            let area = p.mult(K::AreaOfEffect, tags) * (1.0 + stages * self.area_per_stage / 100.0);
+            let area = if matches!(self.spell, Some(spell::Grant::Tempest(_))) {
+                1.
+            } else {
+                p.mult(K::AreaOfEffect, tags) * (1.0 + stages * self.area_per_stage / 100.0)
+            };
             put("area_mult", 100.0 * area);
             if let Some(base) = self.radius {
                 put("radius_m", super::area_radius(base, area));

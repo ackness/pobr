@@ -57,6 +57,8 @@ pub(crate) struct StatSnapshot {
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
     pub rod: f64,
+    pub pinnacle: f64,
+    pub tempest: f64,
     pub global_exposure: bool,
     pub elemental_archon: bool,
     pub archon_effect: f64,
@@ -652,9 +654,15 @@ impl<'a> ModView<'a> {
                 (false, None) => unreachable!(),
             }
         }
-        if hit && self.snap.rod > 0. {
-            let t = table.get_or_insert_default();
-            t.gain_all_as[crate::DamageType::Lightning.idx()] += self.snap.rod;
+        let storm = if self.target == TargetSel::Player && self.local.is_none() {
+            self.snap.tempest
+        } else {
+            0.
+        };
+        let lightning = storm + if hit { self.snap.rod } else { 0. };
+        if lightning > 0. {
+            table.get_or_insert_default().gain_all_as[crate::DamageType::Lightning.idx()] +=
+                lightning;
         }
         table
     }
@@ -683,18 +691,22 @@ impl<'a> ModView<'a> {
                 more *= 2.;
             }
         }
-        if self.target == TargetSel::Player
-            && k == ModKey::Damage
-            && self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE)
-        {
-            // Only global increases/reductions to companion damage transfer.
-            inc += self
-                .store
-                .view(TargetSel::Minion, self.snap)
-                .entries(k, TagMask::COMPANION)
-                .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req == TagMask::COMPANION)
-                .filter_map(|e| self.entry_value(e))
-                .sum::<f64>();
+        if self.target == TargetSel::Player && k == ModKey::Damage {
+            if c.matches(TagMask::ELEM, TagMask::NONE) {
+                more *= 1. + self.snap.pinnacle / 100.;
+            }
+            if self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE) {
+                // Only global increases/reductions to companion damage transfer.
+                inc += self
+                    .store
+                    .view(TargetSel::Minion, self.snap)
+                    .entries(k, TagMask::COMPANION)
+                    .filter(|e| {
+                        !e.skill_only && e.mode == AggMode::Inc && e.req == TagMask::COMPANION
+                    })
+                    .filter_map(|e| self.entry_value(e))
+                    .sum::<f64>();
+            }
         }
         if self.snap.ancestral_bonus > 0.
             && self.target == TargetSel::Player

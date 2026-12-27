@@ -102,6 +102,9 @@ impl super::ModView<'_> {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
             T::LIFE | T::MANA | T::ES => T::PHYS,
+            T::FREEZE | T::IGNITE | T::SHOCK if self.snap.pinnacle > 0. => {
+                T::FIRE | T::COLD | T::LIGHTNING
+            }
             T::FREEZE => T::COLD,
             T::SHOCK => T::LIGHTNING,
             T::ELECTROCUTE if self.snap.rod > 0. => T::LIGHTNING,

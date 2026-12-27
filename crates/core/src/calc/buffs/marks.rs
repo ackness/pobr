@@ -86,10 +86,8 @@ impl Activation {
         if stats.get(LIMIT) != Some(&1.) {
             return None;
         }
-        let effect = if let (Some(&per), Some(&cap)) = (stats.get(PER_ENEMY), stats.get(CAP)) {
+        let effect = if let Some([per, cap]) = super::take_stats(stats, [PER_ENEMY, CAP]) {
             for id in [
-                PER_ENEMY,
-                CAP,
                 "triggerable_in_any_set",
                 "secondary_skill_triggered_by_primary_skill_of_gem",
             ] {
@@ -99,13 +97,14 @@ impl Activation {
         } else {
             let (gain, buildup, kind, clock) =
                 MARKS.into_iter().find(|&(id, ..)| stats.contains_key(id))?;
-            let ms = stats.get(DURATION).copied().filter(|v| *v > 0.)?;
-            let buildup = stats.remove(buildup)?;
-            stats.remove(DURATION);
+            if !stats.get(DURATION).is_some_and(|ms| *ms > 0.) {
+                return None;
+            }
+            let [gain, buildup, ms] = super::take_stats(stats, [gain, buildup, DURATION])?;
             Effect::Elemental {
                 clock,
                 kind,
-                gain: stats.remove(gain)?,
+                gain,
                 ms,
                 buildup,
             }

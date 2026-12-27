@@ -104,6 +104,18 @@ impl BuffInput {
         pack: &GamePack,
         log: &mut Vec<crate::UnsupportedEntry>,
     ) {
+        if let Some(super::spell::Grant::Sigil(var, [max, ..], _)) = self.spell
+            && let Some(n) = b.scenario.vars.get_mut(&var)
+            && (n.fract() != 0. || !(0.0..=max).contains(n))
+        {
+            log.log(
+                &self.id,
+                "circle_of_power_max_stages",
+                *n,
+                "invalid_event_input",
+            );
+            *n = 0.;
+        }
         let mut clamp = |var, max: f64| {
             if let Some(n) = b.scenario.vars.get_mut(&var) {
                 *n = n.floor().clamp(0., max.max(0.));

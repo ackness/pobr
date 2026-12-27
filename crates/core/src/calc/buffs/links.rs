@@ -1,7 +1,6 @@
 //! Route a support to its own persistent skill or the member that skill creates.
 use super::{
-    BARRAGE_PER_CHARGE, CompanionPack, LocalBonuses, SLOW, can_cast, has_ci, skill_elem_mask,
-    skill_types_to_mask,
+    CompanionPack, LocalBonuses, SLOW, can_cast, has_ci, skill_elem_mask, skill_types_to_mask,
 };
 use crate::calc::mod_store::ModEntry;
 use crate::{
@@ -365,8 +364,11 @@ fn local_mod(
             (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
             (K::MovementPenalty, M::Inc | M::More) => has("UsableWhileMoving"),
             (K::Speed, M::Inc | M::More) => can_cast(set),
+            (K::Flag(F::CannotConsumeCharges), M::Flag) if value == 1. => {
+                set.charge_kind() != TagMask::NONE
+            }
             (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
-                set.constant(BARRAGE_PER_CHARGE) > 0.
+                set.charge_kind() != TagMask::NONE
             }
             (K::SlowPotency, M::Inc) => {
                 has("AppliesCurse")
@@ -386,6 +388,7 @@ fn local_mod(
             }
             _ => false,
         }) && (ctx
+            | set.charge_kind()
             | TagMask::ECHO
             | TagMask::IGNITE
             | TagMask::FREEZE

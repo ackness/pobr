@@ -104,6 +104,12 @@ For Cadiro’s Gambit, select one observed arrow. In patch 1.0, Crescendo adds s
 
 In **Config**, select the Mark currently on the target. For Freezing Mark and Voltaic Mark, enter the seconds since activation to inspect the separate damage buff. Leave the time blank if it never triggered or you reapplied the Mark. An active Mark can coexist with its buff on the first activation with Eternal Mark. For Predator’s Mark from Pounce, enter the number of the target’s enemies within 6 metres of it. Socketing another Mark replaces the built-in one. A generic **Marked** target does not identify a skill.
 
+For a spell buff, enter the observed state in **Config**. Clearing its field removes the effect.
+
+- **Mana Tempest** uses 0 while inside, then seconds since leaving. It empowers spells with a mana cost. Attacks need a separate grant. Calcs shows split targets and the extra drain per second added by one use inside the storm. Extra targets do not multiply damage against one enemy.
+- **Pinnacle of Power** needs full power charges at activation. Set that count and the elapsed seconds. The buff lasts for its modified duration. It lets fire, cold and lightning contribute to Ignite, Shock and Freeze.
+- **Sigil of Power** and **Rite of Restoration** each use their own observed stage while inside. Each stage requires mana spent in the area and at least one second between gains.
+
 In **Config**, enter Frost Bomb pulses after the initial application (0 for the initial Exposure). Set the enemy level so the engine can check the limit. The strongest active Exposure wins for each element. For Electrocuting Arrow, enter seconds since a rod attached to the target. Its bonus ends at expiry or when the target is Electrocuted. Clear these fields when the effects end. Linking either skill alone does not activate it.
 
 For **Charged Shots**, leave the shot number at zero to average the extra damage and mana recovery over one cycle. Enter a shot number starting at 1 for an individual attack. The first tier refunds mana after payment. The cost shown remains the amount needed up front.

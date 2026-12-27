@@ -1054,6 +1054,88 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
 }
 
 #[test]
+fn spell_buffs_use_paid_cost_whole_stages_and_charge_windows() {
+    use ScenarioVar::{
+        PowerCharges, RestorationStages, SecondsSinceInsideManaTempest as Storm,
+        SecondsSincePinnacleOfPower as Power, SigilStages,
+    };
+    let Some(pack) = load_pack() else { return };
+    let (storm, power) = ("ManaTempestPlayer", "PinnacleOfPowerPlayer");
+    let run = |b| {
+        eval_pack(
+            &pack,
+            b,
+            &[MainHandAvgHit, IgniteDps, Armour, Evasion, MaxEs, LifeRegen],
+        )
+    };
+    let mut b = skill("ArcPlayer", 20);
+    b.scenario.enemy_ailment_threshold = Some(1.);
+    b.active_buffs = [storm, power, "SigilOfPowerPlayer", "SacredGroundPlayer"]
+        .map(level_20)
+        .into();
+    b.active_buff_qualities.push(level_20(storm));
+    link_buff(&mut b, power, "SupportHeightenedChargesPlayer");
+    b.base_armour = 100.;
+    b.base_evasion = 100.;
+    b.base_es = 100.;
+    let base = run(b.clone());
+    assert_complete(&base);
+    approx(base.metrics[&MainHandAvgHit], 308.);
+    approx(base.metrics[&IgniteDps], 0.);
+    b.scenario.vars.extend([
+        (PowerCharges, 3.),
+        (RestorationStages, 2.),
+        (SigilStages, 1.),
+    ]);
+    for (t, gain, more) in [
+        (0., 1.78, 1.5625),
+        (3.99, 1.78, 1.5625),
+        (4., 1., 1.5625),
+        (12., 1., 1.),
+    ] {
+        b.scenario.vars.extend([(Storm, t), (Power, t)]);
+        let r = run(b.clone());
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], 308. * 1.14 * gain * more);
+        assert_eq!(r.metrics[&IgniteDps] > 0., t < 12.);
+        approx(
+            r.buff_stats[storm]["added_drain_per_use"],
+            if t == 0. { 24.3 } else { 0. },
+        );
+        for id in [Armour, Evasion, MaxEs] {
+            approx(r.metrics[&id], base.metrics[&id] * 1.28);
+        }
+        approx(
+            r.metrics[&LifeRegen],
+            base.metrics[&LifeRegen] + 2600. / 60.,
+        );
+    }
+    b.scenario.vars.insert(Power, 0.);
+    let mut blocked = b.clone();
+    link_buff(&mut blocked, power, "SupportChargeInhibitionPlayer");
+    assert_reason(&run(blocked), "requires_max_power_charges");
+    let r = run(with_support(b.clone(), "SupportChargeInhibitionPlayer"));
+    approx(r.buff_stats[power]["more_elemental_pct"], 56.25);
+    b.scenario
+        .vars
+        .extend([(PowerCharges, 2.), (SigilStages, 5.)]);
+    let r = run(b);
+    assert_reason(&r, "invalid_event_input");
+    assert_reason(&r, "requires_max_power_charges");
+    approx(r.metrics[&MainHandAvgHit], 308.);
+    approx(r.metrics[&IgniteDps], 0.);
+    for (id, gain) in [("LightningBoltPlayer", 0.), ("IceShotPlayer", 78.)] {
+        let mut b = skill(id, 20);
+        b.scenario.vars.insert(Storm, 0.);
+        assert_reason(&run(b.clone()), "missing_buff_source");
+        b.active_buffs.push(level_20(storm));
+        approx(run(b.clone()).buff_stats[storm]["tempest_gain_pct"], 0.);
+        add_stat(&mut b, "attacks", "mana_tempest_affects_attacks", 1.);
+        approx(run(b).buff_stats[storm]["tempest_gain_pct"], gain);
+    }
+}
+
+#[test]
 fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     use ScenarioVar::{FrostBombPulses as Pulses, SecondsSinceRodAttached as Rod};
     let Some(pack) = load_pack() else { return };
@@ -1363,12 +1445,17 @@ fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
         approx(r.skill_use["mana_cost"], 173.);
         approx(r.skill_use["mana_required_to_start"], needed);
     }
-    b.linked_supports.push("SupportArcaneSurgePlayer".into());
     let threshold = SecondsSinceSupportedManaThreshold;
     b.scenario.vars.insert(threshold, 7.99);
-    let r = run(b.clone());
-    approx(r.metrics[&ManaRegen], 62.4);
-    approx(r.skill_use["linked_surge_mana_threshold"], 400.);
+    let mut buff = b.clone();
+    let storm = "ManaTempestPlayer";
+    buff.active_buffs.push(level_20(storm));
+    link_buff(&mut buff, storm, "SupportArcaneSurgePlayer");
+    b.linked_supports.push("SupportArcaneSurgePlayer".into());
+    for r in [run(b.clone()), run(buff)] {
+        approx(r.metrics[&ManaRegen], 62.4);
+        approx(r.skill_use["linked_surge_mana_threshold"], 400.);
+    }
     add_stat(&mut b, "flask", "gain_arcane_surge_on_mana_flask_use", 1.);
     b.scenario
         .conditions

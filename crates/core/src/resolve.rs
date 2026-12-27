@@ -81,7 +81,8 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "charge_mastery_skill_speed_+%_with_frenzy_charges|",
     "charge_mastery_crit_chance_+%_with_power_charges|",
     "charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges|",
-    "wind_dancer_evasion_rating_+%_final_per_stage|",
+    "wind_dancer_evasion_rating_+%_final_per_stage|circle_of_power_spell_damage_+%_final_per_stage|",
+    "sacred_ground_armour_evasion_energy_shield_+%_final_per_stage|sacred_ground_life_regeneration_for_allies_per_minute_per_stage|",
     "scavenged_plating_armour_+%_final_per_stack|",
     "trinity_damage_+%_final_to_grant_per_50_resonance|",
     "trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant|",
@@ -283,7 +284,9 @@ fn is_metadata_implicit(s: &str) -> bool {
         "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active|",
         "poison_duration_is_skill_duration|shield_wall_segment_display_stat"
     );
-    PFX.split('|').any(|p| s.starts_with(p)) || EXACT.split('|').any(|e| s == e)
+    s.strip_circumfix("quality_stat_", "_is_gem").is_some()
+        || PFX.split('|').any(|p| s.starts_with(p))
+        || EXACT.split('|').any(|e| s == e)
 }
 
 fn stat_of(

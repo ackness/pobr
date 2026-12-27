@@ -415,6 +415,10 @@ pub enum ScenarioVar {
     MarkedTargetEnemies,
     FrostBombPulses,
     SecondsSinceRodAttached,
+    SecondsSinceInsideManaTempest,
+    SecondsSincePinnacleOfPower,
+    SigilStages,
+    RestorationStages,
     NearbyRareOrUniqueEnemies,
     NearbySecondaryEnemies,
     CorruptedItems,
@@ -712,6 +716,7 @@ pub enum FlagId {
     NoBuffRecovery,
     IgnoreInsufficientMana,
     ArchmageAttacks,
+    TempestAttacks,
     MindOverMatter,
     LocalWeaponNoPhys,
     MeleeSplash,
@@ -1504,19 +1509,21 @@ impl BindingRegistry {
     }
 
     fn index_owner_grants(&mut self, ids: &[String], ops: &[EffectOp]) {
-        if matches!(
-            ops,
-            [EffectOp::Mod {
-                target: TargetSel::BuffOwner,
-                ..
-            } | EffectOp::ConvertOrGain {
-                target: TargetSel::BuffOwner,
-                ..
-            } | EffectOp::AddDamageRange {
-                target: TargetSel::BuffOwner,
-                ..
-            }]
-        ) {
+        if ops.iter().all(|op| {
+            matches!(
+                op,
+                EffectOp::Mod {
+                    target: TargetSel::BuffOwner,
+                    ..
+                } | EffectOp::ConvertOrGain {
+                    target: TargetSel::BuffOwner,
+                    ..
+                } | EffectOp::AddDamageRange {
+                    target: TargetSel::BuffOwner,
+                    ..
+                }
+            )
+        }) {
             self.owner_grants.extend(ids.iter().cloned());
         }
     }
