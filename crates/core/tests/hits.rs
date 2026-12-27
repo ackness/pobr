@@ -1613,7 +1613,6 @@ fn codex_recheck_regressions() {
     approx(ew_lv1.metrics[&CombinedDps], lb_plain.metrics[&CombinedDps]);
 
     // #10 War Banner Lv20 applies accuracy buff (+50%) as well as +25% More attack dmg;
-    //     Defiance Banner Lv20 surfaces unmodeled movement speed buff honestly.
     let mut wb = physical(1000.0);
     wb.level = 90;
     wb.active_buffs.push(level_20("WarBannerPlayer"));
@@ -1630,16 +1629,35 @@ fn codex_recheck_regressions() {
         r_wb_on.metrics[&MainHandAvgHit]
     );
 
+    // Defiance Banner scales both defences multiplicatively and movement speed additively.
     let mut db = BuildSpec {
+        base_armour: 1000.,
+        base_evasion: 2000.,
         active_buffs: vec![level_20("DefianceBannerPlayer")],
-        ..Default::default()
+        ..passive_build("boots", &[("base_movement_velocity_+%", 20.)])
     };
+    let check = |b: &BuildSpec, bonus| {
+        let r = eval_pack(&pack, b.clone(), &[Armour, Evasion, MovementSpeed]);
+        assert!(r.complete, "{:?}", r.coverage_gate);
+        approx(r.metrics[&Armour], 1000. * (1. + bonus / 100.));
+        approx(r.metrics[&Evasion], 2000. * (1. + bonus / 100.));
+        approx(r.metrics[&MovementSpeed], 120. + bonus);
+    };
+    check(&db, 0.);
     db.scenario.conditions.insert(ConditionKey::BannerPlanted);
-    let r_db_unmod = eval_pack(&pack, db, &[Armour]);
-    assert_rejected(&r_db_unmod, |u| {
-        u.reason == "unmodeled_buff_stat"
-            && u.stat_id == "base_skill_buff_movement_speed_+%_to_apply"
-    });
+    check(&db, 30.);
+    db.active_buffs[0] = level_20("DefianceBannerReservationPlayer");
+    db.packets.push(passive_pkt(
+        "boost",
+        &[("defiance_banner_aura_effect_+%", 25.)],
+    ));
+    check(&db, 37.);
+    let raw = "base_skill_buff_movement_speed_+%_to_apply";
+    db.active_buffs.clear();
+    db.packets.push(passive_pkt("no_banner", &[(raw, 30.)]));
+    let r = eval_pack(&pack, db, &[MovementSpeed]);
+    assert_unsupported_stats(&r, &[raw]);
+    approx(r.metrics[&MovementSpeed], 120.);
 
     // #11 Invalid skill_set_index (255) fails closed; pre-existing empty SourcePacket survives pack resolution.
     let bad_set = dps(BuildSpec {

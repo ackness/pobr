@@ -14,23 +14,34 @@ use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::rules::UnsupportedEntry;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
-const BUFF_STAT_MAP: &str = concat!(
-    "fire_damage_resistance_%:base_fire_damage_resistance_%|",
-    "cold_damage_resistance_%:base_cold_damage_resistance_%|",
-    "lightning_damage_resistance_%:base_lightning_damage_resistance_%|",
-    "chaos_damage_resistance_%:base_chaos_damage_resistance_%|",
-    "all_elements_resistance_%:base_resist_all_elements_%|",
-    "attack_damage_+%_final:support_attack_damage_+%_final|",
-    "banner_attack_speed_+%:attack_speed_+%|",
-    "banner_accuracy_+%:accuracy_rating_+%|",
-    "cooldown_recovery_speed_+%:base_cooldown_speed_+%|",
-    "skill_speed_+%:skill_speed_+%|",
-    "total_maximum_energy_shield_+:base_maximum_energy_shield|",
-    "life_regeneration_rate_per_minute:base_life_regeneration_rate_per_minute|",
-    "ailment_threshold_+%_final:ailment_threshold_+%|",
-    "flask_charge_per_min:generate_x_charges_for_any_flask_per_minute|",
-    "additional_maximum_all_elemental_resistances_%:additional_maximum_all_elemental_resistances_%"
-);
+fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
+    match body {
+        "armour_evasion_+%_final" => &[
+            "physical_damage_reduction_rating_+%_final",
+            "evasion_rating_+%_final",
+        ],
+        "movement_speed_+%" if banner => &["base_movement_velocity_+%"],
+        "fire_damage_resistance_%" => &["base_fire_damage_resistance_%"],
+        "cold_damage_resistance_%" => &["base_cold_damage_resistance_%"],
+        "lightning_damage_resistance_%" => &["base_lightning_damage_resistance_%"],
+        "chaos_damage_resistance_%" => &["base_chaos_damage_resistance_%"],
+        "all_elements_resistance_%" => &["base_resist_all_elements_%"],
+        "attack_damage_+%_final" => &["support_attack_damage_+%_final"],
+        "banner_attack_speed_+%" => &["attack_speed_+%"],
+        "banner_accuracy_+%" => &["accuracy_rating_+%"],
+        "cooldown_recovery_speed_+%" => &["base_cooldown_speed_+%"],
+        "skill_speed_+%" => &["skill_speed_+%"],
+        "total_maximum_energy_shield_+" => &["base_maximum_energy_shield"],
+        "life_regeneration_rate_per_minute" => &["base_life_regeneration_rate_per_minute"],
+        "ailment_threshold_+%_final" => &["ailment_threshold_+%"],
+        "flask_charge_per_min" => &["generate_x_charges_for_any_flask_per_minute"],
+        "additional_maximum_all_elemental_resistances_%" => {
+            &["additional_maximum_all_elemental_resistances_%"]
+        }
+        _ => &[],
+    }
+}
+
 pub(crate) const DEMON_DAMAGE: &str = "demon_form_spell_damage_+%_final_per_stack";
 const DIRECT_BUFF_STATS: &str = concat!(
     "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
@@ -2449,20 +2460,11 @@ impl<'a> ResolveCtx<'a> {
                     } else {
                         val
                     };
-                    if body == "armour_evasion_+%_final" {
-                        slots.extend([
-                            global_slot("physical_damage_reduction_rating_+%_final", sc),
-                            global_slot("evasion_rating_+%_final", sc),
-                        ]);
-                    } else if let Some((_, dst)) = BUFF_STAT_MAP
-                        .split('|')
-                        .filter_map(|p| p.split_once(':'))
-                        .find(|&(k, _)| k == body)
-                    {
-                        slots.push(global_slot(dst, sc));
-                    } else {
+                    let grants = buff_grants(body, is_banner);
+                    if grants.is_empty() {
                         u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                     }
+                    slots.extend(grants.iter().map(|&dst| global_slot(dst, sc)));
                 } else if sid == "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute"
                 {
                     slots.push(global_slot(
