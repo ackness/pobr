@@ -8,6 +8,7 @@ use crate::resolve::{UnsupLog, has_ci};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
 
 const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
+const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     has_ci(&set.skill_types, "Spell")
@@ -83,6 +84,7 @@ impl BuffInput {
     pub fn new(
         set: &SkillStatSetRecord,
         level: &SkillLevelRecord,
+        quality: i64,
         stats: &mut BTreeMap<&str, f64>,
         mut local: LocalBonuses,
         pack: &GamePack,
@@ -134,7 +136,7 @@ impl BuffInput {
             stats.retain(|id, v| !costs.bind(id, *v));
             costs
         });
-        let hit = hits::Hit::new(set, level, stats, &mut local, pack, registry);
+        let hit = hits::Hit::new(set, level, quality, stats, &mut local, pack, registry);
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.

@@ -19,12 +19,14 @@ pub(super) struct Hit {
 enum Source {
     Spell([f64; 5], [f64; 5], f64),
     Weapon(f64, f64),
+    Overkill(f64, f64),
 }
 
 impl Hit {
     pub(super) fn new(
         owner: &SkillStatSetRecord,
         level: &SkillLevelRecord,
+        quality: i64,
         stats: &mut BTreeMap<&str, f64>,
         local: &mut LocalBonuses,
         pack: &GamePack,
@@ -36,7 +38,17 @@ impl Hit {
         }
         let raw = damage_row(pack, level);
         let set = raw.set?;
-        let source = if raw.spell_max.iter().any(|&v| v > 0.) {
+        let source = if stats.contains_key(super::OVERKILL) {
+            let secondary = pack.skill_set(&owner.effect_id, 1)?;
+            let lv = pack.find_skill_level(&owner.effect_id, 1, level.level)?;
+            let parameters = crate::resolve::buff_stats(secondary, lv, quality);
+            let fire = *parameters.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
+            if !has_ci(&secondary.implicit_stats, "always_ignite") {
+                return None;
+            }
+            local.count += 2;
+            Source::Overkill(stats.remove(super::OVERKILL)?, fire)
+        } else if raw.spell_max.iter().any(|&v| v > 0.) {
             stats.retain(|id, _| crate::resolve::spell_channel(id).is_none());
             Source::Spell(
                 raw.spell_min,
@@ -98,6 +110,23 @@ impl BuffInput {
                 applied = true;
             };
             match source {
+                Source::Overkill(threshold, fire) => {
+                    let view = |actor| actors.mods.view(actor, snap).for_skill(local);
+                    let (dps, duration) = if self.local.no_elemental_ailments {
+                        (0., 0.)
+                    } else {
+                        view(TargetSel::Player).unscaled_ignite(
+                            view(TargetSel::Enemy),
+                            build,
+                            tags,
+                            fire,
+                        )
+                    };
+                    row.insert("overkill_threshold_pct".into(), threshold);
+                    row.insert("ignite_dps_per_100_overkill".into(), dps);
+                    row.insert("ignite_duration_seconds".into(), duration);
+                    applied = true;
+                }
                 Source::Spell(base_min, base_max, base_crit_pct) => {
                     let hand = SettledWeapon {
                         slot: SlotKind::WeaponMain,

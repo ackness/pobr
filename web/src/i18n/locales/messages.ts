@@ -2165,6 +2165,8 @@ export const messages = {
   ],
   "local.power_charges_per_minute": ["Power charges per minute", "每分钟暴击球", "每分鐘暴擊球"],
   "local.frenzy_charges_per_minute": ["Frenzy charges per minute", "每分钟狂怒球", "每分鐘狂怒球"],
+  "local.overkill_threshold_pct": ["Overkill needed (% of slain enemy life)", "最低溢出伤害（敌人生命上限占比）", "最低溢出傷害（敵人生命上限占比）"],
+  "local.ignite_dps_per_100_overkill": ["Ignite DPS per 100 overkill", "每 100 点溢出伤害的点燃 DPS", "每 100 點溢出傷害的點燃 DPS"],
   "local.ignite_duration_seconds": ["Ignite on enemies (s)", "敌人点燃持续时间（秒）", "敵人點燃持續時間（秒）"],
   "local.chill_duration_seconds": ["Chill on enemies (s)", "敌人冰缓持续时间（秒）", "敵人冰緩持續時間（秒）"],
   "local.ground_ignite_dps": ["Ignited ground DPS", "点燃地面 DPS", "點燃地面 DPS"],

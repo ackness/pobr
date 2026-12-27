@@ -85,7 +85,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "base_remnant_duration_ms|base_cooldown_modifiable_repeat_interval_ms|",
     "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
     "cooldown_recovery_modifiers_also_apply_to_repeat_interval|ghost_dance_max_stacks|",
-    "wind_dancer_stages_gained_every_x_ms|herald_of_ash_overkill_threshold_%|",
+    "wind_dancer_stages_gained_every_x_ms|",
     "herald_of_thunder_storm_max_hits|",
     "mana_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
     "mana_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
@@ -773,7 +773,7 @@ fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
         .sum()
 }
 
-fn buff_stats<'a>(
+pub(crate) fn buff_stats<'a>(
     ss: &'a crate::SkillStatSetRecord,
     lv_rec: &'a crate::SkillLevelRecord,
     q: i64,
@@ -2346,7 +2346,7 @@ impl<'a> ResolveCtx<'a> {
                 if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
                     let mut stats = buff_stats(set, level, q);
                     if let Some(input) =
-                        BuffInput::new(set, level, &mut stats, local, pack, self.registry)
+                        BuffInput::new(set, level, q, &mut stats, local, pack, self.registry)
                     {
                         buffs.push(input);
                     }
@@ -2398,7 +2398,7 @@ impl<'a> ResolveCtx<'a> {
             local.curse_inc = curse_effect + bonus.curse;
             let ground = local.ground.is_some();
             if let Some(input) =
-                BuffInput::new(ss, lv_rec, &mut all_stats, local, pack, self.registry)
+                BuffInput::new(ss, lv_rec, q, &mut all_stats, local, pack, self.registry)
             {
                 buffs.push(input);
             }

@@ -112,6 +112,7 @@ impl LocalBonuses {
             return false;
         }
         if hit
+            && set.constant(super::OVERKILL) == 0.
             && ops.iter().all(|op| {
                 matches!(
                     op,
@@ -132,7 +133,15 @@ impl LocalBonuses {
         }
         // Some native stats produce coupled bonuses. Only commit a complete set.
         let map = |op| local_mod(op, set, pack, v, distance, self.added_cooldown, hit);
-        let Some(entries) = ops.iter().map(map).collect::<Option<Vec<_>>>() else {
+        // Skill duration and ailment duration may share a roll on a hit with no skill duration.
+        let is = |op: &EffectOp, k| matches!(op, EffectOp::Mod { key, .. } if *key == k);
+        let only_ailment = hit
+            && set.constant(super::OVERKILL) > 0.
+            && ops.iter().any(|op| is(op, K::AilmentDuration));
+        let active = ops
+            .iter()
+            .filter(|op| !only_ailment || !is(op, K::SkillDuration));
+        let Some(entries) = active.map(map).collect::<Option<Vec<_>>>() else {
             return false;
         };
         for (target, key, entry) in entries {
@@ -237,6 +246,23 @@ fn local_mod(
             _ => return None,
         }
         T::Minion
+    } else if hit
+        && set.constant(super::OVERKILL) > 0.
+        && matches!(target, T::Player | T::SupportedSkill)
+    {
+        let ctx = skill_types_to_mask(&set.skill_types)
+            | TagMask::IGNITE
+            | TagMask::AILMENT
+            | TagMask::DAMAGING_AILMENT;
+        if !ctx.matches(*req, *exc)
+            || !matches!(
+                key,
+                K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotIgnite)
+            )
+        {
+            return None;
+        }
+        T::Player
     } else if hit && matches!(target, T::Player | T::SupportedSkill) {
         let ctx = skill_types_to_mask(&set.skill_types);
         match (key, mode) {

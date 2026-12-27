@@ -15,6 +15,53 @@ use crate::rules::{FlagId, ModKey, ScenarioVar, TagMask, TargetSel};
 use crate::types::DamageType;
 
 impl super::ModView<'_> {
+    fn dot_resist(self, e: Self, build: &BuildSpec, skill_ctx: TagMask, dt: DamageType) -> f64 {
+        let mut r = build.scenario.enemy_resists[dt.idx()]
+            + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
+        if matches!(
+            dt,
+            DamageType::Fire | DamageType::Cold | DamageType::Lightning
+        ) && self.flag(
+            FlagId::EnemyLowestElemRes,
+            skill_ctx | TagMask::damage_ctx(dt),
+        ) {
+            r = build.scenario.enemy_resists[1..=3]
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+        }
+        (1.0 - (r + self.snap.exposures[dt.idx()]).clamp(-200.0, 90.0) / 100.0).max(0.0)
+    }
+
+    /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
+    pub(super) fn unscaled_ignite(
+        self,
+        enemy: Self,
+        build: &BuildSpec,
+        ctx: TagMask,
+        fire: f64,
+    ) -> (f64, f64) {
+        let tag = ctx | TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT;
+        if [
+            FlagId::CannotIgnite,
+            FlagId::DealNoElementalDamage,
+            FlagId::DealNoDot,
+        ]
+        .into_iter()
+        .any(|f| self.flag(f, tag))
+        {
+            return (0., 0.);
+        }
+        let speed = self.mult(ModKey::AilmentFaster, tag).max(0.01);
+        let dps = fire
+            * 0.2
+            * self.mult(ModKey::AilmentEffect, tag)
+            * speed
+            * self.dot_resist(enemy, build, ctx, DamageType::Fire)
+            * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::DOT | TagMask::FIRE);
+        (dps, 5. * self.mult(ModKey::AilmentDuration, tag) / speed)
+    }
+
     pub(super) fn freeze_buildup(self, ctx: TagMask) -> f64 {
         if self.flag(FlagId::CannotFreeze, ctx) {
             return 0.;
@@ -126,25 +173,9 @@ pub(super) fn compute_ailments_dot(
     if chill_duration != 8. {
         report.insert("chill_duration_seconds".into(), chill_duration);
     }
-    let res_m = |dt: DamageType| {
-        let mut r = build.scenario.enemy_resists[dt.idx()]
-            + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
-        if matches!(
-            dt,
-            DamageType::Fire | DamageType::Cold | DamageType::Lightning
-        ) && p.flag(
-            FlagId::EnemyLowestElemRes,
-            skill_ctx | TagMask::damage_ctx(dt),
-        ) {
-            r = build.scenario.enemy_resists[1..=3]
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, f64::min);
-        }
-        (1.0 - (r + snap.exposures[dt.idx()]).clamp(-200.0, 90.0) / 100.0).max(0.0)
-    };
     let [fire_res, phys_res, chaos_res] =
-        [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(res_m);
+        [DamageType::Fire, DamageType::Physical, DamageType::Chaos]
+            .map(|dt| p.dot_resist(e, build, skill_ctx, dt));
     let no_dot = flag(FlagId::DealNoDot);
     let dt_m = if no_dot {
         0.
@@ -312,28 +343,21 @@ pub(super) fn compute_ailments_dot(
     if actors.mods.contains(ModKey::GroundIgniteLifePct) {
         let local = super::ModStore::default();
         let global = p.for_skill(&local);
-        let tag = TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT;
-        let per_pct = snap.max_life / 100.
-            * 0.20
-            * global.mult(ModKey::AilmentEffect, tag)
-            * global.mult(ModKey::AilmentFaster, tag)
-            * fire_res
-            * e.for_skill(&local)
-                .mult(ModKey::EnemyDamageTaken, TagMask::DOT | TagMask::FIRE);
+        let (per_pct, _) = global.unscaled_ignite(
+            e.for_skill(&local),
+            build,
+            TagMask::NONE,
+            snap.max_life / 100.,
+        );
         let ground = |kind| (per_pct * global.base(ModKey::GroundIgniteLifePct, kind)).max(0.);
-        if !global.flag(FlagId::CannotIgnite, tag)
-            && !global.flag(FlagId::DealNoElementalDamage, tag)
-            && !global.flag(FlagId::DealNoDot, tag)
-        {
-            if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
-                charm_ignite_dps = ground(TagMask::CHARM);
-            }
-            let trail = ground(TagMask::MOVE);
-            if trail > 0. {
-                report.insert("ground_ignite_dps".into(), trail);
-                if snap.within(ScenarioVar::SecondsSinceIgnitedGroundDropped, 8.) {
-                    ignite_dps = ignite_dps.max(trail);
-                }
+        if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+            charm_ignite_dps = ground(TagMask::CHARM);
+        }
+        let trail = ground(TagMask::MOVE);
+        if trail > 0. {
+            report.insert("ground_ignite_dps".into(), trail);
+            if snap.within(ScenarioVar::SecondsSinceIgnitedGroundDropped, 8.) {
+                ignite_dps = ignite_dps.max(trail);
             }
         }
     }

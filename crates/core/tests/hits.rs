@@ -662,7 +662,17 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
     b.scenario.enemy_ailment_threshold = Some(1.);
     b.scenario.conditions.insert(ConditionKey::BannerPlanted);
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, MinionDps, IgniteDps]);
-    approx(run(b.clone()).metrics[&MainHandAvgHit], 50.);
+    let first = run(b.clone());
+    approx(first.metrics[&MainHandAvgHit], 50.);
+    let burn = "ignite_dps_per_100_overkill";
+    approx(first.buff_stats[herald][burn], 49. * 0.2 * 0.5);
+    b.active_buff_qualities.push((herald.into(), 20));
+    for id in [
+        "SupportDeadlyIgnitesPlayerThree",
+        "SupportIgnitePlayerThree",
+    ] {
+        b.active_buff_supports.push((herald.into(), id.into()));
+    }
     b.scenario.conditions.insert(ConditionKey::EnemyInBanner);
     for (t, hit) in [(7.99, 89.), (8., 70.)] {
         b.scenario
@@ -673,6 +683,10 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
         approx(r.metrics[&MinionDps], hit);
         approx(r.metrics[&IgniteDps], hit * 0.2);
         approx(r.buff_stats["WarBannerPlayer"]["banner_exposure_pct"], 20.);
+        let ash = &r.buff_stats[herald];
+        approx(ash["overkill_threshold_pct"], 20.);
+        approx(ash[burn], 54. * 0.2 * 2.5 * 1.3 * hit / 100.);
+        approx(ash["ignite_duration_seconds"], 5. / 1.3);
     }
     b.packets.push(passive_pkt(
         "nearby",

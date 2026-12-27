@@ -240,6 +240,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_deep_cuts_hit_damage_+%_final", K::HitDamage, MORE, TM::NONE),
         ("support_multi_poison_poison_duration_+%_final", K::AilmentDuration, MORE, TM::POISON),
         ("support_stronger_ignites_ignite_effect_+%_final", K::AilmentEffect, MORE, TM::IGNITE),
+        ("support_scouring_flame_ignite_effect_+%_final", K::AilmentEffect, MORE, TM::IGNITE),
         ("support_deadly_poison_poison_effect_+%_final", K::AilmentEffect, MORE, TM::POISON),
         ("support_deep_cuts_bleeding_effect_+%_final", K::AilmentEffect, MORE, TM::BLEED),
         ("support_ignition_chance_to_ignite_+%_final", K::AilmentChance, MORE, TM::IGNITE),
