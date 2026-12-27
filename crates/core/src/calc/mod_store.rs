@@ -59,6 +59,7 @@ pub(crate) struct StatSnapshot {
     pub archon_effect: f64,
     pub intimidate_pct: f64,
     pub enemy_armour: f64,
+    pub leech_resistance: Option<[u16; 2]>,
     pub debuff_duration: f64,
     pub broken_hits: (TagMask, f64),
     pub withered_pct: f64,
@@ -127,6 +128,11 @@ impl StatSnapshot {
         Self {
             constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
+            leech_resistance: build
+                .scenario
+                .enemy_level
+                .and_then(|level| pack?.monster_level(level))
+                .map(|m| m.leech_resistance),
             level: f64::from(build.level),
             max_life: build.base_life,
             max_mana: build.base_mana,
@@ -329,7 +335,12 @@ impl StatSnapshot {
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
             C::WhileMoving => has(cond) || has(C::Sprinting) || has(C::DodgeRolling),
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
-            C::WhileLeeching => has(cond) || has(C::WhileManaLeeching),
+            C::WhileLeeching => {
+                has(cond)
+                    || has(C::WhileLifeLeeching)
+                    || has(C::WhileManaLeeching)
+                    || has(C::WhileEsLeeching)
+            }
             C::DualWielding => self.dual_wielding,
             C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,
             C::OnLowMana if self.vars.contains_key(&V::MissingManaPct) => {

@@ -2,6 +2,129 @@
 //! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
 //! zero-floored resistance penetration.
 
+use super::{DamageType, FlagId as F, ModKey as K, TagMask as T};
+
+/// Keep crit outcomes separate when the recipient imposes a per-hit threshold or cap.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct DamageTaken {
+    pub normal: [f64; 5],
+    pub critical: [f64; 5],
+    pub crit: f64,
+}
+
+impl DamageTaken {
+    pub(super) fn expected(&self, f: impl Fn([f64; 5]) -> f64) -> f64 {
+        let normal = f(self.normal);
+        if self.crit == 0. {
+            normal
+        } else {
+            normal * (1. - self.crit) + f(self.critical) * self.crit
+        }
+    }
+}
+
+impl super::ModView<'_> {
+    pub(super) fn contribution(self, ctx: T, kind: T, hit: [f64; 5]) -> f64 {
+        let native = match kind {
+            T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
+                T::FIRE | T::COLD | T::LIGHTNING
+            }
+            T::LIFE | T::MANA | T::ES => T::PHYS,
+            T::FREEZE => T::COLD,
+            T::SHOCK => T::LIGHTNING,
+            T::IGNITE => T::FIRE,
+            T::POISON => T::PHYS | T::CHAOS,
+            _ => T::NONE,
+        };
+        DamageType::ALL
+            .into_iter()
+            .zip(hit)
+            .filter_map(|(dt, amount)| {
+                let tag = T::element_req(dt);
+                (amount > 0.
+                    && (native.matches(tag, T::NONE)
+                        || self.flag(F::Contributes, ctx | kind | tag)))
+                .then_some(amount)
+            })
+            .sum()
+    }
+
+    pub(super) fn leech_pool(self, pool: T) -> T {
+        if pool == T::LIFE && self.flag(F::LeechToEs, T::NONE) {
+            T::ES
+        } else {
+            pool
+        }
+    }
+
+    pub(super) fn leech_mult(self, pool: T) -> f64 {
+        if self.flag(F::CannotLeech, pool) {
+            0.
+        } else {
+            self.mult(K::LeechAmount, pool)
+        }
+    }
+
+    pub(super) fn on_damage(
+        self,
+        ctx: T,
+        hand: &super::SettledWeapon,
+        dealt: DamageTaken,
+        row: &mut std::collections::BTreeMap<String, f64>,
+    ) {
+        if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
+            return;
+        }
+        let off = if hand.slot == super::SlotKind::WeaponOff {
+            "off_hand_"
+        } else {
+            ""
+        };
+        for (src, local) in [T::LIFE, T::MANA].into_iter().zip(hand.lw.physical_leech) {
+            let all = self.base(K::HitLeech, ctx | src);
+            let phys = self.base(K::PhysicalLeech, ctx | src) + local;
+            if all == 0. && phys == 0. {
+                continue;
+            }
+            let pool = self.leech_pool(src);
+            let key = match pool {
+                T::LIFE => "life",
+                T::MANA => "mana",
+                _ => "es",
+            };
+            let (prefix, effectiveness) = match self.snap.leech_resistance {
+                Some(r) => {
+                    let rare = self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique);
+                    ("", 1. - f64::from(r[usize::from(rare)]) / 10000.)
+                }
+                None => ("unresisted_", 1.),
+            };
+            let amount = dealt.expected(|hit| {
+                let total: f64 = hit.iter().sum();
+                let cap = self.snap.constants.effective_max_damage_for_leech;
+                let scale = cap / total.max(cap);
+                (total * all + self.contribution(ctx, pool, hit) * phys) * scale
+            }) * effectiveness
+                * self.leech_mult(pool)
+                / 100.;
+            row.insert(format!("{prefix}{off}{key}_leech"), amount);
+            let speed = self.mult(K::LeechRate, pool);
+            if speed > 0. && amount > 0. {
+                row.insert(format!("{key}_leech_seconds"), 1. / speed);
+                if self.flag(F::RetainLeech, pool) {
+                    row.insert(format!("{prefix}{off}retained_life_leech"), amount);
+                }
+                if self.flag(F::OverflowLeech, pool) {
+                    row.insert(
+                        format!("{prefix}{off}leech_overflow"),
+                        amount.min(self.snap.max_life * 0.5),
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Split conversion and gain-as-extra tables collected for one hit context.
 ///
 /// Phase 1 (`skill`) converts from the original hit base vector.
@@ -20,6 +143,7 @@ pub(crate) struct ConversionTable {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ResolvedHit {
     pub avg_hit: f64,
+    pub(super) dealt: DamageTaken,
     /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
     pub damaging_hit: [f64; 5],
     /// Scaled pre-mitigation per-type `[min, max]` rolls indexed by `DamageType::idx()`.
@@ -121,7 +245,6 @@ impl super::ModView<'_> {
         ctx: super::TagMask,
         spell: bool,
     ) -> (f64, f64) {
-        use super::{FlagId as F, ModKey as K};
         let s = self.snap;
         let dex = if build.class_name.is_empty() && hand.accuracy == 0. {
             0.

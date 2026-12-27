@@ -3,7 +3,10 @@ use super::{BTreeMap, BTreeSet, BuildSpec, UnsupLog, UnsupportedEntry, XmlNode, 
 use crate::{ConditionKey as C, ScenarioVar as V};
 
 pub(crate) const CONDS: &[(&str, C)] = &[
+    ("conditionLeeching", C::WhileLeeching),
+    ("conditionLeechingLife", C::WhileLifeLeeching),
     ("conditionLeechingMana", C::WhileManaLeeching),
+    ("conditionLeechingEnergyShield", C::WhileEsLeeching),
     ("conditionHitRecently", C::HitEnemyRecently),
     ("conditionStunnedRecently", C::StunnedRecently),
     ("conditionStunnedEnemyRecently", C::StunnedEnemyRecently),

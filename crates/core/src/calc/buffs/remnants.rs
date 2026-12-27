@@ -136,12 +136,21 @@ impl Remnants {
         }
         survival.mana_remnant_gain += self.recovery[1] * amount;
         let flame = |i| self.only_flame.is_none_or(|colour| colour == i) && self.flames[i] > 0.;
-        for (i, key, pool) in [
-            (0, "red_flame_life", snap.max_life),
-            (1, "blue_flame_mana", snap.max_mana),
+        let life = p.leech_pool(TagMask::LIFE);
+        let red = if life == TagMask::ES {
+            "red_flame_es"
+        } else {
+            "red_flame_life"
+        };
+        for (i, key, base, pool) in [
+            (0, red, snap.max_life, life),
+            (1, "blue_flame_mana", snap.max_mana, TagMask::MANA),
         ] {
             if flame(i) {
-                put(key, pool * self.flames[i] * amount / 100.);
+                put(
+                    key,
+                    base * self.flames[i] * amount * p.leech_mult(pool) / 100.,
+                );
             }
         }
         if flame(2) {

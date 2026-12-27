@@ -806,7 +806,7 @@ fn project_metric(
         }
         MetricId::LifeRecoup => amount(K::LifeRecoup, T::PHYS),
         MetricId::ManaRecoup => amount(K::ManaRecoup, T::NONE),
-        MetricId::LifeLeechAmount => mult(K::LifeLeechAmount, T::LIFE),
+        MetricId::LifeLeechAmount => mult(K::LeechAmount, T::LIFE),
         MetricId::StunBuildup => player.buildup(skill, T::STUN),
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount if player.flag(crate::FlagId::CannotBreakArmour, skill) => 0.,

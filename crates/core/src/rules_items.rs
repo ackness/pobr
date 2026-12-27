@@ -291,12 +291,6 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_life_gain_per_target", K::GainOnHit, FLAT, TM::ATTACK | TM::LIFE),
         ("local_weapon_daze_chance_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::DAZE),
     ])?;
-    // Local weapon/shield/sceptre modifiers that affect player combat stats directly.
-    reg_all(reg, T::Player, &[
-        ("local_spirit_+%", K::Spirit, INC, TM::NONE),
-        ("local_life_leech_from_physical_damage_permyriad", K::LifeLeechAmount, PERMYRIAD, TM::LIFE | TM::PHYS),
-        ("local_mana_leech_from_physical_damage_permyriad", K::LifeLeechAmount, PERMYRIAD, TM::MANA | TM::PHYS),
-    ])?;
     reg.register_single("local_display_socketed_gems_damage_+%_final_while_on_low_life", vec![mc(T::SelfItem, K::Unmodeled, M::More, U::PercentPoints, TM::NONE, C::OnLowLife)])?;
     Ok(())
 }
@@ -534,7 +528,29 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         reg.register_single(format!("charm_possesed_by_{name}_spirit_for_x_seconds_when_used"),vec![spirit.clone()])?;
     }
 
+    for (name, resource) in [("life", TM::LIFE), ("mana", TM::MANA), ("energy_shield", TM::ES)] {
+        reg_all(reg, T::Player, &[
+            (&format!("base_{name}_leech_rate_+%"), K::LeechRate, INC, resource),
+            (&format!("base_cannot_leech_{name}"), K::Flag(F::CannotLeech), FLAG, resource),
+        ])?;
+        if resource != TM::ES {
+            reg_all(reg, T::Player, &[
+                (&format!("base_{name}_leech_from_physical_attack_damage_permyriad"), K::PhysicalLeech, PERMYRIAD, resource | TM::ATTACK),
+                (&format!("base_{name}_leech_amount_+%"), K::LeechAmount, INC, resource),
+            ])?;
+            reg_all(reg, T::SelfItem, &[
+                (&format!("local_{name}_leech_from_physical_damage_permyriad"), K::PhysicalLeech, PERMYRIAD, resource | TM::ATTACK),
+            ])?;
+        }
+    }
+    for (name, tag) in [("fire", TM::FIRE), ("cold", TM::COLD), ("lightning", TM::LIGHTNING)] {
+        reg.register_single(format!("life_leech_also_recovers_based_on_{name}_damage"),
+            vec![mflag(T::Player, F::Contributes, TM::LIFE | tag, vec![])])?;
+    }
+    reg.register_single("leech_also_recovers_based_on_chaos_damage_as_well",
+        [TM::LIFE, TM::MANA, TM::ES].map(|r| mflag(T::Player, F::Contributes, r | TM::CHAOS, vec![])).into())?;
     reg_all(reg, T::Player, &[
+        ("local_spirit_+%", K::Spirit, INC, TM::NONE),
         ("base_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE),
         ("mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE),
         ("energy_shield_recharge_rate_+%", K::EsRechargeRate, INC, TM::NONE),
@@ -543,13 +559,17 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("ward_regeneration_rate_+%", K::WardRegen, INC, TM::NONE),
         ("mana_regeneration_rate_+%_final_from_caster_weapon_runic_ward_socketable", K::ManaRegen, MORE, TM::NONE),
         ("recover_ward_as_well_as_mana_from_mana_regeneration", K::Flag(F::ManaRegenAlsoWard), FLAG, TM::NONE),
-        ("base_life_leech_from_physical_attack_damage_permyriad", K::LifeLeechAmount, PERMYRIAD, TM::LIFE | TM::PHYS),
-        ("base_mana_leech_from_physical_attack_damage_permyriad", K::LifeLeechAmount, PERMYRIAD, TM::MANA | TM::PHYS),
-        ("base_life_leech_rate_+%", K::LifeLeechAmount, INC, TM::LIFE),
-        ("base_mana_leech_rate_+%", K::LifeLeechAmount, INC, TM::MANA),
-        ("base_life_leech_amount_+%", K::LifeLeechAmount, INC, TM::LIFE),
-        ("base_life_leech_does_not_stop_at_full_life", K::LifeLeechAmount, FLAT, TM::LIFE),
-        ("life_leech_can_overcap_life", K::LifeLeechAmount, FLAT, TM::LIFE),
+        ("base_life_leech_from_any_attack_damage_permyriad", K::HitLeech, PERMYRIAD, TM::LIFE | TM::ATTACK),
+        ("base_life_leech_from_all_spell_damage_permyriad", K::HitLeech, PERMYRIAD, TM::LIFE | TM::SPELL),
+        ("base_life_leech_does_not_stop_at_full_life", K::Flag(F::RetainLeech), FLAG, TM::LIFE),
+        ("life_leech_from_source_not_removed_at_full_life", K::Flag(F::RetainLeech), FLAG, TM::LIFE),
+        ("life_leech_can_overcap_life", K::Flag(F::OverflowLeech), FLAG, TM::LIFE),
+        ("base_cannot_leech", K::Flag(F::CannotLeech), FLAG, TM::NONE),
+        ("convert_all_life_leech_to_energy_shield_leech", K::Flag(F::LeechToEs), FLAG, TM::NONE),
+        ("mana_leech_from_elemental_instead", K::Flag(F::ElementalLeech), FLAG, TM::MANA),
+        ("mana_leech_also_recovers_based_on_lightning_damage", K::Flag(F::Contributes), FLAG, TM::MANA | TM::LIGHTNING),
+        ("skill_grants_leech_%_blood_loss_of_target_on_kill", K::BloodLossOnKill, PERCENT, TM::NONE),
+        ("skill_grants_leech_life_equal_to_%_blood_loss_consumed", K::BloodLossConsumed, PERCENT, TM::NONE),
         ("base_life_gained_on_enemy_death", K::LifeOnKillFlat, FLAT, TM::LIFE),
         ("base_mana_gained_on_enemy_death", K::ManaOnKillFlat, FLAT, TM::MANA),
         ("recover_%_maximum_life_on_kill", K::LifeOnKillPct, PERCENT, TM::LIFE),
@@ -657,7 +677,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("support_dominus_grasp_chain_count_+%_final", K::ProjectileChains, MORE, TM::PROJECTILE),
         ("master_at_arms_restraint_rage_effect_+%_final", K::BuffEffect, MORE, TM::RAGE),
         ("shock_effect_+%_with_critical_strikes", K::CritAilmentEffect, INC, TM::SHOCK),
-        ("leech_%_blood_loss_of_target_on_kill", K::LifeLeechAmount, INC, TM::LIFE),
+        ("leech_%_blood_loss_of_target_on_kill", K::BloodLossOnKill, PERCENT, TM::NONE),
         ("titan_maximum_life_+%_final", K::Life, MORE, TM::NONE),
         ("base_intimidate_effect_+%", K::IntimidateEffect, INC, TM::NONE),
     ])?;
@@ -874,7 +894,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("movement_speed_+%_if_used_a_mark_recently", K::MovementSpeed, INC, TM::NONE, C::UsedMarkRecently),
         ("movement_speed_+%_while_in_stealth", K::MovementSpeed, INC, TM::NONE, C::InStealth),
         ("area_of_effect_+%_if_enemy_stunned_with_two_handed_melee_weapon_recently", K::AreaOfEffect, INC, TM::NONE, C::StunnedWithTwoHandedMeleeRecently),
-        ("weaponmaster_life_leech_+%_final_while_at_or_above_maximum_life", K::LifeLeechAmount, MORE, TM::LIFE, C::OnFullLife),
+        ("weaponmaster_life_leech_+%_final_while_at_or_above_maximum_life", K::LeechAmount, MORE, TM::LIFE, C::OnFullLife),
         ("ailment_magnitude_+%_vs_marked_enemies", K::AilmentEffect, INC, TM::AILMENT, C::EnemyMarked),
         ("hit_damage_stun_multiplier_+%_vs_enemies_at_close_range", K::Buildup, INC, TM::STUN, C::EnemyCloseRange),
         ("passive_overwhelming_strike_hit_damage_stun_multiplier_+%_final_with_crits", K::Buildup, MORE, TM::STUN, C::CritRecently),

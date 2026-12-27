@@ -157,6 +157,9 @@ export const PLAYER_CONDS = [
   "during_flask",
   "during_mana_flask",
   "while_leeching",
+  "while_life_leeching",
+  "while_mana_leeching",
+  "while_es_leeching",
   "while_moving",
   "sprinting",
   "shapeshifted",
@@ -174,7 +177,6 @@ export const PLAYER_CONDS = [
   "while_bleeding",
   "while_poisoned",
   "on_elemental_ground",
-  "while_mana_leeching",
 ] as const;
 
 export const COMBAT_CONDS = [

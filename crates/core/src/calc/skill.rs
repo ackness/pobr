@@ -276,6 +276,20 @@ impl ModView<'_> {
     pub(super) fn event_rewards(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
         use crate::ScenarioVar as V;
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
+        let pool = self.leech_pool(T::LIFE);
+        for (kind, event) in [
+            (K::BloodLossOnKill, "on_kill"),
+            (K::BloodLossConsumed, "consumed"),
+        ] {
+            let pct = self.base(kind, ctx);
+            if pct > 0. {
+                let resource = if pool == T::ES { "es" } else { "life" };
+                row.insert(
+                    format!("{resource}_per_100_blood_loss_{event}"),
+                    pct * self.leech_mult(pool),
+                );
+            }
+        }
         for (tag, reward) in [(T::ES, "recharge"), (T::ONSLAUGHT, "onslaught")] {
             let pct = self.base(K::OnKillChance, ctx | tag).clamp(0., 100.);
             if pct > 0. {

@@ -108,28 +108,6 @@ impl super::ModView<'_> {
         amount / self.mult(K::EnemyThreshold, threshold).max(0.01)
     }
 
-    pub(super) fn contribution(self, ctx: TagMask, kind: TagMask, hit: [f64; 5]) -> f64 {
-        use TagMask as T;
-        let native = match kind {
-            T::FREEZE => T::COLD,
-            T::SHOCK => T::LIGHTNING,
-            T::IGNITE => T::FIRE,
-            T::POISON => T::PHYS | T::CHAOS,
-            _ => T::NONE,
-        };
-        DamageType::ALL
-            .into_iter()
-            .zip(hit)
-            .filter_map(|(dt, amount)| {
-                let tag = T::element_req(dt);
-                (amount > 0.
-                    && (native.matches(tag, T::NONE)
-                        || self.flag(FlagId::Contributes, ctx | kind | tag)))
-                .then_some(amount)
-            })
-            .sum()
-    }
-
     /// Damage eligible for buildup before the enemy threshold, not an applied state.
     pub(super) fn controls(
         self,

@@ -16,6 +16,7 @@ use pobr_core::{
     WeaponSpec,
 };
 
+const PHYS_LEECH: &str = "base_life_leech_from_physical_attack_damage_permyriad";
 const SKILL_PHYS_TO_FIRE: &str = "active_skill_base_physical_damage_%_to_convert_to_fire";
 const POISON_CHANCE: &str = "base_chance_to_poison_on_hit_%";
 const MANA_BEFORE_LIFE: &str = "base_damage_removed_from_mana_before_life_%";
@@ -186,8 +187,16 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         r.metrics[&MainHandAvgHit]
     };
     approx(hit(b.clone()), 7.5 * 1.2);
+    let id = "local_mana_leech_from_physical_damage_permyriad";
+    b.packets
+        .push(item_pkt("quiver", SlotKind::Quiver, &[(id, 1000., true)]));
+    let leech = |b| eval_pack(&pack, b, &[]).skill_use;
+    approx(leech(b.clone())["unresisted_mana_leech"], 0.9);
     b.spell_base = fire_spell().spell_base;
-    approx(hit(b), 130.);
+    approx(hit(b.clone()), 130.);
+    assert!(!leech(b.clone()).contains_key("unresisted_mana_leech"));
+    b.equipped_bases.clear();
+    assert_rejected_stat(&eval_pack(&pack, b, &[]), "unexecuted_mod_key", id);
     for id in [
         "lightning_arrow_damage_+%",
         "fire_trap_damage_+%",
@@ -266,6 +275,78 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
         ],
     );
     assert_hit(over, 100.0);
+}
+
+#[test]
+fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = physical_with(
+        1000.,
+        "leech",
+        &[
+            (PHYS_LEECH, 1000.),
+            (
+                "base_mana_leech_from_physical_attack_damage_permyriad",
+                500.,
+            ),
+            ("base_life_leech_amount_+%", 20.),
+            ("base_life_leech_rate_+%", 100.),
+            ("life_leech_can_overcap_life", 1.),
+            ("base_life_leech_does_not_stop_at_full_life", 1.),
+            ("leech_%_blood_loss_of_target_on_kill", 20.),
+            ("life_leech_also_recovers_based_on_fire_damage", 1.),
+            ("mana_leech_from_elemental_instead", 1.),
+            (SKILL_PHYS_TO_FIRE, 50.),
+        ],
+    );
+    b.scenario.enemy_level = Some(82);
+    b.scenario.enemy_armour = Some(0.);
+    b.scenario.enemy_resists[1] = 50.;
+    b.weapons.push(weapon(WeaponOff, 1000., 1000.));
+    b.packets.push(local_off_hand(
+        "off",
+        "local_life_leech_from_physical_damage_permyriad",
+        1000.,
+    ));
+    let r = eval_pack(&pack, b.clone(), &[LifeLeechAmount]);
+    assert_complete(&r);
+    approx(r.metrics[&LifeLeechAmount], 120.);
+    for (key, value) in [
+        ("life_leech", 750. * 0.12 * 0.0684),
+        ("off_hand_life_leech", 750. * 0.24 * 0.0684),
+        ("mana_leech", 250. * 0.05 * 0.0684),
+        ("life_leech_seconds", 0.5),
+        ("retained_life_leech", 750. * 0.12 * 0.0684),
+        ("leech_overflow", 750. * 0.12 * 0.0684),
+        ("life_per_100_blood_loss_on_kill", 24.),
+    ] {
+        approx(r.skill_use[key], value);
+    }
+    add_stat(&mut b, "block", "base_cannot_leech_mana", 1.);
+    approx(eval_pack(&pack, b, &[]).skill_use["mana_leech"], 0.);
+}
+
+#[test]
+fn leech_caps_each_crit_outcome_and_never_uses_attack_modifiers_for_spells() {
+    let mut b = physical_with(
+        100.,
+        "spell",
+        &[
+            ("base_life_leech_from_all_spell_damage_permyriad", 2000.),
+            (PHYS_LEECH, 3000.),
+            ("base_life_leech_amount_+%", 50.),
+            ("convert_all_life_leech_to_energy_shield_leech", 1.),
+        ],
+    );
+    b.spell_base = Some(SpellSpec {
+        base_phys: 30000.,
+        base_crit_pct: 50.,
+        ..Default::default()
+    });
+    b.scenario.apply_crit_average = true;
+    let r = assert_metrics(b, [(MainHandAvgHit, 45000.)]);
+    approx(r.skill_use["unresisted_es_leech"], 35000. * 0.2);
+    assert!(!r.skill_use.contains_key("unresisted_life_leech"));
 }
 
 #[test]
@@ -2531,6 +2612,7 @@ fn empowered_and_boosted_are_independent_of_ambush_and_ready_stance() {
         "conditions",
         &[
             ("ambushing_skill_damage_+%", 20.),
+            ("damage_+%_while_life_leeching", 25.),
             ("base_leech_amount_+%_if_used_from_readied", 40.),
             ("boosted_skills_damage_+%", 10.),
             ("empowered_attack_damage_+%", 30.),
@@ -2545,6 +2627,8 @@ fn empowered_and_boosted_are_independent_of_ambush_and_ready_stance() {
         (ConditionKey::Boosted, 210., 100.),
         (ConditionKey::Ambushing, 120., 100.),
         (ConditionKey::UsedFromReadied, 100., 140.),
+        (ConditionKey::WhileManaLeeching, 100., 100.),
+        (ConditionKey::WhileLifeLeeching, 125., 100.),
     ] {
         b.scenario.conditions = [c].into();
         assert_metrics(b.clone(), [(MainHandAvgHit, hit), (LifeLeechAmount, leech)]);

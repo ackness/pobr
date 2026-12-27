@@ -615,7 +615,15 @@ pub(crate) fn evaluate_pipeline(
         &snap,
         ctx,
     );
-    let hits = stage3_hand_hits(build, &resolved, &actors, &snap, &usage, ctx);
+    let hits = stage3_hand_hits(
+        build,
+        &resolved,
+        &actors,
+        &snap,
+        &usage,
+        ctx,
+        &mut skill_use,
+    );
     let rates = stage4_rates(build, &actors, &snap, &hits);
     let average = std::array::from_fn(|i| {
         let dmg = hits.hands.iter().map(|h| h.hit.damaging_hit[i]);
@@ -932,6 +940,7 @@ pub(crate) struct LocalWeaponMods {
     crit_mult: f64,
     accuracy: f64,
     bleed_chance: f64,
+    physical_leech: [f64; 2],
     pen: [f64; 5],
     no_phys: bool,
     always_hit: bool,
@@ -969,6 +978,16 @@ fn stage2_actor_inputs(
             (pkt_flags & PKT_SKILL_SRC) != 0,
         );
         let is_squire_pkt = to_m && !to_p && !is_src;
+        // A quiver's local attack rolls belong to the bow that fires it.
+        let slot = if *slot == SlotKind::Quiver
+            && matches!(bound.op, EffectOp::Mod { target: TargetSel::SelfItem, req, .. }
+                if req.matches(TagMask::ATTACK, TagMask::NONE))
+            && weapon_context(build, SlotKind::WeaponMain).matches(TagMask::BOW, TagMask::NONE)
+        {
+            &SlotKind::WeaponMain
+        } else {
+            slot
+        };
         let has_weapon = slot.is_weapon()
             && if is_squire_pkt {
                 build.squire_weapons.iter().any(|w| w.slot == *slot)
@@ -1096,6 +1115,7 @@ fn stage2_actor_inputs(
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
                     }
+                    ModKey::PhysicalLeech if *t == TargetSel::SelfItem => !is_squire_pkt,
                     ModKey::MeleeRange if *t == TargetSel::SelfItem => {
                         !is_squire_pkt
                             && build
@@ -1202,6 +1222,10 @@ fn stage2_actor_inputs(
                             ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
                             ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
                             ModKey::LocalBleedChance => lw.bleed_chance += ev,
+                            ModKey::PhysicalLeech => {
+                                lw.physical_leech
+                                    [usize::from((*req & TagMask::MANA) != TagMask::NONE)] += ev
+                            }
                             ModKey::Penetration => DamageType::ALL
                                 .into_iter()
                                 .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
@@ -1662,13 +1686,11 @@ fn resolve_5elem_hit(
             chance
         }
     };
-    let crit_factor = if build.scenario.apply_crit_average && pre_crit > 0.0 {
-        1.0 + pre_crit * (crit_mult - 1.0)
-    } else {
-        1.0
-    };
-
-    let enemy_armour = snap.enemy_armour;
+    let mut dealt = hit::DamageTaken::default();
+    if build.scenario.apply_crit_average {
+        dealt.crit = pre_crit;
+    }
+    let crit_factor = 1. + dealt.crit * (crit_mult - 1.);
     let mark_scale = snap
         .has_cond(ConditionKey::EnemyMarked)
         .then(|| p.mult(ModKey::MarkEffect, TagMask::MARK));
@@ -1677,8 +1699,7 @@ fn resolve_5elem_hit(
         .copied()
         .fold(f64::INFINITY, f64::min);
 
-    let (mut damaging_hit, mut damaging_min, mut damaging_max, mut total_hit) =
-        ([0.0_f64; 5], [0.0_f64; 5], [0.0_f64; 5], 0.0_f64);
+    let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();
         if post_min[i] <= 0.0 && post_max[i] <= 0.0 {
@@ -1712,15 +1733,14 @@ fn resolve_5elem_hit(
         });
         let dt_taken_mult = (1. + (taken + mark) / 100.).max(0.) * more;
 
-        let mitigated = if dt == DamageType::Physical {
+        if local.is_none() && build.deals_no_hit_damage {
+            continue;
+        }
+        let (normal, critical) = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
             let ign_pdr = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
             let mitigate = |hit| hit * (1. - snap.enemy_pdr(hit) * (1. - ign_pdr)) * phys_res;
-            if build.scenario.apply_crit_average && pre_crit > 0. && enemy_armour > 0. {
-                (1. - pre_crit) * mitigate(hit_scaled) + pre_crit * mitigate(hit_scaled * crit_mult)
-            } else {
-                mitigate(hit_scaled) * crit_factor
-            }
+            (mitigate(hit_scaled), mitigate(hit_scaled * crit_mult))
         } else {
             let is_elem = matches!(
                 dt,
@@ -1755,29 +1775,26 @@ fn resolve_5elem_hit(
             if is_elem && p.flag(FlagId::IgnorePositiveElemRes, dt_ctx) {
                 res_eff = res_eff.min(0.0);
             }
-            if is_elem
-                && build.scenario.apply_crit_average
-                && pre_crit > 0.0
-                && res_eff > 0.0
+            let normal = hit_scaled * (1. - res_eff / 100.);
+            let crit = if is_elem
+                && dealt.crit > 0.
+                && res_eff > 0.
                 && p.flag(FlagId::CritIgnorePositiveElemRes, dt_ctx)
             {
-                let nc = hit_scaled * (1.0 - res_eff / 100.0);
-                let cr = hit_scaled * crit_mult;
-                (1.0 - pre_crit) * nc + pre_crit * cr
+                hit_scaled
             } else {
-                hit_scaled * (1.0 - res_eff / 100.0) * crit_factor
-            }
+                normal
+            };
+            (normal, crit * crit_mult)
         };
-        total_hit += (mitigated * dt_taken_mult).max(0.0);
+        dealt.normal[i] = (normal * dt_taken_mult).max(0.);
+        dealt.critical[i] = (critical * dt_taken_mult).max(0.);
     }
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
     hit::ResolvedHit {
-        avg_hit: if local.is_none() && build.deals_no_hit_damage {
-            0.0
-        } else {
-            total_hit * hit_chance
-        },
+        avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
+        dealt,
         damaging_hit,
         damaging_min,
         damaging_max,
@@ -1794,6 +1811,7 @@ fn stage3_hand_hits(
     snap: &StatSnapshot,
     usage: &SkillUse,
     default_ctx: TagMask,
+    row: &mut BTreeMap<String, f64>,
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
     let freeze_buildup_base = p.buildup(default_ctx, TagMask::FREEZE);
@@ -1810,21 +1828,18 @@ fn stage3_hand_hits(
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
-    let eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| HandHit {
-        slot: w.slot,
-        hit: resolve_5elem_hit(
-            build,
-            actors,
-            snap,
-            w,
-            build_skill_ctx(build, (!is_spell).then_some(w.slot)),
-            mult,
-            None,
-        ),
-        local_aps: aps,
-        local_bleed_chance: w.lw.bleed_chance,
-        ignore_poison_cap: w.ignore_poison_cap,
-        base_poison_dps: w.base_poison_dps,
+    let mut eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| {
+        let ctx = build_skill_ctx(build, (!is_spell).then_some(w.slot));
+        let hit = resolve_5elem_hit(build, actors, snap, w, ctx, mult, None);
+        p.on_damage(ctx, w, hit.dealt, row);
+        HandHit {
+            slot: w.slot,
+            hit,
+            local_aps: aps,
+            local_bleed_chance: w.lw.bleed_chance,
+            ignore_poison_cap: w.ignore_poison_cap,
+            base_poison_dps: w.base_poison_dps,
+        }
     };
     let hands = if let Some(sp) = &build.spell_base {
         let m = [

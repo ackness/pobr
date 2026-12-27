@@ -168,6 +168,8 @@ fn try_condition_suffix(
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
         (&["_while_leeching"], Cond(C::WhileLeeching, false)),
+        (&["_while_life_leeching"], Cond(C::WhileLifeLeeching, false)),
+        (&["_while_energy_shield_leeching"], Cond(C::WhileEsLeeching, false)),
         (&["_while_mana_leeching"], Cond(C::WhileManaLeeching, false)),
         (&["_when_on_low_life", "_while_on_low_life", "_on_low_life"], Cond(C::OnLowLife, false)),
         (&["_when_not_on_full_life", "_while_not_on_full_life"], Cond(C::OnFullLife, true)),
