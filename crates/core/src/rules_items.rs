@@ -688,6 +688,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("cannot_break_armour", K::Flag(F::CannotBreakArmour), FLAG, TM::NONE),
         ("skill_effect_duration_is_sundered_armour_duration", K::Flag(F::SunderDuration), FLAG, TM::NONE),
         ("physical_damage_is_lucky", K::Flag(F::LuckyDamage), FLAG, TM::PHYS),
+        ("treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::InvertResChance, PERCENT, TM::ELEM),
         ("critical_strikes_ignore_positive_elemental_resistances", K::Flag(F::CritIgnorePositiveElemRes), FLAG, TM::ELEM),
         ("gain_%_of_damage_as_physical_per_20_life_cost_up_to_40_%", K::LifeCostDamagePct, INC, TM::NONE),
         ("attack_added_physical_damage_%_of_life_cost", K::LifeCostDamagePct, PERCENT, TM::ATTACK),
@@ -798,6 +799,9 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
 
 #[rustfmt::skip]
 fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg.register_single("treat_frozen_enemy_monster_resistances_as_inverted", vec![
+        modifier(T::Player, K::InvertResChance, PERCENT, TM::ELEM, TM::NONE, ValueExpr::Const(100.), vec![Tag::Cond(C::EnemyFrozen, false)]),
+    ])?;
     reg_conditions(reg, T::Player, &[
         ("charm_gain_onslaught_during_effect", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::CharmActive),
         ("gain_onslaught_for_4_seconds_on_minion_death", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::Within(V::SecondsSinceMinionDeath, 4)),

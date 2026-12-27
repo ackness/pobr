@@ -541,10 +541,10 @@ impl BuffInput {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
         }
-        let mut charged_repeats = 0.;
+        let mut barrage_repeats = 0.;
         if let Some(per) = self.barrage_per_charge {
             let (charges, double, left) = p.charge_use(TagMask::FRENZY);
-            charged_repeats = charges * per * (1. + double);
+            barrage_repeats = charges * per * (1. + double);
             put("expected_charges_left", left);
         }
         if let Some(remnants) = &self.remnants {
@@ -560,7 +560,7 @@ impl BuffInput {
             snap,
             &mut row,
         );
-        snap.charged_repeats += charged_repeats;
+        snap.barrage_repeats += barrage_repeats;
         gate.modeled_slots += l.count;
         gate.no_combat_slots += l.cosmetic;
         row

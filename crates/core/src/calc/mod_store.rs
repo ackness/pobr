@@ -69,7 +69,7 @@ pub(crate) struct StatSnapshot {
     pub blind_penalty: f64,
     pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
-    pub charged_repeats: f64,
+    pub barrage_repeats: f64,
     pub ancestral_bonus: f64,
 }
 

@@ -674,6 +674,15 @@ pub(crate) fn evaluate_pipeline(
     }
     snap.consume_charges(&actors.mods, &build.active_skill_types, &resolved);
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
+    snap.barrage_repeats = if crate::resolve::has_ci(&build.active_skill_types, "Barrageable") {
+        let p = actors.mods.view(TargetSel::Player, &snap);
+        (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
+    } else {
+        0.
+    };
+    if snap.barrage_repeats > 0. {
+        snap.conditions.insert(ConditionKey::EmpoweredAttack);
+    }
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(ctx, build.can_hit(), &mut skill_use);
     snap.impact = player.impact(
@@ -1858,41 +1867,9 @@ fn resolve_5elem_hit(
             };
             (mitigate(hit_scaled), mitigate(hit_scaled * crit_mult))
         } else {
-            let is_elem = matches!(
-                dt,
-                DamageType::Fire | DamageType::Cold | DamageType::Lightning
-            );
-            let raw_res = p.target_resist(e, build, skill_ctx, dt);
-            let mut res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
-                (-raw_res).clamp(-200.0, 90.0)
-            } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
-                0.0
-            } else {
-                let pen_floor = if is_elem && p.flag(FlagId::ElemPenBelowZero, dt_ctx) {
-                    -50.0
-                } else {
-                    0.0
-                };
-                hit::apply_penetration_floor(
-                    raw_res,
-                    p.eval(ModKey::Penetration, dt_ctx, 0.0) + hand.lw.pen[i],
-                    pen_floor,
-                )
-            };
-            if is_elem && p.flag(FlagId::IgnorePositiveElemRes, dt_ctx) {
-                res_eff = res_eff.min(0.0);
-            }
-            let normal = hit_scaled * (1. - res_eff / 100.);
-            let crit = if is_elem
-                && dealt.crit > 0.
-                && res_eff > 0.
-                && p.flag(FlagId::CritIgnorePositiveElemRes, dt_ctx)
-            {
-                hit_scaled
-            } else {
-                normal
-            };
-            (normal, crit * crit_mult)
+            let res = p.target_resist(e, build, skill_ctx, dt);
+            let (normal, critical) = p.resist_multipliers(dt_ctx, dt, res, hand.lw.pen[i]);
+            (hit_scaled * normal, hit_scaled * crit_mult * critical)
         };
         dealt.normal[i] = (normal * dt_taken_mult).max(0.);
         dealt.critical[i] = (critical * dt_taken_mult).max(0.);
@@ -2005,16 +1982,8 @@ fn stage3_hand_hits(
     } else {
         1.0
     };
-    let barrage_mult = if crate::resolve::has_ci(&build.active_skill_types, "Barrageable") {
-        let repeats = (p.base(ModKey::BarrageRepeats, default_ctx) + snap.charged_repeats).max(0.0);
-        if repeats > 0.0 {
-            1.0 + repeats * p.more(ModKey::BarrageRepeatDamage, default_ctx).max(0.0)
-        } else {
-            1.0
-        }
-    } else {
-        1.0
-    };
+    let barrage_mult =
+        1. + snap.barrage_repeats * p.more(ModKey::BarrageRepeatDamage, default_ctx).max(0.);
 
     let cold: f64 = hands.iter().map(|h| h.hit.damaging_hit[2]).sum();
     let freeze_buildup = if cold > 0. {

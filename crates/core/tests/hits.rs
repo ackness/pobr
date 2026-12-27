@@ -1393,10 +1393,7 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
     xbow.skill_reload_time_ms = Some(1000.0);
     assert_metrics(xbow, [(CombinedAps, 1.0 / 1.5)]);
 
-    // ExposureEffect + InvertEnemyRes (Rakiata's Flow) + IgnoreEnemyRes:
-    // 100 fire dmg vs 50% enemy fire resist:
-    //  - With -20% exposure + 50% increased exposure effect -> -30% -> net 20% res -> 80 dmg.
-    //  - With InvertEnemyRes (vs 50% res, no exposure) -> -50% res -> 150 dmg.
+    // Exposure changes the target's resistance. Inversion is rolled per eligible hit.
     let mut fire = fire_spell();
     fire.scenario.enemy_resists = [0.0, 50.0, 0.0, 0.0, 0.0];
     let mut exposed = fire.clone();
@@ -1404,10 +1401,36 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
     add_stat(&mut exposed, "exp", "exposure_effect_+%", 50.0);
     assert_hit(exposed, 80.0);
 
-    let invert =
-        "empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance";
-    add_stat(&mut fire, "rakiata", invert, 100.0);
-    assert_hit(fire, 150.0);
+    for (id, value, condition) in [
+        (
+            "empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance",
+            100.,
+            ConditionKey::EmpoweredAttack,
+        ),
+        (
+            "treat_frozen_enemy_monster_resistances_as_inverted",
+            1.,
+            ConditionKey::EnemyFrozen,
+        ),
+    ] {
+        let mut b = fire.clone();
+        add_stat(&mut b, "invert", id, value);
+        assert_hit(b.clone(), 50.);
+        b.scenario.conditions.insert(condition);
+        assert_hit(b, 150.);
+    }
+    let chance = "treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance";
+    add_stat(&mut fire, "weakspot", chance, 15.);
+    assert_hit(fire.clone(), 65.);
+    add_stat(
+        &mut fire,
+        "penetration",
+        "base_penetrate_elemental_resistances_%",
+        20.,
+    );
+    assert_hit(fire.clone(), 0.85 * 70. + 0.15 * 150.);
+    fire.scenario.enemy_resists[1] = -50.;
+    assert_hit(fire, 0.85 * 150. + 0.15 * 70.);
 
     // ArmourAppliesToElem + partial ManaBeforeLife + Deflection strictly raise FireMaxHit / EHP.
     let mut survival = BuildSpec {
@@ -2274,6 +2297,12 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     shot.skill_level = Some(level_20("IceShotPlayer"));
     shot.active_buffs.push(level_20(barrage));
     let q0 = run(shot.clone());
+    let empowered = |mut b: BuildSpec| {
+        let base = run(b.clone()).metrics[&MainHandAvgHit];
+        add_stat(&mut b, "bonus", "empowered_attack_damage_+%", 100.);
+        run(b).metrics[&MainHandAvgHit] / base
+    };
+    approx(empowered(shot.clone()), 2.);
     shot.active_buff_qualities.push(level_20(barrage));
     let q20 = run(shot.clone());
     shot.scenario.vars.insert(ScenarioVar::FrenzyCharges, 3.0);
@@ -2295,6 +2324,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     // ShieldWallPlayer is NOT Barrageable -> Barrage must NOT multiply its DPS.
     let mut wall = shield_wall(BASIC_SHIELD);
     wall.active_buffs.push(level_20(barrage));
+    approx(empowered(wall.clone()), 1.);
     approx(mult(&run(wall)), 1.0);
 
     // Point Blank on IceShotPlayer (Projectile) at 2.0m (20 units) gives full +20% more vs 7.0m (70 units).

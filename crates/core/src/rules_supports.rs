@@ -186,7 +186,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
-        ("empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::Flag(F::InvertEnemyRes), FLAG, TM::ELEM),
         ("inflict_exposure_for_x_ms_on_ignite", K::ExposureDuration, MILLISECONDS, TM::IGNITE),
         ("inflict_exposure_for_x_ms_on_shock", K::ExposureDuration, MILLISECONDS, TM::SHOCK),
         ("support_apply_exposure_for_X_ms_on_freeze", K::ExposureDuration, MILLISECONDS, TM::FREEZE),
@@ -348,6 +347,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     reg_conditions(reg, T::SupportedSkill, &[
+        ("empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::InvertResChance, PERCENT, TM::ELEM, C::EmpoweredAttack),
         ("support_executioner_damage_+%_final_while_on_low_life", K::Damage, MORE, TM::NONE, C::OnLowLife),
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::Damage, MORE, TM::NONE, C::EnemyLowLife),
         ("culling_strike_vs_rare_or_unique_enemy", K::Flag(F::CullingStrike), FLAG, TM::NONE, C::EnemyRareOrUnique),

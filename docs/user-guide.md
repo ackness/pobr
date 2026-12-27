@@ -36,6 +36,8 @@ In **Tree → Jewels**, Prism of Belief follows the named gem when you switch sk
 
 In **Config**, choose a preset or edit the enemy stats. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
 
+For hits that can invert elemental resistance, each outcome applies penetration and its floor independently. Calcs shows their weighted average. Rakiata’s Flow requires an empowered attack. Barrage empowers only attacks it can repeat.
+
 In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook boons or choose one effect per quest. Imported choices use the same controls. PoB2 configuration sets default omitted campaign checkboxes to on when the tree has no reward nodes. Clearing the tree preserves these rewards.
 
 In **Config**, leave an elapsed time blank until the event occurs. Enter `0` for an event now. With Abyssal Wasting on hit, leave **Since your last hit on this target** blank to inspect the first hit. Enter a value under six seconds for a subsequent hit. Blind affects both the enemy’s accuracy and its evasion.

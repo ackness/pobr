@@ -287,6 +287,45 @@ impl super::ModView<'_> {
         }
     }
 
+    /// Invert before penetration. A penetration floor or critical bypass can affect one roll only.
+    pub(super) fn resist_multipliers(
+        self,
+        ctx: T,
+        kind: DamageType,
+        res: f64,
+        local_pen: f64,
+    ) -> (f64, f64) {
+        if self.flag(F::IgnoreEnemyRes, ctx) {
+            return (1., 1.);
+        }
+        let elem = kind != DamageType::Chaos;
+        let pen = self.eval(K::Penetration, ctx, 0.) + local_pen;
+        let floor = if elem && self.flag(F::ElemPenBelowZero, ctx) {
+            -50.
+        } else {
+            0.
+        };
+        let chance = if elem {
+            (self.base(K::InvertResChance, ctx) / 100.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let a = apply_penetration_floor(res, pen, floor);
+        let b = apply_penetration_floor(-res, pen, floor);
+        let damage = |cap: f64| 1. - ((1. - chance) * a.min(cap) + chance * b.min(cap)) / 100.;
+        let normal = if elem && self.flag(F::IgnorePositiveElemRes, ctx) {
+            damage(0.)
+        } else {
+            damage(90.)
+        };
+        let crit = if elem && self.flag(F::CritIgnorePositiveElemRes, ctx) {
+            damage(0.)
+        } else {
+            normal
+        };
+        (normal, crit)
+    }
+
     /// Distance affects the hit check, never the character's rating for other bonuses.
     pub(super) fn accuracy_at_range(self, rating: f64, penalty: f64) -> f64 {
         let t = ((self.snap.enemy_distance.unwrap_or_default() - 20.) / 70.).clamp(0., 1.);
