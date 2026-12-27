@@ -191,6 +191,9 @@ pub struct BuildSpec {
     pub allocated_passives: Vec<u32>,
     pub equipped_bases: Vec<(SlotKind, String)>,
     pub skill_level: Option<(String, u16)>,
+    /// Equipped active gems in this weapon set, excluding skills granted by items and passives.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub socketed_skills: Vec<String>,
     /// Socketed gem whose level a support-granted skill copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_parent: Option<String>,
@@ -301,6 +304,7 @@ impl Default for BuildSpec {
             allocated_passives: Vec::new(),
             equipped_bases: Vec::new(),
             skill_level: None,
+            socketed_skills: Vec::new(),
             skill_parent: None,
             skill_quality: 0,
             skill_corrupted: false,

@@ -47,44 +47,8 @@ mod hits;
 mod links;
 mod remnants;
 
-enum Cycle {
-    Stages(Option<crate::ScenarioVar>, f64, Option<f64>),
-    Shrouds(f64),
-    Wither(f64),
-    Storm(f64),
-}
-
-impl Cycle {
-    fn take(stats: &mut BTreeMap<&str, f64>) -> Option<Self> {
-        use crate::ScenarioVar::{ScavengedPlatingStacks, WindDancerStacks};
-        #[rustfmt::skip]
-        let stages = [
-            ("wind_dancer_maximum_number_of_stages", Some(WindDancerStacks), Some("wind_dancer_stages_gained_every_x_ms")),
-            ("maximum_number_of_arctic_armour_stationary_stacks", None, Some("base_active_skill_buff_stack_gain_frequency_ms")),
-            ("scavenged_plating_maximum_stacks_display", Some(ScavengedPlatingStacks), None),
-        ];
-        for (limit, var, clock) in stages {
-            if let Some(&max) = stats.get(limit)
-                && max > 0.
-            {
-                let ms = match clock {
-                    Some(id) => Some(stats.remove(id)?),
-                    None => None,
-                };
-                stats.remove(limit);
-                return Some(Self::Stages(var, max, ms));
-            }
-        }
-        let mut take = |id: &str| match stats.get(id) {
-            Some(n) if *n > 0. => stats.remove(id),
-            _ => None,
-        };
-        take("ghost_dance_max_stacks")
-            .map(Self::Shrouds)
-            .or_else(|| take("skill_withering_presence_frequency_ms").map(Self::Wither))
-            .or_else(|| take("herald_of_thunder_storm_max_hits").map(Self::Storm))
-    }
-}
+mod stages;
+use stages::Cycle;
 
 pub(crate) struct BuffInput {
     pub(super) id: String,
@@ -234,14 +198,6 @@ impl BuffInput {
                 .get("base_temporal_chains_other_buff_time_passed_+%_to_apply")
                 .map(|v| -*v),
         })
-    }
-
-    pub(crate) fn cap_stages(&self, scenario: &mut crate::ScenarioInput) {
-        if let Some(Cycle::Stages(Some(var), max, _)) = self.cycle
-            && let Some(n) = scenario.vars.get_mut(&var)
-        {
-            *n = n.floor().clamp(0., max.max(0.));
-        }
     }
 
     pub(super) fn bind_global(&mut self, slot: &StatSlot) -> bool {
@@ -510,28 +466,11 @@ impl BuffInput {
             put(key, seconds);
         }
         if let Some(cycle) = &self.cycle {
-            let mut stages = |max: f64, delay: Option<f64>| {
-                put("max_stacks", max);
-                if let Some(seconds) = delay {
-                    if matches!(cycle, Cycle::Stages(..)) {
-                        put("stack_interval_seconds", seconds);
-                    }
-                    put("time_to_max_stacks_seconds", max * seconds);
-                }
-            };
-            match *cycle {
-                Cycle::Shrouds(n) => stages(n, cooldown.seconds),
-                Cycle::Stages(_, n, time) => stages(n, time.map(|ms| ms / 1000.)),
-                Cycle::Storm(n) => put("storm_hits", n),
-                Cycle::Wither(ms) => {
-                    let duration = self.duration.unwrap_or_default() * p.duration_mult(tags);
-                    put("stack_interval_seconds", ms / 1000.);
-                    put(
-                        "peak_withered_stacks",
-                        (duration / ms).ceil().min(super::WITHER_LIMIT),
-                    );
-                }
-            }
+            cycle.project(
+                cooldown.seconds,
+                self.duration.unwrap_or_default() * p.duration_mult(tags),
+                &mut put,
+            );
         }
         if let Some(ground) = &l.ground {
             put("curse_zone_limit", ground.limit);

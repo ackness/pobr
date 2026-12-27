@@ -12,6 +12,27 @@ use crate::rules_items::{
 use crate::types::DamageType as D;
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
+    // The green template grants maximum ES despite the legacy delay stat name.
+    #[rustfmt::skip]
+    let motes = [
+        ("gem_barrier_red_grants_maximum_life_+%", K::Life, V::StrengthMotes),
+        ("gem_barrier_blue_grants_life_regeneration_rate_+%", K::LifeRegen, V::IntelligenceMotes),
+        ("gem_barrier_blue_grants_mana_regeneration_rate_+%", K::ManaRegen, V::IntelligenceMotes),
+        ("gem_barrier_green_grants_energy_shield_delay_-%", K::EnergyShield, V::DexterityMotes),
+        ("gem_barrier_green_grants_evasion_rating_+%", K::Evasion, V::DexterityMotes),
+        ("gem_barrier_green_grants_physical_damage_reduction_rating_+%", K::Armour, V::DexterityMotes),
+    ];
+    for (id, key, var) in motes {
+        let op = mt(
+            T::Player,
+            key,
+            M::Inc,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::per_var(var, 1.)],
+        );
+        reg.register_input(id, var, op)?;
+    }
     for (action, mask) in [
         ("action", TM::NONE),
         ("spells", TM::SPELL),
@@ -320,12 +341,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_grants_%_of_physical_hit_damage_you_deal_causes_additional_blood_loss", K::AilmentEffect, INC, TM::BLEED),
         ("skill_grants_leech_%_blood_loss_of_target_on_kill", K::LifeLeechAmount, INC, TM::LIFE),
         ("skill_grants_leech_life_equal_to_%_blood_loss_consumed", K::LifeLeechAmount, INC, TM::LIFE),
-        ("gem_barrier_red_grants_maximum_life_+%", K::Life, INC, TM::NONE),
-        ("gem_barrier_blue_grants_life_regeneration_rate_+%", K::LifeRegen, INC, TM::NONE),
-        ("gem_barrier_blue_grants_mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE),
-        ("gem_barrier_green_grants_energy_shield_delay_-%", K::EsRechargeDelay, (M::Inc, U::NegatedPercent), TM::NONE),
-        ("gem_barrier_green_grants_evasion_rating_+%", K::Evasion, INC, TM::NONE),
-        ("gem_barrier_green_grants_physical_damage_reduction_rating_+%", K::Armour, INC, TM::NONE),
         ("skill_mana_degeneration_per_minute", K::ManaDegenPct, PER_MINUTE, TM::NONE),
         ("base_spell_critical_strike_chance_override_permyriad", K::BaseCritChance, (M::Override, U::Permyriad), TM::SPELL),
         ("body_armour_grants_x_maximum_life_+%", K::Life, INC, TM::NONE),

@@ -27,16 +27,22 @@ function groupEffects(group: Group, catalog: CatalogIndex | null) {
   return { buffs, links, owner, reservation };
 }
 
+export function socketedSkills(groups: readonly ParsedSkillGroup[], set = 1) {
+  return groups.flatMap((group) => group.enabled && !group.source && group.sets?.[set - 1] !== false
+    ? group.gems.filter((g) => g.enabled && !g.isSupport && g.skillId).map((g) => g.skillId)
+    : []);
+}
+
 // Only replace group-owned entries, preserving manual buffs and untouched group order.
 function syncGroupBuffsToBuild(
-  prev: BuildSpec, before: Group, after: Group, groups: readonly ParsedSkillGroup[], catalog: CatalogIndex | null,
+  prev: BuildSpec, before: Group, after: Group, groups: readonly ParsedSkillGroup[], catalog: CatalogIndex | null, set = 1,
 ): BuildSpec {
   const old = groupEffects(before, catalog);
   const next = groupEffects(after, catalog);
   const ids = new Set([...old.buffs, ...next.buffs].map((g) => g.skillId));
-  if (!ids.size && !old.reservation && !next.reservation) return prev;
+  const build = { ...prev, socketed_skills: socketedSkills(groups, set) };
+  if (!ids.size && !old.reservation && !next.reservation) return build;
 
-  const build = { ...prev };
   const quality = new Map<string, number>();
   const corrupted = new Set(prev.corrupted_buffs);
   function update(id: string, gem?: ParsedGemMeta) {
@@ -193,7 +199,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
       updateStage((stage) => {
         const nextGroups = [...(stage.skillGroups ?? []), grp];
         const shouldActivate = !stage.activeSkillGroupId || !stage.build.skill_level;
-        const build = syncGroupBuffsToBuild(stage.build, null, grp, nextGroups, catalog);
+        const build = syncGroupBuffsToBuild(stage.build, null, grp, nextGroups, catalog, stage.activeWeaponSet);
         return {
           ...stage,
           skillGroups: nextGroups,
@@ -215,7 +221,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         const skillGroups = next
           ? groups.map((g) => g === old ? next : g)
           : groups.filter((g) => g !== old);
-        let build = syncGroupBuffsToBuild(stage.build, old, next, skillGroups, catalog);
+        let build = syncGroupBuffsToBuild(stage.build, old, next, skillGroups, catalog, stage.activeWeaponSet);
         const hasSquire = (g: ParsedSkillGroup) => g.enabled &&
           g.gems.some((gem) => gem.enabled && gem.skillId === "SquireCompanionPlayer");
         if (hasSquire(old) && !skillGroups.some(hasSquire) && !build.squire_weapons?.length) {

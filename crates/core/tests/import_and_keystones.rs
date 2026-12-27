@@ -2892,6 +2892,55 @@ fn remnant_generation_is_not_an_attack_or_a_pickup() {
 }
 
 #[test]
+fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
+    use ScenarioVar::{DexterityMotes, IntelligenceMotes, StrengthMotes};
+    let Some((pack, decoder)) = load_pack() else {
+        return;
+    };
+    let xml = build_xml(
+        90,
+        "Mercenary",
+        r#"<Skills><Skill>
+        <Gem skillId="SunderPlayer" level="20"/><Gem skillId="SupportAddedFireDamagePlayer"/>
+        </Skill><Skill><Gem skillId="GhostDancePlayer" level="20"/>
+        <Gem skillId="ArcticArmourPlayer" level="20" enabled="false"/></Skill>
+        <Skill source="Item:1"><Gem skillId="IceShotPlayer" level="20"/></Skill></Skills>"#,
+    );
+    let gems = import_xml(&xml, &pack, &decoder).build.socketed_skills;
+    assert_eq!(gems, ["SunderPlayer", "GhostDancePlayer"]);
+    let id = "VirtuousBarrierPlayer";
+    let mut b = BuildSpec {
+        base_es: 100.,
+        base_armour: 200.,
+        socketed_skills: gems,
+        allocated_passives: vec![11641],
+        active_buffs: vec![level_20(id)],
+        ..Default::default()
+    };
+    let metrics = &[MaxLife, MaxEs, Armour, ManaRegen, EsRechargeDelay];
+    let run = |b| eval_pack(&pack, b, metrics);
+    let empty = run(b.clone());
+    assert_reason(&empty, "missing_scenario_input:strength_motes");
+    let counts = [
+        (StrengthMotes, 9.),
+        (DexterityMotes, 9.),
+        (IntelligenceMotes, 0.),
+    ];
+    b.scenario.vars.extend(counts);
+    let full = run(b.clone());
+    assert_complete(&full);
+    for (key, value) in [(MaxLife, 1100.), (MaxEs, 120.), (Armour, 240.)] {
+        approx(full.metrics[&key], value);
+    }
+    for key in [ManaRegen, EsRechargeDelay] {
+        assert_eq!(empty.metrics[&key], full.metrics[&key]);
+    }
+    b.socketed_skills.push("SupportKnockbackPlayer".into());
+    assert_reason(&run(b), "unknown_secondary_skill");
+    approx(full.buff_stats[id]["stack_interval_seconds"], 1.525);
+}
+
+#[test]
 fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     let Some(pack) = common::load_pack() else {
         return;

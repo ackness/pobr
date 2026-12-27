@@ -145,6 +145,10 @@ impl BuildMeta {
 
             // A meta gem can own a reservation even when its socketed curses own the buffs.
             let active = || group.enabled(false).filter(|g| !g.skill_id.is_empty());
+            if group.source.as_deref().is_none_or(str::is_empty) {
+                b.socketed_skills
+                    .extend(active().map(|g| g.skill_id.clone()));
+            }
             let owner = active().next().filter(|_| {
                 group.enabled(true).any(|s| {
                     pack.and_then(|p| p.primary_skill_set(&s.skill_id))

@@ -68,9 +68,6 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_grants_leech_%_blood_loss_of_target_on_kill|skill_grants_leech_life_equal_to_%_blood_loss_consumed|",
     "archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost|",
     "pyromantic_pact_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost|",
-    "gem_barrier_red_grants_maximum_life_+%|gem_barrier_blue_grants_life_regeneration_rate_+%|",
-    "gem_barrier_blue_grants_mana_regeneration_rate_+%|gem_barrier_green_grants_energy_shield_delay_-%|",
-    "gem_barrier_green_grants_evasion_rating_+%|gem_barrier_green_grants_physical_damage_reduction_rating_+%|",
     "skill_mana_degeneration_per_minute|",
     "empower_barrage_base_number_of_barrage_repeats|",
     "empower_barrage_damage_-%_final_with_repeated_projectiles|",
@@ -210,6 +207,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.equipped_bases.is_empty()
         || !build.flask_quality.is_empty()
         || build.skill_level.is_some()
+        || !build.socketed_skills.is_empty()
         || build.skill_parent.is_some()
         || build.skill_quality > 0
         || build.skill_set_index > 0
@@ -803,7 +801,7 @@ impl BuffBonus<'_> {
     }
 }
 
-fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
+pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
     let mut sum = 0.0_f64;
     packets.retain_mut(|pkt| {
         let had = !pkt.slots.is_empty();
@@ -2425,10 +2423,10 @@ impl<'a> ResolveCtx<'a> {
             }
             local.curse_inc = curse_effect + bonus.curse;
             let ground = local.ground.is_some();
-            if let Some(input) =
+            if let Some(mut input) =
                 BuffInput::new(ss, lv_rec, q, &mut all_stats, local, pack, self.registry)
             {
-                input.cap_stages(&mut self.out.scenario);
+                input.cap_stages(self.out, pack, self.unsup);
                 buffs.push(input);
             }
             if inactive_banner {
@@ -2505,7 +2503,9 @@ impl<'a> ResolveCtx<'a> {
                         "generate_x_charges_for_any_flask_per_minute",
                         val,
                     ));
-                } else if DIRECT_BUFF_STATS.split('|').any(|k| k == sid) {
+                } else if sid.starts_with("gem_barrier_")
+                    || DIRECT_BUFF_STATS.split('|').any(|k| k == sid)
+                {
                     if sid == "trinity_damage_+%_final_to_grant_per_50_resonance"
                         && let Some(v) = target.vars.get_mut(&V::TrinityResonance)
                     {

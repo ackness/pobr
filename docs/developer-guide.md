@@ -54,6 +54,8 @@ The Worker accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/ap
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 
+For Virtuous Barrier, `socketed_skills` lists the enabled active gems on this weapon set. Exclude supports and skills granted by items or passives. Each single-attribute gem adds two to its Mote limit. Other gems add one to each required attribute. Set `strength_motes`, `dexterity_motes` and `intelligence_motes` in `scenario.vars` for the observed counts.
+
 Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
 
 An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
