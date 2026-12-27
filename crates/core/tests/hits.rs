@@ -1137,6 +1137,46 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
 }
 
 #[test]
+fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
+    let Some(pack) = load_pack() else { return };
+    let mut shot = physical(100.);
+    shot.skill_level = Some(level_20("IceShotPlayer"));
+    let hit = pack_metric(&pack, shot.clone(), MainHandAvgHit);
+    for (support, gain, cost, refund) in [
+        ("SupportChargedShotsPlayer", 0.3, 44., 44.),
+        ("SupportChargedShotsPlayerTwo", 0.6, 48., 0.),
+    ] {
+        let mut b = with_support(shot.clone(), support);
+        for (n, frequency) in [(0., 1. / 3.), (2., 0.), (3., 1.), (6., 1.)] {
+            b.scenario.vars.insert(ScenarioVar::ShotNumber, n);
+            let r = assert_pack_hit(&pack, b.clone(), hit * (1. + gain * frequency));
+            approx(r.skill_use["mana_cost"], cost);
+            approx(
+                *r.skill_use.get("mana_recovered_on_use").unwrap_or(&0.),
+                refund * frequency,
+            );
+        }
+        add_stat(&mut b, "blood", "keystone_blood_magic", 1.);
+        let r = assert_pack_hit(&pack, b, hit * (1. + gain));
+        approx(r.skill_use["mana_cost"], 0.);
+        approx(*r.skill_use.get("mana_recovered_on_use").unwrap_or(&0.), 0.);
+    }
+    let period = "support_charged_shots_applies_every_X_shots";
+    let gain = "support_charged_shots_%_damage_to_gain_as_lightning";
+    let cycle = |n| physical_with(100., "cycle", &[(period, n), (gain, 60.)]);
+    assert_hit(cycle(4.), 115.);
+    let mut split = physical_with(100., "a", &[(period, 3.)]);
+    add_stat(&mut split, "b", gain, 60.);
+    let mut invalid = cycle(3.);
+    invalid.scenario.vars.insert(ScenarioVar::ShotNumber, 1.5);
+    for b in [split, cycle(0.), invalid] {
+        let r = eval_build(b, &[MainHandAvgHit]);
+        approx(r.metrics[&MainHandAvgHit], 100.);
+        assert_unsupported_stats(&r, &[period, gain]);
+    }
+}
+
+#[test]
 fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
     use ScenarioVar::*;
     let Some(pack) = load_pack() else { return };

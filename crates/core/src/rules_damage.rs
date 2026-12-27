@@ -192,7 +192,7 @@ fn transfer(
         window_ms,
         is_gain,
         exc: TM::NONE,
-        pct_slot: 0,
+        expr: ValueExpr::Slot(0),
     }
 }
 
@@ -323,7 +323,6 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
     let unholy_might = || vec![Tag::Cond(C::OnLowMana, true), Tag::Scale(30.)];
     #[rustfmt::skip]
     let gains = [
-        ("support_charged_shots_%_damage_to_gain_as_lightning", T::SupportedSkill, TM::ATTACK, None, D::Lightning, vec![]),
         ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", T::Enemy, TM::NONE, None, D::Chaos, when(C::EnemyInPresence)),
         ("enemies_in_presence_physical_damage_%_to_gain_as_fire", T::Enemy, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyInPresence)),
         ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),

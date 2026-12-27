@@ -3,6 +3,7 @@
 //! + explicit `Unsupported` / `NoCombatEffect` reporting (zero silent drops).
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 
@@ -417,6 +418,7 @@ pub enum ScenarioVar {
     RedSupportsSocketed,
     GreenSupportsSocketed,
     BlueSupportsSocketed,
+    ShotNumber,
     SkillLifeCost,
     TriggerRate,
     TriggerEventsPerSecond,
@@ -1089,6 +1091,7 @@ pub enum ModKey {
     BaseCost,
     ManaCostToLife,
     ExtraCost,
+    ManaCostRefund,
     SelfHitFromManaCost,
     Buildup,
     EnemyThreshold,
@@ -1218,6 +1221,11 @@ pub enum ValueExpr {
         slot: usize,
         factor: f64,
     },
+    Periodic {
+        slot: usize,
+        period_slot: usize,
+        var: ScenarioVar,
+    },
     CappedPerVar {
         per_slot: usize,
         cap_slot: usize,
@@ -1231,12 +1239,29 @@ pub enum ValueExpr {
 }
 
 impl ValueExpr {
-    pub fn eval(&self, slots: &[StatSlot], lookup_var: impl Fn(ScenarioVar) -> f64) -> f64 {
+    pub fn eval(&self, slots: &[StatSlot], lookup_var: impl Fn(ScenarioVar) -> f64) -> Option<f64> {
         let get = |i: usize| slots.get(i).map_or(0.0, |s| s.value);
-        match *self {
+        Some(match *self {
             Self::Slot(i) => get(i),
             Self::Const(c) => c,
             Self::Scale { slot, factor } => get(slot) * factor,
+            Self::Periodic {
+                slot,
+                period_slot,
+                var,
+            } => {
+                let (n, period) = (lookup_var(var), get(period_slot));
+                if n < 0. || period < 1. || n.fract() != 0. || period.fract() != 0. {
+                    return None;
+                }
+                // No position selected: report the per-use average over a full cycle.
+                get(slot)
+                    * if n == 0. {
+                        period.recip()
+                    } else {
+                        f64::from(n % period == 0.)
+                    }
+            }
             Self::CappedPerVar {
                 per_slot,
                 cap_slot,
@@ -1247,7 +1272,7 @@ impl ValueExpr {
                 per_slot,
                 var,
             } => get(base_slot) + get(per_slot) * lookup_var(var).floor().max(0.0),
-        }
+        })
     }
 }
 
@@ -1315,7 +1340,7 @@ pub enum EffectOp {
         exc: TagMask,
         from: Option<DamageType>,
         to: DamageType,
-        pct_slot: usize,
+        expr: ValueExpr,
         is_gain: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window_ms: Option<BuffWindow>,
@@ -1437,7 +1462,7 @@ impl CoverageGate {
 #[derive(Debug, Clone, Default)]
 pub struct BindingRegistry {
     single: BTreeMap<String, Vec<EffectOp>>,
-    multi: BTreeMap<Vec<String>, Vec<EffectOp>>,
+    multi: BTreeMap<(Reverse<usize>, Vec<String>), Vec<EffectOp>>,
     coupled: BTreeSet<String>,
     owner_grants: BTreeSet<String>,
     required: BTreeMap<String, ScenarioVar>,
@@ -1527,14 +1552,15 @@ impl BindingRegistry {
     ) -> Result<(), String> {
         (stat_ids.len() >= 2).ok_or("multi binding requires at least 2 stat ids")?;
         (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{stat_ids:?}`"))?;
-        if self.multi.contains_key(&stat_ids)
-            || stat_ids.iter().collect::<BTreeSet<_>>().len() != stat_ids.len()
-        {
-            return Err(format!("duplicate multi binding or slot in `{stat_ids:?}`"));
+        // A more specific tuple (e.g. a support tier with a refund) binds first.
+        let key = (Reverse(stat_ids.len()), stat_ids);
+        let ids = &key.1;
+        if self.multi.contains_key(&key) || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(format!("duplicate multi binding or slot in `{ids:?}`"));
         }
-        self.index_owner_grants(&stat_ids, &ops);
-        self.coupled.extend(stat_ids.iter().cloned());
-        self.multi.insert(stat_ids, ops);
+        self.index_owner_grants(ids, &ops);
+        self.coupled.extend(ids.iter().cloned());
+        self.multi.insert(key, ops);
         Ok(())
     }
 
@@ -1600,7 +1626,7 @@ impl BindingRegistry {
         };
         // Consume complete tuples in occurrence order, leaving unmatched rolls for single bindings.
         if paired.len() >= 2 {
-            for (pattern, ops) in &self.multi {
+            for ((_, pattern), ops) in &self.multi {
                 while pattern
                     .iter()
                     .all(|k| paired.get(k.as_str()).is_some_and(|q| !q.is_empty()))

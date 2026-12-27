@@ -1102,6 +1102,16 @@ fn stage2_actor_inputs(
                 build.weapons.iter().any(|w| w.slot == *slot)
             };
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
+        let roll = match &bound.op {
+            EffectOp::Mod { expr, .. } | EffectOp::ConvertOrGain { expr, .. } => {
+                let Some(v) = expr.eval(&bound.slot_values, |v| init_snap.var(v)) else {
+                    reject("invalid_effect_cycle");
+                    continue;
+                };
+                v
+            }
+            _ => 0.,
+        };
         let has_mod = |wanted, tags, same_source: bool| {
             resolved.effects.iter().any(|(_, _, _, e)| {
                 matches!(e.op, EffectOp::Mod { key, req, .. } if key == wanted && req == tags)
@@ -1235,7 +1245,7 @@ fn stage2_actor_inputs(
                         };
                         kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
-                    ModKey::Flag(FlagId::IgnoreInsufficientMana)
+                    ModKey::Flag(FlagId::IgnoreInsufficientMana) | ModKey::ManaCostRefund
                         if *t == TargetSel::SupportedSkill =>
                     {
                         build.skill_costs.is_some()
@@ -1309,7 +1319,7 @@ fn stage2_actor_inputs(
                         continue;
                     }
                 }
-                let val = u.normalize(expr.eval(&bound.slot_values, |v| init_snap.var(v)));
+                let val = u.normalize(roll);
                 // A local proc belongs to the striking weapon. A dual-wield kill needs a hand.
                 let local_proc = *t == TargetSel::SelfItem
                     && matches!(
@@ -1464,12 +1474,7 @@ fn stage2_actor_inputs(
                     rally_ratios.push(eff / 100.0);
                 }
             }
-            EffectOp::ConvertOrGain {
-                target,
-                req,
-                pct_slot,
-                ..
-            } => {
+            EffectOp::ConvertOrGain { target, req, .. } => {
                 let actor = match target {
                     TargetSel::Minion | TargetSel::AlliesInPresence
                         if (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE =>
@@ -1483,7 +1488,7 @@ fn stage2_actor_inputs(
                 mods.add_conversion(
                     actor,
                     &bound.op,
-                    slot_v(*pct_slot),
+                    roll,
                     is_src && *target != TargetSel::BuffOwner,
                 );
             }

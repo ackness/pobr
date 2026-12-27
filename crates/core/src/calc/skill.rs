@@ -303,6 +303,10 @@ impl ModView<'_> {
                         };
                         out.insert("mana_required_to_start".into(), needed);
                     }
+                    let refund = self.base(K::ManaCostRefund, ctx);
+                    if upfront && refund > 0. {
+                        out.insert("mana_recovered_on_use".into(), value * refund / 100.);
+                    }
                     let taken = self.base(K::SelfHitFromManaCost, ctx);
                     if upfront && taken > 0. {
                         out.insert(

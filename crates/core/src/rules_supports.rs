@@ -3,7 +3,7 @@
 use crate::rules::{
     AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
-    TargetSel as T, UnitKind as U,
+    TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::rules_items::{
     FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, reg_all,
@@ -51,7 +51,18 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ancestral_advantage_ancestrally_boost_next_X_attacks_on_consuming_parried", K::BoostsOnParry, FLAT, TM::NONE, None),
         ("ancestral_advantage_cooldown_ms", K::ParryBoostCooldown, MILLISECONDS, TM::NONE, None),
         ("ancestral_advantage_duration_ms", K::ParryBoostDuration, MILLISECONDS, TM::NONE, None),
-    ])
+    ])?;
+    let shot = |slot| ValueExpr::Periodic { slot, period_slot: 0, var: V::ShotNumber };
+    let mut ids = vec!["support_charged_shots_applies_every_X_shots".into(),
+                       "support_charged_shots_%_damage_to_gain_as_lightning".into()];
+    let gain = EffectOp::ConvertOrGain {
+        target: T::SupportedSkill, req: TM::ATTACK, exc: TM::NONE, from: None, to: D::Lightning,
+        expr: shot(1), is_gain: true, window_ms: None, tags: vec![],
+    };
+    reg.register_multi(ids.clone(), vec![gain.clone()])?;
+    ids.push("support_charged_shots_recover_%_mana_cost_on_use".into());
+    let refund = modifier(T::SupportedSkill, K::ManaCostRefund, PERCENT, TM::ATTACK, TM::NONE, shot(2), vec![]);
+    reg.register_multi(ids, vec![gain, refund])
 }
 
 pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -131,7 +142,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             exc: TM::CHANNEL,
             from: None,
             to,
-            pct_slot: 0,
+            expr: ValueExpr::Slot(0),
             is_gain: true,
             window_ms: None,
             tags,
@@ -155,7 +166,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
                 unit: U::Permyriad,
                 req: req | TM::MANA,
                 exc: TM::CHANNEL,
-                expr: crate::ValueExpr::Slot(0),
+                expr: ValueExpr::Slot(0),
                 tags,
             }],
         )?;
@@ -392,7 +403,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             MORE,
             req,
             exc,
-            crate::ValueExpr::Slot(0),
+            ValueExpr::Slot(0),
             vec![],
         )
     };

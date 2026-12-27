@@ -127,7 +127,7 @@ impl LocalBonuses {
                         target: T::Player | T::SupportedSkill,
                         req: TagMask::NONE,
                         exc: TagMask::NONE,
-                        pct_slot: 0,
+                        expr: ValueExpr::Slot(0),
                         ..
                     }
                 )
