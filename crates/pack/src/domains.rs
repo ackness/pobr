@@ -13,6 +13,7 @@ type ClassOverrides = BTreeMap<String, BTreeMap<u32, u32>>;
 pub(crate) struct CompiledDomains {
     pub class_overrides: ClassOverrides,
     pub passives: Vec<PassiveNodeRecord>,
+    pub passive_rows: BTreeMap<usize, PassiveSkillRow>,
     pub base_items: Vec<BaseItemRecord>,
     pub skill_levels: Vec<SkillLevelRecord>,
     pub monster_levels: Vec<MonsterLevelRecord>,
@@ -41,7 +42,9 @@ pub(crate) fn compile_domains(
     effects: &BTreeMap<usize, GrantedEffectRow>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<CompiledDomains, String> {
-    let (passives, class_overrides) = compile_passives(members)?;
+    let rows: TableDoc<PassiveSkillRow> = parse_member(members, "facts/tables/PassiveSkills.json")?;
+    let passive_rows = rows.index(|v| v);
+    let (passives, class_overrides) = compile_passives(&passive_rows, members)?;
     let base_items = compile_base_items(members, mod_ids_by_row)?;
     let skill_levels = compile_skill_levels(members, effects, stat_by_row)?;
     let monster_levels = compile_monster_levels(members)?;
@@ -49,6 +52,7 @@ pub(crate) fn compile_domains(
     let minion_level_scaling = compile_minion_level_scaling(members)?;
     Ok(CompiledDomains {
         class_overrides,
+        passive_rows,
         passives,
         base_items,
         skill_levels,
@@ -59,12 +63,9 @@ pub(crate) fn compile_domains(
 }
 
 fn compile_passives(
+    ps_by_row: &BTreeMap<usize, PassiveSkillRow>,
     members: &BTreeMap<&str, Vec<u8>>,
 ) -> Result<(Vec<PassiveNodeRecord>, ClassOverrides), String> {
-    let ps_doc: TableDoc<PassiveSkillRow> =
-        parse_member(members, "facts/tables/PassiveSkills.json")?;
-    let ps_by_row = ps_doc.index(|v| v);
-
     let dt_doc: DisplayAscendancyDoc = parse_member(members, "display-tables/default/tables.json")?;
     let asc_by_row: BTreeMap<usize, String> = dt_doc.ascendancy.index(|v| v.id);
 
@@ -133,7 +134,7 @@ fn compile_passives(
         })?;
         push(inst.graph_id, inst.definition.row, inst.connections)?;
     }
-    for (&row, ps) in &ps_by_row {
+    for (&row, ps) in ps_by_row {
         let Some(gid) = ps.graph_id.filter(|&g| g > 0) else {
             continue;
         };
@@ -690,25 +691,29 @@ struct StatIdRef {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct PassiveSkillRow {
-    id: String,
+pub(crate) struct PassiveSkillRow {
+    #[serde(rename = "Icon_DDSFile", default)]
+    pub icon_dds: String,
+    #[serde(default)]
+    pub is_attribute: bool,
+    pub id: String,
     #[serde(default)]
     name: String,
     #[serde(default)]
-    is_keystone: bool,
+    pub is_keystone: bool,
     #[serde(default)]
-    is_notable: bool,
+    pub is_notable: bool,
     #[serde(default)]
-    is_jewel_socket: bool,
+    pub is_jewel_socket: bool,
     ascendancy: Option<usize>,
     #[serde(rename = "PassiveSkillGraphId")]
-    graph_id: Option<u32>,
+    pub graph_id: Option<u32>,
     atlas_sub_tree: Option<usize>,
     #[serde(default)]
     is_root_of_atlas_tree: bool,
     brequel_tree: Option<serde_json::Value>,
     quest_flag: Option<usize>,
-    granted_skill: Option<usize>,
+    pub granted_skill: Option<usize>,
 }
 
 #[derive(Deserialize)]

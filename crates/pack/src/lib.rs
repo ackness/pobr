@@ -567,7 +567,7 @@ pub fn compile_facts_bundle(
         &mut pack,
         zip,
         root_manifest,
-        &member_bytes["facts/tables/PassiveSkills.json"],
+        &compiled_domains.passive_rows,
     )?;
     pack.sort_for_lookup();
     for set in pack.skill_sets.iter().filter(|s| s.socket_level_cap != 0) {
@@ -591,6 +591,7 @@ pub fn compile_facts_bundle(
                 &active_skills,
                 &gss_by_row,
                 &grants,
+                &compiled_domains.passive_rows,
             )
         })
         .transpose()?;
@@ -1000,12 +1001,6 @@ struct JewelSlotRow {
     slot: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct PassiveGraphIdRow {
-    #[serde(rename = "PassiveSkillGraphId", default)]
-    graph_id: u32,
-}
-
 fn compile_constants(
     zip: &SafeZip,
     manifest: &RootManifest,
@@ -1036,7 +1031,7 @@ fn compile_jewels(
     pack: &mut GamePack,
     zip: &SafeZip,
     manifest: &RootManifest,
-    passive_skills_bytes: &[u8],
+    passives: &BTreeMap<usize, domains::PassiveSkillRow>,
 ) -> Result<(), String> {
     const PATH: &str = "passive-tree/supplement/tables.json";
     if !manifest.files.contains_key(PATH) {
@@ -1063,12 +1058,9 @@ fn compile_jewels(
     let Some(slots_table) = doc.passive_jewel_slots else {
         return Ok(());
     };
-    let ps_table: TableDoc<PassiveGraphIdRow> = serde_json::from_slice(passive_skills_bytes)
-        .map_err(|e| format!("parse PassiveSkills.json for jewel slots: {e}"))?;
-    let ps_by_row: BTreeMap<usize, u32> = ps_table.index(|v| v.graph_id);
     for r in slots_table.rows {
         if let Some(pk) = r.values.slot
-            && let Some(&gid) = ps_by_row.get(&pk)
+            && let Some(gid) = passives.get(&pk).and_then(|p| p.graph_id)
             && gid > 0
         {
             pack.jewel_slots.push((r.row as u32, gid));

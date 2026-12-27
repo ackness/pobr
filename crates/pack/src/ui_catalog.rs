@@ -204,16 +204,14 @@ pub(super) fn compile(
     as_by_row: &BTreeMap<usize, ActiveSkillRow>,
     stat_sets: &BTreeMap<usize, StatSetRow>,
     gems: &BTreeMap<String, GemGrant>,
+    passives: &BTreeMap<usize, crate::domains::PassiveSkillRow>,
 ) -> Result<UiCatalog, String> {
     let ot: OfficialTree = parse_member(members, "passive-tree/tree-reference/official-tree.json")?;
-    let ps_doc: TableDoc<PassiveUiRow> = parse_member(members, "facts/tables/PassiveSkills.json")?;
-    let mut ps_by_id: BTreeMap<String, PassiveUiRow> = BTreeMap::new();
-    for r in ps_doc.rows {
-        if !r.values.id.is_empty() {
-            ps_by_id.insert(r.values.id.clone(), r.values);
-        }
-    }
-
+    let ps_by_id: BTreeMap<_, _> = passives
+        .values()
+        .filter(|p| !p.id.is_empty())
+        .map(|p| (&p.id, p))
+        .collect();
     let dt: DisplayTablesUi = parse_member(members, "display-tables/default/tables.json")?;
     let asc_names: BTreeMap<String, String> = dt
         .ascendancy
@@ -545,18 +543,6 @@ struct OtNode {
     out: Vec<String>,
     #[serde(rename = "in")]
     in_edges: Vec<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-struct PassiveUiRow {
-    id: String,
-    #[serde(rename = "Icon_DDSFile")]
-    icon_dds: String,
-    is_keystone: bool,
-    is_notable: bool,
-    is_jewel_socket: bool,
-    is_attribute: bool,
 }
 
 #[derive(Deserialize)]
