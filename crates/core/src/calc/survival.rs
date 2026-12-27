@@ -114,20 +114,7 @@ pub(super) fn evaluate_survival(
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
     let mods = &actors.mods;
-    snap.max_rage = mods
-        .view(TargetSel::Player, &snap)
-        .eval(K::MaxRage, TM::NONE, snap.constants.base_maximum_rage)
-        .floor()
-        .max(0.);
-    if let Some(rage) = snap.vars.get_mut(&crate::ScenarioVar::Rage) {
-        *rage = rage.floor().clamp(0., snap.max_rage);
-        if *rage == snap.max_rage {
-            snap.conditions.insert(ConditionKey::AtMaxRage);
-        } else {
-            snap.conditions.remove(&ConditionKey::AtMaxRage);
-        }
-    }
-
+    snap.settle_stacks(mods);
     let mut defs = [[0.0_f64; 3]; 6];
     for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
         let k = match s {
@@ -324,16 +311,13 @@ pub(super) fn evaluate_survival(
         if buff.active {
             snap.elemental_archon = mods.contains(K::Flag(F::GrantElementalArchon));
             snap.archon_effect = buff.effect;
-            snap.conditions.insert(ConditionKey::ArchonActive);
-        } else {
-            snap.conditions.remove(&ConditionKey::ArchonActive);
         }
-        snap.skill_use
-            .insert("archon_recovery_seconds".into(), buff.recovery);
-        snap.skill_use
-            .insert("archon_duration_seconds".into(), buff.duration);
-        snap.skill_use
-            .insert("archon_active_effect_pct".into(), 100. * snap.archon_effect);
+        snap.set_condition(ConditionKey::ArchonActive, buff.active);
+        snap.skill_use.extend([
+            ("archon_recovery_seconds".into(), buff.recovery),
+            ("archon_duration_seconds".into(), buff.duration),
+            ("archon_active_effect_pct".into(), 100. * snap.archon_effect),
+        ]);
     }
     let spirit = {
         let vs = mods.view(TargetSel::Player, &snap);
@@ -522,24 +506,34 @@ pub(super) fn evaluate_survival(
     let phys_rem = (1.0 - shift_sum.min(1.0)).max(0.0);
     let phys_arm = if armour_for_elem { 0.0 } else { armour };
     let ovw = build.scenario.enemy_phys_overwhelm;
+    let (limit, _, small_hit, _) = v.agg(K::SmallHitTaken, none);
+    let cutoff = if limit > 0. {
+        max_life * limit / 100.
+    } else {
+        f64::INFINITY
+    };
     let split_hit = |dmg: [f64; 5], scale: f64| {
-        let elem_mit = |raw: f64, i: usize| {
+        let p = dmg[0] * phys_rem;
+        let phys = p * (1. - phys_dr_with_overwhelm(phys_arm * scale, p, base_pdr, ovw));
+        let other: [f64; 4] = std::array::from_fn(|i| {
+            let raw = dmg[i + 1] + dmg[0] * phys_shift[i];
             let pr = raw * (1. - resists[i] / 100.).max(0.);
             let a = scale * from_armour[i] + from_evasion[i];
-            pr * (1. - phys_dr_with_overwhelm(a, pr, 0., 0.)) * elem_taken[i]
-        };
-        let p = dmg[0] * phys_rem;
-        let pm = if p <= 0.0 {
-            0.0
+            pr * (1. - phys_dr_with_overwhelm(a, pr, 0., 0.))
+        });
+        // The entire hit qualifies together, after mitigation and before damage taken modifiers.
+        let mult = if phys + other.iter().sum::<f64>() <= cutoff {
+            small_hit
         } else {
-            (p * (1.0 - phys_dr_with_overwhelm(phys_arm * scale, p, base_pdr, ovw)) * dt_mult
-                + flat_phys_taken)
-                .max(0.0)
+            1.
         };
-        let em: f64 = (0..3)
-            .map(|i| elem_mit(dmg[i + 1] + dmg[0] * phys_shift[i], i))
-            .sum();
-        (pm + em, elem_mit(dmg[4] + dmg[0] * phys_shift[3], 3))
+        let pm = if p > 0. {
+            (phys * dt_mult + flat_phys_taken).max(0.)
+        } else {
+            0.
+        };
+        let em: f64 = (0..3).map(|i| other[i] * elem_taken[i]).sum();
+        ((pm + em) * mult, other[3] * elem_taken[3] * mult)
     };
     let drain_ratio = |t: f64, p: f64| {
         if t <= 0.0 {
@@ -556,7 +550,9 @@ pub(super) fn evaluate_survival(
         unit[i] = 1.;
         let damage = incoming(unit);
         // Keep the closed form for pure hits. A mixed hit must settle all channels together.
-        if (i != 0 || shift_sum == 0.) && damage.iter().enumerate().all(|(j, &v)| i == j || v == 0.)
+        if small_hit == 1.
+            && (i != 0 || shift_sum == 0.)
+            && damage.iter().enumerate().all(|(j, &v)| i == j || v == 0.)
         {
             if i == 0 {
                 return solve_armoured_max_hit(
@@ -848,11 +844,10 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     let penalty = 50. * p.mult(K::BuffEffect, T::WASTING).max(0.);
     let active = wasting && snap.within(V::SecondsSinceHitOnTarget, 6.);
     // Undistanced encounters use the in-Presence target. Distance overrides that assumption.
-    if snap.enemy_distance.is_none_or(|d| d <= radius * 10.) {
-        snap.conditions.insert(C::EnemyInPresence);
-    } else {
-        snap.conditions.remove(&C::EnemyInPresence);
-    }
+    snap.set_condition(
+        C::EnemyInPresence,
+        snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
+    );
     if active {
         snap.conditions.insert(C::EnemyWasting);
     }

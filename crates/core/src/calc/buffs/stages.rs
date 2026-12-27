@@ -2,6 +2,51 @@
 use super::{BTreeMap, BuffInput, GamePack, UnsupLog};
 use crate::{BuildSpec, ScenarioVar as V};
 
+impl super::StatSnapshot {
+    pub(in crate::calc) fn settle_stacks(&mut self, mods: &super::ModStore) {
+        use crate::{ConditionKey as C, ModKey as K, TagMask as T, TargetSel::Player};
+        self.max_rage = mods
+            .view(Player, self)
+            .eval(K::MaxRage, T::NONE, self.constants.base_maximum_rage)
+            .floor()
+            .max(0.);
+        if self.has_cond(C::AtMaxRage) {
+            self.vars.entry(V::Rage).or_insert(self.max_rage);
+        }
+        if let Some(value) = self.vars.get_mut(&V::Rage) {
+            *value = value.floor().clamp(0., self.max_rage);
+            let full = *value == self.max_rage;
+            self.set_condition(C::AtMaxRage, full);
+        }
+        let p = mods.view(Player, self);
+        let tag = T::TEACHINGS;
+        let cap = p.base(K::StackLimit, tag);
+        if cap <= 0. {
+            return;
+        }
+        let duration = p.eval(K::BuffDuration, tag, 0.);
+        let age = V::SecondsSinceMountainTeaching;
+        let active = self
+            .vars
+            .get(&V::MountainTeachings)
+            .copied()
+            .unwrap_or_else(|| f64::from(self.has_cond(C::HasStoneSkin)));
+        let stacks = if self.vars.contains_key(&age) && !self.within(age, duration) {
+            0.
+        } else {
+            active.floor().clamp(0., cap)
+        };
+        let gain = (p.base(K::OnImmobiliseChance, tag) / 100.).clamp(0., cap - stacks);
+        self.set_condition(C::HasStoneSkin, stacks > 0.);
+        self.skill_use.extend([
+            ("mountain_teachings".into(), stacks),
+            ("teachings_per_power".into(), gain),
+            ("teaching_expiry_seconds".into(), duration),
+            ("max_teachings".into(), cap),
+        ]);
+    }
+}
+
 const STACK_TIME: &str = "base_active_skill_buff_stack_gain_frequency_ms";
 const MOTES: [(V, &str); 3] = [
     (V::StrengthMotes, "strength"),

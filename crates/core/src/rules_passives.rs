@@ -438,6 +438,26 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
 
 fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
+    crate::rules_items::bundle(reg, T::Player, &[
+        ("chance_%_to_gain_one_stone_skin_stack_on_immobilising", K::OnImmobiliseChance, PERCENT, TM::TEACHINGS, None),
+        ("stone_skin_maximum_stacks", K::StackLimit, FLAT, TM::TEACHINGS, None),
+        ("stone_skin_duration_ms", K::BuffDuration, MILLISECONDS, TM::TEACHINGS, None),
+        ("stone_skin_grants_damage_reduction_life_threshold_%", K::SmallHitTaken, PERCENT, TM::NONE, None),
+    ])?;
+    reg.register_single(
+        "stone_skin_grants_attack_damage_+%_final_you_use_yourself",
+        vec![EffectOp::Mod {
+            target: T::Player,
+            key: K::Damage,
+            mode: M::More,
+            unit: U::PercentPoints,
+            req: TM::ATTACK,
+            exc: TM::TRIGGERED | TM::TOTEM | TM::TRAP,
+            expr: ValueExpr::Slot(0),
+            tags: vec![Tag::Cond(C::HasStoneSkin, false)],
+        }],
+    )?;
+    #[rustfmt::skip]
     let rows = [
         ("mana_regeneration_rate_+%_if_enemy_shocked_recently", K::ManaRegen, INC, TM::NONE, C::ShockedEnemyRecently),
         ("elemental_damage_+%_if_enemy_chilled_recently", K::Damage, INC, TM::ELEM, C::ChilledEnemyRecently),
@@ -497,8 +517,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("movement_speed_penalty_+%_final_while_performing_action_if_green_support_count_highest", K::MovementPenalty, MORE, TM::NONE, C::MajorityGreenSupports),
         ("armour_+%_if_hit_enemy_with_melee_attack_recently", K::Armour, INC, TM::NONE, C::MeleeHitEnemyRecently),
         ("damage_+%_while_life_leeching", K::Damage, INC, TM::NONE, C::WhileLeeching),
-        ("stone_skin_grants_attack_damage_+%_final_you_use_yourself", K::Damage, MORE, TM::ATTACK, C::HasStoneSkin),
-        ("stone_skin_grants_damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE, C::HasStoneSkin),
+        ("stone_skin_grants_damage_taken_+%_final", K::SmallHitTaken, MORE, TM::NONE, C::HasStoneSkin),
         ("stone_skin_grants_stun_threshold_+%_final", K::StunThreshold, MORE, TM::NONE, C::HasStoneSkin),
         ("defend_with_%_armour_while_on_low_life", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, C::OnLowLife),
         ("passive_tree_mace_damage_+%_final_vs_heavy_stunned_enemies", K::Damage, MORE, TM::MACE, C::EnemyHeavyStunned),

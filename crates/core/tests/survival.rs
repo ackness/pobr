@@ -256,6 +256,41 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
 }
 
 #[test]
+fn mountain_teachings_check_the_whole_mitigated_hit_before_damage_taken() {
+    use pobr_core::ScenarioVar::*;
+    let Some(pack) = load_pack() else { return };
+    let stats = [
+        ("base_fire_damage_resistance_%", 50.),
+        ("damage_taken_+%", 50.),
+    ];
+    let mut b = BuildSpec {
+        allocated_passives: vec![51546],
+        packets: vec![passive_pkt("resist", &stats)],
+        ..Default::default()
+    };
+    b.scenario.vars.insert(MountainTeachings, 35.);
+    for (cold, age, stacks, taken) in [
+        (100., 19., 30., 180.),
+        (101., 19., 30., 301.),
+        (100., 20., 0., 300.),
+    ] {
+        b.scenario.vars.insert(SecondsSinceMountainTeaching, age);
+        b.scenario.enemy_hit_damage = Some([0., 400., cold, 0., 0.]);
+        let metrics = &[PhysMaxHit, Ehp, MainHandAvgHit, DotDamageTakenMult];
+        let r = eval_pack(&pack, b.clone(), metrics);
+        assert_complete(&r);
+        let active = stacks > 0.;
+        let hit = if active { 172.5 } else { 150. };
+        approx(r.metrics[&PhysMaxHit], 1000. / 1.5, 1e-6);
+        approx(r.metrics[&Ehp], (400. + cold) * 1000. / (taken * 1.5), 1e-6);
+        approx(r.metrics[&MainHandAvgHit], hit, 1e-6);
+        approx(r.metrics[&DotDamageTakenMult], 150., 1e-6);
+        approx(r.skill_use["mountain_teachings"], stacks, 1e-6);
+        approx(r.skill_use["teachings_per_power"], f64::from(!active), 1e-6);
+    }
+}
+
+#[test]
 fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     // Absent enemy_hit_damage fails honestly for Ehp, while WorstMaxHit stays complete.
     let no_hit = BuildSpec {

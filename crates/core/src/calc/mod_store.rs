@@ -242,6 +242,14 @@ impl StatSnapshot {
         Some(rage - cost * (1. - retain))
     }
 
+    pub(super) fn set_condition(&mut self, cond: ConditionKey, active: bool) {
+        if active {
+            self.conditions.insert(cond);
+        } else {
+            self.conditions.remove(&cond);
+        }
+    }
+
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         use {ConditionKey as C, ScenarioVar as V};
         let has = |c| self.conditions.contains(&c);

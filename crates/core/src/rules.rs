@@ -121,6 +121,7 @@ impl TagMask {
     pub const HINDER: Self = Self(1 << 93);
     pub const WITHER: Self = Self(1 << 94);
     pub const FISSURE: Self = Self(1 << 95);
+    pub const TEACHINGS: Self = Self(1 << 96);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -353,6 +354,8 @@ pub enum ScenarioVar {
     DexterityMotes,
     IntelligenceMotes,
     WindDancerStacks,
+    MountainTeachings,
+    SecondsSinceMountainTeaching,
     ScavengedPlatingStacks,
     TrinityResonance,
     EnemyElementalAilments,
@@ -876,6 +879,9 @@ pub enum ModKey {
     EnemyUnluckyDamageChance,
     ManaRemnantGain,
     BuffDuration,
+    StackLimit,
+    OnImmobiliseChance,
+    SmallHitTaken,
     BuffRecovery,
     ReservationEfficiency,
     RageWhenHit,

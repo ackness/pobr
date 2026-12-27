@@ -14,17 +14,7 @@ use crate::types::DamageType as D;
 // All parameters of a linked effect must come from the same support instance.
 #[rustfmt::skip]
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
-    type Field<'a> = (&'a str, K, (M, U), TM, Option<Tag>);
-    let mut group = |fields: &[Field<'_>]| {
-        let (names, ops) = fields.iter().enumerate().map(|(i, (name, key, (mode, unit), req, tag))| {
-            ((*name).into(), EffectOp::Mod {
-                target: T::SupportedSkill, key: *key, mode: *mode, unit: *unit,
-                req: *req, exc: TM::NONE, expr: crate::ValueExpr::Slot(i),
-                tags: tag.clone().into_iter().collect(),
-            })
-        }).unzip();
-        reg.register_multi(names, ops)
-    };
+    let mut group = |fields: &[crate::rules_items::Field<'_>]| crate::rules_items::bundle(reg, T::SupportedSkill, fields);
     group(&[
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),

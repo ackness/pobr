@@ -26,6 +26,8 @@ export const SCENARIO_VARS = [
   "dexterity_motes",
   "intelligence_motes",
   "wind_dancer_stacks",
+  "mountain_teachings",
+  "seconds_since_mountain_teaching",
   "scavenged_plating_stacks",
   "trinity_resonance",
   "nearby_enemies",

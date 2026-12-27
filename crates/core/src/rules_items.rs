@@ -43,6 +43,36 @@ pub(crate) const PER_MINUTE: (M, U) = (M::Base, U::PerMinute);
 pub(crate) const MILLISECONDS: (M, U) = (M::Base, U::Milliseconds);
 pub(crate) const PERMYRIAD: (M, U) = (M::Base, U::Permyriad);
 
+pub(crate) type Field<'a> = (&'a str, K, (M, U), TM, Option<Tag>);
+
+/// Bind interdependent parameters from a single source, even if the native order changes.
+pub(crate) fn bundle(
+    reg: &mut BindingRegistry,
+    target: T,
+    fields: &[Field<'_>],
+) -> Result<(), String> {
+    let (names, ops) = fields
+        .iter()
+        .enumerate()
+        .map(|(i, (name, key, (mode, unit), req, tag))| {
+            (
+                (*name).into(),
+                EffectOp::Mod {
+                    target,
+                    key: *key,
+                    mode: *mode,
+                    unit: *unit,
+                    req: *req,
+                    exc: TM::NONE,
+                    expr: ValueExpr::Slot(i),
+                    tags: tag.clone().into_iter().collect(),
+                },
+            )
+        })
+        .unzip();
+    reg.register_multi(names, ops)
+}
+
 pub(crate) fn reg_all(
     reg: &mut BindingRegistry,
     target: T,
