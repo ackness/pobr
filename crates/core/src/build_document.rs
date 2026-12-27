@@ -276,8 +276,15 @@ impl BuildMeta {
                 g.gems.push(Gem::new(s, 1, 0, true));
             }
         }
-        for g in self.skill_groups.iter_mut().flat_map(|g| &mut g.gems) {
-            g.resolve(pack)
+        for group in &mut self.skill_groups {
+            if let Some(gem) = group.gems.first()
+                && let Some(node) = b.skill_nodes.get(&gem.skill_id)
+            {
+                group.source = Some(format!("Tree:{node}"));
+            }
+            for gem in &mut group.gems {
+                gem.resolve(pack);
+            }
         }
         // A base selected in the editor may have no clipboard or vault text yet.
         let mut used = std::collections::BTreeSet::new();

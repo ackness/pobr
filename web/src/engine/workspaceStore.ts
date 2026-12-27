@@ -206,6 +206,7 @@ function validStage(s: BuildStageEntry) {
     [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds]
       .every((v) => v === undefined || (record(v) && strings(Object.values(v)))) &&
     optionalList(b.allocated_passives, Number.isInteger) && numericMap(b.flask_quality) &&
+    numericMap(b.skill_nodes) && Object.values(b.skill_nodes ?? {}).every(Number.isInteger) &&
     (b.use_max_charges === undefined || flags(b.use_max_charges)) &&
     optionalList(b.passive_attribute_choices, (v) => indexedPair(v) && isText(v[1])) &&
     optionalList(b.equipped_bases, stringPair) && optionalList(b.packets, validPacket) &&

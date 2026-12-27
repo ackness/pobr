@@ -238,6 +238,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.flask_quality.is_empty()
         || build.skill_level.is_some()
         || !build.socketed_skills.is_empty()
+        || !build.skill_nodes.is_empty()
         || build.skill_parent.is_some()
         || build.skill_quality > 0
         || build.skill_set_index > 0
@@ -488,6 +489,26 @@ pub(crate) fn resolve_build_with_pack(
         || !ctx.out.radius_jewel_grants.is_empty()
     {
         ctx.resolve_passives();
+    }
+    for (id, node) in std::mem::take(&mut ctx.out.skill_nodes) {
+        let b = &mut ctx.out;
+        let allocated = b.allocated_passives.contains(&node);
+        if allocated
+            && b.tree_skill(pack, node)
+                .is_some_and(|(skill, _)| *skill == id)
+        {
+            continue;
+        }
+        let main = b.skill_level.as_ref().is_some_and(|(s, _)| s == &id);
+        if main || allocated && b.active_buffs.iter().any(|(s, _)| s == &id) {
+            ctx.unsup
+                .log0(format!("passive:{node}"), &id, "invalid_skill_grant");
+        }
+        if main {
+            b.skill_level = None;
+            b.deals_no_damage = true;
+        }
+        b.remove_buff(&id);
     }
     ctx.resolve_equipped_bases();
     if let Some((eid, _)) = &ctx.out.skill_level

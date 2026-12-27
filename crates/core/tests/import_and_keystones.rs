@@ -2772,6 +2772,30 @@ fn remnant_generation_is_not_an_attack_or_a_pickup() {
 }
 
 #[test]
+fn tree_grants_follow_the_selected_variant_and_refund() {
+    let Some((pack, decoder)) = load_pack() else {
+        return;
+    };
+    let tree = r#"<Tree><Spec nodes="15622"><Overrides><VariantOverride nodeId="15622" effectId="53147"/></Overrides></Spec></Tree>"#;
+    let skills = r#"<Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill>
+        <Skill source="Tree:15622"><Gem skillId="LeylinesPlayer" level="20"/></Skill></Skills>"#;
+    let xml = build_xml(90, "Shadow", &[tree, skills]);
+    let (b, imported) = round_trip(&encode_pob_xml(&xml), &pack, &decoder);
+    let id = "AscendancyLeylinesPlayer";
+    assert!(b.active_buffs.contains(&level_20(id)));
+    assert_eq!(b.active_buffs, imported.build.active_buffs);
+    let run = |b| eval_pack(&pack, b, &[CombinedDps]);
+    let mut switched = b.clone();
+    switched.passive_variant_overrides[0].1 = 51605;
+    let stale = run(switched);
+    assert_reason(&stale, "invalid_skill_grant");
+    assert!(!stale.buff_stats.contains_key(id));
+    let mut refunded = imported.build;
+    refunded.allocated_passives.clear();
+    assert!(!run(refunded).buff_stats.contains_key(id));
+}
+
+#[test]
 fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
     use ScenarioVar::{DexterityMotes, IntelligenceMotes, StrengthMotes};
     let Some((pack, decoder)) = load_pack() else {

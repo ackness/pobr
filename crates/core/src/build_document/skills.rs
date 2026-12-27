@@ -51,6 +51,41 @@ impl SkillGroup {
     }
 }
 
+impl BuildSpec {
+    pub(crate) fn tree_skill<'a>(
+        &self,
+        pack: &'a GamePack,
+        node: u32,
+    ) -> Option<&'a (String, Option<String>)> {
+        let mut variants = self
+            .passive_variant_overrides
+            .iter()
+            .filter(|v| v.0 == node);
+        let id = variants
+            .next()
+            .map(|v| v.1)
+            .or_else(|| {
+                pack.class_overrides
+                    .get(&self.class_name)?
+                    .get(&node)
+                    .copied()
+            })
+            .unwrap_or(node);
+        if variants.next().is_some() {
+            return None;
+        }
+        pack.passive_skills.get(&id)
+    }
+
+    pub(crate) fn remove_buff(&mut self, id: &str) {
+        self.active_buffs.retain(|(s, _)| s != id);
+        self.active_buff_qualities.retain(|(s, _)| s != id);
+        self.active_buff_supports.retain(|(s, _)| s != id);
+        self.life_reserved_groups.retain(|(s, ..)| s != id);
+        self.corrupted_buffs.remove(id);
+    }
+}
+
 impl BuildMeta {
     pub(crate) fn project_skills(
         &mut self,
@@ -63,6 +98,24 @@ impl BuildMeta {
         let groups = &mut self.skill_groups;
         for g in groups.iter_mut() {
             g.normalize_selection();
+            if let Some(node) = g.source.as_deref().and_then(|s| s.strip_prefix("Tree:"))
+                && let Some(gem) = g.gems.first_mut()
+                && !gem.is_support
+            {
+                let Ok(node) = node.parse() else {
+                    b.import_unsupported
+                        .log0(&g.id, &gem.skill_id, "invalid_skill_grant");
+                    continue;
+                };
+                if let Some(pack) = pack
+                    && let Some((id, alias)) = b.tree_skill(pack, node)
+                    && alias.as_ref() == Some(&gem.skill_id)
+                {
+                    gem.skill_id.clone_from(id);
+                    gem.resolve(pack);
+                }
+                b.skill_nodes.insert(gem.skill_id.clone(), node);
+            }
         }
         let available = |g: &SkillGroup| {
             g.enabled

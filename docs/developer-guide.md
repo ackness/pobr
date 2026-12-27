@@ -54,6 +54,8 @@ CLI and WASM share [SessionStore](../crates/core/src/session_store.rs). Loading 
 
 Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields are rejected. For build documents, use the matching import operation. For native support ranking, supply candidates such as `[{"gem":"SupportAddedChaosDamagePlayer"}]`. Use `buffs` for persistent effects or pass explicit support packets. A ranking requires complete baseline and candidate evaluations. Unknown or inapplicable links remain visible in the diagnostics.
 
+PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
+
 The Worker accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.

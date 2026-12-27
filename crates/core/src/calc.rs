@@ -218,6 +218,9 @@ pub struct BuildSpec {
     /// Equipped active gems in this weapon set, excluding skills granted by items and passives.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub socketed_skills: Vec<String>,
+    /// Tree-owned effects retain their source across refunds and variant changes.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub skill_nodes: BTreeMap<String, u32>,
     /// Socketed gem whose level a support-granted skill copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_parent: Option<String>,
@@ -344,6 +347,7 @@ impl Default for BuildSpec {
             equipped_bases: Vec::new(),
             skill_level: None,
             socketed_skills: Vec::new(),
+            skill_nodes: BTreeMap::new(),
             skill_parent: None,
             skill_quality: 0,
             skill_corrupted: false,

@@ -565,12 +565,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
         }
-        P::RemoveBuff { id } => {
-            build.active_buffs.retain(|(s, _)| s != id);
-            build.active_buff_qualities.retain(|(s, _)| s != id);
-            build.active_buff_supports.retain(|(s, _)| s != id);
-            build.life_reserved_groups.retain(|(s, ..)| s != id);
-        }
+        P::RemoveBuff { id } => build.remove_buff(id),
         P::RemoveJewel { graph_id } => {
             build.socketed_jewels.retain(|(g, _)| g != graph_id);
             build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
