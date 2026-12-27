@@ -35,19 +35,15 @@ pub(crate) struct Archon {
 pub(crate) fn resolve(build: &BuildSpec, mods: &ModStore, snap: &StatSnapshot) -> Option<Archon> {
     let source = K::Flag(F::GrantElementalArchon);
     let known = snap.has_cond(ConditionKey::ArchonActive);
+    let p = mods.view(TargetSel::Player, snap);
     if !known
-        && ![
-            source,
-            K::BuffDuration,
-            K::BuffRecovery,
-            K::Flag(F::NoBuffRecovery),
-        ]
-        .iter()
-        .any(|&key| mods.contains(key))
+        && !mods.contains(source)
+        && ![K::BuffDuration, K::BuffRecovery, K::Flag(F::NoBuffRecovery)]
+            .iter()
+            .any(|&key| p.entries(key, T::ARCHON).next().is_some())
     {
         return None;
     }
-    let p = mods.view(TargetSel::Player, snap);
     let duration = p
         .eval(
             K::BuffDuration,

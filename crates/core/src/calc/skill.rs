@@ -283,14 +283,27 @@ impl ModView<'_> {
                 }
             }
         }
-        let hinder = if can_hit {
-            self.chance_on_hit(ctx, T::HINDER)
-        } else {
-            0.
-        };
-        let duration = self.mult(K::BuffDuration, T::HINDER);
-        if hinder > 0. || duration != 1. {
-            row.insert("hinder_duration_seconds".into(), 4. * duration);
+        for (tag, name, seconds) in [
+            (T::HINDER, "hinder", 4.),
+            (T::DAZE, "daze", 8.),
+            (T::CRUSH, "crush", 4.),
+        ] {
+            let duration = self.mult(K::BuffDuration, tag);
+            let chance = if can_hit {
+                self.chance_on_hit(ctx, tag)
+            } else {
+                0.
+            };
+            if chance > 0. {
+                row.insert(format!("{name}_on_hit_pct"), 100. * chance);
+            }
+            if chance > 0. || duration != 1. {
+                row.insert(format!("{name}_duration_seconds"), seconds * duration);
+            }
+        }
+        let daze = self.mult(K::BuffEffect, T::DAZE);
+        if daze != 1. {
+            row.insert("daze_stun_bonus_pct".into(), 50. * daze);
         }
         let gain = self.eval(K::RageOnHit, ctx, 0.);
         for (name, value) in [
@@ -298,7 +311,6 @@ impl ModView<'_> {
                 "rage_on_ignite",
                 self.eval(K::RageOnHit, ctx | T::IGNITE, 0.) - gain,
             ),
-            ("hinder_on_hit_pct", 100. * hinder),
             ("rage_when_hit", self.base(K::RageWhenHit, ctx)),
             ("rage_per_second", self.base(K::RageRegen, ctx)),
             (

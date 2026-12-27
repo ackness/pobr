@@ -485,7 +485,7 @@ impl<'a> ModView<'a> {
         }
     }
 
-    pub(super) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
+    pub(crate) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
         let key = (self.target, k);
         self.store
             .entries

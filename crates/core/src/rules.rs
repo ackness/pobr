@@ -132,8 +132,7 @@ impl TagMask {
     ];
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
-    /// Offering (17), Crush (57), Daze (59).
-    pub const UNMODELED_TAGS: Self = Self((1u128 << 17) | (1u128 << 57) | (1u128 << 59));
+    pub const UNMODELED_TAGS: Self = Self::OFFERING;
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -221,6 +220,7 @@ pub enum ConditionKey {
     EnemyImmobilised,
     EnemyFrozen,
     EnemyDazed,
+    EnemyCrushed,
     EnemyMagic,
     EnemyRare,
     EnemyRareOrUnique,
@@ -1021,6 +1021,7 @@ impl ModKey {
                 && (!matches!(mode, AggMode::Inc | AggMode::More)
                     || (req.0
                         & (TagMask::RAGE.0
+                            | TagMask::DAZE.0
                             | TagMask::WASTING.0
                             | TagMask::ARCHON.0
                             | TagMask::ARCANE_SURGE.0

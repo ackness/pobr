@@ -1638,18 +1638,11 @@ fn resolve_5elem_hit(
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
             let ign_pdr = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
-            let pdr_keep = 1.0 - ign_pdr;
-            if build.scenario.apply_crit_average && pre_crit > 0.0 && enemy_armour > 0.0 {
-                let nc = hit_scaled * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled) * pdr_keep);
-                let cr = hit_scaled
-                    * crit_mult
-                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled * crit_mult) * pdr_keep);
-                ((1.0 - pre_crit) * nc + pre_crit * cr) * phys_res
+            let mitigate = |hit| hit * (1. - snap.enemy_pdr(hit) * (1. - ign_pdr)) * phys_res;
+            if build.scenario.apply_crit_average && pre_crit > 0. && enemy_armour > 0. {
+                (1. - pre_crit) * mitigate(hit_scaled) + pre_crit * mitigate(hit_scaled * crit_mult)
             } else {
-                hit_scaled
-                    * (1.0 - hit::phys_pdr(enemy_armour, hit_scaled) * pdr_keep)
-                    * phys_res
-                    * crit_factor
+                mitigate(hit_scaled) * crit_factor
             }
         } else {
             let is_elem = matches!(

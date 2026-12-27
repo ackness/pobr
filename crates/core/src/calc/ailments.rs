@@ -34,6 +34,9 @@ impl super::ModView<'_> {
     fn dot_resist(self, e: Self, build: &BuildSpec, skill_ctx: TagMask, dt: DamageType) -> f64 {
         let mut r = build.scenario.enemy_resists[dt.idx()]
             + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
+        if dt == DamageType::Physical {
+            r += 100. * self.snap.enemy_pdr(0.);
+        }
         if matches!(
             dt,
             DamageType::Fire | DamageType::Cold | DamageType::Lightning

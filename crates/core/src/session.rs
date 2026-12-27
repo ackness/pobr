@@ -812,11 +812,17 @@ fn project_metric(
         MetricId::ManaRecoup => amount(K::ManaRecoup, T::NONE),
         MetricId::LifeLeechAmount => mult(K::LifeLeechAmount, T::LIFE),
         MetricId::StunBuildup => {
-            100. * player.mult_with_inc(
-                K::StunBuildup,
-                skill,
-                if out.snapshot.impact.blunt { 600. } else { 0. },
-            )
+            let taken = if out.snapshot.has_cond(crate::ConditionKey::EnemyDazed) {
+                1. + 0.5 * player.mult(K::BuffEffect, T::DAZE)
+            } else {
+                1.
+            };
+            100. * taken
+                * player.mult_with_inc(
+                    K::StunBuildup,
+                    skill,
+                    if out.snapshot.impact.blunt { 600. } else { 0. },
+                )
         }
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount if player.flag(crate::FlagId::CannotBreakArmour, skill) => 0.,

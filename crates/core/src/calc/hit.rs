@@ -165,12 +165,24 @@ fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
     (clamped * 100.).round() / 100.
 }
 
-/// PoE2 physical armour damage reduction `armour / (armour + 10 * hit)`, capped at 90%.
+/// Armour's contribution before additive reductions and the 90% cap.
 pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
     if armour > 0.0 && hit > 0.0 {
-        (armour / (armour + 10.0 * hit)).min(0.90)
+        armour / (armour + 10.0 * hit)
     } else {
         0.0
+    }
+}
+
+impl super::StatSnapshot {
+    /// Crush can push reduction below zero. Only hits get the armour term.
+    pub(super) fn enemy_pdr(&self, hit: f64) -> f64 {
+        let crush = if self.has_cond(crate::ConditionKey::EnemyCrushed) {
+            0.15
+        } else {
+            0.
+        };
+        (phys_pdr(self.enemy_armour, hit) - crush).min(0.9)
     }
 }
 

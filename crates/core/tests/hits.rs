@@ -3040,6 +3040,35 @@ fn target_debuffs_start_after_the_event_and_use_independent_durations() {
         ("recover_X_mana_on_killing_blows_which_are_critical_hits",10.),
         ("max_rage_+_if_glory_skill_used_in_last_20_seconds",15.),
     ];
+    let mut crush = physical_with(
+        100.,
+        "chance",
+        &[
+            ("base_chance_to_daze_%", 30.),
+            ("daze_magnitude_+%", 20.),
+            ("daze_duration_+%", 25.),
+            ("chance_to_crush_on_hit_%", 100.),
+        ],
+    );
+    let run = |b| eval_build(b, &[MainHandAvgHit, StunBuildup]);
+    let r = run(crush.clone());
+    assert_complete(&r);
+    approx(r.metrics[&MainHandAvgHit], 100.);
+    approx(r.metrics[&StunBuildup], 100.);
+    approx(r.skill_use["daze_on_hit_pct"], 30.);
+    approx(r.skill_use["daze_duration_seconds"], 10.);
+    assert!(!r.skill_use.contains_key("archon_duration_seconds"));
+    approx(r.skill_use["crush_on_hit_pct"], 100.);
+    crush
+        .scenario
+        .conditions
+        .extend([C::EnemyDazed, C::EnemyCrushed]);
+    for (armour, damage) in [(0., 115.), (1500., 55.), (19000., 20.)] {
+        crush.scenario.enemy_armour = Some(armour);
+        let r = run(crush.clone());
+        approx(r.metrics[&MainHandAvgHit], damage);
+        approx(r.metrics[&StunBuildup], 160.);
+    }
     let mut b = physical_with(100., "debuffs", &stats);
     b.level = 81;
     b.scenario.enemy_evasion = Some(1200.);

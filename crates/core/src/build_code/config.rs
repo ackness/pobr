@@ -32,6 +32,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionUsedWarcryRecently", C::UsedWarcryRecently),
     ("conditionEnemyArmourBroken", C::EnemyArmourBroken),
     ("conditionEnemyDazed", C::EnemyDazed),
+    ("conditionEnemyCrushed", C::EnemyCrushed),
     ("conditionEnemyAlwaysDecayed", C::EnemyAlwaysDecayed),
     ("conditionEnemyIntimidated", C::EnemyIntimidated),
     ("conditionEnemyLowLife", C::EnemyLowLife),

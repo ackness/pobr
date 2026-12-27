@@ -236,6 +236,7 @@ export const ENEMY_CONDS = [
   "enemy_frozen",
   "enemy_immobilised",
   "enemy_dazed",
+  "enemy_crushed",
   "enemy_isolated",
   "enemy_stunned",
   "enemy_heavy_stunned",
