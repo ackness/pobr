@@ -126,6 +126,11 @@ impl StatSnapshot {
         } else if conditions.contains(&EnemyArmourSundered) {
             conditions.insert(EnemyArmourBroken);
         }
+        let level = f64::from(build.level);
+        let delta = build
+            .base_pool_level
+            .map_or(0., |base| level - f64::from(base));
+        let (max_life, max_mana) = BuildSpec::grow_pools(build.base_life, build.base_mana, delta);
         Self {
             constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
@@ -134,9 +139,9 @@ impl StatSnapshot {
                 .enemy_level
                 .and_then(|level| pack?.monster_level(level))
                 .map(|m| m.leech_resistance),
-            level: f64::from(build.level),
-            max_life: build.base_life,
-            max_mana: build.base_mana,
+            level,
+            max_life,
+            max_mana,
             max_es: build.base_es,
             armour: build.base_armour,
             evasion: build.base_evasion,

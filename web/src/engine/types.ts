@@ -308,6 +308,7 @@ export interface BuildSpec {
   class_name?: string;
   base_life: number;
   base_mana: number;
+  base_pool_level?: number;
   base_es: number;
   base_armour?: number;
   base_evasion?: number;

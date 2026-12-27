@@ -126,11 +126,14 @@ impl Gem {
 impl BuildSpec {
     /// Real characters have level-based pools and no example weapon. Gear supplies its own implicits.
     pub(crate) fn imported(level: u8, class_name: String) -> Self {
+        // Characters.BaseMaxLife and BaseMaxMana are the pools before the first level.
+        let (base_life, base_mana) = Self::grow_pools(16., 30., f64::from(level));
         Self {
             level,
             class_name,
-            base_life: 28.0 + f64::from(level) * 12.0,
-            base_mana: 34.0 + f64::from(level) * 4.0,
+            base_life,
+            base_mana,
+            base_pool_level: Some(level),
             weapons: Vec::new(),
             skip_base_implicits: true,
             scenario: crate::ScenarioInput {

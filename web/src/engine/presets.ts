@@ -139,8 +139,9 @@ export function createBlankBuild(className = "Warrior"): BuildSpec {
   return {
     level: 1,
     class_name: className,
-    base_life: 50,
-    base_mana: 40,
+    base_life: 28,
+    base_mana: 34,
+    base_pool_level: 1,
     base_es: 0,
     equipped_bases: [],
     allocated_passives: [],

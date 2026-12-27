@@ -1073,11 +1073,24 @@ Allocates MissingNotable",
           <Slot name="Helmet" itemId="1"/>
         </ItemSet>"#,
     );
+    // Level 50 Witch, 7 Strength. The level-one pools already include one increment.
+    let witch_life = 630.;
+    let mut grow = import(&witch_xml(&[EMPTY_TREE, EMPTY_ITEMS]));
+    for (level, life, mana) in [(1, 42., 64.), (50, 630., 260.), (51, 642., 264.)] {
+        grow.level = level;
+        let r = eval_pack(&pack, grow.clone(), &[MaxLife, MaxMana]);
+        approx(r.metrics[&MaxLife], life);
+        approx(r.metrics[&MaxMana], mana);
+    }
+    // The attribute choice uses a fixed +5 even when the display parameter is 2.
+    grow.allocated_passives.push(3251);
+    grow.passive_attribute_choices.push((3251, "int".into()));
+    approx(eval_pack(&pack, grow, &[MaxMana]).metrics[&MaxMana], 274.);
     let rep = eval_xml(&xml_bad_slots, &[Armour, MaxLife]);
     assert!(!rep.complete);
     approx_eps(rep.metrics[&Armour], 0.0, 1e-9);
     // Only node 7218 contributes to the level 50 Witch baseline.
-    approx(rep.metrics[&MaxLife], 658.0);
+    approx(rep.metrics[&MaxLife], witch_life + 16.);
     assert_reason(&rep, "slot_mismatch");
     assert_reason(&rep, "non_jewel_socket_node");
 
@@ -1119,14 +1132,19 @@ Allocates MissingNotable",
         )],
         &single_slot("Charm 1", 1),
     );
-    reject_metric(&xml_charm_gem, MaxLife, 642.0, "slot_mismatch");
+    reject_metric(&xml_charm_gem, MaxLife, witch_life, "slot_mismatch");
 
     let xml_slot_jewel = bolt_items(
         r#"<Tree activeSpec="1"><Spec nodes="7218"><Sockets/></Spec></Tree>"#,
         &[&ruby("Test Jewel")],
         &single_slot("Jewel 7218", 1),
     );
-    reject_metric(&xml_slot_jewel, MaxLife, 658.0, "non_jewel_socket_node");
+    reject_metric(
+        &xml_slot_jewel,
+        MaxLife,
+        witch_life + 16.,
+        "non_jewel_socket_node",
+    );
 
     let xml_dup_sock = bolt_items(
         r#"<Tree activeSpec="1"><Spec nodes="344"><Sockets>
@@ -1136,7 +1154,12 @@ Allocates MissingNotable",
         &[&ruby("First Jewel"), &ruby("Second Jewel")],
         r#"<ItemSet id="1"/>"#,
     );
-    reject_metric(&xml_dup_sock, MaxLife, 662.0, "duplicate_jewel_socket");
+    reject_metric(
+        &xml_dup_sock,
+        MaxLife,
+        witch_life + 20.,
+        "duplicate_jewel_socket",
+    );
 
     for (disabled, bad_level) in [
         // Ignore markup inside quoted attributes and comments.
@@ -1185,10 +1208,10 @@ Allocates MissingNotable",
         ("", &slot_xml("Jewel 2491", 1)),
     ] {
         let xml = jewel_xml(socket, slot);
-        reject_metric(&xml, MaxLife, 662.0, "duplicate_item_ref");
+        reject_metric(&xml, MaxLife, witch_life + 20., "duplicate_item_ref");
     }
     let same_node = jewel_xml("", &slot_xml("Jewel 344", 1));
-    check_metric(&same_node, MaxLife, 662.0);
+    check_metric(&same_node, MaxLife, witch_life + 20.);
 
     // Comments, CDATA and processing instructions cannot inject gems or modifiers.
     let hidden = r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1"/>"#;
@@ -1209,7 +1232,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     let rep = eval_xml(&xml_comment_cdata, &[CombinedDps, MaxLife]);
     assert_complete(&rep);
     approx(rep.metrics[&CombinedDps], 385.0);
-    approx(rep.metrics[&MaxLife], 662.0);
+    approx(rep.metrics[&MaxLife], witch_life + 20.);
 
     let unequipped = |skills: &str| witch_xml(&[skills, EMPTY_ITEMS]);
     let one_skill = |gems: &str| format!("<Skills><Skill>{gems}</Skill></Skills>");
@@ -1237,7 +1260,12 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         r#"<ItemSet id="1"/>"#,
     ]);
     let xml_self_close_item = witch_xml(&[JEWEL_TREE, &bolt_skills, &items]);
-    reject_metric(&xml_self_close_item, MaxLife, 642.0, "missing_item_ref");
+    reject_metric(
+        &xml_self_close_item,
+        MaxLife,
+        witch_life,
+        "missing_item_ref",
+    );
 
     // Unclosed XML comments, CDATA, and PIs inside `<Skill>` must return Err.
     for opener in ["<!--", "<![CDATA[", "<?pi "] {
@@ -1275,7 +1303,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         let jewel_b = inline_item(id_b, "Jewel B", "Ruby", life_b);
         let gear = raw_items_xml(&[jewel_a.as_str(), &jewel_b, r#"<ItemSet id="1"/>"#]);
         let xml_dup_id = witch_xml(&[JEWEL_TREE, &bolt_skills, &gear]);
-        reject_metric(&xml_dup_id, MaxLife, 642.0, "duplicate_item_id");
+        reject_metric(&xml_dup_id, MaxLife, witch_life, "duplicate_item_id");
     }
 
     // Accept padded numeric references and reject undefined or illegal entities.
@@ -1304,8 +1332,8 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         let xml_mo = witch_xml(&[&tree, &bolt_skills, EMPTY_ITEMS]);
         let rep = eval_xml(&xml_mo, &[MaxLife, MaxMana]);
         assert!(!rep.complete);
-        approx(rep.metrics[&MaxLife], 642.0);
-        approx(rep.metrics[&MaxMana], 264.0);
+        approx(rep.metrics[&MaxLife], witch_life);
+        approx(rep.metrics[&MaxMana], 260.);
         assert_reason(&rep, "conflicting_attribute_override");
     }
 
@@ -1352,7 +1380,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
              {bolt_skills}\
              <Items activeItemSet=\"1\"><Item id=\"1\">{item_body}</Item>{set}</Items></PathOfBuilding2>"
         );
-        check_metric(&xml_ws, MaxLife, 662.0);
+        check_metric(&xml_ws, MaxLife, witch_life + 20.);
     }
     let equipped = |children: &[&str]| witch_xml(&[&bolt_skills, &raw_items_xml(children)]);
     let ring_a = inline_item("1", "Ring A", "Iron Ring", 20);
@@ -1360,7 +1388,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     for pair in both_orders(&slot_xml("Ring 1", 1), &slot_xml("Ring\t1", 2)) {
         let set = format!(r#"<ItemSet id="1">{pair}</ItemSet>"#);
         let xml_dup_slot = equipped(&[&ring_a, &ring_b, &set]);
-        reject_metric(&xml_dup_slot, MaxLife, 642.0, "duplicate_equip_slot");
+        reject_metric(&xml_dup_slot, MaxLife, witch_life, "duplicate_equip_slot");
     }
     let xml_unk_slot = equipped(&[&ring_a, &single_slot("Imaginary Slot", 1)]);
     let unknown_slot = import(&xml_unk_slot);
@@ -1462,10 +1490,10 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     let third = slot_xml("Weapon 1 Set 3", 2);
     let swaps = [slot_xml("Weapon 1 Swap", 1), slot_xml("Weapon 1 Swap", 2)].concat();
     for (ws, slots, exp_life) in [
-        (3, &format!("{primary}{third}"), 682.0),
-        (3, &third, 682.0),
-        (2, &primary, 642.0),
-        (1, &format!("{primary}{swaps}"), 662.0),
+        (3, &format!("{primary}{third}"), witch_life + 40.),
+        (3, &third, witch_life + 40.),
+        (2, &primary, witch_life),
+        (1, &format!("{primary}{swaps}"), witch_life + 20.),
     ] {
         let set = format!(r#"<ItemSet id="1" weaponSet="{ws}">{slots}</ItemSet>"#);
         let xml = equipped(&[&sword_a, &sword_b, &set]);
@@ -1502,7 +1530,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         let set = format!(r#"<ItemSet id="1">{slot_tag}</ItemSet>"#);
         let items = indent_xml(raw_items_xml(&[flask.as_str(), &set]));
         let xml = witch_without_main(&indented_body(&[&bolt_skills, &items]));
-        reject_metric(&xml, MaxLife, 642.0, reason);
+        reject_metric(&xml, MaxLife, witch_life, reason);
     }
 
     // Duplicate or invalid resistance inputs must leave damage unchanged.
@@ -1651,8 +1679,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     );
     let rep = eval_xml(&xml_pfx, &[MaxLife, Armour]);
     assert_complete(&rep);
-    // The crafted suffix scales the Life prefix to 20 * 1.5 above the 642 baseline.
-    approx(rep.metrics[&MaxLife], 672.0);
+    approx(rep.metrics[&MaxLife], witch_life + 20. * 1.5);
     approx(rep.metrics[&Armour], 500.0);
 
     // Remnant and parry modifiers must leave the Rage multiplier unchanged.

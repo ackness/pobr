@@ -196,6 +196,7 @@ function validStage(s: BuildStageEntry) {
   const b = s?.build;
   if (!Number.isInteger(b?.level) || b.level < 1 || b.level > 100 ||
       ![b.base_life, b.base_mana, b.base_es].every(Number.isFinite)) return false;
+  if (b.base_pool_level != null && (!Number.isInteger(b.base_pool_level) || b.base_pool_level < 1 || b.base_pool_level > 100)) return false;
   if (b.skill_level != null && !namedValue(b.skill_level)) return false;
   if (b.scenario !== undefined && !validScenario(b.scenario)) return false;
   if (s.activeWeaponSet !== undefined && ![1, 2, 3].includes(s.activeWeaponSet)) return false;

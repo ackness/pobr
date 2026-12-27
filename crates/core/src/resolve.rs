@@ -1202,14 +1202,14 @@ impl<'a> ResolveCtx<'a> {
                 fail("unknown_passive_graph_id");
                 continue;
             };
-            let Some(&(_, w)) = node
+            if !node
                 .stats
                 .iter()
-                .find(|(k, _)| k == "display_passive_attribute_text")
-            else {
+                .any(|(k, _)| k == "display_passive_attribute_text")
+            {
                 fail("non_attribute_passive_override");
                 continue;
-            };
+            }
             let sid = match choice {
                 "str" => "base_strength",
                 "dex" => "base_dexterity",
@@ -1224,7 +1224,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             };
             if allocated_set.contains(&gid) {
-                attr_slots.push(global_slot(sid, 5.0 * f64::from(w.max(1))));
+                attr_slots.push(global_slot(sid, 5.));
             }
         }
         self.emit(

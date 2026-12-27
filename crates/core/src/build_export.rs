@@ -272,6 +272,7 @@ fn write_tree_items(
 const NATIVE_FIELDS: &[&str] = &[
     "base_life",
     "base_mana",
+    "base_pool_level",
     "base_es",
     "base_armour",
     "base_evasion",

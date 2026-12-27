@@ -308,6 +308,12 @@ impl Session {
     fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
         static RULES: LazyLock<Result<BindingRegistry, String>> =
             LazyLock::new(build_default_registry);
+        if build
+            .base_pool_level
+            .is_some_and(|v| !(1..=100).contains(&v))
+        {
+            return Err("invalid base_pool_level".into());
+        }
         Ok(Self {
             registry: RULES.as_ref().map_err(Clone::clone)?,
             build,

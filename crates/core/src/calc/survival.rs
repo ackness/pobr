@@ -232,7 +232,7 @@ pub(super) fn evaluate_survival(
     let life_to_es_frac = (v1.eval(K::LifeToEsPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let life_per_str = if has_gb { 1.0 } else { 2.0 };
     let total_base_life =
-        (build.base_life + snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
+        (snap.max_life + snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
     let conv_life = if !has_ci {
         total_base_life * life_to_es_frac
     } else {
@@ -303,7 +303,7 @@ pub(super) fn evaluate_survival(
         (raw.max(0.0), 0.0)
     };
     snap.max_es = max_es;
-    let base_mana = build.base_mana + snap.intelligence.max(0.0) * 2.0 + eb_mana;
+    let base_mana = snap.max_mana + snap.intelligence.max(0.0) * 2.0 + eb_mana;
     let max_mana = if has_bm {
         0.0
     } else {

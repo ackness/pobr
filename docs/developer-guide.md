@@ -28,6 +28,8 @@ Rebuild game pack **17**, locale packs **2** and the UI catalog together. Combat
 
 The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
 
+Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.
+
 For native equipment, attach `provenance.augments.names` to one packet per item using the canonical socketable names. The engine counts each socket by `SoulCoreTypes.Id` and applies Bonded grants before gem levels. Explicit counts override automatic counts. Reimport older builds to recover socket sources.
 
 The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.

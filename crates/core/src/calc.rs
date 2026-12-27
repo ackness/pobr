@@ -188,6 +188,9 @@ pub struct BuildSpec {
     pub class_name: String,
     pub base_life: f64,
     pub base_mana: f64,
+    /// Level at which the two base pools were measured. Omit for fixed custom values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_pool_level: Option<u8>,
     #[serde(skip)]
     pub life_reservations: Vec<f64>,
     pub base_es: f64,
@@ -302,6 +305,10 @@ pub struct BuildSpec {
 }
 
 impl BuildSpec {
+    pub(crate) fn grow_pools(life: f64, mana: f64, levels: f64) -> (f64, f64) {
+        (life + 12. * levels, mana + 4. * levels)
+    }
+
     pub(crate) fn attack_with(&mut self, weapon: Option<WeaponSpec>) {
         self.attack_base = Some(weapon.into_iter().collect());
         self.skill_reload_time_ms = None;
@@ -319,6 +326,7 @@ impl Default for BuildSpec {
             class_name: String::new(),
             base_life: 1000.0,
             base_mana: 300.0,
+            base_pool_level: None,
             life_reservations: Vec::new(),
             base_es: 0.0,
             base_armour: 0.0,
