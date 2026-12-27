@@ -343,6 +343,8 @@ export interface SourceDomain {
 
 export interface SourceProvenance {
   charm?: { slot: number; quality: number; unique?: boolean };
+  ring?: number;
+  rolls?: number[];
   reflection?: [string, string];
   entity_id: string;
   origin: string;

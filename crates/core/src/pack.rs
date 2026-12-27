@@ -23,7 +23,10 @@ pub struct PackMeta {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatRecord {
     pub id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_local: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unscalable: bool,
 }
 
 /// Ordered stat slot range on a native `Mods.json` row.

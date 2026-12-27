@@ -2196,6 +2196,20 @@ Implicits: 0
             &[metric],
         )
     };
+    for (ring, bonus) in [
+        ("equipped_ring1_effect_of_bonuses_+%", 25.),
+        ("equipped_ring2_effect_of_bonuses_+%", 50.),
+    ] {
+        let packet = b
+            .packets
+            .iter()
+            .find(|p| p.slots.iter().any(|s| s.stat_id == ring))
+            .unwrap();
+        approx(
+            both.metrics[&metric] - without(&packet.instance_id).metrics[&metric],
+            bonus,
+        );
+    }
     let no_mirror = without(marker);
     let no_source = without(src);
     assert_rejected(&no_source, |u| {
@@ -2381,6 +2395,22 @@ Implicits: 0
     // Arcane Archery (50% less bonuses from equipped Wand while wielding a Bow) scaled +100 Mana -> +50 Mana.
     let wand_mana = item_stat(&imp.build, "import_item_2_", "base_maximum_mana");
     approx(wand_mana, 50.0);
+    let session = Session::open_with_pack(imp.build.clone(), pack.clone()).unwrap();
+    let metrics = &[MaxLife, MaxMana];
+    let both = session.eval(metrics);
+    for (graph_id, stat, metric, delta) in [
+        (
+            mystic_id,
+            "equipped_jewellery_effect_of_bonuses_+%",
+            MaxLife,
+            25.,
+        ),
+        (aa_id, "keystone_arcane_archery", MaxMana, -50.),
+    ] {
+        let without = session.eval_patched(&[BuildPatch::DeallocatePassive { graph_id }], metrics);
+        approx(both.metrics[&metric] - without.metrics[&metric], delta);
+        assert_no_unsupported_stat(&both, stat);
+    }
     // Config multiplierTailwind=8 parsed into ScenarioVar::TailwindStacks.
     approx(
         imp.build

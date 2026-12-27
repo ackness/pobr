@@ -69,6 +69,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
       { packets: [{ ...packet, provenance: { entity_id: "p", reflection: [1, 2] } }] },
+      { packets: [{ ...packet, provenance: { entity_id: "p", ring: 4 } }] },
+      { packets: [{ ...packet, provenance: { entity_id: "p", rolls: ["roll"] } }] },
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },

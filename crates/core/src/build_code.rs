@@ -261,16 +261,11 @@ pub(crate) fn import_build_xml(
     };
     let (mut total_socketed_runes, mut corrupted_items, mut grand_spectrums) =
         (0usize, 0usize, 0usize);
-    let mut ring_pkt_ranges: [Vec<(usize, usize)>; 2] = [Vec::new(), Vec::new()];
-    let mut other_jewellery_pkt_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut wand_pkt_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut has_bow = false;
     for (slot, base_pat, id, position) in equipped_slots {
         let Some(raw) = get_raw(&id, format!("slot_item:{id}"), sink.unsupported) else {
             continue;
         };
         let (mut hdr, mut dslot) = (extract_item_header_info(raw), slot);
-        let mut is_wand = false;
         let mut equipped = None;
         if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
             corrupted_items += 1;
@@ -283,12 +278,6 @@ pub(crate) fn import_build_xml(
                     continue;
                 }
                 hdr.socket_class = Some(br.item_class);
-                if br.id.contains("/Bows/") {
-                    has_bow = true;
-                }
-                if br.id.contains("/Wands/") {
-                    is_wand = true;
-                }
                 equipped = Some(br);
                 dslot = br.mod_slot(slot);
                 br.record_defences(
@@ -367,86 +356,11 @@ pub(crate) fn import_build_xml(
                     .map(|pos| (pos, hdr.unique)),
             );
         }
-        let pkt_end = build.packets.len();
-        if pkt_end > pkt_start {
-            if slot == SlotKind::Jewellery
-                && let Some(rn @ (1 | 2)) = position
-            {
-                ring_pkt_ranges[usize::from(rn - 1)].push((pkt_start, pkt_end));
-            } else if base_pat == "/Rings/" || base_pat == "/Amulets/" {
-                other_jewellery_pkt_ranges.push((pkt_start, pkt_end));
-            }
-            if is_wand {
-                wand_pkt_ranges.push((pkt_start, pkt_end));
+        if base_pat == "/Rings/" {
+            for packet in &mut build.packets[pkt_start..] {
+                packet.provenance.ring = position;
             }
         }
-    }
-    reflect_ring(&mut build.packets, &mut ring_pkt_ranges);
-    // Apply Ingenuity ring-effect bonuses, Mystic Attunement (`equipped_jewellery_effect_of_bonuses_+%`),
-    // and Arcane Archery (`keystone_arcane_archery` 50% less bonuses from equipped Wand while wielding a Bow).
-    let (mut r1_eff, mut r2_eff, mut jew_eff, mut arcane_archery) =
-        (0.0_f64, 0.0_f64, 0.0_f64, false);
-    for p in &build.packets {
-        for s in &p.slots {
-            match s.stat_id.as_str() {
-                "equipped_ring1_effect_of_bonuses_+%" => r1_eff += s.value,
-                "equipped_ring2_effect_of_bonuses_+%" => r2_eff += s.value,
-                "equipped_jewellery_effect_of_bonuses_+%" => jew_eff += s.value,
-                "keystone_arcane_archery" if s.value != 0.0 => arcane_archery = true,
-                _ => {}
-            }
-        }
-    }
-    if let Some(p) = pack {
-        for &gid in &build.allocated_passives {
-            if let Some(n) = p.passives.iter().find(|n| n.graph_id == gid) {
-                for (sid, val) in &n.stats {
-                    if sid == "equipped_jewellery_effect_of_bonuses_+%" {
-                        jew_eff += f64::from(*val);
-                    } else if sid == "keystone_arcane_archery" && *val != 0 {
-                        arcane_archery = true;
-                    }
-                }
-            }
-        }
-    }
-    let scale_ranges = |pkts: &mut [SourcePacket], ranges: &[(usize, usize)], mult: f64| {
-        if (mult - 1.0).abs() < 1e-9 {
-            return;
-        }
-        for &(lo, hi) in ranges {
-            for p in &mut pkts[lo..hi] {
-                for s in &mut p.slots {
-                    if s.stat_id == REFLECT_RING {
-                        continue;
-                    }
-                    let scaled = s.value * mult;
-                    s.value = if (s.value - s.value.round()).abs() < 1e-9 {
-                        (scaled + scaled.signum() * 1e-9).trunc()
-                    } else {
-                        scaled
-                    };
-                }
-            }
-        }
-    };
-    scale_ranges(
-        &mut build.packets,
-        &ring_pkt_ranges[0],
-        (1.0 + (r1_eff + jew_eff) / 100.0).max(0.0),
-    );
-    scale_ranges(
-        &mut build.packets,
-        &ring_pkt_ranges[1],
-        (1.0 + (r2_eff + jew_eff) / 100.0).max(0.0),
-    );
-    scale_ranges(
-        &mut build.packets,
-        &other_jewellery_pkt_ranges,
-        (1.0 + jew_eff / 100.0).max(0.0),
-    );
-    if arcane_archery && has_bow {
-        scale_ranges(&mut build.packets, &wand_pkt_ranges, 0.5);
     }
     for (squire_slot, id) in squire_slots {
         let Some(raw) = get_raw(&id, format!("squire_item:{id}"), sink.unsupported) else {
@@ -644,6 +558,9 @@ pub(crate) fn import_build_xml(
         sink.decode_lines(&q, meta, None, &mut build.packets)?;
     }
     let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
+    if let Some(pack) = pack {
+        pack.item_bonuses(&mut build, true);
+    }
     if let Some(extra) = native {
         crate::build_export::restore_inputs(&mut build, &extra.text)?;
     }
@@ -661,38 +578,6 @@ pub(crate) fn import_build_xml(
         meta: Some(meta),
         build,
     })
-}
-
-pub(crate) const REFLECT_RING: &str = "local_ring_duplicate_other_ring";
-
-// Copy decoded bonuses before each side's jewellery scaling. The physical items,
-// corruption count and socket contents must each be imported only once.
-fn reflect_ring(packets: &mut Vec<SourcePacket>, rings: &mut [Vec<(usize, usize)>; 2]) {
-    let [[(a, b)], [(c, d)]] = rings.each_ref().map(Vec::as_slice) else {
-        return;
-    };
-    let marker = |span: &[SourcePacket]| {
-        span.iter()
-            .find(|p| {
-                p.slots
-                    .iter()
-                    .any(|s| s.stat_id == REFLECT_RING && s.value == 1.0)
-            })
-            .map(|p| p.instance_id.clone())
-    };
-    let (side, owner, range) = match (marker(&packets[*a..*b]), marker(&packets[*c..*d])) {
-        (Some(id), None) => (0, id, *c..*d),
-        (None, Some(id)) => (1, id, *a..*b),
-        _ => return,
-    };
-    let start = packets.len();
-    for i in range {
-        let mut copy = packets[i].clone();
-        copy.provenance.reflection = Some((owner.clone(), copy.instance_id.clone()));
-        copy.instance_id.0.push_str("_reflected");
-        packets.push(copy);
-    }
-    rings[side].push((start, packets.len()));
 }
 
 struct ItemDecodeSink<'a> {

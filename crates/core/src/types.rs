@@ -101,6 +101,15 @@ pub enum SourceDomain {
     },
 }
 
+impl SourceDomain {
+    pub(crate) fn slot(&self) -> SlotKind {
+        match self {
+            Self::Item { slot, .. } | Self::Clipboard { slot, .. } => *slot,
+            _ => SlotKind::Unknown,
+        }
+    }
+}
+
 /// Ordered stat slot preserving client native `stat_id` and value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatSlot {
@@ -130,9 +139,14 @@ pub struct CharmSource {
 }
 
 /// Traceable provenance attached to every `SourcePacket`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Provenance {
     pub entity_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ring: Option<u8>,
+    /// Before equipment and tree bonuses. Present only on scaled import previews.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rolls: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charm: Option<CharmSource>,
     /// Imported ring copy depends on both the reflection modifier and the opposite line.

@@ -159,6 +159,8 @@ function validPacket(p: SourcePacket) {
       !Number.isInteger(charm.quality) || charm.quality < 0 || charm.quality > 65535 ||
       !optionalBoolean(charm.unique))) return false;
   if (source !== undefined && (!isText(source?.entity_id) || !optionalText(source.origin) ||
+      (source.ring != null && ![1, 2, 3].includes(source.ring)) ||
+      (source.rolls !== undefined && !numbers(source.rolls, p.slots?.length)) ||
       !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
   return [p.domain.slot, p.domain.locale, p.domain.effect_id, p.domain.set_id].every(optionalText) &&
     Array.isArray(p.slots) && p.slots.every((slot) => isText(slot?.stat_id) &&

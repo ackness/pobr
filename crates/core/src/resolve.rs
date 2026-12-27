@@ -152,9 +152,6 @@ pub(crate) fn attach_item(
     quality: u16,
     charm: Option<(u8, Option<bool>)>,
 ) {
-    if base.flask.is_none() && base.armour.is_none() && !base.id.contains("/Weapons/") {
-        return;
-    }
     if base.flask.is_some() && quality > 0 && (charm.is_none() || packets.is_empty()) {
         qualities.insert(base.id.clone(), quality);
     }
@@ -441,7 +438,7 @@ pub(crate) fn resolve_build_with_pack(
     };
     ctx.out.packets.retain(|p| keep(&p.instance_id));
     ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
-    resolve_ring_copies(ctx.out);
+    equipment::restore_rolls(ctx.out, ctx.unsup);
     for id in ctx.out.flask_quality.keys() {
         if !ctx
             .out
@@ -461,10 +458,7 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.resolve_passives();
     }
-    if !ctx.out.equipped_bases.is_empty() {
-        ctx.resolve_equipped_bases();
-    }
-    apply_quiver_mod_effect(ctx.out);
+    ctx.resolve_equipped_bases();
     if let Some((eid, _)) = &ctx.out.skill_level
         && let Some(set) = pack.primary_skill_set(eid)
         && !set.is_support
@@ -823,91 +817,6 @@ pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 
     sum
 }
 
-// A packet or base removal invalidates both sides of an imported reflection.
-// Unpaired modifiers stay in the normal binding path and fail closed.
-fn resolve_ring_copies(build: &mut BuildSpec) {
-    use crate::build_code::REFLECT_RING;
-    if !build
-        .packets
-        .iter()
-        .any(|p| p.provenance.reflection.is_some())
-    {
-        return;
-    }
-    let rings = build
-        .equipped_bases
-        .iter()
-        .filter(|(slot, id)| *slot == SlotKind::Jewellery && id.contains("/Rings/"))
-        .count();
-    let originals: BTreeMap<_, _> = build
-        .packets
-        .iter()
-        .filter(|p| {
-            p.provenance.reflection.is_none()
-                && matches!(
-                    p.domain,
-                    SourceDomain::Clipboard {
-                        slot: SlotKind::Jewellery,
-                        ..
-                    } | SourceDomain::Item {
-                        slot: SlotKind::Jewellery,
-                        ..
-                    }
-                )
-        })
-        .map(|p| (&p.instance_id, p))
-        .collect();
-    let mut matched = BTreeSet::new();
-    let mut copies = BTreeSet::new();
-    if rings >= 2 {
-        for p in &build.packets {
-            if let Some((owner, source)) = &p.provenance.reflection
-                && owner != source
-                && originals.get(owner).is_some_and(
-                    |m| matches!(&m.slots[..], [s] if s.stat_id == REFLECT_RING && s.value == 1.0),
-                )
-                && let Some(src) = originals.get(source)
-                && p.domain == src.domain
-                && p.slots
-                    .iter()
-                    .map(|s| &s.stat_id)
-                    .eq(src.slots.iter().map(|s| &s.stat_id))
-            {
-                matched.insert(owner.clone());
-                copies.insert(p.instance_id.clone());
-            }
-        }
-    }
-    build.packets.retain(|p| {
-        if p.provenance.reflection.is_some() {
-            copies.contains(&p.instance_id)
-        } else {
-            !matched.contains(&p.instance_id)
-        }
-    });
-}
-
-/// Scales equipped quiver packets by total `quiver_mod_effect_+%` and strips the meta-stat.
-fn apply_quiver_mod_effect(out: &mut BuildSpec) {
-    let pct = strip_stat_sum(&mut out.packets, "quiver_mod_effect_+%");
-    if pct <= 0.0 {
-        return;
-    }
-    let off_quiv = out
-        .equipped_bases
-        .iter()
-        .any(|(s, id)| *s == SlotKind::WeaponOff && id.contains("/Quivers/"));
-    let mult = 1.0 + pct / 100.0;
-    for pkt in &mut out.packets {
-        if matches!(pkt.domain, SourceDomain::Clipboard { slot, .. } | SourceDomain::Item { slot, .. } if slot == SlotKind::Quiver || (off_quiv && slot == SlotKind::WeaponOff))
-        {
-            pkt.slots
-                .iter_mut()
-                .for_each(|s| s.value = (s.value * mult + 1e-9).floor());
-        }
-    }
-}
-
 fn dedup_node_overrides<T: PartialEq>(
     items: impl IntoIterator<Item = (u32, T)>,
     (pfx, stat_pfx, dup_r, conf_r): (&str, &str, &str, &str),
@@ -1069,7 +978,7 @@ impl<'a> ResolveCtx<'a> {
             .map(|x| x.0)
             .collect();
         let a_ok = valid_sockets(&a_ids, "socket_jewel_anoint", self.unsup);
-        for (s, gs) in self.out.socketed_jewel_anoints.clone() {
+        for (s, gs) in std::mem::take(&mut self.out.socketed_jewel_anoints) {
             for &ag in &gs {
                 if pack.passive(ag).is_none() {
                     let (i, st) = (
@@ -1093,17 +1002,15 @@ impl<'a> ResolveCtx<'a> {
             let id = overrides.get(&gid).copied().unwrap_or(Some(normal))?;
             Some((id, id != normal))
         };
-        let stat_sum = |stat: &str| -> f64 {
-            unique
-                .iter()
-                .filter_map(|&id| pack.passive(definition(id)?.0))
-                .flat_map(|n| &n.stats)
-                .filter(|(k, _)| k == stat)
-                .map(|(_, v)| f64::from(*v))
-                .sum()
+        const SMALL: &str = "small_passives_effect_+%";
+        const SOCKET: &str = "phylactery_jewel_socket_effect_+%";
+        let bonus = |gid, stat: &str| {
+            definition(gid)
+                .and_then(|(id, _)| pack.passive(id))
+                .and_then(|n| n.stats.iter().find(|(k, _)| k == stat))
+                .map_or(0., |(_, v)| f64::from(*v))
         };
-        let bonus_pct = stat_sum("small_passives_effect_+%");
-        let phylactery_pct = stat_sum("phylactery_jewel_socket_effect_+%");
+        let bonus_pct: f64 = unique.iter().map(|&id| bonus(id, SMALL)).sum();
         // Effect modifiers also scale anointed nodes. Flat grants count allocated nodes only.
         let mut radius_bonus = BTreeMap::<u32, f64>::new();
         let mut rj_slots = Vec::new();
@@ -1199,7 +1106,11 @@ impl<'a> ResolveCtx<'a> {
             let slots = node
                 .stats
                 .iter()
-                .filter(|(k, _)| k != "small_passives_effect_+%")
+                .filter(|(k, _)| {
+                    let socket = k == SOCKET && position.is_jewel_socket;
+                    self.out.resolved_slots += usize::from(socket);
+                    !socket && k != SMALL
+                })
                 .map(|(k, v)| {
                     let r = f64::from(*v);
                     global_slot(k, if mult != 1.0 { (r * mult).floor() } else { r })
@@ -1273,25 +1184,11 @@ impl<'a> ResolveCtx<'a> {
         );
         let j_ids: Vec<u32> = self.out.socketed_jewels.iter().map(|x| x.0).collect();
         let j_ok = valid_sockets(&j_ids, "socket_jewel", self.unsup);
-        for (gid, pkts) in self.out.socketed_jewels.clone() {
+        for (gid, pkts) in std::mem::take(&mut self.out.socketed_jewels) {
             if j_ok.contains(&gid) {
-                let is_asc_sock = pack.passive(gid).is_some_and(|n| n.ascendancy.is_some());
-                let j_mult = if is_asc_sock && phylactery_pct != 0.0 {
-                    (1.0 + phylactery_pct / 100.0).max(0.0)
-                } else {
-                    1.0
-                };
+                let pct = bonus(gid, SOCKET);
                 for mut p in pkts {
-                    if (j_mult - 1.0).abs() > 1e-9 {
-                        for s in &mut p.slots {
-                            let sc = s.value * j_mult;
-                            s.value = if (s.value - s.value.round()).abs() < 1e-9 {
-                                (sc + sc.signum() * 1e-9).trunc()
-                            } else {
-                                sc
-                            };
-                        }
-                    }
+                    pack.scale_item(&mut p, pct, false);
                     if self.seen_ids.insert(p.instance_id.clone()) {
                         self.out.packets.push(p);
                     } else {
@@ -1435,7 +1332,10 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
-        self.resolve_defences(&gear);
+        pack.item_bonuses(self.out, false);
+        if !self.out.equipped_bases.is_empty() {
+            self.resolve_defences(&gear);
+        }
     }
 
     fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus: gems::Bonus) {

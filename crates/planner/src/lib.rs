@@ -190,7 +190,11 @@ pub fn ablate(session: &Session, metric: MetricId) -> Vec<AblationRow> {
             complete: base.complete && after.complete,
         });
     };
-    for pkt in &build.packets {
+    for pkt in build
+        .packets
+        .iter()
+        .filter(|p| p.provenance.reflection.is_none())
+    {
         probe(
             "packet",
             pkt.instance_id.0.clone(),

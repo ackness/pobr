@@ -1,5 +1,8 @@
 //! Resolve each item's local rolls once, before global modifiers and shield-based attacks.
-use super::{BaseItemRecord, ResolveCtx, SlotKind as S, SourceDomain, UnsupLog};
+use super::{
+    BaseItemRecord, BuildSpec, GamePack, ResolveCtx, SlotKind as S, SourceDomain, SourcePacket,
+    UnsupLog,
+};
 use crate::{
     AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, TagMask, TargetSel, UnitKind,
 };
@@ -112,11 +115,7 @@ impl ResolveCtx<'_> {
             let kind = base.mod_slot(slot);
             let unique = gear.iter().filter(|(s, b)| b.mod_slot(*s) == kind).count() == 1;
             out.packets.retain_mut(|p| {
-                let (SourceDomain::Item { slot: src, .. }
-                | SourceDomain::Clipboard { slot: src, .. }) = p.domain
-                else {
-                    return true;
-                };
+                let src = p.domain.slot();
                 let id = &p.provenance.entity_id;
                 if (src != kind && src != slot)
                     || p.slots.is_empty()
@@ -196,6 +195,181 @@ impl ResolveCtx<'_> {
         for item in overrides {
             self.unsup
                 .log0(item.1, "defences", "orphan_armour_override");
+        }
+    }
+}
+
+// Imported values are a preview. Remove those projections before resolving current equipment.
+pub(crate) fn restore_rolls(build: &mut BuildSpec, unsup: &mut Vec<crate::UnsupportedEntry>) {
+    build.packets.retain_mut(|p| {
+        let item = &p.provenance;
+        if let Some((owner, source)) = &item.reflection {
+            if owner == source
+                || p.domain.slot() != S::Jewellery
+                || p.instance_id.0.strip_suffix("_reflected") != Some(source.0.as_str())
+            {
+                unsup.log0(&p.instance_id.0, REFLECT, "invalid_ring_source");
+            }
+            return false;
+        }
+        if item
+            .ring
+            .is_some_and(|n| !(1..=3).contains(&n) || p.domain.slot() != S::Jewellery)
+        {
+            unsup.log0(&p.instance_id.0, "ring", "invalid_ring_source");
+            return false;
+        }
+        let rolls = std::mem::take(&mut p.provenance.rolls);
+        if !rolls.is_empty() {
+            if p.domain.slot() == S::Unknown
+                || rolls.len() != p.slots.len()
+                || !rolls.iter().all(|v| v.is_finite())
+            {
+                unsup.log0(&p.instance_id.0, "rolls", "invalid_item_rolls");
+                return false;
+            }
+            for (s, v) in p.slots.iter_mut().zip(rolls) {
+                s.value = v;
+            }
+        }
+        true
+    });
+}
+
+const REFLECT: &str = "local_ring_duplicate_other_ring";
+
+// Only the two original rings can reflect one another. The third ring has no opposite.
+fn reflect_ring(build: &mut BuildSpec, preview: bool) {
+    let packets = &mut build.packets;
+    let mut markers = packets.iter().enumerate().filter_map(|(i, p)| {
+        let n @ (1 | 2) = p.provenance.ring? else {
+            return None;
+        };
+        matches!(&p.slots[..], [s] if s.stat_id == REFLECT && s.value == 1.).then_some((i, n, p))
+    });
+    let (Some((index, slot, owner)), None) = (markers.next(), markers.next()) else {
+        return;
+    };
+    let rings = build
+        .equipped_bases
+        .iter()
+        .filter(|(s, id)| *s == S::Jewellery && id.contains("/Rings/"));
+    let equipped = |p: &SourcePacket| rings.clone().any(|(_, id)| id == &p.provenance.entity_id);
+    if !equipped(owner) || rings.clone().count() < 2 {
+        return;
+    }
+    let mut copies = Vec::new();
+    for src in packets
+        .iter()
+        .filter(|p| p.provenance.ring == Some(3 - slot) && equipped(p))
+    {
+        let mut copy = src.clone();
+        copy.provenance.reflection = Some((owner.instance_id.clone(), src.instance_id.clone()));
+        copy.provenance.ring = Some(slot);
+        copy.provenance
+            .entity_id
+            .clone_from(&owner.provenance.entity_id);
+        copy.instance_id.0.push_str("_reflected");
+        copies.push(copy);
+    }
+    if !preview && !copies.is_empty() {
+        packets.remove(index);
+        build.resolved_slots += 1;
+    }
+    packets.extend(copies);
+}
+
+impl GamePack {
+    pub(super) fn scale_item(&self, packet: &mut SourcePacket, pct: f64, preview: bool) {
+        if pct == 0. {
+            return;
+        }
+        if preview {
+            packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
+        }
+        for s in &mut packet.slots {
+            if let Ok(i) = self.stats.binary_search_by(|row| row.id.cmp(&s.stat_id))
+                && !self.stats[i].unscalable
+            {
+                let v = s.value * (100. + pct).max(0.) / 100.;
+                s.value = if s.value.fract() == 0. { v.trunc() } else { v };
+            }
+        }
+    }
+
+    pub(crate) fn item_bonuses(&self, build: &mut BuildSpec, preview: bool) {
+        reflect_ring(build, preview);
+        let (mut rings, mut amulet, mut quiver, mut archery) = ([0.; 3], 0., 0., false);
+        let mut effect = |stat: &str, v: f64| {
+            match stat {
+                "equipped_ring1_effect_of_bonuses_+%" => rings[0] += v,
+                "equipped_ring2_effect_of_bonuses_+%" => rings[1] += v,
+                "equipped_rings_effect_of_bonuses_+%" => rings[2] += v,
+                "equipped_amulet_effect_of_bonuses_+%" => amulet += v,
+                "equipped_jewellery_effect_of_bonuses_+%" => {
+                    rings[2] += v;
+                    amulet += v;
+                }
+                "keystone_arcane_archery" if v == 1. => archery = true,
+                "quiver_mod_effect_+%" => quiver += v,
+                _ => return false,
+            }
+            true
+        };
+        if preview {
+            for id in &build.allocated_passives {
+                if let Some(node) = self.passive(*id) {
+                    for (stat, v) in &node.stats {
+                        effect(stat, f64::from(*v));
+                    }
+                }
+            }
+        }
+        build.packets.retain_mut(|p| {
+            if p.slots.is_empty()
+                || p.instance_id.is_squire()
+                || matches!(p.domain, SourceDomain::Skill { .. })
+            {
+                return true;
+            }
+            p.slots.retain(|s| {
+                let applied = effect(&s.stat_id, s.value);
+                build.resolved_slots += usize::from(applied && !preview);
+                preview || !applied
+            });
+            !p.slots.is_empty()
+        });
+        if rings == [0.; 3] && amulet == 0. && quiver == 0. && !archery {
+            return;
+        }
+        let off_quiver = quiver != 0.
+            && build
+                .equipped_bases
+                .iter()
+                .any(|(s, id)| *s == S::WeaponOff && id.contains("/Quivers/"));
+        for p in &mut build.packets {
+            if p.instance_id.is_squire() {
+                continue;
+            }
+            let item = &p.provenance;
+            let pct = match p.domain.slot() {
+                S::Jewellery if item.ring.is_some() || item.entity_id.contains("/Rings/") => {
+                    rings[2]
+                        + match item.ring {
+                            Some(1) => rings[0],
+                            Some(2) => rings[1],
+                            _ => 0.,
+                        }
+                }
+                S::Jewellery if item.entity_id.contains("/Amulets/") => amulet,
+                S::Quiver => quiver,
+                S::WeaponOff if off_quiver => quiver,
+                S::WeaponMain | S::WeaponOff if archery && item.entity_id.contains("/Wands/") => {
+                    -50.
+                }
+                _ => continue,
+            };
+            self.scale_item(p, pct, preview);
         }
     }
 }

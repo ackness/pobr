@@ -89,7 +89,7 @@ describe("equipment comparison", () => {
       [60, false],
     ]);
     const { spec } = equipmentProbe(ctx, { slot: "ring2", item });
-    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw } });
+    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw, ring: 2 } });
     expect(spec.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_slot:ring2", value: 1 });
     const controller = new AbortController();
     const late = decodeEquipment(ctx, "ring2", parsed, ring, "en", controller.signal);

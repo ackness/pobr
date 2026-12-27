@@ -922,6 +922,11 @@ pub fn import_wegame_json(
                     }),
             );
         }
+        if let Some(ring) = ["Ring", "Ring2", "Ring3"].iter().position(|&id| inv == id) {
+            for packet in &mut build.packets[start..] {
+                packet.provenance.ring = Some(ring as u8 + 1);
+            }
+        }
         build.allocated_passives.extend(item_anoints);
     }
     if total_runes > 0 {

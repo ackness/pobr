@@ -280,6 +280,8 @@ fn compile_game_pack_inner(
         stats.push(StatRecord {
             id: row.values.id,
             is_local,
+            // Boolean stats have no magnitude even when the row permits scaling.
+            unscalable: !row.values.scalable || row.values.semantic == 4,
         });
     }
 
@@ -719,6 +721,8 @@ struct ModRow {
 struct StatRow {
     id: String,
     is_local: Option<bool>,
+    #[serde(default)]
+    semantic: u8,
     #[serde(rename = "IsScalable", default)]
     scalable: bool,
 }

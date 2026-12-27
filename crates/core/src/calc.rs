@@ -758,10 +758,7 @@ fn stage1_resolve(
                 .log0(pkt.instance_id.0.clone(), "", "duplicate_instance_id");
             continue;
         }
-        let slot = match pkt.domain {
-            SourceDomain::Item { slot, .. } | SourceDomain::Clipboard { slot, .. } => slot,
-            _ => SlotKind::Unknown,
-        };
+        let slot = pkt.domain.slot();
         let b = |on, f| if on { f } else { 0 };
         let pkt_flags = *build
             .packet_targets
