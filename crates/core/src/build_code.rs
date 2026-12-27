@@ -450,7 +450,7 @@ pub(crate) fn import_build_xml(
     if !quest_lines.is_empty() {
         let q = quest_lines.join("\n");
         let meta = (SlotKind::Jewellery, "config_quest", "quest_reward");
-        sink.decode_lines(&q, meta, None, &[], &mut build.packets)?;
+        sink.decode_lines(&q, meta, None, &mut [], &mut build.packets)?;
     }
     let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
     build.import_unsupported.append(&mut unsup);
@@ -547,7 +547,7 @@ impl<'a> ItemDecodeSink<'a> {
         text: &str,
         (slot, prefix, reason_kind): (SlotKind, &str, &str),
         item: Option<(&ItemHeaderInfo, usize)>,
-        tags: &[Option<&str>],
+        mods: &mut [ItemLine],
         out_packets: &mut Vec<SourcePacket>,
     ) -> Result<(), String> {
         if text.is_empty() {
@@ -571,6 +571,9 @@ impl<'a> ItemDecodeSink<'a> {
             }
             crate::Augments::new(hdr.runes.clone()).normalize(&mut lines, n, class, self.pack?)
         });
+        if let Some(pack) = self.pack {
+            explicit_effects(&mut lines, mods, pack);
+        }
         let start = out_packets.len();
         for (li, line) in lines.into_iter().enumerate() {
             let (raw, pfx) = match line {
@@ -583,8 +586,12 @@ impl<'a> ItemDecodeSink<'a> {
                     if let Some(packet) =
                         self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots)
                     {
-                        packet.provenance.mod_tags =
-                            tags.get(li).copied().flatten().map(Into::into);
+                        if let Some(m) = mods.get_mut(li) {
+                            packet.provenance.mod_tags = m.tags.take();
+                            if let Some(pack) = self.pack {
+                                pack.scale_item(packet, m.pct, false);
+                            }
+                        }
                         if packet.provenance.mod_tags.is_none() {
                             packet.provenance.unique = item.and_then(|(h, _)| h.unique);
                         }
@@ -623,7 +630,6 @@ impl<'a> ItemDecodeSink<'a> {
             }
         };
         let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr);
-        let mut tags = vec![Some(""); runes.len()];
         for t in &anoints {
             if let Some(p) = self.pack
                 && let Some(n) = p
@@ -658,11 +664,12 @@ impl<'a> ItemDecodeSink<'a> {
         };
         let radius_grants = &mut build.radius_jewel_grants;
         let grant_start = radius_grants.len();
-        let mut lines: Vec<_> = runes.iter().map(String::as_str).collect();
+        let n = runes.len();
+        let mut lines = runes;
         if let Some(pack) = self.pack {
             let (mut legacy_pct, mut duplicates, mut legacies) = (0., 0, BTreeMap::new());
             let decoder = self.decoder;
-            for line in &clean_mods {
+            for line in clean_mods {
                 let t = line.text.trim();
                 if let Some(pct) = t
                     .strip_prefix("All Mage's Legacies have ")
@@ -673,8 +680,8 @@ impl<'a> ItemDecodeSink<'a> {
                     .filter(|v| v.is_finite())
                 {
                     legacy_pct = pct;
-                } else if let Some(stats) = pack.legacies.get(t) {
-                    duplicates += u32::from(legacies.insert(t, stats).is_some());
+                } else if let Some((key, stats)) = pack.legacies.get_key_value(t) {
+                    duplicates += u32::from(legacies.insert(key, stats).is_some());
                 } else if matches!(
                     t,
                     "Greater Forgemark"
@@ -701,8 +708,7 @@ impl<'a> ItemDecodeSink<'a> {
                         radius_grants.push((nid, radius, notable_only, s.stat_id, s.value));
                     }
                 } else {
-                    lines.push(line.text.as_str());
-                    tags.push(line.tags.as_deref());
+                    lines.push(line);
                 }
             }
             if !legacies.is_empty() {
@@ -725,7 +731,7 @@ impl<'a> ItemDecodeSink<'a> {
                 }
             }
         } else {
-            lines.extend(clean_mods.iter().map(|line| line.text.as_str()));
+            lines.extend(clean_mods);
         }
         let pfx = if matches!(source, ItemSource::Squire(_)) {
             format!("import_squire_{item_id}")
@@ -734,10 +740,14 @@ impl<'a> ItemDecodeSink<'a> {
         };
         let out_start = out_packets.len();
         self.decode_lines(
-            &lines.join("\n"),
+            &lines
+                .iter()
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
             (slot, pfx.as_str(), "item_line"),
-            Some((hdr, runes.len())),
-            &tags,
+            Some((hdr, n)),
+            &mut lines,
             out_packets,
         )?;
         if let (ItemSource::TreeJewel(nid), Some(pack)) = (source, self.pack) {
@@ -1117,36 +1127,20 @@ fn expand_pob_ranges(line: &str, range: f64) -> String {
     out
 }
 
-/// Scales numeric tokens in `line` by `mult` (optionally only the first number, or floored).
-fn scale_line_numbers(line: &str, mult: f64, floor_int: bool, first_only: bool) -> String {
-    let (mut out, mut chars, mut scaled) = (
-        String::with_capacity(line.len()),
-        line.chars().peekable(),
-        false,
-    );
-    while let Some(c) = chars.next() {
-        if (first_only && scaled) || !c.is_ascii_digit() {
-            out.push(c);
-            continue;
-        }
-        let mut num = String::from(c);
-        while let Some(&nc) = chars.peek().filter(|&&nc| nc.is_ascii_digit() || nc == '.') {
-            num.push(nc);
-            chars.next();
-        }
-        if let Ok(v) = num.parse::<f64>() {
-            let prod = if floor_int {
-                (v * mult + 1e-9).floor()
-            } else {
-                v * mult
-            };
-            out.push_str(&format_scaled_num(prod, !floor_int && num.contains('.')));
-            scaled = true;
-        } else {
-            out.push_str(&num);
-        }
-    }
-    out
+fn scale_per_socket(line: &str, count: usize) -> String {
+    let Some(i) = line.find(|c: char| c.is_ascii_digit()) else {
+        return line.to_owned();
+    };
+    let rest = &line[i..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(rest.len());
+    let (num, suffix) = rest.split_at(end);
+    let Ok(v) = num.parse::<f64>() else {
+        return line.to_owned();
+    };
+    let value = format_scaled_num(v * count as f64, num.contains('.'));
+    format!("{}{value}{suffix}", &line[..i])
 }
 
 fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> &'a str {
@@ -1159,13 +1153,50 @@ fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> 
 
 struct ItemLine {
     text: String,
-    tags: Option<String>,
+    tags: Option<Box<str>>,
+    pct: f64,
+    affix: Option<usize>,
+}
+
+// Decode first so only native values scale, never numbers in the description.
+fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &GamePack) {
+    for i in 0..lines.len() {
+        let LineDecode::Resolved(c) = &lines[i] else {
+            continue;
+        };
+        let [stat] = c.slots.as_slice() else { continue };
+        let id = stat.stat_id.as_str();
+        let Some(tag) = id
+            .strip_prefix("heist_enchantment_")
+            .or_else(|| id.strip_prefix("local_explicit_"))
+            .and_then(|s| s.strip_suffix("_mod_effect_+%"))
+        else {
+            continue;
+        };
+        let tag = if tag == "defence" { "defences" } else { tag };
+        let mut applied = false;
+        for (m, line) in mods.iter_mut().zip(lines.iter()) {
+            if m.affix.is_some()
+                && m.tags
+                    .as_ref()
+                    .is_some_and(|tags| tags.split(',').any(|t| t.trim() == tag))
+                && let LineDecode::Resolved(dst) = line
+                && dst.slots.iter().any(|s| pack.scalable(&s.stat_id))
+            {
+                m.pct += stat.value;
+                applied = true;
+            }
+        }
+        if applied && let LineDecode::Resolved(c) = &mut lines[i] {
+            c.slots.clear();
+        }
+    }
 }
 
 fn parse_item_mods_and_anoints(
     raw_text: &str,
     hdr: &ItemHeaderInfo,
-) -> (Vec<ItemLine>, Vec<String>, Vec<String>) {
+) -> (Vec<ItemLine>, Vec<String>, Vec<ItemLine>) {
     let mut runes = Vec::new();
     let (mut out, mut anoints, mut logical) = (Vec::new(), Vec::new(), Vec::<String>::new());
     let (mut seen_end, mut non_hdr, mut can_join) = (false, 0usize, false);
@@ -1200,15 +1231,16 @@ fn parse_item_mods_and_anoints(
         can_join = true;
     }
     let mut effects = [0.0, 0.0];
-    let mut mods = Vec::with_capacity(logical.len());
     for entry in &logical {
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
-        let (mut rune, mut affix) = (false, None);
+        let (mut rune, mut affix, mut implicit) = (false, None, false);
         let line = strip_braced_tags(entry, |tag| {
             if tag == "rune" {
                 rune = true;
             } else if tag == "unscalable" {
                 unscalable = true;
+            } else if matches!(tag, "implicit" | "enchant") {
+                implicit = true;
             } else if tag == "prefix" {
                 affix = Some(0);
             } else if tag == "suffix" {
@@ -1253,7 +1285,7 @@ fn parse_item_mods_and_anoints(
             }
             continue;
         }
-        let s = expand_pob_ranges(line, range);
+        let mut s = expand_pob_ranges(line, range);
         if let Some((pct, kind)) = s.split_once("% increased Effect of ")
             && let Some(i) = ["Prefixes", "Suffixes"].iter().position(|&k| k == kind)
             && let Ok(v) = pct.trim().parse::<f64>()
@@ -1262,38 +1294,39 @@ fn parse_item_mods_and_anoints(
             effects[i] += v;
             continue;
         }
-        mods.push((s, affix, unscalable, tags_str, rune));
-    }
-    for (mut s, affix, unscalable, tags_str, rune) in mods {
-        let affix_pct = affix.map_or(0.0, |i| effects[i]);
-        if !unscalable && affix_pct != 0.0 {
-            s = scale_line_numbers(&s, (100.0 + affix_pct) / 100.0, true, false);
-        }
-        if !unscalable
-            && hdr.catalyst_quality > 0.0
-            && catalyst_matches_tags(&hdr.catalyst, tags_str)
-        {
-            s = scale_line_numbers(&s, (100.0 + hdr.catalyst_quality) / 100.0, true, false);
-        }
         if let Some(prefix) = s.strip_suffix(" per Socket filled") {
             if hdr.runes.is_empty() {
                 continue;
             }
-            s = scale_line_numbers(prefix.trim_end(), hdr.runes.len() as f64, false, true);
+            s = scale_per_socket(prefix.trim_end(), hdr.runes.len());
         }
-        if !s.is_empty() {
-            if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {
-                runes.push(s);
+        let scalable = !unscalable && !rune;
+        let dst = if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {
+            &mut runes
+        } else {
+            &mut out
+        };
+        dst.push(ItemLine {
+            text: s,
+            pct: if scalable
+                && hdr.catalyst_quality > 0.
+                && catalyst_matches_tags(&hdr.catalyst, tags_str)
+            {
+                hdr.catalyst_quality
             } else {
-                out.push(ItemLine {
-                    text: s,
-                    tags: if rune {
-                        Some(String::new())
-                    } else {
-                        (!tags_str.is_empty()).then(|| tags_str.to_owned())
-                    },
-                });
-            }
+                0.
+            },
+            affix: affix.filter(|_| scalable && !implicit),
+            tags: if rune {
+                Some("".into())
+            } else {
+                (!tags_str.is_empty()).then(|| tags_str.into())
+            },
+        });
+    }
+    for m in &mut out {
+        if let Some(i) = m.affix {
+            m.pct += effects[i];
         }
     }
     (out, anoints, runes)

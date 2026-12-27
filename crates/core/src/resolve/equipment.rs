@@ -283,7 +283,13 @@ fn reflect_ring(build: &mut BuildSpec, preview: bool) {
 }
 
 impl GamePack {
-    pub(super) fn scale_item(&self, packet: &mut SourcePacket, pct: f64, preview: bool) {
+    pub(crate) fn scalable(&self, id: &str) -> bool {
+        self.stats
+            .binary_search_by(|row| row.id.as_str().cmp(id))
+            .is_ok_and(|i| !self.stats[i].unscalable)
+    }
+
+    pub(crate) fn scale_item(&self, packet: &mut SourcePacket, pct: f64, preview: bool) {
         if pct == 0. {
             return;
         }
@@ -291,9 +297,7 @@ impl GamePack {
             packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
         }
         for s in &mut packet.slots {
-            if let Ok(i) = self.stats.binary_search_by(|row| row.id.cmp(&s.stat_id))
-                && !self.stats[i].unscalable
-            {
+            if self.scalable(&s.stat_id) {
                 let v = s.value * (100. + pct).max(0.) / 100.;
                 s.value = if s.value.fract() == 0. { v.trunc() } else { v };
             }

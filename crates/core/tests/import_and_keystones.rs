@@ -306,6 +306,44 @@ Implicits: 0
     let rc = eval_pack(&pack, imp.build, &[FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
     approx(rc.metrics[&FireRes], 58.0);
+    let scale = "{tags:physical}{suffix}15% increased Explicit Physical Modifier magnitudes";
+    let flat = "{tags:physical_damage,physical}{prefix}{fractured}Adds 29 to 42 Physical Damage";
+    for pair in [[scale, flat], [flat, scale]] {
+        let line = "{tags:physical}{prefix}+150 to Accuracy Rating";
+        let fixed = "{tags:physical}{prefix}{unscalable}40% increased Physical Damage";
+        let rune = "{tags:physical}{rune}20% increased Physical Damage";
+        let bow = item_roll(
+            "RARE",
+            &["Test", "Fanatic Bow"],
+            &[
+                pair[0],
+                pair[1],
+                line,
+                fixed,
+                rune,
+                "{implicit}{tags:physical}10% increased Physical Damage",
+                "30% increased Physical Damage",
+            ],
+        );
+        let gear = item_set_xml(&[&bow], &single_slot("Weapon 1", 1));
+        let b = import_xml(&build_xml(90, "Ranger", &[&gear]), &pack, &dec).build;
+        for (stat, value) in [
+            ("local_minimum_added_physical_damage", 33.),
+            ("local_maximum_added_physical_damage", 48.),
+            ("local_accuracy_rating", 172.),
+            ("local_physical_damage_+%", 100.),
+        ] {
+            assert_item_stat(&b, 1, stat, value);
+        }
+    }
+    let ring = ring
+        .replace("{tags:fire,resistance}", "{tags:fire,resistance}{suffix}")
+        .replace(
+            "Implicits: 0",
+            "Implicits: 0\n{prefix}29% increased Explicit Resistance Modifier magnitudes",
+        );
+    let b = import_xml(&build_xml(90, "Witch", &[&ring, NO_PENALTY]), &pack, &dec).build;
+    assert_item_stat(&b, 1, "base_fire_damage_resistance_%", 69.);
 }
 
 #[test]
