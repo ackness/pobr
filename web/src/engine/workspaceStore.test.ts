@@ -22,6 +22,7 @@ import {
 } from "./presets";
 import { cleanPoeMarkup, formatDelta, formatMetricValue } from "./format";
 import { parseRawItemText } from "./pobXmlMeta";
+import type { BuildSpec } from "./types";
 import { messages } from "../i18n/locales/messages";
 
 const read = (text: string) => readWorkspaceBackup(new Blob([text]));
@@ -59,6 +60,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const withGem = (fields: object) => ({ ...other, skillGroups: [{ ...group, gems: [{ ...gem, ...fields }] }] });
   const withItem = (fields: object) => ({ ...other, vaultItems: [{ ...item, ...fields }] });
   const badPacket = { ...packet, slots: [null] };
+  const withProvenance = (fields: object) => ({ packets: [{ ...packet, provenance: { entity_id: "p", ...fields } }] });
   const malformed = [
     stage, null, { ...other, build: {} }, { ...other, vaultItems: [null] },
     ...[{ vars: [] }, { vars: { rage: {} } }, { conditions: {} }, { conditions: [null] },
@@ -68,9 +70,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     ...[
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
-      { packets: [{ ...packet, provenance: { entity_id: "p", reflection: [1, 2] } }] },
-      { packets: [{ ...packet, provenance: { entity_id: "p", ring: 4 } }] },
-      { packets: [{ ...packet, provenance: { entity_id: "p", rolls: ["roll"] } }] },
+      ...[{ reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] }].map(withProvenance),
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
@@ -85,13 +85,12 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   for (const result of await Promise.all(malformed.map(withStage))) expect(result).toBeNull();
 });
 
+const historyOf = (edits: number[]) =>
+  edits.reduce<HistoryStack<number>>(pushHistory, { past: [], future: [] });
+
 describe("workspaceStore history stack", () => {
   test("supports undo/redo and truncates future on new edit", () => {
-    let stack: HistoryStack<number> = { past: [], future: [] };
-    stack = pushHistory(stack, 1);
-    stack = pushHistory(stack, 2);
-
-    const u1 = stepUndo(stack, 3);
+    const u1 = stepUndo(historyOf([1, 2]), 3);
     expect(u1?.next).toBe(2);
     const u2 = stepUndo(u1!.stack, 2);
     expect(u2?.next).toBe(1);
@@ -105,14 +104,17 @@ describe("workspaceStore history stack", () => {
   });
 
   test("caps history length at MAX_HISTORY", () => {
-    let stack: HistoryStack<number> = { past: [], future: [] };
-    for (let i = 0; i < MAX_HISTORY + 10; i++) {
-      stack = pushHistory(stack, i);
-    }
+    const stack = historyOf(Array.from({ length: MAX_HISTORY + 10 }, (_, i) => i));
     expect(stack.past.length).toBe(MAX_HISTORY);
     expect(stack.past[0]).toBe(10);
   });
 });
+
+const authoredRoll = (entity_id: string, stat_id: string, value: number) => ({
+  slots: [{ stat_id, value, is_local: false }],
+  provenance: { entity_id, origin: "authored" },
+});
+const packetIds = (build: BuildSpec) => build.packets?.map((p) => p.instance_id);
 
 describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", () => {
   test("blank build starts empty without hardcoded demo presets", () => {
@@ -123,16 +125,12 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
   });
 
   test("replaces specific armour sub-slot without clobbering siblings", () => {
-    let b = createBlankBuild("Warrior");
-    b = setPaperSlotBase(b, "bodyarmour", "Metadata/Items/Armours/BodyArmours/FourBodyStr15");
-    b = setPaperSlotBase(b, "helmet", "Metadata/Items/Armours/Helmets/FourHelmetStr2");
-    expect(hasBuildContent(b)).toBe(true);
+    const armours = "Metadata/Items/Armours/";
+    const body = setPaperSlotBase(createBlankBuild("Warrior"), "bodyarmour", armours + "BodyArmours/FourBodyStr15");
+    const equipped = setPaperSlotBase(body, "helmet", armours + "Helmets/FourHelmetStr2");
+    expect(hasBuildContent(equipped)).toBe(true);
 
-    const updated = setPaperSlotBase(
-      b,
-      "helmet",
-      "Metadata/Items/Armours/Helmets/FourHelmetInt8Endgame",
-    );
+    const updated = setPaperSlotBase(equipped, "helmet", armours + "Helmets/FourHelmetInt8Endgame");
     const after = assignBasesToPaperSlots(updated.equipped_bases);
     expect(after.get("helmet")?.baseId).toContain("FourHelmetInt8Endgame");
     expect(after.get("bodyarmour")?.baseId).toContain("FourBodyStr15");
@@ -228,32 +226,15 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
       ["import_item_5_1_1", "import_item_5", "armour", "base_maximum_life", 100],
     ] as const;
     base.packets = imported.map(([instance_id, entity_id, slot, stat_id, value]) => ({
-      instance_id,
-      domain: { kind: "item", slot },
-      slots: [{ stat_id, value, is_local: false }],
-      provenance: { entity_id, origin: "authored" },
+      instance_id, domain: { kind: "item", slot }, ...authoredRoll(entity_id, stat_id, value),
     }));
-
-    const replaced = setPaperSlotPacket(
-      base,
-      "weapon1",
-      {
-        instance_id: "ui_slot:weapon1",
-        domain: { kind: "clipboard", slot: "weapon_main", locale: "en" },
-        slots: [{ stat_id: "spell_damage_+%", value: 80, is_local: false }],
-        provenance: { entity_id: "Edited Wand", origin: "authored" },
-      },
-      "17",
-    );
-    expect(replaced.packets?.map((p) => p.instance_id)).toEqual([
-      "import_item_5_1_1",
-      "ui_slot:weapon1",
-    ]);
-
-    const cleared = clearPaperSlotBase(base, "weapon1", undefined, "17");
-    expect(cleared.packets?.map((p) => p.instance_id)).toEqual([
-      "import_item_5_1_1",
-    ]);
+    const replaced = setPaperSlotPacket(base, "weapon1", {
+      instance_id: "ui_slot:weapon1",
+      domain: { kind: "clipboard", slot: "weapon_main", locale: "en" },
+      ...authoredRoll("Edited Wand", "spell_damage_+%", 80),
+    }, "17");
+    expect(packetIds(replaced)).toEqual(["import_item_5_1_1", "ui_slot:weapon1"]);
+    expect(packetIds(clearPaperSlotBase(base, "weapon1", undefined, "17"))).toEqual(["import_item_5_1_1"]);
 
     // Weapon 2 Focus must keep `weapon_off` slot for core Focus ES scaling and prune stale armour overrides on clear.
     const focusBase = "Metadata/Items/Armours/Foci/FourFocusInt5";
