@@ -384,8 +384,7 @@ export function matchesSlotPacket(
     instanceId.startsWith(`import_item_${importedItemId}_`) ||
     instanceId.startsWith(`import_squire_${importedItemId}_`) ||
     instanceId.startsWith(`import_named_legacy_${importedItemId}_`) ||
-    instanceId.startsWith(`import_named_grant_${importedItemId}_`) ||
-    instanceId.startsWith(`import_prism_${importedItemId}_`)
+    instanceId.startsWith(`import_named_grant_${importedItemId}_`)
   );
 }
 

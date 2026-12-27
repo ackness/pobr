@@ -8,6 +8,23 @@ use crate::{
     SourcePacket, UnsupportedEntry,
 };
 
+pub(crate) const SPECIFIC_SKILL: &str = "unique_jewel_specific_skill_level_+_skill";
+const SPECIFIC_LEVEL: &str = "unique_jewel_specific_skill_level_+_level";
+
+fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str> {
+    let unique = |id| {
+        let mut values = packet.slots.iter().filter(|s| s.stat_id == id);
+        let value = values.next()?.value;
+        values.next().is_none().then_some(value)
+    };
+    let key = unique(SPECIFIC_SKILL)?;
+    if key != f64::from(key as u16) || unique(SPECIFIC_LEVEL).is_none() {
+        return None;
+    }
+    let id = pack.specific_gems.get(&(key as u16))?;
+    pack.gem_effects.get(id).map(String::as_str)
+}
+
 /// Secondary strikes inherit primary modifiers, except those explicitly ignored.
 /// Other secondary sets (spirits, explosions) are outside the attack sequence.
 pub(super) fn combo_part(
@@ -175,6 +192,7 @@ fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
     };
     match kind {
         "all" | "active" => true,
+        _ if kind == skill.effect_id => true,
         "corrupted" => corrupted,
         "elemental" => ["fire", "cold", "lightning"].into_iter().any(has),
         _ if let Some(element) = kind.strip_suffix("_spell") => has("spell") && has(element),
@@ -253,9 +271,18 @@ impl<'a> ResolveCtx<'a> {
             let id = &packet.instance_id.0;
             let target = b.packet_targets.get(id).copied().unwrap_or_default();
             let empty = packet.slots.is_empty();
+            let specific = named_skill(pack, packet);
             packet.slots.retain(|slot| {
-                let Some(kind) = self.registry.gem_selector(&slot.stat_id) else {
-                    return true;
+                let kind = match slot.stat_id.as_str() {
+                    SPECIFIC_SKILL if specific.is_some() => {
+                        b.resolved_slots += 1;
+                        return false;
+                    }
+                    SPECIFIC_LEVEL if let Some(id) = specific => id,
+                    id => match self.registry.gem_selector(id) {
+                        Some(tag) => tag,
+                        None => return true,
+                    },
                 };
                 let global = !link && target == 0 && !slot.stat_id.starts_with("supported_");
                 if !global && active.is_none() && !minion {

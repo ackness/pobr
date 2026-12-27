@@ -199,16 +199,12 @@ pub fn import_planner_file(
             choices.push((id, c.to_owned()));
         }
     }
-    let gems: BTreeMap<_, _> = pack
-        .gem_effects
-        .iter()
-        .filter(|(id, _)| id.starts_with("Metadata/Items/Gem"))
-        .map(|(k, v)| (k.as_str(), v))
-        .collect();
+    let gems = &pack.gem_effects;
     let resolve = |d: &Detail, support| -> Result<Gem, String> {
-        let (&id, sid) = gems
+        let (id, sid) = gems
             .get_key_value(d.id.as_str())
             .or_else(|| gems.get_key_value(alternate_gem_id(&d.id).as_str()))
+            .filter(|(id, _)| id.starts_with("Metadata/Items/Gem"))
             .ok_or_else(|| format!("unknown planner gem {}", d.id))?;
         pack.primary_skill_set(sid)
             .is_some_and(|s| s.is_support == support)
@@ -219,7 +215,7 @@ pub fn import_planner_file(
             .and_then(gem_hint)
             .unwrap_or((1, 0));
         let mut g = Gem::new(sid, l, q, support);
-        g.gem_id = Some(id.into());
+        g.gem_id = Some(id.clone());
         g.resolve(pack);
         Ok(g)
     };

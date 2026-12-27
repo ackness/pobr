@@ -481,7 +481,7 @@ pub fn compile_facts_bundle(
     // all translated CSD templates live exclusively in decoupled LocalePacks.
     let csd = collect_csd_records(&csd_doc, None);
 
-    let named_grants = compile_named_grants(&member_bytes[consumed[17]], &stat_by_row)?;
+    let supplement: SupplementTablesDoc = parse_member(&member_bytes, consumed[17])?;
     let bases: TableDoc<BaseNameRow> =
         parse_member(&member_bytes, "facts/tables/BaseItemTypes.json")?;
     let bases = bases.index(|v| v);
@@ -493,6 +493,27 @@ pub fn compile_facts_bundle(
         };
     let (gem_effects, mut grants) =
         compile_gem_effects(zip, root_manifest, &gems, &bases, &active_skills, &effects)?;
+    let mut specific_gems = BTreeMap::new();
+    for row in &supplement.skill_gems_for_unique_stat.rows {
+        let v = &row.values;
+        let [key] = v.skill_gems.as_slice() else {
+            return Err("ambiguous specific gem".into());
+        };
+        let base = gems
+            .rows
+            .iter()
+            .find(|r| r.row == *key)
+            .and_then(|r| r.values.base_item_type)
+            .and_then(|id| bases.get(&id))
+            .ok_or("unknown specific gem base")?;
+        if v.index == 0
+            || !gem_effects.contains_key(&base.id)
+            || specific_gems.insert(v.index, base.id.clone()).is_some()
+        {
+            return Err(format!("invalid specific gem index {}", v.index));
+        }
+    }
+    let named_grants = compile_named_grants(supplement, &stat_by_row)?;
     let compiled_domains =
         domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
 
@@ -538,6 +559,7 @@ pub fn compile_facts_bundle(
         jewel_radii: BTreeMap::new(),
         constants: compile_constants(zip, root_manifest)?,
         gem_effects,
+        specific_gems,
     };
     compile_jewels(
         &mut pack,
@@ -836,6 +858,14 @@ pub(crate) struct CsdRawBranch {
 struct SupplementTablesDoc {
     unique_mages_legacy: TableDoc<UniqueMagesLegacyRow>,
     affinities: TableDoc<AffinityRow>,
+    skill_gems_for_unique_stat: TableDoc<SpecificGem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct SpecificGem {
+    index: u16,
+    skill_gems: Vec<usize>,
 }
 
 #[derive(Deserialize, Default)]
@@ -869,11 +899,9 @@ struct AffinityRow {
 type NamedGrant = (String, Vec<(String, i32)>);
 
 fn compile_named_grants(
-    bytes: &[u8],
+    doc: SupplementTablesDoc,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<Vec<NamedGrant>, String> {
-    let doc: SupplementTablesDoc = serde_json::from_slice(bytes)
-        .map_err(|e| format!("parse stat-descriptions/supplement/tables.json: {e}"))?;
     let mut map: BTreeMap<String, Vec<(String, i32)>> = BTreeMap::new();
     let mut insert_grant =
         |key: String, pairs: Vec<(String, i32)>, table: &str| -> Result<(), String> {
@@ -1078,7 +1106,7 @@ struct GemGrant {
     tags: Option<Vec<String>>,
 }
 
-type GemEffectsCompiled = (Vec<(String, String)>, BTreeMap<String, GemGrant>);
+type GemEffectsCompiled = (BTreeMap<String, String>, BTreeMap<String, GemGrant>);
 
 fn compile_gem_effects(
     zip: &SafeZip,
@@ -1160,5 +1188,5 @@ fn compile_gem_effects(
             }
         }
     }
-    Ok((map.into_iter().collect(), grants))
+    Ok((map, grants))
 }

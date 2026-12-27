@@ -88,7 +88,7 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         ),
         (
             "stat-descriptions/supplement/tables.json",
-            br#"{"UniqueMagesLegacy":{"rows":[]},"Affinities":{"rows":[]}}"#.to_vec(),
+            br#"{"UniqueMagesLegacy":{"rows":[]},"Affinities":{"rows":[]},"SkillGemsForUniqueStat":{"rows":[]}}"#.to_vec(),
         ),
     ]);
     for path in [

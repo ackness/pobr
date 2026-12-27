@@ -52,7 +52,7 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 13);
+    assert_eq!(pack.meta.schema_version, 14);
     assert_eq!(pack.constants, Default::default());
     assert_eq!(pack.jewel_radii["Medium"], [966, 924, 1176]);
     for (id, cap) in [
@@ -189,6 +189,32 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     };
     assert_eq!(en_cand.slots[0].stat_id, tw_cand.slots[0].stat_id);
     assert_eq!(en_cand.slots[0].value, tw_cand.slots[0].value);
+
+    // Native jewel selectors follow the gem across edits and locales.
+    let read = |text, loc| match with_loc.decode_line(text, loc, SlotKind::Jewel) {
+        LineDecode::Resolved(c) => c.slots,
+        other => panic!("{other:?}"),
+    };
+    let mut jewel = common::item_pkt("prism", SlotKind::Jewel, &[]);
+    jewel.slots = read("+2 to Level of all Spark Skills", LocaleCode::En);
+    assert_eq!(jewel.slots, read("所有电球技能等级 +2", LocaleCode::ZhCn));
+    assert_eq!(jewel.slots, read("全部電球技能+2等級", LocaleCode::ZhTw));
+    let metric = MetricId::MainHandAvgHit;
+    let eval = |id, n, packets| {
+        let b = BuildSpec {
+            skill_level: Some((String::from(id), n)),
+            packets,
+            ..Default::default()
+        };
+        common::eval_pack(&pack, b, &[metric])
+    };
+    for (id, level) in [("SparkPlayer", 3), ("ArcPlayer", 1)] {
+        let r = eval(id, 1, vec![jewel.clone()]);
+        assert!(r.metrics[&metric] > 0.);
+        assert_eq!(r.metrics, eval(id, level, vec![]).metrics);
+    }
+    jewel.slots.pop();
+    common::assert_reason(&eval("SparkPlayer", 1, vec![jewel]), "unmapped_stat_id");
 
     // Core calculation never takes or requires a LocalePack.
     let session = Session::open(BuildSpec::default()).expect("open session");

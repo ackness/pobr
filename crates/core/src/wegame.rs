@@ -244,7 +244,6 @@ struct LookupIndex<'a> {
     zh_skill_ids: BTreeMap<&'a str, Vec<&'a str>>,
     zh_passive_gid: BTreeMap<&'a str, u32>,
     passive_by_id: BTreeMap<&'a str, &'a PassiveNodeRecord>,
-    gem_effect_by_key: BTreeMap<&'a str, &'a str>,
     jewel_slot_gid: BTreeMap<u32, u32>,
 }
 
@@ -256,11 +255,6 @@ impl<'a> LookupIndex<'a> {
     ) -> Self {
         let passive_by_id: BTreeMap<&str, &PassiveNodeRecord> =
             pack.passives.iter().map(|p| (p.id.as_str(), p)).collect();
-        let gem_effect_by_key: BTreeMap<&str, &str> = pack
-            .gem_effects
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
         let jewel_slot_gid: BTreeMap<u32, u32> = pack.jewel_slots.iter().copied().collect();
         let (mut zh_base_ids, mut zh_skill_ids, mut zh_passive_gid) = (
             BTreeMap::<&str, Vec<&str>>::new(),
@@ -293,7 +287,6 @@ impl<'a> LookupIndex<'a> {
             zh_skill_ids,
             zh_passive_gid,
             passive_by_id,
-            gem_effect_by_key,
             jewel_slot_gid,
         }
     }
@@ -342,30 +335,21 @@ impl<'a> LookupIndex<'a> {
                 return self.find_effect_matching("SummonSpectrePlayer", false);
             }
         }
-        let mut cands: Vec<&str> = Vec::new();
-        if let Some(bids) = self.zh_base_ids.get(clean.as_str()) {
-            for bid in bids {
-                if let Some(&eff) = self.gem_effect_by_key.get(bid) {
-                    cands.push(eff);
-                }
-            }
-        }
-        if let Some(aids) = self.zh_skill_ids.get(clean.as_str()) {
-            for aid in aids {
-                if let Some(&eff) = self.gem_effect_by_key.get(aid) {
-                    cands.push(eff);
-                }
-            }
-        }
-        // Fallback: English base_items match -> gem_effect_by_key or direct effect_id.
+        let effect = |id: &str| self.pack.gem_effects.get(id).map(String::as_str);
+        let mut cands: Vec<_> = [&self.zh_base_ids, &self.zh_skill_ids]
+            .into_iter()
+            .filter_map(|index| index.get(clean.as_str()))
+            .flatten()
+            .filter_map(|id| effect(id))
+            .collect();
         if cands.is_empty() {
-            for b in &self.pack.base_items {
-                if b.name.eq_ignore_ascii_case(&clean)
-                    && let Some(&eff) = self.gem_effect_by_key.get(b.id.as_str())
-                {
-                    cands.push(eff);
-                }
-            }
+            cands.extend(
+                self.pack
+                    .base_items
+                    .iter()
+                    .filter(|b| b.name.eq_ignore_ascii_case(&clean))
+                    .filter_map(|b| effect(&b.id)),
+            );
         }
         let mut best: Option<(u32, &str)> = None;
         for eff in cands {

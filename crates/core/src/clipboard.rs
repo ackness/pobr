@@ -51,22 +51,38 @@ struct CompiledTemplate {
 #[derive(Debug, Clone, Default)]
 pub struct ClipboardDecoder {
     by_locale: BTreeMap<LocaleCode, Vec<CompiledTemplate>>,
+    skills: BTreeMap<LocaleCode, BTreeMap<String, u16>>,
 }
 
 impl ClipboardDecoder {
     pub fn from_pack(pack: &GamePack) -> Self {
-        let local_map = pack_local_map(pack);
-        let mut by_locale = BTreeMap::new();
-        for rec in &pack.csd {
-            let loc = match rec.lang.as_deref() {
-                None => LocaleCode::En,
-                Some("Simplified Chinese") => LocaleCode::ZhCn,
-                Some("Traditional Chinese") => LocaleCode::ZhTw,
-                _ => continue,
+        let mut decoder = Self::default();
+        decoder.add_locale_templates(LocaleCode::En, &pack.csd, &pack_local_map(pack));
+        decoder.skill_names(pack, LocaleCode::En, None);
+        decoder
+    }
+
+    fn skill_names(&mut self, pack: &GamePack, locale: LocaleCode, lp: Option<&crate::LocalePack>) {
+        let names = self.skills.entry(locale).or_default();
+        names.clear();
+        for (&key, id) in &pack.specific_gems {
+            let Some(name) = (match lp {
+                Some(lp) => lp.base_items.get(id),
+                None => pack.base_item(id).map(|base| &base.name),
+            }) else {
+                continue;
             };
-            compile_csd_record(rec, &local_map, by_locale.entry(loc).or_default());
+            // Multiple native indices can name the same gem. Different gems are ambiguous.
+            names
+                .entry(normalize_text(name))
+                .and_modify(|prior| {
+                    if pack.specific_gems.get(prior) != Some(id) {
+                        *prior = 0;
+                    }
+                })
+                .or_insert(key);
         }
-        Self { by_locale }
+        names.retain(|name, key| *key != 0 && !name.is_empty());
     }
 
     pub fn from_pack_with_locales(
@@ -92,6 +108,7 @@ impl ClipboardDecoder {
             "zh-TW" => LocaleCode::ZhTw,
             other => return Err(format!("unsupported locale-pack lang '{other}'")),
         };
+        self.skill_names(pack, loc, Some(lp));
         if loc != LocaleCode::En || lp.csd != pack.csd {
             self.add_locale_templates(loc, &lp.csd, &pack_local_map(pack));
         }
@@ -141,9 +158,10 @@ impl ClipboardDecoder {
             return unm();
         };
 
+        let skills = self.skills.get(&locale);
         let mut matches = Vec::<DecodeCandidate>::new();
         for tpl in templates {
-            let Some(vals) = match_template(tpl, &norm) else {
+            let Some(vals) = match_template(tpl, &norm, skills) else {
                 continue;
             };
             if !conditions_match(&tpl.conditions, &vals) {
@@ -442,7 +460,11 @@ fn parse_template_parts(tpl: &str) -> Option<(Vec<String>, Vec<usize>)> {
     Some((literals, indices))
 }
 
-fn match_template(tpl: &CompiledTemplate, norm: &str) -> Option<Vec<f64>> {
+fn match_template(
+    tpl: &CompiledTemplate,
+    norm: &str,
+    skills: Option<&BTreeMap<String, u16>>,
+) -> Option<Vec<f64>> {
     let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
     if tpl.placeholder_indices.is_empty() {
         return rest.is_empty().then(Vec::new);
@@ -462,7 +484,11 @@ fn match_template(tpl: &CompiledTemplate, norm: &str) -> Option<Vec<f64>> {
             rest = &rest[end + next_lit.len()..];
             s
         };
-        let parsed: f64 = num_str.trim().trim_prefix('+').parse().ok()?;
+        let parsed = if tpl.ids[slot_idx] == crate::resolve::gems::SPECIFIC_SKILL {
+            f64::from(*skills?.get(num_str.trim())?)
+        } else {
+            num_str.trim().trim_prefix('+').parse::<f64>().ok()?
+        };
         let [scale, offset] = tpl.units.get(slot_idx).copied().unwrap_or([1., 0.]);
         // Native scaled stats are integers. The client can show 37 per minute as 0.62/s.
         let native = parsed * scale + offset;

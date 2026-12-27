@@ -240,8 +240,6 @@ pub(crate) fn import_build_xml(
     let mut sink = ItemDecodeSink {
         pack,
         decoder,
-        main_skill_name: &main_skill_name,
-        has_skill_level: build.skill_level.is_some(),
         bonded: enable_bonded_mods,
         decoded_item_packets: 0,
         unmatched_item_lines: 0,
@@ -481,8 +479,6 @@ pub(crate) fn import_build_xml(
 struct ItemDecodeSink<'a> {
     pack: Option<&'a GamePack>,
     decoder: Option<&'a ClipboardDecoder>,
-    main_skill_name: &'a str,
-    has_skill_level: bool,
     bonded: bool,
     decoded_item_packets: usize,
     unmatched_item_lines: usize,
@@ -646,8 +642,6 @@ impl<'a> ItemDecodeSink<'a> {
         let grant_start = radius_grants.len();
         let mut lines: Vec<_> = runes.iter().map(String::as_str).collect();
         if let Some(pack) = self.pack {
-            let (has_sl, main_sn, dec_ref) =
-                (self.has_skill_level, self.main_skill_name, self.decoder);
             let (mut legacy_pct, mut legacies, mut uniq) =
                 (0.0_f64, Vec::<&[(String, i32)]>::new(), BTreeSet::new());
             let find_grant = |k: &str| {
@@ -656,6 +650,7 @@ impl<'a> ItemDecodeSink<'a> {
                     .ok()
                     .map(|i| pack.named_grants[i].1.as_slice())
             };
+            let decoder = self.decoder;
             let mut push_s = |tag: &str, slots| {
                 self.push(
                     out_packets,
@@ -688,35 +683,6 @@ impl<'a> ItemDecodeSink<'a> {
                         .map(|(s, v)| global_slot(s, f64::from(*v)))
                         .collect();
                     push_s("named_grant", sl);
-                } else if let Some((ns, rest)) = t
-                    .strip_prefix('+')
-                    .and_then(|s| s.split_once(" to Level of all "))
-                    && let Some(skill_nm) = rest.strip_suffix(" Skills")
-                    && let Ok(n) = ns.parse::<u8>()
-                    && (1..=10).contains(&n)
-                {
-                    if has_sl && !main_sn.is_empty() && skill_nm.eq_ignore_ascii_case(main_sn) {
-                        push_s(
-                            "prism",
-                            vec![global_slot("all_skill_gem_level_+", f64::from(n))],
-                        );
-                    } else if slot == SlotKind::Jewel {
-                        let slug = skill_nm.to_ascii_lowercase().replace([' ', '\'', '-'], "");
-                        let known_skill = pack.base_items.iter().any(|b| {
-                            b.id.contains("/Gems/") && b.name.eq_ignore_ascii_case(skill_nm)
-                        }) || pack.gem_effects.iter().any(|(k, v)| {
-                            k.replace('_', "").eq_ignore_ascii_case(&slug)
-                                || v.strip_suffix("Player")
-                                    .unwrap_or(v)
-                                    .to_ascii_lowercase()
-                                    .ends_with(&slug)
-                        });
-                        if !known_skill {
-                            lines.push(line);
-                        }
-                    } else {
-                        lines.push(line);
-                    }
                 } else if matches!(
                     t,
                     "Greater Forgemark"
@@ -734,7 +700,7 @@ impl<'a> ItemDecodeSink<'a> {
                             t.strip_prefix("Small Passive Skills in Radius also grant ")
                                 .map(|r| (false, r))
                         })
-                    && let Some(dec) = dec_ref
+                    && let Some(dec) = decoder
                     && let Ok(mut decoded) = dec.decode_block(rest, LocaleCode::En, SlotKind::Jewel)
                     && decoded.len() == 1
                     && let LineDecode::Resolved(cand) = decoded.remove(0)

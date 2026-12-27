@@ -72,7 +72,8 @@ fn sample_pack() -> Arc<GamePack> {
         jewel_slots: Vec::new(),
         jewel_radii: Default::default(),
         constants: Default::default(),
-        gem_effects: Vec::new(),
+        gem_effects: Default::default(),
+        specific_gems: Default::default(),
     })
 }
 

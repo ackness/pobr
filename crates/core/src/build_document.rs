@@ -107,15 +107,11 @@ impl Gem {
 
     pub(crate) fn resolve(&mut self, pack: &GamePack) {
         if !self.gem_id.as_ref().is_some_and(|id| {
-            pack.gem_effects
-                .iter()
-                .any(|(k, v)| k == id && v == &self.skill_id && k.starts_with("Metadata/Items/Gem"))
+            id.starts_with("Metadata/Items/Gem") && pack.gem_effects.get(id) == Some(&self.skill_id)
         }) {
-            self.gem_id = pack
-                .gem_effects
-                .iter()
-                .find(|(k, v)| v == &self.skill_id && k.starts_with("Metadata/Items/Gem"))
-                .map(|(k, _)| k.clone());
+            self.gem_id = pack.gem_effects.iter().find_map(|(k, v)| {
+                (v == &self.skill_id && k.starts_with("Metadata/Items/Gem")).then(|| k.clone())
+            });
         }
         if self.name_spec.is_empty() || !self.name_spec.is_ascii() {
             self.name_spec = self

@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 13;
+pub const PACK_SCHEMA_VERSION: u32 = 14;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -276,8 +276,9 @@ pub struct GamePack {
     pub jewel_radii: BTreeMap<String, [u16; 3]>,
     pub constants: crate::pack_domains::GameConstants,
     /// `BaseItemTypes.Id` (gem) or `ActiveSkills.Id` -> primary `GrantedEffects.Id`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gem_effects: Vec<(String, String)>,
+    pub gem_effects: BTreeMap<String, String>,
+    /// Native SkillGemsForUniqueStat.Index -> gem BaseItemTypes.Id.
+    pub specific_gems: BTreeMap<u16, String>,
 }
 
 pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {
@@ -333,6 +334,10 @@ impl GamePack {
             .iter()
             .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
             .ok_or("non-finite skill_sets constant_stats")?;
+        pack.specific_gems
+            .iter()
+            .all(|(index, id)| *index > 0 && pack.gem_effects.contains_key(id))
+            .ok_or("invalid specific gem reference")?;
         pack.constants.validate()?;
         pack.sort_for_lookup();
         pack.class_overrides
