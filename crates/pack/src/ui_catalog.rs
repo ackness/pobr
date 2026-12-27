@@ -1,6 +1,6 @@
 //! Thin UI-only catalog compiled alongside `GamePack` from the same verified `facts.zip`.
 //! Keeps passive tree coordinates, gem/support metadata, and base-item slot categories
-//! strictly decoupled from the core calculation pack (`GamePack v3` stays byte-identical).
+//! out of the core calculation pack.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,27 +35,35 @@ pub struct UiClass {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_node: Option<u32>,
     pub ascendancies: Vec<UiAscendancy>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub overrides: BTreeMap<u32, UiPassiveEffect>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UiPassiveNode {
     pub id: u32,
-    pub key: String,
-    pub name: String,
     /// One of: `normal`, `notable`, `keystone`, `jewel_socket`, `ascendancy_start`, `class_start`.
     pub kind: &'static str,
     #[serde(skip_serializing_if = "is_false")]
     pub is_attr: bool,
+    #[serde(flatten)]
+    pub effect: UiPassiveEffect,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asc: Option<String>,
     pub x: f64,
     pub y: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub out: Vec<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UiPassiveEffect {
+    pub key: String,
+    pub name: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub icon: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stats: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub out: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -245,13 +253,23 @@ pub(crate) fn compile_ui_catalog_from_zip(
         bi_doc.rows.into_iter().map(|r| (r.row, r.values)).collect();
 
     // 1. Passive tree nodes + class start nodes
-    let root_outs: BTreeSet<u32> = ot
-        .nodes
-        .get("root")
-        .map(|r| r.out.iter().filter_map(|s| s.parse::<u32>().ok()).collect())
-        .unwrap_or_default();
+    let effect = |node: &OtNode| {
+        let key = node.id.clone().unwrap_or_default();
+        let ps = ps_by_id.get(&key);
+        let icon_src = if !node.icon.is_empty() {
+            node.icon.as_str()
+        } else {
+            ps.map_or("", |p| p.icon_dds.as_str())
+        };
+        UiPassiveEffect {
+            key,
+            name: node.name.clone(),
 
-    let mut class_starts: BTreeMap<String, u32> = BTreeMap::new();
+            icon: norm_icon_key(icon_src),
+            stats: node.stats.clone(),
+        }
+    };
+    let mut class_starts = BTreeMap::new();
     let mut passives: Vec<UiPassiveNode> = Vec::with_capacity(ot.nodes.len());
     let mut placed_ids: BTreeSet<u32> = BTreeSet::new();
     for (k, node) in &ot.nodes {
@@ -267,14 +285,25 @@ pub(crate) fn compile_ui_catalog_from_zip(
         if !x.is_finite() || !y.is_finite() {
             continue;
         }
-        let key = node.id.clone().unwrap_or_default();
-        let ps = ps_by_id.get(&key);
-        let is_class_start = root_outs.contains(&gid);
-        if is_class_start {
-            let nm = node.name.trim().to_ascii_lowercase();
-            class_starts.insert(nm, gid);
+        for &i in &node.class_start_index {
+            class_starts
+                .insert(i, gid)
+                .is_none()
+                .ok_or("duplicate class start")?;
         }
-        let kind = if is_class_start {
+        let mut out: Vec<u32> = node
+            .out
+            .iter()
+            .chain(node.in_edges.iter())
+            .filter_map(|s| s.parse::<u32>().ok())
+            .filter(|&t| t != gid)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        placed_ids.insert(gid);
+        let effect = effect(node);
+        let ps = ps_by_id.get(&effect.key);
+        let kind = if !node.class_start_index.is_empty() {
             "class_start"
         } else if node.is_ascendancy_start {
             "ascendancy_start"
@@ -287,32 +316,14 @@ pub(crate) fn compile_ui_catalog_from_zip(
         } else {
             "normal"
         };
-        let icon_src = if !node.icon.is_empty() {
-            node.icon.as_str()
-        } else {
-            ps.map_or("", |p| p.icon_dds.as_str())
-        };
-        let mut out: Vec<u32> = node
-            .out
-            .iter()
-            .chain(node.in_edges.iter())
-            .filter_map(|s| s.parse::<u32>().ok())
-            .filter(|&t| t != gid)
-            .collect();
-        out.sort_unstable();
-        out.dedup();
-        placed_ids.insert(gid);
         passives.push(UiPassiveNode {
             id: gid,
-            key,
-            name: node.name.clone(),
             kind,
             is_attr: ps.is_some_and(|p| p.is_attribute),
+            effect,
             asc: node.ascendancy_id.clone(),
             x: (x * 10.0).round() / 10.0,
             y: (y * 10.0).round() / 10.0,
-            icon: norm_icon_key(icon_src),
-            stats: node.stats.clone(),
             out,
         });
     }
@@ -321,24 +332,26 @@ pub(crate) fn compile_ui_catalog_from_zip(
     }
     passives.sort_by_key(|p| p.id);
 
-    let classes: Vec<UiClass> = ot
+    let classes = ot
         .classes
         .into_iter()
-        .filter(|c| !c.ascendancies.is_empty())
-        .map(|c| {
-            let start_key = match c.name.as_str() {
-                "Warrior" => "marauder",
-                "Sorceress" => "witch",
-                "Huntress" => "ranger",
-                "Mercenary" => "duelist",
-                "Monk" => "six",
-                "Druid" => "templar",
-                other => other,
-            };
-            let start_node = class_starts
-                .get(&start_key.to_ascii_lowercase())
-                .or_else(|| class_starts.get(&c.name.to_ascii_lowercase()))
-                .copied();
+        .enumerate()
+        .filter(|(_, c)| !c.ascendancies.is_empty())
+        .map(|(i, c)| {
+            let start_node = class_starts.get(&i).copied();
+            let overrides = pack
+                .class_overrides
+                .get(&c.name)
+                .into_iter()
+                .flatten()
+                .map(|(&id, target)| {
+                    let node = ot
+                        .skill_overrides
+                        .get(target)
+                        .ok_or_else(|| format!("missing class passive {target}"))?;
+                    Ok((id, effect(node)))
+                })
+                .collect::<Result<_, String>>()?;
             let ascendancies = c
                 .ascendancies
                 .into_iter()
@@ -352,16 +365,17 @@ pub(crate) fn compile_ui_catalog_from_zip(
                     (!name.starts_with("[DNT")).then_some(UiAscendancy { id, name })
                 })
                 .collect();
-            UiClass {
+            Ok(UiClass {
+                overrides,
                 name: c.name,
                 base_str: c.base_str,
                 base_dex: c.base_dex,
                 base_int: c.base_int,
                 start_node,
                 ascendancies,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
 
     // 2. Player-usable skills & supports joined with SkillGems/GemEffects/ActiveSkills
     type GemMeta = (Option<String>, Option<String>, u8, Option<String>);
@@ -520,6 +534,8 @@ pub(crate) fn compile_ui_catalog_from_zip(
 
 #[derive(Deserialize)]
 struct OfficialTree {
+    #[serde(rename = "skillOverrides")]
+    skill_overrides: BTreeMap<u32, OtNode>,
     #[serde(default)]
     classes: Vec<OtClass>,
     #[serde(default)]
@@ -545,33 +561,23 @@ struct OtAsc {
     name: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 struct OtNode {
-    #[serde(default)]
     id: Option<String>,
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     icon: String,
-    #[serde(default, rename = "ascendancyId")]
+    class_start_index: Vec<usize>,
     ascendancy_id: Option<String>,
-    #[serde(default, rename = "isAscendancyStart")]
     is_ascendancy_start: bool,
-    #[serde(default, rename = "isKeystone")]
     is_keystone: bool,
-    #[serde(default, rename = "isNotable")]
     is_notable: bool,
-    #[serde(default, rename = "isJewelSocket")]
     is_jewel_socket: bool,
-    #[serde(default)]
     x: Option<f64>,
-    #[serde(default)]
     y: Option<f64>,
-    #[serde(default)]
     stats: Vec<String>,
-    #[serde(default)]
     out: Vec<String>,
-    #[serde(default, rename = "in")]
+    #[serde(rename = "in")]
     in_edges: Vec<String>,
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildCatalogIndex,
+  forClass,
   displayBaseName,
   displayPassiveName,
   displaySkillName,
@@ -31,6 +32,7 @@ const MINI_CATALOG: UiCatalog = {
       base_dex: 7,
       base_int: 7,
       start_node: 1,
+      overrides: { 2: { key: "warrior", name: "Armour" } },
       ascendancies: [{ id: "Titan", name: "Titan" }],
     },
   ],
@@ -120,6 +122,13 @@ const MINI_LOCALES: LocaleNameMaps = {
 
 describe("catalog index, RPN, and localization", () => {
   const index = buildCatalogIndex(MINI_CATALOG);
+
+  test("class variants keep the graph intact and leave the shared catalog unchanged", () => {
+    const tree = forClass(index, "Warrior");
+    expect(tree.passiveById.get(2)).toMatchObject({ name: "Armour", kind: "normal", out: [1, 3], x: 100 });
+    expect(tree.raw.passives[1]).toBe(tree.passiveById.get(2)!);
+    expect(forClass(index, "Monk").passiveById.get(2)?.name).toBe("Melee Damage");
+  });
 
   test("indexes active, support, and buff skills", () => {
     expect(index.activeSkills.length).toBe(3);

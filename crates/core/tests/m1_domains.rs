@@ -8,10 +8,10 @@ use pobr_core::{
 };
 
 fn load_pack() -> GamePack {
-    let path = env::var("POBR_NEXT_PACK")
-        .expect("POBR_NEXT_PACK must point to compiled game-pack-1.0.0.5.3.json");
+    let path =
+        env::var("POBR_NEXT_PACK").expect("POBR_NEXT_PACK must point to compiled game-pack.json");
     let bytes = fs::read(&path).expect("read compiled game-pack");
-    GamePack::from_json_slice(&bytes).expect("parse GamePack v2")
+    GamePack::from_json_slice(&bytes).expect("parse GamePack")
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 4);
+    assert_eq!(pack.meta.schema_version, 5);
     assert_eq!(pack.meta.realm, "international");
 
     // GamePack CSD must contain ONLY canonical English (lang = None).
@@ -241,6 +241,25 @@ fn planner_v1_ids_hints_and_invalid_files() {
     assert_eq!(data["passives"][1]["level_interval"], json!([2, 9]));
     assert_eq!(data["skills"][0]["level_interval"], json!([2, 18]));
     assert_eq!(import(&out.json).unwrap().imported, first.imported);
+    let mut variant = source.clone();
+    variant["passives"] =
+        json!([{"id":"spell_and_minion_damage1","weapon_set":0,"level_interval":[2,9]}]);
+    let v = import(&variant.to_string()).unwrap();
+    assert_eq!(v.imported.build.allocated_passives, [4739]);
+    let saved = export_planner_file(
+        BuildDocument {
+            build: v.imported.build,
+            meta: v.meta,
+        },
+        &pack,
+        Some(&en),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&saved.json).unwrap()["passives"],
+        variant["passives"]
+    );
+
     let mut swapped = source.clone();
     swapped["skills"][0]["weapon_set"] = json!(2);
     swapped["skills"].as_array_mut().unwrap().truncate(1);

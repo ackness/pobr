@@ -84,7 +84,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);
   const stageKey = `${activeBuild.id}:${activeStage.id}`;
 
-  const names = useCatalog(locale);
+  const names = useCatalog(locale, build.class_name);
   const { catalog, localeNames, localizeBase, localizeAscendancy } = names;
   const { adapter, resetAnalysis, evaluation } = useEvaluation(
     build,

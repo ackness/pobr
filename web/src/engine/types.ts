@@ -750,6 +750,7 @@ export interface UiClass {
   base_dex: number;
   base_int: number;
   start_node?: number;
+  overrides?: Record<number, Pick<UiPassiveNode, "key" | "name" | "stats" | "icon">>;
   ascendancies: UiAscendancy[];
 }
 

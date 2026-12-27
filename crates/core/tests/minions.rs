@@ -301,6 +301,7 @@ fn codex_minion_and_pack_validation_regressions() {
             granted_effects: vec![],
         }],
         minion_level_scaling: vec![(20, 20)],
+        class_overrides: Default::default(),
         socket_grants: Default::default(),
         buff_templates: Default::default(),
         named_grants: vec![],

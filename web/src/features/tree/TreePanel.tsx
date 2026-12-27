@@ -23,7 +23,7 @@ import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
-import { isVisibleTreeNode } from "../../engine/passiveGraph";
+import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
 import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
@@ -49,7 +49,7 @@ type SidebarTab = (typeof tabs)[number][0];
 
 const toolbar = "absolute left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10";
 const controls = "pointer-events-auto flex items-center bg-surface/92 backdrop-blur border border-border rounded-app shadow-[var(--shadow-md)]";
-const selectStyle = "h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg cursor-pointer";
+const selectStyle = "h-7 min-w-0 max-w-full rounded-app-sm border border-border bg-bg px-2 text-xs text-fg cursor-pointer";
 const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:border aria-pressed:border-primary/40 aria-pressed:font-semibold";
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
@@ -79,7 +79,7 @@ export function TreePanel() {
   } = useBuild();
 
   const [search, setSearch] = useState("");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia?.("(min-width: 64rem)").matches ?? true);
   const [sideWidth, setSideWidth] = useState(readStoredTreeSideWidth);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
 
@@ -208,9 +208,8 @@ export function TreePanel() {
   const showHeatmap = heatmapOn && heatmap.scores.size > 0;
 
   const pathFor = useCallback((node?: UiPassiveNode) => {
-    if (!node || !graph || allocated.has(node.id) || !isVisibleTreeNode(node, activeAscId) ||
-        node.kind === "class_start" || node.kind === "ascendancy_start") return [];
-    return graph.paths[node.id] ?? [node.id];
+    if (!node || !graph || allocated.has(node.id) || !isAllocatablePlannerNode(node, activeAscId)) return [];
+    return graph.paths[node.id] ?? [];
   }, [graph, allocated, activeAscId]);
   const hoverPath = useMemo(() => pathFor(hover?.node), [pathFor, hover?.node]);
   const hoverRequest = useMemo(() => {
@@ -275,6 +274,7 @@ export function TreePanel() {
     if (!allocated.has(node.id)) {
       const path = pathFor(node);
       if (path.length) applyNodes({ added: path });
+      else if (graph && isAllocatablePlannerNode(node, activeAscId)) notify(t("tree.noPath"), "warning");
       return;
     }
     if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
@@ -289,12 +289,13 @@ export function TreePanel() {
     applyNodes({ removed: [node.id] });
   };
 
+  const hasWeapons = weaponSetNodes.some((nodes) => nodes.length);
   const hasThird = weaponSetNodes[2].length > 0;
-  const weaponViewMode = weaponView === 3 && !hasThird ? "all" : weaponView;
+  const weaponViewMode = !hasWeapons || (weaponView === 3 && !hasThird) ? "all" : weaponView;
 
   return (
     <div className="h-full w-full flex flex-col lg:flex-row relative overflow-hidden">
-      <div className="flex-1 min-w-0 min-h-0 relative h-full">
+      <div className="@container flex-1 min-w-0 min-h-0 relative h-full">
         {catalog ? (
           <TreeCanvas
             visibleNodes={visibleNodes}
@@ -309,7 +310,7 @@ export function TreePanel() {
             preview={preview}
             weaponSetNodes={weaponSetNodes}
             weaponViewMode={weaponViewMode}
-            exclusiveOnly={exclusiveOnly}
+            exclusiveOnly={hasWeapons && exclusiveOnly}
             filledSockets={filledSockets}
             circles={circles}
             comparison={comparison}
@@ -324,7 +325,7 @@ export function TreePanel() {
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
 
         <div className={cn(toolbar, "top-3")}>
-          <div className={cn(controls, "gap-2 px-2.5 py-1.5")}>
+          <div className={cn(controls, "gap-2 px-2.5 py-2 min-w-0 @max-xl:flex-1")}>
             <SearchIcon className="size-3.5 text-muted shrink-0" />
             <Input
               type="search"
@@ -341,7 +342,7 @@ export function TreePanel() {
                 focusNode(ids[next]);
               }}
               placeholder={t("tree.searchPlaceholder")}
-              className="w-48 sm:w-64 bg-transparent text-xs text-fg placeholder:text-muted"
+              className="min-w-0 w-48 @xl:w-64 bg-transparent text-xs text-fg placeholder:text-muted"
             />
             {searchMatches.size > 0 ? (
               <Badge variant="primary" aria-live="polite">
@@ -356,7 +357,7 @@ export function TreePanel() {
           <div
             role="group"
             aria-label={t("tree.weaponView")}
-            className={cn(controls, "flex-wrap gap-1 p-1 text-xs")}
+            className={cn(controls, "flex-wrap gap-1 p-1 text-xs @max-xl:order-last", !hasWeapons && "hidden")}
           >
             {(["all", "shared", ...WEAPON_SETS] as const).map((mode) => {
               if (mode === 3 && !hasThird) return null;
@@ -399,9 +400,9 @@ export function TreePanel() {
             </PlainButton>
           </div>
 
-          <div className={cn(controls, "gap-1.5 p-1")}>
+          <div className={cn(controls, "gap-1 p-1")}>
             <Button
-              size="sm"
+              size="sm" title={t("tree.heatmapLabel")}
               variant={showHeatmap ? "primary" : "ghost"}
               aria-pressed={showHeatmap}
               disabled={powerLoading || !powerQuery}
@@ -412,10 +413,10 @@ export function TreePanel() {
               ) : (
                 <FlameIcon className="size-3.5" />
               )}
-              {t("tree.heatmapLabel")}
+              <span className="@max-xl:sr-only">{t("tree.heatmapLabel")}</span>
             </Button>
             <Button
-              size="sm"
+              size="sm" title={t("tree.sidebarToggle")}
               variant={sidebarOpen ? "secondary" : "ghost"}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
@@ -425,17 +426,17 @@ export function TreePanel() {
               ) : (
                 <PanelRightOpenIcon className="size-3.5" />
               )}
-              {t("tree.sidebarToggle")}
+              <span className="@max-xl:sr-only">{t("tree.sidebarToggle")}</span>
             </Button>
           </div>
         </div>
 
         {hover ? (
           <div
-            className="pointer-events-none absolute z-20 max-w-xs rounded-app border border-primary/45 bg-surface-overlay/96 backdrop-blur p-3 shadow-[var(--shadow-lg)] space-y-1.5"
+            className="pointer-events-none absolute z-20 w-72 max-w-[calc(100%-1rem)] max-h-[50%] overflow-hidden rounded-app border border-primary/45 bg-surface-overlay/96 backdrop-blur p-3 shadow-[var(--shadow-lg)] space-y-1.5"
             style={{
-              left: Math.min(hover.x + 16, 460),
-              top: Math.max(56, hover.y - 10),
+              left: `clamp(0.5rem, ${hover.x + 16}px, 100% - 18.5rem)`,
+              top: `clamp(0.5rem, ${hover.y - 10}px, 50% - 0.5rem)`,
             }}
           >
             <div className="flex items-center justify-between gap-2">
@@ -471,7 +472,7 @@ export function TreePanel() {
         ) : null}
 
         <div className={cn(toolbar, "bottom-3")}>
-          <div className={cn(controls, "flex-wrap gap-2 px-3 py-1.5 text-xs")}>
+          <div className={cn(controls, "flex-wrap gap-2 p-1 text-xs max-w-full")}>
             <Badge variant="primary">
               {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
@@ -509,27 +510,27 @@ export function TreePanel() {
               ))}
             </select>
 
+          </div>
+
+          <div className={cn(controls, "gap-1 p-1")}>
+            <Button size="sm" title={t("tree.fitBuild")} variant="ghost" onClick={() => setCameraCmd({ kind: "fitBuild" })}>
+              <CrosshairIcon className="size-3.5" />
+              <span className="@max-xl:sr-only">{t("tree.fitBuild")}</span>
+            </Button>
+            <Button size="sm" title={t("tree.resetView")} variant="ghost" onClick={() => setCameraCmd({ kind: "reset" })}>
+              <RotateCcwIcon className="size-3.5" />
+              <span className="@max-xl:sr-only">{t("tree.resetView")}</span>
+            </Button>
             {activeAscId ? (
               <Button
-                size="sm"
+                size="sm" title={t("tree.focusAsc")}
                 variant="outline"
                 onClick={() => setCameraCmd({ kind: "focusAsc" })}
               >
                 <CompassIcon className="size-3.5" />
-                {t("tree.focusAsc")}
+                <span className="@max-xl:sr-only">{t("tree.focusAsc")}</span>
               </Button>
             ) : null}
-          </div>
-
-          <div className={cn(controls, "gap-1.5 p-1")}>
-            <Button size="sm" variant="ghost" onClick={() => setCameraCmd({ kind: "fitBuild" })}>
-              <CrosshairIcon className="size-3.5" />
-              {t("tree.fitBuild")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setCameraCmd({ kind: "reset" })}>
-              <RotateCcwIcon className="size-3.5" />
-              {t("tree.resetView")}
-            </Button>
             {treeCount > 0 ? (
               <Button size="sm" variant="danger" onClick={() => setPassiveNodes(rewards)}>
                 <Trash2Icon className="size-3.5" />

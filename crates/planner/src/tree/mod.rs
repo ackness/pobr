@@ -117,7 +117,8 @@ pub fn plan_tree(session: &Session, request: TreeRequest) -> Result<TreeResult, 
     let graph = Graph::new(session, request.scope)?;
     match request.action {
         TreeAction::Paths => Ok(TreeResult::Paths {
-            paths: graph.paths(&[], &[], 36),
+            // The farthest nodes can take over 40 steps from a class start.
+            paths: graph.paths(&[], &[], 64),
             bridges: graph.bridges(),
         }),
         TreeAction::Power {

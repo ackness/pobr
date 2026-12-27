@@ -104,6 +104,7 @@ fn sample_pack() -> Arc<GamePack> {
         monster_levels: Vec::new(),
         monster_varieties: Vec::new(),
         minion_level_scaling: Vec::new(),
+        class_overrides: Default::default(),
         socket_grants: Default::default(),
         buff_templates: Default::default(),
         named_grants: Vec::new(),

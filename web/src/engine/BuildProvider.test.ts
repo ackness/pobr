@@ -70,7 +70,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
             { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
             { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
           ],
-          passives: [], minions: [],
+          classes: [], passives: [], minions: [],
           bases: [
             { id: "Helmet", name: "Helmet", slot_group: "helmet", drop_level: 1 },
             { id: "Boots", name: "Boots", slot_group: "boots", drop_level: 1 },

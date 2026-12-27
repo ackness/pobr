@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale } from "../i18n/types";
 import {
   displayAscendancyName,
   displayBaseName,
   displayPassiveName,
   displaySkillName,
+  forClass,
   loadCraftMods,
   loadDisplayPacks,
   loadLocaleNames,
@@ -21,8 +22,9 @@ import {
   type SocketableItem,
 } from "./catalog";
 
-export function useCatalog(locale: Locale) {
-  const [catalog, setCatalog] = useState<CatalogIndex | null>(null);
+export function useCatalog(locale: Locale, className = "") {
+  const [index, setCatalog] = useState<CatalogIndex | null>(null);
+  const catalog = useMemo(() => index && forClass(index, className), [index, className]);
   const [localeNames, setLocaleNames] = useState<LocaleNameMaps>({
     en: {},
     "zh-TW": {},

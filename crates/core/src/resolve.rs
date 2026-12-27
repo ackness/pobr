@@ -1036,10 +1036,16 @@ impl<'a> ResolveCtx<'a> {
                 );
             }
         }
+        let class = pack.class_overrides.get(&self.out.class_name);
+        let definition = |gid| {
+            let normal = class.and_then(|m| m.get(&gid)).copied().unwrap_or(gid);
+            let id = overrides.get(&gid).copied().unwrap_or(Some(normal))?;
+            Some((id, id != normal))
+        };
         let stat_sum = |stat: &str| -> f64 {
             unique
                 .iter()
-                .filter_map(|id| pack.passive(*overrides.get(id).map_or(Some(id), Option::as_ref)?))
+                .filter_map(|&id| pack.passive(definition(id)?.0))
                 .flat_map(|n| &n.stats)
                 .filter(|(k, _)| k == stat)
                 .map(|(_, v)| f64::from(*v))
@@ -1111,10 +1117,8 @@ impl<'a> ResolveCtx<'a> {
 
         let mut has_tw = false;
         for gid in unique {
-            let (eff_id, is_ov) = match overrides.get(&gid) {
-                Some(None) => continue,
-                Some(Some(ov)) => (*ov, true),
-                None => (gid, false),
+            let Some((eff_id, is_ov)) = definition(gid) else {
+                continue;
             };
             let Some(node) = pack.passive(eff_id) else {
                 let (i, s) = (
@@ -1127,19 +1131,19 @@ impl<'a> ResolveCtx<'a> {
             };
             let has_s = |k: &str| node.stats.iter().any(|(s, _)| s == k);
             has_tw |= has_s("display_travellers_wisdom_extra_attribute_options");
-            let is_small = !is_ov
-                && !(node.is_keystone || node.is_notable || node.is_jewel_socket)
-                && node.ascendancy.is_none()
+            // The position owns size and radius, even if a class replaces its stats.
+            let position = pack.passive(gid).unwrap_or(node);
+            let scalable = !is_ov
+                && position.ascendancy.is_none()
+                && !position.is_keystone
+                && !position.is_jewel_socket
                 && !has_s("display_passive_attribute_text");
-            let is_notable = !is_ov && node.is_notable && node.ascendancy.is_none();
-            let mult = if is_small {
-                let b = bonus_pct + radius_bonus.get(&gid).copied().unwrap_or(0.0);
-                (1.0 + b / 100.0).max(0.0)
-            } else if is_notable {
-                let b = radius_bonus.get(&gid).copied().unwrap_or(0.0);
-                (1.0 + b / 100.0).max(0.0)
+            let mult = if scalable {
+                let small = if position.is_notable { 0. } else { bonus_pct };
+                let radius = radius_bonus.get(&gid).copied().unwrap_or_default();
+                (1. + (small + radius) / 100.).max(0.)
             } else {
-                1.0
+                1.
             };
             let slots = node
                 .stats
@@ -1181,7 +1185,7 @@ impl<'a> ResolveCtx<'a> {
                 self.unsup
                     .log(format!("attr_override:{gid}"), s, f64::from(gid), r);
             };
-            let Some(node) = pack.passive(gid) else {
+            let Some(node) = definition(gid).and_then(|(id, _)| pack.passive(id)) else {
                 fail("unknown_passive_graph_id");
                 continue;
             };

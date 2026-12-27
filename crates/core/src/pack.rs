@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 4;
+pub const PACK_SCHEMA_VERSION: u32 = 5;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -180,6 +180,8 @@ pub struct GamePack {
     pub csd: Vec<CsdRecord>,
     pub skill_sets: Vec<SkillStatSetRecord>,
     pub passives: Vec<PassiveNodeRecord>,
+    /// Class effects replace the definition, never its position or graph identity.
+    pub class_overrides: BTreeMap<String, BTreeMap<u32, u32>>,
     pub base_items: Vec<BaseItemRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub socket_grants: BTreeMap<String, Vec<SocketGrant>>,
@@ -252,6 +254,11 @@ impl GamePack {
             .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
             .ok_or("non-finite skill_sets constant_stats")?;
         pack.sort_for_lookup();
+        pack.class_overrides
+            .values()
+            .flatten()
+            .all(|(&node, &effect)| pack.passive(node).is_some() && pack.passive(effect).is_some())
+            .ok_or("invalid class passive replacement")?;
         Ok(pack)
     }
 

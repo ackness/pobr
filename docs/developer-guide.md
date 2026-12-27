@@ -62,7 +62,7 @@ Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`. Charge generatio
 
 ### Plan passive paths and refunds
 
-Open a session with a game pack. Send `plan_tree` over stdio, call `session.planTree(request)` in the SDK, or POST `{ "kind": "tree", "build": ..., "request": ... }` to `/api/plan`. Supply the class start IDs and selected class and ascendancy starts from the matching UI catalog. Include all three weapon sets and any filled sockets known only to the editor in `scope.weapon_sets` and `scope.protected_ids`.
+Open a session with a game pack. Send `plan_tree` over stdio, call `session.planTree(request)` in the SDK, or POST `{ "kind": "tree", "build": ..., "request": ... }` to `/api/plan`. Use the matching UI catalog for start IDs. Keep allocated and planned IDs on the original graph. The engine selects class effects from `build.class_name` and uses the original position for size, connectivity and jewel radius. Include all three weapon sets and any filled sockets known only to the editor in `scope.weapon_sets` and `scope.protected_ids`.
 
 ```jsonl
 {"op":"plan_tree","session_id":1,"request":{"scope":{"class_starts":[44683,47175,50459,50986,54447,61525],"start_node":47175},"mode":"route","metric":"max_life","budget":5,"reallocate":false}}

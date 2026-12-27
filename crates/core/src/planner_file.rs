@@ -172,6 +172,12 @@ pub fn import_planner_file(
             .and_modify(|v: &mut u32| *v = (*v).min(n.graph_id))
             .or_insert(n.graph_id);
     }
+    // Planner files can name the class-specific effect instead of the graph node.
+    for (&id, &target) in pack.class_overrides.get(&class).into_iter().flatten() {
+        if let Some(node) = pack.passive(target) {
+            nodes.insert(&node.id, id);
+        }
+    }
     let mut allocated = Vec::new();
     let mut choices = Vec::new();
     let mut seen = BTreeSet::new();
@@ -352,10 +358,17 @@ pub fn export_planner_file(
             warnings.push(format!("Passive {id}"));
             continue;
         }
-        let mut d = old.remove(&n.id).unwrap_or_else(|| Detail {
-            id: n.id.clone(),
-            ..Default::default()
-        });
+        let alias = pack
+            .class_overrides
+            .get(&b.class_name)
+            .and_then(|m| pack.passive(*m.get(&id)?));
+        let mut d = old
+            .remove(&n.id)
+            .or_else(|| old.remove(&alias?.id))
+            .unwrap_or_else(|| Detail {
+                id: n.id.clone(),
+                ..Default::default()
+            });
         d.weapon_set = m
             .weapon_set_nodes
             .iter()

@@ -8,7 +8,10 @@ use serde::Deserialize;
 
 use crate::{GrantedEffectRow, TableDoc, TypeIdRow};
 
+type ClassOverrides = BTreeMap<String, BTreeMap<u32, u32>>;
+
 pub(crate) struct CompiledDomains {
+    pub class_overrides: ClassOverrides,
     pub passives: Vec<PassiveNodeRecord>,
     pub base_items: Vec<BaseItemRecord>,
     pub skill_levels: Vec<SkillLevelRecord>,
@@ -38,13 +41,14 @@ pub(crate) fn compile_domains(
     effects: &BTreeMap<usize, GrantedEffectRow>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<CompiledDomains, String> {
-    let passives = compile_passives(members)?;
+    let (passives, class_overrides) = compile_passives(members)?;
     let base_items = compile_base_items(members, mod_ids_by_row)?;
     let skill_levels = compile_skill_levels(members, effects, stat_by_row)?;
     let monster_levels = compile_monster_levels(members)?;
     let monster_varieties = compile_monster_varieties(members, effects)?;
     let minion_level_scaling = compile_minion_level_scaling(members)?;
     Ok(CompiledDomains {
+        class_overrides,
         passives,
         base_items,
         skill_levels,
@@ -54,7 +58,9 @@ pub(crate) fn compile_domains(
     })
 }
 
-fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNodeRecord>, String> {
+fn compile_passives(
+    members: &BTreeMap<&str, Vec<u8>>,
+) -> Result<(Vec<PassiveNodeRecord>, ClassOverrides), String> {
     let ps_doc: TableDoc<PassiveSkillRow> =
         parse_member(members, "facts/tables/PassiveSkills.json")?;
     let mut ps_by_row: BTreeMap<usize, PassiveSkillRow> = BTreeMap::new();
@@ -81,17 +87,6 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
         stats_by_def_row.insert(def.definition.row, stats);
     }
 
-    let resolve_ascendancy = |ps: &PassiveSkillRow| -> Result<Option<String>, String> {
-        match ps.ascendancy {
-            Some(r) => asc_by_row
-                .get(&r)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| format!("Ascendancy missing row {r} for passive {}", ps.id)),
-            None => Ok(None),
-        }
-    };
-
     let node_positions: BTreeMap<u32, (i32, i32)> = members
         .get("passive-tree/tree-reference/official-tree.json")
         .map(|bytes| -> Result<BTreeMap<u32, (i32, i32)>, String> {
@@ -110,57 +105,19 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
 
     let mut out = Vec::with_capacity(passives_doc.default_graph_instances.len());
     let mut graph_ids = BTreeSet::new();
-    for inst in passives_doc.default_graph_instances {
-        let ps = ps_by_row.get(&inst.definition.row).ok_or_else(|| {
-            format!(
-                "PassiveSkills.json missing definition row {} for graph_id {}",
-                inst.definition.row, inst.graph_id
-            )
-        })?;
-        graph_ids.insert(inst.graph_id).ok_or_else(|| {
-            format!(
-                "duplicate passive graph_id {} in passives.json",
-                inst.graph_id
-            )
-        })?;
-        let stats = stats_by_def_row
-            .get(&inst.definition.row)
-            .cloned()
-            .unwrap_or_default();
-        out.push(PassiveNodeRecord {
-            graph_id: inst.graph_id,
-            id: ps.id.clone(),
-            name: ps.name.clone(),
-            is_keystone: ps.is_keystone,
-            is_notable: ps.is_notable,
-            is_jewel_socket: ps.is_jewel_socket,
-            ascendancy: resolve_ascendancy(ps)?,
-            connections: inst.connections,
-            stats,
-            pos: node_positions.get(&inst.graph_id).copied(),
-        });
-    }
-    for (&row, ps) in &ps_by_row {
-        let Some(gid) = ps.graph_id.filter(|&g| g > 0) else {
-            continue;
-        };
-        if graph_ids.contains(&gid)
-            || ps.atlas_sub_tree.is_some()
-            || ps.is_root_of_atlas_tree
-            || ps.brequel_tree.is_some()
-            || ps.id.to_ascii_lowercase().starts_with("atlas")
-            || ps.name.starts_with("[DNT")
-        {
-            continue;
-        }
-        let stats = stats_by_def_row.get(&row).cloned().unwrap_or_default();
-        if stats.is_empty()
-            && ps.ascendancy.is_none()
-            && !(ps.quest_flag.is_some() && ps.granted_skill.is_none())
-        {
-            continue;
-        }
-        graph_ids.insert(gid);
+    let mut push = |gid, row, connections| -> Result<(), String> {
+        let ps = ps_by_row
+            .get(&row)
+            .ok_or_else(|| format!("unknown definition for passive {gid}"))?;
+        let ascendancy = ps
+            .ascendancy
+            .map(|r| {
+                asc_by_row
+                    .get(&r)
+                    .cloned()
+                    .ok_or_else(|| format!("Ascendancy missing row {r} for passive {}", ps.id))
+            })
+            .transpose()?;
         out.push(PassiveNodeRecord {
             graph_id: gid,
             id: ps.id.clone(),
@@ -168,11 +125,39 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             is_keystone: ps.is_keystone,
             is_notable: ps.is_notable,
             is_jewel_socket: ps.is_jewel_socket,
-            ascendancy: resolve_ascendancy(ps)?,
-            connections: Vec::new(),
-            stats,
+            ascendancy,
+            connections,
+            stats: stats_by_def_row.get(&row).cloned().unwrap_or_default(),
             pos: node_positions.get(&gid).copied(),
         });
+        Ok(())
+    };
+    for inst in passives_doc.default_graph_instances {
+        graph_ids.insert(inst.graph_id).ok_or_else(|| {
+            format!(
+                "duplicate passive graph_id {} in passives.json",
+                inst.graph_id
+            )
+        })?;
+        push(inst.graph_id, inst.definition.row, inst.connections)?;
+    }
+    for (&row, ps) in &ps_by_row {
+        let Some(gid) = ps.graph_id.filter(|&g| g > 0) else {
+            continue;
+        };
+        if ps.atlas_sub_tree.is_some()
+            || ps.is_root_of_atlas_tree
+            || ps.brequel_tree.is_some()
+            || ps.id.to_ascii_lowercase().starts_with("atlas")
+            || ps.name.starts_with("[DNT")
+            || (stats_by_def_row.get(&row).is_none_or(Vec::is_empty)
+                && ps.ascendancy.is_none()
+                && !(ps.quest_flag.is_some() && ps.granted_skill.is_none()))
+            || !graph_ids.insert(gid)
+        {
+            continue;
+        }
+        push(gid, row, Vec::new())?;
     }
     for node in &out {
         for &target in &node.connections {
@@ -184,7 +169,28 @@ fn compile_passives(members: &BTreeMap<&str, Vec<u8>>) -> Result<Vec<PassiveNode
             })?;
         }
     }
-    Ok(out)
+    let characters: TableDoc<Character> = parse_member(members, "facts/tables/Characters.json")?;
+    let names: BTreeMap<_, _> = characters
+        .rows
+        .into_iter()
+        .map(|r| (r.row, r.values.name))
+        .collect();
+    let mut overrides = ClassOverrides::new();
+    for row in passives_doc.class_overrides {
+        let name = names
+            .get(&row.character.row)
+            .ok_or("unknown passive class")?;
+        let (base, effect) = (row.base_graph_id, row.replacement_graph_id);
+        (graph_ids.contains(&base)
+            && graph_ids.contains(&effect)
+            && overrides
+                .entry(name.clone())
+                .or_default()
+                .insert(base, effect)
+                .is_none())
+        .ok_or_else(|| format!("invalid {name} passive replacement {base}/{effect}"))?;
+    }
+    Ok((out, overrides))
 }
 
 fn compile_base_items(
@@ -638,7 +644,21 @@ fn compile_minion_level_scaling(
 }
 
 #[derive(Deserialize)]
+struct ClassOverride {
+    character: RowRef,
+    base_graph_id: u32,
+    replacement_graph_id: u32,
+}
+
+#[derive(Deserialize)]
+struct Character {
+    #[serde(rename = "Name")]
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct PassivesJson {
+    class_overrides: Vec<ClassOverride>,
     default_graph_instances: Vec<PassiveGraphInstance>,
     definitions: Vec<PassiveDefinitionEntry>,
 }

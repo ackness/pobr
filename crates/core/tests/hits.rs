@@ -141,6 +141,24 @@ fn physical_hit(id: &str, stats: &[(&str, f64)], expected: f64) {
 }
 
 #[test]
+fn shared_tree_positions_use_the_selected_class_effect() {
+    let Some(pack) = load_pack() else { return };
+    let hit = |class: &str, nodes: &[u32]| {
+        let b = BuildSpec {
+            class_name: class.into(),
+            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            allocated_passives: nodes.to_vec(),
+            ..Default::default()
+        };
+        eval_pack(&pack, b, &[MainHandAvgHit]).metrics[&MainHandAvgHit]
+    };
+    let base = hit("Witch", &[]);
+    assert!(base > 0.);
+    approx(hit("Witch", &[51184]), base * 1.16);
+    approx(hit("Sorceress", &[51184]), base * 1.20);
+}
+
+#[test]
 fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
     // 1. Skill 40% Phys->Fire leaves 60 Phys; global 50% Phys->Fire takes 30 of those 60 (total 70 Fire, 30 Phys).
     // With 100% Fire inc and 0% Phys inc: 30 * 1 + 70 * 2 = 170.

@@ -1424,6 +1424,11 @@ export const messages = {
     "仅分析共用天赋，保留已插珠宝的孔位。按每点退回后的指标变化排序。虚线 − 为退点，实线 + 为新增。",
     "僅分析共用天賦，保留已插珠寶的孔位。依每點退回後的指標變化排序。虛線 − 為退點，實線 + 為新增。",
   ],
+  "tree.noPath": [
+    "No path found. Allocate a closer node first or check the weapon set.",
+    "未找到可用路径。请先点亮较近的天赋，或检查武器套装。",
+    "未找到可用路徑。請先配置較近的天賦，或檢查武器套裝。",
+  ],
   "tree.noPlan": [
     "No matching plan found. Try a different budget or metric.",
     "未找到符合条件的方案，请调整预算或指标。",

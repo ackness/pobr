@@ -241,6 +241,7 @@ fn compile_game_pack_inner(
         "facts/tables/CostTypes.json",
         "facts/tables/BuffDefinitions.json",
         "facts/tables/BuffTemplates.json",
+        "facts/tables/Characters.json",
     ];
     let mut member_bytes = BTreeMap::new();
     for path in consumed {
@@ -624,6 +625,7 @@ fn compile_game_pack_inner(
         csd,
         skill_sets,
         passives: compiled_domains.passives,
+        class_overrides: compiled_domains.class_overrides,
         base_items: compiled_domains.base_items,
         socket_grants: base_inputs.augments,
         buff_templates: domains::player_buffs(&member_bytes, &stat_by_row)?,

@@ -80,7 +80,7 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         ),
         (
             "facts/passives.json",
-            br#"{"default_graph_instances":[],"definitions":[]}"#.to_vec(),
+            br#"{"class_overrides":[],"default_graph_instances":[],"definitions":[]}"#.to_vec(),
         ),
         (
             "display-tables/default/tables.json",
@@ -96,6 +96,7 @@ fn minimal_facts_zip(overrides: &[(&str, &str)], tag: &str) -> PathBuf {
         "facts/tables/ActiveSkills.json",
         "facts/tables/ArmourTypes.json",
         "facts/tables/BaseItemTypes.json",
+        "facts/tables/Characters.json",
         "facts/tables/ComponentCharges.json",
         "facts/tables/CostTypes.json",
         "facts/tables/BuffDefinitions.json",

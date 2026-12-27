@@ -103,9 +103,19 @@ export interface DisplayLocaleMaps {
   "zh-TW": DisplayLocalePack | null;
 }
 
+const byId = <T extends { id: string | number }>(rows: T[]) => new Map<T["id"], T>(rows.map((row) => [row.id, row]));
+
+export function forClass(index: CatalogIndex, className: string): CatalogIndex {
+  const overrides = index.raw.classes.find((c) => c.name === className)?.overrides;
+  if (!overrides) return index;
+  const passives = index.raw.passives.map((node) => {
+    const effect = overrides[node.id];
+    return effect ? { ...node, stats: [], icon: "", ...effect } : node;
+  });
+  return { ...index, raw: { ...index.raw, passives }, passiveById: byId(passives) };
+}
+
 export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
-  const passiveById = new Map<number, UiPassiveNode>();
-  for (const p of raw.passives) passiveById.set(p.id, p);
 
   const skillById = new Map<string, UiSkillEntry>();
   const activeSkills: UiSkillEntry[] = [];
@@ -121,18 +131,12 @@ export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
     }
   }
 
-  const baseById = new Map<string, UiBaseItem>();
-  for (const b of raw.bases) baseById.set(b.id, b);
-
-  const minionById = new Map<string, UiMinionEntry>();
-  for (const m of raw.minions) minionById.set(m.id, m);
-
   return {
     raw,
-    passiveById,
+    passiveById: byId(raw.passives),
     skillById,
-    baseById,
-    minionById,
+    baseById: byId(raw.bases),
+    minionById: byId(raw.minions),
     activeSkills,
     supportSkills,
     buffSkills,
