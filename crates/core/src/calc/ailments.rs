@@ -25,24 +25,11 @@ impl super::ModView<'_> {
     }
 
     fn dot_resist(self, e: Self, build: &BuildSpec, skill_ctx: TagMask, dt: DamageType) -> f64 {
-        let mut r = build.scenario.enemy_resists[dt.idx()]
-            + e.base(ModKey::EnemyResist, skill_ctx | TagMask::damage_ctx(dt));
+        let mut r = self.target_resist(e, build, skill_ctx | TagMask::DOT, dt);
         if dt == DamageType::Physical {
             r += 100. * self.snap.enemy_pdr(0.);
         }
-        if matches!(
-            dt,
-            DamageType::Fire | DamageType::Cold | DamageType::Lightning
-        ) && self.flag(
-            FlagId::EnemyLowestElemRes,
-            skill_ctx | TagMask::damage_ctx(dt),
-        ) {
-            r = build.scenario.enemy_resists[1..=3]
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, f64::min);
-        }
-        (1.0 - (r + self.snap.exposures[dt.idx()]).clamp(-200.0, 90.0) / 100.0).max(0.0)
+        1. - r.clamp(-200., 90.) / 100.
     }
 
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.

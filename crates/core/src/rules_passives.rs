@@ -416,11 +416,11 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("active_skill_knockback_distance_+%_final_while_dual_wielding", K::KnockbackDistance, MORE, TM::ATTACK, C::DualWielding),
         ("attack_damage_vs_bleeding_enemies_+%", K::Damage, INC, TM::ATTACK, C::EnemyBleeding),
         ("enemies_in_presence_lightning_resist_equal_to_yours", K::Flag(F::EnemyLightningResEqualsYours), FLAG, TM::LIGHTNING, C::EnemyInPresence),
-        ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::IgnoreEnemyRes), FLAG, TM::CHAOS, C::EnemyInPresence),
+        ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::EnemyNoResistance), FLAG, TM::CHAOS, C::EnemyInPresence),
         ("enemies_in_presence_are_blinded", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_are_blinded_by_the_wendigo", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_are_intimidated", K::Flag(F::Intimidate), FLAG, TM::NONE, C::EnemyInPresence),
-        ("enemies_in_presence_have_no_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM, C::EnemyInPresence),
+        ("enemies_in_presence_have_no_elemental_resistances", K::Flag(F::EnemyNoResistance), FLAG, TM::ELEM, C::EnemyInPresence),
         ("enemies_in_presence_have_exposure", K::Flag(F::NearbyExposure), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_count_as_low_life", K::Flag(F::EnemyCountsAsLowLife), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_life_regeneration_+%", K::EnemyLifeRegen, INC, TM::NONE, C::EnemyInPresence),
@@ -503,6 +503,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
         ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursed),
+        ("marked_enemy_damage_taken_+%", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyMarked),
     ])?;
     Ok(())
 }

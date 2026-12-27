@@ -513,6 +513,28 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     approx(psn[&PoisonChance], 1.0);
     approx(psn[&PoisonDps], 600.0);
 
+    // Resistance changes belong to the target, but ignoring resistance on hit does not.
+    use pobr_core::ConditionKey;
+    let zero = "enemies_in_presence_have_no_chaos_resistance";
+    let mark = "marked_enemy_damage_taken_+%";
+    for (stat, marked, hit, poison) in [
+        (("hits_ignore_enemy_chaos_resistance", 1.), false, 100., 10.),
+        ((zero, 1.), false, 100., 20.),
+        ((mark, 10.), false, 50., 10.),
+        ((mark, 10.), true, 55., 11.),
+    ] {
+        let mut b = spell_build(&[Chaos], 100., &[mods[0], stat]);
+        b.scenario.conditions.insert(ConditionKey::EnemyInPresence);
+        if marked {
+            b.scenario.conditions.insert(ConditionKey::EnemyMarked);
+        }
+        b.scenario.enemy_resists[Chaos.idx()] = 50.;
+        let r = eval_build(b, &[MainHandAvgHit, PoisonDps]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&PoisonDps], poison);
+    }
+
     // +100% faster_poison_% doubles per-stack DPS (400) and halves duration (2s -> 2 stacks at 1 APS)
     // => 400 * 2 = 800 DPS.
     mods.push(("faster_poison_%", 100.));

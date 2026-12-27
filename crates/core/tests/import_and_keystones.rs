@@ -1977,6 +1977,11 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     );
     approx(rep_pba.metrics[&CombinedDps], rep_pba.metrics[&PoisonDps]);
     assert_no_unsupported_stat(&rep_pba, "poison_duration_+%");
+    let mut evasive = poison.clone();
+    evasive.scenario.enemy_evasion = Some(50_000.);
+    let cloud = eval_pack(&pack, evasive, &[MainHandAvgHit, PoisonDps]);
+    approx(cloud.metrics[&PoisonDps], rep_pba.metrics[&PoisonDps]);
+    approx(cloud.metrics[&MainHandAvgHit], 0.);
     let mut extended = poison;
     extended.packets.push(passive_pkt(
         "duration",

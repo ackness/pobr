@@ -239,6 +239,38 @@ pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
 }
 
 impl super::ModView<'_> {
+    /// A resistance set by Presence applies to hits, damage over time and allies.
+    /// Hit-only penetration and resistance bypass are applied by the caller.
+    pub(super) fn target_resist(
+        self,
+        enemy: Self,
+        build: &super::BuildSpec,
+        ctx: T,
+        dt: DamageType,
+    ) -> f64 {
+        use DamageType::{Cold, Fire, Lightning};
+        let resist = |kind: DamageType| {
+            let tag = T::damage_ctx(kind);
+            if self.flag(F::EnemyNoResistance, tag) {
+                return 0.;
+            }
+            let base = if kind == Lightning && self.flag(F::EnemyLightningResEqualsYours, tag) {
+                self.snap.lightning_resist
+            } else {
+                build.scenario.enemy_resists[kind.idx()]
+            };
+            base + enemy.base(K::EnemyResist, ctx | tag) + self.snap.exposures[kind.idx()]
+        };
+        if matches!(dt, Fire | Cold | Lightning) && self.flag(F::EnemyLowestElemRes, ctx) {
+            [Fire, Cold, Lightning]
+                .map(resist)
+                .into_iter()
+                .fold(f64::INFINITY, f64::min)
+        } else {
+            resist(dt)
+        }
+    }
+
     /// Distance affects the hit check, never the character's rating for other bonuses.
     pub(super) fn accuracy_at_range(self, rating: f64, penalty: f64) -> f64 {
         let t = ((self.snap.enemy_distance.unwrap_or_default() - 20.) / 70.).clamp(0., 1.);
@@ -250,7 +282,7 @@ impl super::ModView<'_> {
         build: &super::BuildSpec,
         hand: &super::LocalWeaponMods,
         ctx: super::TagMask,
-        spell: bool,
+        guaranteed: bool,
     ) -> (f64, f64) {
         let s = self.snap;
         let dex = if build.class_name.is_empty() && hand.accuracy == 0. {
@@ -260,7 +292,7 @@ impl super::ModView<'_> {
         };
         let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
         let rating = self.eval(K::Accuracy, ctx, base);
-        let hit = if spell
+        let hit = if guaranteed
             || hand.always_hit
             || s.has_cond(crate::ConditionKey::EnemyPinned)
             || self.flag(F::AlwaysHit, ctx)

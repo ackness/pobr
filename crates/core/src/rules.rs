@@ -708,6 +708,7 @@ pub enum FlagId {
     LuckyDamage,
     CullingStrike,
     IgnoreEnemyRes,
+    EnemyNoResistance,
     InvertEnemyRes,
     CannotCrit,
     DealNoElementalDamage,

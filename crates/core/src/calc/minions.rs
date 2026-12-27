@@ -278,21 +278,9 @@ pub(super) fn evaluate_minion(
             (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
         } else {
             let pen = mv.base(ModKey::Penetration, ctx) + local_pen[dt.idx()];
-            let base_er = if elem
-                && actors
-                    .mods
-                    .view(TargetSel::Player, &msnap)
-                    .flag(FlagId::EnemyLowestElemRes, ctx)
-            {
-                build.scenario.enemy_resists[1..=3]
-                    .iter()
-                    .copied()
-                    .fold(f64::INFINITY, f64::min)
-            } else {
-                build.scenario.enemy_resists[dt.idx()]
-            };
-            let r = (base_er + ev.base(ModKey::EnemyResist, ctx) + snap.exposures[dt.idx()] - pen)
-                .clamp(-200.0, 90.0);
+            let player = actors.mods.view(TargetSel::Player, &msnap);
+            let res = player.target_resist(ev, build, base_ctx, dt);
+            let r = super::hit::apply_penetration_floor(res, pen, 0.);
             (1.0 - r / 100.0).max(0.0)
         };
         avg_hit += (pre_mit * mit * ev.mult(ModKey::EnemyDamageTaken, ctx)).max(0.0);

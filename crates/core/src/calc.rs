@@ -1708,7 +1708,9 @@ fn resolve_5elem_hit(
         0.0
     };
 
-    let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, is_spell);
+    // A non-hitting poison cloud borrows attack damage without an accuracy check.
+    let guaranteed = is_spell || local.is_none() && build.deals_no_hit_damage;
+    let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
     } else {
@@ -1729,14 +1731,6 @@ fn resolve_5elem_hit(
         dealt.crit = pre_crit;
     }
     let crit_factor = 1. + dealt.crit * (crit_mult - 1.);
-    let mark_scale = snap
-        .has_cond(ConditionKey::EnemyMarked)
-        .then(|| p.mult(ModKey::MarkEffect, TagMask::MARK));
-    let lowest_elem_res = build.scenario.enemy_resists[1..=3]
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min);
-
     let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();
@@ -1768,15 +1762,10 @@ fn resolve_5elem_hit(
         // less Hit damage) scale actual hit damage without cutting ailment base hits.
         let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx) * snap.impact.hit;
 
-        let (_, taken, more, _) = e.agg(ModKey::EnemyDamageTaken, dt_ctx);
-        let mark = mark_scale.map_or(0., |scale| {
-            (e.inc(ModKey::EnemyDamageTaken, dt_ctx | TagMask::MARK) - taken) * scale
-        });
-        let dt_taken_mult = (1. + (taken + mark) / 100.).max(0.) * more;
-
         if local.is_none() && build.deals_no_hit_damage {
             continue;
         }
+        let dt_taken_mult = e.mult(ModKey::EnemyDamageTaken, dt_ctx);
         let (normal, critical) = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
             let ign_pdr = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
@@ -1791,16 +1780,7 @@ fn resolve_5elem_hit(
                 dt,
                 DamageType::Fire | DamageType::Cold | DamageType::Lightning
             );
-            let base_er = if dt == DamageType::Lightning
-                && p.flag(FlagId::EnemyLightningResEqualsYours, dt_ctx)
-            {
-                snap.lightning_resist
-            } else if is_elem && p.flag(FlagId::EnemyLowestElemRes, dt_ctx) {
-                lowest_elem_res
-            } else {
-                build.scenario.enemy_resists[i]
-            };
-            let raw_res = base_er + e.base(ModKey::EnemyResist, dt_ctx) + snap.exposures[i];
+            let raw_res = p.target_resist(e, build, skill_ctx, dt);
             let mut res_eff = if p.flag(FlagId::InvertEnemyRes, dt_ctx) {
                 (-raw_res).clamp(-200.0, 90.0)
             } else if p.flag(FlagId::IgnoreEnemyRes, dt_ctx) {
