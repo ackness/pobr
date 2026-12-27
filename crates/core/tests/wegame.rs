@@ -171,24 +171,88 @@ fn wegame_rejects_bad_format_and_oversized_payloads() {
     let Some((pack, zh, dec)) = load_pack_and_zh() else {
         return;
     };
-    assert!(
-        import_wegame_json(
-            r#"{"format":"other","version":1,"role":{"level":1}}"#,
-            &pack,
-            Some(&zh),
-            &dec
-        )
-        .is_err()
+    let import = |raw: &str| import_wegame_json(raw, &pack, Some(&zh), &dec);
+    let oversized = " ".repeat(pobr_core::wegame::MAX_WEGAME_BYTES + 1);
+    assert!(import(&oversized).is_err_and(|e| e.contains("payload exceeds")));
+    let too_many = vec!["x"; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
+    let lines = serde_json::json!({
+        "format": "wegame", "version": 1, "role": {"level": 1},
+        "equipments": [{"inventoryId": "Ring", "explicitMods": too_many}]
+    });
+    assert!(import(&lines.to_string()).is_err_and(|e| e.contains("clipboard input exceeds")));
+    assert!(import(r#"{"format":"other","version":1,"role":{"level":1}}"#).is_err());
+    assert!(import(r#"{"format":"wegame","version":99,"role":{"level":1}}"#).is_err());
+}
+
+#[test]
+fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
+    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+        return;
+    };
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90},
+      "equipments":[
+        {"inventoryId":"Offhand3","grantedSkills":[{"values":[["等级 3 架盾",25]]}]},
+        {"inventoryId":"Offhand2","baseType":"精巧纹章盾","frameTypeId":9,
+         "grantedSkills":[{"values":[["等级 16 [Shield|架盾]",25]]}],
+         "properties":[{"type":6,"values":[]},{"type":6,"values":[["+15%",1]]}],
+         "explicitMods":["火焰抗性 +38%","--------","+17 to maximum Life",
+                         "unknown roll","Cannot be Knocked Back"]}
+      ],"skills":[{"baseType":"架盾"}]}"#;
+    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).unwrap();
+    assert_eq!(
+        imp.build.skill_level,
+        Some(("ShieldBlockPlayer".into(), 16))
     );
-    assert!(
-        import_wegame_json(
-            r#"{"format":"wegame","version":99,"role":{"level":1}}"#,
-            &pack,
-            Some(&zh),
-            &dec
-        )
-        .is_err()
+    assert_eq!(imp.build.weapon_quality, [0., 15.]);
+    assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert_eq!(imp.build.import_unsupported[0].stat_id, "unknown roll");
+    assert_eq!(
+        imp.build.import_unsupported[1].reason,
+        "ambiguous_item_line"
     );
+    let packet = &imp.build.packets[0];
+    assert_eq!(packet.provenance.unique, Some(true));
+    assert!(
+        packet
+            .slots
+            .iter()
+            .any(|s| s.stat_id == "base_maximum_life" && s.value == 17.)
+    );
+}
+
+#[test]
+fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
+    let (Some(pack), Ok(cn), Ok(tw)) = (
+        common::load_pack(),
+        env::var("POBR_NEXT_LOCALE_CN"),
+        env::var("POBR_NEXT_LOCALE_TW"),
+    ) else {
+        return;
+    };
+    let [cn, tw] =
+        [cn, tw].map(|path| LocalePack::from_json_slice(&fs::read(path).unwrap()).unwrap());
+    let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[&cn, &tw]).unwrap();
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},"jewel_data":[
+      {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":[
+        "+2 to Level of all Spark Skills","所有电球技能等级 +2","全部電球技能+2等級"]}},
+      {"socket_id":"invalid","jewel":{}},
+      {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":["+10 to Strength"]}}
+    ]}"#;
+    let imp = import_wegame_json(input, &pack, Some(&cn), &decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let reasons: Vec<_> = imp
+        .build
+        .import_unsupported
+        .iter()
+        .map(|u| u.reason.as_str())
+        .collect();
+    assert_eq!(reasons, ["unknown_jewel_socket", "duplicate_jewel_socket"]);
+    assert_eq!(imp.summary.decoded_item_packets, 1);
+    let slots = &imp.build.socketed_jewels[0].1[0].slots;
+    assert!(!slots.is_empty());
+    let n = slots.len() / 3;
+    assert_eq!(&slots[..n], &slots[n..2 * n]);
+    assert_eq!(&slots[..n], &slots[2 * n..]);
 }
 
 #[test]
