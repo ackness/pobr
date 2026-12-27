@@ -523,6 +523,10 @@ pub(crate) fn evaluate_pipeline(
             buff.settle_hits(build, &actors, &snap, row, &mut resolved.coverage_gate);
         }
     }
+    if let Some(Action::Flame(_)) = resolved.action {
+        let n = snap.var(ScenarioVar::SacrificialFlames);
+        snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
+    }
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(
         ctx,

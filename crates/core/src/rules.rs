@@ -361,6 +361,7 @@ pub enum ScenarioVar {
     SkillLifeCost,
     Combo,
     PurpleFlames,
+    SacrificialFlames,
     DemonFlameStacks,
     TailwindStacks,
     JaggedEdges,
@@ -1068,6 +1069,7 @@ pub enum PluginId {
     DarkEffigyTargetCount,
     FrenzyStrikes,
     PowerStrikes,
+    FlameStrikes,
     ShieldWall,
 }
 

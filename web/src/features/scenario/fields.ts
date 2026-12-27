@@ -58,6 +58,7 @@ export const SCENARIO_VARS = [
   "seconds_since_warcry_hit",
   "seconds_since_remnant_pickup",
   "purple_flames",
+  "sacrificial_flames",
   "skill_life_cost",
   "khatal_stacks",
   "blinded_enemies_in_presence",

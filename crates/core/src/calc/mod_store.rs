@@ -173,14 +173,10 @@ impl StatSnapshot {
     }
 
     pub(crate) fn var(&self, var: ScenarioVar) -> f64 {
+        let value = self.vars.get(&var).copied().unwrap_or_default();
         match var {
-            ScenarioVar::WitheredStacks => self
-                .vars
-                .get(&var)
-                .copied()
-                .unwrap_or_default()
-                .floor()
-                .clamp(0., 10.),
+            ScenarioVar::WitheredStacks => value.floor().clamp(0., 10.),
+            ScenarioVar::SacrificialFlames => value.floor().clamp(0., 3.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
@@ -188,13 +184,8 @@ impl StatSnapshot {
             ScenarioVar::MissingLifePct
             | ScenarioVar::MissingWardPct
             | ScenarioVar::MissingManaPct
-            | ScenarioVar::MissingEnergyShieldPct => self
-                .vars
-                .get(&var)
-                .copied()
-                .unwrap_or(0.0)
-                .clamp(0.0, 100.0),
-            other => self.vars.get(&other).copied().unwrap_or(0.0),
+            | ScenarioVar::MissingEnergyShieldPct => value.clamp(0., 100.),
+            _ => value,
         }
     }
 
@@ -615,7 +606,8 @@ impl<'a> ModView<'a> {
         let var = match kind {
             TagMask::POWER => ScenarioVar::PowerCharges,
             TagMask::ENDURANCE => ScenarioVar::EnduranceCharges,
-            _ => ScenarioVar::FrenzyCharges,
+            TagMask::FRENZY => ScenarioVar::FrenzyCharges,
+            _ => return (0., 0., 0.),
         };
         let charges = self.snap.var(var).max(0.).floor();
         let chance = |key| (self.base(key, kind) / 100.).clamp(0., 1.);

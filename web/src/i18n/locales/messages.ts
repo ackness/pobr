@@ -495,6 +495,7 @@ export const messages = {
     "距上次使用生命药剂（秒）",
     "距上次使用生命藥劑（秒）",
   ],
+  "var.sacrificial_flames": ["Sacrificial Flames before use (0–3)", "使用前的奉献之焰层数（0–3）", "使用前的獻祭之火層數（0–3）"],
   "var.purple_flames": ["Purple Flame stacks (0–10)", "紫焰层数（0–10）", "紫炎層數（0–10）"],
   "var.seconds_since_remnant_pickup": ["Since remnant pickup (s)", "距拾取残片（秒）", "距拾取痕跡（秒）"],
   "var.seconds_since_ignited_ground_dropped": [
@@ -621,7 +622,7 @@ export const messages = {
     "本次技能已移動距離（公尺）",
   ],
   "var.rage": ["Rage", "怒火层数", "盛怒層數"],
-  "var.withered_stacks": ["Withered Stacks", "凋零层数", "凋零層數"],
+  "var.withered_stacks": ["Withered Stacks", "死亡凋零层数", "凋零層數"],
   "var.critical_weakness_stacks": ["Critical Weakness", "暴击弱点层数", "暴擊弱點層數"],
   "var.poison_stacks_on_enemy": ["Poison Stacks", "敌人中毒层数", "敵人中毒層數"],
   "var.curses_on_enemy": ["Curses on Enemy", "敌人诅咒数量", "敵人詛咒數量"],
@@ -1813,7 +1814,7 @@ export const messages = {
   "charm.ignite": ["Ignited", "被点燃", "被點燃"],
   "charm.shock": ["Shocked", "感电", "感電"],
   "charm.stun": ["Stunned", "被眩晕", "被暈眩"],
-  "charm.withered": ["Withered", "凋零", "凋零"],
+  "charm.withered": ["Withered", "死亡凋零", "凋零"],
   "charm.slow": ["Slowed", "被减速", "被緩速"],
   "charm.fire_hit": ["Fire hit", "火焰击中", "火焰擊中"],
   "charm.cold_hit": ["Cold hit", "冰霜击中", "冰冷擊中"],
@@ -2161,6 +2162,7 @@ export const messages = {
   "local.required_glory": ["Glory required", "所需荣耀", "所需榮耀"],
   "local.cooldown_uses": ["Stored uses", "可储存使用次数", "可儲存使用次數"],
   "local.skill_use": ["One skill use", "单次技能使用", "單次技能使用"],
+  "local.fire_self_hit": ["Fire self-hit before mitigation", "自身受到的火焰伤害（减免前）", "自身受到的火焰傷害（減免前）"],
   "local.strikes_per_use": ["Expected strikes", "预计打击次数", "預期打擊次數"],
   "local.average_strike_damage_mult": [
     "Average damage per strike",

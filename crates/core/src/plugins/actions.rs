@@ -44,6 +44,17 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
         ],
     )?;
     group(
+        P::FlameStrikes,
+        &[
+            "passions_rebuke_base_flicker_count",
+            "passions_rebuke_extra_flickers_per_sacrificial_flame_stack",
+            "flicker_strike_repeat_attack_speed_+%_final",
+            "damage_+%_final_per_sacrificial_flame_stack",
+            "take_x_fire_damage_per_sacrificial_flame_stack_on_skill_use",
+            "gain_1_sacrificial_flame_on_skill_use",
+        ],
+    )?;
+    group(
         P::ShieldWall,
         &[
             "is_shield_barricade_segment",
@@ -60,6 +71,7 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
 pub(crate) enum Action {
     Frenzy([f64; 12]),
     Power([f64; 3]),
+    Flame([f64; 6]),
     Wall([f64; 5]),
 }
 
@@ -76,6 +88,7 @@ impl Action {
         let action = match id {
             P::FrenzyStrikes => Self::Frenzy(values(slots)?),
             P::PowerStrikes => Self::Power(values(slots)?),
+            P::FlameStrikes => Self::Flame(values(slots)?),
             P::ShieldWall => Self::Wall(values(slots)?),
             P::DarkEffigyTargetCount => return None,
         };
@@ -83,6 +96,9 @@ impl Action {
         match action {
             Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
             Self::Power([per, _, 1.]) if per > 0. => Some(action),
+            Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
+                Some(action)
+            }
             Self::Wall([1., ..]) => Some(action),
             _ => None,
         }
@@ -92,7 +108,7 @@ impl Action {
         match self {
             Self::Frenzy(_) => T::FRENZY,
             Self::Power(_) => T::POWER,
-            Self::Wall(_) => T::NONE,
+            Self::Wall(_) | Self::Flame(_) => T::NONE,
         }
     }
 }
@@ -143,6 +159,12 @@ impl SkillUse {
                 (0., normal * n + magic * m + rare * r, per, speed, step)
             }
             Action::Power([per, speed, _]) => (1., 0., per, speed, 0.),
+            Action::Flame([base, per, speed, bonus, taken, _]) => {
+                let flames = count(V::SacrificialFlames);
+                put("fire_self_hit", taken * flames);
+                out.damage += bonus * flames / 100.;
+                (1., base - 1. + per * flames, 0., speed, 0.)
+            }
             Action::Wall([_, life, limit, length, early]) => {
                 let shattered = s.has_cond(ConditionKey::ShieldWallSlammed);
                 if !shattered && s.within(V::SecondsSinceShieldWallPlaced, 0.5) {
@@ -165,12 +187,13 @@ impl SkillUse {
         out.speed = strikes / (1. + (strikes - first) / (1. + speed / 100.).max(0.01));
         // Average over hits, not activations: longer sequences contribute more hits.
         let pairs = |n: f64| n * (n - 1.) / 2.;
-        out.damage = 1.
-            + step * ((1. - double) * pairs(normal) + double * pairs(doubled)) / (100. * strikes);
+        out.damage +=
+            step * ((1. - double) * pairs(normal) + double * pairs(doubled)) / (100. * strikes);
         put("strikes_per_use", strikes);
         put("average_strike_damage_mult", out.damage * 100.);
-        // Both sequences block new charges of the consumed kind until they finish.
-        put("expected_charges_left", left);
+        if action.charges() != T::NONE {
+            put("expected_charges_left", left);
+        }
         out
     }
 

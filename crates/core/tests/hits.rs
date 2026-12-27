@@ -2393,6 +2393,48 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
 }
 
 #[test]
+fn infernal_step_gains_before_striking_and_only_repeats_are_faster() {
+    let Some(pack) = load_pack() else { return };
+    for (before, n) in [(0., 1.), (1., 2.), (3., 3.)] {
+        let mut b = physical_with(
+            100.,
+            "sword",
+            &[
+                (
+                    "non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame",
+                    12.,
+                ),
+                (
+                    "gain_frenzy_charge_every_x_ms_at_maximum_sacrificial_flame",
+                    1000.,
+                ),
+            ],
+        );
+        b.skill_level = Some(level_20("InfernalStepPlayer"));
+        b.skill_quality = 20;
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SacrificialFlames, before);
+        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
+        let strikes = 2. + 3. * n;
+        approx(r.skill_use["strikes_per_use"], strikes);
+        approx(r.skill_use["fire_self_hit"], 400. * n);
+        approx(
+            r.metrics[&MainHandAvgHit],
+            245. * (1. + 0.19 * n) * (1. + 0.12 * n),
+        );
+        approx(
+            r.metrics[&CombinedAps],
+            0.49 * strikes / (1. + (strikes - 1.) / 2.13),
+        );
+        assert_eq!(
+            r.skill_use.get("frenzy_charges_per_minute").copied(),
+            (n == 3.).then_some(60.)
+        );
+    }
+}
+
+#[test]
 fn extra_projectiles_count_launches_independently_of_hits() {
     let mut b = physical_with(
         100.,

@@ -29,6 +29,10 @@ import { QuestRewards } from "./QuestRewards";
 
 type ConfigTab = "options" | "rewards" | "custom" | "whatif";
 
+const stackLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
+  khatal_stacks: 8, purple_flames: 10, sacrificial_flames: 3, withered_stacks: 10,
+};
+
 export function ScenarioPanel() {
   const { t, locale } = useI18n();
   const {
@@ -340,7 +344,7 @@ export function ScenarioPanel() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
               {visibleVars.map((key) => {
                 const optional = hasExplicitZero(key);
-                const max = key.endsWith("_pct") ? 100 : key === "khatal_stacks" ? 8 : key === "purple_flames" ? 10 : undefined;
+                const max = key.endsWith("_pct") ? 100 : stackLimits[key];
                 return (
                   <label key={key} className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
                     isSet(key) ? "border-primary/45 bg-accent/40" : "border-border bg-bg/50"

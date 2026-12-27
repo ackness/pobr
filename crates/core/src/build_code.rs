@@ -1311,6 +1311,7 @@ pub(crate) const VARS: &[(&str, ScenarioVar)] = &[
     ("windDancerStacks", ScenarioVar::WindDancerStacks),
     ("multiplierNearbyEnemies", ScenarioVar::NearbyEnemies),
     ("purpleFlameStacks", ScenarioVar::PurpleFlames),
+    ("multiplierSacrificialFlame", ScenarioVar::SacrificialFlames),
     ("demonFormStacks", ScenarioVar::DemonFlameStacks),
     ("multiplierTailwind", ScenarioVar::TailwindStacks),
 ];

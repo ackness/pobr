@@ -645,6 +645,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("attack_damage_+%_per_75_armour_or_evasion_on_shield", K::Damage, INC, TM::ATTACK, per(SR::ShieldArmourOrEvasion, 75.0)),
         ("charge_mastery_skill_speed_+%_with_frenzy_charges", K::Speed, INC, TM::NONE, positive(V::FrenzyCharges)),
         ("charge_mastery_crit_chance_+%_with_power_charges", K::CritChance, INC, TM::NONE, positive(V::PowerCharges)),
+        ("attack_speed_+%_per_sacrificial_flame", K::Speed, INC, TM::ATTACK, Tag::per_var(V::SacrificialFlames, 1.)),
+        ("gain_frenzy_charge_every_x_ms_at_maximum_sacrificial_flame", K::Charge(crate::rules::Charge::Interval), MILLISECONDS, TM::FRENZY, Tag::VarThresh { var: V::SacrificialFlames, op: CmpOp::Ge, val: 3. }),
         ("wind_dancer_evasion_rating_+%_final_per_stage", K::Evasion, MORE, TM::NONE, Tag::per_var(V::WindDancerStacks, 1.0)),
         ("scavenged_plating_armour_+%_final_per_stack", K::Armour, MORE, TM::NONE, Tag::per_var(V::ScavengedPlatingStacks, 1.0)),
         ("trinity_damage_+%_final_to_grant_per_50_resonance", K::Damage, MORE, TM::ELEM, Tag::per_var(V::TrinityResonance, 50.0)),
@@ -940,6 +942,10 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         )?;
     }
     let gain = |to, tags| crate::rules_damage::gain(T::Player, TM::NONE, None, to, tags);
+    reg.register_single(
+        "non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame",
+        vec![gain(D::Fire, vec![Tag::per_var(V::SacrificialFlames, 1.)])],
+    )?;
     for div in [1, 2] {
         reg.register_single(
             format!("non_skill_all_damage_%_to_gain_as_fire_+_per_{div}%_attack_block_chance"),
