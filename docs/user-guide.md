@@ -44,7 +44,7 @@ For **Armour Break**, enter the amount already removed from the target’s start
 
 Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.
 
-Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. Flat regeneration granted to an ally requires a selected minion and a presence condition.
+Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows grants per nearby ally before the recipient’s own modifiers. Life and Mana grants use your final pools unless the effect explicitly scales with the ally’s Life. Shared Armour comes from the source item alone. Set a presence condition to include flat Life regeneration on a selected minion.
 
 For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**. **JSON → Export .json** downloads the editor buffer as written; select **Revert** first if you want to export the currently applied `BuildSpec`.
 

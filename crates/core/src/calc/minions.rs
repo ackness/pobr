@@ -87,8 +87,9 @@ impl MinionSpec {
             self.base_elem_resist
         };
         let base = f64::from(self.native_resists[dt.idx() - 1]) + elem;
-        mv.eval(ModKey::Resist, actor | TagMask::damage_ctx(dt), base)
-            .min(75.)
+        let ctx = actor | TagMask::damage_ctx(dt);
+        mv.eval(ModKey::Resist, ctx, base)
+            .min(mv.eval(ModKey::MaxResist, ctx, 75.).clamp(0., 90.))
     }
 
     pub(crate) fn elemental_resistance(&self, mv: super::ModView<'_>, actor: TagMask) -> f64 {
@@ -97,6 +98,42 @@ impl MinionSpec {
             .map(|&d| self.resist(mv, actor, d))
             .sum::<f64>()
             / 3.
+    }
+}
+
+impl super::ModView<'_> {
+    /// Grants to one nearby ally, before that ally's own stats and modifiers.
+    pub(super) fn presence_grants(
+        self,
+        armour: f64,
+        row: &mut std::collections::BTreeMap<String, f64>,
+    ) {
+        use {ModKey as K, TagMask as T};
+        let mut put = |name: &str, value, default| {
+            if value != default {
+                row.insert(name.into(), value);
+            }
+        };
+        put("ally_armour", armour, 0.);
+        put("ally_mana_regen", self.base(K::ManaRegen, T::NONE), 0.);
+        put("ally_rage_per_second", self.base(K::RageRegen, T::NONE), 0.);
+        put(
+            "ally_stun_threshold_mult",
+            100. * self.mult(K::StunThreshold, T::NONE),
+            100.,
+        );
+        put(
+            "ally_ailment_threshold_mult",
+            100. * self.mult(K::AilmentThreshold, T::NONE),
+            100.,
+        );
+        for &(_, key, (mode, _), tag, name) in crate::rules_items::PRESENCE {
+            if mode == crate::AggMode::Inc {
+                put(name, self.mult(key, tag) * 100., 100.);
+            } else {
+                put(name, self.base(key, tag), 0.);
+            }
+        }
     }
 }
 

@@ -923,12 +923,6 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
                 .into(),
         )?;
     }
-    reg.register_single(
-        "you_and_allies_in_presence_attack_speed_+%",
-        [T::Player, T::AlliesInPresence]
-            .map(|t| m(t, K::Speed, M::Inc, U::PercentPoints, TM::ATTACK))
-            .into(),
-    )?;
     Ok(())
 }
 

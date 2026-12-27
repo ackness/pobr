@@ -193,6 +193,7 @@ export const COMBAT_CONDS = [
   "arcane_surge",
   "used_warcry_recently",
   "has_rage",
+  "gained_rage_recently",
   "have_momentum",
   "has_ice_bite",
   "buff_lifetap",

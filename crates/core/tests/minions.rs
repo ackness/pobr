@@ -94,6 +94,38 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             ),
         ],
     ));
+    let mut solo = scaled_build.clone();
+    solo.minion = None;
+    solo.base_mana = 500.;
+    solo.packets.push(passive_pkt("share", &[
+        ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", 3.),
+        ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", 2.),
+        ("allies_in_presence_mana_regeneration_rate_+%", 50.),
+        ("you_and_allies_in_presence_cast_speed_+%", 15.),
+        ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
+        ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
+    ]));
+    let r = eval_build(solo, &[LifeRegen]);
+    assert_complete(&r);
+    approx(r.metrics[&LifeRegen], 0.);
+    for (k, v) in [
+        ("ally_life_regen", 50.),
+        ("ally_mana_regen", 10.),
+        ("ally_mana_regen_mult", 150.),
+        ("ally_cast_speed_mult", 115.),
+        ("ally_stun_threshold_mult", 150.),
+        ("ally_ailment_threshold_mult", 150.),
+        ("ally_self_ailment_duration_mult", 50.),
+    ] {
+        approx(r.skill_use[k], v);
+    }
+    scaled_build.packets.push(passive_pkt(
+        "cap",
+        &[(
+            "allies_in_presence_additional_maximum_all_elemental_resistances_%",
+            2.,
+        )],
+    ));
     for (cond, hit, regen) in [
         (None, 150., 0.),
         (Some(HasAllyInPresence), 170., 20.),
@@ -102,11 +134,12 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         scaled_build.scenario.conditions = cond.into_iter().collect();
         let r = eval_build(
             scaled_build.clone(),
-            &[MainHandAvgHit, MinionDps, MinionLifeRegen],
+            &[MainHandAvgHit, MinionDps, MinionLifeRegen, MinionElemResist],
         );
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&MinionDps], 297.);
         approx(r.metrics[&MinionLifeRegen], regen);
+        approx(r.metrics[&MinionElemResist], 77.);
     }
 }
 

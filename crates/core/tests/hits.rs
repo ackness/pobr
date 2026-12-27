@@ -1194,7 +1194,25 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
             .all(|u| u.instance_id.0 != "shield")
     );
     b.allocated_passives.push(23005);
-    approx(eval(b).metrics[&BlockChance], 35.);
+    approx(eval(b.clone()).metrics[&BlockChance], 35.);
+    b.allocated_passives.clear();
+
+    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStr12";
+    let share = "local_%_of_item_armour_granted_to_allies_in_presence";
+    b.packets
+        .push(item_pkt("body", SlotKind::Armour, &[(share, 13., true)]));
+    common::assert_rejected_stat(&eval(b.clone()), "unmapped_stat_id", share);
+    b.equipped_bases.push((SlotKind::Armour, body.into()));
+    b.item_armour_overrides.push(pobr_core::ArmourOverride(
+        SlotKind::Armour,
+        body.into(),
+        [1000., 0., 0., 0.],
+        0.,
+        0.,
+    ));
+    let granted = eval(b);
+    approx(granted.metrics[&Armour], 1360.);
+    approx(granted.skill_use["ally_armour"], 130.);
 }
 
 #[test]

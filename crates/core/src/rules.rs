@@ -249,6 +249,7 @@ pub enum ConditionKey {
     UsedWarcryRecently,
     DualWielding,
     HasRage,
+    GainedRageRecently,
     WeaponSetOne,
     WeaponSetTwo,
     Above90PctMana,
@@ -996,7 +997,7 @@ pub enum ModKey {
 }
 
 impl ModKey {
-    pub const fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
+    pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         if matches!(self, Self::Unmodeled)
             || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
@@ -1034,7 +1035,18 @@ impl ModKey {
                 self,
                 Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist
             ),
-            TargetSel::Minion | TargetSel::AlliesInPresence => matches!(
+            TargetSel::AlliesInPresence => {
+                matches!(
+                    self,
+                    Self::ManaRegen
+                        | Self::RageRegen
+                        | Self::StunThreshold
+                        | Self::AilmentThreshold
+                ) || crate::rules_items::PRESENCE
+                    .iter()
+                    .any(|&(_, key, (m, _), tag, _)| (self, mode, req) == (key, m, tag))
+            }
+            TargetSel::Minion => matches!(
                 self,
                 Self::Damage
                     | Self::Speed
@@ -1057,6 +1069,7 @@ impl ModKey {
                     | Self::CooldownRecovery
                     | Self::DamageTaken
                     | Self::Resist
+                    | Self::MaxResist
                     | Self::GloryGen
                     | Self::RageRegen
                     | Self::Flag(

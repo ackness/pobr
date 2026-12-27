@@ -11,12 +11,13 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
   function section(title: string, groups: [string, string, Record<string, number | string>][]) {
     const rows = groups.flatMap(([id, name, stats]) => {
       const entries = Object.entries(stats).flatMap(([key, value]) => {
-        const local = t(`local.${key.replace(/^ally_/, "")}` as TranslationKey);
-        const stat = local ?? t(`metric.${key}` as TranslationKey) ?? key;
+        const field = key.replace(/^ally_/, "");
+        const local = t(`local.${field}` as TranslationKey);
+        const stat = local ?? t(`metric.${field}` as TranslationKey) ?? key;
         const label = key.startsWith("ally_") ? t("local.toAlly", { stat }) : stat;
         const text = typeof value === "string" ? value : local
           ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")
-          : formatMetricValue(key, value);
+          : formatMetricValue(field, value);
         if (query && ![id, name, label, key, text].some((s) => s.toLowerCase().includes(query)))
           return [];
         return (

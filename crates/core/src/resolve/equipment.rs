@@ -108,6 +108,7 @@ impl ResolveCtx<'_> {
             }
             let mut flat = [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from);
             let mut inc = [0.; 5];
+            let mut share = 0.;
             let kind = base.mod_slot(slot);
             let unique = gear.iter().filter(|(s, b)| b.mod_slot(*s) == kind).count() == 1;
             out.packets.retain_mut(|p| {
@@ -125,6 +126,14 @@ impl ResolveCtx<'_> {
                     return true;
                 }
                 p.slots.retain(|s| {
+                    if s.stat_id == "local_%_of_item_armour_granted_to_allies_in_presence"
+                        && base.armour.is_some()
+                        && s.value.is_finite()
+                    {
+                        share += s.value;
+                        out.resolved_slots += 1;
+                        return false;
+                    }
                     let Some(fields) = channels(&s.stat_id) else {
                         return true;
                     };
@@ -161,6 +170,7 @@ impl ResolveCtx<'_> {
                 continue;
             }
             out.armour_movement_bp = out.armour_movement_bp.saturating_add(a.movement_speed_bp);
+            out.ally_armour += armour * share / 100.;
             out.base_armour += armour;
             out.base_evasion += evasion;
             out.base_es += es;

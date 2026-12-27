@@ -189,6 +189,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub armour_movement_bp: i32,
     #[serde(skip)]
+    pub ally_armour: f64,
+    #[serde(skip)]
     pub base_ward: f64,
     #[serde(skip)]
     pub resolved_slots: usize,
@@ -296,6 +298,7 @@ impl Default for BuildSpec {
             base_block_chance: 0.0,
             item_armour_overrides: Vec::new(),
             armour_movement_bp: 0,
+            ally_armour: 0.,
             base_ward: 0.,
             resolved_slots: 0,
             skip_base_implicits: false,
@@ -539,6 +542,10 @@ pub(crate) fn evaluate_pipeline(
         buff_stats.insert(buff.id.clone(), row);
     }
     let mut skill_use = std::mem::take(&mut snap.skill_use);
+    actors
+        .mods
+        .view(TargetSel::AlliesInPresence, &snap)
+        .presence_grants(build.ally_armour, &mut skill_use);
     snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
         ctx,
         build.scenario.enemy_exposures,
@@ -1043,8 +1050,9 @@ fn stage2_actor_inputs(
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
                     ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
                     ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
-                        build.minion.is_some()
-                            && init_snap.has_cond(ConditionKey::HasAllyInPresence)
+                        // A recipient-independent grant is calculable without a selected minion.
+                        build.minion.is_none()
+                            || init_snap.has_cond(ConditionKey::HasAllyInPresence)
                     }
                     ModKey::AncestralInterval
                     | ModKey::AncestralUses
@@ -1075,6 +1083,8 @@ fn stage2_actor_inputs(
                                     && is_src
                                     && matches!(k, ModKey::DamageMax))
                         }
+                        // A skill-local effect cannot grant a permanent party bonus.
+                        TargetSel::AlliesInPresence => !is_src && k.is_executed_on(*t, *m, *req),
                         other => k.is_executed_on(other, *m, *req),
                     };
                 if !ok {

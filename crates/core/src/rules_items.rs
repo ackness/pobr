@@ -717,6 +717,26 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     Ok(())
 }
 
+// A single definition drives both binding and per-recipient projections.
+type PresenceGrant = (&'static str, K, (M, U), TM, &'static str);
+#[rustfmt::skip]
+pub(crate) const PRESENCE: &[PresenceGrant] = &[
+    ("allies_in_presence_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE, "ally_life_regen"),
+    ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE, "ally_life_regen_pct"),
+    ("allies_in_presence_mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE, "ally_mana_regen_mult"),
+    ("allies_in_presence_movement_speed_+%", K::MovementSpeed, INC, TM::MOVE, "ally_movement_speed_mult"),
+    ("allies_in_presence_damage_+%", K::Damage, INC, TM::NONE, "ally_damage_mult"),
+    ("allies_in_presence_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, "ally_crit_chance_mult"),
+    ("allies_in_presence_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE, "ally_crit_bonus_pct"),
+    ("allies_in_presence_resist_all_elements_%", K::Resist, PERCENT, TM::ELEM, "ally_elemental_resist_pct"),
+    ("allies_in_presence_additional_maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::ELEM, "ally_max_elemental_resist_pct"),
+    ("allies_in_presence_chaos_damage_resistance_%", K::Resist, PERCENT, TM::CHAOS, "ally_chaos_resist_pct"),
+    ("allies_in_presence_attack_speed_+%", K::Speed, INC, TM::ATTACK, "ally_attack_speed_mult"),
+    ("allies_in_presence_cast_speed_+%", K::Speed, INC, TM::SPELL, "ally_cast_speed_mult"),
+    ("allies_in_presence_glory_generation_+%", K::GloryGen, INC, TM::BANNER, "ally_glory_gen_mult"),
+    ("allies_in_presence_all_ailment_duration_on_self_+%", K::SelfAilmentDuration, INC, TM::AILMENT, "ally_self_ailment_duration_mult"),
+];
+
 #[rustfmt::skip]
 fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     reg_all(reg, T::Minion, &[
@@ -745,37 +765,35 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         EffectOp::Mod { target: T::Minion, key: K::Life, mode: M::More, unit: U::PercentPoints, req: TM::MINION, exc: TM::NONE, expr: ValueExpr::Const(20.0), tags: vec![] },
         EffectOp::Mod { target: T::Minion, key: K::Damage, mode: M::More, unit: U::PercentPoints, req: TM::MINION, exc: TM::NONE, expr: ValueExpr::Const(20.0), tags: vec![] },
     ])?;
+    for &(id, key, (mode, unit), tag, _) in PRESENCE {
+        let grant = m(T::AlliesInPresence, key, mode, unit, tag);
+        if key == K::Speed || (key == K::Resist && tag == TM::CHAOS) {
+            reg.register_single(format!("you_and_{id}"), vec![m(T::Player, key, mode, unit, tag), grant.clone()])?;
+        }
+        reg.register_single(id, vec![grant])?;
+    }
     reg_all(reg, T::AlliesInPresence, &[
-        ("allies_in_presence_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE),
-        ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
-        ("allies_in_presence_movement_speed_+%", K::MovementSpeed, INC, TM::MOVE),
-        ("companion_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::MINION | TM::POISON),
         ("total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence", K::LifeRegenPct, PER_MINUTE, TM::NONE),
+        ("companion_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::MINION | TM::POISON),
         ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE),
-        ("allies_in_presence_damage_+%", K::Damage, INC, TM::NONE),
-        ("allies_in_presence_critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
-        ("allies_in_presence_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
-        ("allies_in_presence_resist_all_elements_%", K::Resist, PERCENT, TM::ELEM),
-        ("allies_in_presence_chaos_damage_resistance_%", K::Resist, PERCENT, TM::CHAOS),
-        ("allies_in_presence_attack_speed_+%", K::Speed, INC, TM::ATTACK),
-        ("allies_in_presence_cast_speed_+%", K::Speed, INC, TM::SPELL),
-        ("allies_in_presence_glory_generation_+%", K::GloryGen, INC, TM::BANNER),
     ])?;
+    reg.register_single("allies_in_presence_stun_and_ailment_threshold_+%", [K::StunThreshold, K::AilmentThreshold]
+        .map(|key| m(T::AlliesInPresence, key, M::Inc, U::PercentPoints, TM::NONE)).into())?;
     reg.register_single("companions_gain_your_strength", vec![EffectOp::Mod {
         target: T::Minion, key: K::Strength, mode: M::Base, unit: U::Flat, req: TM::MINION,
         exc: TM::NONE, expr: ValueExpr::Const(1.0),
         tags: vec![Tag::PerStat { stat: SR::Strength, div: 1.0, cap: None }],
     }])?;
     reg.register_single("allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently", vec![
-        mc(T::AlliesInPresence, K::RageRegen, M::Base, U::PerMinute, TM::NONE, C::HasRage),
+        mc(T::AlliesInPresence, K::RageRegen, M::Base, U::PerMinute, TM::NONE, C::GainedRageRecently),
     ])?;
-    reg.register_single("allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%", vec![
-        mt(T::AlliesInPresence, K::LifeRegen, M::Base, U::PerMinute, TM::NONE, vec![Tag::PercentStat { stat: SR::MaxLife, cap: None }]),
-    ])?;
-    reg.register_single("you_and_allies_in_presence_chaos_damage_resistance_%", vec![
-        m(T::Player, K::Resist, M::Base, U::PercentPoints, TM::CHAOS),
-        m(T::AlliesInPresence, K::Resist, M::Base, U::PercentPoints, TM::CHAOS),
-    ])?;
+    for (id, key, unit, stat) in [
+        ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%", K::LifeRegen, U::PerMinute, SR::MaxLife),
+        ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", K::LifeRegen, U::Flat, SR::MaxLife),
+        ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", K::ManaRegen, U::Flat, SR::MaxMana),
+    ] {
+        reg.register_single(id, vec![mt(T::AlliesInPresence, key, M::Base, unit, TM::NONE, vec![Tag::PercentStat { stat, cap: None }])])?;
+    }
     reg.register_single("allies_in_presence_damage_%_to_gain_as_fire", vec![EffectOp::ConvertOrGain {
         target: T::AlliesInPresence, from: None, to: D::Fire, is_gain: true, pct_slot: 0,
         req: TM::NONE, exc: TM::NONE, tags: vec![],
