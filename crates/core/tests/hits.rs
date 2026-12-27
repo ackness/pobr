@@ -500,6 +500,13 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ("local_physical_damage_+%", 50.0, true),
     ];
     check(&local, 190.0, 18.0);
+    local.push((
+        "local_weapon_implicit_hidden_%_base_damage_is_cold",
+        25.,
+        true,
+    ));
+    check(&local, 177.5, 14.25);
+    local.pop();
 
     // local_weapon_no_physical_damage zeroes base phys AND local added phys,
     // while preserving local fire flat and global attack phys flat.
@@ -509,6 +516,22 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ("local_maximum_added_fire_damage", 30.0, true),
     ]);
     check(&local, 40.0, 0.0);
+    let Some(pack) = load_pack() else { return };
+    for (name, expected) in [
+        ("Fanatic Bow", 60. * 1.2 + 46.),
+        ("Bolting Quarterstaff", 58. * 1.2 + 50.5),
+        ("Hexed Blade", 31. * 1.2 + 10.),
+        ("Runeforged Crescent Quarterstaff", 117.),
+    ] {
+        let id = &pack.base_items.iter().find(|b| b.name == name).unwrap().id;
+        let mut b = weapon_without_implicits(id);
+        b.weapon_quality[0] = 20.;
+        for imported in [true, false] {
+            b.skip_base_implicits = imported;
+            let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit]);
+            approx(complete_metrics(r)[&MainHandAvgHit], expected);
+        }
+    }
 }
 
 #[test]

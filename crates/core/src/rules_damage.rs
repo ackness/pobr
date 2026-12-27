@@ -34,6 +34,15 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         if dt == D::Physical {
             continue;
         }
+        let split = format!("local_weapon_implicit_hidden_%_base_damage_is_{name}");
+        let op = m(
+            T::SelfItem,
+            K::LocalBaseSplit(dt),
+            M::Base,
+            U::PercentPoints,
+            TM::ATTACK,
+        );
+        reg.register_single(split, vec![op])?;
         #[rustfmt::skip]
         reg_all(reg, T::Player, &[
             (&format!("base_{name}_damage_resistance_%"), K::Resist, PERCENT, req),
@@ -137,6 +146,16 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
             dt,
             vec![per(SR::Level, 1.)],
         )?;
+        if matches!(dt, D::Lightning | D::Chaos) {
+            pair(
+                "local_weapon_implicit_hidden_added_",
+                &format!("{name}_damage"),
+                T::SelfItem,
+                TM::ATTACK,
+                dt,
+                vec![],
+            )?;
+        }
         if ELEMENTS.contains(&dt) {
             pair("spell_", &suffix, T::Player, TM::SPELL, dt, vec![])?;
         }

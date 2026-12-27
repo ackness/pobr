@@ -986,6 +986,7 @@ fn stage1_resolve(
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LocalWeaponMods {
     phys_pct: f64,
+    base_split: [f64; 5],
     aps_pct: f64,
     range: f64,
     range_inc: f64,
@@ -1291,6 +1292,12 @@ fn stage2_actor_inputs(
                         let lw = dst_map.entry(*slot).or_default();
                         match k {
                             ModKey::LocalWeaponPhysPct => lw.phys_pct += ev,
+                            ModKey::LocalBaseSplit(dt)
+                                if (0.0..=100.0 - lw.base_split.iter().sum::<f64>())
+                                    .contains(&ev) =>
+                            {
+                                lw.base_split[dt.idx()] += ev;
+                            }
                             ModKey::MeleeRange if *m == AggMode::Base => lw.range += ev,
                             ModKey::MeleeRange if *m == AggMode::Inc => lw.range_inc += ev,
                             ModKey::Flag(FlagId::LocalWeaponNoPhys) if ev != 0.0 => {
@@ -1479,13 +1486,8 @@ fn stage2_actor_inputs(
                     SlotKind::WeaponOff => quals[1],
                     _ => 0.0,
                 };
-                let (settled_weapon_phys, base_min, base_max) = hit::settle_weapon_base(
-                    w,
-                    (lw.add_min, lw.add_max),
-                    lw.phys_pct,
-                    qual,
-                    lw.no_phys,
-                );
+                let (settled_weapon_phys, base_min, base_max) =
+                    hit::settle_weapon_base(w, lw, qual);
                 SettledWeapon {
                     slot: w.slot,
                     settled_weapon_phys,

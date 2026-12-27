@@ -1094,6 +1094,7 @@ pub enum ModKey {
     SurroundedOffset,
     // Item-local weapon stats settled before actor aggregation
     LocalWeaponPhysPct,
+    LocalBaseSplit(DamageType),
     LocalWeaponAttackSpeedPct,
     LocalWeaponCritFlat,
     LocalWeaponCritPct,

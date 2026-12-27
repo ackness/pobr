@@ -1352,7 +1352,8 @@ impl<'a> ResolveCtx<'a> {
                     self.out.weapons.push(spec);
                 }
             }
-            if self.out.skip_base_implicits {
+            let imported = self.out.skip_base_implicits;
+            if imported && base.weapon.is_none() {
                 continue;
             }
             for mod_id in &base.implicit_mods {
@@ -1364,6 +1365,8 @@ impl<'a> ResolveCtx<'a> {
                 let slots = m
                     .stats
                     .iter()
+                    // Item text contains rolled implicits, never the hidden weapon base.
+                    .filter(|s| !imported || s.stat_id.starts_with("local_weapon_implicit_hidden_"))
                     .map(|s| StatSlot {
                         stat_id: s.stat_id.clone(),
                         value: f64::from(s.max),

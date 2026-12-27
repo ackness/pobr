@@ -161,25 +161,32 @@ pub(crate) struct ResolvedHit {
     pub crit_mult: f64,
 }
 
-/// Settles one weapon's local base `[min, max]` damage prior to cross-actor snapshots.
-/// Local flat added physical applies before local `% increased physical damage` and quality.
-/// When `no_phys` is set, weapon base and local physical are zeroed while non-physical flats remain.
-pub(crate) fn settle_weapon_base(
+/// A hidden split applies only to the base. Local physical rolls and quality come later.
+pub(super) fn settle_weapon_base(
     w: &super::WeaponSpec,
-    (mut lo, mut hi): ([f64; 5], [f64; 5]),
-    local_phys_inc_pct: f64,
-    quality_pct: f64,
-    no_phys: bool,
+    local: &super::LocalWeaponMods,
+    quality: f64,
 ) -> (f64, [f64; 5], [f64; 5]) {
-    let m = (1.0 + local_phys_inc_pct / 100.0).max(0.0) * (1.0 + quality_pct.max(0.0) / 100.0);
-    (lo[0], hi[0]) = if no_phys {
-        (0.0, 0.0)
-    } else {
-        (
-            (w.base_phys_min + lo[0]).max(0.0) * m,
-            (w.base_phys_max + hi[0]).max(0.0) * m,
-        )
+    let mult = (1. + local.phys_pct / 100.).max(0.) * (1. + quality.max(0.) / 100.);
+    let mut split = local.base_split;
+    split[0] = 100. - split.iter().sum::<f64>();
+    let settle = |base: f64, mut damage: [f64; 5]| {
+        if split[0] == 100. {
+            damage[0] += base;
+        } else {
+            for (value, pct) in damage.iter_mut().zip(split) {
+                *value += (base * pct / 100.).floor();
+            }
+        }
+        damage[0] = if local.no_phys {
+            0.
+        } else {
+            damage[0].max(0.) * mult
+        };
+        damage
     };
+    let lo = settle(w.base_phys_min, local.add_min);
+    let hi = settle(w.base_phys_max, local.add_max);
     ((lo[0] + hi[0]) * 0.5, lo, hi)
 }
 
