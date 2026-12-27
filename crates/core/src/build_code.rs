@@ -1952,6 +1952,9 @@ fn parse_skills(
             let corrupt = parse_nn(gnode, "corruptLevel", (0i32, 0), |_| {
                 miss(lbl, "invalid_gem_corrupt_level")
             });
+            let corrupted = parse_nn(gnode, "corrupted", (corrupt != 0, false), |_| {
+                miss(lbl, "invalid_gem_corruption")
+            });
             let quality = parse_nn(gnode, "quality", (0u16, 0), |_| {
                 miss(lbl, "invalid_gem_quality")
             });
@@ -2005,6 +2008,7 @@ fn parse_skills(
                 skill_id: sid,
                 level,
                 quality,
+                corrupted,
                 enabled,
                 stat_set_index: set_index,
                 is_support,
@@ -2097,7 +2101,7 @@ fn parse_skills(
 
     const BUFF_PFX: &str = "base_skill_buff_|base_skill_aura_buff_|archmage_|charge_mastery_|wind_dancer_evasion_|scavenged_plating_armour_|trinity_damage_";
     let is_buff_stat = |s: &str| BUFF_PFX.split('|').any(|p| s.starts_with(p));
-    let mut seen_buffs = BTreeMap::<String, (u16, u16)>::new();
+    let mut seen_buffs = BTreeMap::new();
     for (i, grp) in skills.iter().enumerate().filter(|(_, g)| g.sets[eff_ws]) {
         for (mi, (name, r)) in grp.missing.iter().enumerate() {
             unsup.log0(format!("missing_gem:{i}:{mi}"), name, *r);
@@ -2118,6 +2122,9 @@ fn parse_skills(
                 if !g.skill_id.is_empty() && g.skill_id != first_gem.skill_id {
                     others.push(g.skill_id.clone());
                 }
+            }
+            if first_gem.corrupted {
+                build.corrupted_buffs.insert(first_gem.skill_id.clone());
             }
             build
                 .life_reserved_groups
@@ -2184,8 +2191,9 @@ fn parse_skills(
                 continue;
             }
             grp_buffs.push(eff_id.clone());
+            let properties = (gem.level, gem.quality, gem.corrupted);
             if let Some(&prev) = seen_buffs.get(&eff_id) {
-                if prev != (gem.level, gem.quality) {
+                if prev != properties {
                     let k = format!("duplicate_buff:{i}:{eff_id}");
                     unsup.log(
                         k,
@@ -2196,7 +2204,10 @@ fn parse_skills(
                 }
                 continue;
             }
-            seen_buffs.insert(eff_id.clone(), (gem.level, gem.quality));
+            seen_buffs.insert(eff_id.clone(), properties);
+            if gem.corrupted {
+                build.corrupted_buffs.insert(eff_id.clone());
+            }
             if gem.quality > 0 {
                 build
                     .active_buff_qualities
@@ -2239,6 +2250,7 @@ fn parse_skills(
                 build.skill_level = Some((c.skill_id.clone(), c.level));
             }
             (build.skill_quality, build.skill_set_index) = (c.quality, c.stat_set_index);
+            build.skill_corrupted = c.corrupted;
             build.active_minion = c
                 .skill_minion
                 .clone()

@@ -53,6 +53,9 @@ pub(crate) fn write_skills(xml: &mut String, m: &BuildMeta) {
                 r#"<Gem skillId="{}" nameSpec="{}" level="{}" quality="{}" enabled="{}" statSetIndex="{}""#,
                 esc(&g.skill_id), esc(&g.name_spec), g.level, g.quality, g.enabled, u16::from(g.stat_set_index)+1
             ).unwrap();
+            if g.corrupted {
+                xml.push_str(r#" corrupted="true""#);
+            }
             if let Some(id) = &g.gem_id {
                 write!(xml, r#" gemId="{}""#, esc(id)).unwrap();
             }
@@ -264,6 +267,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "has_squire",
     "active_buffs",
     "active_buff_qualities",
+    "corrupted_buffs",
     "active_buff_supports",
     "life_reserved_groups",
     "radius_jewel_grants",

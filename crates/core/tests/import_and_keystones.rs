@@ -1413,6 +1413,7 @@ Implicits: 0
         (r#"quality="-1""#, "invalid_gem_quality"),
         (r#"quality="65536""#, "invalid_gem_quality"),
         (r#"corruptLevel="abc""#, "invalid_gem_corrupt_level"),
+        (r#"corrupted="abc""#, "invalid_gem_corruption"),
         (r#"enabled="bogus""#, "invalid_gem_enabled"),
     ] {
         let support = expected_reason == "invalid_gem_enabled";
@@ -1795,6 +1796,53 @@ Implicits: 0
     );
     approx(r_orphan_bs.metrics[&LifeRegen], 0.0);
     assert_rejected(&r_orphan_bs, |u| u.reason == "orphan_buff_support");
+}
+
+#[test]
+fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
+    use pobr_core::{BuildDocument, export_build_code};
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let xml = r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/><Skills>
+        <Skill><Gem skillId="LightningBoltPlayer" level="16" corruptLevel="1"/>
+          <Gem skillId="SupportDiallasDesirePlayer" level="1"/></Skill>
+        <Skill><Gem skillId="PurityOfLightningPlayer" level="16" corrupted="true" corruptLevel="0"/></Skill>
+        <Skill><Gem skillId="ManaRemnantsPlayer" level="18"/></Skill>
+    </Skills></PathOfBuilding2>"#;
+    let input = import_xml(xml, &pack, &dec);
+    let code = export_build_code(
+        BuildDocument {
+            build: input.build.clone(),
+            meta: input.meta.unwrap(),
+        },
+        &pack,
+        None,
+        &dec,
+    )
+    .unwrap();
+    let mut b = import_build_code(&code, Some(&pack), Some(&dec))
+        .unwrap()
+        .build;
+    assert!(b.skill_corrupted && b.corrupted_buffs.contains("PurityOfLightningPlayer"));
+    assert_eq!(b.skill_level, input.build.skill_level);
+    b.scenario.apply_crit_average = false;
+    b.scenario.base_resistance_penalty = 0.;
+    b.packets.push(passive_pkt(
+        "levels",
+        &[
+            ("all_skill_gem_level_+", 1.),
+            ("aura_skill_gem_level_+", 1.),
+            ("strength_skill_gem_level_+", 1.),
+            ("corrupted_skill_gem_level_+", 1.),
+            ("all_skill_gem_quality_+", 5.),
+        ],
+    ));
+    let r = eval_pack(&pack, b, &[MainHandAvgHit, LightningRes, ManaRemnantGain]);
+    assert_complete(&r);
+    approx(r.metrics[&MainHandAvgHit], 297.5); // level 20 (17 + support + global + corruption)
+    approx(r.metrics[&LightningRes], 43.); // level 20, 5 quality without the other group’s support
+    approx(r.metrics[&ManaRemnantGain], 281.); // level 19, 5 quality
 }
 
 #[test]

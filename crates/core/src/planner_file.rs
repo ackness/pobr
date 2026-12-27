@@ -388,6 +388,9 @@ pub fn export_planner_file(
     for group in m.skill_groups.iter().filter(|g| g.enabled) {
         let mut gems = Vec::new();
         for g in group.gems.iter().filter(|g| g.enabled) {
+            if g.corrupted {
+                warnings.push(format!("Gem corruption {}", g.skill_id));
+            }
             if g.gem_id.is_some()
                 && pack.primary_skill_set(&g.skill_id).is_some_and(|s| {
                     s.is_support == g.is_support && !crate::resolve::has_ci(&s.skill_types, "Meta")

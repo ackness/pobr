@@ -91,6 +91,9 @@ pub struct SkillStatSetRecord {
     pub ignored_stats: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skill_types: Vec<String>,
+    /// Native gem tags include attribute requirements and can differ from support eligibility.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gem_tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub minion_skill_types: Vec<String>,
     /// Unique player-summoned variety for a skill explicitly tagged CreatesPackCompanion.
@@ -264,6 +267,7 @@ impl GamePack {
 
     /// Keep the vectors themselves as indexes. Stable order preserves duplicate priorities.
     pub fn sort_for_lookup(&mut self) {
+        self.stats.sort_by(|a, b| a.id.cmp(&b.id));
         self.skill_levels.sort_by(|a, b| {
             a.effect_id
                 .cmp(&b.effect_id)

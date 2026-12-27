@@ -75,6 +75,8 @@ pub struct Gem {
     pub name_spec: String,
     pub level: u16,
     pub quality: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub corrupted: bool,
     pub enabled: bool,
     pub stat_set_index: u8,
     pub is_support: bool,
@@ -92,6 +94,7 @@ impl Gem {
             name_spec: String::new(),
             level,
             quality,
+            corrupted: false,
             enabled: true,
             stat_set_index: 0,
             is_support,
@@ -195,6 +198,7 @@ impl BuildMeta {
         {
             let mut gem = Gem::new(id, *level, b.skill_quality, false);
             gem.stat_set_index = b.skill_set_index;
+            gem.corrupted = b.skill_corrupted;
             if let Some((name, _, idx)) = &b.active_minion {
                 gem.skill_minion = Some(name.clone());
                 gem.skill_minion_skill = Some(*idx);
@@ -220,6 +224,7 @@ impl BuildMeta {
                 lookup(&b.active_buff_qualities, id, 0),
                 false,
             ));
+            g.gems[0].corrupted = b.corrupted_buffs.contains(id);
             for (_, s) in b.active_buff_supports.iter().filter(|(k, _)| k == id) {
                 g.gems.push(Gem::new(s, 1, 0, true));
             }

@@ -190,6 +190,10 @@ pub struct BuildSpec {
     pub equipped_bases: Vec<(SlotKind, String)>,
     pub skill_level: Option<(String, u16)>,
     pub skill_quality: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skill_corrupted: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub corrupted_buffs: BTreeSet<String>,
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub linked_support_levels: Vec<(String, u16)>,
@@ -293,6 +297,8 @@ impl Default for BuildSpec {
             equipped_bases: Vec::new(),
             skill_level: None,
             skill_quality: 0,
+            skill_corrupted: false,
+            corrupted_buffs: BTreeSet::new(),
             skill_set_index: 0,
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),

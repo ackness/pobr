@@ -40,6 +40,7 @@ export interface ParsedItemProperty {
 
 export interface ParsedGemMeta {
   skillId: string;
+  corrupted?: boolean;
   gemId?: string;
   nameSpec: string;
   level: number;

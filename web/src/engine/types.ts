@@ -453,6 +453,8 @@ export interface BuildSpec {
   use_max_charges?: [boolean, boolean, boolean];
   skill_level?: [string, number] | null;
   skill_quality?: number;
+  skill_corrupted?: boolean;
+  corrupted_buffs?: string[];
   skill_set_index?: number;
   linked_supports?: string[];
   linked_support_levels?: Array<[string, number]>;
@@ -527,6 +529,7 @@ export type SimulationPatch =
       op: "set_skill_group";
       skill_level: [string, number];
       skill_quality: number;
+      skill_corrupted?: boolean;
       skill_set_index: number;
       linked_supports: string[];
       linked_support_levels: Array<[string, number]>;

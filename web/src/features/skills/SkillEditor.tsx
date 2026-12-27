@@ -292,6 +292,13 @@ export function SkillEditor({
                     onChange={(quality) => editGem(index, { quality })}
                   />
                 )}
+                {group && !isSupport && (
+                  <Button size="sm" variant={gem.corrupted ? "danger" : "ghost"}
+                    aria-pressed={!!gem.corrupted} aria-label={`${name} · ${t("items.corrupted")}`}
+                    onClick={() => editGem(index, { corrupted: !gem.corrupted })}>
+                    {t("items.corrupted")}
+                  </Button>
+                )}
                 {group && (
                   <Switch
                     aria-label={name}

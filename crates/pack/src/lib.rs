@@ -520,6 +520,7 @@ fn compile_game_pack_inner(
             }
             skill_sets.push(SkillStatSetRecord {
                 pack_member: None,
+                gem_tags: Vec::new(),
                 effect_id: ge.id.clone(),
                 set_id: ss.id.clone(),
                 set_index,
@@ -571,7 +572,7 @@ fn compile_game_pack_inner(
         root_manifest,
         &member_bytes["facts/tables/PassiveSkills.json"],
     )?;
-    let (gem_effects, additional_by_ge) = compile_gem_effects(
+    let (gem_effects, mut grants) = compile_gem_effects(
         zip,
         root_manifest,
         &member_bytes["facts/tables/BaseItemTypes.json"],
@@ -582,8 +583,9 @@ fn compile_game_pack_inner(
         domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
 
     for set in skill_sets.iter_mut().filter(|s| s.is_primary) {
-        if let Some(extra) = additional_by_ge.get(&set.effect_id) {
-            set.additional_granted_effects = extra.clone();
+        if let Some(grant) = grants.remove(&set.effect_id) {
+            set.additional_granted_effects = grant.additional;
+            set.gem_tags = grant.tags.unwrap_or_default();
         }
         if let Some(suffix) = pack_types.get(&set.effect_id) {
             // The grant has a MinionType, not a variety FK. Accept only a unique exact native ID.
@@ -1021,9 +1023,16 @@ struct SkillGemLinkRow {
 struct GemEffectLinkRow {
     granted_effect: Option<usize>,
     additional_granted_effects: Vec<usize>,
+    gem_tags: Vec<usize>,
 }
 
-type GemEffectsCompiled = (Vec<(String, String)>, BTreeMap<String, Vec<String>>);
+#[derive(Default)]
+struct GemGrant {
+    additional: Vec<String>,
+    tags: Option<Vec<String>>,
+}
+
+type GemEffectsCompiled = (Vec<(String, String)>, BTreeMap<String, GemGrant>);
 
 fn compile_gem_effects(
     zip: &SafeZip,
@@ -1059,7 +1068,7 @@ fn compile_gem_effects(
         .map(|(aid, (_, gid))| (aid, gid))
         .collect();
 
-    let mut additional_by_ge: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut grants = BTreeMap::<String, GemGrant>::new();
     // SkillGems BaseItemType -> primary GrantedEffects.Id (covers every active & support gem).
     const SG_PATH: &str = "facts/tables/SkillGems.json";
     const GE_PATH: &str = "facts/tables/GemEffects.json";
@@ -1069,17 +1078,33 @@ fn compile_gem_effects(
         let bi_by_row: BTreeMap<usize, String> = bi_table.index(|v| v.id);
         let gems: TableDoc<SkillGemLinkRow> = verified_json(zip, manifest, SG_PATH)?;
         let links: TableDoc<GemEffectLinkRow> = verified_json(zip, manifest, GE_PATH)?;
+        let tags: TableDoc<TypeIdRow> = verified_json(zip, manifest, "facts/tables/GemTags.json")?;
+        let tags = tags.index(|tag| tag.id);
         let mut by_row = BTreeMap::new();
         for row in links.rows {
             let Some(parent) = row.values.granted_effect.and_then(|fk| effects.get(&fk)) else {
                 continue;
             };
             by_row.insert(row.row, &parent.id);
+            let grant = grants.entry(parent.id.clone()).or_default();
+            if !parent.is_support {
+                let native = row
+                    .values
+                    .gem_tags
+                    .iter()
+                    .map(|id| tags.get(id).cloned().ok_or("unknown gem tag"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                // A shared grant only proves tags common to all its variants.
+                if let Some(known) = &mut grant.tags {
+                    known.retain(|t| native.contains(t));
+                } else {
+                    grant.tags = Some(native);
+                }
+            }
             for child in row.values.additional_granted_effects {
                 let id = &effects.get(&child).ok_or("unknown additional grant")?.id;
-                let list = additional_by_ge.entry(parent.id.clone()).or_default();
-                if !list.contains(id) {
-                    list.push(id.clone());
+                if !grant.additional.contains(id) {
+                    grant.additional.push(id.clone());
                 }
             }
         }
@@ -1091,5 +1116,5 @@ fn compile_gem_effects(
             }
         }
     }
-    Ok((map.into_iter().collect(), additional_by_ge))
+    Ok((map.into_iter().collect(), grants))
 }

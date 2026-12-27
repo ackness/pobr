@@ -184,6 +184,8 @@ pub enum BuildPatch {
     SetSkillGroup {
         skill_level: (String, u16),
         skill_quality: u16,
+        #[serde(default)]
+        skill_corrupted: bool,
         skill_set_index: u8,
         linked_supports: Vec<String>,
         linked_support_levels: Vec<(String, u16)>,
@@ -514,6 +516,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
         P::SetSkillGroup {
             skill_level,
             skill_quality,
+            skill_corrupted,
             skill_set_index,
             linked_supports,
             linked_support_levels,
@@ -522,6 +525,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
         } => {
             build.skill_level = Some(skill_level.clone());
             build.skill_quality = *skill_quality;
+            build.skill_corrupted = *skill_corrupted;
             build.skill_set_index = *skill_set_index;
             build.linked_supports.clone_from(linked_supports);
             build

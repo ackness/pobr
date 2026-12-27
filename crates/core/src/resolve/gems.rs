@@ -1,0 +1,195 @@
+//! Gem levels and quality use the socketed gem's tags, independently of support compatibility.
+use std::collections::BTreeMap;
+
+use super::{ResolveCtx, UnsupLog, has_ci};
+use crate::calc::{PKT_MINION, PKT_PLAYER};
+use crate::{GamePack, SkillLevelRecord, SkillStatSetRecord as Skill, SourcePacket};
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct Bonus {
+    pub level: i32,
+    quality: i32,
+}
+
+impl Bonus {
+    pub fn merge(&mut self, other: Self) {
+        self.level = self.level.saturating_add(other.level);
+        self.quality = self.quality.saturating_add(other.quality);
+    }
+
+    pub fn quality(self, base: u16) -> u16 {
+        i32::from(base)
+            .saturating_add(self.quality)
+            .clamp(0, u16::MAX.into()) as u16
+    }
+
+    pub fn record<'a>(
+        self,
+        pack: &'a GamePack,
+        id: &str,
+        index: u8,
+        level: u16,
+    ) -> Option<&'a SkillLevelRecord> {
+        let base = pack.find_skill_level(id, index, level)?;
+        if self.level == 0 {
+            return Some(base);
+        }
+        let target = i32::from(level).checked_add(self.level)?;
+        if target <= 0 {
+            return None;
+        }
+        let rows = pack.skill_level_slice(id, index);
+        let clamped = target.clamp(rows.first()?.level.into(), rows.last()?.level.into());
+        pack.find_skill_level(id, index, clamped as u16)
+    }
+
+    pub fn add(&mut self, kind: &str, amount: i32, skill: &Skill, corrupted: bool) {
+        if kind == "quality" {
+            self.quality = self.quality.saturating_add(amount);
+        } else if matches(kind, skill, corrupted) {
+            self.level = self.level.saturating_add(amount);
+        }
+    }
+}
+
+fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
+    let has = |tag: &str| {
+        if skill.gem_tags.is_empty() || matches!(tag, "bow" | "crossbow") {
+            has_ci(&skill.skill_types, tag)
+        } else {
+            has_ci(&skill.gem_tags, tag)
+        }
+    };
+    match kind {
+        "all" | "active" => true,
+        "corrupted" => corrupted,
+        "elemental" => ["fire", "cold", "lightning"].into_iter().any(has),
+        _ if let Some(element) = kind.strip_suffix("_spell") => has("spell") && has(element),
+        _ => has(kind),
+    }
+}
+
+// Native gem stats only. Local sockets need an item binding, not a global bonus.
+pub(super) fn selector<'a>(pack: &GamePack, stat: &'a str) -> Option<&'a str> {
+    if matches!(
+        stat,
+        "all_skill_gem_quality_+" | "supported_active_skill_gem_quality_%"
+    ) {
+        return Some("quality");
+    }
+    let kind = stat.strip_suffix("_skill_gem_level_+")?;
+    let kind = kind.trim_start_matches("supported_");
+    // Only damage types compose with Spell. An arbitrary compound is not a gem tag.
+    if kind.contains('_')
+        && !kind
+            .strip_suffix("_spell")
+            .is_some_and(|t| super::DAMAGE_TYPES.contains(&t))
+    {
+        return None;
+    }
+    pack.stats
+        .binary_search_by(|s| s.id.as_str().cmp(stat))
+        .ok()?;
+    Some(kind)
+}
+
+#[derive(Default)]
+pub(super) struct Bonuses<'a> {
+    pub active: Bonus,
+    pub minion: i32,
+    other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
+}
+
+impl Bonuses<'_> {
+    pub fn for_group(&self, id: &str) -> Bonus {
+        self.other.get(id).map(|p| p.1).unwrap_or_default()
+    }
+}
+
+impl<'a> ResolveCtx<'a> {
+    pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
+        let (b, pack) = (&mut *self.out, self.pack);
+        let active = b
+            .skill_level
+            .as_ref()
+            .and_then(|(id, _)| pack.primary_skill_set(id))
+            .filter(|s| !s.is_support);
+        let minion = b.active_minion.is_some() && b.minion.is_none();
+        let summoner = active.filter(|s| matches("minion", s, false));
+        let other = b
+            .active_buffs
+            .iter()
+            .map(|g| &g.0)
+            .chain(b.life_reserved_groups.iter().map(|g| &g.0))
+            .filter_map(|id| pack.primary_skill_set(id))
+            .map(|set| (set.effect_id.as_str(), (set, Bonus::default())))
+            .collect();
+        let mut bonuses = Bonuses {
+            other,
+            ..Default::default()
+        };
+        if active.is_none() && !minion && bonuses.other.is_empty() {
+            return bonuses;
+        }
+        let mut apply = |packet: &mut SourcePacket, link: bool| {
+            let id = &packet.instance_id.0;
+            let target = b.packet_targets.get(id).copied().unwrap_or_default();
+            let empty = packet.slots.is_empty();
+            packet.slots.retain(|slot| {
+                let Some(kind) = selector(pack, &slot.stat_id) else {
+                    return true;
+                };
+                let global = !link && target == 0 && !slot.stat_id.starts_with("supported_");
+                if !global && active.is_none() && !minion {
+                    return true;
+                }
+                if kind == "quality" && active.is_none() && bonuses.other.is_empty() {
+                    return true;
+                }
+                let v = slot.value;
+                if !v.is_finite() || v.fract() != 0. || v.abs() > 100. {
+                    self.unsup
+                        .log(id, &slot.stat_id, v, "invalid_skill_level_bonus");
+                    return false;
+                }
+                let delta = v as i32;
+                let player = target == 0 || target & PKT_PLAYER != 0;
+                if let Some(set) = active
+                    && player
+                {
+                    bonuses.active.add(kind, delta, set, b.skill_corrupted);
+                }
+                if minion
+                    && (target == 0 || target & PKT_MINION != 0 || player && summoner.is_some())
+                {
+                    let matched = match summoner {
+                        Some(s) => matches(kind, s, b.skill_corrupted),
+                        None => {
+                            matches!(kind, "all" | "minion")
+                                || has_ci(&b.active_minion_skill_types, kind)
+                        }
+                    };
+                    if matched {
+                        bonuses.minion = bonuses.minion.saturating_add(delta);
+                    }
+                }
+                if global {
+                    for (id, (set, bonus)) in &mut bonuses.other {
+                        let corrupted = if active.is_some_and(|s| s.effect_id == *id) {
+                            b.skill_corrupted
+                        } else {
+                            b.corrupted_buffs.contains(*id)
+                        };
+                        bonus.add(kind, delta, set, corrupted);
+                    }
+                }
+                b.resolved_slots += 1;
+                false
+            });
+            empty || !packet.slots.is_empty()
+        };
+        b.packets.retain_mut(|p| apply(p, false));
+        b.supports.retain_mut(|s| apply(&mut s.packet, true));
+        bonuses
+    }
+}

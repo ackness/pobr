@@ -319,7 +319,7 @@ const pobMeta = {
     { id: "grp_1", label: "", enabled: true, mainActiveSkill: 1, includeInFullDps: true,
       gems: [gem("First", 1)] },
     { id: "grp_2", label: "", enabled: true, mainActiveSkill: 1,
-      gems: [gem("Second", 20, 17), gem("SupportTest", 3, 0, true)] },
+      gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
   ],
   vaultItems: {
     "1": "Rarity: NORMAL\nAxe",
@@ -428,6 +428,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   if (isPob)
     expect(selected).toMatchObject({
       skill_quality: 17,
+      skill_corrupted: true,
       skill_set_index: 1,
       linked_support_levels: [["SupportTest", 3]],
     });

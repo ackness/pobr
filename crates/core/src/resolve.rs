@@ -4,6 +4,7 @@
 //! as an `UnsupportedEntry` (fail-closed).
 
 pub(crate) mod equipment;
+mod gems;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -272,15 +273,14 @@ fn stat_of(
         .unwrap_or(0.0)
 }
 
+const DAMAGE_TYPES: [&str; 5] = ["physical", "fire", "cold", "lightning", "chaos"];
+
 fn spell_base_ranges(
     r: &crate::pack::SkillLevelRecord,
     s: Option<&crate::pack::SkillStatSetRecord>,
 ) -> ([f64; 5], [f64; 5]) {
     let (mut mins, mut maxs) = ([0.0; 5], [0.0; 5]);
-    for (i, e) in ["physical", "fire", "cold", "lightning", "chaos"]
-        .into_iter()
-        .enumerate()
-    {
+    for (i, e) in DAMAGE_TYPES.into_iter().enumerate() {
         mins[i] = stat_of(r, s, &format!("spell_minimum_base_{e}_damage"));
         maxs[i] = stat_of(r, s, &format!("spell_maximum_base_{e}_damage")).max(mins[i]);
     }
@@ -486,11 +486,12 @@ pub(crate) fn resolve_build_with_pack(
             ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
         }
     }
+    let gems = ctx.gem_bonuses();
     if packet_sum(&ctx.out.packets, "keystone_chaos_inoculation") == 0. {
         let b = &mut ctx.out;
         b.life_reservations.clear();
         for (id, level, links) in &b.life_reserved_groups {
-            if let Some(pct) = life_reservation(b, pack, id, *level, links) {
+            if let Some(pct) = life_reservation(b, pack, id, *level, links, gems.for_group(id)) {
                 b.life_reservations.push(pct);
             } else {
                 ctx.unsup.log(
@@ -502,11 +503,15 @@ pub(crate) fn resolve_build_with_pack(
             }
         }
     }
-    let (p_bonus, p_q_bonus, m_bonus) = ctx.strip_gem_level_bonuses();
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
-        ctx.resolve_skill_level(&eid, lv, p_bonus, p_q_bonus);
+        ctx.resolve_skill_level(&eid, lv, gems.active);
     } else {
         for (v, k, r) in [
+            (
+                f64::from(ctx.out.skill_corrupted),
+                "skill_corrupted",
+                "orphan_skill_corruption",
+            ),
             (
                 ctx.out.skill_set_index as f64,
                 "skill_set_index",
@@ -529,7 +534,7 @@ pub(crate) fn resolve_build_with_pack(
             ctx.unsup
                 .log(i, mid, f64::from(lv), "conflicting_minion_spec");
         } else {
-            ctx.resolve_minion(m_bonus);
+            ctx.resolve_minion(gems.minion);
         }
     } else if ctx.out.minion.is_none() && (ctx.out.has_squire || !ctx.out.squire_weapons.is_empty())
     {
@@ -546,7 +551,7 @@ pub(crate) fn resolve_build_with_pack(
         "base_banner_resist_all_elements_%_to_apply",
     ]
     .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
-    ctx.resolve_active_buffs(banner_meta, buffs);
+    ctx.resolve_active_buffs(banner_meta, buffs, &gems);
     ctx.resolve_stolen_mods();
 
     unsup
@@ -626,26 +631,6 @@ fn other_supports_required(id: &str) -> Option<usize> {
     }
 }
 
-fn gem_lv_matches(stem: &str, has: &dyn Fn(&str) -> bool) -> Option<bool> {
-    const DIRECT: &str = "spell|attack|melee|projectile|minion|bow|slam|strike|curse|fire|cold|lightning|chaos|physical";
-    const ELEMS: &str = "fire|cold|lightning|chaos|physical";
-    const SUP: &str = "fire|cold|lightning|chaos|physical|minion";
-    if matches!(stem, "all" | "supported_active") {
-        Some(true)
-    } else if DIRECT.split('|').any(|k| k == stem) {
-        Some(has(stem))
-    } else if let Some(el) = stem
-        .strip_suffix("_spell")
-        .filter(|e| ELEMS.split('|').any(|k| k == *e))
-    {
-        Some(has("Spell") && has(el))
-    } else {
-        stem.strip_prefix("supported_")
-            .filter(|e| SUP.split('|').any(|k| k == *e))
-            .map(has)
-    }
-}
-
 // A reservation belongs to its gem group. Its quality cannot raise the efficiency of another group.
 fn life_reservation(
     build: &BuildSpec,
@@ -653,41 +638,48 @@ fn life_reservation(
     id: &str,
     level: u16,
     links: &[String],
+    mut bonus: gems::Bonus,
 ) -> Option<f64> {
     let set = pack.primary_skill_set(id)?;
-    let mut spirit = f64::from(pack.find_skill_level(id, 0, level)?.spirit_reservation);
+    let mut added_spirit = 0.;
     let mut convert = 0.;
     let mut mult = 1.;
-    let mut quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
-        i64::from(build.skill_quality)
+    let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
+        build.skill_quality
     } else {
         build
             .active_buff_qualities
             .iter()
             .find(|(k, _)| k == id)
-            .map_or(0, |(_, v)| i64::from(*v))
+            .map_or(0, |(_, v)| *v)
     };
     for link in links {
         let s = pack.primary_skill_set(link)?;
         if !s.is_support {
             if has_ci(&s.skill_types, "AppliesCurse") {
-                spirit += set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
+                added_spirit +=
+                    set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
             }
             continue;
         }
         convert += s.life_reservation_per_spirit();
         let lv = pack.skill_level_slice(link, 0).first()?;
-        spirit += f64::from(lv.spirit_reservation);
+        added_spirit += f64::from(lv.spirit_reservation);
         if lv.reservation_multiplier > 0 {
             mult *= f64::from(lv.reservation_multiplier) / 100.;
         }
-        quality += s.constant("supported_active_skill_gem_quality_%") as i64;
+        for (k, v) in &s.constant_stats {
+            if let Some(kind) = gems::selector(pack, k) {
+                bonus.add(kind, *v as i32, set, false);
+            }
+        }
     }
+    let spirit = added_spirit + f64::from(bonus.record(pack, id, 0, level)?.spirit_reservation);
     let stat = |key| packet_sum(&build.packets, key);
     let mut eff =
         stat("base_reservation_efficiency_+%") + stat("base_life_reservation_efficiency_+%");
     eff += set
-        .quality(quality)
+        .quality(i64::from(bonus.quality(quality)))
         .filter(|(k, _)| *k == "base_reservation_efficiency_+%")
         .map(|(_, v)| v)
         .sum::<f64>();
@@ -745,8 +737,7 @@ struct BuffBonus<'a> {
     player: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
     local: LocalBonuses,
     granted: Option<(&'a crate::SkillStatSetRecord, LocalBonuses)>,
-    level: u16,
-    quality: u16,
+    gem: gems::Bonus,
     aura: f64,
     curse: f64,
     herald_mult: f64,
@@ -1387,93 +1378,7 @@ impl<'a> ResolveCtx<'a> {
         self.resolve_defences(&gear);
     }
 
-    fn strip_gem_level_bonuses(&mut self) -> (i32, i32, i32) {
-        let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
-        let base_rec = out.skill_level.as_ref().and_then(|(eid, lv)| {
-            (!pack.primary_skill_set(eid).is_some_and(|s| s.is_support))
-                .then(|| pack.find_skill_level(eid, out.skill_set_index, *lv))
-                .flatten()
-        });
-        let (has_p, has_m) = (
-            base_rec.is_some(),
-            out.active_minion.is_some() && out.minion.is_none(),
-        );
-        if !has_p && !has_m {
-            return (0, 0, 0);
-        }
-        let (p_types, m_types) = (&out.active_skill_types, &out.active_minion_skill_types);
-        let spell =
-            base_rec.is_some_and(|r| r.level_stats.iter().any(|(k, _)| k.starts_with("spell_m")));
-        let ranged = out.equipped_bases.iter().any(|(s, id)| {
-            *s == SlotKind::WeaponMain && (id.contains("/Bows/") || id.contains("/Crossbows/"))
-        });
-        let p_has = |t: &str| {
-            if !p_types.is_empty() {
-                return has_ci(p_types, t);
-            }
-            matches!(
-                (t, spell, ranged),
-                ("Spell", true, _)
-                    | ("Attack", false, _)
-                    | ("Melee", false, false)
-                    | ("Projectile" | "Bow", _, true)
-            )
-        };
-        let m_has = |t: &str| t.eq_ignore_ascii_case("minion") || has_ci(m_types, t);
-        let active_is_minion_gem = has_ci(p_types, "CreatesMinion") || has_ci(p_types, "Minion");
-        let (mut p_bonus, mut p_q_bonus, mut m_bonus) = (0i32, 0i32, 0i32);
-        let tgts = &out.packet_targets;
-        let mut strip_pkt = |pkt: &mut SourcePacket| -> bool {
-            let (had, inst) = (!pkt.slots.is_empty(), pkt.instance_id.0.clone());
-            let tgt = tgts.get(&inst).copied().unwrap_or(0);
-            let p_elig = has_p && (tgt == 0 || (tgt & PKT_PLAYER) != 0);
-            let m_elig = has_m && (tgt == 0 || (tgt & PKT_MINION) != 0);
-            pkt.slots.retain(|slot| {
-                if slot.stat_id == "all_skill_gem_quality_+" {
-                    if !has_p {
-                        return true;
-                    }
-                    if p_elig && slot.value.is_finite() {
-                        p_q_bonus = p_q_bonus.saturating_add(slot.value.round() as i32);
-                    }
-                    return false;
-                }
-                let Some(stem) = slot.stat_id.strip_suffix("_skill_gem_level_+") else {
-                    return true;
-                };
-                let (Some(pm), Some(mm)) =
-                    (gem_lv_matches(stem, &p_has), gem_lv_matches(stem, &m_has))
-                else {
-                    return true;
-                };
-                let (pa, ma) = (
-                    p_elig && pm,
-                    (m_elig && mm) || (has_m && active_is_minion_gem && p_elig && pm),
-                );
-                if pa || ma {
-                    let v = slot.value;
-                    if !v.is_finite() || (v - v.round()).abs() > 1e-9 || v.abs() > 100.0 {
-                        u.log(inst.clone(), &slot.stat_id, v, "invalid_skill_level_bonus");
-                    } else {
-                        let d = v.round() as i32;
-                        if pa {
-                            p_bonus = p_bonus.saturating_add(d);
-                        }
-                        if ma {
-                            m_bonus = m_bonus.saturating_add(d);
-                        }
-                    }
-                }
-                false
-            });
-            !had || !pkt.slots.is_empty()
-        };
-        out.packets.retain_mut(&mut strip_pkt);
-        out.supports.retain_mut(|s| strip_pkt(&mut s.packet));
-        (p_bonus, p_q_bonus, m_bonus)
-    }
-
-    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus_lv: i32, bonus_q: i32) {
+    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus: gems::Bonus) {
         let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
         let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
             let (i, s) = (
@@ -1486,30 +1391,13 @@ impl<'a> ResolveCtx<'a> {
             return err(u, level, f64::from(level), "support_as_active_skill");
         }
         let set_i = out.skill_set_index;
-        let Some(base_rec) = pack.find_skill_level(eid, set_i, level) else {
+        let Some(mut rec) = bonus.record(pack, eid, set_i, level) else {
             let r = if set_i > 0 {
                 "unknown_skill_set_index"
             } else {
                 "unknown_skill_level"
             };
             return err(u, level, f64::from(set_i), r);
-        };
-        let Some(target) = i32::from(level).checked_add(bonus_lv) else {
-            return err(u, level, f64::from(bonus_lv), "invalid_skill_level_bonus");
-        };
-        let mut rec = if target <= 0 {
-            return err(u, level, f64::from(target), "unknown_skill_level");
-        } else if target != i32::from(level) {
-            let sl = pack.skill_level_slice(eid, set_i);
-            let lo = i32::from(sl.first().map_or(level, |r| r.level));
-            let hi = i32::from(sl.last().map_or(level, |r| r.level));
-            let cl = target.clamp(lo, hi) as u16;
-            let Ok(i) = sl.binary_search_by_key(&cl, |r| r.level) else {
-                return err(u, cl, f64::from(cl), "unknown_skill_level");
-            };
-            &sl[i]
-        } else {
-            base_rec
         };
         let mut selected_set = pack.skill_set(eid, set_i);
         let (mut spell_min, mut spell_max) = spell_base_ranges(rec, selected_set);
@@ -1676,13 +1564,12 @@ impl<'a> ResolveCtx<'a> {
             {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
-            let q = i32::from(out.skill_quality).saturating_add(bonus_q).max(0);
+            let q = bonus.quality(out.skill_quality);
             if set.projects_buff() {
                 out.active_buffs.retain(|(id, _)| id != eid);
                 out.active_buff_qualities.retain(|(id, _)| id != eid);
                 out.active_buffs.push((eid.to_owned(), rec.level));
-                out.active_buff_qualities
-                    .push((eid.to_owned(), q.min(i32::from(u16::MAX)) as u16));
+                out.active_buff_qualities.push((eid.to_owned(), q));
                 return;
             }
             let mut slots = collect_skill_slots(set, &rec.level_stats, true);
@@ -2167,12 +2054,9 @@ impl<'a> ResolveCtx<'a> {
                         "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
                             bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
                         }
-                        "supported_active_skill_gem_quality_%" => {
-                            bonus.quality = bonus.quality.saturating_add(v as u16)
-                        }
                         _ if eligible && let Some(required) = other_supports_required(id) => {
                             if count == required + 1 {
-                                bonus.level = bonus.level.saturating_add(v as u16)
+                                bonus.gem.add("active", v as i32, owner, false)
                             }
                         }
                         "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
@@ -2182,12 +2066,8 @@ impl<'a> ResolveCtx<'a> {
                                         && others.iter().any(|id| id == sup)
                                 },
                             ) => {}
-                        _ if id
-                            .strip_suffix("_skill_gem_level_+")
-                            .and_then(|stem| gem_lv_matches(stem, &has))
-                            == Some(true) =>
-                        {
-                            bonus.level = bonus.level.saturating_add(v as u16)
+                        _ if eligible && let Some(kind) = gems::selector(pack, id) => {
+                            bonus.gem.add(kind, v as i32, owner, false)
                         }
                         _ if eligible
                             && bonus.local.bind(&slot, buff, self.registry, pack, distance) => {}
@@ -2214,7 +2094,12 @@ impl<'a> ResolveCtx<'a> {
         bonuses
     }
 
-    fn resolve_active_buffs(&mut self, banner_meta: [f64; 5], buffs: &mut Vec<BuffInput>) {
+    fn resolve_active_buffs(
+        &mut self,
+        banner_meta: [f64; 5],
+        buffs: &mut Vec<BuffInput>,
+        gems: &gems::Bonuses,
+    ) {
         let pack = self.pack;
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         if self.out.active_buffs.is_empty()
@@ -2281,21 +2166,50 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             let bonus = bonuses.remove(&eff).unwrap_or_else(BuffBonus::neutral);
-            let lvl = base_lvl.saturating_add(bonus.level);
             let curse_mult = (1.0 + (curse_effect + bonus.curse) / 100.0).max(0.0);
-            let inst = format!("active_buff:{eff}:{lvl}");
             let u = &mut *self.unsup;
-            if let Some(prev) = seen.insert(eff.clone(), lvl) {
-                if prev != lvl {
-                    u.log(inst, &eff, f64::from(lvl), "conflicting_duplicate_buff");
+            let inst = format!("active_buff:{eff}:{base_lvl}");
+            if let Some(prev) = seen.insert(eff.clone(), base_lvl) {
+                if prev != base_lvl {
+                    u.log(
+                        inst,
+                        &eff,
+                        f64::from(base_lvl),
+                        "conflicting_duplicate_buff",
+                    );
                 }
                 continue;
             }
-            let Some((_, ss)) = pack.buff_set(&eff) else {
-                let s = format!("active_buff:{eff}");
-                u.log(inst, s, f64::from(lvl), "unknown_active_buff");
+            let Some((owner, ss)) = pack.buff_set(&eff) else {
+                u.log(
+                    inst,
+                    format!("active_buff:{eff}"),
+                    f64::from(base_lvl),
+                    "unknown_active_buff",
+                );
                 continue;
             };
+            // Projected primary gems already carry their effective level and quality.
+            let projected = owner.projects_buff()
+                && self
+                    .out
+                    .skill_level
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &eff);
+            let mut gem = bonus.gem;
+            if !projected {
+                gem.merge(gems.for_group(&eff));
+            }
+            let Some(lv_rec) = gem.record(pack, &ss.effect_id, 0, base_lvl) else {
+                u.log(
+                    inst.clone(),
+                    inst,
+                    f64::from(base_lvl),
+                    "unknown_skill_level",
+                );
+                continue;
+            };
+            let lvl = lv_rec.level;
             if ss.effect_id != eff
                 && self
                     .out
@@ -2306,10 +2220,6 @@ impl<'a> ResolveCtx<'a> {
                 u.log0(inst, &eff, "duplicate_granted_buff");
                 continue;
             }
-            let Some(lv_rec) = pack.find_skill_level(&ss.effect_id, 0, lvl) else {
-                u.log(inst.clone(), inst, f64::from(lvl), "unknown_skill_level");
-                continue;
-            };
             let (is_banner, is_curse) = (
                 has_ci(&ss.skill_types, "Banner"),
                 has_ci(&ss.skill_types, "AppliesCurse"),
@@ -2371,13 +2281,7 @@ impl<'a> ResolveCtx<'a> {
 
             let (mut slots, mut c_res, mut c_arm, mut c_max, mut c_unmod) =
                 (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
-            let q = i64::from(
-                qual_map
-                    .get(&eff)
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_add(bonus.quality),
-            );
+            let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
             // Only a valid, active parent can grant character-wide modifiers.
             for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
                 if global_supports.insert(&support.effect_id) {
