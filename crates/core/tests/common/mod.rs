@@ -34,6 +34,11 @@ pub fn assert_rejected(
     assert!(gate.unsupported.iter().any(matches), "{gate:?}");
 }
 
+#[track_caller]
+pub fn assert_reason(report: &EvalReport, reason: &str) {
+    assert_rejected(report, |u| u.reason == reason);
+}
+
 pub fn passive_pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
     nonlocal_pkt(id, SourceDomain::Passive, stats)
 }
@@ -65,6 +70,11 @@ pub fn approx_eps(actual: f64, expected: f64, eps: f64) {
         (actual - expected).abs() <= eps,
         "expected {expected} ± {eps}, got {actual}"
     );
+}
+
+#[track_caller]
+pub fn approx(actual: f64, expected: f64) {
+    approx_eps(actual, expected, 1e-6);
 }
 
 #[track_caller]

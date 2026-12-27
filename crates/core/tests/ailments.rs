@@ -3,27 +3,23 @@
 //! intrinsic Bleed/Poison chance gating, and enemy resistances.
 
 pub mod common;
-use common::eval_build;
+use common::{approx, eval_build};
 use pobr_core::{
-    BuildSpec, MetricId, ScenarioInput, SlotKind, SourceDomain, SourcePacket, SpellSpec, WeaponSpec,
+    BuildSpec, MetricId, MetricId::*, ScenarioInput, SlotKind, SourceDomain, SourcePacket,
+    SpellSpec, WeaponSpec,
 };
 
 const ALL_METRICS: &[MetricId] = &[
-    MetricId::CombinedDps,
-    MetricId::IgniteDps,
-    MetricId::IgniteChance,
-    MetricId::BleedDps,
-    MetricId::BleedChance,
-    MetricId::PoisonDps,
-    MetricId::PoisonChance,
-    MetricId::ShockEffect,
-    MetricId::ShockChance,
+    CombinedDps,
+    IgniteDps,
+    IgniteChance,
+    BleedDps,
+    BleedChance,
+    PoisonDps,
+    PoisonChance,
+    ShockEffect,
+    ShockChance,
 ];
-
-#[track_caller]
-fn approx(actual: f64, expected: f64) {
-    common::approx_eps(actual, expected, 1e-6);
-}
 
 fn eval_all(build: BuildSpec) -> std::collections::BTreeMap<MetricId, f64> {
     let rep = eval_build(build, ALL_METRICS);
@@ -92,7 +88,7 @@ fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
 
 #[test]
 fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
-    use pobr_core::{MetricId::*, ScenarioVar::*};
+    use pobr_core::ScenarioVar::*;
     let Some(pack) = common::load_pack() else {
         return;
     };
@@ -149,7 +145,6 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
 
 #[test]
 fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
-    use MetricId::*;
     let mut b = spell_build(
         100.,
         0.,
@@ -190,14 +185,14 @@ fn counterexample_absent_threshold_and_zero_base_never_assumes_procs() {
         1000.0,
         &[("ignite_chance_+%", 50.0), ("shock_chance_+%", 50.0)],
     ));
-    approx(m[&MetricId::IgniteChance], 0.0);
-    approx(m[&MetricId::BleedChance], 0.0);
-    approx(m[&MetricId::PoisonChance], 0.0);
-    approx(m[&MetricId::ShockChance], 0.0);
-    approx(m[&MetricId::IgniteDps], 0.0);
-    approx(m[&MetricId::BleedDps], 0.0);
-    approx(m[&MetricId::PoisonDps], 0.0);
-    approx(m[&MetricId::ShockEffect], 0.0);
+    approx(m[&IgniteChance], 0.0);
+    approx(m[&BleedChance], 0.0);
+    approx(m[&PoisonChance], 0.0);
+    approx(m[&ShockChance], 0.0);
+    approx(m[&IgniteDps], 0.0);
+    approx(m[&BleedDps], 0.0);
+    approx(m[&PoisonDps], 0.0);
+    approx(m[&ShockEffect], 0.0);
 }
 
 #[test]
@@ -208,10 +203,10 @@ fn poe2_threshold_derived_ignite_and_shock_chance_without_explicit_base() {
     let mut b = spell_build(1000.0, 0.0, 1000.0, 0.0, &[]);
     b.scenario.enemy_ailment_threshold = Some(1000.0);
     let base = eval_all(b);
-    approx(base[&MetricId::IgniteChance], 0.20);
-    approx(base[&MetricId::IgniteDps], 1000.0 * 0.20 * 0.20);
-    approx(base[&MetricId::ShockChance], 0.25);
-    approx(base[&MetricId::ShockEffect], 0.20);
+    approx(base[&IgniteChance], 0.20);
+    approx(base[&IgniteDps], 1000.0 * 0.20 * 0.20);
+    approx(base[&ShockChance], 0.25);
+    approx(base[&ShockEffect], 0.20);
 
     let mut scaled = spell_build(
         1000.0,
@@ -226,66 +221,36 @@ fn poe2_threshold_derived_ignite_and_shock_chance_without_explicit_base() {
     );
     scaled.scenario.enemy_ailment_threshold = Some(1000.0);
     let m = eval_all(scaled);
-    approx(m[&MetricId::IgniteChance], 0.30);
-    approx(m[&MetricId::IgniteDps], 1000.0 * 0.20 * 1.50 * 0.30);
-    approx(m[&MetricId::ShockChance], 0.50);
-    approx(m[&MetricId::ShockEffect], 0.30);
+    approx(m[&IgniteChance], 0.30);
+    approx(m[&IgniteDps], 1000.0 * 0.20 * 1.50 * 0.30);
+    approx(m[&ShockChance], 0.50);
+    approx(m[&ShockEffect], 0.30);
 }
 
 #[test]
 fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
-    let base = eval_all(weapon_build(
-        1000.0,
-        &[
-            ("bleed_on_hit_with_attacks_%", 100.0),
-            ("base_chance_to_poison_on_hit_%", 100.0),
-        ],
-    ));
-    approx(base[&MetricId::BleedDps], 150.0);
-    approx(base[&MetricId::PoisonDps], 200.0);
-
-    // Adding `faster_burn_%` MUST NOT change Bleed or Poison DPS.
-    let with_burn = eval_all(weapon_build(
-        1000.0,
-        &[
-            ("bleed_on_hit_with_attacks_%", 100.0),
-            ("base_chance_to_poison_on_hit_%", 100.0),
-            ("faster_burn_%", 100.0),
-        ],
-    ));
-    approx(with_burn[&MetricId::BleedDps], 150.0);
-    approx(with_burn[&MetricId::PoisonDps], 200.0);
-
-    // Adding `damaging_ailments_deal_damage_+%_faster` accelerates BOTH Bleed and Poison.
-    let with_all_faster = eval_all(weapon_build(
-        1000.0,
-        &[
-            ("bleed_on_hit_with_attacks_%", 100.0),
-            ("base_chance_to_poison_on_hit_%", 100.0),
-            ("damaging_ailments_deal_damage_+%_faster", 50.0),
-        ],
-    ));
-    approx(with_all_faster[&MetricId::BleedDps], 225.0);
-    approx(with_all_faster[&MetricId::PoisonDps], 300.0);
+    for (extra, bleed, poison) in [
+        (None, 150., 200.),
+        (Some(("faster_burn_%", 100.)), 150., 200.),
+        (
+            Some(("damaging_ailments_deal_damage_+%_faster", 50.)),
+            225.,
+            300.,
+        ),
+    ] {
+        let mut mods = vec![
+            ("bleed_on_hit_with_attacks_%", 100.),
+            ("base_chance_to_poison_on_hit_%", 100.),
+        ];
+        mods.extend(extra);
+        let hit = eval_all(weapon_build(1000., &mods));
+        approx(hit[&BleedDps], bleed);
+        approx(hit[&PoisonDps], poison);
+    }
 }
 
 #[test]
 fn ignite_scales_with_base_chance_effect_faster_burn_and_enemy_res() {
-    let boosted = eval_all(spell_build(
-        1000.0,
-        0.0,
-        0.0,
-        0.0,
-        &[
-            ("base_chance_to_ignite_%", 50.0),
-            ("base_ignite_effect_+%", 100.0),
-            ("faster_burn_%", 50.0),
-        ],
-    ));
-    // 1000 * 0.20 * 2.0 (effect) * 1.5 (faster burn) * 0.5 (chance) = 300.0
-    approx(boosted[&MetricId::IgniteChance], 0.50);
-    approx(boosted[&MetricId::IgniteDps], 300.0);
-
     let mut resisted_build = spell_build(
         1000.0,
         0.0,
@@ -297,23 +262,28 @@ fn ignite_scales_with_base_chance_effect_faster_burn_and_enemy_res() {
             ("faster_burn_%", 50.0),
         ],
     );
+    let boosted = eval_all(resisted_build.clone());
+    // 1000 * 0.20 * 2.0 (effect) * 1.5 (faster burn) * 0.5 (chance) = 300.0
+    approx(boosted[&IgniteChance], 0.50);
+    approx(boosted[&IgniteDps], 300.0);
+
     resisted_build.scenario = ScenarioInput {
         enemy_resists: [0.0, 50.0, 0.0, 0.0, 0.0],
         ..ScenarioInput::default()
     };
     let resisted = eval_all(resisted_build);
-    approx(resisted[&MetricId::IgniteDps], 150.0);
+    approx(resisted[&IgniteDps], 150.0);
 }
 
 #[test]
 fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     let mut b_lit = spell_build(0.0, 0.0, 1000.0, 0.0, &[("base_chance_to_ignite_%", 100.0)]);
-    approx(eval_all(b_lit.clone())[&MetricId::IgniteDps], 0.0);
+    approx(eval_all(b_lit.clone())[&IgniteDps], 0.0);
 
     b_lit
         .packets
         .push(item_packet("lci", &[("lightning_damage_can_ignite", 1.0)]));
-    approx(eval_all(b_lit)[&MetricId::IgniteDps], 200.0);
+    approx(eval_all(b_lit)[&IgniteDps], 200.0);
 
     // Aggravate bleed doubles DPS; BleedBecomesPoison moves bleed chance into poison.
     let agg = eval_all(weapon_build(
@@ -323,7 +293,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
             ("base_aggravate_bleeding_on_attack_hit_chance_%", 100.0),
         ],
     ));
-    approx(agg[&MetricId::BleedDps], 300.0);
+    approx(agg[&BleedDps], 300.0);
 
     let mut b2p_slow = weapon_build(
         1000.0,
@@ -334,13 +304,13 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     );
     // At 1.0 APS over 4s duration, 60% chance sustains min(2.4, 1.0) = 1.0 stack (200 DPS).
     let b2p_fast = eval_all(b2p_slow.clone());
-    approx(b2p_fast[&MetricId::BleedChance], 0.0);
-    approx(b2p_fast[&MetricId::BleedDps], 0.0);
-    approx(b2p_fast[&MetricId::PoisonChance], 0.60);
-    approx(b2p_fast[&MetricId::PoisonDps], 200.0);
+    approx(b2p_fast[&BleedChance], 0.0);
+    approx(b2p_fast[&BleedDps], 0.0);
+    approx(b2p_fast[&PoisonChance], 0.60);
+    approx(b2p_fast[&PoisonDps], 200.0);
     // At 0.25 APS (1 hit per 4s poison duration), 60% chance sustains 0.60 stacks (120 DPS).
     b2p_slow.weapons[0].base_aps = 0.25;
-    approx(eval_all(b2p_slow)[&MetricId::PoisonDps], 120.0);
+    approx(eval_all(b2p_slow)[&PoisonDps], 120.0);
 }
 
 #[test]
@@ -348,33 +318,19 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     // Elemental hit with all_damage_can_poison + +2 additional poison stacks (cap=3) + 100% chance:
     // 1000 fire spell hit at 1.0 cast/s, 4s poison dur -> min(1.0*1.0*4.0, 3.0) = 3 stacks.
     // Per stack = 1000 * 0.20 = 200 -> 3 stacks = 600 DPS.
-    let psn = eval_all(spell_build(
-        1000.0,
-        0.0,
-        0.0,
-        0.0,
-        &[
-            ("base_chance_to_poison_on_hit_%", 100.0),
-            ("all_damage_can_poison", 1.0),
-            ("number_of_additional_poison_stacks", 2.0),
-        ],
-    ));
-    approx(psn[&MetricId::PoisonChance], 1.0);
-    approx(psn[&MetricId::PoisonDps], 600.0);
+    let mut mods = vec![
+        ("base_chance_to_poison_on_hit_%", 100.),
+        ("all_damage_can_poison", 1.),
+        ("number_of_additional_poison_stacks", 2.),
+    ];
+    let fire = |mods: &[(&str, f64)]| eval_all(spell_build(1000., 0., 0., 0., mods));
+    let psn = fire(&mods);
+    approx(psn[&PoisonChance], 1.0);
+    approx(psn[&PoisonDps], 600.0);
 
     // +100% faster_poison_% doubles per-stack DPS (400) and halves duration (2s -> 2 stacks at 1 APS)
     // => 400 * 2 = 800 DPS.
-    let fast = eval_all(spell_build(
-        1000.0,
-        0.0,
-        0.0,
-        0.0,
-        &[
-            ("base_chance_to_poison_on_hit_%", 100.0),
-            ("all_damage_can_poison", 1.0),
-            ("number_of_additional_poison_stacks", 2.0),
-            ("faster_poison_%", 100.0),
-        ],
-    ));
-    approx(fast[&MetricId::PoisonDps], 800.0);
+    mods.push(("faster_poison_%", 100.));
+    let fast = fire(&mods);
+    approx(fast[&PoisonDps], 800.0);
 }

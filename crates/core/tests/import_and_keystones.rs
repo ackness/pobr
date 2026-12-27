@@ -4,7 +4,8 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    approx_eps, assert_rejected, eval_build, eval_pack, item_pkt, nonlocal_pkt, passive_pkt,
+    approx, approx_eps, assert_reason, assert_rejected, eval_build, eval_pack, item_pkt,
+    nonlocal_pkt, passive_pkt,
 };
 use std::sync::Arc;
 
@@ -13,11 +14,6 @@ use pobr_core::{
     MetricId, Provenance, ScenarioInput, ScenarioVar, Session, SlotKind, SourceDomain,
     SourceInstanceId, SourcePacket, StatSlot, WeaponSpec, import_build_code,
 };
-
-#[track_caller]
-fn approx(actual: f64, expected: f64) {
-    approx_eps(actual, expected, 1e-6);
-}
 
 #[track_caller]
 fn assert_complete(report: &EvalReport) {
@@ -711,9 +707,8 @@ fn codex_import_fail_closed_regressions() {
     };
     let reject_item = |xml: &str, life, reason: &str| {
         let rep = eval_xml(xml, &[MaxLife]);
-        assert!(!rep.complete, "expected {reason}");
         approx(rep.metrics[&MaxLife], life);
-        assert_rejected(&rep, |u| u.reason == reason);
+        assert_reason(&rep, reason);
     };
 
     let witch_skills = |groups: &[&str]| {
@@ -762,9 +757,9 @@ Grants +999 Imaginary Unicorn Power
     );
     let rep = eval_pack(&pack, build, &[CombinedDps, MaxLife]);
     assert_rejected_stat(&rep, "unknown_linked_support", "SupportMissingPlayer");
-    assert_rejected(&rep, |u| u.reason == "unmatched_item_line");
+    assert_reason(&rep, "unmatched_item_line");
 
-    // Codex re-check #7: all 4 additional build-code import error paths fail closed.
+    // Secondary skills and supports retain their error provenance.
     for (secondary, reason, stat_id) in [
         // (a) Secondary skill group with unknown skill -> unknown_secondary_skill.
         (
@@ -811,8 +806,8 @@ Grants +999 Imaginary Unicorn Power
     );
     assert!(!eval_build(without_pack, &[MaxLife]).complete);
 
-    // Codex 373c3d0a #4: Unknown equipped base item (`Imaginary Crossbow`) and unknown `Allocates`
-    //                    fail closed (and never inherit synthetic default weapons); real MAGIC flasks resolve cleanly.
+    // Unknown equipped base item (`Imaginary Crossbow`) and unknown `Allocates`
+    // fail closed (and never inherit synthetic default weapons); real MAGIC flasks resolve cleanly.
     let xml_bad_base = warrior_items(
         r#"<Items activeItemSet="1">
         <Item id="1">
@@ -855,8 +850,8 @@ Implicits: 0
     assert_rejected_stat(&rep, "unknown_base_item", "Imaginary Crossbow");
     assert_rejected_stat(&rep, "unknown_anoint_notable", "MissingNotable");
 
-    // Codex 15200e9c #4: Build Code imports persistent buffs (ElementalConfluxPlayer -> fail closed
-    //                    with unmodeled_buff_stat) AND preserves buff quality (Transience Q20 > Q0 CDR).
+    // Build Code imports persistent buffs (ElementalConfluxPlayer -> fail closed
+    // with unmodeled_buff_stat) AND preserves buff quality (Transience Q20 > Q0 CDR).
     let xml_conflux = witch_skills(&[
         r#"<Gem nameSpec="Lightning Bolt" skillId="LightningBoltPlayer" level="20" enabled="true"/>"#,
         r#"<Gem nameSpec="Elemental Conflux" skillId="ElementalConfluxPlayer" level="20" enabled="true"/>"#,
@@ -899,8 +894,8 @@ Implicits: 0
         "imported Transience Q20 must yield faster CDR APS than Q0: q0={q0}, q20={q20}"
     );
 
-    // Codex 15200e9c #5: Unknown socketed jewel base (`Imaginary Jewel`) & enabled gem missing `skillId`
-    //                    (`SupportMissing`) must BOTH fail closed during Build Code import.
+    // Unknown socketed jewel base (`Imaginary Jewel`) & enabled gem missing `skillId`
+    // (`SupportMissing`) must BOTH fail closed during Build Code import.
     let xml_jewel_and_nosid = skill_set_xml(
         50,
         "Witch",
@@ -923,8 +918,8 @@ Implicits: 0
     assert_rejected_stat(&rep, "unknown_base_item", "Imaginary Jewel");
     assert_rejected_stat(&rep, "missing_gem_skill_id", "SupportMissing");
 
-    // Codex 616a0603 #3: Persistent minion buffs (`SacrificePlayer`, `GrimFeastPlayer`) must be
-    //                    imported into active_buffs and fail closed with unmodeled_buff_stat.
+    // Persistent minion buffs (`SacrificePlayer`, `GrimFeastPlayer`) must be
+    // imported into active_buffs and fail closed with unmodeled_buff_stat.
     for buff_id in ["SacrificePlayer", "GrimFeastPlayer"] {
         let xml = indented_skills(&[
             LIGHTNING_BOLT,
@@ -936,11 +931,10 @@ Implicits: 0
             "{buff_id} must be imported into active_buffs"
         );
         let rep = eval_pack(&pack, build, &[CombinedDps]);
-        assert!(!rep.complete, "{buff_id} must fail closed");
-        assert_rejected(&rep, |u| u.reason == "unmodeled_buff_stat");
+        assert_reason(&rep, "unmodeled_buff_stat");
     }
 
-    // Codex 616a0603 #5: Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
+    // Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
     let xml_nl_missing = bolt_with("<Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>");
     let rep = eval_xml(&xml_nl_missing, &[CombinedDps]);
     assert_rejected_stat(&rep, "missing_gem_skill_id", "SupportMissing");
@@ -955,8 +949,8 @@ Implicits: 0
     assert_complete(&rep);
     approx(rep.metrics[&CombinedDps], 462.0);
 
-    // Codex 616a0603 #6: Conflicting duplicate buff groups (Lv20 Q0 + Lv1 Q20) must fail closed
-    //                    and NEVER splice Q20 onto Lv20.
+    // Conflicting duplicate buff groups (Lv20 Q0 + Lv1 Q20) must fail closed
+    // and NEVER splice Q20 onto Lv20.
     let xml_dup_buff = witch_skills(&[
         r#"<Gem skillId="ElementalStormPlayer" level="20" enabled="true"/>"#,
         r#"<Gem skillId="TransiencePlayer" level="20" quality="0" enabled="true"/>"#,
@@ -969,7 +963,7 @@ Implicits: 0
     // Lv20 Q0 = 17% CDR -> 0.388500 APS (NOT spliced Lv20 Q20 = 0.404040).
     approx_eps(rep.metrics[&CombinedAps], 1.0 / 2.574, 1e-5);
 
-    // Codex 616a0603 #7: Out-of-range gem levels (`0`, `999`) in Build Code XML must not be clamped.
+    // Out-of-range gem levels (`0`, `999`) in Build Code XML must not be clamped.
     const ARCHER: &str = "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned";
     let minion_gem = |level_attr: &str, skill| {
         format!(
@@ -984,9 +978,8 @@ Implicits: 0
         let build = import(&xml);
         assert_eq!(build.skill_level.as_ref().map(|(_, l)| *l), Some(raw_lv));
         let rep = eval_pack(&pack, build, &[MinionDps]);
-        assert!(!rep.complete, "XML level={raw_lv} must fail closed");
         approx_eps(rep.metrics[&MinionDps], 0.0, 1e-9);
-        assert_rejected(&rep, |u| u.reason == "unknown_minion_level_scaling");
+        assert_reason(&rep, "unknown_minion_level_scaling");
     }
 
     let life_roll = |name: &str, base: &str, life| {
@@ -1007,8 +1000,8 @@ Implicits: 0
         )
     };
 
-    // Codex 616a0603 #8: Wrong equipment sub-slot (`Iron Greaves` in `Helmet`) and non-jewel
-    //                    passive socket (`Ruby` in Strength node `7218`) must BOTH fail closed.
+    // Wrong equipment sub-slot (`Iron Greaves` in `Helmet`) and non-jewel
+    // passive socket (`Ruby` in Strength node `7218`) must BOTH fail closed.
     let xml_bad_slots = bolt_items(
         r#"<Tree activeSpec="1"><Spec nodes="7218"><Sockets>
         <Socket nodeId="7218" itemId="2"/>
@@ -1031,10 +1024,10 @@ Implicits: 0
     approx_eps(rep.metrics[&Armour], 0.0, 1e-9);
     // Lv50 Witch + node 7218 baseline is 658 (NOT 678 with Ruby!).
     approx(rep.metrics[&MaxLife], 658.0);
-    assert_rejected(&rep, |u| u.reason == "slot_mismatch");
-    assert_rejected(&rep, |u| u.reason == "non_jewel_socket_node");
+    assert_reason(&rep, "slot_mismatch");
+    assert_reason(&rep, "non_jewel_socket_node");
 
-    // Codex f150f322 #4: Valid XML whitespace around `=` (`enabled = "false"`, `level = "999"`).
+    // Valid XML whitespace around `=` (`enabled = "false"`, `level = "999"`).
     let xml_ws_dis =
         bolt_with(r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled = "false"/>"#);
     let disabled = import(&xml_ws_dis);
@@ -1048,27 +1041,25 @@ Implicits: 0
     assert!(!rep.complete);
     approx_eps(rep.metrics[&MinionDps], 0.0, 1e-9);
 
-    // Codex f150f322 #5: Overflowing `skillMinionSkill="999"` must fail closed, never fall back to 1.
+    // Overflowing `skillMinionSkill="999"` must fail closed, never fall back to 1.
     let xml_ms999 = witch_skills(&[&minion_gem(r#"level="20""#, 999)]);
     let rep = eval_xml(&xml_ms999, &[MinionDps]);
-    assert!(!rep.complete);
     approx_eps(rep.metrics[&MinionDps], 0.0, 1e-9);
-    assert_rejected(&rep, |u| u.reason == "invalid_minion_skill_index");
+    assert_reason(&rep, "invalid_minion_skill_index");
 
-    // Codex f150f322 #6: Out-of-range support gem levels (`0`, `999`) must fail closed and contribute 0 DPS.
+    // Out-of-range support gem levels (`0`, `999`) must fail closed and contribute 0 DPS.
     for bad_slv in [0u16, 999] {
         let xml = indented_skills(&[&format!(
             r#"{LIGHTNING_BOLT}
           <Gem skillId="SupportAddedChaosDamagePlayer" level="{bad_slv}"/>"#
         )]);
         let rep = eval_xml(&xml, &[CombinedDps]);
-        assert!(!rep.complete, "support level={bad_slv} must fail closed");
         approx(rep.metrics[&CombinedDps], 385.0);
-        assert_rejected(&rep, |u| u.reason == "unknown_support_level");
+        assert_reason(&rep, "unknown_support_level");
     }
 
-    // Codex f150f322 #7a/b/c: Gem in `Charm 1`, `<Slot name="Jewel 7218"/>` non-jewel node,
-    //                         and duplicate `<Socket nodeId="344"/>` must ALL fail closed.
+    // Gem in `Charm 1`, `<Slot name="Jewel 7218"/>` non-jewel node,
+    // and duplicate `<Socket nodeId="344"/>` must ALL fail closed.
     let xml_charm_gem = bolt_items(
         EMPTY_TREE,
         &[r#"<Item id="1">
@@ -1099,14 +1090,14 @@ Implicits: 0
     reject_item(&xml_dup_sock, 662.0, "duplicate_jewel_socket");
 
     for (disabled, bad_level) in [
-        // Codex a77816b8 #5: Quoted `>` inside XML attributes & XML comments must be parsed faithfully.
+        // Quoted `>` inside XML attributes & XML comments must be parsed faithfully.
         (
             r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec="a > b" enabled="false"/>
           <!-- <Gem skillId="SupportAddedChaosDamagePlayer" level="1" enabled="true"/> -->"#,
             r#"<Gem skillId="SupportAddedChaosDamagePlayer" nameSpec="a > b" level="999" enabled="true"/>"#,
         ),
-        // Codex 12e80eee #3: Single-quoted XML attributes with `&apos;` + `>` must decode entities
-        //                    ONLY after attribute boundaries are isolated.
+        // Single-quoted XML attributes with `&apos;` + `>` must decode entities
+        // ONLY after attribute boundaries are isolated.
         (
             r#"<Gem skillId="SupportAddedChaosDamagePlayer" level="1" nameSpec='Bob&apos;s > gem' enabled='false'/>"#,
             r#"<Gem skillId="SupportAddedChaosDamagePlayer" nameSpec='Bob&apos;s > gem' level='999'/>"#,
@@ -1114,29 +1105,27 @@ Implicits: 0
     ] {
         check_dps(&bolt_with(disabled), 385.0);
         let rep = eval_xml(&bolt_with(bad_level), &[CombinedDps]);
-        assert!(!rep.complete);
         approx(rep.metrics[&CombinedDps], 385.0);
-        assert_rejected(&rep, |u| u.reason == "unknown_support_level");
+        assert_reason(&rep, "unknown_support_level");
     }
 
-    // Codex a77816b8 #6: Overflowing `statSetIndex` (`256`, `999`) must fail closed, while `"nil"` succeeds.
+    // Overflowing `statSetIndex` (`256`, `999`) must fail closed, while `"nil"` succeeds.
     for bad_ssi in ["256", "999"] {
         let xml = indented_skills(&[&format!(
             r#"<Gem skillId="LightningBoltPlayer" level="20" statSetIndex="{bad_ssi}" enabled="true"/>"#
         )]);
         let rep = eval_xml(&xml, &[CombinedDps]);
-        assert!(!rep.complete, "statSetIndex={bad_ssi} must fail closed");
         approx_eps(rep.metrics[&CombinedDps], 0.0, 1e-9);
-        assert_rejected(&rep, |u| u.reason == "invalid_skill_set_index");
+        assert_reason(&rep, "invalid_skill_set_index");
     }
     let xml_nil_ssi = witch_skills(&[
         r#"<Gem skillId="LightningBoltPlayer" level="20" statSetIndex="nil" enabled="true"/>"#,
     ]);
     check_dps(&xml_nil_ssi, 385.0);
 
-    // Codex a77816b8 #7: Same `itemId` referenced across two jewel sockets (Socket+Socket or
-    //                    Socket+Slot) must fail closed & count once, while same (node, itemId)
-    //                    duplicated across `<Socket>` and `<Slot name="Jewel ...">` succeeds cleanly.
+    // Same `itemId` referenced across two jewel sockets (Socket+Socket or
+    // Socket+Slot) must fail closed & count once, while same (node, itemId)
+    // duplicated across `<Socket>` and `<Slot name="Jewel ...">` succeeds cleanly.
     let mk_jewel_xml = |sockets: &str, slots: &str| {
         format!(
             r#"<PathOfBuilding2>
@@ -1182,8 +1171,8 @@ Implicits: 0
     assert_complete(&rep);
     approx(rep.metrics[&MaxLife], 662.0);
 
-    // Codex 12e80eee #4: XML comments & PIs inside `<Item>` text must NOT inject mods, and
-    //                    `<![CDATA[...]]>` / `<?...?>` inside `<Skill>` must NOT inject `<Gem>`.
+    // XML comments & PIs inside `<Item>` text must NOT inject mods, and
+    // `<![CDATA[...]]>` / `<?...?>` inside `<Skill>` must NOT inject `<Gem>`.
     let xml_comment_cdata = skill_set_xml(
         50,
         "Witch",
@@ -1213,8 +1202,8 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     approx(rep.metrics[&MaxLife], 662.0);
 
     let witch_xml = |body: &str| build_xml(50, "Witch", body);
-    // Codex 9b569320 #2: Valid XML whitespace in closing tags (`</Skill >`, `</Skill\n>`) must not
-    //                    leak gems from a following disabled `<Skill>` group.
+    // Valid XML whitespace in closing tags (`</Skill >`, `</Skill\n>`) must not
+    // leak gems from a following disabled `<Skill>` group.
     for close_tag in ["</Skill >", "</Skill\n>"] {
         let xml_close_ws = witch_xml(&format!(
             r#"<Skills>
@@ -1230,7 +1219,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         check_dps(&xml_close_ws, 385.0);
     }
 
-    // Codex 9b569320 #3: Self-closing `<Item id="1"/>` must NOT steal `<Item id="2">` content.
+    // Self-closing `<Item id="1"/>` must NOT steal `<Item id="2">` content.
     let xml_self_close_item = witch_xml(&format!(
         r#"{JEWEL_TREE}
       {BOLT_SKILLS}
@@ -1247,7 +1236,7 @@ Implicits: 0
     ));
     reject_item(&xml_self_close_item, 642.0, "missing_item_ref");
 
-    // Codex 9b569320 #4: Unclosed XML comments, CDATA, and PIs inside `<Skill>` must return Err.
+    // Unclosed XML comments, CDATA, and PIs inside `<Skill>` must return Err.
     for unclosed in [
         r#"<!--<Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
         r#"<![CDATA[<Gem skillId="SupportAddedChaosDamagePlayer"/>"#,
@@ -1263,7 +1252,7 @@ Implicits: 0
         );
     }
 
-    // Codex 9b569320 #5: Active `ItemSet` `weaponSet` must follow `activeItemSet`, not XML order.
+    // Active `ItemSet` `weaponSet` must follow `activeItemSet`, not XML order.
     for sets in [
         r#"<ItemSet id="1" weaponSet="1"/><ItemSet id="2" weaponSet="2"/>"#,
         r#"<ItemSet id="2" weaponSet="2"/><ItemSet id="1" weaponSet="1"/>"#,
@@ -1280,8 +1269,8 @@ Implicits: 0
         check_dps(&xml_ws, 612.15);
     }
 
-    // Codex 9b569320 #6: Duplicate `<Item id="...">` (including entity-decoded `&#49;` == `1`)
-    //                    must fail closed (`duplicate_item_id`) and apply neither item in either order.
+    // Duplicate `<Item id="...">` (including entity-decoded `&#49;` == `1`)
+    // must fail closed (`duplicate_item_id`) and apply neither item in either order.
     let life_item = |id: &str, name: &str, base: &str, life| {
         let roll = life_roll(name, base, life);
         format!(r#"<Item id="{id}">{roll}</Item>"#)
@@ -1294,8 +1283,8 @@ Implicits: 0
         reject_item(&xml_dup_id, 642.0, "duplicate_item_id");
     }
 
-    // Codex 9b569320 #8: Long leading-zero decimal/hex numeric entities must decode properly, and
-    //                    invalid entities (`&bogus;`, `&#0;`) must return Err.
+    // Long leading-zero decimal/hex numeric entities must decode properly, and
+    // invalid entities (`&bogus;`, `&#0;`) must return Err.
     for dis in ["&#000000000000102;alse", "&#x0000000000066;alse"] {
         let xml_ent = witch_xml(&format!(
             r#"<Skills><Skill>
@@ -1314,7 +1303,7 @@ Implicits: 0
         assert!(invalid_xml(&xml_bad_ent));
     }
 
-    // Codex f64ddece #2: Multiple `<AttributeOverride>` siblings must all participate in conflict detection.
+    // Multiple `<AttributeOverride>` siblings must all participate in conflict detection.
     for ovs in [
         r#"<AttributeOverride strNodes="168"/><AttributeOverride intNodes="168"/>"#,
         r#"<AttributeOverride intNodes="168"/><AttributeOverride strNodes="168"/>"#,
@@ -1328,10 +1317,10 @@ Implicits: 0
         assert!(!rep.complete);
         approx(rep.metrics[&MaxLife], 642.0);
         approx(rep.metrics[&MaxMana], 264.0);
-        assert_rejected(&rep, |u| u.reason == "conflicting_attribute_override");
+        assert_reason(&rep, "conflicting_attribute_override");
     }
 
-    // Codex f64ddece #3: Missing or duplicate active set / spec selectors must return Err.
+    // Missing or duplicate active set / spec selectors must return Err.
     for bad_sel in [
         r#"<Items activeItemSet="9"><ItemSet id="1"/><ItemSet id="2"/></Items>"#,
         r#"<Items activeItemSet="1"><ItemSet id="1"/><ItemSet id="1"/></Items>"#,
@@ -1347,7 +1336,7 @@ Implicits: 0
         );
     }
 
-    // Codex f64ddece #4: Main `<Skill set1="false" set2="false" set3="false">` must NOT execute.
+    // Main `<Skill set1="false" set2="false" set3="false">` must NOT execute.
     let xml_all_sets_off = witch_xml(&format!(
         r#"<Skills>
         <Skill set1="false" set2="false" set3="false">
@@ -1362,8 +1351,8 @@ Implicits: 0
     ));
     check_dps(&xml_all_sets_off, 385.0);
 
-    // Codex f64ddece #5: XML attribute whitespace normalization (`\t`/`\n`), pure `\r` item EOL,
-    //                    order-independent duplicate `<Slot name>`, and unknown `<Slot name>`.
+    // XML attribute whitespace normalization (`\t`/`\n`), pure `\r` item EOL,
+    // order-independent duplicate `<Slot name>`, and unknown `<Slot name>`.
     for (slot_attr, cr) in [("Ring\t1", false), ("Ring\n1", false), ("Ring 1", true)] {
         let mut item_body = life_roll("Test Ring", "Iron Ring", 20);
         if cr {
@@ -1404,9 +1393,9 @@ Implicits: 0
     let unknown_slot = import(&xml_unk_slot);
     assert!(has_import_issue(&unknown_slot, "unknown_equip_slot"));
 
-    // Codex f64ddece #6: Strict XML 1.0 edge cases (illegal comments, `]]>`, control chars,
-    //                    invalid PI targets, misplaced/empty XMLDecl) & valid Unicode tags (`<测试/>`).
-    // Codex 0f0597eb #8: Strict XML 1.0 NameStartChar/NameChar and UTF-8 encoding validation.
+    // Strict XML 1.0 edge cases (illegal comments, `]]>`, control chars,
+    // invalid PI targets, misplaced/empty XMLDecl) & valid Unicode tags (`<测试/>`).
+    // Strict XML 1.0 NameStartChar/NameChar and UTF-8 encoding validation.
     let reject_xml = |xml: &str| {
         assert!(
             invalid_xml(xml),
@@ -1449,7 +1438,7 @@ Implicits: 0
         check_dps(&format!("{declaration}{doc}"), 385.0);
     }
 
-    // Codex f64ddece #7 (XML attrs): Invalid gem `quality`, `corruptLevel`, `enabled`, and `0` indices fail closed.
+    // Invalid gem `quality`, `corruptLevel`, `enabled`, and `0` indices fail closed.
     for (attribute, expected_reason) in [
         (r#"quality="abc""#, "invalid_gem_quality"),
         (r#"quality="-1""#, "invalid_gem_quality"),
@@ -1471,7 +1460,7 @@ Implicits: 0
       {EMPTY_ITEMS}"#
         ));
         let rep = eval_xml(&xml, &[CombinedDps]);
-        assert_rejected(&rep, |u| u.reason == expected_reason);
+        assert_reason(&rep, expected_reason);
         if support {
             approx(rep.metrics[&CombinedDps], 385.0);
         }
@@ -1487,7 +1476,7 @@ Implicits: 0
             && has_import_issue(&zero_indices, "invalid_main_active_skill")
     );
 
-    // Codex 0f0597eb #1: Omitted active selector with multiple sets & explicit selector on empty set must Err.
+    // Omitted active selector with multiple sets & explicit selector on empty set must Err.
     for body in [
         r#"
           <Skills><SkillSet id="1"><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill></SkillSet>
@@ -1511,8 +1500,8 @@ Implicits: 0
         );
     }
 
-    // Codex 0f0597eb #2: Weapon set 3 uses `Weapon 1/2 Set 3`, empty set 2 never falls back to set 1,
-    //                    and duplicate inactive weapon slots do NOT false-positive.
+    // Weapon set 3 uses `Weapon 1/2 Set 3`, empty set 2 never falls back to set 1,
+    // and duplicate inactive weapon slots do NOT false-positive.
     let sword_a = life_item("1", "Sword A", "Golden Blade", 20);
     let sword_b = life_item("2", "Sword B", "Golden Blade", 40);
     for (ws, slots, exp_life) in [
@@ -1540,7 +1529,7 @@ Implicits: 0
         approx(rep.metrics[&MaxLife], exp_life);
     }
 
-    // Codex 0f0597eb #4: Positive out-of-bounds `mainSocketGroup="9"` and `mainActiveSkill="9"` fail closed.
+    // Positive out-of-bounds `mainSocketGroup="9"` and `mainActiveSkill="9"` fail closed.
     for (xml, reason) in [
         (
             r#"<PathOfBuilding2><Build level="50" className="Witch" mainSocketGroup="9"/>
@@ -1559,11 +1548,11 @@ Implicits: 0
         ),
     ] {
         let rep = eval_xml(xml, &[CombinedDps]);
-        assert_rejected(&rep, |u| u.reason == reason);
+        assert_reason(&rep, reason);
         approx_eps(rep.metrics[&CombinedDps], 0.0, 1e-9);
     }
 
-    // Codex 0f0597eb #5: Invalid Flask slot names (`FlaskFoo`, `Flask 999`) & unnamed `<Slot itemId="1"/>` fail closed.
+    // Invalid Flask slot names (`FlaskFoo`, `Flask 999`) & unnamed `<Slot itemId="1"/>` fail closed.
     let flask = life_item("1", "Test Flask", "Lesser Life Flask", 20);
     for (slot_tag, reason) in [
         (
@@ -1587,7 +1576,7 @@ Implicits: 0
         reject_item(&xml, 642.0, reason);
     }
 
-    // Codex 0f0597eb #6: Duplicate or invalid `<Config>` `<Input>` fails closed order-independently.
+    // Duplicate or invalid `<Config>` `<Input>` fails closed order-independently.
     for (values, reason) in [
         (&["10", "50"][..], "duplicate_config_input"),
         (&["50", "10"][..], "duplicate_config_input"),
@@ -1605,9 +1594,8 @@ Implicits: 0
           {EMPTY_ITEMS}"#
         ));
         let rep = eval_xml(&xml, &[CombinedDps]);
-        assert!(!rep.complete);
         approx(rep.metrics[&CombinedDps], 385.0);
-        assert_rejected(&rep, |u| u.reason == reason);
+        assert_reason(&rep, reason);
     }
 
     // Active buff supports: persistent player buffs (Vitality II), Curse Effect (+25%), & Chaos Mastery (+1 Lv).
@@ -1647,7 +1635,7 @@ Implicits: 0
         ..Default::default()
     };
 
-    // Codex Wave-2 P1 #1: Unknown damage qualifiers (`body_armour_grants_thorns_damage_+%`, `hazard_damage_+%`)
+    // Unknown damage qualifiers (`body_armour_grants_thorns_damage_+%`, `hazard_damage_+%`)
     // MUST NOT fall through to global player damage.
     for pid in [20195_u32, 11015] {
         let rep = eval_pack(&pack, with_passive(pid), &[CombinedDps]);
@@ -1655,7 +1643,7 @@ Implicits: 0
         assert!(!rep.complete, "passive {pid} must fail closed");
     }
 
-    // Codex Wave-2 P1 #2: Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
+    // Unfulfilled conditions (`_vs_blinded_enemies`, `_if_10_red/green/blue_supports_socketed`)
     // MUST NOT bind to ConditionKey::Always.
     for (blinded, dps) in [(false, 225.0), (true, 258.75)] {
         let mut build = with_passive(4467);
@@ -1681,7 +1669,7 @@ Implicits: 0
         approx(rep.metrics[&MovementSpeed], 100.0);
     }
 
-    // Codex Wave-2 P1 #3: Still-unmodeled passive 21453 must fail closed; newly modeled 5663
+    // Still-unmodeled passive 21453 must fail closed; newly modeled 5663
     // (`MaxEnduranceCharges`: 3 -> 4) & 59596 (`EsOnBlock`: 0 -> >0) execute on dedicated metrics.
     let rep_21453 = eval_pack(&pack, with_passive(21453), &[CombinedDps]);
     assert!(
@@ -1765,7 +1753,7 @@ Implicits: 0
     approx(rep.metrics[&MaxLife], 672.0);
     approx(rep.metrics[&Armour], 500.0);
 
-    // Codex Wave-2 P1 #4: `remnant_effect_+%` & `parried_magnitude_+%` MUST NOT pollute Rage,
+    // `remnant_effect_+%` & `parried_magnitude_+%` MUST NOT pollute Rage,
     // and instead scale their own dedicated metrics (`RemnantEffectMult`, `ParryDebuffMult`).
     for (pid, metric) in [(21121_u32, RemnantEffectMult), (20414_u32, ParryDebuffMult)] {
         let mut b = with_passive(pid);
@@ -1780,7 +1768,7 @@ Implicits: 0
         assert_complete(&rep);
     }
 
-    // Codex Wave-2 P1 #5: Squire equipment packets MUST NOT add Life to non-Squire minions.
+    // Squire equipment packets MUST NOT add Life to non-Squire minions.
     let mut b_sq_conflict = BuildSpec {
         has_squire: true,
         active_minion: Some((ARCHER.into(), 20, 1)),
@@ -1827,7 +1815,7 @@ Implicits: 0
         assert!(session.build().active_buff_supports.is_empty());
     }
 
-    // Codex Wave-2 P1 #6: Orphan `active_buff_supports` MUST NOT emit Vitality II life regen.
+    // Orphan `active_buff_supports` MUST NOT emit Vitality II life regen.
     let r_orphan_bs = eval_pack(
         &pack,
         BuildSpec {
@@ -1837,7 +1825,7 @@ Implicits: 0
         &[LifeRegen],
     );
     approx(r_orphan_bs.metrics[&LifeRegen], 0.0);
-    assert_rejected(&r_orphan_bs, |u| u.reason == "orphan_buff_support");
+    assert_reason(&r_orphan_bs, "orphan_buff_support");
 }
 
 #[test]

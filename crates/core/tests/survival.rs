@@ -3,11 +3,9 @@
 //! about absent inputs.
 
 pub mod common;
-use common::{
-    approx_eps as approx, assert_rejected, eval_build, eval_pack, load_pack, passive_pkt,
-};
+use common::{approx_eps as approx, assert_reason, eval_build, eval_pack, load_pack, passive_pkt};
 
-use pobr_core::{BuildSpec, ConditionKey, MetricId, ScenarioInput};
+use pobr_core::{BuildSpec, ConditionKey, MetricId::*, ScenarioInput};
 
 #[test]
 fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
@@ -16,11 +14,11 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         base_evasion: 5000.0,
         ..Default::default()
     };
-    let rep = eval_build(no_acc.clone(), &[MetricId::EvadeChance]);
-    assert_rejected(&rep, |u| u.reason == "missing_enemy_accuracy");
+    let rep = eval_build(no_acc.clone(), &[EvadeChance]);
+    assert_reason(&rep, "missing_enemy_accuracy");
 
     // Unrelated metric on the same build stays complete.
-    let rep_life = eval_build(no_acc, &[MetricId::MaxLife]);
+    let rep_life = eval_build(no_acc, &[MaxLife]);
     assert!(rep_life.complete);
 
     // Zero evasion with no accuracy is honestly 0% evade (always hit).
@@ -28,9 +26,9 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         base_evasion: 0.0,
         ..Default::default()
     };
-    let rep_zero = eval_build(zero_eva, &[MetricId::EvadeChance]);
+    let rep_zero = eval_build(zero_eva, &[EvadeChance]);
     assert!(rep_zero.complete);
-    approx(rep_zero.metrics[&MetricId::EvadeChance], 0.0, 1e-9);
+    approx(rep_zero.metrics[&EvadeChance], 0.0, 1e-9);
 
     // Exact PoE2 formula: 95 * eva / (eva + 4 * acc).
     // Counterexample to old guessed curve (which produced ~88.7% at lvl 90, eva=5000).
@@ -42,10 +40,10 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         },
         ..Default::default()
     };
-    let rep_acc = eval_build(with_acc, &[MetricId::EvadeChance]);
+    let rep_acc = eval_build(with_acc, &[EvadeChance]);
     assert!(rep_acc.complete);
     approx(
-        rep_acc.metrics[&MetricId::EvadeChance],
+        rep_acc.metrics[&EvadeChance],
         95.0 * 5000.0 / (5000.0 + 4.0 * 2821.0),
         1e-9,
     );
@@ -59,9 +57,9 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         },
         ..Default::default()
     };
-    let rep_cap = eval_build(cap_acc, &[MetricId::EvadeChance]);
+    let rep_cap = eval_build(cap_acc, &[EvadeChance]);
     assert!(rep_cap.complete);
-    approx(rep_cap.metrics[&MetricId::EvadeChance], 95.0, 1e-9);
+    approx(rep_cap.metrics[&EvadeChance], 95.0, 1e-9);
 }
 
 #[test]
@@ -82,24 +80,17 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
         },
         ..Default::default()
     };
-    let rp = eval_pack(&pack, pack_build, &[MetricId::EvadeChance]);
+    let rp = eval_pack(&pack, pack_build.clone(), &[EvadeChance]);
     assert!(rp.complete);
-    approx(rp.metrics[&MetricId::EvadeChance], expected_pack, 1e-6);
+    approx(rp.metrics[&EvadeChance], expected_pack, 1e-6);
 
     // Explicit enemy_accuracy wins over enemy_level pack lookup.
-    let override_build = BuildSpec {
-        base_evasion: 5000.0,
-        scenario: ScenarioInput {
-            enemy_level: Some(90),
-            enemy_accuracy: Some(1000.0),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let ro = eval_pack(&pack, override_build, &[MetricId::EvadeChance]);
+    let mut override_build = pack_build;
+    override_build.scenario.enemy_accuracy = Some(1000.);
+    let ro = eval_pack(&pack, override_build, &[EvadeChance]);
     assert!(ro.complete);
     approx(
-        ro.metrics[&MetricId::EvadeChance],
+        ro.metrics[&EvadeChance],
         95.0 * 5000.0 / (5000.0 + 4.0 * 1000.0),
         1e-6,
     );
@@ -117,9 +108,9 @@ fn physical_overwhelm_floors_effective_pdr_at_zero() {
             },
             ..Default::default()
         };
-        let r = eval_build(build, &[MetricId::PhysMaxHit]);
+        let r = eval_build(build, &[PhysMaxHit]);
         assert!(r.complete);
-        r.metrics[&MetricId::PhysMaxHit]
+        r.metrics[&PhysMaxHit]
     };
 
     // Counterexample 1: no armour + 15% overwhelm must stay 1000 (not 1000/1.15 = 869.56).
@@ -152,18 +143,18 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
         )],
         ..Default::default()
     };
-    let r = eval_build(base_build.clone(), &[MetricId::BlockChance]);
+    let r = eval_build(base_build.clone(), &[BlockChance]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::BlockChance], 36.0, 1e-9);
+    approx(r.metrics[&BlockChance], 36.0, 1e-9);
 
     // Activating WhileSurrounded adds +50% inc -> 30 * 1.7 = 51%, capped at PoE2 inherent 50%.
     let mut surr = base_build;
     surr.scenario
         .conditions
         .insert(ConditionKey::WhileSurrounded);
-    let rs = eval_build(surr, &[MetricId::BlockChance]);
+    let rs = eval_build(surr, &[BlockChance]);
     assert!(rs.complete);
-    approx(rs.metrics[&MetricId::BlockChance], 50.0, 1e-9);
+    approx(rs.metrics[&BlockChance], 50.0, 1e-9);
 }
 
 #[test]
@@ -184,15 +175,14 @@ fn life_and_mana_regen_scaling() {
         )],
         ..Default::default()
     };
-    let r = eval_build(build, &[MetricId::LifeRegen, MetricId::ManaRegen]);
+    let r = eval_build(build, &[LifeRegen, ManaRegen]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::LifeRegen], 45.0, 1e-6);
-    approx(r.metrics[&MetricId::ManaRegen], 50.0, 1e-6);
+    approx(r.metrics[&LifeRegen], 45.0, 1e-6);
+    approx(r.metrics[&ManaRegen], 50.0, 1e-6);
 }
 
 #[test]
 fn recovery_needs_a_life_state_and_separates_rate_from_instant_events() {
-    use MetricId::*;
     use pobr_core::ScenarioVar::*;
     let mut b = BuildSpec {
         packets: vec![passive_pkt(
@@ -239,7 +229,6 @@ fn recovery_needs_a_life_state_and_separates_rate_from_instant_events() {
 
 #[test]
 fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
-    use MetricId::*;
     use pobr_core::ScenarioVar::*;
     let mut b = BuildSpec {
         packets: vec![passive_pkt(
@@ -308,10 +297,10 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let r_miss = eval_build(no_hit.clone(), &[MetricId::Ehp, MetricId::WorstMaxHit]);
-    assert_rejected(&r_miss, |u| u.reason == "missing_enemy_hit_damage");
+    let r_miss = eval_build(no_hit.clone(), &[Ehp, WorstMaxHit]);
+    assert_reason(&r_miss, "missing_enemy_hit_damage");
     // Elemental pool = 1200 at -60% res -> 1200 / 1.6 = 750.0 (Chaos has 0% campaign penalty -> 1100).
-    approx(r_miss.metrics[&MetricId::WorstMaxHit], 750.0, 1e-6);
+    approx(r_miss.metrics[&WorstMaxHit], 750.0, 1e-6);
 
     // enemy_hit_damage present but evasion > 0 with missing enemy_accuracy fails honestly.
     let eva_no_acc = BuildSpec {
@@ -323,8 +312,8 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let r_ea = eval_build(eva_no_acc, &[MetricId::Ehp]);
-    assert_rejected(&r_ea, |u| u.reason == "missing_enemy_accuracy");
+    let r_ea = eval_build(eva_no_acc, &[Ehp]);
+    assert_reason(&r_ea, "missing_enemy_accuracy");
 
     // Closed-form EHP check:
     // Life 1000, ES 0, Armour 10000, Block 20%, Evasion 4000 vs acc 1000 -> evade = 47.5%.
@@ -343,9 +332,9 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rp = eval_build(phys_ehp.clone(), &[MetricId::Ehp, MetricId::PhysMaxHit]);
+    let rp = eval_build(phys_ehp.clone(), &[Ehp, PhysMaxHit]);
     assert!(rp.complete);
-    approx(rp.metrics[&MetricId::Ehp], 2000.0 / 0.42, 1e-6);
+    approx(rp.metrics[&Ehp], 2000.0 / 0.42, 1e-6);
 
     // Double armour on 30% of hits means 70% x 500 + 30% x 333.33... = 450.
     let mut rolled = phys_ehp;
@@ -353,14 +342,10 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         "defend",
         &[("chance_to_double_armour_effect_on_hit_%", 30.)],
     ));
-    let r = eval_build(rolled, &[MetricId::Ehp, MetricId::PhysMaxHit]);
+    let r = eval_build(rolled, &[Ehp, PhysMaxHit]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::Ehp], 1000. / 0.45 / 0.42, 1e-6);
-    approx(
-        r.metrics[&MetricId::PhysMaxHit],
-        rp.metrics[&MetricId::PhysMaxHit],
-        1e-6,
-    );
+    approx(r.metrics[&Ehp], 1000. / 0.45 / 0.42, 1e-6);
+    approx(r.metrics[&PhysMaxHit], rp.metrics[&PhysMaxHit], 1e-6);
 
     // Mixed fire + chaos with chaos pool ES half-effectiveness:
     // Life 1000, ES 200 -> full_pool 1200, chaos_pool 1100.
@@ -374,9 +359,9 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rm = eval_build(mixed_ehp, &[MetricId::Ehp]);
+    let rm = eval_build(mixed_ehp, &[Ehp]);
     assert!(rm.complete);
-    approx(rm.metrics[&MetricId::Ehp], 1150.0, 1e-6);
+    approx(rm.metrics[&Ehp], 1150.0, 1e-6);
 
     // Invalid negative scenario inputs fail honestly.
     let bad = BuildSpec {
@@ -387,17 +372,13 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rb = eval_build(bad, &[MetricId::Ehp]);
-    assert_rejected(&rb, |u| u.reason == "invalid_enemy_accuracy");
-    assert_rejected(&rb, |u| u.reason == "invalid_enemy_hit_damage");
+    let rb = eval_build(bad, &[Ehp]);
+    assert_reason(&rb, "invalid_enemy_accuracy");
+    assert_reason(&rb, "invalid_enemy_hit_damage");
 }
 
 #[test]
 fn flask_recovery_rate_is_independent_of_amount_and_resource() {
-    use MetricId::{
-        FlaskLifeRecoveryRateMult, FlaskManaRecoveryMult, FlaskManaRecoveryRateMult,
-        FlaskRecoveryMult,
-    };
     let r = eval_build(
         BuildSpec {
             packets: vec![passive_pkt(

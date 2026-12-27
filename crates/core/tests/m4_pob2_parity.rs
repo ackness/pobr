@@ -8,7 +8,7 @@ use std::sync::Arc;
 pub mod common;
 use common::{approx_eps as approx, eval_build, passive_pkt as pkt};
 use pobr_core::{
-    BuildSpec, GamePack, MetricId, ScenarioInput, Session, SlotKind, WeaponSpec, decode_build_code,
+    BuildSpec, MetricId::*, ScenarioInput, Session, SlotKind, WeaponSpec, decode_build_code,
 };
 
 #[test]
@@ -30,40 +30,21 @@ fn pob2_golden_crit_multiplier_and_static_average() {
         },
         ..Default::default()
     };
-    let rep = eval_build(
-        build,
-        &[
-            MetricId::CritChance,
-            MetricId::CritMult,
-            MetricId::MainHandAvgHit,
-        ],
-    );
+    let rep = eval_build(build.clone(), &[CritChance, CritMult, MainHandAvgHit]);
     assert!(rep.complete);
-    approx(rep.metrics[&MetricId::CritChance], 0.10, 1e-9);
-    approx(rep.metrics[&MetricId::CritMult], 2.25, 1e-9);
+    approx(rep.metrics[&CritChance], 0.10, 1e-9);
+    approx(rep.metrics[&CritMult], 2.25, 1e-9);
     // (1 - 0.1) * 1 + 0.1 * 2.25 = 1.125
-    approx(rep.metrics[&MetricId::MainHandAvgHit], 1.125, 1e-9);
+    approx(rep.metrics[&MainHandAvgHit], 1.125, 1e-9);
 
     // Zero crit chance -> never forces crits, avg hit stays 1.0.
-    let zero_crit = BuildSpec {
-        weapons: vec![WeaponSpec {
-            slot: SlotKind::WeaponMain,
-            base_phys_min: 1.0,
-            base_phys_max: 1.0,
-            base_aps: 1.0,
-            base_crit_pct: 0.0,
-            ..Default::default()
-        }],
-        scenario: ScenarioInput {
-            apply_crit_average: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let rep0 = eval_build(zero_crit, &[MetricId::CritChance, MetricId::MainHandAvgHit]);
+    let mut zero_crit = build;
+    zero_crit.weapons[0].base_crit_pct = 0.0;
+    zero_crit.packets.clear();
+    let rep0 = eval_build(zero_crit, &[CritChance, MainHandAvgHit]);
     assert!(rep0.complete);
-    approx(rep0.metrics[&MetricId::CritChance], 0.0, 1e-9);
-    approx(rep0.metrics[&MetricId::MainHandAvgHit], 1.0, 1e-9);
+    approx(rep0.metrics[&CritChance], 0.0, 1e-9);
+    approx(rep0.metrics[&MainHandAvgHit], 1.0, 1e-9);
 }
 
 #[test]
@@ -78,19 +59,12 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
         },
         ..Default::default()
     };
-    let r = eval_build(
-        base,
-        &[
-            MetricId::PhysMaxHit,
-            MetricId::FireMaxHit,
-            MetricId::ChaosMaxHit,
-        ],
-    );
+    let r = eval_build(base, &[PhysMaxHit, FireMaxHit, ChaosMaxHit]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::PhysMaxHit], 60.0, 1e-6);
-    approx(r.metrics[&MetricId::FireMaxHit], 37.5, 1e-6);
+    approx(r.metrics[&PhysMaxHit], 60.0, 1e-6);
+    approx(r.metrics[&FireMaxHit], 37.5, 1e-6);
     // PoE2 campaign resistance penalty applies to Elemental resistances only; Chaos starts at 0%.
-    approx(r.metrics[&MetricId::ChaosMaxHit], 60.0, 1e-6);
+    approx(r.metrics[&ChaosMaxHit], 60.0, 1e-6);
 
     // +200% all elem res, +200% chaos res, +200% PDR -> res capped at 75% (240), PDR capped at 90% (600).
     let capped = BuildSpec {
@@ -112,20 +86,14 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
     };
     let rc = eval_build(
         capped,
-        &[
-            MetricId::FireRes,
-            MetricId::ChaosRes,
-            MetricId::PhysMaxHit,
-            MetricId::FireMaxHit,
-            MetricId::ChaosMaxHit,
-        ],
+        &[FireRes, ChaosRes, PhysMaxHit, FireMaxHit, ChaosMaxHit],
     );
     assert!(rc.complete);
-    approx(rc.metrics[&MetricId::FireRes], 75.0, 1e-9);
-    approx(rc.metrics[&MetricId::ChaosRes], 75.0, 1e-9);
-    approx(rc.metrics[&MetricId::PhysMaxHit], 600.0, 1e-6);
-    approx(rc.metrics[&MetricId::FireMaxHit], 240.0, 1e-6);
-    approx(rc.metrics[&MetricId::ChaosMaxHit], 240.0, 1e-6);
+    approx(rc.metrics[&FireRes], 75.0, 1e-9);
+    approx(rc.metrics[&ChaosRes], 75.0, 1e-9);
+    approx(rc.metrics[&PhysMaxHit], 600.0, 1e-6);
+    approx(rc.metrics[&FireMaxHit], 240.0, 1e-6);
+    approx(rc.metrics[&ChaosMaxHit], 240.0, 1e-6);
 }
 
 #[test]
@@ -140,10 +108,10 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
         },
         ..Default::default()
     };
-    let r = eval_build(armoured, &[MetricId::PhysMaxHit, MetricId::FireMaxHit]);
+    let r = eval_build(armoured, &[PhysMaxHit, FireMaxHit]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::PhysMaxHit], 1618.0339887, 1e-3);
-    approx(r.metrics[&MetricId::FireMaxHit], 625.0, 1e-6);
+    approx(r.metrics[&PhysMaxHit], 1618.0339887, 1e-3);
+    approx(r.metrics[&FireMaxHit], 625.0, 1e-6);
 
     // Armour applies to elements: phys = 1000, fire (res 0) = 1618.0339887.
     let elem_armour = BuildSpec {
@@ -156,10 +124,10 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
         },
         ..Default::default()
     };
-    let re = eval_build(elem_armour, &[MetricId::PhysMaxHit, MetricId::FireMaxHit]);
+    let re = eval_build(elem_armour, &[PhysMaxHit, FireMaxHit]);
     assert!(re.complete);
-    approx(re.metrics[&MetricId::PhysMaxHit], 1000.0, 1e-6);
-    approx(re.metrics[&MetricId::FireMaxHit], 1618.0339887, 1e-3);
+    approx(re.metrics[&PhysMaxHit], 1000.0, 1e-6);
+    approx(re.metrics[&FireMaxHit], 1618.0339887, 1e-3);
 
     // Armour 1e9 (90% DR cap) + 15% enemy physical overwhelm -> 75% DR -> 1000 / 0.25 = 4000.
     let ovw = BuildSpec {
@@ -171,9 +139,9 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
         },
         ..Default::default()
     };
-    let ro = eval_build(ovw, &[MetricId::PhysMaxHit]);
+    let ro = eval_build(ovw, &[PhysMaxHit]);
     assert!(ro.complete);
-    approx(ro.metrics[&MetricId::PhysMaxHit], 4000.0, 1e-6);
+    approx(ro.metrics[&PhysMaxHit], 4000.0, 1e-6);
 }
 
 #[test]
@@ -204,30 +172,17 @@ fn pob2_golden_defence_es_pool_max_res_and_stacked_damage_taken() {
         },
         ..Default::default()
     };
-    let r = eval_build(
-        build,
-        &[
-            MetricId::FireRes,
-            MetricId::PhysMaxHit,
-            MetricId::FireMaxHit,
-            MetricId::ChaosMaxHit,
-        ],
-    );
+    let r = eval_build(build, &[FireRes, PhysMaxHit, FireMaxHit, ChaosMaxHit]);
     assert!(r.complete);
-    approx(r.metrics[&MetricId::FireRes], 90.0, 1e-9);
-    approx(r.metrics[&MetricId::PhysMaxHit], 600.0, 1e-6);
-    approx(r.metrics[&MetricId::FireMaxHit], 6000.0, 1e-4);
-    approx(r.metrics[&MetricId::ChaosMaxHit], 4500.0, 1e-4);
+    approx(r.metrics[&FireRes], 90.0, 1e-9);
+    approx(r.metrics[&PhysMaxHit], 600.0, 1e-6);
+    approx(r.metrics[&FireMaxHit], 6000.0, 1e-4);
+    approx(r.metrics[&ChaosMaxHit], 4500.0, 1e-4);
 }
 
 #[test]
 fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
-    let pack_path = env::var("POBR_NEXT_PACK")
-        .expect("POBR_NEXT_PACK must point to compiled game-pack-1.0.0.5.3.json");
-    let pack = Arc::new(
-        GamePack::from_json_slice(&fs::read(&pack_path).expect("read game-pack"))
-            .expect("parse game-pack"),
-    );
+    let pack = common::load_pack().expect("POBR_NEXT_PACK");
 
     // Optional real PoB2 code audit when POBR_POB2_SAMPLE_CODE is provided.
     if let Ok(code_path) = env::var("POBR_POB2_SAMPLE_CODE") {
@@ -243,7 +198,7 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
         };
         let rep = Session::open_with_pack(build, Arc::clone(&pack))
             .expect("open real build")
-            .eval(&[MetricId::MaxLife, MetricId::MaxMana, MetricId::CombinedDps]);
+            .eval(&[MaxLife, MaxMana, CombinedDps]);
         let handled = rep.coverage_gate.modeled_slots + rep.coverage_gate.no_combat_slots;
         let total = handled + rep.coverage_gate.unsupported.len();
         assert!(total > 0);
@@ -268,14 +223,11 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
         )],
         ..Default::default()
     };
-    let ra = eval_build(
-        attr_build,
-        &[MetricId::MaxLife, MetricId::MaxMana, MetricId::CombinedAps],
-    );
+    let ra = eval_build(attr_build, &[MaxLife, MaxMana, CombinedAps]);
     assert!(ra.complete);
-    approx(ra.metrics[&MetricId::MaxLife], 600.0, 1e-9);
-    approx(ra.metrics[&MetricId::MaxMana], 260.0, 1e-9);
-    approx(ra.metrics[&MetricId::CombinedAps], 1.65, 1e-9);
+    approx(ra.metrics[&MaxLife], 600.0, 1e-9);
+    approx(ra.metrics[&MaxMana], 260.0, 1e-9);
+    approx(ra.metrics[&CombinedAps], 1.65, 1e-9);
 }
 
 #[test]
@@ -296,9 +248,9 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
         )],
         ..Default::default()
     };
-    let r_atk = eval_build(spell_with_attack_elem, &[MetricId::CombinedDps]);
+    let r_atk = eval_build(spell_with_attack_elem, &[CombinedDps]);
     assert!(r_atk.complete);
-    approx(r_atk.metrics[&MetricId::CombinedDps], 100.0, 1e-9);
+    approx(r_atk.metrics[&CombinedDps], 100.0, 1e-9);
 
     // 2. Generic elemental_damage_+% DOES scale a spell.
     let spell_with_generic_elem = BuildSpec {
@@ -306,16 +258,16 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
         packets: vec![pkt("gen_elem", &[("elemental_damage_+%", 50.0)])],
         ..Default::default()
     };
-    let r_gen = eval_build(spell_with_generic_elem, &[MetricId::CombinedDps]);
+    let r_gen = eval_build(spell_with_generic_elem, &[CombinedDps]);
     assert!(r_gen.complete);
-    approx(r_gen.metrics[&MetricId::CombinedDps], 150.0, 1e-9);
+    approx(r_gen.metrics[&CombinedDps], 150.0, 1e-9);
 
     // 3. Unexecuted flask-local stats must stay honestly unsupported (never fake coverage).
     let flask_build = BuildSpec {
         packets: vec![pkt("flk", &[("local_max_charges_+%", 20.0)])],
         ..Default::default()
     };
-    let r_flk = eval_build(flask_build, &[MetricId::CombinedDps]);
+    let r_flk = eval_build(flask_build, &[CombinedDps]);
     assert!(!r_flk.complete);
     assert_eq!(r_flk.coverage_gate.unsupported.len(), 1);
 }
@@ -345,9 +297,9 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         },
         ..Default::default()
     };
-    let rc = eval_build(conv_build, &[MetricId::MainHandAvgHit]);
+    let rc = eval_build(conv_build, &[MainHandAvgHit]);
     assert!(rc.complete);
-    approx(rc.metrics[&MetricId::MainHandAvgHit], 100.0, 1e-9);
+    approx(rc.metrics[&MainHandAvgHit], 100.0, 1e-9);
 
     // 2. Enemy resistance (50% lightning) mitigated by 20% penetration -> 70% damage dealt.
     let pen_build = BuildSpec {
@@ -367,9 +319,9 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         },
         ..Default::default()
     };
-    let rp = eval_build(pen_build, &[MetricId::CombinedDps]);
+    let rp = eval_build(pen_build, &[CombinedDps]);
     assert!(rp.complete);
-    approx(rp.metrics[&MetricId::CombinedDps], 70.0, 1e-9);
+    approx(rp.metrics[&CombinedDps], 70.0, 1e-9);
 
     // 3. Life regen: 1000 life * (120%/min = 2%/s) * (1 + 50% inc) = 30/s.
     //    Evade vs lvl 90 monster accuracy (2821): 95 * 5000 / (5000 + 4 * 2821) = 29.169737%.
@@ -389,8 +341,8 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         },
         ..Default::default()
     };
-    let rr = eval_build(regen_build, &[MetricId::LifeRegen, MetricId::EvadeChance]);
+    let rr = eval_build(regen_build, &[LifeRegen, EvadeChance]);
     assert!(rr.complete);
-    approx(rr.metrics[&MetricId::LifeRegen], 30.0, 1e-6);
-    approx(rr.metrics[&MetricId::EvadeChance], 29.1697371653, 1e-6);
+    approx(rr.metrics[&LifeRegen], 30.0, 1e-6);
+    approx(rr.metrics[&EvadeChance], 29.1697371653, 1e-6);
 }

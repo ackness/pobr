@@ -7,16 +7,20 @@ use pobr_core::{
     SlotKind,
 };
 
-fn load_pack() -> GamePack {
-    let path =
-        env::var("POBR_NEXT_PACK").expect("POBR_NEXT_PACK must point to compiled game-pack.json");
-    let bytes = fs::read(&path).expect("read compiled game-pack");
-    GamePack::from_json_slice(&bytes).expect("parse GamePack")
+pub mod common;
+
+fn load_pack() -> std::sync::Arc<GamePack> {
+    common::load_pack().expect("POBR_NEXT_PACK")
+}
+
+fn locale(id: &str) -> LocalePack {
+    let path = env::var(id).expect(id);
+    LocalePack::from_json_slice(&fs::read(path).expect(id)).expect(id)
 }
 
 #[test]
 fn pack_lookups_are_independent_of_input_order() {
-    let mut pack = load_pack();
+    let mut pack = (*load_pack()).clone();
     let node = pack.passives[0].clone();
     let item = pack.base_items[0].clone();
     let modifier = pack.mods[0].clone();
@@ -120,18 +124,12 @@ fn m1_full_domains_and_referential_integrity() {
 #[test]
 fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     let pack = load_pack();
-    let en = LocalePack::from_json_slice(
-        &fs::read(env::var("POBR_NEXT_LOCALE_EN").expect("POBR_NEXT_LOCALE_EN")).expect("read en"),
-    )
-    .expect("parse en");
-    let tw = LocalePack::from_json_slice(
-        &fs::read(env::var("POBR_NEXT_LOCALE_TW").expect("POBR_NEXT_LOCALE_TW")).expect("read tw"),
-    )
-    .expect("parse tw");
-    let cn = LocalePack::from_json_slice(
-        &fs::read(env::var("POBR_NEXT_LOCALE_CN").expect("POBR_NEXT_LOCALE_CN")).expect("read cn"),
-    )
-    .expect("parse cn");
+    let [en, tw, cn] = [
+        "POBR_NEXT_LOCALE_EN",
+        "POBR_NEXT_LOCALE_TW",
+        "POBR_NEXT_LOCALE_CN",
+    ]
+    .map(locale);
 
     // Honest realm metadata: international facts must never be mislabeled as china.
     for locale in [&en, &tw, &cn] {
@@ -192,9 +190,7 @@ fn planner_v1_ids_hints_and_invalid_files() {
     use pobr_core::{BuildDocument, export_planner_file, import_planner_file};
     use serde_json::json;
     let pack = load_pack();
-    let en =
-        LocalePack::from_json_slice(&fs::read(env::var("POBR_NEXT_LOCALE_EN").unwrap()).unwrap())
-            .unwrap();
+    let en = locale("POBR_NEXT_LOCALE_EN");
     let source = json!({
         "name":"Test","author":"A","link":"https://example.org","description":"笔记","ascendancy":"Witch1",
         "passives":["lightning14",{"id":"duelist_class_start14_","weapon_set":2,"additional_text":"Attribute: dex","level_interval":[2,9]}],

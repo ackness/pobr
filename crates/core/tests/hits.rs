@@ -5,8 +5,8 @@ pub mod common;
 use MetricId::*;
 use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
-    approx_strict as approx, assert_rejected, eval_build, eval_pack, item_pkt, load_pack,
-    passive_pkt,
+    approx_strict as approx, assert_reason, assert_rejected, eval_build, eval_pack, item_pkt,
+    load_pack, passive_pkt,
 };
 use pobr_core::{
     BuildSpec, ConditionKey, DamageType, EvalReport, MetricId, ScenarioInput, ScenarioVar,
@@ -522,7 +522,7 @@ fn m2_unknown_packless_and_invalid_inputs_fail_closed() {
 
     // Without pack: unresolved pack refs must also fail closed (missing_game_pack).
     let rep_no_pack = eval_build(build, &[CombinedDps]);
-    assert_rejected(&rep_no_pack, |u| u.reason == "missing_game_pack");
+    assert_reason(&rep_no_pack, "missing_game_pack");
 
     // Negative / NaN multipliers fail closed.
     let bad = BuildSpec {
@@ -1163,7 +1163,7 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         ..spark.clone()
     });
     let rbase = hit(spark);
-    assert_rejected(&rcc, |u| u.reason == "inapplicable_support");
+    assert_reason(&rcc, "inapplicable_support");
     approx(rcc.metrics[&MainHandAvgHit], rbase.metrics[&MainHandAvgHit]);
 }
 
@@ -1299,7 +1299,7 @@ fn codex_audit_regressions() {
     // #10 Unexecuted combat bindings fail closed; PhysTakenAs executes honestly.
     let unexec = passive_build("proj", &[("number_of_additional_projectiles", 2.0)]);
     let ru = eval_build(unexec, &[ProjectileCount]);
-    assert_rejected(&ru, |u| u.reason == "unexecuted_mod_key");
+    assert_reason(&ru, "unexecuted_mod_key");
 
     let mut shift = passive_build(
         "shift",
@@ -1349,7 +1349,6 @@ fn codex_audit_regressions() {
         assert_metrics(rb, [(MainHandAvgHit, expected)]);
     }
 
-    // Pack-backed Codex regressions (#1, #3, #6, #7, #12).
     let Some(pack) = load_pack() else {
         return;
     };
@@ -1413,7 +1412,7 @@ fn codex_audit_regressions() {
         ..Default::default()
     };
     let r_enf = eval_pack(&pack, enf.clone(), &[CombinedDps]);
-    assert_rejected(&r_enf, |u| u.reason == "unmodeled_curse_stat");
+    assert_reason(&r_enf, "unmodeled_curse_stat");
 
     enf.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
     let cursed = eval_pack(&pack, enf, &[Ehp, MaxLife]);
@@ -1664,16 +1663,16 @@ fn codex_recheck_regressions() {
         skill_set_index: 255,
         ..skill("GasArrowPlayer", 20)
     });
-    assert_rejected(&bad_set, |u| u.reason == "unknown_skill_set_index");
+    assert_reason(&bad_set, "unknown_skill_set_index");
 
     let empty_pkt_pack = dps(BuildSpec {
         packets: vec![passive_pkt("empty_user_pkt", &[])],
         ..skill(bolt, 20)
     });
-    assert_rejected(&empty_pkt_pack, |u| u.reason == "empty_packet");
+    assert_reason(&empty_pkt_pack, "empty_packet");
 
-    // Codex 373c3d0a #3: TransiencePlayer Lv20 applies +17% CDR & +8% skill speed (350 -> 378 DPS, complete);
-    //                    FulminationPlayer fails closed with unmodeled_buff_stat.
+    // TransiencePlayer Lv20 applies +17% CDR & +8% skill speed (350 -> 378 DPS, complete);
+    // FulminationPlayer fails closed with unmodeled_buff_stat.
     let buffed_bolt = |buff: &str| BuildSpec {
         active_buffs: vec![level_20(buff)],
         ..skill(bolt, 20)
@@ -1694,23 +1693,22 @@ fn codex_recheck_regressions() {
     );
 
     let r_fulm = dps(buffed_bolt("FulminationPlayer"));
-    assert_rejected(&r_fulm, |u| u.reason == "unmodeled_buff_stat");
+    assert_reason(&r_fulm, "unmodeled_buff_stat");
 
-    // Codex 373c3d0a #5: Non-support skill in linked_supports (`MeleeAtAnimationSpeedFire`) must fail closed
-    //                    and NEVER apply its 40% phys->fire conversion to player.
+    // Non-support skill in linked_supports (`MeleeAtAnimationSpeedFire`) must fail closed
+    // and NEVER apply its 40% phys->fire conversion to player.
     let mut nonsup = physical(1000.0);
     nonsup
         .linked_supports
         .push("MeleeAtAnimationSpeedFire".into());
     nonsup.scenario.enemy_resists = [0.0, 75.0, 0.0, 0.0, 0.0];
     let r_nonsup = dps(nonsup);
-    assert!(!r_nonsup.complete);
     approx(r_nonsup.metrics[&CombinedDps], 1000.0);
     assert_rejected(&r_nonsup, |u| {
         u.reason == "non_support_linked_skill" && u.stat_id == "MeleeAtAnimationSpeedFire"
     });
 
-    // Codex 15200e9c #4 (core): TransiencePlayer quality 20 adds +5% CDR (22% vs 17% at Q0).
+    // TransiencePlayer quality 20 adds +5% CDR (22% vs 17% at Q0).
     let mut trans = physical(100.0);
     trans.skill_cooldown_ms = Some(6000.0);
     trans.active_buffs.push(level_20("TransiencePlayer"));
@@ -1727,8 +1725,8 @@ fn codex_recheck_regressions() {
         r_tq20.metrics[&CombinedAps]
     );
 
-    // Codex 0f0597eb #7: Non-defence local shield stats containing `armour_`
-    //                    (`local_apply_X_armour_break_on_hit`) must NOT inflate shield armour damage.
+    // Non-defence local shield stats containing `armour_`
+    // (`local_apply_X_armour_break_on_hit`) must NOT inflate shield armour damage.
     let r_sh0 = dps(shield_wall());
     let r_sh1 = dps(BuildSpec {
         packets: vec![local_off_hand(
@@ -1748,17 +1746,16 @@ fn codex_recheck_regressions() {
     let r_sh_slammed = dps(sh_slammed);
     approx(r_sh_slammed.metrics[&CombinedDps], 634.5);
 
-    // Codex 15200e9c #6: Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
-    //                    active `skill_level` must fail closed and NEVER boost DPS.
+    // Support skill (`SupportAddedChaosDamagePlayer`) masquerading as
+    // active `skill_level` must fail closed and NEVER boost DPS.
     let r_sup_active = dps(BuildSpec {
         skill_level: Some(("SupportAddedChaosDamagePlayer".into(), 1)),
         ..physical(1000.0)
     });
-    assert!(!r_sup_active.complete);
     approx(r_sup_active.metrics[&CombinedDps], 1000.0);
-    assert_rejected(&r_sup_active, |u| u.reason == "support_as_active_skill");
+    assert_reason(&r_sup_active, "support_as_active_skill");
 
-    // Codex 15200e9c #8: Single off-hand weapon build must report MainHandAvgHit = 0 (not off-hand's 150).
+    // Single off-hand weapon build must report MainHandAvgHit = 0 (not off-hand's 150).
     let off_only = BuildSpec {
         weapons: vec![weapon(WeaponOff, 100.0, 100.0)],
         packets: vec![local_off_hand("oh_phys", "local_physical_damage_+%", 50.0)],
@@ -1773,8 +1770,8 @@ fn codex_recheck_regressions() {
         ],
     );
 
-    // Codex 373c3d0a #6: Local weapon mods on missing WeaponOff fail closed and NEVER grant bleed/phys;
-    //                    dual-wielding keeps local bleed isolated to the owning weapon hand.
+    // Local weapon mods on missing WeaponOff fail closed and NEVER grant bleed/phys;
+    // dual-wielding keeps local bleed isolated to the owning weapon hand.
     for stat in ["local_chance_to_bleed_on_hit_%", "local_physical_damage_+%"] {
         let ghost = BuildSpec {
             packets: vec![local_off_hand(&format!("ghost_oh:{stat}"), stat, 25.0)],

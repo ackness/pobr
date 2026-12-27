@@ -2,13 +2,11 @@
 
 pub mod common;
 use MetricId::*;
-use common::{assert_rejected, eval_build, eval_pack, load_pack, nonlocal_pkt, passive_pkt};
+use common::{
+    approx, assert_reason, assert_rejected, eval_build, eval_pack, load_pack, nonlocal_pkt,
+    passive_pkt,
+};
 use pobr_core::{BuildSpec, MetricId, MinionSpec, ScenarioInput, SourceDomain, SupportSpec};
-
-#[track_caller]
-fn approx(actual: f64, expected: f64) {
-    common::approx_eps(actual, expected, 1e-6);
-}
 
 #[test]
 fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
@@ -261,7 +259,7 @@ fn codex_minion_and_pack_validation_regressions() {
         ..Default::default()
     };
     let r_pl = eval_build(packless, &[MinionDps]);
-    assert_rejected(&r_pl, |u| u.reason == "missing_game_pack");
+    assert_reason(&r_pl, "missing_game_pack");
 
     // #13 Unknown variety & out-of-bounds skill_idx fail closed;
     // #17 Overflowing resists [i32::MAX, 1, 1, 0] rejected on JSON load AND never panics in-memory.
@@ -350,15 +348,7 @@ fn codex_minion_and_pack_validation_regressions() {
             },
             &[MinionDps],
         );
-        assert!(!r.complete, "expected incomplete for {m_id} idx={sk_idx}");
-        assert!(
-            r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == want_reason),
-            "expected {want_reason}, got {:?}",
-            r.coverage_gate.unsupported
-        );
+        assert_reason(&r, want_reason);
     }
 
     // #9 Real pack: RaiseZombiePlayer accepts SupportMeleePhysicalDamagePlayer & SupportBrutalityPlayerThree
@@ -397,19 +387,13 @@ fn codex_minion_and_pack_validation_regressions() {
         ..Default::default()
     };
 
-    // Codex re-check #3 & #9 regressions on real 1.0.1.2.2 pack.
     // #9 Empty minion ID -> unknown_minion_variety; ambiguous prefix "Raised" -> ambiguous_minion_variety.
     for (mid, want) in [
         ("", "unknown_minion_variety"),
         ("Raised", "ambiguous_minion_variety"),
     ] {
         let r = eval_pack(&pack, spectre(mid, 1), &[MinionDps]);
-        assert!(!r.complete, "minion `{mid}` must fail closed");
-        assert!(
-            r.coverage_gate.unsupported.iter().any(|u| u.reason == want),
-            "expected {want} for `{mid}`, got {:?}",
-            r.coverage_gate.unsupported
-        );
+        assert_reason(&r, want);
     }
 
     // #3a ForsakenSon skill 5 (MPWForsakenSonRubbleToss) has base_deal_no_damage -> 0 MinionDps.
@@ -417,7 +401,7 @@ fn codex_minion_and_pack_validation_regressions() {
     approx(r_rubble.metrics[&MinionDps], 0.0);
 
     // #3b ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed with exact
-    //     unexecuted conversion stat AND never pollutes player DPS (Codex 373c3d0a #1).
+    //     unexecuted conversion stat AND never pollutes player DPS.
     let r_fs1 = eval_pack(&pack, spectre(FORSAKEN_SON, 1), &[MinionDps]);
     assert!(!r_fs1.complete);
     assert!(
@@ -458,7 +442,7 @@ fn codex_minion_and_pack_validation_regressions() {
             && u.reason == "unexecuted_mod_key"
     });
 
-    // Codex 373c3d0a #7: Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
+    // Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
     for mid in ["Missing", "", "Raised"] {
         let r_conf = eval_pack(
             &pack,
@@ -473,14 +457,10 @@ fn codex_minion_and_pack_validation_regressions() {
             },
             &[MinionDps],
         );
-        assert!(
-            !r_conf.complete,
-            "conflicting minion + active_minion `{mid}` must fail closed"
-        );
-        assert_rejected(&r_conf, |u| u.reason == "conflicting_minion_spec");
+        assert_reason(&r_conf, "conflicting_minion_spec");
     }
 
-    // Codex 373c3d0a #2: Unexecuted AlliesInPresence stats fail closed on minion builds.
+    // Unexecuted AlliesInPresence stats fail closed on minion builds.
     for stat in [
         "allies_in_presence_accuracy_rating",
         "allies_in_presence_life_regeneration_rate_per_minute",
@@ -494,7 +474,6 @@ fn codex_minion_and_pack_validation_regressions() {
             },
             &[MinionDps],
         );
-        assert!(!r_ally.complete, "{stat} must fail closed");
         assert_rejected(&r_ally, |u| {
             u.reason == "unexecuted_mod_key" && u.stat_id == stat
         });
@@ -524,10 +503,10 @@ fn codex_minion_and_pack_validation_regressions() {
         .push("SupportProjectileDecelerationPlayer".into());
     let r_ar1 = eval_pack(&pack, archer_sp, &[MinionDps]);
     approx(r_ar1.metrics[&MinionDps], r_ar0.metrics[&MinionDps] * 1.10);
-    assert_rejected(&r_ar1, |u| u.reason == "unexecuted_mod_key");
+    assert_reason(&r_ar1, "unexecuted_mod_key");
 
-    // Codex 15200e9c #1: deals_no_damage skill + minion + SupportAddedChaosDamagePlayer
-    //                    must fail closed with unexecuted_mod_key (both Verisium & Spectre).
+    // deals_no_damage skill + minion + SupportAddedChaosDamagePlayer
+    // must fail closed with unexecuted_mod_key (both Verisium & Spectre).
     for sk in ["VerisiumManifestationPlayer", "SummonSpectrePlayer"] {
         let r_no_dmg_sup = eval_pack(
             &pack,
@@ -539,19 +518,14 @@ fn codex_minion_and_pack_validation_regressions() {
             },
             &[MinionDps],
         );
-        assert!(!r_no_dmg_sup.complete, "{sk} + AddedChaos must fail closed");
-        assert!(
-            r_no_dmg_sup.coverage_gate.unsupported.iter().any(|u| {
-                u.reason == "unexecuted_mod_key"
-                    && u.stat_id == "non_skill_base_all_damage_%_to_gain_as_chaos"
-            }),
-            "expected unexecuted_mod_key for {sk}, got {:?}",
-            r_no_dmg_sup.coverage_gate.unsupported
-        );
+        assert_rejected(&r_no_dmg_sup, |u| {
+            u.reason == "unexecuted_mod_key"
+                && u.stat_id == "non_skill_base_all_damage_%_to_gain_as_chaos"
+        });
     }
 
-    // Codex 15200e9c #2: Support matching ONLY minion (AnchoriteMother Spell) must NOT leak
-    //                    global_cannot_crit onto non-Spell player skill (MeleePlayer).
+    // Support matching ONLY minion (AnchoriteMother Spell) must NOT leak
+    // global_cannot_crit onto non-Spell player skill (MeleePlayer).
     let r_iso = eval_pack(
         &pack,
         BuildSpec {
@@ -571,8 +545,8 @@ fn codex_minion_and_pack_validation_regressions() {
     approx(r_iso.metrics[&CritChance], 1.0);
     approx(r_iso.metrics[&CombinedDps], 6240.0);
 
-    // Codex 15200e9c #3: Multi-element minion spell (GoblinGiantBoss skill 8: Phys + Lightning,
-    //                    12500ms cooldown) responds to BOTH resists AND honors cooldown APS.
+    // Multi-element minion spell (GoblinGiantBoss skill 8: Phys + Lightning,
+    // 12500ms cooldown) responds to BOTH resists AND honors cooldown APS.
     let goblin = |res: [f64; 5]| {
         eval_pack(
             &pack,
@@ -614,7 +588,7 @@ fn codex_minion_and_pack_validation_regressions() {
         g_phys90.metrics[&MinionDps]
     );
 
-    // Codex 15200e9c #7: Out-of-range raw minion levels (0 and 999) must fail closed, never clamp.
+    // Out-of-range raw minion levels (0 and 999) must fail closed, never clamp.
     for bad_lvl in [0u16, 999] {
         let r_bad = eval_pack(
             &pack,
@@ -624,15 +598,11 @@ fn codex_minion_and_pack_validation_regressions() {
             },
             &[MinionDps],
         );
-        assert!(
-            !r_bad.complete,
-            "raw minion level {bad_lvl} must fail closed"
-        );
-        assert_rejected(&r_bad, |u| u.reason == "unknown_minion_level_scaling");
+        assert_reason(&r_bad, "unknown_minion_level_scaling");
     }
 
-    // Codex 616a0603 #2a: Dual-matching support (MeleePlayer + SkeletonArcher both have Hit)
-    //                     must fail closed when minion side does not execute ConvertOrGain / DamageMax.
+    // Dual-matching support (MeleePlayer + SkeletonArcher both have Hit)
+    // must fail closed when minion side does not execute ConvertOrGain / DamageMax.
     for (sup_id, want_stat) in [
         (
             "SupportAddedChaosDamagePlayer",
@@ -665,7 +635,7 @@ fn codex_minion_and_pack_validation_regressions() {
         );
     }
 
-    // Codex 616a0603 #4: Minion elemental damage respects enemy_exposures identically to enemy_resists.
+    // Minion elemental damage respects enemy_exposures identically to enemy_resists.
     let eval_exp = |res: [f64; 5], exp: [f64; 5]| {
         eval_pack(
             &pack,

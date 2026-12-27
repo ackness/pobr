@@ -1,9 +1,9 @@
-//! E3 verification: all 9 Codex stress mechanics + eval_batch isolation & coverage honesty.
+//! E3 mechanics, batch isolation and coverage gates.
 
 pub mod common;
 use common::{approx_strict as approx, eval_build, item_pkt};
 use pobr_core::{
-    BuildPatch, BuildSpec, ConditionKey, DualWieldMode, MetricId, ScenarioInput, ScenarioVar,
+    BuildPatch, BuildSpec, ConditionKey, DualWieldMode, MetricId::*, ScenarioInput, ScenarioVar,
     Session, SkillSetInput, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatOrigin,
     TriggerSpec, WeaponSpec,
 };
@@ -54,9 +54,9 @@ fn e3_case1_local_vs_global_attack_speed_and_hand_isolation() {
         ],
         ..Default::default()
     };
-    let rep = eval_build(build, &[MetricId::CombinedAps]);
+    let rep = eval_build(build, &[CombinedAps]);
     // MH = 1.2 * 1.1 = 1.32, OH = 1.0 * 1.1 = 1.10 -> simultaneous mean = 1.21
-    approx(rep.metrics[&MetricId::CombinedAps], 1.21);
+    approx(rep.metrics[&CombinedAps], 1.21);
     assert!(rep.complete);
 }
 
@@ -72,15 +72,11 @@ fn e3_case2_dual_wield_alternating_vs_simultaneous_cadence() {
             weapons: weapons.clone(),
             ..Default::default()
         },
-        &[
-            MetricId::MainHandAps,
-            MetricId::OffHandAps,
-            MetricId::CombinedAps,
-        ],
+        &[MainHandAps, OffHandAps, CombinedAps],
     );
-    approx(alt.metrics[&MetricId::MainHandAps], 0.75);
-    approx(alt.metrics[&MetricId::OffHandAps], 0.75);
-    approx(alt.metrics[&MetricId::CombinedAps], 1.50);
+    approx(alt.metrics[&MainHandAps], 0.75);
+    approx(alt.metrics[&OffHandAps], 0.75);
+    approx(alt.metrics[&CombinedAps], 1.50);
 
     let sim = eval_build(
         BuildSpec {
@@ -88,9 +84,9 @@ fn e3_case2_dual_wield_alternating_vs_simultaneous_cadence() {
             weapons,
             ..Default::default()
         },
-        &[MetricId::CombinedAps],
+        &[CombinedAps],
     );
-    approx(sim.metrics[&MetricId::CombinedAps], 2.00);
+    approx(sim.metrics[&CombinedAps], 2.00);
 }
 
 #[test]
@@ -103,8 +99,8 @@ fn e3_case3_dual_wield_poison_cap_competition() {
             ],
             ..Default::default()
         };
-        let report = eval_build(build, &[MetricId::PoisonDps]);
-        approx(report.metrics[&MetricId::PoisonDps], expected);
+        let report = eval_build(build, &[PoisonDps]);
+        approx(report.metrics[&PoisonDps], expected);
     }
 }
 
@@ -119,9 +115,9 @@ fn e3_case4_server_tick_cooldown_quantization_and_shared_competition() {
             }],
             ..Default::default()
         },
-        &[MetricId::TotalTriggerRate],
+        &[TotalTriggerRate],
     );
-    approx(single.metrics[&MetricId::TotalTriggerRate], 1.0 / 0.132);
+    approx(single.metrics[&TotalTriggerRate], 1.0 / 0.132);
 
     let shared = eval_build(
         BuildSpec {
@@ -139,16 +135,15 @@ fn e3_case4_server_tick_cooldown_quantization_and_shared_competition() {
             ],
             ..Default::default()
         },
-        &[MetricId::TotalTriggerRate],
+        &[TotalTriggerRate],
     );
-    approx(shared.metrics[&MetricId::TotalTriggerRate], 10.0);
+    approx(shared.metrics[&TotalTriggerRate], 10.0);
     approx(shared.trigger_rates["spark"], 5.0);
     approx(shared.trigger_rates["arc"], 5.0);
 }
 
 #[test]
 fn e3_case5_chaos_double_es_loss_and_exemption() {
-    use MetricId::{ChaosEsAbsorbed, ChaosLifeTaken};
     for (exempt, absorbed, taken) in [(false, 50.0, 50.0), (true, 100.0, 0.0)] {
         let build = BuildSpec {
             base_es: 100.0,
@@ -183,65 +178,22 @@ fn e3_case6_frostfire_grouped_additive_more_and_guard_cases() {
         ..Default::default()
     };
     let sess = Session::open(build).unwrap();
-    let batch = sess
-        .eval_batch(
-            &[
-                vec![
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EffectiveMode,
-                        active: true,
-                    },
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EnemyFrozen,
-                        active: true,
-                    },
-                    BuildPatch::SetScenarioVar {
-                        var: ScenarioVar::FreezeConsumed,
-                        value: 1.0,
-                    },
-                ],
-                vec![
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EffectiveMode,
-                        active: true,
-                    },
-                    BuildPatch::SetScenarioVar {
-                        var: ScenarioVar::FreezeConsumed,
-                        value: 1.0,
-                    },
-                ],
-                vec![
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EffectiveMode,
-                        active: true,
-                    },
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EnemyFrozen,
-                        active: true,
-                    },
-                    BuildPatch::SetScenarioVar {
-                        var: ScenarioVar::FreezeConsumed,
-                        value: 1.5,
-                    },
-                ],
-                vec![
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EffectiveMode,
-                        active: true,
-                    },
-                    BuildPatch::SetCondition {
-                        condition: ConditionKey::EnemyFrozen,
-                        active: true,
-                    },
-                    BuildPatch::SetScenarioVar {
-                        var: ScenarioVar::FreezeConsumed,
-                        value: 0.0,
-                    },
-                ],
-            ],
-            &[MetricId::IgniteMult, MetricId::IgniteDps],
-        )
-        .unwrap();
+    let patches = [(true, 1.), (false, 1.), (true, 1.5), (true, 0.)].map(|(frozen, value)| {
+        let enable = |condition| BuildPatch::SetCondition {
+            condition,
+            active: true,
+        };
+        let mut row = vec![enable(ConditionKey::EffectiveMode)];
+        if frozen {
+            row.push(enable(ConditionKey::EnemyFrozen));
+        }
+        row.push(BuildPatch::SetScenarioVar {
+            var: ScenarioVar::FreezeConsumed,
+            value,
+        });
+        row
+    });
+    let batch = sess.eval_batch(&patches, &[IgniteMult, IgniteDps]).unwrap();
     approx(batch.metric(0, 0), 1.50);
     approx(batch.metric(0, 1), 150.0);
     approx(batch.metric(1, 0), 1.00);
@@ -261,12 +213,9 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
         ..Default::default()
     };
 
-    let zero = eval_build(
-        base.clone(),
-        &[MetricId::ProjectileCount, MetricId::CombinedDps],
-    );
-    approx(zero.metrics[&MetricId::ProjectileCount], 0.0);
-    approx(zero.metrics[&MetricId::CombinedDps], 0.0);
+    let zero = eval_build(base.clone(), &[ProjectileCount, CombinedDps]);
+    approx(zero.metrics[&ProjectileCount], 0.0);
+    approx(zero.metrics[&CombinedDps], 0.0);
 
     let with_dot = eval_build(
         BuildSpec {
@@ -276,9 +225,9 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
             },
             ..base.clone()
         },
-        &[MetricId::ProjectileCount],
+        &[ProjectileCount],
     );
-    approx(with_dot.metrics[&MetricId::ProjectileCount], 2.0);
+    approx(with_dot.metrics[&ProjectileCount], 2.0);
 
     let no_poison = eval_build(
         BuildSpec {
@@ -289,9 +238,9 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
             },
             ..base.clone()
         },
-        &[MetricId::ProjectileCount],
+        &[ProjectileCount],
     );
-    approx(no_poison.metrics[&MetricId::ProjectileCount], 1.0);
+    approx(no_poison.metrics[&ProjectileCount], 1.0);
 
     let panel = eval_build(
         BuildSpec {
@@ -301,9 +250,9 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
             },
             ..base
         },
-        &[MetricId::ProjectileCount],
+        &[ProjectileCount],
     );
-    approx(panel.metrics[&MetricId::ProjectileCount], 1.0);
+    approx(panel.metrics[&ProjectileCount], 1.0);
 }
 
 #[test]
@@ -330,14 +279,14 @@ fn e3_case8_rally_cross_actor_snapshot_reads_settled_main_hand_only() {
     let rep = eval_build(
         build,
         &[
-            MetricId::MainHandAvgHit,
-            MetricId::AllyInPresenceBonusDamage,
-            MetricId::AllyOutOfPresenceBonusDamage,
+            MainHandAvgHit,
+            AllyInPresenceBonusDamage,
+            AllyOutOfPresenceBonusDamage,
         ],
     );
-    approx(rep.metrics[&MetricId::MainHandAvgHit], 150.0);
-    approx(rep.metrics[&MetricId::AllyInPresenceBonusDamage], 30.0);
-    approx(rep.metrics[&MetricId::AllyOutOfPresenceBonusDamage], 0.0);
+    approx(rep.metrics[&MainHandAvgHit], 150.0);
+    approx(rep.metrics[&AllyInPresenceBonusDamage], 30.0);
+    approx(rep.metrics[&AllyOutOfPresenceBonusDamage], 0.0);
 }
 
 #[test]
@@ -359,7 +308,7 @@ fn e3_case9_blood_nova_subset_ignored_filters_inherited_but_preserves_authored()
         }),
         ..Default::default()
     };
-    let rep = eval_build(build, &[MetricId::CombinedDps]);
+    let rep = eval_build(build, &[CombinedDps]);
     assert_eq!(
         rep.active_skill_stats
             .get("active_skill_base_radius_+_metres"),
@@ -398,7 +347,7 @@ fn e3_eval_batch_propagates_incomplete_gate_without_polluting_neighbors() {
                     packet: item_pkt("clean2", SlotKind::Jewellery, &[("damage_+%", 20.0, false)]),
                 }],
             ],
-            &[MetricId::CombinedDps],
+            &[CombinedDps],
         )
         .unwrap();
     assert_eq!(batch.complete, vec![true, false, true]);
@@ -419,7 +368,7 @@ fn skill_batches_project_hits_separately_and_keep_source_slots_on_the_baseline()
         ..Default::default()
     })
     .unwrap();
-    let metrics = [MetricId::HitDps, MetricId::PoisonDps, MetricId::CombinedDps];
+    let metrics = [HitDps, PoisonDps, CombinedDps];
     let report = session.eval_with_sources(&metrics);
     approx(report.source_stats["ring"][0].value, 50.0);
     let skill = serde_json::from_str(r#"{"op":"set_skill_group","skill_level":["Test",20],"skill_quality":5,"skill_set_index":1,"linked_supports":["A"],"linked_support_levels":[["A",2]],"has_squire":false}"#).unwrap();

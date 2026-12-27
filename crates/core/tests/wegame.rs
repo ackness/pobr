@@ -1,16 +1,16 @@
+pub mod common;
 use std::env;
 use std::fs;
 use std::sync::Arc;
 
-use pobr_core::{ClipboardDecoder, GamePack, LocalePack, MetricId, Session, import_wegame_json};
+use pobr_core::{ClipboardDecoder, GamePack, LocalePack, MetricId::*, Session, import_wegame_json};
 
 fn load_pack_and_zh() -> Option<(Arc<GamePack>, LocalePack, ClipboardDecoder)> {
-    let pack_path = env::var("POBR_NEXT_PACK").ok()?;
+    let pack = common::load_pack()?;
     let cn_path = env::var("POBR_NEXT_LOCALE_CN").ok()?;
-    let pack = GamePack::from_json_slice(&fs::read(pack_path).unwrap()).unwrap();
     let zh = LocalePack::from_json_slice(&fs::read(cn_path).unwrap()).unwrap();
     let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[&zh]).unwrap();
-    Some((Arc::new(pack), zh, dec))
+    Some((pack, zh, dec))
 }
 
 #[test]
@@ -149,21 +149,21 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
     let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
         .unwrap()
         .eval(&[
-            MetricId::Spirit,
-            MetricId::FireRes,
-            MetricId::ColdRes,
-            MetricId::LightningRes,
-            MetricId::BlockChance,
-            MetricId::CombinedDps,
+            Spirit,
+            FireRes,
+            ColdRes,
+            LightningRes,
+            BlockChance,
+            CombinedDps,
         ]);
     // 160 rolled Spirit on Chronal Sceptre (local_spirit_+% deduplicated; campaign +100 Spirit comes from quest nodes)
-    assert!((rep.metrics[&MetricId::Spirit] - 160.0).abs() < 1e-6);
+    assert!((rep.metrics[&Spirit] - 160.0).abs() < 1e-6);
     // -60 penalty + 38 shield + 5 Ngamahu fire tattoo = -17%
-    assert!((rep.metrics[&MetricId::FireRes] - (-17.0)).abs() < 1e-6);
-    assert!((rep.metrics[&MetricId::ColdRes] - (-36.0)).abs() < 1e-6);
-    assert!((rep.metrics[&MetricId::LightningRes] - (-38.0)).abs() < 1e-6);
-    assert!(rep.metrics[&MetricId::BlockChance] >= 28.0);
-    assert!(rep.metrics[&MetricId::CombinedDps] > 0.0);
+    assert!((rep.metrics[&FireRes] - (-17.0)).abs() < 1e-6);
+    assert!((rep.metrics[&ColdRes] - (-36.0)).abs() < 1e-6);
+    assert!((rep.metrics[&LightningRes] - (-38.0)).abs() < 1e-6);
+    assert!(rep.metrics[&BlockChance] >= 28.0);
+    assert!(rep.metrics[&CombinedDps] > 0.0);
 }
 
 #[test]
