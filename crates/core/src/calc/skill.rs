@@ -82,10 +82,6 @@ impl super::StatSnapshot {
             let repeat = p.flag(F::RepeatFinalStrike, ctx);
             out.insert("consecutive_final_strikes".into(), 1. + f64::from(repeat));
         }
-        let echo = p.base(K::EchoChance, ctx).clamp(0., 100.);
-        if echo > 0. {
-            out.insert("echo_chance_pct".into(), echo);
-        }
         let interval = p.base(K::AncestralInterval, ctx);
         let uses = p.base(K::AncestralUses, ctx);
         let timed = interval > 0. && uses >= 1.;
@@ -134,6 +130,26 @@ impl super::StatSnapshot {
 }
 
 impl ModView<'_> {
+    pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
+        let chance = self.base(K::EchoChance, ctx).clamp(0., 100.);
+        if chance > 0. {
+            put("echo_chance_pct", chance);
+        }
+        if !ctx.matches(T::SPELL | T::CASCADABLE, T::NONE) {
+            return 0.;
+        }
+        // A chance to echo does not establish an additional echo beyond a fixed count.
+        let echoes = self.base(K::SpellEchoes, ctx).max(chance / 100.);
+        if echoes > 0. {
+            put("spell_echoes", echoes);
+            put(
+                "echo_area_mult",
+                100. * self.mult(K::AreaOfEffect, ctx | T::ECHO),
+            );
+        }
+        echoes
+    }
+
     pub(super) fn mana_context(self, ctx: T) -> T {
         if ctx.matches(T::SPELL, T::NONE)
             || (ctx.matches(T::ATTACK, T::NONE) && self.flag(F::ArchmageAttacks, ctx))

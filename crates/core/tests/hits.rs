@@ -933,6 +933,25 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     approx(r.metrics[&CombinedAps], 1. / 6.006);
     approx(r.metrics[&CooldownUses], 3.);
     approx(r.buff_stats[curse]["interval_seconds"], 2.);
+    let metrics = [CombinedAps, HitDps, MainHandAvgHit, AreaOfEffect];
+    for (support, casts, echoes, area) in [
+        (Some("SupportZarokhsRefrainPlayer"), 1. / 5.016, 3., 140.),
+        (Some("SupportSpellEchoPlayer"), 0.7 / 2.4, 1., 140.),
+        (None, 1. / 2.4, 0.1, 100.),
+    ] {
+        let mut b = skill("CometPlayer", 20);
+        b.skill_quality = 20;
+        b.linked_supports.extend(support.map(String::from));
+        let r = eval_pack(&pack, b, &metrics);
+        let speed = casts * (1. + echoes);
+        approx(r.metrics[&CombinedAps], casts);
+        approx(r.metrics[&HitDps], r.metrics[&MainHandAvgHit] * speed);
+        approx(r.metrics[&AreaOfEffect], 100.);
+        approx(r.skill_use["hit_rate"], speed);
+        approx(r.skill_use["echo_chance_pct"], 10.);
+        approx(r.skill_use["echo_area_mult"], area);
+        approx(r.skill_use["spell_echoes"], echoes);
+    }
     let wind = "SupportSecondWindPlayerThree";
     let mut b = skill("LightningBoltPlayer", 20);
     b.linked_supports = vec![expanse.into(), wind.into()];

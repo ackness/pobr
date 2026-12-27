@@ -289,12 +289,8 @@ pub(super) fn compute_ailments_dot(
     let mut poison_per_application: f64 = 0.;
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
-    for (hi, h) in hits.hands.iter().enumerate() {
-        let hand_aps = rates
-            .per_hand_aps
-            .get(hi)
-            .copied()
-            .unwrap_or(rates.combined_aps);
+    for (h, &aps) in hits.hands.iter().zip(&rates.per_hand_aps) {
+        let hand_aps = rates.hit_rate.unwrap_or(aps);
         let crit_on_hit = if h.hit.hit_chance > 0.0 {
             (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
         } else {
@@ -315,8 +311,7 @@ pub(super) fn compute_ailments_dot(
                 let flam_nc = raw_flam(avg_nc);
                 let flam_cr = raw_flam(avg_nc * h.hit.crit_mult);
                 let avg_flam = flam_nc * (1.0 - crit_on_hit) + flam_cr * crit_on_hit;
-                let eff_aps = build.hit_rate_override.unwrap_or(hand_aps);
-                let hit_rate = h.hit.hit_chance * eff_aps * hits.shotgun_mult.max(1.0);
+                let hit_rate = h.hit.hit_chance * hand_aps * hits.shotgun_mult.max(1.0);
                 let other_flam = avg_flam
                     * (hit_rate * c.base_flammability_duration * snap.debuff_duration - 1.0)
                         .max(0.0);

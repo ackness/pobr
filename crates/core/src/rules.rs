@@ -131,6 +131,8 @@ impl TagMask {
     pub const NORMAL_STRIKE: Self = Self(1 << 103);
     pub const FINAL_STRIKE: Self = Self(1 << 104);
     pub const EXPOSURE: Self = Self(1 << 105);
+    pub const CASCADABLE: Self = Self(1 << 106);
+    pub const ECHO: Self = Self(1 << 107);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -975,6 +977,7 @@ pub enum ModKey {
     ParryBoostCooldown,
     ParryBoostDuration,
     EchoChance,
+    SpellEchoes,
     RageRetention,
     RageDecay,
     RageLossDelay,

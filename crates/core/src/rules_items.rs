@@ -404,6 +404,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("mark_use_speed_+%", K::Speed, INC, TM::MARK),
         ("your_marks_spread_to_a_nearby_enemies_on_consume_%_chance", K::OnConsumeChance, PERCENT, TM::MARK),
         ("grenade_skill_cooldown_count_+", K::CooldownUses, FLAT, TM::GRENADE),
+        ("ascendancy_spell_deja_vu_skill_echo_chance_%", K::EchoChance, PERCENT, TM::SPELL | TM::CASCADABLE),
         ("added_cooldown_count_if_not_instant", K::CooldownUses, FLAT, TM::NONE),
         ("placing_traps_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::TRAP),
         ("base_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::MANA),

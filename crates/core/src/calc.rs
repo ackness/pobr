@@ -498,6 +498,7 @@ pub(crate) struct HandHit {
 #[derive(Debug, Clone)]
 pub(crate) struct Rates {
     pub combined_aps: f64,
+    hit_rate: Option<f64>,
     pub cooldown: skill::Cooldown,
     pub per_hand_aps: Vec<f64>,
     pub trigger_rates: BTreeMap<String, f64>,
@@ -551,7 +552,7 @@ impl Rates {
         build: &BuildSpec,
         hits: impl ExactSizeIterator<Item = f64>,
     ) -> f64 {
-        if let Some(rate) = build.hit_rate_override {
+        if let Some(rate) = self.hit_rate {
             return hits.sum::<f64>() * rate;
         }
         match (hits.len(), build.dual_wield_mode) {
@@ -654,10 +655,10 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut skill_use,
     );
-    let rates = stage4_rates(build, &actors, &snap, &hits);
+    let rates = stage4_rates(build, &actors, &snap, &hits, &mut skill_use);
     let average = std::array::from_fn(|i| {
         let dmg = hits.hands.iter().map(|h| h.hit.damaging_hit[i]);
-        rates.damage_per_second(build, dmg) / rates.combined_aps.max(1e-9)
+        rates.damage_per_second(build, dmg) / rates.hit_rate.unwrap_or(rates.combined_aps).max(1e-9)
     });
     let player = actors.mods.view(TargetSel::Player, &snap);
     let main = player.controls(ctx, average, true, &mut skill_use);
@@ -1521,6 +1522,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Bow" => TM::BOW,
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,
+            "Cascadable" => TM::CASCADABLE,
             "Triggered" => TM::TRIGGERED,
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
@@ -1996,6 +1998,7 @@ fn stage4_rates(
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hits: &HandHits,
+    row: &mut BTreeMap<String, f64>,
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = build_skill_ctx(build, hits.hands.first().map(|h| h.slot));
@@ -2090,8 +2093,18 @@ fn stage4_rates(
             trigger_rates.insert(id.to_owned(), r);
         }
     }
+    let echoes = p.echoes(skill_ctx, |k, v| {
+        row.insert(k.into(), v);
+    });
+    let hit_rate = build
+        .hit_rate_override
+        .or_else(|| (echoes > 0. && build.can_hit()).then_some(combined_aps * (1. + echoes)));
+    if let Some(rate) = hit_rate {
+        row.insert("hit_rate".into(), rate);
+    }
     Rates {
         cooldown,
+        hit_rate,
         combined_aps,
         per_hand_aps,
         trigger_rates,

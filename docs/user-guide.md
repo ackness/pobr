@@ -106,6 +106,8 @@ Fissures and branches are separate counts per use. Creating extra walls or waves
 
 For a random elemental gain, the average hit gives each element equal weight. Ailment and leech estimates use those mean amounts. Hand ranges use each melee weapon’s own local rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
 
+For a spell with echoes, **Average Hit** measures one impact and **Combined APS** counts casts. **Calcs** shows the echo area separately. Sustained damage assumes a stationary target remains in the area. A chance to echo supplies the expected count when no fixed echoes are granted. A fixed count takes precedence, and a skill with its own pulse rate keeps that rate.
+
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. **Calcs** uses the unrounded recharge interval to estimate life recovered when a skill goes on cooldown. Stored uses and repeating buffs do not multiply this recovery. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 
 PoB2 imports use the format’s default Pinnacle boss when a versioned configuration omits its boss setting. An explicit **No** overrides that default. The number of nearby rare or unique enemies is independent of the target. Magic, rare and unique targets reduce curse, exposure and slow effects by 15%, 30% and 50% respectively.

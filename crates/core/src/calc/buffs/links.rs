@@ -320,6 +320,7 @@ fn local_mod(
                 M::Base,
             ) => super::super::charges::grant_kind(set, pack).is_some(),
             (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
+            (K::SpellEchoes | K::EchoChance, M::Base) => has("Cascadable"),
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
             (K::SkillDuration, M::Inc | M::More) => has("Duration"),
             // The type checker also considers cooldowns added by sibling supports.
@@ -354,6 +355,7 @@ fn local_mod(
             }
             _ => false,
         }) && (ctx
+            | TagMask::ECHO
             | TagMask::IGNITE
             | TagMask::FREEZE
             | TagMask::SHOCK

@@ -425,6 +425,7 @@ impl BuffInput {
             gate.modeled_slots += 1;
         }
         p.glory(tags, &mut put);
+        p.echoes(tags, &mut put);
         let exposures = (l.mods.contains(K::ExposureDuration)
             || l.mods.contains(K::BannerExposure))
         .then(|| p.exposures(tags, [0.; 5], &mut put));
