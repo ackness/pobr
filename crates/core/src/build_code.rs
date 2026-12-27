@@ -1266,6 +1266,10 @@ pub(crate) const CONDS: &[(&str, ConditionKey)] = &[
         "conditionUsedWarcryRecently",
         ConditionKey::UsedWarcryRecently,
     ),
+    (
+        "conditionEnemyArmourBroken",
+        ConditionKey::EnemyArmourBroken,
+    ),
     ("conditionEnemyDazed", ConditionKey::EnemyDazed),
     ("conditionEnemyIntimidated", ConditionKey::EnemyIntimidated),
     ("conditionEnemyLowLife", ConditionKey::EnemyLowLife),
@@ -1306,6 +1310,7 @@ pub(crate) const VARS: &[(&str, ScenarioVar)] = &[
         "nearbySecondaryEnemyCount",
         ScenarioVar::NearbySecondaryEnemies,
     ),
+    ("multiplierArmourBreak", ScenarioVar::EnemyArmourRemoved),
     ("multiplierWitheredStackCount", ScenarioVar::WitheredStacks),
     (
         "scavengedPlatingStacks",

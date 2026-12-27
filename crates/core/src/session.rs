@@ -371,6 +371,9 @@ impl Session {
                 &mut buffs,
             ));
         }
+        if let Err(reason) = build.scenario.remaining_armour() {
+            extra.log0("scenario", "enemy_armour_removed", reason);
+        }
         let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), buffs);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
@@ -774,6 +777,9 @@ fn project_metric(
         MetricId::MovementSpeed => out.survival.movement_speed,
         MetricId::AreaOfEffect => mult(K::AreaOfEffect, skill),
         MetricId::SkillDuration => 100. * player.duration_mult(skill),
+        MetricId::SkillDurationSec if player.flag(crate::FlagId::SunderDuration, skill) => {
+            player.eval(K::ArmourBreakDuration, skill, 15.).max(0.)
+        }
         MetricId::SkillDurationSec => {
             player.base(K::SkillDuration, skill).max(0.) * player.duration_mult(skill)
         }
@@ -813,6 +819,7 @@ fn project_metric(
             )
         }
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
+        MetricId::ArmourBreakAmount if player.flag(crate::FlagId::CannotBreakArmour, skill) => 0.,
         MetricId::ArmourBreakAmount => mult(K::ArmourBreakAmount, skill),
         MetricId::SlowPotency => player.eval(K::SlowPotency, skill, 100.),
         MetricId::MaimChance => chance(T::MAIM),

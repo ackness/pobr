@@ -1857,6 +1857,7 @@ Implicits: 0
     <Gem skillId="SupportAcrimonyPlayer" level="2"/></Skill>
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
+    <Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="75"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let import = |code: &str| import_build_code(code, Some(&pack), Some(&dec)).unwrap();
     let export =
@@ -1867,6 +1868,9 @@ Implicits: 0
     let direct = export(build.clone(), imported.meta.unwrap());
     let reimported = import(&direct);
     let direct_meta = reimported.meta.unwrap();
+    let sc = &reimported.build.scenario;
+    assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
+    assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     assert_eq!(direct_meta.active_weapon_set, 2);
     assert_eq!(direct_meta.slot_item_ids.len(), 3);
     assert!(

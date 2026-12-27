@@ -803,6 +803,20 @@ pub(super) fn evaluate_survival(
 fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
     let p = mods.view(TargetSel::Player, snap);
+    if snap.has_cond(C::EnemyArmourBroken) {
+        let types = [T::FIRE, T::COLD, T::LIGHTNING, T::CHAOS]
+            .into_iter()
+            .filter(|&t| p.flag(F::BrokenArmourHits, t))
+            .fold(T::PHYS, T::union);
+        let effect = p.mult(K::BrokenArmourEffect, T::NONE);
+        let sunder = if snap.has_cond(C::EnemyArmourSundered) {
+            p.base(K::BrokenArmourEffect, T::NONE).max(25.)
+        } else {
+            0.
+        };
+        snap.broken_hits = (types, (25. * effect).floor() + (sunder * effect).floor());
+    }
+    let p = mods.view(TargetSel::Player, snap);
     let collect = p.flag(F::CollectOnStealthBreak, T::NONE);
     let radius = super::area_radius(40., p.presence_area());
     let wasting = p.flag(F::WastingOnHit, T::NONE);

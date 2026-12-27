@@ -37,6 +37,7 @@ export const SCENARIO_VARS = [
   "warcries_used_recently",
   "attacks_used_recently",
   "enemies_killed_recently",
+  "enemy_armour_removed",
   "enemy_hits_taken_recently",
   "blocks_last_ten_seconds",
   "seconds_since_enemy_entered_presence",

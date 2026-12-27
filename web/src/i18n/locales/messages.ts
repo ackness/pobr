@@ -368,7 +368,9 @@ export const messages = {
   "cond.enemy_intimidated": ["Enemy Intimidated", "敌人被恐吓", "敵人被恐嚇"],
   "cond.enemy_blinded": ["Enemy Blinded", "敌人被致盲", "敵人被致盲"],
   "cond.enemy_hindered": ["Enemy Hindered", "敌人被缓速", "敵人被緩速"],
-  "cond.enemy_armour_broken": ["Enemy Armour Broken", "敌人护甲完全破损", "敵人護甲完全破損"],
+  "cond.enemy_armour_broken": ["Armour Break active", "敌人护甲已破损", "敵人已破甲"],
+  "cond.enemy_armour_sundered": ["Enemy already has Sundered Armour", "敌人已受护甲撕裂影响", "敵人已受破碎護甲影響"],
+  "var.enemy_armour_removed": ["Armour removed by Armour Break (0 for full)", "已粉碎的护甲量（0 表示完全破损）", "已破壞的護甲量（0 表示完全破甲）"],
 
   /* Scenario Vars (localized!) */
   "var.power_charges": ["Power Charges", "暴击球", "暴擊球"],

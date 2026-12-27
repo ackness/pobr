@@ -227,6 +227,7 @@ export const ENEMY_CONDS = [
   "enemy_blinded",
   "enemy_hindered",
   "enemy_armour_broken",
+  "enemy_armour_sundered",
   "enemy_low_life",
   "enemy_full_life",
   "enemy_maimed",

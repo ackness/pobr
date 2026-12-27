@@ -38,6 +38,8 @@ In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook 
 
 In **Config**, leave an elapsed time blank until the event occurs. Enter `0` for an event now. With Abyssal Wasting on hit, leave **Since your last hit on this target** blank to inspect the first hit. Enter a value under six seconds for a subsequent hit. Blind affects both the enemy’s accuracy and its evasion.
 
+For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
+
 **Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-dependent ramps still require a distance. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
 
 Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.

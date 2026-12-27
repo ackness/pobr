@@ -387,6 +387,32 @@ fn close_combat_distance_ramp_and_heft_scales_only_max_physical() {
 }
 
 #[test]
+fn broken_armour_separates_damage_taken_from_armour_removed() {
+    use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
+    use ScenarioVar::EnemyArmourRemoved;
+    let mut b = physical(100.);
+    let hit = |b: &BuildSpec, expected| assert_metrics(b.clone(), [(MainHandAvgHit, expected)]);
+    b.scenario.enemy_armour = Some(1500.);
+    hit(&b, 40.);
+    b.scenario.conditions.insert(EnemyArmourBroken);
+    for (removed, damage) in [(500., 50.), (1500., 125.), (0., 125.)] {
+        b.scenario.vars.insert(EnemyArmourRemoved, removed);
+        hit(&b, damage);
+    }
+    b.scenario.conditions = [EnemyArmourSundered].into();
+    hit(&b, 150.);
+    let effect = "broken_armour_and_sundered_armour_debuff_effect_+%";
+    b.packets.push(passive_pkt("break", &[(effect, 20.)]));
+    hit(&b, 160.);
+    let mut spell = fire_spell();
+    spell.scenario = b.scenario;
+    hit(&spell, 100.);
+    let fire = "fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to_fire_damage";
+    spell.packets.push(passive_pkt("applies", &[(fire, 1.)]));
+    hit(&spell, 150.);
+}
+
+#[test]
 fn m2_monster_level_armour_reduces_physical_dps() {
     let Some(pack) = load_pack() else {
         return;
@@ -1267,6 +1293,13 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     //    must apply to a Hit skill like SunderPlayer when Rage >= 10.
     let hit = |build| eval_pack(&pack, build, &[MainHandAvgHit]);
     let mut sunder = skill("SunderPlayer", 20);
+    let debuff = eval_pack(
+        &pack,
+        sunder.clone(),
+        &[SkillDurationSec, ArmourBreakAmount],
+    );
+    approx(debuff.metrics[&SkillDurationSec], 15.);
+    approx(debuff.metrics[&ArmourBreakAmount], 0.);
     sunder.scenario.vars.insert(ScenarioVar::Rage, 30.0);
     let rs0 = hit(sunder.clone());
     sunder

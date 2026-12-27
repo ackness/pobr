@@ -16,6 +16,13 @@ const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
+    let broken =
+        |tag| crate::rules_items::mflag(T::Player, crate::FlagId::BrokenArmourHits, tag, vec![]);
+    let prefix = "fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to";
+    reg.register_single(
+        format!("{prefix}_cold_and_lightning_damage"),
+        [TM::COLD, TM::LIGHTNING].map(broken).into(),
+    )?;
     for (name, dt) in types() {
         let req = TM::element_req(dt);
         if dt != D::Lightning {
@@ -49,6 +56,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             reg.register_single(id, vec![stat(key, mode, req)])?;
         }
         if ELEMENTS.contains(&dt) {
+            reg.register_single(format!("{prefix}_{name}_damage"), vec![broken(req)])?;
             reg.register_single(
                 format!("base_reduce_enemy_{name}_resistance_%"),
                 vec![stat(K::Penetration, M::Base, req)],

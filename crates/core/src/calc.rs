@@ -129,6 +129,25 @@ pub struct ScenarioInput {
 }
 
 impl ScenarioInput {
+    /// Remaining armour after a configured break. Zero starting armour alone is not a debuff.
+    pub(crate) fn remaining_armour(&self) -> Result<f64, &'static str> {
+        if self.conditions.contains(&ConditionKey::EnemyArmourSundered) {
+            return Ok(0.);
+        }
+        if !self.conditions.contains(&ConditionKey::EnemyArmourBroken) {
+            return Ok(self.enemy_armour.unwrap_or_default());
+        }
+        match self.vars.get(&ScenarioVar::EnemyArmourRemoved).copied() {
+            None | Some(0.) => Ok(0.),
+            Some(n) if n > 0. => Ok((self
+                .enemy_armour
+                .ok_or("missing_scenario_input:enemy_armour")?
+                - n)
+                .max(0.)),
+            _ => Err("invalid_config_input"),
+        }
+    }
+
     pub(crate) fn enemy_hit(&self) -> Option<[f64; 5]> {
         self.enemy_hit_damage
             .filter(|d| d.iter().all(|v| v.is_finite() && *v >= 0.0) && d.iter().sum::<f64>() > 0.0)
@@ -1553,7 +1572,7 @@ fn resolve_5elem_hit(
         1.0
     };
 
-    let enemy_armour = build.scenario.enemy_armour.unwrap_or_default();
+    let enemy_armour = snap.enemy_armour;
     let mark_scale = snap
         .has_cond(ConditionKey::EnemyMarked)
         .then(|| p.mult(ModKey::MarkEffect, TagMask::MARK));
@@ -1591,19 +1610,11 @@ fn resolve_5elem_hit(
         // less Hit damage) scale actual hit damage without cutting ailment base hits.
         let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx) * snap.impact.hit;
 
-        let broken_armour_dt = if snap.has_cond(ConditionKey::EnemyArmourBroken)
-            && (p.flag(FlagId::BrokenArmourAppliesToAll, dt_ctx)
-                || (dt == DamageType::Fire && p.flag(FlagId::BrokenArmourAppliesToFire, dt_ctx)))
-        {
-            20.0
-        } else {
-            0.0
-        };
         let (_, taken, more, _) = e.agg(ModKey::EnemyDamageTaken, dt_ctx);
         let mark = mark_scale.map_or(0., |scale| {
             (e.inc(ModKey::EnemyDamageTaken, dt_ctx | TagMask::MARK) - taken) * scale
         });
-        let dt_taken_mult = (1. + (taken + mark + broken_armour_dt) / 100.).max(0.) * more;
+        let dt_taken_mult = (1. + (taken + mark) / 100.).max(0.) * more;
 
         let mitigated = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;

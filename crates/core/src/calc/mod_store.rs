@@ -56,6 +56,8 @@ pub(crate) struct StatSnapshot {
     pub elemental_archon: bool,
     pub archon_effect: f64,
     pub intimidate_pct: f64,
+    pub enemy_armour: f64,
+    pub broken_hits: (TagMask, f64),
     pub withered_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
@@ -107,7 +109,15 @@ impl StatSnapshot {
                 }
             }
         }
+        use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
+        let remaining = build.scenario.remaining_armour();
+        if remaining != Ok(0.) {
+            conditions.remove(&EnemyArmourBroken);
+        } else if conditions.contains(&EnemyArmourSundered) {
+            conditions.insert(EnemyArmourBroken);
+        }
         Self {
+            enemy_armour: remaining.unwrap_or_default(),
             level: f64::from(build.level),
             max_life: build.base_life,
             max_mana: build.base_mana,
@@ -566,6 +576,10 @@ impl<'a> ModView<'a> {
                 ModKey::Damage => inc -= self.snap.intimidate_pct,
                 ModKey::EnemyDamageTaken => {
                     inc += self.snap.intimidate_pct;
+                    let (types, pct) = self.snap.broken_hits;
+                    if c & TagMask::DOT == TagMask::NONE && c & types != TagMask::NONE {
+                        inc += pct;
+                    }
                     if (c & (TagMask::DOT | self.snap.withered_hits)) != TagMask::NONE {
                         inc += self.snap.withered_pct;
                     }
@@ -587,6 +601,9 @@ impl<'a> ModView<'a> {
         (1.0 + (inc + extra) / 100.0).max(0.0) * more.max(0.0)
     }
     pub(crate) fn duration_mult(self, ctx: TagMask) -> f64 {
+        if self.flag(FlagId::SunderDuration, ctx) {
+            return self.mult(ModKey::ArmourBreakDuration, ctx);
+        }
         let hex = ctx.matches(TagMask::CURSE, TagMask::NONE) && self.flag(FlagId::HexMaster, ctx);
         self.mult(ModKey::SkillDuration, ctx) * if hex { 2.0 } else { 1.0 }
     }
