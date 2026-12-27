@@ -3,17 +3,23 @@ import { readFileSync, writeFileSync } from "node:fs";
 const root = new URL("../", import.meta.url);
 
 export function syncMetricIds(write = false) {
-  const rust = readFileSync(new URL("crates/core/src/session.rs", root), "utf8");
-  const body = rust.match(/#\[serde\(rename_all = "snake_case"\)\]\s*pub enum MetricId \{([^}]+)\}/)?.[1];
-  if (!body) throw new Error("Expected a snake_case MetricId enum");
-  const variants = body.replace(/\/\/.*$/gm, "").trim().replace(/,$/, "").split(",");
-  const ids = variants.map((variant) => {
-    const name = variant.trim();
+  const rust = readFileSync(new URL("crates/core/src/session.rs", root), "utf8").replace(/\/\/.*$/gm, "");
+  if (!/#\[serde\(rename_all = "snake_case"\)\]\s*pub enum MetricId \{/.test(rust)) {
+    throw new Error("Expected a snake_case MetricId enum");
+  }
+  // rustfmt puts each top-level assignment at four spaces, even for multiline projections.
+  const body = rust.match(/^define_metrics!\((.+?)^\);/ms)?.[1];
+  if (!body) throw new Error("Missing define_metrics! invocation");
+  const variants = new Set<string>();
+  for (const [, name] of body.matchAll(/^    ([^\s=]+)\s*=(?![=>])/gm)) {
     if (!/^[A-Z][a-zA-Z0-9]*$/.test(name)) {
       throw new Error(`Unsupported MetricId variant: ${name}`);
     }
-    return name.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase();
-  });
+    if (variants.has(name)) throw new Error(`Duplicate MetricId variant: ${name}`);
+    variants.add(name);
+  }
+  if (!variants.size) throw new Error("Missing MetricId variants");
+  const ids = [...variants].map((name) => name.replace(/(?!^)[A-Z]/g, "_$&").toLowerCase());
   const type = `export type MetricId =\n${ids.map((id) => `  | "${id}"`).join("\n")};`;
   const file = new URL("packages/sdk/src/index.ts", root);
   const source = readFileSync(file, "utf8");

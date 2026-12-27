@@ -15,175 +15,6 @@ use crate::rules::{BindingRegistry, ConditionKey, CoverageGate, ScenarioVar};
 use crate::rules_items::build_default_registry;
 use crate::types::{SourceInstanceId, SourcePacket, StatOrigin, StatSlot};
 
-/// Strongly-typed public metric identifiers (replaces 348-field `OutputTable`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MetricId {
-    CombinedDps,
-    HitDps,
-    CombinedAps,
-    MainHandAps,
-    OffHandAps,
-    MainHandAvgHit,
-    OffHandAvgHit,
-    ProjectileCount,
-    IgniteMult,
-    IgniteDps,
-    BleedDps,
-    PoisonDps,
-    ShockEffect,
-    IgniteChance,
-    BleedChance,
-    PoisonChance,
-    ShockChance,
-    TotalTriggerRate,
-    MaxLife,
-    MaxMana,
-    MaxEs,
-    Armour,
-    Evasion,
-    FireRes,
-    ColdRes,
-    LightningRes,
-    ChaosRes,
-    PhysMaxHit,
-    FireMaxHit,
-    ColdMaxHit,
-    LightningMaxHit,
-    ChaosMaxHit,
-    WorstMaxHit,
-    Ehp,
-    CritChance,
-    CritMult,
-    LifeRegen,
-    LifeRecoveryRateMult,
-    ManaRecoveryRateMult,
-    LifeBeforeHit,
-    LifeOnReachingLowLife,
-    ManaRegen,
-    EvadeChance,
-    BlockChance,
-    ChaosEsAbsorbed,
-    ChaosLifeTaken,
-    AllyInPresenceBonusDamage,
-    AllyOutOfPresenceBonusDamage,
-    MinionDps,
-    MinionAvgHit,
-    MinionMaxLife,
-    MinionAps,
-    MinionElemResist,
-    MinionChaosResist,
-    MinionLifeRegen,
-    MinionGloryGenMult,
-    MinionRageRegen,
-    // Character & skill utility metrics (executed in calc/)
-    Spirit,
-    MovementSpeed,
-    AreaOfEffect,
-    SkillDuration,
-    SkillDurationSec,
-    ManaCostEfficiency,
-    EsRechargeDelay,
-    EsRechargeRateMult,
-    DodgeRollSpeedMult,
-    HitDamageTakenMult,
-    DotDamageTakenMult,
-    ChaosDotDamageTakenMult,
-    StunThreshold,
-    AilmentThreshold,
-    FreezeThreshold,
-    MaxRage,
-    CritDamageReduction,
-    LifeRecoup,
-    ManaRecoup,
-    LifeLeechAmount,
-    StunBuildup,
-    FreezeBuildup,
-    ArmourBreakAmount,
-    SlowPotency,
-    MaimChance,
-    BlindChance,
-    KnockbackChance,
-    KnockbackDistanceMult,
-    CurseDelayMult,
-    MaxWard,
-    ThornsDamage,
-    ReservationEfficiency,
-    FlaskRecoveryMult,
-    FlaskManaRecoveryMult,
-    FlaskLifeRecoveryRateMult,
-    FlaskManaRecoveryRateMult,
-    FlaskEsRecoveryMult,
-    FlaskChargesPerMin,
-    LifeFlaskChargesPerMin,
-    ManaFlaskChargesPerMin,
-    CharmChargesPerMin,
-    DodgeRollDistanceBonus,
-    LifeFlaskChargesGainedMult,
-    LifeFlaskChargesUsedMult,
-    ManaFlaskChargesGainedMult,
-    ManaFlaskChargesUsedMult,
-    CharmChargesGainedMult,
-    CharmChargesUsedMult,
-    PresenceAreaMult,
-    RemnantPickupRangeMult,
-    CharmDurationMult,
-    FlaskDurationMult,
-    FlaskInstantPct,
-    FlaskChargeOnKillChance,
-    CharmUtilityMult,
-    CharmLifeRecovery,
-    CharmManaRecovery,
-    CharmSpiritDuration,
-    CharmIgniteDps,
-    GuardPool,
-    LifeOnKill,
-    ManaOnKill,
-    LifeOnBlock,
-    ManaOnBlock,
-    EsOnBlock,
-    LifeGainOnHit,
-    WarcryRecoveryPct,
-    BannerRecoveryPct,
-    EsRegen,
-    SelfAilmentDurationMult,
-    SelfAilmentAvoidance,
-    SelfImmunityCount,
-    CurseEffectOnSelf,
-    BlindEffect,
-    RageOnHit,
-    WarcryPowerMult,
-    ExertedAttacks,
-    GloryGenMult,
-    MetaEnergyGenMult,
-    ProjectileChains,
-    MarkEffectMult,
-    RemnantEffectMult,
-    ManaRemnantGain,
-    ArchonEffectMult,
-    ParryDebuffMult,
-    FissureChance,
-    MaxFrenzyCharges,
-    MaxPowerCharges,
-    MaxEnduranceCharges,
-    ChargeGenChance,
-    EnemyUnluckyDamageChance,
-    IntimidateChance,
-    IntimidateEffectMult,
-    ExtraComboChance,
-    MaxFireInfusions,
-    MaxColdInfusions,
-    MaxLightningInfusions,
-    InfusionDurationSec,
-    InfusionRetentionChance,
-    ExtraInfusionChance,
-    MeleeRange,
-    CooldownUses,
-    BleedDuration,
-    ShockDuration,
-    FreezeDuration,
-}
-
 /// Incremental CoW patch applied inside `Session::eval_batch` or `Session::apply_patch`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -670,278 +501,288 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     }
 }
 
-fn project_metric(
-    out: &StageOutputs,
-    metric: MetricId,
-    build: &BuildSpec,
-) -> Result<f64, &'static str> {
-    use crate::rules::{ModKey as K, TagMask as T, TargetSel};
-    use crate::types::SlotKind as S;
-    let player = out.actors.mods.view(TargetSel::Player, &out.snapshot);
-    let mult = |key, tags| 100.0 * player.mult(key, tags);
-    let skill = out.hits.skill_ctx;
-    let amount = |key, tags| player.eval(key, tags, 0.).max(0.);
-    let pct = |key, tags| player.eval(key, tags, 0.).clamp(0., 100.);
-    let max_charges = |kind| player.eval(K::MaxCharges, kind, 3.).max(0.);
-    let max_infusions = |element| player.eval(K::MaxInfusions, element, 3.).max(0.);
-    let charm = || {
-        if player.flag(crate::FlagId::CannotUseCharms, T::NONE) {
-            0.
-        } else {
-            player.mult(K::CharmUtility, T::CHARM)
+// Bindings and projections share the invocation's scope. Declaration order sets
+// both MetricId's derived ordering and the SDK union generated by sync-metric-ids.ts.
+macro_rules! define_metrics {
+    (($out:ident, $build:ident), { $($setup:tt)* }, $($name:ident = $value:expr,)+) => {
+        /// Strongly-typed public metric identifiers (replaces 348-field `OutputTable`).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum MetricId {
+            $($name,)+
+        }
+
+        fn project_metric(
+            $out: &StageOutputs,
+            metric: MetricId,
+            $build: &BuildSpec,
+        ) -> Result<f64, &'static str> {
+            $($setup)*
+            Ok(match metric {
+                $(MetricId::$name => $value,)+
+            })
         }
     };
-    let charms = || {
-        out.flasks
-            .iter()
-            .filter(|f| build.equipped_bases[f.base_index].0 == S::Charm)
-    };
-    let on_hit = |value| if build.can_hit() { value } else { 0. };
-    let chance = |effect| on_hit(player.chance_on_hit(skill, effect));
-    let gain = |resource| on_hit(amount(K::GainOnHit, skill | resource));
-    let life_flask = T::FLASK | T::LIFE;
-    let mana_flask = T::FLASK | T::MANA;
-    let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
-    let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
-    let hand_aps = |slot| {
-        out.hits
-            .hands
-            .iter()
-            .zip(&out.rates.per_hand_aps)
-            .find(|(h, _)| h.slot == slot)
-            .map_or(0.0, |(_, &a)| a)
-    };
-    let val = match metric {
-        MetricId::CombinedDps => out.combined_dps,
-        MetricId::HitDps => out.hit_dps,
-        MetricId::CombinedAps => out.rates.combined_aps,
-        MetricId::MainHandAps => hand_aps(S::WeaponMain),
-        MetricId::OffHandAps => hand_aps(S::WeaponOff),
-        MetricId::MainHandAvgHit => main_hand().map_or(0.0, |h| h.hit.avg_hit),
-        MetricId::OffHandAvgHit => hand(S::WeaponOff).map_or(0.0, |h| h.hit.avg_hit),
-        MetricId::ProjectileCount => out.hits.projectile_count,
-        MetricId::IgniteMult => out.ailments.ignite_mult,
-        MetricId::IgniteDps => out.ailments.ignite_dps,
-        MetricId::BleedDps => out.ailments.bleed_dps,
-        MetricId::PoisonDps => out.ailments.poison_dps,
-        MetricId::ShockEffect => out.ailments.shock_effect,
-        MetricId::IgniteChance => out.ailments.ignite_chance,
-        MetricId::BleedChance => out.ailments.bleed_chance,
-        MetricId::PoisonChance => out.ailments.poison_chance,
-        MetricId::ShockChance => out.ailments.shock_chance,
-        MetricId::TotalTriggerRate => out.rates.total_trigger_rate,
-        MetricId::MaxLife => out.survival.max_life,
-        MetricId::MaxMana => out.survival.max_mana,
-        MetricId::MaxEs => out.survival.max_es,
-        MetricId::Armour => out.survival.armour,
-        MetricId::Evasion => out.survival.evasion,
-        MetricId::FireRes => out.survival.resists[0],
-        MetricId::ColdRes => out.survival.resists[1],
-        MetricId::LightningRes => out.survival.resists[2],
-        MetricId::ChaosRes => out.survival.resists[3],
-        MetricId::PhysMaxHit => out.survival.max_hits[0],
-        MetricId::FireMaxHit => out.survival.max_hits[1],
-        MetricId::ColdMaxHit => out.survival.max_hits[2],
-        MetricId::LightningMaxHit => out.survival.max_hits[3],
-        MetricId::ChaosMaxHit => out.survival.max_hits[4],
-        MetricId::WorstMaxHit => out.survival.worst_max_hit,
-        MetricId::Ehp => {
-            return out.survival.ehp.ok_or_else(|| {
-                if build.scenario.enemy_hit_damage.is_none() {
-                    "missing_enemy_hit_damage"
-                } else {
-                    "missing_enemy_accuracy"
-                }
-            });
-        }
-        MetricId::CritChance => out.hits.mean(|h| h.crit_chance, 0.),
-        MetricId::CritMult => out.hits.mean(|h| h.crit_mult, 2.),
-        MetricId::LifeRegen => out.survival.net_life_per_second.max(0.),
-        MetricId::LifeRecoveryRateMult => mult(K::RecoveryRate, T::LIFE),
-        MetricId::ManaRecoveryRateMult => mult(K::RecoveryRate, T::MANA),
-        MetricId::LifeBeforeHit => out.survival.life_before_hit,
-        MetricId::LifeOnReachingLowLife => {
-            if out
-                .snapshot
-                .within(ScenarioVar::SecondsSinceLowLifeRecovery, 30.)
-            {
-                0.
-            } else {
-                out.snapshot.max_life * pct(K::LowLifeRecovery, T::NONE) / 100.
-            }
-        }
-        MetricId::ManaRegen => out.survival.mana_regen,
-        MetricId::EvadeChance => out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,
-        MetricId::BlockChance => out.survival.block_chance,
-        MetricId::ChaosEsAbsorbed => out.survival.chaos_es_absorbed,
-        MetricId::ChaosLifeTaken => out.survival.chaos_life_taken,
-        MetricId::AllyInPresenceBonusDamage => out.actors.ally_in_presence_bonus_damage,
-        MetricId::AllyOutOfPresenceBonusDamage => 0.0,
-        MetricId::MinionDps => out.minion.avg_hit * out.minion.aps,
-        MetricId::MinionAvgHit => out.minion.avg_hit,
-        MetricId::MinionMaxLife => out.minion.max_life,
-        MetricId::MinionAps => out.minion.aps,
-        MetricId::MinionElemResist => out.minion.elem_resist,
-        MetricId::MinionChaosResist => out.minion.chaos_resist,
-        MetricId::MinionLifeRegen => out.minion.life_regen,
-        MetricId::MinionGloryGenMult => out.minion.glory_gen_mult,
-        MetricId::MinionRageRegen => out.minion.rage_regen,
-        MetricId::Spirit => out.survival.spirit,
-        MetricId::MovementSpeed => out.survival.movement_speed,
-        MetricId::AreaOfEffect => mult(K::AreaOfEffect, skill),
-        MetricId::SkillDuration => 100. * player.duration_mult(skill),
-        MetricId::SkillDurationSec if player.flag(crate::FlagId::SunderDuration, skill) => {
-            player.eval(K::ArmourBreakDuration, skill, 15.).max(0.)
-        }
-        MetricId::SkillDurationSec => {
-            player.base(K::SkillDuration, skill).max(0.) * player.duration_mult(skill)
-        }
-        MetricId::ManaCostEfficiency => mult(K::CostEfficiency, skill | T::MANA),
-        MetricId::EsRechargeDelay => out.survival.es_recharge_delay,
-        MetricId::EsRechargeRateMult => {
-            let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
-                player.inc(K::ManaRegen, T::NONE)
-            } else {
-                0.
-            };
-            100. * player.mult_with_inc(K::EsRechargeRate, T::NONE, extra)
-        }
-        MetricId::DodgeRollSpeedMult => mult(K::DodgeRollSpeed, T::NONE),
-        MetricId::HitDamageTakenMult => 100. * player.incoming_mult(T::NONE),
-        MetricId::DotDamageTakenMult => 100. * player.incoming_mult(T::DOT),
-        MetricId::ChaosDotDamageTakenMult => 100. * player.incoming_mult(T::DOT | T::CHAOS),
-        MetricId::StunThreshold => out.survival.stun_threshold,
-        MetricId::AilmentThreshold => out.survival.ailment_threshold,
-        MetricId::FreezeThreshold => out.survival.freeze_threshold,
-        MetricId::MaxRage => out.snapshot.max_rage,
-        MetricId::CritDamageReduction => {
-            if player.flag(crate::FlagId::NoExtraCritDamageTaken, T::NONE) {
-                100.
-            } else {
-                pct(K::CritDamageReduction, T::NONE)
-            }
-        }
-        MetricId::LifeRecoup => amount(K::LifeRecoup, T::PHYS),
-        MetricId::ManaRecoup => amount(K::ManaRecoup, T::NONE),
-        MetricId::LifeLeechAmount => mult(K::LeechAmount, T::LIFE),
-        MetricId::StunBuildup => player.buildup(skill, T::STUN),
-        MetricId::FreezeBuildup => out.hits.freeze_buildup,
-        MetricId::ArmourBreakAmount if player.flag(crate::FlagId::CannotBreakArmour, skill) => 0.,
-        MetricId::ArmourBreakAmount => {
-            mult(K::ArmourBreakAmount, skill) * (1. + out.snapshot.mark.armour_break / 100.)
-        }
-        MetricId::SlowPotency => player.eval(K::SlowPotency, skill, 100.),
-        MetricId::MaimChance => chance(T::MAIM),
-        MetricId::BlindChance => chance(T::BLIND),
-        MetricId::KnockbackChance => chance(T::KNOCKBACK),
-        MetricId::KnockbackDistanceMult => mult(K::KnockbackDistance, skill),
-        MetricId::CurseDelayMult => mult(K::CurseDelay, skill | T::CURSE),
-        MetricId::MaxWard => out.survival.max_ward,
-        MetricId::ThornsDamage => amount(K::Thorns, T::THORNS),
-        MetricId::ReservationEfficiency => mult(K::ReservationEfficiency, T::NONE),
-        MetricId::FlaskRecoveryMult => player.flask_recovery(life_flask) * 100.,
-        MetricId::FlaskManaRecoveryMult => player.flask_recovery(mana_flask) * 100.,
-        MetricId::FlaskLifeRecoveryRateMult => mult(K::FlaskRecoveryRate, life_flask),
-        MetricId::FlaskManaRecoveryRateMult => mult(K::FlaskRecoveryRate, mana_flask),
-        MetricId::FlaskEsRecoveryMult => {
-            if player.flag(crate::FlagId::LifeFlaskRecoversEs, T::NONE) {
-                player.flask_recovery(life_flask) * 100.
-            } else {
-                0.
-            }
-        }
-        MetricId::FlaskChargesPerMin => amount(K::ChargesPerMinute, T::FLASK),
-        MetricId::LifeFlaskChargesPerMin => amount(K::ChargesPerMinute, life_flask),
-        MetricId::ManaFlaskChargesPerMin => amount(K::ChargesPerMinute, mana_flask),
-        MetricId::CharmChargesPerMin => amount(K::ChargesPerMinute, T::CHARM),
-        MetricId::DodgeRollDistanceBonus => player.base(K::DodgeRollDistance, T::NONE),
-        MetricId::LifeFlaskChargesGainedMult => mult(K::ChargesPerMinute, life_flask),
-        MetricId::LifeFlaskChargesUsedMult => mult(K::ChargesUsed, life_flask),
-        MetricId::ManaFlaskChargesGainedMult => mult(K::ChargesPerMinute, mana_flask),
-        MetricId::ManaFlaskChargesUsedMult => mult(K::ChargesUsed, mana_flask),
-        MetricId::CharmChargesGainedMult => mult(K::ChargesPerMinute, T::CHARM),
-        MetricId::CharmChargesUsedMult => mult(K::ChargesUsed, T::CHARM),
-        MetricId::PresenceAreaMult => 100. * player.presence_area(),
-        MetricId::RemnantPickupRangeMult => mult(K::RemnantPickupRange, T::NONE),
-        MetricId::CharmDurationMult => mult(K::ItemDuration, T::CHARM),
-        MetricId::FlaskDurationMult => mult(K::ItemDuration, T::FLASK),
-        MetricId::FlaskInstantPct => pct(K::FlaskInstantPct, T::FLASK),
-        MetricId::FlaskChargeOnKillChance => pct(K::FlaskChargeOnKillChance, T::FLASK),
-        MetricId::CharmUtilityMult => 100. * charm(),
-        MetricId::CharmLifeRecovery => charms().map(|f| f.life).sum(),
-        MetricId::CharmManaRecovery => charms().map(|f| f.mana).sum(),
-        MetricId::CharmSpiritDuration => {
-            amount(K::CharmSpiritDuration, T::CHARM)
-                * charm()
-                * player.mult(K::ItemDuration, T::CHARM)
-        }
-        MetricId::CharmIgniteDps => out.ailments.charm_ignite_dps,
-        MetricId::GuardPool => out.survival.guard_pool,
-        MetricId::LifeOnKill => (player.eval(K::LifeOnKillFlat, T::LIFE, 0.)
-            + out.snapshot.max_life * player.eval(K::LifeOnKillPct, T::LIFE, 0.) / 100.)
-            .max(0.),
-        MetricId::ManaOnKill => (player.eval(K::ManaOnKillFlat, T::MANA, 0.)
-            + out.snapshot.max_mana * player.eval(K::ManaOnKillPct, T::MANA, 0.) / 100.)
-            .max(0.),
-        MetricId::LifeOnBlock => amount(K::BlockRecovery, T::LIFE),
-        MetricId::ManaOnBlock => amount(K::BlockRecovery, T::MANA),
-        MetricId::EsOnBlock => amount(K::BlockRecovery, T::ES),
-        MetricId::LifeGainOnHit => gain(T::LIFE),
-        MetricId::WarcryRecoveryPct => amount(K::WarcryRecoveryPct, T::WARCRY),
-        MetricId::BannerRecoveryPct => (player.eval(K::BannerRecoveryPct, T::BANNER | T::LIFE, 0.)
-            + player.eval(K::BannerRecoveryPct, T::BANNER | T::MANA, 0.))
-        .max(0.),
-        MetricId::EsRegen => out.survival.es_regen,
-        MetricId::SelfAilmentDurationMult => mult(K::SelfAilmentDuration, T::AILMENT),
-        MetricId::SelfAilmentAvoidance => pct(K::SelfAilmentAvoidance, T::AILMENT | T::ELEM),
-        MetricId::SelfImmunityCount => player
-            .base(
-                K::SelfImmunity,
-                T::AILMENT
-                    | T::CHILL
-                    | T::FREEZE
-                    | T::IGNITE
-                    | T::SHOCK
-                    | T::ELECTROCUTE
-                    | T::BLEED
-                    | T::POISON,
-            )
-            .max(0.),
-        MetricId::CurseEffectOnSelf => out.survival.curse_effect_on_self,
-        MetricId::BlindEffect => mult(K::BlindEffect, T::BLIND).max(0.),
-        MetricId::RageOnHit => gain(T::RAGE),
-        MetricId::WarcryPowerMult => mult(K::WarcryPower, skill | T::WARCRY),
-        MetricId::ExertedAttacks => amount(K::ExertedAttacks, skill | T::WARCRY),
-        MetricId::GloryGenMult => mult(K::GloryGen, T::BANNER | T::GLORY),
-        MetricId::MetaEnergyGenMult => mult(K::MetaEnergyGen, T::TRIGGERED),
-        MetricId::ProjectileChains => out.snapshot.impact.chains,
-        MetricId::MarkEffectMult => mult(K::MarkEffect, T::MARK),
-        MetricId::RemnantEffectMult => out.survival.remnant_effect_mult,
-        MetricId::ManaRemnantGain => out.survival.mana_remnant_gain,
-        MetricId::ArchonEffectMult => mult(K::BuffEffect, T::ARCHON),
-        MetricId::ParryDebuffMult => mult(K::ParryEffect, T::NONE),
-        MetricId::FissureChance => amount(K::FissureChance, skill),
-        MetricId::MaxFrenzyCharges => max_charges(T::FRENZY),
-        MetricId::MaxPowerCharges => max_charges(T::POWER),
-        MetricId::MaxEnduranceCharges => max_charges(T::ENDURANCE),
-        MetricId::ChargeGenChance => player
-            .base(K::Charge(crate::rules::Charge::Extra), T::NONE)
-            .clamp(0., 100.),
-        MetricId::EnemyUnluckyDamageChance => pct(K::EnemyUnluckyDamageChance, T::CHARM),
-        MetricId::IntimidateChance => pct(K::IntimidateChance, skill),
-        MetricId::IntimidateEffectMult => mult(K::IntimidateEffect, T::NONE),
-        MetricId::ExtraComboChance => pct(K::ExtraComboChance, skill),
-        MetricId::MaxFireInfusions => max_infusions(T::FIRE),
-        MetricId::MaxColdInfusions => max_infusions(T::COLD),
-        MetricId::MaxLightningInfusions => max_infusions(T::LIGHTNING),
-        MetricId::InfusionDurationSec => 20. * player.mult(K::InfusionDuration, T::NONE),
-        MetricId::InfusionRetentionChance => pct(K::InfusionRetention, skill),
-        MetricId::ExtraInfusionChance => pct(K::ExtraInfusionChance, skill),
-        MetricId::MeleeRange => out.melee_range,
-        MetricId::CooldownUses => out.rates.cooldown.uses.max(1.),
-        MetricId::BleedDuration => out.ailments.bleed_duration,
-        MetricId::ShockDuration => out.ailments.shock_duration,
-        MetricId::FreezeDuration => out.ailments.freeze_duration,
-    };
-    Ok(val)
 }
+
+define_metrics!(
+    (out, build),
+    {
+        use crate::rules::{ModKey as K, TagMask as T, TargetSel};
+        use crate::types::SlotKind as S;
+        let player = out.actors.mods.view(TargetSel::Player, &out.snapshot);
+        let mult = |key, tags| 100.0 * player.mult(key, tags);
+        let skill = out.hits.skill_ctx;
+        let amount = |key, tags| player.eval(key, tags, 0.).max(0.);
+        let pct = |key, tags| player.eval(key, tags, 0.).clamp(0., 100.);
+        let max_charges = |kind| player.eval(K::MaxCharges, kind, 3.).max(0.);
+        let max_infusions = |element| player.eval(K::MaxInfusions, element, 3.).max(0.);
+        let charm = || {
+            if player.flag(crate::FlagId::CannotUseCharms, T::NONE) {
+                0.
+            } else {
+                player.mult(K::CharmUtility, T::CHARM)
+            }
+        };
+        let charms = || {
+            out.flasks
+                .iter()
+                .filter(|f| build.equipped_bases[f.base_index].0 == S::Charm)
+        };
+        let on_hit = |value| if build.can_hit() { value } else { 0. };
+        let chance = |effect| on_hit(player.chance_on_hit(skill, effect));
+        let gain = |resource| on_hit(amount(K::GainOnHit, skill | resource));
+        let life_flask = T::FLASK | T::LIFE;
+        let mana_flask = T::FLASK | T::MANA;
+        let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
+        let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
+        let hand_aps = |slot| {
+            out.hits
+                .hands
+                .iter()
+                .zip(&out.rates.per_hand_aps)
+                .find(|(h, _)| h.slot == slot)
+                .map_or(0.0, |(_, &a)| a)
+        };
+    },
+    CombinedDps = out.combined_dps,
+    HitDps = out.hit_dps,
+    CombinedAps = out.rates.combined_aps,
+    MainHandAps = hand_aps(S::WeaponMain),
+    OffHandAps = hand_aps(S::WeaponOff),
+    MainHandAvgHit = main_hand().map_or(0.0, |h| h.hit.avg_hit),
+    OffHandAvgHit = hand(S::WeaponOff).map_or(0.0, |h| h.hit.avg_hit),
+    ProjectileCount = out.hits.projectile_count,
+    IgniteMult = out.ailments.ignite_mult,
+    IgniteDps = out.ailments.ignite_dps,
+    BleedDps = out.ailments.bleed_dps,
+    PoisonDps = out.ailments.poison_dps,
+    ShockEffect = out.ailments.shock_effect,
+    IgniteChance = out.ailments.ignite_chance,
+    BleedChance = out.ailments.bleed_chance,
+    PoisonChance = out.ailments.poison_chance,
+    ShockChance = out.ailments.shock_chance,
+    TotalTriggerRate = out.rates.total_trigger_rate,
+    MaxLife = out.survival.max_life,
+    MaxMana = out.survival.max_mana,
+    MaxEs = out.survival.max_es,
+    Armour = out.survival.armour,
+    Evasion = out.survival.evasion,
+    FireRes = out.survival.resists[0],
+    ColdRes = out.survival.resists[1],
+    LightningRes = out.survival.resists[2],
+    ChaosRes = out.survival.resists[3],
+    PhysMaxHit = out.survival.max_hits[0],
+    FireMaxHit = out.survival.max_hits[1],
+    ColdMaxHit = out.survival.max_hits[2],
+    LightningMaxHit = out.survival.max_hits[3],
+    ChaosMaxHit = out.survival.max_hits[4],
+    WorstMaxHit = out.survival.worst_max_hit,
+    Ehp = out.survival.ehp.ok_or_else(|| {
+        if build.scenario.enemy_hit_damage.is_none() {
+            "missing_enemy_hit_damage"
+        } else {
+            "missing_enemy_accuracy"
+        }
+    })?,
+    CritChance = out.hits.mean(|h| h.crit_chance, 0.),
+    CritMult = out.hits.mean(|h| h.crit_mult, 2.),
+    LifeRegen = out.survival.net_life_per_second.max(0.),
+    LifeRecoveryRateMult = mult(K::RecoveryRate, T::LIFE),
+    ManaRecoveryRateMult = mult(K::RecoveryRate, T::MANA),
+    LifeBeforeHit = out.survival.life_before_hit,
+    LifeOnReachingLowLife = if out
+        .snapshot
+        .within(ScenarioVar::SecondsSinceLowLifeRecovery, 30.)
+    {
+        0.
+    } else {
+        out.snapshot.max_life * pct(K::LowLifeRecovery, T::NONE) / 100.
+    },
+    ManaRegen = out.survival.mana_regen,
+    EvadeChance = out.survival.evade_chance.ok_or("missing_enemy_accuracy")?,
+    BlockChance = out.survival.block_chance,
+    ChaosEsAbsorbed = out.survival.chaos_es_absorbed,
+    ChaosLifeTaken = out.survival.chaos_life_taken,
+    AllyInPresenceBonusDamage = out.actors.ally_in_presence_bonus_damage,
+    AllyOutOfPresenceBonusDamage = 0.0,
+    MinionDps = out.minion.avg_hit * out.minion.aps,
+    MinionAvgHit = out.minion.avg_hit,
+    MinionMaxLife = out.minion.max_life,
+    MinionAps = out.minion.aps,
+    MinionElemResist = out.minion.elem_resist,
+    MinionChaosResist = out.minion.chaos_resist,
+    MinionLifeRegen = out.minion.life_regen,
+    MinionGloryGenMult = out.minion.glory_gen_mult,
+    MinionRageRegen = out.minion.rage_regen,
+    // Character & skill utility metrics (executed in calc/)
+    Spirit = out.survival.spirit,
+    MovementSpeed = out.survival.movement_speed,
+    AreaOfEffect = mult(K::AreaOfEffect, skill),
+    SkillDuration = 100. * player.duration_mult(skill),
+    SkillDurationSec = if player.flag(crate::FlagId::SunderDuration, skill) {
+        player.eval(K::ArmourBreakDuration, skill, 15.).max(0.)
+    } else {
+        player.base(K::SkillDuration, skill).max(0.) * player.duration_mult(skill)
+    },
+    ManaCostEfficiency = mult(K::CostEfficiency, skill | T::MANA),
+    EsRechargeDelay = out.survival.es_recharge_delay,
+    EsRechargeRateMult = {
+        let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
+            player.inc(K::ManaRegen, T::NONE)
+        } else {
+            0.
+        };
+        100. * player.mult_with_inc(K::EsRechargeRate, T::NONE, extra)
+    },
+    DodgeRollSpeedMult = mult(K::DodgeRollSpeed, T::NONE),
+    HitDamageTakenMult = 100. * player.incoming_mult(T::NONE),
+    DotDamageTakenMult = 100. * player.incoming_mult(T::DOT),
+    ChaosDotDamageTakenMult = 100. * player.incoming_mult(T::DOT | T::CHAOS),
+    StunThreshold = out.survival.stun_threshold,
+    AilmentThreshold = out.survival.ailment_threshold,
+    FreezeThreshold = out.survival.freeze_threshold,
+    MaxRage = out.snapshot.max_rage,
+    CritDamageReduction = if player.flag(crate::FlagId::NoExtraCritDamageTaken, T::NONE) {
+        100.
+    } else {
+        pct(K::CritDamageReduction, T::NONE)
+    },
+    LifeRecoup = amount(K::LifeRecoup, T::PHYS),
+    ManaRecoup = amount(K::ManaRecoup, T::NONE),
+    LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
+    StunBuildup = player.buildup(skill, T::STUN),
+    FreezeBuildup = out.hits.freeze_buildup,
+    ArmourBreakAmount = if player.flag(crate::FlagId::CannotBreakArmour, skill) {
+        0.
+    } else {
+        mult(K::ArmourBreakAmount, skill) * (1. + out.snapshot.mark.armour_break / 100.)
+    },
+    SlowPotency = player.eval(K::SlowPotency, skill, 100.),
+    MaimChance = chance(T::MAIM),
+    BlindChance = chance(T::BLIND),
+    KnockbackChance = chance(T::KNOCKBACK),
+    KnockbackDistanceMult = mult(K::KnockbackDistance, skill),
+    CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
+    MaxWard = out.survival.max_ward,
+    ThornsDamage = amount(K::Thorns, T::THORNS),
+    ReservationEfficiency = mult(K::ReservationEfficiency, T::NONE),
+    FlaskRecoveryMult = player.flask_recovery(life_flask) * 100.,
+    FlaskManaRecoveryMult = player.flask_recovery(mana_flask) * 100.,
+    FlaskLifeRecoveryRateMult = mult(K::FlaskRecoveryRate, life_flask),
+    FlaskManaRecoveryRateMult = mult(K::FlaskRecoveryRate, mana_flask),
+    FlaskEsRecoveryMult = if player.flag(crate::FlagId::LifeFlaskRecoversEs, T::NONE) {
+        player.flask_recovery(life_flask) * 100.
+    } else {
+        0.
+    },
+    FlaskChargesPerMin = amount(K::ChargesPerMinute, T::FLASK),
+    LifeFlaskChargesPerMin = amount(K::ChargesPerMinute, life_flask),
+    ManaFlaskChargesPerMin = amount(K::ChargesPerMinute, mana_flask),
+    CharmChargesPerMin = amount(K::ChargesPerMinute, T::CHARM),
+    DodgeRollDistanceBonus = player.base(K::DodgeRollDistance, T::NONE),
+    LifeFlaskChargesGainedMult = mult(K::ChargesPerMinute, life_flask),
+    LifeFlaskChargesUsedMult = mult(K::ChargesUsed, life_flask),
+    ManaFlaskChargesGainedMult = mult(K::ChargesPerMinute, mana_flask),
+    ManaFlaskChargesUsedMult = mult(K::ChargesUsed, mana_flask),
+    CharmChargesGainedMult = mult(K::ChargesPerMinute, T::CHARM),
+    CharmChargesUsedMult = mult(K::ChargesUsed, T::CHARM),
+    PresenceAreaMult = 100. * player.presence_area(),
+    RemnantPickupRangeMult = mult(K::RemnantPickupRange, T::NONE),
+    CharmDurationMult = mult(K::ItemDuration, T::CHARM),
+    FlaskDurationMult = mult(K::ItemDuration, T::FLASK),
+    FlaskInstantPct = pct(K::FlaskInstantPct, T::FLASK),
+    FlaskChargeOnKillChance = pct(K::FlaskChargeOnKillChance, T::FLASK),
+    CharmUtilityMult = 100. * charm(),
+    CharmLifeRecovery = charms().map(|f| f.life).sum(),
+    CharmManaRecovery = charms().map(|f| f.mana).sum(),
+    CharmSpiritDuration =
+        amount(K::CharmSpiritDuration, T::CHARM) * charm() * player.mult(K::ItemDuration, T::CHARM),
+    CharmIgniteDps = out.ailments.charm_ignite_dps,
+    GuardPool = out.survival.guard_pool,
+    LifeOnKill = (player.eval(K::LifeOnKillFlat, T::LIFE, 0.)
+        + out.snapshot.max_life * player.eval(K::LifeOnKillPct, T::LIFE, 0.) / 100.)
+        .max(0.),
+    ManaOnKill = (player.eval(K::ManaOnKillFlat, T::MANA, 0.)
+        + out.snapshot.max_mana * player.eval(K::ManaOnKillPct, T::MANA, 0.) / 100.)
+        .max(0.),
+    LifeOnBlock = amount(K::BlockRecovery, T::LIFE),
+    ManaOnBlock = amount(K::BlockRecovery, T::MANA),
+    EsOnBlock = amount(K::BlockRecovery, T::ES),
+    LifeGainOnHit = gain(T::LIFE),
+    WarcryRecoveryPct = amount(K::WarcryRecoveryPct, T::WARCRY),
+    BannerRecoveryPct = (player.eval(K::BannerRecoveryPct, T::BANNER | T::LIFE, 0.)
+        + player.eval(K::BannerRecoveryPct, T::BANNER | T::MANA, 0.))
+    .max(0.),
+    EsRegen = out.survival.es_regen,
+    SelfAilmentDurationMult = mult(K::SelfAilmentDuration, T::AILMENT),
+    SelfAilmentAvoidance = pct(K::SelfAilmentAvoidance, T::AILMENT | T::ELEM),
+    SelfImmunityCount = player
+        .base(
+            K::SelfImmunity,
+            T::AILMENT
+                | T::CHILL
+                | T::FREEZE
+                | T::IGNITE
+                | T::SHOCK
+                | T::ELECTROCUTE
+                | T::BLEED
+                | T::POISON,
+        )
+        .max(0.),
+    CurseEffectOnSelf = out.survival.curse_effect_on_self,
+    BlindEffect = mult(K::BlindEffect, T::BLIND).max(0.),
+    RageOnHit = gain(T::RAGE),
+    WarcryPowerMult = mult(K::WarcryPower, skill | T::WARCRY),
+    ExertedAttacks = amount(K::ExertedAttacks, skill | T::WARCRY),
+    GloryGenMult = mult(K::GloryGen, T::BANNER | T::GLORY),
+    MetaEnergyGenMult = mult(K::MetaEnergyGen, T::TRIGGERED),
+    ProjectileChains = out.snapshot.impact.chains,
+    MarkEffectMult = mult(K::MarkEffect, T::MARK),
+    RemnantEffectMult = out.survival.remnant_effect_mult,
+    ManaRemnantGain = out.survival.mana_remnant_gain,
+    ArchonEffectMult = mult(K::BuffEffect, T::ARCHON),
+    ParryDebuffMult = mult(K::ParryEffect, T::NONE),
+    FissureChance = amount(K::FissureChance, skill),
+    MaxFrenzyCharges = max_charges(T::FRENZY),
+    MaxPowerCharges = max_charges(T::POWER),
+    MaxEnduranceCharges = max_charges(T::ENDURANCE),
+    ChargeGenChance = player
+        .base(K::Charge(crate::rules::Charge::Extra), T::NONE)
+        .clamp(0., 100.),
+    EnemyUnluckyDamageChance = pct(K::EnemyUnluckyDamageChance, T::CHARM),
+    IntimidateChance = pct(K::IntimidateChance, skill),
+    IntimidateEffectMult = mult(K::IntimidateEffect, T::NONE),
+    ExtraComboChance = pct(K::ExtraComboChance, skill),
+    MaxFireInfusions = max_infusions(T::FIRE),
+    MaxColdInfusions = max_infusions(T::COLD),
+    MaxLightningInfusions = max_infusions(T::LIGHTNING),
+    InfusionDurationSec = 20. * player.mult(K::InfusionDuration, T::NONE),
+    InfusionRetentionChance = pct(K::InfusionRetention, skill),
+    ExtraInfusionChance = pct(K::ExtraInfusionChance, skill),
+    MeleeRange = out.melee_range,
+    CooldownUses = out.rates.cooldown.uses.max(1.),
+    BleedDuration = out.ailments.bleed_duration,
+    ShockDuration = out.ailments.shock_duration,
+    FreezeDuration = out.ailments.freeze_duration,
+);
