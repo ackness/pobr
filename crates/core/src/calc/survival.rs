@@ -152,6 +152,12 @@ pub(super) fn evaluate_survival(
     {
         snap.conditions.remove(&ConditionKey::CharmActive);
     }
+    if mods
+        .view(TargetSel::Player, &snap)
+        .flag(F::CannotConsumeInfusion, TM::LIGHTNING)
+    {
+        snap.conditions.remove(&ConditionKey::LightningInfused);
+    }
     snap.surrounded_offset = mods
         .view(TargetSel::Player, &snap)
         .base(K::SurroundedOffset, none);

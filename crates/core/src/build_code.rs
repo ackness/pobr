@@ -1255,6 +1255,11 @@ pub(crate) const CONDS: &[(&str, ConditionKey)] = &[
     ("conditionLowLife", ConditionKey::OnLowLife),
     ("conditionFullLife", ConditionKey::OnFullLife),
     ("bannerPlanted", ConditionKey::BannerPlanted),
+    ("arcLightningInfused", ConditionKey::LightningInfused),
+    (
+        "conditionInfusionConsumedRecently",
+        ConditionKey::ConsumedInfusionRecently,
+    ),
     ("buffArcaneSurge", ConditionKey::ArcaneSurge),
     ("buffLifetap", ConditionKey::BuffLifetap),
     (

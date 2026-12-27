@@ -170,7 +170,13 @@ pub enum MetricId {
     EnemyUnluckyDamageChance,
     IntimidateChance,
     IntimidateEffectMult,
-    ComboInfusionBonus,
+    ExtraComboChance,
+    MaxFireInfusions,
+    MaxColdInfusions,
+    MaxLightningInfusions,
+    InfusionDurationSec,
+    InfusionRetentionChance,
+    ExtraInfusionChance,
     MeleeRange,
     CooldownUses,
     BleedDuration,
@@ -662,6 +668,7 @@ fn project_metric(
     let amount = |key, tags| player.eval(key, tags, 0.).max(0.);
     let pct = |key, tags| player.eval(key, tags, 0.).clamp(0., 100.);
     let max_charges = |kind| player.eval(K::MaxCharges, kind, 3.).max(0.);
+    let max_infusions = |element| player.eval(K::MaxInfusions, element, 3.).max(0.);
     let charm = || {
         if player.flag(crate::FlagId::CannotUseCharms, T::NONE) {
             0.
@@ -900,7 +907,13 @@ fn project_metric(
         MetricId::EnemyUnluckyDamageChance => pct(K::EnemyUnluckyDamageChance, T::CHARM),
         MetricId::IntimidateChance => pct(K::IntimidateChance, skill),
         MetricId::IntimidateEffectMult => mult(K::IntimidateEffect, T::NONE),
-        MetricId::ComboInfusionBonus => amount(K::ComboInfusionBonus, skill),
+        MetricId::ExtraComboChance => pct(K::ExtraComboChance, skill),
+        MetricId::MaxFireInfusions => max_infusions(T::FIRE),
+        MetricId::MaxColdInfusions => max_infusions(T::COLD),
+        MetricId::MaxLightningInfusions => max_infusions(T::LIGHTNING),
+        MetricId::InfusionDurationSec => 20. * player.mult(K::InfusionDuration, T::NONE),
+        MetricId::InfusionRetentionChance => pct(K::InfusionRetention, skill),
+        MetricId::ExtraInfusionChance => pct(K::ExtraInfusionChance, skill),
         MetricId::MeleeRange => out.melee_range,
         MetricId::CooldownUses => out.rates.cooldown.uses.max(1.),
         MetricId::BleedDuration => out.ailments.bleed_duration,

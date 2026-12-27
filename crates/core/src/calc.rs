@@ -886,6 +886,12 @@ fn stage2_actor_inputs(
                 build.weapons.iter().any(|w| w.slot == *slot)
             };
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
+        let has_mod = |wanted, tags, same_source: bool| {
+            resolved.effects.iter().any(|(_, _, _, e)| {
+                matches!(e.op, EffectOp::Mod { key, req, .. } if key == wanted && req == tags)
+                    && (!same_source || e.instance_id == bound.instance_id)
+            })
+        };
         let hit_p_ok = |t: TargetSel, req: TagMask| {
             to_p && matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
                 && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill))
@@ -945,6 +951,11 @@ fn stage2_actor_inputs(
                             _ => true,
                         }
                     }
+                    ModKey::Flag(FlagId::CannotConsumeInfusion) => {
+                        is_src
+                            && slot_v(0) == 1.
+                            && has_mod(ModKey::InfusionUse, TagMask::SPELL, false)
+                    }
                     ModKey::BaseProjectiles | ModKey::ExtraProjectiles if *req == TagMask::NONE => {
                         ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
                             && !build.deals_no_damage
@@ -995,16 +1006,7 @@ fn stage2_actor_inputs(
                                 .iter()
                                 .any(|w| w.slot == *slot && w.base_range_dm > 0)
                     }
-                    ModKey::RageRetention => resolved.effects.iter().any(|(_, _, _, e)| {
-                        matches!(
-                            e.op,
-                            EffectOp::Mod {
-                                key: ModKey::UseThreshold,
-                                req: TagMask::RAGE,
-                                ..
-                            }
-                        ) && (!is_src || e.instance_id == bound.instance_id)
-                    }),
+                    ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
                     ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
                         build.minion.is_some()
                             && init_snap.has_cond(ConditionKey::HasAllyInPresence)

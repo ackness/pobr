@@ -939,6 +939,55 @@ fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
 }
 
 #[test]
+fn infusion_pickup_does_not_consume_or_change_skill_duration() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = passive_build(
+        "infusions",
+        &[
+            ("infusion_duration_+%", 20.),
+            ("additional_maximum_infusion_stacks", 1.),
+            ("maximum_cold_infusion_stacks", 2.),
+            ("chance_to_not_consume_infusion_%", 25.),
+            ("additional_combo_gain_chance_%", 10.),
+            (
+                "lightning_damage_+%_if_lightning_infusion_collected_last_8_seconds",
+                10.,
+            ),
+        ],
+    );
+    assert_metrics(
+        b.clone(),
+        [
+            (SkillDuration, 100.),
+            (InfusionDurationSec, 24.),
+            (ExtraComboChance, 10.),
+            (MaxColdInfusions, 6.),
+            (MaxFireInfusions, 4.),
+        ],
+    );
+    b.skill_level = Some(level_20("ArcPlayer"));
+    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MainHandAvgHit, ProjectileChains]);
+    let hit = run(&b).metrics[&MainHandAvgHit];
+    b.scenario
+        .conditions
+        .insert(ConditionKey::InfusionCollected(DamageType::Lightning));
+    let picked = run(&b);
+    approx(picked.metrics[&ProjectileChains], 9.);
+    approx(picked.metrics[&MainHandAvgHit], hit * 1.1);
+    b.scenario.conditions.insert(ConditionKey::LightningInfused);
+    b.scenario
+        .vars
+        .insert(ScenarioVar::SecondsSinceLightningInfusion, 8.);
+    let infused = run(&b);
+    approx(infused.metrics[&MainHandAvgHit], hit * 2.);
+    approx(infused.metrics[&ProjectileChains], 15.);
+    approx(infused.skill_use["expected_infusions_removed"], 0.75);
+    b.linked_supports
+        .push("SupportLightningInhibitionPlayer".into());
+    approx(run(&b).metrics[&ProjectileChains], 9.);
+}
+
+#[test]
 fn current_mana_and_high_mana_scale_their_own_spell_effects() {
     let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {

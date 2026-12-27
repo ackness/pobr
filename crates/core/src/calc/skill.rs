@@ -322,6 +322,14 @@ impl ModView<'_> {
                 );
             }
         }
+        let used = self.base(K::InfusionUse, ctx);
+        if used > 0. {
+            let keep = self.base(K::InfusionRetention, ctx).clamp(0., 100.);
+            row.insert(
+                "expected_infusions_removed".into(),
+                used * (1. - keep / 100.),
+            );
+        }
         self.charge_events(row);
     }
 

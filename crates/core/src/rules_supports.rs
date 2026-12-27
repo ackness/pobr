@@ -29,6 +29,12 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
     ])?;
+    let infused = || Some(Tag::Cond(C::LightningInfused, false));
+    group(&[
+        ("active_skill_consumes_a_lightning_infusion", K::InfusionUse, FLAT, TM::SPELL, infused()),
+        ("arc_damage_+%_final_from_infusion_consumption", K::Damage, MORE, TM::SPELL, infused()),
+        ("arc_chains_gained_from_infusion_consumption", K::ProjectileChains, FLAT, TM::SPELL, infused()),
+    ])?;
     for (cost, bonus, resource, unit, condition) in [
         ("support_momentum_distance_travelled_to_gain_momentum", "support_momnetum_damage_+%_final_with_momentum", TM::MOVE, U::Decimetres, C::HaveMomentum),
         ("support_rageforged_consumes_X_rage_to_enrage_skill_use", "support_rageforged_enraged_damage_+%_final", TM::RAGE, U::Flat, C::EnragedSkill),
@@ -279,6 +285,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
         ("support_brutality_physical_damage_+%_final", K::Damage, MORE, TM::PHYS),
         ("projectiles_nova", K::Unmodeled, PERCENT, TM::NONE),
+        ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), (M::Flag,U::Flat), TM::NONE),
+        ("cannot_consume_lightning_infusions", K::Flag(F::CannotConsumeInfusion), (M::Flag,U::Flat), TM::LIGHTNING),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
@@ -360,7 +368,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", T::SupportedSkill, K::Damage, M::More, TM::MELEE | TM::PHYS, C::EnemyBleeding),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
         ("shield_wall_damage_+%_final_when_slammed", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::ShieldWallSlammed),
-        ("arc_damage_+%_final_from_infusion_consumption", T::SupportedSkill, K::Damage, M::More, TM::SPELL, C::InfusionCollected(D::Lightning)),
         ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::ConsumedFrenzyChargeRecently),
         ("frozen_monsters_take_increased_damage", T::Enemy, K::EnemyDamageTaken, M::Inc, TM::NONE, C::EnemyFrozen),
     ];
@@ -410,17 +417,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     )?;
     register_scaling(reg)?;
     register_gains(reg)?;
-    reg.register_single(
-        "arc_chains_gained_from_infusion_consumption",
-        vec![mc(
-            T::SupportedSkill,
-            K::ProjectileChains,
-            M::Base,
-            U::Flat,
-            TM::SPELL,
-            C::InfusionCollected(D::Lightning),
-        )],
-    )?;
     reg.register_single(
         "all_damage_gained_as_cold_instead",
         vec![mflag(T::Player, F::GainAllAsColdInstead, TM::NONE, vec![])],

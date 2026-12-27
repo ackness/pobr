@@ -235,6 +235,15 @@ impl StatSnapshot {
         use {ConditionKey as C, ScenarioVar as V};
         let has = |c| self.conditions.contains(&c);
         match cond {
+            C::InfusionCollected(element) => {
+                let clock = match element {
+                    crate::DamageType::Fire => V::SecondsSinceFireInfusion,
+                    crate::DamageType::Cold => V::SecondsSinceColdInfusion,
+                    crate::DamageType::Lightning => V::SecondsSinceLightningInfusion,
+                    _ => return false,
+                };
+                self.within(clock, 8.) || !self.vars.contains_key(&clock) && has(cond)
+            }
             C::Within(event, seconds) => {
                 self.within(event, f64::from(seconds))
                     || (seconds >= 4

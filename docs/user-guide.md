@@ -94,6 +94,8 @@ Hand ranges use each melee weapon’s own local rolls. For splash, enter only th
 
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. The interval shown in **Calcs** is the recharge time before rounding. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 
+For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.
+
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. For Rageforged, enter Rage before spending. Expected remaining Rage includes the chance to avoid spending it.
 
 The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
