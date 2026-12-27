@@ -645,19 +645,5 @@ fn register_gains(reg: &mut BindingRegistry) -> Result<(), String> {
             .collect();
         reg.register_single(id, vec![gain(target, req, from, to, tags)])?;
     }
-    let per = Tag::per_var(V::SocketedRunes, 1.);
-    reg.register_single(
-        "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
-        [D::Fire, D::Cold, D::Lightning]
-            .map(|to| {
-                gain(
-                    T::Player,
-                    TM::NONE,
-                    None,
-                    to,
-                    vec![per.clone(), Tag::Scale(1. / 3.)],
-                )
-            })
-            .into(),
-    )
+    Ok(())
 }

@@ -288,12 +288,23 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
                 .into(),
         )?;
     }
-    reg.register_single(
-        "non_skill_base_all_damage_%_to_gain_as_cold_fire_lightning",
-        ELEMENTS
-            .map(|to| gain(T::Player, TM::NONE, None, to, vec![]))
-            .into(),
-    )?;
+    // A random element contributes one third to each expected hit channel.
+    // The three-element grant gives the full amount to each channel.
+    #[rustfmt::skip]
+    let elemental = [
+        ("cold_fire_lightning", TM::NONE, vec![]),
+        ("random_element", TM::NONE, vec![Tag::Scale(1. / 3.)]),
+        ("random_element_with_attacks", TM::ATTACK, vec![Tag::Scale(1. / 3.)]),
+        ("random_element_per_socketed_rune", TM::NONE, vec![Tag::per_var(V::SocketedRunes, 1.), Tag::Scale(1. / 3.)]),
+    ];
+    for (suffix, scope, tags) in elemental {
+        reg.register_single(
+            format!("non_skill_base_all_damage_%_to_gain_as_{suffix}"),
+            ELEMENTS
+                .map(|to| gain(T::Player, scope, None, to, tags.clone()))
+                .into(),
+        )?;
+    }
     reg.register_single(
         "non_skill_lightning_damage_%_to_convert_to_chaos_with_attacks",
         vec![convert(T::Player, TM::ATTACK, D::Lightning, D::Chaos)],

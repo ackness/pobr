@@ -100,7 +100,7 @@ Fissures and branches are separate counts per use. Creating extra walls or waves
 
 **Movement Speed** applies armour and shield penalties before increases. **Movement at the start of use** applies the skill’s initial penalty to that result. Mobility reduces the penalty for its linked skill only. The value excludes acceleration later in the animation. **Sprinting** turns on sprint-specific modifiers without simulating the sprint animation.
 
-Hand ranges use each melee weapon’s own local rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
+For a random elemental gain, the average hit gives each element equal weight. Ailment and leech estimates use those mean amounts. Hand ranges use each melee weapon’s own local rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
 
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. **Calcs** uses the unrounded recharge interval to estimate life recovered when a skill goes on cooldown. Stored uses and repeating buffs do not multiply this recovery. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 
