@@ -47,6 +47,9 @@ game_constants! {
     base_shock_magnitude = 20.,
     base_shock_duration = 8.,
     freeze_duration = 4.,
+    pin_duration = 3.,
+    // The client divisor for ElectrocuteDuration is one, with a value in milliseconds.
+    electrocute_duration = 5000.,
     base_chill_duration = 8.,
     poison_hit_damage_percent_per_minute = 1200.,
     base_poison_duration = 4.,

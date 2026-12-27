@@ -807,19 +807,7 @@ fn project_metric(
         MetricId::LifeRecoup => amount(K::LifeRecoup, T::PHYS),
         MetricId::ManaRecoup => amount(K::ManaRecoup, T::NONE),
         MetricId::LifeLeechAmount => mult(K::LifeLeechAmount, T::LIFE),
-        MetricId::StunBuildup => {
-            let taken = if out.snapshot.has_cond(crate::ConditionKey::EnemyDazed) {
-                1. + 0.5 * player.mult(K::BuffEffect, T::DAZE)
-            } else {
-                1.
-            };
-            100. * taken
-                * player.mult_with_inc(
-                    K::StunBuildup,
-                    skill,
-                    if out.snapshot.impact.blunt { 600. } else { 0. },
-                )
-        }
+        MetricId::StunBuildup => player.buildup(skill, T::STUN),
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount if player.flag(crate::FlagId::CannotBreakArmour, skill) => 0.,
         MetricId::ArmourBreakAmount => mult(K::ArmourBreakAmount, skill),
@@ -890,7 +878,14 @@ fn project_metric(
         MetricId::SelfImmunityCount => player
             .base(
                 K::SelfImmunity,
-                T::AILMENT | T::CHILL | T::FREEZE | T::IGNITE | T::SHOCK | T::BLEED | T::POISON,
+                T::AILMENT
+                    | T::CHILL
+                    | T::FREEZE
+                    | T::IGNITE
+                    | T::SHOCK
+                    | T::ELECTROCUTE
+                    | T::BLEED
+                    | T::POISON,
             )
             .max(0.),
         MetricId::CurseEffectOnSelf => out.survival.curse_effect_on_self,

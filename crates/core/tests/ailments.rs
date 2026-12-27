@@ -76,6 +76,83 @@ fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
 }
 
 #[test]
+fn immobilisation_stacks_once_and_never_grants_a_control_state() {
+    use pobr_core::ConditionKey::*;
+    let mut b = spell_build(
+        0.,
+        100.,
+        100.,
+        0.,
+        &[
+            ("hit_damage_immobilisation_multiplier_+%", 20.),
+            ("hit_damage_stun_multiplier_+%", 30.),
+            ("hit_damage_pin_multiplier_+%", 10.),
+            ("hit_damage_freeze_multiplier_+%", 25.),
+            (
+                "hit_damage_electrocute_multiplier_+%_vs_shocked_enemies",
+                50.,
+            ),
+            ("electrocute_duration_+%", 20.),
+            ("pin_duration_+%", 50.),
+            ("electrocuted_enemy_damage_taken_+%", 20.),
+        ],
+    );
+    let keys = [StunBuildup, FreezeBuildup, SkillDuration, MainHandAvgHit];
+    let run = |b| eval_build(b, &keys);
+    let off = run(b.clone());
+    common::assert_rejected_stat(
+        &off,
+        "missing_control_source",
+        "hit_damage_pin_multiplier_+%",
+    );
+    approx(off.metrics[&StunBuildup], 150.);
+    approx(off.metrics[&FreezeBuildup], 145.);
+    approx(off.metrics[&SkillDuration], 100.);
+    approx(off.metrics[&MainHandAvgHit], 200.);
+    assert!(!off.skill_use.contains_key("pin_buildup_hit"));
+    b.packets.push(item_packet(
+        "eligible",
+        &[
+            ("support_pin_physical_damage_can_pin", 1.),
+            ("support_pin_buildup_pin_instead_of_stun", 1.),
+            ("base_lightning_damage_can_electrocute", 1.),
+        ],
+    ));
+    let on = run(b.clone());
+    assert_complete(&on);
+    approx(on.metrics[&StunBuildup], 0.);
+    approx(on.skill_use["pin_buildup_hit"], 160.);
+    approx(on.skill_use["pin_duration_seconds"], 4.5);
+    approx(on.skill_use["electrocute_buildup_hit"], 120.);
+    approx(on.skill_use["electrocute_duration_seconds"], 6.);
+    approx(on.metrics[&MainHandAvgHit], 200.);
+    b.scenario
+        .conditions
+        .extend([EnemyShocked, EnemyElectrocutedByYou]);
+    let r = run(b);
+    approx(r.skill_use["electrocute_buildup_hit"], 170.);
+    approx(r.metrics[&MainHandAvgHit], 280.);
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let mut b = spell_build(
+        100.,
+        0.,
+        100.,
+        0.,
+        &[("all_damage_can_shock", 1.), ("fire_damage_can_shock", 1.)],
+    );
+    b.active_buffs
+        .push(common::level_20("OverwhelmingPresencePlayer"));
+    b.scenario.enemy_ailment_threshold = Some(1000.);
+    let r = common::eval_pack(&pack, b, &[StunBuildup, ShockChance, IgniteMult]);
+    assert_complete(&r);
+    approx(r.metrics[&StunBuildup], 100. / 0.75);
+    approx(r.metrics[&ShockChance], 0.05 / 0.76);
+    approx(r.metrics[&IgniteMult], 1.);
+}
+
+#[test]
 fn rage_uses_one_cap_and_culling_uses_the_actual_enemy_rarity() {
     use pobr_core::{ConditionKey::*, ScenarioVar::Rage};
     let mut b = weapon_build(

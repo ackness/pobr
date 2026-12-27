@@ -582,10 +582,11 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert(name.into(), v);
         },
     );
+    let mut controls = TagMask::NONE;
     // All debuffs are settled. Evaluate secondary hits before the main projectile path.
     for buff in buffs {
         if let Some(row) = buff_stats.get_mut(&buff.id) {
-            buff.settle_hits(build, &actors, &snap, row, &mut resolved.coverage_gate);
+            controls |= buff.settle_hits(build, &actors, &snap, row, &mut resolved.coverage_gate);
         }
     }
     if let Some(Action::Flame(_)) = resolved.action {
@@ -611,9 +612,38 @@ pub(crate) fn evaluate_pipeline(
     );
     let hits = stage3_hand_hits(build, &resolved, &actors, &snap, &usage, ctx);
     let rates = stage4_rates(build, &actors, &snap, &hits);
+    let average = std::array::from_fn(|i| {
+        let dmg = hits.hands.iter().map(|h| h.hit.damaging_hit[i]);
+        rates.damage_per_second(build, dmg) / rates.combined_aps.max(1e-9)
+    });
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    let main = player.controls(ctx, average, true, &mut skill_use);
+    // A buildup bonus cannot enable a damage type by itself. A link needs its own hit.
+    for (_, flags, _, effect) in &resolved.effects {
+        if let EffectOp::Mod {
+            key: ModKey::Buildup | ModKey::AilmentDuration,
+            target: TargetSel::Player | TargetSel::SupportedSkill,
+            req: kind @ (TagMask::PIN | TagMask::ELECTROCUTE),
+            ..
+        } = effect.op
+            && flags & (PKT_PLAYER | PKT_MINION) == PKT_PLAYER
+        {
+            let sources = if flags & PKT_SKILL_SRC != 0 {
+                main
+            } else {
+                main | controls
+            };
+            if sources & kind == TagMask::NONE {
+                resolved
+                    .coverage_gate
+                    .reject(effect, "missing_control_source");
+            }
+        }
+    }
     let ailments =
         ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
-    let minion = minions::evaluate_minion(build, &actors, &snap, resolved.pack_order);
+    let minion =
+        minions::evaluate_minion(build, &actors, &snap, resolved.pack_order, &mut skill_use);
     let hit_dps = rates.damage_per_second(build, hits.hands.iter().map(|h| h.hit.avg_hit))
         * hits.shotgun_mult;
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
@@ -621,7 +651,6 @@ pub(crate) fn evaluate_pipeline(
     if let Some(interval) = rates.cooldown.seconds {
         skill_use.insert("interval_seconds".into(), interval);
     }
-    let player = actors.mods.view(TargetSel::Player, &snap);
     player.glory(ctx, |name, value| {
         skill_use.insert(name.into(), value);
     });
@@ -1131,7 +1160,11 @@ fn stage2_actor_inputs(
                 let local_proc = *t == TargetSel::SelfItem
                     && matches!(
                         k,
-                        ModKey::OnKillChance | ModKey::OnHitChance | ModKey::GainOnHit
+                        ModKey::OnKillChance
+                            | ModKey::OnHitChance
+                            | ModKey::GainOnHit
+                            | ModKey::Buildup
+                            | ModKey::AilmentDuration
                     );
                 if local_proc && !is_squire_pkt && build.attack_base.is_some() {
                     // The equipped weapon did not deliver this attack.
@@ -1753,7 +1786,7 @@ fn stage3_hand_hits(
     default_ctx: TagMask,
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
-    let freeze_buildup_base = p.freeze_buildup(default_ctx);
+    let freeze_buildup_base = p.buildup(default_ctx, TagMask::FREEZE);
     if build.deals_no_damage {
         return HandHits {
             skill_ctx: default_ctx,
@@ -1850,15 +1883,13 @@ fn stage3_hand_hits(
         1.0
     };
 
-    let freeze_buildup = if freeze_buildup_base > 0.0 && p.flag(FlagId::ChaosCanFreeze, default_ctx)
-    {
-        let cold: f64 = hands.iter().map(|h| h.hit.damaging_hit[2]).sum();
-        let chaos: f64 = hands.iter().map(|h| h.hit.damaging_hit[4]).sum();
-        if cold > 0.0 && chaos > 0.0 {
-            freeze_buildup_base * ((cold + chaos) / cold)
-        } else {
-            freeze_buildup_base
-        }
+    let cold: f64 = hands.iter().map(|h| h.hit.damaging_hit[2]).sum();
+    let freeze_buildup = if cold > 0. {
+        let eligible: f64 = hands
+            .iter()
+            .map(|h| p.contribution(default_ctx, TagMask::FREEZE, h.hit.damaging_hit))
+            .sum();
+        freeze_buildup_base * eligible / cold
     } else {
         freeze_buildup_base
     };

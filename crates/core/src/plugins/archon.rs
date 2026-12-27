@@ -19,7 +19,7 @@ pub(crate) fn grants(pack: &GamePack) -> Option<[(K, T, f64); 5]> {
     Some([
         (K::BuffDuration, T::ARCHON, buff.duration),
         (K::Damage, T::SPELL | T::ELEM, more("elemental_damage_with_spell_skills_+%_final_from_archon_buff")?),
-        (K::FreezeBuildup, T::SPELL, more("archon_spells_hit_damage_freeze_multiplier_+%_final")?),
+        (K::Buildup, T::SPELL | T::FREEZE, more("archon_spells_hit_damage_freeze_multiplier_+%_final")?),
         (K::AilmentChance, T::SPELL | T::IGNITE, more("archon_spells_ignite_chance_+%_final")?),
         (K::AilmentChance, T::SPELL | T::SHOCK, more("archon_spells_shock_chance_+%_final")?),
     ])

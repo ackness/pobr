@@ -51,10 +51,17 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             ("companion_maximum_life_+%", 40.0),
             ("minion_attack_and_cast_speed_+%", 20.0),
             ("minion_elemental_resistance_%", 80.0),
+            ("minion_hit_damage_immobilisation_multiplier_+%", 20.),
         ],
     ));
     let scaled_rep = eval_build(scaled_build.clone(), metrics);
     assert!(scaled_rep.complete);
+    for kind in ["stun", "pin", "freeze", "electrocute"] {
+        approx(
+            scaled_rep.skill_use[&format!("minion_{kind}_buildup_mult")],
+            120.,
+        );
+    }
     // Player DPS and Life must remain completely unchanged.
     approx(
         scaled_rep.metrics[&CombinedDps],

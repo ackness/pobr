@@ -190,6 +190,19 @@ impl StatSnapshot {
     pub(crate) fn var(&self, var: ScenarioVar) -> f64 {
         let value = self.vars.get(&var).copied().unwrap_or_default();
         match var {
+            ScenarioVar::EnemyElementalAilments if !self.vars.contains_key(&var) => {
+                use ConditionKey::*;
+                [
+                    EnemyIgnited,
+                    EnemyChilled,
+                    EnemyFrozen,
+                    EnemyShocked,
+                    EnemyElectrocuted,
+                ]
+                .into_iter()
+                .filter(|&c| self.has_cond(c))
+                .count() as f64
+            }
             ScenarioVar::WitheredStacks => value.floor().clamp(0., super::WITHER_LIMIT),
             ScenarioVar::SacrificialFlames => value.floor().clamp(0., 3.),
             ScenarioVar::PlayerLevel => self.level,
@@ -286,11 +299,13 @@ impl StatSnapshot {
                 has(cond) || has(C::EnemyCursedByYou) || self.var(V::CursesOnEnemy) >= 1.
             }
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
+            C::EnemyElectrocuted => has(cond) || has(C::EnemyElectrocutedByYou),
             C::EnemyImmobilised => {
                 has(cond)
                     || has(C::EnemyHeavyStunned)
                     || has(C::EnemyFrozen)
-                    || has(C::EnemyElectrocuted)
+                    || has(C::EnemyPinned)
+                    || self.has_cond(C::EnemyElectrocuted)
             }
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
             C::WhileMoving => has(cond) || has(C::Sprinting),
@@ -594,6 +609,15 @@ impl<'a> ModView<'a> {
                 ModKey::Damage => inc -= self.snap.intimidate_pct,
                 ModKey::EnemyDamageTaken => {
                     inc += self.snap.intimidate_pct;
+                    if self.snap.has_cond(ConditionKey::EnemyShocked) {
+                        inc += self
+                            .snap
+                            .vars
+                            .get(&ScenarioVar::EnemyShockEffect)
+                            .copied()
+                            .unwrap_or(self.snap.constants.base_shock_magnitude)
+                            .clamp(0., 100.);
+                    }
                     let (types, pct) = self.snap.broken_hits;
                     if c & TagMask::DOT == TagMask::NONE && c & types != TagMask::NONE {
                         inc += pct;

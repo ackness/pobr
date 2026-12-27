@@ -130,7 +130,11 @@ impl super::ModView<'_> {
         };
         let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
         let rating = self.eval(K::Accuracy, ctx, base);
-        let hit = if spell || hand.always_hit || self.flag(F::AlwaysHit, ctx) {
+        let hit = if spell
+            || hand.always_hit
+            || s.has_cond(crate::ConditionKey::EnemyPinned)
+            || self.flag(F::AlwaysHit, ctx)
+        {
             1.
         } else {
             let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {

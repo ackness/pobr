@@ -204,11 +204,14 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_chill_effect_+%_final", K::AilmentEffect, MORE, TM::CHILL),
         ("active_skill_shock_effect_+%_final", K::AilmentEffect, MORE, TM::SHOCK),
         ("active_skill_ignite_duration_+%_final", K::AilmentDuration, MORE, TM::IGNITE),
+        ("active_skill_electrocute_duration_+%_final", K::AilmentDuration, MORE, TM::ELECTROCUTE),
+        ("support_pin_pin_duration_+%_final", K::AilmentDuration, MORE, TM::PIN),
+        ("support_pinned_pin_duration_+%_final", K::AilmentDuration, MORE, TM::PIN),
         ("active_skill_freeze_duration_+%_final", K::AilmentDuration, MORE, TM::FREEZE),
-        ("active_skill_hit_damage_stun_multiplier_+%_final", K::StunBuildup, MORE, TM::NONE),
-        ("active_skill_pins_as_though_dealt_damage_+%_final", K::Unmodeled, MORE, TM::NONE),
-        ("active_skill_hit_damage_freeze_multiplier_+%_final", K::AilmentEffect, MORE, TM::FREEZE),
-        ("active_skill_electrocutes_as_though_dealt_damage_+%_final", K::Unmodeled, MORE, TM::SHOCK),
+        ("active_skill_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
+        ("active_skill_pins_as_though_dealt_damage_+%_final", K::Buildup, MORE, TM::PIN),
+        ("active_skill_hit_damage_freeze_multiplier_+%_final", K::Buildup, MORE, TM::FREEZE),
+        ("active_skill_electrocutes_as_though_dealt_damage_+%_final", K::Buildup, MORE, TM::ELECTROCUTE),
         ("base_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_secondary_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("support_area_concentrate_area_damage_+%_final", K::Damage, MORE, TM::AREA),
@@ -252,9 +255,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_deadly_poison_poison_effect_+%_final", K::AilmentEffect, MORE, TM::POISON),
         ("support_deep_cuts_bleeding_effect_+%_final", K::AilmentEffect, MORE, TM::BLEED),
         ("support_ignition_chance_to_ignite_+%_final", K::AilmentChance, MORE, TM::IGNITE),
-        ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::AilmentEffect, MORE, TM::FREEZE),
-        ("support_overpower_hit_damage_stun_multiplier_+%_final", K::StunBuildup, MORE, TM::NONE),
-        ("support_brink_hit_damage_stun_multiplier_+%_final", K::StunBuildup, MORE, TM::NONE),
+        ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::Buildup, MORE, TM::FREEZE),
+        ("support_overpower_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
+        ("support_brink_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("base_number_of_fissures", K::BaseFissures, FLAT, TM::FISSURE),
         ("base_number_of_additional_fissures", K::ExtraFissures, FLAT, TM::FISSURE),
         ("wall_is_created_along_a_fissure_instead", K::Flag(F::WallOnFissure), FLAG, TM::FISSURE),
@@ -380,6 +383,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
         ("shield_wall_damage_+%_final_when_slammed", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::ShieldWallSlammed),
         ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::ConsumedFrenzyChargeRecently),
+        ("electrocuted_enemy_damage_taken_+%", T::Enemy, K::EnemyDamageTaken, M::Inc, TM::NONE, C::EnemyElectrocutedByYou),
         ("frozen_monsters_take_increased_damage", T::Enemy, K::EnemyDamageTaken, M::Inc, TM::NONE, C::EnemyFrozen),
     ];
     for &(id, target, key, mode, req, cond) in cond_rows {
@@ -463,12 +467,53 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             ),
         ],
     )?;
+    // The native grammar uses "base_" for pin, electrocution and poison.
+    #[rustfmt::skip]
+    let contributions = [
+        ("pin", TM::PIN, "base_", TM::PHYS | TM::FIRE | TM::COLD | TM::LIGHTNING | TM::CHAOS),
+        ("electrocute", TM::ELECTROCUTE, "base_", TM::PHYS | TM::FIRE | TM::COLD | TM::LIGHTNING | TM::CHAOS),
+        ("poison", TM::POISON, "base_", TM::FIRE | TM::COLD | TM::LIGHTNING),
+        ("freeze", TM::FREEZE, "", TM::PHYS | TM::FIRE | TM::LIGHTNING | TM::CHAOS),
+        ("shock", TM::SHOCK, "", TM::PHYS | TM::FIRE | TM::COLD | TM::CHAOS),
+        ("ignite", TM::IGNITE, "", TM::COLD | TM::LIGHTNING),
+    ];
+    for (verb, kind, prefix, sources) in contributions {
+        for (dt, element) in D::ALL.into_iter().zip(D::NAMES) {
+            let tag = TM::element_req(dt);
+            if sources.matches(tag, TM::NONE) {
+                reg.register_single(
+                    format!("{prefix}{element}_damage_can_{verb}"),
+                    vec![mflag(T::Player, F::Contributes, kind | tag, vec![])],
+                )?;
+            }
+        }
+        let all = if kind == TM::PIN { "base_all" } else { "all" };
+        reg.register_single(
+            format!("{all}_damage_can_{verb}"),
+            vec![mflag(T::Player, F::Contributes, kind, vec![])],
+        )?;
+    }
+    #[rustfmt::skip]
+    let flags = [
+        ("support_pin_physical_damage_can_pin", F::Contributes, TM::PHYS | TM::PIN),
+        ("base_chaos_damage_can_ignite", F::Contributes, TM::CHAOS | TM::IGNITE),
+        ("all_attack_damage_can_electrocute", F::Contributes, TM::ELECTROCUTE | TM::ATTACK),
+        ("all_projectile_damage_can_pin", F::Contributes, TM::PIN | TM::PROJECTILE),
+        ("all_spell_damage_can_pin", F::Contributes, TM::PIN | TM::SPELL),
+        ("cannot_stun", F::CannotBuild, TM::STUN),
+        ("cannot_electrocute", F::CannotBuild, TM::ELECTROCUTE),
+        ("cannot_pin", F::CannotBuild, TM::PIN),
+    ];
+    for (id, flag, req) in flags {
+        reg.register_single(id, vec![mflag(T::Player, flag, req, vec![])])?;
+    }
     // Support & active-skill implicit restriction/behavior flags.
     for &(id, flag) in &[
         ("global_always_hit", F::AlwaysHit),
         ("global_cannot_crit", F::CannotCrit),
         ("deal_no_elemental_damage", F::DealNoElementalDamage),
         ("base_deal_no_chaos_damage", F::DealNoChaosDamage),
+        ("support_pin_buildup_pin_instead_of_stun", F::StunToPin),
         ("never_freeze", F::CannotFreeze),
         ("never_ignite", F::CannotIgnite),
         ("never_shock", F::CannotShock),
@@ -488,6 +533,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
                 mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE, vec![]),
                 mflag(T::SupportedSkill, F::CannotShock, TM::NONE, vec![]),
                 mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![]),
+                mflag(T::SupportedSkill, F::CannotBuild, TM::ELECTROCUTE, vec![]),
             ],
         )?;
     }

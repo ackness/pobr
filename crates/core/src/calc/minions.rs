@@ -154,6 +154,7 @@ pub(super) fn evaluate_minion(
     actors: &ActorInputs,
     snap: &StatSnapshot,
     order: Option<crate::plugins::companions::PackOrder>,
+    report: &mut std::collections::BTreeMap<String, f64>,
 ) -> MinionSummary {
     let Some(m) = &build.minion else {
         return MinionSummary::default();
@@ -195,6 +196,17 @@ pub(super) fn evaluate_minion(
         actors.mods.view(TargetSel::Minion, &msnap),
         actors.mods.view(TargetSel::Enemy, &msnap),
     );
+    for (name, kind) in [
+        ("stun", TagMask::STUN),
+        ("pin", TagMask::PIN),
+        ("freeze", TagMask::FREEZE),
+        ("electrocute", TagMask::ELECTROCUTE),
+    ] {
+        let value = mv.buildup(base_ctx, kind);
+        if value != 100. {
+            report.insert(format!("minion_{name}_buildup_mult"), value);
+        }
+    }
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
     let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
         let n = actors.settled_squire_weapons.len() as f64;

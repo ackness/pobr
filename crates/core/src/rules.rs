@@ -122,6 +122,9 @@ impl TagMask {
     pub const WITHER: Self = Self(1 << 94);
     pub const FISSURE: Self = Self(1 << 95);
     pub const TEACHINGS: Self = Self(1 << 96);
+    pub const STUN: Self = Self(1 << 97);
+    pub const PIN: Self = Self(1 << 98);
+    pub const ELECTROCUTE: Self = Self(1 << 99);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -291,6 +294,9 @@ pub enum ConditionKey {
     EnemyIntimidated,
     EnemyIgnited,
     EnemyElectrocuted,
+    EnemyElectrocutedByYou,
+    EnemyPinned,
+    EnemyShocked,
     EnemyFullLife,
     EnemyCloseRange,
     OnFullEs,
@@ -370,6 +376,7 @@ pub enum ScenarioVar {
     /// Retained for reading existing builds. Current banners only spend Glory.
     BannerValour,
     WitheredStacks,
+    EnemyShockEffect,
     CriticalWeaknessStacks,
     SocketedRunes,
     NearbyEnemies,
@@ -646,8 +653,6 @@ pub enum FlagId {
     CollectOnStealthBreak,
     BleedBecomesPoison,
     PoisonBecomesBleed,
-    LightningCanIgnite,
-    AllDamageCanPoison,
     PoisonOnCrit,
     LuckyDamage,
     CullingStrike,
@@ -669,6 +674,9 @@ pub enum FlagId {
     ManaRegenAlsoWard,
     LifeFlaskRecoversEs,
     CannotFreeze,
+    CannotBuild,
+    Contributes,
+    StunToPin,
     NoExtraCritDamageTaken,
     RunicInflux,
     CompanionDamageToPlayer,
@@ -685,13 +693,11 @@ pub enum FlagId {
     BrokenArmourHits,
     CannotBreakArmour,
     SunderDuration,
-    ChaosCanFreeze,
     FlaskAlwaysActive,
     NoInherentManaRegen,
     SpiritDoesNotExist,
     ArcaneSurgeToLifeRegen,
     IndomitableWill,
-    ChaosCanShock,
     ArmourAppliesToChaos,
     ExposureOnHit,
     NearbyExposure,
@@ -987,8 +993,8 @@ pub enum ModKey {
     ManaCostToLife,
     ExtraCost,
     SelfHitFromManaCost,
-    StunBuildup,
-    FreezeBuildup,
+    Buildup,
+    EnemyThreshold,
     ArmourBreakAmount,
     BrokenArmourEffect,
     ArmourBreakDuration,
@@ -1086,7 +1092,7 @@ impl ModKey {
                     | Self::ReservationEfficiency
                     | Self::AilmentChance
                     | Self::AilmentEffect
-                    | Self::StunBuildup
+                    | Self::Buildup
                     | Self::ArmourBreakAmount
                     | Self::SlowPotency
                     | Self::CooldownRecovery

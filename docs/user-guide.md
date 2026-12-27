@@ -102,6 +102,8 @@ For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chain
 
 For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
 
+Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. A Pin or Electrocution bonus needs a hit with eligible damage. The breakdown shows the damage used for buildup, not an automatic control effect. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
+
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.
 
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. Enter Rage before spending. The engine caps it at your maximum and shows inherent loss and its start delay separately from skill costs. Rageforged’s expected remaining Rage includes the chance to avoid spending it.

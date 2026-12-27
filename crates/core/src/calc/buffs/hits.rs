@@ -94,10 +94,12 @@ impl BuffInput {
         snap: &StatSnapshot,
         row: &mut BTreeMap<String, f64>,
         gate: &mut CoverageGate,
-    ) {
+    ) -> T {
+        let mut sources = T::NONE;
         let local = &self.local.mods;
         let mut applied = false;
         if let Some(Hit { tags, source }) = self.hit {
+            let mut eligible = [0.; 5];
             let mut project = |hand: &SettledWeapon, mult: f64| {
                 let ctx = tags | weapon_context(build, hand.slot);
                 let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
@@ -107,6 +109,9 @@ impl BuffInput {
                     "main_hand_avg_hit"
                 };
                 row.insert(name.into(), hit.avg_hit);
+                for (sum, damage) in eligible.iter_mut().zip(hit.damaging_hit) {
+                    *sum += damage;
+                }
                 applied = true;
             };
             match source {
@@ -149,12 +154,16 @@ impl BuffInput {
             if applied {
                 let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
                 let own = local.view(TargetSel::Player, snap);
-                let affects = |kind| own.entries(K::AilmentEffect, tags | kind).next().is_some();
+                sources = p.controls(tags, eligible, !self.local.no_elemental_ailments, row);
+                let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
                 let allowed = f64::from(!self.local.no_elemental_ailments);
-                if affects(T::FREEZE) || own.flag(crate::FlagId::CannotFreeze, tags) {
-                    row.insert("freeze_buildup".into(), allowed * p.freeze_buildup(tags));
+                if affects(K::Buildup, T::FREEZE) || own.flag(crate::FlagId::CannotFreeze, tags) {
+                    row.insert(
+                        "freeze_buildup".into(),
+                        allowed * p.buildup(tags, T::FREEZE),
+                    );
                 }
-                if affects(T::CHILL) {
+                if affects(K::AilmentEffect, T::CHILL) {
                     row.insert(
                         "chill_effect_mult".into(),
                         allowed * 100. * p.mult(K::AilmentEffect, tags | T::CHILL),
@@ -170,5 +179,6 @@ impl BuffInput {
                     .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
             }
         }
+        sources
     }
 }

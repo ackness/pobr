@@ -28,6 +28,7 @@ const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner"
 #[derive(Default)]
 pub(crate) struct LocalBonuses {
     count: usize,
+    cosmetic: usize,
     mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
     no_elemental_ailments: bool,
@@ -501,6 +502,7 @@ impl BuffInput {
         }
         snap.charged_repeats += charged_repeats;
         gate.modeled_slots += l.count;
+        gate.no_combat_slots += l.cosmetic;
         row
     }
 }

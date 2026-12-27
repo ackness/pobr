@@ -3217,6 +3217,7 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
         (ice, "SupportEmbitterPlayer"),
         (ice, "SupportFreezePlayer"),
         (storm, "SupportAddedColdDamagePlayer"),
+        (storm, "SupportElectrocutePlayer"),
         (frost, "SupportAddedColdDamagePlayer"),
     ]);
     let r = run(b.clone());
@@ -3239,6 +3240,11 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
         6. * 0.725,
     );
     approx(r.buff_stats[storm]["storm_hits"], 5.);
+    approx(
+        r.buff_stats[storm]["electrocute_buildup_hit"],
+        7.5 * 1.22 * 0.5,
+    );
+    assert!(!r.skill_use.contains_key("electrocute_buildup_hit"));
     assert_eq!(
         r.buff_stats["WitheringPresencePlayer"]["peak_withered_stacks"],
         5.

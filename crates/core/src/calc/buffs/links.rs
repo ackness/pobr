@@ -64,7 +64,7 @@ impl LocalBonuses {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count == 0 && self.hit_links.is_empty()
+        self.count == 0 && self.cosmetic == 0 && self.hit_links.is_empty()
     }
 
     pub fn bind_pairs(
@@ -180,6 +180,10 @@ impl LocalBonuses {
                 let Some(ops) = registry.single_ops(id) else {
                     return false;
                 };
+                if matches!(ops.as_ref(), [EffectOp::NoCombatEffect]) {
+                    self.cosmetic += 1;
+                    return true;
+                }
                 let distance = link.is_some_and(|(_, known)| known);
                 if !self.bind_ops(set, pack, &ops, v, distance, false) {
                     // A support roll is covered only when its owner has a real hit source.
@@ -276,8 +280,14 @@ fn local_mod(
                 ),
                 M::Flag,
             ) if value == 1. => {}
-            (K::AilmentEffect, M::Inc | M::More)
-                if matches!(*req, TagMask::CHILL | TagMask::FREEZE) => {}
+            (K::Flag(F::Contributes | F::StunToPin | F::CannotBuild), M::Flag)
+                if value == 1.
+                    && (*key == K::Flag(F::StunToPin)
+                        || (*req & (TagMask::PIN | TagMask::ELECTROCUTE)) != TagMask::NONE) => {}
+            (K::AilmentEffect, M::Inc | M::More) if *req == TagMask::CHILL => {}
+            (K::Buildup, M::Inc | M::More) if *req == TagMask::FREEZE => {}
+            (K::Buildup | K::AilmentDuration, M::Inc | M::More)
+                if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE) => {}
             (K::Damage | K::HitDamage, M::Inc | M::More) | (K::Penetration, M::Base)
                 if crate::DamageType::ALL
                     .into_iter()

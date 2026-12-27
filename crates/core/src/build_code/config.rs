@@ -20,6 +20,9 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionEnemyIgnited", C::EnemyIgnited),
     ("conditionEnemyChilled", C::EnemyChilled),
     ("conditionEnemyFrozen", C::EnemyFrozen),
+    ("conditionEnemyPinned", C::EnemyPinned),
+    ("conditionEnemyShocked", C::EnemyShocked),
+    ("conditionEnemyElectrocuted", C::EnemyElectrocuted),
     ("conditionFullLife", C::OnFullLife),
     ("bannerPlanted", C::BannerPlanted),
     ("arcLightningInfused", C::LightningInfused),
@@ -67,6 +70,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("nearbySecondaryEnemyCount", V::NearbySecondaryEnemies),
     ("multiplierArmourBreak", V::EnemyArmourRemoved),
     ("multiplierWitheredStackCount", V::WitheredStacks),
+    ("conditionShockEffect", V::EnemyShockEffect),
     ("scavengedPlatingStacks", V::ScavengedPlatingStacks),
     ("configResonanceCount", V::TrinityResonance),
     ("multiplierRage", V::Rage),
@@ -229,14 +233,6 @@ pub(super) fn read(
     {
         sc.vars
             .insert(V::CriticalWeaknessStacks, stacks.unwrap_or(10.));
-    }
-    let ailments = [C::EnemyIgnited, C::EnemyChilled, C::EnemyFrozen]
-        .iter()
-        .filter(|c| sc.conditions.contains(c))
-        .count()
-        + usize::from(input.enabled("conditionEnemyShocked"));
-    if ailments != 0 {
-        sc.vars.insert(V::EnemyElementalAilments, ailments as f64);
     }
     for (i, k) in EXPOSURES.into_iter().enumerate() {
         if input.enabled(k) {
