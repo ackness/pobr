@@ -10,6 +10,13 @@ import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore
 import { MESSAGES, formatMessage } from "./i18n";
 import { LOCALE_STORAGE_KEY } from "./i18n/types";
 
+const missing = (field: string) => `missing_scenario_input:${field}`;
+const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const notice = () => document.querySelector('[role="alert"]');
+const click = (element: HTMLElement) => act(async () => element.click());
+const focused = () => document.activeElement!;
+const loadCalcs = () => act(async () => { await import("./features/calcs/CalcsPanel"); });
+
 // The SDK binds shortcuts to the document at import, and the catalog caches its first request.
 if (isMainThread) {
   const scenarios = ["navigation and focus", "live stats and retry", "scenario links", "storage recovery"];
@@ -24,11 +31,12 @@ if (isMainThread) {
   const en = MESSAGES.en;
   const recovery = workerData === "storage recovery";
   const withBuild = workerData === "live stats and retry";
-  const links = workerData === "scenario links";
-  const missing = (field: string) => `missing_scenario_input:${field}`;
+  const links = workerData === "scenario links" ? [
+    ["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"],
+  ] as const : null;
   const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]'].map(missing);
   const unsupported = links ? [
-    missing("stolen_mods"), missing("missing_life_pct"), ...invalid, "in_game_random_effect",
+    ...links.map(([, field]) => missing(field)), ...invalid, "in_game_random_effect",
   ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
   let failure = false;
   localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
@@ -80,28 +88,29 @@ if (isMainThread) {
     },
   };
   await app.render();
-  const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
-  const click = (element: HTMLElement) => act(async () => element.click());
-  const clickMain = (label: string) => click([...document.querySelectorAll<HTMLButtonElement>("main button")]
+  const queryAll = document.querySelectorAll.bind(document);
+  const clickMain = (label: string) => click([...queryAll<HTMLButtonElement>("main button")]
     .find((button) => button.textContent.trim() === label)!);
-  const settle = () => act(async () => { await happyDOM.waitUntilComplete(); });
-  const loadCalcs = () => act(async () => { await import("./features/calcs/CalcsPanel"); });
+  const settle = (hash?: string) => act(async () => {
+    if (hash !== undefined) window.location.hash = hash;
+    await happyDOM.waitUntilComplete();
+  });
   const desktop = () => act(async () => happyDOM.setViewport({ width: 1280, height: 800 }));
   const trigger = find('[data-slot="dialog-trigger"][aria-keyshortcuts]');
   const modifier = trigger.getAttribute("aria-keyshortcuts")!.includes("Meta") ? "metaKey" : "ctrlKey";
-  const focused = () => document.activeElement!;
-  const key = (key: string, mod = false, isComposing = false) => act(async () => {
+  const key = (name: string, mod = false, isComposing = false) => act(async () => {
     focused().dispatchEvent(new window.KeyboardEvent("keydown", {
-      key, [modifier]: mod, isComposing, bubbles: true, cancelable: true, composed: true,
+      key: name, [modifier]: mod, isComposing, bubbles: true, cancelable: true, composed: true,
     }));
   });
   const setValue = async (ref: string, value: string) => {
-    let task: ReturnType<typeof agent.act>;
-    await act(async () => {
-      task = agent.act({ steps: [{ ref, action: "setValue", args: [value] }] });
-    });
-    expect((await task!).error).toBeUndefined();
+    // Let React flush the input before waiting for the agent.
+    const { task } = await act(async () => ({
+      task: agent.act({ steps: [{ ref, action: "setValue", args: [value] }] }),
+    }));
+    expect((await task).error).toBeUndefined();
   };
+  const searchStats = (query: string) => setValue(en["calcs.searchStats"], query);
   const enemyTier = () => find<HTMLSelectElement>("aside select");
   const selectMapping = () => act(async () => {
     const tier = enemyTier();
@@ -119,14 +128,13 @@ if (isMainThread) {
     function blockStorage(method: "getItem" | "setItem", error: DOMException) {
       let blocked = true;
       Object.defineProperty(localStorage, method, {
-        value(key: string, value: string) {
-          if (blocked && key === WORKSPACE_STORAGE_KEY) throw error;
-          return method === "getItem" ? getItem(key) : setItem(key, value);
+        value(id: string, value: string) {
+          if (blocked && id === WORKSPACE_STORAGE_KEY) throw error;
+          return method === "getItem" ? getItem(id) : setItem(id, value);
         },
       });
       return () => { blocked = false; };
     }
-    const notice = () => document.querySelector('[role="alert"]');
     const retry = () => click(notice()!.querySelector("button")!);
     expect(stored()).toBe(original);
     await click(toggle);
@@ -155,25 +163,21 @@ if (isMainThread) {
       expect(stored()).toBe(raw ?? valid);
     }
   } else if (links) {
-    const navigate = (hash: string) => act(async () => {
-      window.location.hash = hash;
-      await happyDOM.waitUntilComplete();
-    });
     const focusedLabel = () => focused().closest("label")?.textContent;
     const before = stored();
-    for (const [tab, field] of [["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"]] as const) {
-      await navigate("#/calcs");
+    for (const [tab, field] of links) {
+      await settle("#/calcs");
       await loadCalcs();
       await clickMain(en[tab]);
-      if (tab === "calcs.attribution") await setValue(en["calcs.searchStats"], "missing_scenario_input");
+      if (tab === "calcs.attribution") await searchStats("missing_scenario_input");
       else {
         await clickMain(`${en["calcs.filterLive"]} (1)`);
-        expect(document.querySelectorAll("main tbody tr")).toHaveLength(1);
+        expect(queryAll("main tbody tr")).toHaveLength(1);
         expect(document.querySelector('main a[href^="#/config"]')).toBeNull();
         await clickMain(`${en["calcs.filterInput"]} (${invalid.length + 2})`);
       }
       for (const reason of invalid) expect(find("main").textContent).toContain(reason);
-      expect(document.querySelectorAll('main a[href^="#/config"]')).toHaveLength(2);
+      expect(queryAll('main a[href^="#/config"]')).toHaveLength(2);
       const link = find(`main a[href="#/config?field=${field}"]`);
       expect(link.textContent).toContain(en[`var.${field}`]);
       await act(async () => {
@@ -186,11 +190,11 @@ if (isMainThread) {
     await setValue(en["scenario.searchConfig"], "rage");
     await clickMain(formatMessage("en", "scenario.filterActive", { count: 0 }));
     await clickMain(en["scenario.tabCustom"]);
-    await navigate("#/config?field=missing_life_pct%5D");
+    await settle("#/config?field=missing_life_pct%5D");
     expect(document.querySelector("main textarea")).toBeTruthy();
-    await navigate("#/config?field=seconds_since_mana_flask_use");
+    await settle("#/config?field=seconds_since_mana_flask_use");
     expect(focusedLabel()).toContain(en["var.seconds_since_mana_flask_use"]);
-    await navigate("#/config?field=enemy_level");
+    await settle("#/config?field=enemy_level");
     expect(focusedLabel()).toContain(en["scenario.enemyLevel"]);
     expect(stored()).toBe(before);
     for (const [label, read] of [
@@ -204,7 +208,7 @@ if (isMainThread) {
     }
     await click(toggle);
     expect(enemyTier().value).toBe("custom");
-    await navigate("#/config?field=stolen_mods");
+    await settle("#/config?field=stolen_mods");
     const saved = stored();
     for (const locale of ["zh-CN", "zh-TW"] as const) {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);
@@ -254,14 +258,14 @@ if (isMainThread) {
     const label = en["metric.flask_duration_mult"];
     for (const panel of [main, rail]) expect(panel.textContent).not.toContain(label);
     for (const query of ["flask_duration_mult", label]) {
-      await setValue(en["calcs.searchStats"], query);
+      await searchStats(query);
       expect(main.textContent).toContain("100%");
       expect(main.textContent).not.toContain("1.7 m");
     }
     const name = formatMessage("en", "results.pinMetricAria", { metric: label });
     const star = find(`main button[aria-label="${name}"]`);
     await click(star);
-    await setValue(en["calcs.searchStats"], "");
+    await searchStats("");
     for (const panel of [main, rail]) expect(panel.textContent).toContain(label);
     await click(star);
     for (const panel of [main, rail]) expect(panel.textContent).not.toContain(label);
@@ -296,7 +300,7 @@ if (isMainThread) {
     await act(async () => { await import("./features/header/CommandPalette"); });
     const input = find('[role="combobox"]');
     expect(focused() === input).toBe(true);
-    const commands = document.querySelectorAll('[data-slot="command-item"]');
+    const commands = queryAll('[data-slot="command-item"]');
     const labels = Array.from(commands, (row) => row.querySelector('[data-slot="command-item-text"]')?.textContent);
     expect(labels.slice(0, WORKBENCH_ROUTES.length)).toEqual(WORKBENCH_ROUTES.map((id) => en[`nav.${id}`]));
     await key("ArrowDown");
@@ -325,7 +329,7 @@ if (isMainThread) {
     });
     expect(find('[data-highlighted]').textContent).toContain(en["nav.tree"]);
     await key("k", true);
-    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+    expect(queryAll('[role="dialog"]')).toHaveLength(0);
     await setValue(languages.ref, cn.value);
     expect(document.documentElement.lang).toBe("zh-CN");
     await desktop();
