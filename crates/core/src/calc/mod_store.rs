@@ -55,6 +55,7 @@ pub(crate) struct StatSnapshot {
     pub impact: super::projectiles::Impact,
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
+    pub global_exposure: bool,
     pub elemental_archon: bool,
     pub archon_effect: f64,
     pub intimidate_pct: f64,

@@ -2236,7 +2236,7 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
 
 #[test]
 fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_and_oasis() {
-    // 1. Tri-color jewel Exposure (gated on HasRubyEmerald + EffectiveMode), Debilitate
+    // 1. Tri-color jewel Exposure (gated on Ruby + Emerald after a hit), Debilitate
     //    (HasEmeraldSapphire -> -10% damage taken), and Blind (HasRubySapphire -> -20% enemy accuracy).
     let mut tri = passive_build(
         "tri",
@@ -2254,35 +2254,36 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
     tri.spell_base = Some(spell_range(DamageType::Fire, 100.0, 100.0));
     tri.scenario.enemy_accuracy = Some(1000.0);
     tri.scenario.enemy_resists = [0.0, 20.0, 20.0, 20.0, 0.0];
-    let tri_metrics = [MainHandAvgHit, PhysMaxHit, EvadeChance];
-    let t0 = eval_build(tri.clone(), &tri_metrics);
+    let run = |b| complete_metrics(eval_build(b, &[MainHandAvgHit, PhysMaxHit, EvadeChance]));
+    let t0 = run(tri.clone());
     tri.scenario.conditions.extend([
         ConditionKey::HasRubyEmerald,
-        ConditionKey::EffectiveMode,
         ConditionKey::HasEmeraldSapphire,
         ConditionKey::HasRubySapphire,
     ]);
-    for (time, taken) in [(0.99, 0.9), (1., 1.), (4., 1.)] {
-        let mut timed = tri.clone();
-        timed
-            .scenario
-            .vars
-            .insert(ScenarioVar::SecondsSinceHitOnTarget, time);
-        let r = eval_build(timed, &tri_metrics);
-        assert_complete(&r);
-        approx(r.metrics[&PhysMaxHit], t0.metrics[&PhysMaxHit] / taken);
-        assert_eq!(
-            r.metrics[&EvadeChance] > t0.metrics[&EvadeChance],
-            time < 4.
-        );
+    let clock = ScenarioVar::SecondsSinceHitOnTarget;
+    approx(run(tri.clone())[&MainHandAvgHit], 80.);
+    use ConditionKey::{EffectiveMode, EnemyMagic, EnemyRare, EnemyUnique};
+    for (rarity, damage) in [(EnemyMagic, 105.5), (EnemyRare, 101.), (EnemyUnique, 95.)] {
+        let mut enemy = tri.clone();
+        enemy.scenario.conditions.insert(rarity);
+        enemy.scenario.vars.insert(clock, 0.);
+        approx(run(enemy)[&MainHandAvgHit], damage);
     }
-    let t1 = eval_build(tri, &tri_metrics);
-    assert_complete(&t0);
-    assert_complete(&t1);
-    approx(t0.metrics[&MainHandAvgHit], 80.0); // 20% fire res
-    approx(t1.metrics[&MainHandAvgHit], 100.0); // 20% - 20% exposure = 0% res
-    approx(t1.metrics[&PhysMaxHit], t0.metrics[&PhysMaxHit] / 0.90);
-    assert!(t1.metrics[&EvadeChance] > t0.metrics[&EvadeChance]);
+    tri.scenario.conditions.insert(EffectiveMode);
+    for (time, taken) in [(0.99, 0.9), (1., 1.), (3.99, 1.), (4., 1.)] {
+        let mut timed = tri.clone();
+        timed.scenario.vars.insert(clock, time);
+        let r = run(timed);
+        approx(r[&MainHandAvgHit], if time < 4. { 110. } else { 80. });
+        approx(r[&PhysMaxHit], t0[&PhysMaxHit] / taken);
+        assert_eq!(r[&EvadeChance] > t0[&EvadeChance], time < 4.);
+    }
+    let t1 = run(tri);
+    approx(t0[&MainHandAvgHit], 80.0); // 20% fire res
+    approx(t1[&MainHandAvgHit], 110.0); // 20% fire resistance minus 30% Exposure
+    approx(t1[&PhysMaxHit], t0[&PhysMaxHit] / 0.90);
+    assert!(t1[&EvadeChance] > t0[&EvadeChance]);
 
     // 2. Stone Skin toggle (`HasStoneSkin`) + Tailwind stacks (`TailwindStacks`, capped at 10).
     let mut stone = physical_with(

@@ -894,6 +894,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let guaranteed = [
         ("global_knockback", K::OnHitChance, TM::KNOCKBACK, None),
+        ("apply_exposure_on_hit_while_ruby_emerald_socketed", K::OnHitChance, TM::EXPOSURE, Some(C::HasRubyEmerald)),
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::OnHitChance, TM::DEBILITATE, Some(C::HasEmeraldSapphire)),
         ("apply_blind_on_hit_while_ruby_sapphire_socketed", K::OnHitChance, TM::BLIND, Some(C::HasRubySapphire)),
         ("blind_on_hit_vs_enemies_on_full_life", K::OnHitChance, TM::BLIND, Some(C::EnemyFullLife)),
@@ -933,18 +934,6 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             ratio_slot: 0,
             tags: vec![],
         }],
-    )?;
-    reg.register_single(
-        "apply_exposure_on_hit_while_ruby_emerald_socketed",
-        vec![mflag(
-            T::Player,
-            F::ExposureOnHit,
-            TM::ELEM,
-            vec![
-                Tag::Cond(C::HasRubyEmerald, false),
-                Tag::Cond(C::EffectiveMode, false),
-            ],
-        )],
     )?;
     reg.register_single(
         "no_self_critical_strike_multiplier_if_red_support_count_highest",

@@ -904,6 +904,8 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore, can_
     } * p.mult(K::SlowPotency, T::HINDER);
     let guaranteed =
         |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
+    let exposure =
+        p.flag(F::NearbyExposure, T::NONE) || guaranteed(T::EXPOSURE, 4. * snap.debuff_duration);
     let blind_clock = V::SecondsSinceBlindingTarget;
     for (state, granted) in [
         (
@@ -926,6 +928,7 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore, can_
             snap.conditions.insert(state);
         }
     }
+    snap.global_exposure = exposure;
     let p = mods.view(TargetSel::Player, snap);
     let regen = p.mult_with_inc(
         K::EnemyLifeRegen,

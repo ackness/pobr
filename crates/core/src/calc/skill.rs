@@ -457,14 +457,11 @@ impl ModView<'_> {
         };
         let empty = super::ModStore::default();
         let global = self.for_skill(&empty);
-        let nearby = global.flag(F::NearbyExposure, T::NONE);
         for element in [D::Fire, D::Cold, D::Lightning] {
             let i = element.idx();
             let tags = ctx | T::damage_ctx(element);
             if granted > 0. {
                 values[i] = values[i].min(-granted);
-            } else if values[i] == 0. && self.flag(F::ExposureOnHit, tags) {
-                values[i] = -20.;
             }
             let scaled = |source: ModView<'_>, value: f64| {
                 let (extra, inc, _, _) = source.agg(K::ExposureEffect, tags);
@@ -473,7 +470,7 @@ impl ModView<'_> {
             if values[i] < 0. {
                 values[i] = scaled(self, values[i]);
             }
-            if nearby {
+            if self.snap.global_exposure {
                 values[i] = values[i].min(scaled(global, -super::EXPOSURE));
             }
             if self.snap.exposures[i] < 0. {

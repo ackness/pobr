@@ -130,6 +130,7 @@ impl TagMask {
     pub const BEAR: Self = Self(1 << 102);
     pub const NORMAL_STRIKE: Self = Self(1 << 103);
     pub const FINAL_STRIKE: Self = Self(1 << 104);
+    pub const EXPOSURE: Self = Self(1 << 105);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -739,7 +740,6 @@ pub enum FlagId {
     ArcaneSurgeToLifeRegen,
     IndomitableWill,
     ArmourAppliesToChaos,
-    ExposureOnHit,
     NearbyExposure,
     EnemyCountsAsLowLife,
     EnemyBlinded,
