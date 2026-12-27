@@ -4,17 +4,14 @@ use std::path::Path;
 use pobr_core::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
 use serde::Deserialize;
 
-use crate::zip_read::SafeZip;
-use crate::{
-    CsdDoc, RootManifest, TableDoc, collect_csd_records, read_verified_zip, verified_json,
-};
+use crate::{CSD, CsdDoc, DEFAULT_DISPLAY, Facts, TableDoc, collect_csd_records};
 
 /// Maps a BCP-47 locale tag to `(optional_display_table_path, csd_declared_language)`.
 fn resolve_locale_source(
     lang: &str,
 ) -> Result<(Option<&'static str>, Option<&'static str>), String> {
     match lang {
-        "en" => Ok((Some("display-tables/default/tables.json"), None)),
+        "en" => Ok((Some(DEFAULT_DISPLAY), None)),
         "zh-TW" => Ok((
             Some("display-tables/traditional-chinese/tables.json"),
             Some("Traditional Chinese"),
@@ -41,98 +38,66 @@ pub fn compile_locale_pack(
     expected_sha256: Option<&str>,
     lang: &str,
 ) -> Result<LocalePack, String> {
-    let (zip, manifest, actual_sha) = read_verified_zip(facts_zip_path, expected_sha256)?;
-    let csd_path = "stat-descriptions/item-descriptions/descriptions.json";
-    let csd_doc = verified_json(&zip, &manifest, csd_path)?;
-    compile_locale_pack_from_zip(&zip, &manifest, &actual_sha, &csd_doc, lang)
+    let facts = Facts::open(facts_zip_path, expected_sha256)?;
+    compile(&facts, &facts.json(CSD)?, lang)
 }
 
-/// Compiles a standalone `LocalePack` reusing an already-verified zip, manifest, and parsed `CsdDoc`.
-pub fn compile_locale_pack_from_zip(
-    zip: &SafeZip,
-    manifest: &RootManifest,
-    actual_sha: &str,
-    csd_doc: &CsdDoc,
-    lang: &str,
-) -> Result<LocalePack, String> {
+pub(super) fn compile(facts: &Facts, csd_doc: &CsdDoc, lang: &str) -> Result<LocalePack, String> {
     let (display_path, csd_lang_filter) = resolve_locale_source(lang)?;
-
-    let (base_items, passives, active_skills, ascendancies) = if let Some(path) = display_path {
-        let display_doc: DisplayTablesDoc = verified_json(zip, manifest, path)?;
-        (
-            extract_id_name(&display_doc.base_item_types),
-            extract_id_name(&display_doc.passive_skills),
-            extract_id_name(&display_doc.active_skills),
-            extract_id_name(&display_doc.ascendancy),
-        )
-    } else {
-        (
-            BTreeMap::new(),
-            BTreeMap::new(),
-            BTreeMap::new(),
-            BTreeMap::new(),
-        )
-    };
-
-    let csd = collect_csd_records(csd_doc, csd_lang_filter);
-
-    Ok(LocalePack {
+    let mut pack = LocalePack {
         meta: LocaleMeta {
             schema_version: LOCALE_SCHEMA_VERSION,
-            lang: lang.to_string(),
-            // Always reflect the actual source facts realm (never mislabel international facts as china).
-            realm: manifest.target.realm.clone(),
-            game_patch: manifest.target.game_patch.clone(),
-            facts_sha256: actual_sha.to_string(),
+            lang: lang.to_owned(),
+            realm: facts.manifest.target.realm.clone(),
+            game_patch: facts.manifest.target.game_patch.clone(),
+            facts_sha256: facts.sha256.clone(),
         },
-        base_items,
-        passives,
-        active_skills,
-        ascendancies,
-        csd,
-    })
+        csd: collect_csd_records(csd_doc, csd_lang_filter),
+        ..Default::default()
+    };
+    if let Some(path) = display_path {
+        let doc: DisplayTablesDoc = facts.json(path)?;
+        pack.base_items = extract_id_name(doc.base_item_types);
+        pack.passives = extract_id_name(doc.passive_skills);
+        pack.active_skills = extract_id_name(doc.active_skills);
+        pack.ascendancies = extract_id_name(doc.ascendancy);
+    }
+    Ok(pack)
 }
 
-fn extract_id_name(doc: &TableDoc<IdNameRow>) -> BTreeMap<String, String> {
+fn extract_id_name(doc: TableDoc<IdNameRow>) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    for r in &doc.rows {
-        let id = &r.values.id;
-        let name = r.values.display_name();
+    for row in doc.rows {
+        let IdNameRow {
+            id,
+            name,
+            displayed_name,
+        } = row.values;
+        let name = if displayed_name.is_empty() {
+            name
+        } else {
+            displayed_name
+        };
         if !id.is_empty() && !name.is_empty() {
-            map.insert(id.clone(), name.to_string());
+            map.insert(id, name);
         }
     }
     map
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct DisplayTablesDoc {
-    #[serde(rename = "BaseItemTypes")]
     base_item_types: TableDoc<IdNameRow>,
-    #[serde(rename = "PassiveSkills")]
     passive_skills: TableDoc<IdNameRow>,
-    #[serde(rename = "ActiveSkills")]
     active_skills: TableDoc<IdNameRow>,
-    #[serde(rename = "Ascendancy")]
     ascendancy: TableDoc<IdNameRow>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 struct IdNameRow {
-    #[serde(rename = "Id", default)]
     id: String,
-    #[serde(rename = "Name", default)]
     name: String,
-    #[serde(rename = "DisplayedName", default)]
     displayed_name: String,
-}
-
-impl IdNameRow {
-    fn display_name(&self) -> &str {
-        if !self.displayed_name.is_empty() {
-            &self.displayed_name
-        } else {
-            &self.name
-        }
-    }
 }
