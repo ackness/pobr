@@ -172,7 +172,7 @@ function validPacket(p: SourcePacket) {
 
 function validItem(item: ParsedItemMeta) {
   return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
-    strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
+    optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
     optionalText(item.sockets) && numericMap(item.requirements) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&

@@ -327,7 +327,7 @@ impl BuildMeta {
             if self.items.iter().any(|(s, _)| s == slot) {
                 continue;
             }
-            let mut raw = format!("Rarity: NORMAL\n{}", base.name);
+            let mut raw = format!("Rarity: NORMAL\n{}\nBase Type Id: {id}", base.name);
             if kind.is_weapon() {
                 writeln!(
                     raw,

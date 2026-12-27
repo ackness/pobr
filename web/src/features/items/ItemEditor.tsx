@@ -60,7 +60,7 @@ export function ItemEditor({
   const [baseName, setBaseName] = useState(initialMeta.baseName);
   const { baseId, invalidBase } = useMemo(() => {
     if (baseName === initialMeta.baseName) return { baseId: originalBase, invalidBase: false };
-    const base = findItemBase({ ...initialMeta, baseName }, catalog, engine.localeNames);
+    const base = findItemBase({ ...initialMeta, baseName, baseTypeId: undefined }, catalog, engine.localeNames);
     return { baseId: base?.id, invalidBase: !base || !fitsSlot(slotId, base) };
   }, [baseName, initialMeta, originalBase, catalog, engine.localeNames, slotId]);
   const [itemLevel, setItemLevel] = useState(initialMeta.itemLevel ?? 82);
@@ -89,6 +89,7 @@ export function ItemEditor({
       rarity,
       title: title.trim() || baseName.trim() || "Item",
       baseName: baseName.trim() || title.trim() || "Item",
+      baseTypeId: baseId,
       itemLevel,
       quality,
       sockets: socketsStr,
@@ -108,6 +109,7 @@ export function ItemEditor({
     rarity,
     title,
     baseName,
+    baseId,
     itemLevel,
     quality,
     socketCount,

@@ -20,7 +20,7 @@ import {
 import type { SimulationPatch, BuildSpec, SourcePacket } from "./types";
 import { uniqueDrafts } from "./uniqueDrafts";
 import { parseTradeItems } from "./trade";
-import { parseRawItemText } from "./pobXmlMeta";
+import { parseRawItemText, serializeItemRawText } from "./pobXmlMeta";
 import { switchWeapons } from "./weaponSets";
 import type { UpdateStage } from "./useWorkspace";
 import { createBlankStage } from "./workspaceStore";
@@ -351,6 +351,11 @@ describe("trade item import", () => {
       "zh-CN": { base_items: { [ring]: "铁戒指" } },
       "zh-TW": { base_items: { [ring]: "鐵戒指" } },
     };
+    const alt = { ...ironRing, id: "alternate" };
+    const catalog = { raw: { bases: [ironRing, alt] }, baseById: new Map([[alt.id, alt]]) };
+    const named = parseRawItemText("item", serializeItemRawText({ ...item, baseTypeId: alt.id }, [], []));
+    expect(findItemBase(named, catalog, names)).toBe(alt);
+    expect(findItemBase({ ...named, baseTypeId: "unknown" }, catalog, names)).toBeUndefined();
     for (const candidate of [
       item,
       parseEquipmentText("cn", "物品类别: 戒指\n稀 有 度: 魔法\n强壮的铁戒指\n--------\n力量 +5"),

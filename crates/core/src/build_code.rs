@@ -61,6 +61,7 @@ enum ItemSource {
 
 #[derive(Debug, Default)]
 struct ItemHeaderInfo {
+    base_type: Option<String>,
     unique: Option<bool>,
     def: [f64; 4],
     ward: f64,
@@ -261,7 +262,7 @@ pub(crate) fn import_build_xml(
         if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
             corrupted_items += 1;
         }
-        let equipped = sink.resolve_base(raw, false, format!("slot_base:{id}"));
+        let equipped = sink.resolve_base(raw, &hdr, false, format!("slot_base:{id}"));
         if let Some(base) = equipped {
             if !base_matches_pat(base, base_pat) {
                 sink.unsupported
@@ -332,7 +333,7 @@ pub(crate) fn import_build_xml(
         };
         build.has_squire = true;
         if slot.is_weapon()
-            && let Some(br) = sink.resolve_base(raw, false, format!("squire_base:{id}"))
+            && let Some(br) = sink.resolve_base(raw, &hdr, false, format!("squire_base:{id}"))
             && let Some(w) = &br.weapon
         {
             let q = 1.0 + hdr.quality.max(0.0) / 100.0;
@@ -406,7 +407,8 @@ pub(crate) fn import_build_xml(
             continue;
         };
         if pack.is_some() {
-            let Some(br) = sink.resolve_base(raw, true, format!("socket_jewel_base:{nid}:{id}"))
+            let Some(br) =
+                sink.resolve_base(raw, &hdr, true, format!("socket_jewel_base:{nid}:{id}"))
             else {
                 continue;
             };
@@ -482,30 +484,36 @@ impl<'a> ItemDecodeSink<'a> {
     fn resolve_base(
         &mut self,
         raw: &str,
+        header: &ItemHeaderInfo,
         jewel: bool,
         inst: String,
     ) -> Option<&'a crate::pack::BaseItemRecord> {
         let p = self.pack?;
-        let bn = extract_item_base_name(raw);
+        let bn = header
+            .base_type
+            .as_deref()
+            .or_else(|| extract_item_base_name(raw));
         let rec = bn
             .and_then(|n| {
+                if header.base_type.is_some() || n.starts_with("Metadata/Items/") {
+                    return p.base_item(n);
+                }
                 let norm = n
                     .strip_prefix("Exceptional ")
                     .or_else(|| n.strip_prefix("Superior "))
                     .unwrap_or(n);
                 let it = || p.base_items.iter();
-                it().find(|b| {
-                    b.name.eq_ignore_ascii_case(n) || b.name.eq_ignore_ascii_case(norm) || b.id == n
-                })
-                .or_else(|| {
-                    let lo = raw
-                        .contains("Rarity: MAGIC")
-                        .then(|| format!(" {} ", n.to_lowercase()))?;
-                    it().filter(|b| {
-                        !b.name.is_empty() && lo.contains(&format!(" {} ", b.name.to_lowercase()))
+                it().find(|b| b.name.eq_ignore_ascii_case(n) || b.name.eq_ignore_ascii_case(norm))
+                    .or_else(|| {
+                        let lo = raw
+                            .contains("Rarity: MAGIC")
+                            .then(|| format!(" {} ", n.to_lowercase()))?;
+                        it().filter(|b| {
+                            !b.name.is_empty()
+                                && lo.contains(&format!(" {} ", b.name.to_lowercase()))
+                        })
+                        .max_by_key(|b| b.name.len())
                     })
-                    .max_by_key(|b| b.name.len())
-                })
             })
             .filter(|b| !jewel || b.id.contains("/Jewels/"));
         if rec.is_none() {
@@ -1029,6 +1037,13 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
         };
         let v = val.trim();
         match key {
+            "Base Type Id" => {
+                info.base_type = Some(if info.base_type.is_none() {
+                    v.into()
+                } else {
+                    String::new()
+                })
+            }
             "Armour" => info.def[0] = parse_val(v),
             "Evasion Rating" | "Evasion" => info.def[1] = parse_val(v),
             "Energy Shield" => info.def[2] = parse_val(v),

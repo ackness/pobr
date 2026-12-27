@@ -191,6 +191,22 @@ fn import_respects_active_sets_no_double_implicit_and_unequip_unallocate_cleanup
     let Some((pack, dec)) = load_pack() else {
         return;
     };
+    let id = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSwordVerisium3c";
+    let import = |key| {
+        let header = format!("Base Type Id: {key}");
+        let roll = item_roll(
+            "UNIQUE",
+            &["Test", "Runemastered Vampiric Longsword", &header],
+            &[],
+        );
+        let gear = item_set_xml(&[&roll], &single_slot("Weapon 1", 1));
+        import_xml(&build_xml(90, "Warrior", &[&gear]), &pack, &dec).build
+    };
+    assert_eq!(
+        import(id).equipped_bases,
+        [(SlotKind::WeaponMain, id.into())]
+    );
+    assert!(has_import_issue(&import("unknown"), "unknown_base_item"));
     // Only set 2 is active. Set 1 supplies both a stronger ring and a quest reward.
     let xml = r#"<PathOfBuilding2>
       <Build level="1" className="Witch" mainSocketGroup="1"/>

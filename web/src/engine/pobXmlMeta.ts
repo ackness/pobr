@@ -45,6 +45,7 @@ export interface ParsedItemMeta {
   rarity: ItemRarity;
   title: string;
   baseName: string;
+  baseTypeId?: string;
   itemLevel?: number;
   quality?: number;
   levelReq?: number;
@@ -188,6 +189,7 @@ export function serializeItemRawText(
   if (meta.baseName && meta.baseName !== meta.title) {
     lines.push(meta.baseName);
   }
+  if (meta.baseTypeId) lines.push(`Base Type Id: ${meta.baseTypeId}`);
   if (meta.itemLevel) lines.push(`Item Level: ${meta.itemLevel}`);
   if (meta.levelReq) lines.push(`LevelReq: ${meta.levelReq}`);
   for (const [key, value] of Object.entries(meta.requirements ?? {})) {
@@ -212,6 +214,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
 
   let rarity: ItemRarity = "NORMAL";
   let itemLevel: number | undefined;
+  let baseTypeId: string | undefined;
   let quality: number | undefined;
   let levelReq: number | undefined;
   const requirements: ParsedItemMeta["requirements"] = {};
@@ -236,6 +239,10 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
       else if (r === "RARE") rarity = "RARE";
       else if (r === "MAGIC") rarity = "MAGIC";
       else rarity = "NORMAL";
+      continue;
+    }
+    if (!seenImplicitsMarker && line.startsWith("Base Type Id:")) {
+      baseTypeId = baseTypeId === undefined ? line.slice("Base Type Id:".length).trim() : "";
       continue;
     }
     if (/^Item Level:\s*(\d+)/i.test(line)) {
@@ -342,6 +349,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     rarity,
     title,
     baseName,
+    baseTypeId,
     itemLevel,
     quality,
     levelReq,
