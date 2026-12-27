@@ -343,16 +343,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
 
     #[rustfmt::skip]
     let cond_rows: &[(&str, T, K, M, TM, C)] = &[
-        ("spell_damage_+%_if_have_crit_recently", T::Player, K::Damage, M::Inc, TM::SPELL, C::CritRecently),
         ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", T::BuffOwner, K::Damage, M::Inc, TM::ATTACK, C::OnLowLife),
-        ("attack_damage_+%_when_on_full_life", T::Player, K::Damage, M::Inc, TM::ATTACK, C::OnFullLife),
-        ("attack_speed_+%_if_have_been_hit_recently", T::Player, K::Speed, M::Inc, TM::ATTACK, C::BeenHitRecently),
         ("damage_+%_while_affected_by_a_herald", T::Player, K::Damage, M::Inc, TM::NONE, C::AffectedByHerald),
-        ("evasion_rating_+%_while_surrounded", T::Player, K::Evasion, M::Inc, TM::NONE, C::WhileSurrounded),
-        ("armour_+%_while_surrounded", T::Player, K::Armour, M::Inc, TM::NONE, C::WhileSurrounded),
         ("evasion_rating_+%_if_have_not_been_hit_recently", T::Player, K::Evasion, M::Inc, TM::NONE, C::NotHitRecently),
-        ("evasion_rating_+%_while_moving", T::Player, K::Evasion, M::Inc, TM::NONE, C::WhileMoving),
-        ("attack_damage_+%_while_moving", T::Player, K::Damage, M::Inc, TM::ATTACK, C::WhileMoving),
         ("fire_damage_+%_while_affected_by_herald_of_ash", T::Player, K::Damage, M::Inc, TM::FIRE, C::AffectedByHeraldAsh),
         ("cold_damage_+%_while_affected_by_herald_of_ice", T::Player, K::Damage, M::Inc, TM::COLD, C::AffectedByHeraldIce),
         ("lightning_damage_+%_while_affected_by_herald_of_thunder", T::Player, K::Damage, M::Inc, TM::LIGHTNING, C::AffectedByHeraldThunder),
@@ -366,7 +359,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_rigwald_damage_+%_final_in_weapon_set_one", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetOne),
         ("support_rigwald_attack_speed_+%_in_weapon_set_two", T::SupportedSkill, K::Speed, M::Inc, TM::ATTACK, C::WeaponSetTwo),
         ("support_rigwald_damage_+%_final_in_weapon_set_two", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::WeaponSetTwo),
-        ("active_skill_damage_+%_final_vs_immobilised_enemies", T::SupportedSkill, K::Damage, M::More, TM::NONE, C::EnemyImmobilised),
         ("skills_are_usable_without_mana_cost_while_surrounded", T::SupportedSkill, K::Flag(F::IgnoreInsufficientMana), M::Flag, TM::NONE, C::WhileSurrounded),
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", T::SupportedSkill, K::Damage, M::More, TM::MELEE | TM::PHYS, C::EnemyBleeding),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", T::SupportedSkill, K::Damage, M::More, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),

@@ -181,11 +181,11 @@ impl LocalBonuses {
                     return false;
                 };
                 let distance = link.is_some_and(|(_, known)| known);
-                if !self.bind_ops(set, pack, ops, v, distance, false) {
+                if !self.bind_ops(set, pack, &ops, v, distance, false) {
                     // A support roll is covered only when its owner has a real hit source.
                     if let Some((instance, _)) = link
                         && has("Hit")
-                        && self.bind_ops(set, pack, ops, v, distance, true)
+                        && self.bind_ops(set, pack, &ops, v, distance, true)
                     {
                         self.hit_links.push((instance.into(), slot.clone()));
                         return true;

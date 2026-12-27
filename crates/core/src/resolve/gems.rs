@@ -154,18 +154,6 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
-impl BindingRegistry {
-    pub(super) fn gem_selector(&self, stat: &str) -> Option<&str> {
-        if stat.contains("_skill_gem_")
-            && let [EffectOp::GemBonus(kind)] = self.single_ops(stat)?
-        {
-            Some(kind)
-        } else {
-            None
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Bonuses<'a> {
     pub active: Bonus,

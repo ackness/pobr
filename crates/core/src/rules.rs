@@ -2,6 +2,7 @@
 //! `SourcePacket` -> `BindingRegistry` -> typed `EffectOp` (`ModKey` + `TagMask(u128)` + `ModTag`)
 //! + explicit `Unsupported` / `NoCombatEffect` reporting (zero silent drops).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 
@@ -1290,8 +1291,21 @@ impl BindingRegistry {
     pub fn new() -> Self {
         Self::default()
     }
-    pub(crate) fn single_ops(&self, id: &str) -> Option<&[EffectOp]> {
-        self.single.get(id).map(Vec::as_slice)
+    pub(crate) fn single_ops(&self, id: &str) -> Option<Cow<'_, [EffectOp]>> {
+        match self.single.get(id) {
+            Some(ops) => Some(Cow::Borrowed(ops)),
+            None => crate::rules_patterns::resolve_pattern_stat(id, &self.single).map(Cow::Owned),
+        }
+    }
+
+    pub(crate) fn gem_selector(&self, id: &str) -> Option<&str> {
+        if id.contains("_skill_gem_")
+            && let [EffectOp::GemBonus(kind)] = self.single.get(id)?.as_slice()
+        {
+            Some(kind)
+        } else {
+            None
+        }
     }
     pub(crate) fn coupled(&self, id: &str) -> bool {
         self.coupled.contains(id)
@@ -1457,11 +1471,7 @@ impl BindingRegistry {
                         name.as_str().unwrap_or_default()
                     ),
                 );
-            } else if let Some(ops) = self.single.get(&slot.stat_id) {
-                emit(ops, vec![slot.clone()]);
-            } else if let Some(ops) =
-                crate::rules_patterns::resolve_pattern_stat(&slot.stat_id, &self.single)
-            {
+            } else if let Some(ops) = self.single_ops(&slot.stat_id) {
                 emit(&ops, vec![slot.clone()]);
             } else {
                 gate.unsupported.log(

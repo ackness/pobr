@@ -72,40 +72,22 @@ fn is_blocked_stat(s: &str) -> bool {
 /// preventing qualifiers like `body_armour_grants_thorns_` or `hazard_` from matching global stats.
 fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
     use TagMask as TM;
-    if prefix.is_empty() {
-        return Some(TM::NONE);
-    }
     let mut t = TM::NONE;
-    let tokens: Vec<&str> = prefix.split('_').filter(|w| !w.is_empty()).collect();
-    let mut i = 0;
-    while i < tokens.len() {
-        if i + 1 < tokens.len() {
-            let pair = (tokens[i], tokens[i + 1]);
-            match pair {
-                ("two", "handed") => {
-                    t |= TM::TWO_HAND;
-                    i += 2;
-                    continue;
-                }
-                ("one", "handed") => {
-                    t |= TM::ONE_HAND;
-                    i += 2;
-                    continue;
-                }
-                ("martial", "weapon" | "weapons") => {
-                    t |= TM::MARTIAL_WEAPON;
-                    i += 2;
-                    continue;
-                }
-                ("shield", "skill" | "skills") => {
-                    t |= TM::SHIELD_SKILL;
-                    i += 2;
-                    continue;
-                }
-                _ => {}
-            }
+    let mut tokens = prefix.split('_').peekable();
+    while let Some(word) = tokens.next() {
+        let pair = match (word, tokens.peek().copied()) {
+            ("two", Some("handed")) => Some(TM::TWO_HAND),
+            ("one", Some("handed")) => Some(TM::ONE_HAND),
+            ("martial", Some("weapon" | "weapons")) => Some(TM::MARTIAL_WEAPON),
+            ("shield", Some("skill" | "skills")) => Some(TM::SHIELD_SKILL),
+            _ => None,
+        };
+        if let Some(tag) = pair {
+            t |= tag;
+            tokens.next();
+            continue;
         }
-        match tokens[i] {
+        match word {
             // Pure grammatical glue words
             "base" | "global" | "skill" | "skills" | "active" | "with" | "and" | "of" | "your"
             | "for" | "weapon" | "weapons" => {}
@@ -142,10 +124,8 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             "lightning" => t |= TM::LIGHTNING,
             "chaos" => t |= TM::CHAOS,
             "elemental" => t |= TM::ELEM,
-            // Any unknown qualifier (`thorns`, `hazard`, `unarmed`, `channelling`, `trap`, `body`, `armour`, `forked`, etc.) fails closed!
             _ => return None,
         }
-        i += 1;
     }
     Some(t)
 }
@@ -278,12 +258,11 @@ pub(crate) fn resolve_pattern_stat(
         return Some(vec![EffectOp::NoCombatEffect]);
     }
 
-    // 2. Compositional condition-suffix decomposition against exact registered base stats
-    if let Some(ops) = try_condition_suffix(stat_id, single) {
-        return Some(ops);
+    // Plain numerical tails cannot have a condition suffix.
+    if !stat_id.ends_with(['%', '+']) && !stat_id.ends_with("_final") {
+        return try_condition_suffix(stat_id, single);
     }
 
-    // 3. Standard orthogonal stat tails with STRICT whole-prefix qualifier validation
     let is_complex_scaling = stat_id.contains("_per_")
         || stat_id.contains("_from_")
         || stat_id.contains("_equal_to_")

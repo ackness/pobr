@@ -73,7 +73,7 @@ impl Hit {
                 continue;
             };
             let value = stats.get(id.as_str()).copied().unwrap_or(value);
-            if local.bind_ops(owner, pack, ops, value, false, true)
+            if local.bind_ops(owner, pack, &ops, value, false, true)
                 && stats.remove(id.as_str()).is_some()
             {
                 local.count += 1;
