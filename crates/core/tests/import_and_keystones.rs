@@ -3143,6 +3143,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         active_buffs: [ghost, reservation, dancer, banner].map(level_20).into(),
         active_buff_qualities: vec![level_20(reservation)],
         active_buff_supports: buff_links(&[
+            (ghost, "ArbitersReachWardPlayer"),
             (ghost, "SupportDirestrikePlayerTwo"),
             (ghost, "SupportCoolheadedPlayer"),
             (reservation, "SupportCooldownRecoveryPlayerTwo"),
@@ -3177,6 +3178,20 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     ];
     let r = session.eval(metrics);
     assert_complete(&r);
+    let ally = session.eval_patched(
+        &[enable_condition(ConditionKey::HasAllyInPresence)],
+        &[MaxLife, GuardPool],
+    );
+    approx(ally.metrics[&GuardPool], 0.);
+    approx(r.buff_stats[ghost]["ally_guard"], 0.);
+    assert_buff_stats(
+        &ally,
+        &[
+            (ghost, "ally_guard", ally.metrics[&MaxLife] / 10.),
+            (ghost, "ally_guard_seconds", 6.),
+            (ghost, "ally_guard_interval_seconds", 6.),
+        ],
+    );
     approx(r.metrics[&PresenceAreaMult], 480.);
     let blink = &r.buff_stats["BlinkPlayer"];
     approx(blink["cooldown_uses"], 2.);

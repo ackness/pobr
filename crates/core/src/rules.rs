@@ -1014,6 +1014,7 @@ pub enum ModKey {
     MeleeRange,
     CooldownTime,
     CooldownUses,
+    LifeOnCooldown,
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,

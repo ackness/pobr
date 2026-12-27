@@ -102,7 +102,7 @@ Fissures and branches are separate counts per use. Creating extra walls or waves
 
 Hand ranges use each melee weapon’s own local rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
 
-A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. The interval shown in **Calcs** is the recharge time before rounding. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
+A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. **Calcs** uses the unrounded recharge interval to estimate life recovered when a skill goes on cooldown. Stored uses and repeating buffs do not multiply this recovery. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 
 For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.
 
@@ -124,7 +124,7 @@ The **Debuffs on you** section separates duration, magnitude and avoidance for e
 
 With a rare-modifier stealing item equipped, set **Stolen rare modifiers** in **Config**. Choose the modifiers actually gained and enter seconds since each kill, or select **No active modifiers**. Leaving this unspecified keeps the effect unresolved. Use the player version of a modifier, which can differ from its monster counterpart. Effects expire at 60 seconds. Scripted effects and auras are excluded.
 
-For Demon Form, leave **Demonflame stacks** blank for the ten-stack preview, or enter 0 when first transforming. The same stack limit applies to spell damage and life loss. **Net life per second** includes passive recovery and ongoing losses, excluding hits and one-time recovery. The cooldown begins when the form ends.
+For Demon Form, leave **Demonflame stacks** blank for the ten-stack preview, or enter 0 when first transforming. The same stack limit applies to spell damage and life loss. **Net life per second** includes passive recovery and ongoing losses, excluding hits and one-time recovery. The cooldown begins when the form ends. For a linked skill that grants Guard to nearby allies, enable **Ally in your Presence** to see how much each ally receives. This leaves your own Guard unchanged.
 
 Linked skills show their own effects per hit. For guaranteed Blind and Debilitate, enter the time since your last hit or enable **Assume prior hits for guaranteed effects**. An explicit timer takes precedence. Stolen Sight needs a blinded enemy in your Presence. For active Onslaught, select **Onslaught** or enter the time since a guaranteed trigger. Concurrent sources grant one speed bonus. Daze amplifies stun buildup. Crush lowers physical damage reduction by 15 percentage points, even below zero.
 

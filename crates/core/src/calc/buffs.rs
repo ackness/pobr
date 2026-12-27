@@ -36,6 +36,7 @@ pub(crate) struct LocalBonuses {
     added_cooldown: bool,
     cost_multiplier: Option<f64>,
     death_delay: f64,
+    ally_guard: f64,
     share: f64,
     recoup: f64,
     pub curse_inc: f64,
@@ -439,8 +440,14 @@ impl BuffInput {
                 put("radius_m", super::area_radius(base, area));
             }
         }
+        let duration = p.duration_mult(tags);
+        if l.ally_guard > 0. {
+            let ally = snap.has_cond(crate::ConditionKey::HasAllyInPresence);
+            put("ally_guard", if ally { snap.max_life / 10. } else { 0. });
+            put("ally_guard_seconds", l.ally_guard * duration);
+            put("ally_guard_interval_seconds", 6.);
+        }
         if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
-            let duration = p.duration_mult(tags);
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
                 put("duration_seconds", ms * duration / 1000.0);
@@ -457,18 +464,16 @@ impl BuffInput {
         {
             put("cooldown_recovery_mult", 100. * cooldown.recovery);
         }
-        if let Some(seconds) = cooldown.seconds {
-            let key = if self.cooldown_after_form {
-                "cooldown_after_form_seconds"
-            } else {
-                "interval_seconds"
-            };
-            put(key, seconds);
-        }
+        let timer = if self.cooldown_after_form {
+            "cooldown_after_form_seconds"
+        } else {
+            "interval_seconds"
+        };
+        cooldown.report(timer, &mut put);
         if let Some(cycle) = &self.cycle {
             cycle.project(
                 cooldown.seconds,
-                self.duration.unwrap_or_default() * p.duration_mult(tags),
+                self.duration.unwrap_or_default() * duration,
                 &mut put,
             );
         }

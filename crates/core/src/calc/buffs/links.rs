@@ -162,6 +162,11 @@ impl LocalBonuses {
         let id = slot.stat_id.as_str();
         let v = slot.value;
         match id {
+            "support_mothers_ward_base_duration_ms"
+                if has("Persistent") && has("Buff") && v > 0. =>
+            {
+                self.ally_guard = v / 1000.
+            }
             "support_last_gasp_duration_ms" if set.pack_member.is_some() && v > 0. => {
                 self.death_delay = v / 1000.
             }
@@ -321,7 +326,7 @@ fn local_mod(
             (K::CooldownTime, M::Base) => added_cooldown && !has("Cooldown") && roll > 0.,
             // The type checker also considers cooldowns added by sibling supports.
             // A repeating buff alone has no stored uses.
-            (K::CooldownUses, M::Base | M::More) => {
+            (K::CooldownUses, M::Base | M::More) | (K::LifeOnCooldown, M::Base) => {
                 !has("Instant") && (has("Cooldown") || added_cooldown)
             }
             (K::CooldownRecovery, M::Inc | M::More) => {

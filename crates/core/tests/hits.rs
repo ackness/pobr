@@ -926,6 +926,22 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     let r = run(b);
     approx(r.metrics[&CooldownUses], 2.);
     approx(r.metrics[&CombinedAps], 1. / (405. * 0.033));
+    assert!(!r.skill_use.contains_key("life_on_cooldown"));
+
+    let wind = "SupportSecondWindPlayerThree";
+    let mut b = skill("LightningBoltPlayer", 20);
+    b.linked_supports = vec![expanse.into(), wind.into()];
+    for id in ["DemonFormPlayer", "ConvalescencePlayer"] {
+        b.active_buffs.push(level_20(id));
+        b.active_buff_supports.push((id.into(), wind.into()));
+    }
+    let r = eval_pack(&pack, b, &[MaxLife]);
+    assert_complete(&r);
+    let recovery = |seconds: f64| r.metrics[&MaxLife] * seconds / (0.6 * 100.);
+    approx(r.skill_use["life_on_cooldown"], recovery(8.));
+    for (id, seconds) in [("DemonFormPlayer", 15.), ("ConvalescenceActivePlayer", 30.)] {
+        approx(r.buff_stats[id]["life_on_cooldown"], recovery(seconds));
+    }
 }
 
 #[test]

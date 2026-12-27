@@ -662,12 +662,11 @@ pub(crate) fn evaluate_pipeline(
         * hits.shotgun_mult;
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
     skill_use.extend(usage.report(rates.combined_aps, rage_left));
-    if let Some(interval) = rates.cooldown.seconds {
-        skill_use.insert("interval_seconds".into(), interval);
-    }
-    player.glory(ctx, |name, value| {
+    let mut put = |name: &str, value| {
         skill_use.insert(name.into(), value);
-    });
+    };
+    rates.cooldown.report("interval_seconds", &mut put);
+    player.glory(ctx, put);
     if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
         let tags = ctx | skill_elem_mask(&build.active_skill_types);
         skill_use.insert(

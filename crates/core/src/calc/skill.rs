@@ -52,6 +52,19 @@ pub(crate) struct Cooldown {
     pub uses: f64,
     pub recovery: f64,
     pub seconds: Option<f64>,
+    life_per_second: f64,
+}
+
+impl Cooldown {
+    pub(super) fn report(self, timer: &str, mut put: impl FnMut(&str, f64)) {
+        if let Some(seconds) = self.seconds {
+            put(timer, seconds);
+            // Repeating buffs have no stored uses and never start a cooldown.
+            if self.uses > 0. && self.life_per_second > 0. {
+                put("life_on_cooldown", self.life_per_second * seconds);
+            }
+        }
+    }
 }
 
 impl super::StatSnapshot {
@@ -540,6 +553,7 @@ impl ModView<'_> {
             uses,
             recovery,
             seconds: (seconds > 0. && recovery > 0.).then(|| seconds / recovery),
+            life_per_second: self.snap.max_life * self.base(K::LifeOnCooldown, ctx) / 100.,
         }
     }
 }
