@@ -36,14 +36,12 @@ describe("i18n locale dictionaries", () => {
   });
 
   test("formatMessage substitutes variables and preserves missing keys", () => {
-    expect(
-      formatMessage("en", "topbar.coverageIncomplete", { count: 3 }),
-    ).toBe("Incomplete (3)");
-    expect(
-      formatMessage("zh-CN", "settings.accentHueValue", { hue: 162 }),
-    ).toBe("色相 162°");
-    expect(
-      formatMessage("zh-TW", "plan.baseline", {}),
-    ).toBe("基線: {value}");
+    for (const [locale, key, vars, expected] of [
+      ["en", "topbar.coverageIncomplete", { count: 3 }, "Incomplete (3)"],
+      ["zh-CN", "settings.accentHueValue", { hue: 162 }, "色相 162°"],
+      ["zh-TW", "plan.baseline", {}, "基線: {value}"],
+    ] as const) {
+      expect(formatMessage(locale, key, vars)).toBe(expected);
+    }
   });
 });

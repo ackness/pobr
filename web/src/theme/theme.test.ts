@@ -16,24 +16,16 @@ describe("theme settings normalization and validation", () => {
   });
 
   test("accepts valid presets, modes, densities, radii, font sizes, and accent hue", () => {
-    const parsed = parseStoredTheme(
-      JSON.stringify({
-        mode: "light",
-        preset: "emerald-studio",
-        density: "compact",
-        radius: "lg",
-        fontSize: "lg",
-        accentHue: 162.4,
-      }),
-    );
-    expect(parsed).toEqual({
+    const settings = {
       mode: "light",
       preset: "emerald-studio",
       density: "compact",
       radius: "lg",
       fontSize: "lg",
-      accentHue: 162,
-    });
+      accentHue: 162.4,
+    };
+    const parsed = parseStoredTheme(JSON.stringify(settings));
+    expect(parsed).toEqual({ ...settings, accentHue: 162 });
   });
 
   test("falls back invalid enum values while preserving valid fields", () => {
@@ -59,9 +51,9 @@ describe("theme settings normalization and validation", () => {
     expect(clampAccentHue(-15)).toBe(0);
     expect(clampAccentHue(390)).toBe(360);
     expect(clampAccentHue(72.6)).toBe(73);
-    expect(clampAccentHue(Number.NaN)).toBeNull();
-    expect(clampAccentHue(Number.POSITIVE_INFINITY)).toBeNull();
-    expect(clampAccentHue(null)).toBeNull();
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, null]) {
+      expect(clampAccentHue(value)).toBeNull();
+    }
   });
 
   test("resolves system color mode from prefersDark flag", () => {
