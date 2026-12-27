@@ -10,7 +10,7 @@ import { SkillsPanel } from "../features/skills/SkillsPanel";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
-import { parseRawItemText } from "./pobXmlMeta";
+import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
@@ -24,7 +24,7 @@ import type {
 } from "./types";
 
 // Only independent edits get their own act. Batched changes share an explicit callback.
-function edit<Args extends unknown[]>(change: (...args: Args) => unknown, ...args: Args) {
+function edit<Args extends unknown[], Result>(change: (...args: Args) => Result, ...args: Args) {
   return act(async () => change(...args));
 }
 
@@ -90,7 +90,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
     tabs[id] = useBuild();
     return id === "a" ? panel : null;
   }
-  const render = (panel: ReactNode, { ids = ["a"], adapterOverride = adapter } = {}) => act(async () => {
+  const render = (panel: ReactNode, { ids = ["a"], adapterOverride = adapter } = {}) => edit(() => {
     const providers = ids.map((id) => h(BuildProvider, {
       key: id,
       adapterOverride,
@@ -103,15 +103,15 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const queryAll = container.querySelectorAll.bind(container);
   const button = (key: TranslationKey) =>
     [...queryAll("button")].find((b) => b.textContent?.trim() === en[key])!;
-  const click = (key: TranslationKey) => act(async () => button(key).click());
+  const click = (key: TranslationKey) => edit(() => button(key).click());
   const alert = () => query('[role="alert"]');
-  const select = (option: number | string) => act(async () => {
+  const select = (option: number | string) => edit(() => {
     const target = query("select")!;
     target.value = typeof option === "number" ? target.options[option]!.value : option;
     target.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
   async function close() {
-    await act(async () => root.unmount());
+    await edit(() => root.unmount());
     await dom.happyDOM.close();
     for (const key of Object.keys(globals)) {
       if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
@@ -126,13 +126,13 @@ const storedNotes = (build: number, stage: number) => JSON.parse(stored()).build
 
 function workspaceTabs() {
   const app = createWorkbench();
-  const open = (...ids: string[]) => app.render(h(BuildPage), { ids });
+  const open = (ids?: string[]) => app.render(h(BuildPage), { ids });
   const { setItem } = window.localStorage;
   const quotaFull = (full: boolean) => Object.defineProperty(window.localStorage, "setItem", {
     configurable: true,
     value: full ? () => { throw new DOMException("Full", "QuotaExceededError"); } : setItem,
   });
-  const restore = (file: Blob) => act(async () => {
+  const restore = (file: Blob) => edit(() => {
     const picker = app.query<HTMLInputElement>('input[accept=".json,application/json"]')!;
     Object.defineProperty(picker, "files", { configurable: true, value: [file] });
     picker.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -145,10 +145,10 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   const remove = (index: number) => app.queryAll<HTMLButtonElement>(
     `button[aria-label="${en["library.delete"]}"]`,
   )[index].click();
-  const tabs = await app.open("a");
+  const tabs = await app.open();
   const first = tabs.a.activeStageId;
   await edit(tabs.a.createStage, "B");
-  await act(async () => {
+  await edit(() => {
     tabs.a.setLevel(20);
     tabs.a.setLevel(30);
     tabs.a.undo();
@@ -158,13 +158,13 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   await edit(remove, 1);
   expect(tabs.a.canUndo && tabs.a.canRedo).toBe(true);
   window.confirm = () => true;
-  await act(async () => { remove(1); tabs.a.redo(); });
+  await edit(() => { remove(1); tabs.a.redo(); });
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   expect(tabs.a.activeStageId).toBe(first);
   expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
   expect(tabs.a.build.level).toBe(1);
   await edit(tabs.a.setLevel, 42);
-  await act(async () => { tabs.a.duplicateBuild(tabs.a.activeBuildId); tabs.a.undo(); });
+  await edit(() => { tabs.a.duplicateBuild(tabs.a.activeBuildId); tabs.a.undo(); });
   expect(tabs.a.build.level).toBe(42);
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   await edit(tabs.a.deleteBuild, tabs.a.activeBuildId);
@@ -175,9 +175,9 @@ test("workspace changes keep undo and redo with the active build and stage", asy
 
 test("undo and redo keep later notes and vault edits and ignore no-op changes", async () => {
   await using app = workspaceTabs();
-  const tabs = await app.open("a");
+  const tabs = await app.open();
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe");
-  await act(async () => {
+  await edit(() => {
     tabs.a.setLevel(20);
     tabs.a.setNotes("keep");
     tabs.a.upsertVaultItem(item);
@@ -186,7 +186,7 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
   expect(tabs.a.build.level).toBe(1);
   expect(tabs.a.notes).toBe("keep");
   expect(tabs.a.vaultItems).toEqual([item]);
-  await act(async () => {
+  await edit(() => {
     tabs.a.setNotes("new");
     tabs.a.deleteVaultItem(item.id);
     tabs.a.selectSkillGroup("missing");
@@ -195,7 +195,7 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
   expect(tabs.a.build.level).toBe(20);
   expect(tabs.a.notes).toBe("new");
   expect(tabs.a.vaultItems).toEqual([]);
-  await act(async () => {
+  await edit(() => {
     tabs.a.replaceBuild(createBlankBuild(), "Imported");
     tabs.a.setNotes("import notes");
     tabs.a.undo();
@@ -203,7 +203,7 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
   expect(tabs.a.notes).toBe("new");
   await edit(tabs.a.redo);
   expect(tabs.a.notes).toBe("import notes");
-  await act(async () => {
+  await edit(() => {
     tabs.a.setAscendancyName("Titan");
     tabs.a.setClassName("Witch");
     tabs.a.setAscendancyName("");
@@ -214,7 +214,7 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
 
 test("malformed edits, partial recovery and failed replacements leave storage intact", async () => {
   await using app = workspaceTabs();
-  const tabs = await app.open("a");
+  const tabs = await app.open();
   const saved = stored();
   const remote = JSON.parse(saved);
   const [good] = remote.builds[0].stages;
@@ -231,25 +231,25 @@ test("malformed edits, partial recovery and failed replacements leave storage in
   expect(tabs.a.saveError).toBe("read");
   expect(tabs.a.notes).toBe("local");
   expect(stored()).toBe(raw);
-  await app.open("b");
+  await app.open(["b"]);
   expect(tabs.b.stages).toEqual([good]);
   expect(tabs.b.activeStageId).toBe(good.id);
   expect(tabs.b.saveError).toBe("read");
   app.quotaFull(true);
-  await act(async () => { expect(tabs.b.retrySave()).toBe(false); });
+  await edit(() => { expect(tabs.b.retrySave()).toBe(false); });
   app.quotaFull(false);
   await edit(tabs.b.setNotes, "unsaved");
   expect(stored()).toBe(raw);
   expect(tabs.b.saveError).toBe("read");
-  await act(async () => { tabs.b.retrySave(); });
+  await edit(tabs.b.retrySave);
   expect(storedNotes(0, 0)).toBe("unsaved");
 });
 
 test.each(["local", "remote", "batched"])("a late restore preserves newer %s edits", async (kind: string) => {
   await using app = workspaceTabs();
-  const tabs = await app.open("a");
+  const tabs = await app.open();
   await edit(tabs.a.setLevel, 42);
-  await app.open("a", "b");
+  await app.open(["a", "b"]);
   window.confirm = () => true;
   const read = Promise.withResolvers<string>();
   await app.restore({ size: 1, text: () => read.promise } as Blob);
@@ -258,7 +258,7 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   if (kind !== "batched") await edit(tabs[id].setNotes, id);
   app.quotaFull(false);
   const saved = stored();
-  await act(async () => {
+  await edit(() => {
     if (kind === "batched") tabs.a.setNotes(id);
     read.resolve(workspaceBackup(createBlankWorkspace("late")));
   });
@@ -272,10 +272,10 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
 test("tabs merge independent edits and can back up unsaved changes after a conflict", async () => {
   await using app = workspaceTabs();
   using download = spyOn(URL, "createObjectURL");
-  const tabs = await app.open("a");
+  const tabs = await app.open();
   const first = tabs.a.activeStageId;
   await edit(tabs.a.createStage, "B");
-  await app.open("a", "b");
+  await app.open(["a", "b"]);
   await edit(tabs.a.selectStage, first);
   await edit(tabs.a.setNotes, "first");
   await edit(tabs.b.setNotes, "second");
@@ -285,7 +285,7 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   await edit(tabs.b.setNotes, "changed");
   expect(tabs.b.builds).toHaveLength(2);
   const original = stored();
-  await act(async () => {
+  await edit(() => {
     tabs.a.selectBuild(tabs.b.activeBuildId);
     tabs.a.selectStage(tabs.b.activeStageId);
     tabs.a.setNotes("conflict");
@@ -312,24 +312,31 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
 const gem = (skillId: string, level: number, quality = 0, isSupport = false) => ({
   skillId, nameSpec: skillId, level, quality, isSupport, enabled: true, statSetIndex: 1,
 });
-const pobMeta = {
-  mainSocketGroup: 1,
-  activeWeaponSet: 1,
-  weaponSetNodes: [[], [], []],
-  hasNativeInputs: false,
-  notes: "",
-  skillGroups: [
-    { id: "grp_1", label: "", enabled: true, mainActiveSkill: 1, includeInFullDps: true,
-      gems: [gem("First", 1)] },
-    { id: "grp_2", label: "", enabled: true, mainActiveSkill: 1,
-      gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
-  ],
-  vaultItems: {
-    "1": "Rarity: NORMAL\nAxe",
-    "2": "Rarity: NORMAL\nBow\nImplicits: 0\nUnrecognized modifier",
+const pobCode = "opaque-pob-code";
+const groupDefaults = { label: "", enabled: true, mainActiveSkill: 1 };
+const pobGroups: ParsedSkillGroup[] = [
+  { id: "grp_1", ...groupDefaults, includeInFullDps: true, gems: [gem("First", 1)] },
+  { id: "grp_2", ...groupDefaults,
+    gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
+];
+const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
+  meta: {
+    mainSocketGroup: 1,
+    activeWeaponSet: 1,
+    weaponSetNodes: [[], [], []],
+    hasNativeInputs: false,
+    notes: "",
+    skillGroups,
+    vaultItems: {
+      "1": "Rarity: NORMAL\nAxe",
+      "2": "Rarity: NORMAL\nBow\nImplicits: 0\nUnrecognized modifier",
+    },
+    slotItemIds: { "Weapon 1": "1", "Weapon 1 Swap": "2" },
   },
-  slotItemIds: { "Weapon 1": "1", "Weapon 1 Swap": "2" },
-};
+  build: { ...createBlankBuild(), skill_level: [main_skill, 20] satisfies [string, number], ...fields },
+  summary: { class_name: "Warrior", main_skill, level: 80 },
+});
+
 const bundle = {
   format: "wegame",
   version: 1,
@@ -349,28 +356,20 @@ const bundle = {
 test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluation → undo and redo", async (format: string) => {
   const isPob = format === "PoB2";
   const [code, first, second, packet] = isPob
-    ? ["opaque-pob-code", "1", "2", "import_item_1_0"]
+    ? [pobCode, "1", "2", "import_item_1_0"]
     : [JSON.stringify(bundle), "wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"];
-  const imported = {
-    meta: isPob ? pobMeta : {
-      ...pobMeta,
-      skillGroups: pobMeta.skillGroups.map((g) => ({...g, includeInFullDps: false})),
-    },
-    build: {
-      ...createBlankBuild(),
-      skill_level: ["First", 20],
-      weapon_quality: [15, 0],
-      equipped_bases: [["weapon_main", "Axe"]],
-      packets: [{ instance_id: packet, domain: { kind: "item", slot: "weapon_main" }, slots: [] }],
-      import_unsupported: [{ instance_id: packet, stat_id: "unknown", value: 1, reason: "unmatched_item_line" }],
-      use_max_charges: [true, true, true],
-      radius_jewel_grants: [[42, 840, true, "damage_+%", 5]],
-      socketed_jewel_anoints: [[42, [11]]],
-      active_buffs: [["Buff", 10]],
-      life_reserved_groups: [["Buff", 10, ["Support"]]],
-    },
-    summary: { class_name: "Warrior", main_skill: "First", level: 80 },
-  };
+  const groups = isPob ? pobGroups : pobGroups.map((g) => ({ ...g, includeInFullDps: false }));
+  const imported = importedBuild("First", groups, {
+    weapon_quality: [15, 0],
+    equipped_bases: [["weapon_main", "Axe"]],
+    packets: [{ instance_id: packet, domain: { kind: "item", slot: "weapon_main" }, slots: [] }],
+    import_unsupported: [{ instance_id: packet, stat_id: "unknown", value: 1, reason: "unmatched_item_line" }],
+    use_max_charges: [true, true, true],
+    radius_jewel_grants: [[42, 840, true, "damage_+%", 5]],
+    socketed_jewel_anoints: [[42, [11]]],
+    active_buffs: [["Buff", 10]],
+    life_reserved_groups: [["Buff", 10, ["Support"]]],
+  });
   const evaluate = mock(async (_build: BuildSpec): Promise<EvalReport> => ({
     ...evaluation(123.75),
     self_effects: { chill: { duration_mult: 58, avoidance_pct: 31 } },
@@ -458,7 +457,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   const checks = app.queryAll<HTMLInputElement>("input[type=checkbox]");
   expect(checks).toHaveLength(2);
   expect(checks[0].checked).toBe(isPob);
-  await act(async () => {
+  await edit(() => {
     for (const check of checks) if (!check.checked) check.click();
   });
   expect(tabs.a.build).toBe(restored);
@@ -538,7 +537,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
 test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
   await using app = createWorkbench();
   const tabs = await app.render(h(ScenarioPanel));
-  const toggle = (key: TranslationKey) => act(async () => [...app.queryAll("label")]
+  const toggle = (key: TranslationKey) => edit(() => [...app.queryAll("label")]
     .find((label) => label.textContent?.trim() === en[key])!.querySelector<HTMLElement>('[role="switch"]')!.click());
   const conditions = () => tabs.a.build.scenario?.conditions;
   await toggle("cond.enemy_rare_or_unique");
@@ -563,7 +562,7 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
   const draft = () => app.query("textarea")!;
   const submit = async (text: string) => {
     request = pendingRequest<LineDecode[]>();
-    await act(async () => {
+    await edit(() => {
       Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(draft(), text);
       draft().dispatchEvent(new window.InputEvent("input", { bubbles: true }));
     });
@@ -650,11 +649,11 @@ test("What-If only displays results for the current patches, build and adapter",
   const patch = { op: "allocate_passive", graph_id: 1 } as const;
   const start = async () => {
     request = pendingRequest<WhatIfReport>();
-    await act(async () => { void tabs.a.runWhatIf(); });
+    await edit(() => { void tabs.a.runWhatIf(); });
     expect(tabs.a.whatIfLoading).toBe(true);
     return request;
   };
-  await act(async () => {
+  await edit(() => {
     app.button("scenario.tabWhatIf").click();
     tabs.a.addWhatIfPatch(patch);
   });
@@ -689,7 +688,7 @@ test("What-If only displays results for the current patches, build and adapter",
   }
   expect(tabs.a.whatIfLoading).toBe(false);
   const original = tabs.a.build;
-  await act(async () => {
+  await edit(() => {
     tabs.a.addWhatIfPatch({ ...patch });
     tabs.a.addWhatIfPatch({ op: "set_condition", condition: "while_moving", active: true });
     tabs.a.addWhatIfPatch({ op: "set_scenario_var", var: "rage", value: 12 });
@@ -733,7 +732,7 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
   await using app = createWorkbench({ plan, eval: async () => partialReport });
   const render = (selectedSlot: "helmet" | "boots") =>
     app.render(h(BasePicker, { planner: true, selectedSlot }));
-  const rank = () => act(async () => app.query("button")!.click());
+  const rank = () => edit(() => app.query("button")!.click());
   const row = {
     id: "Boots", before: 1, after: 2, delta: 1, pct_change: 100,
     complete: true, unsupported_count: 0, added_unsupported_count: 0,
@@ -776,15 +775,9 @@ test("base rankings follow the paper slot, metric and build and keep incomplete 
 
 test("skill sets follow the calculated socket and preserve unlisted imports until edited", async () => {
   const gems = [gem("Multi", 1), gem("SupportTest", 1, 0, true), { ...gem("Multi", 20), statSetIndex: 42 }];
-  const group = { ...pobMeta.skillGroups[0], mainActiveSkill: 2, gems };
+  const group = { ...pobGroups[0], mainActiveSkill: 2, gems };
   await using app = createWorkbench({
-    async importBuildCode() {
-      return {
-        meta: { ...pobMeta, skillGroups: [group] },
-        build: { ...createBlankBuild(), skill_level: ["Multi", 20], skill_set_index: 42 },
-        summary: { class_name: "Warrior", level: 80, main_skill: "Multi" },
-      };
-    },
+    importBuildCode: async () => importedBuild("Multi", [group], { skill_set_index: 42 }),
   });
   const tabs = await app.render(h(SkillsPanel));
   const picker = () => app.query<HTMLSelectElement>(`[aria-label="${en["skills.statSet"]}"]`);
@@ -799,7 +792,7 @@ test("skill sets follow the calculated socket and preserve unlisted imports unti
   await edit(tabs.a.setMainSkill, "Single");
   expect(tabs.a.build.skill_set_index ?? 0).toBe(0);
 
-  await edit(tabs.a.importBuildCode, "opaque-pob-code");
+  await edit(tabs.a.importBuildCode, pobCode);
   expect(picker()!.value).toBe("42");
   expect(picker()!.selectedOptions[0].disabled).toBe(true);
   await edit(tabs.a.addSkillGroup, "Single", "Single");

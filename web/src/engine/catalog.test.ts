@@ -18,6 +18,9 @@ import {
 } from "./catalog";
 import type { UiCatalog } from "./types";
 
+const hammerId = "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame";
+const supportBaseId = "Metadata/Items/Gems/SupportGemControlledDestruction";
+
 const MINI_CATALOG: UiCatalog = {
   meta: {
     schema_version: 1,
@@ -61,7 +64,7 @@ const MINI_CATALOG: UiCatalog = {
     },
     {
       id: "SupportControlledDestructionPlayer",
-      base_id: "Metadata/Items/Gems/SupportGemControlledDestruction",
+      base_id: supportBaseId,
       name: "Controlled Destruction",
       is_support: true,
       color: 3,
@@ -87,7 +90,7 @@ const MINI_CATALOG: UiCatalog = {
   ],
   bases: [
     {
-      id: "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame",
+      id: hammerId,
       name: "Fortified Hammer",
       slot_group: "weapon_main",
       drop_level: 79,
@@ -99,16 +102,12 @@ const MINI_CATALOG: UiCatalog = {
 
 const MINI_LOCALES: LocaleNameMaps = {
   en: {
-    base_items: {
-      "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame":
-        "Fortified Hammer",
-    },
+    base_items: { [hammerId]: "Fortified Hammer" },
   },
   "zh-TW": {
     base_items: {
-      "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame":
-        "強化戰錘",
-      "Metadata/Items/Gems/SupportGemControlledDestruction": "精準破壞",
+      [hammerId]: "強化戰錘",
+      [supportBaseId]: "精準破壞",
     },
     passives: { p3: "重擊" },
     active_skills: { lightning_bolt: "閃電箭矢" },
@@ -150,13 +149,13 @@ describe("catalog index, RPN, and localization", () => {
   });
 
   test("falls back zh-CN -> zh-TW -> en for localized names", () => {
-    const base = index.baseById.get(
-      "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame",
-    );
+    const base = index.baseById.get(hammerId);
+    const skillName = (id: string, locale: keyof LocaleNameMaps) =>
+      displaySkillName(index.skillById.get(id), id, locale, MINI_LOCALES);
     expect(displayBaseName(base, base!.id, "zh-CN", MINI_LOCALES)).toBe("強化戰錘");
     expect(displayPassiveName(index.passiveById.get(3), 3, "zh-CN", MINI_LOCALES)).toBe("沉重打击");
-    expect(displaySkillName(index.skillById.get("LightningBoltPlayer"), "LightningBoltPlayer", "zh-CN", MINI_LOCALES)).toBe("閃電箭矢");
-    expect(displaySkillName(index.skillById.get("SupportControlledDestructionPlayer"), "SupportControlledDestructionPlayer", "zh-TW", MINI_LOCALES)).toBe("精準破壞");
+    expect(skillName("LightningBoltPlayer", "zh-CN")).toBe("閃電箭矢");
+    expect(skillName("SupportControlledDestructionPlayer", "zh-TW")).toBe("精準破壞");
   });
 
   test("cleans {0} skill placeholders and translates magic titles and radius mods", () => {
@@ -171,8 +170,8 @@ describe("catalog index, RPN, and localization", () => {
       ...MINI_LOCALES,
       "zh-CN": { ...MINI_LOCALES["zh-CN"], active_skills: { summon_beast: "伙伴：{0}" } },
     };
-    expect(displaySkillName(compSkill, "SummonBeastPlayer", "zh-CN", maps)).toBe("伙伴");
-    expect(displaySkillName(compSkill, "SummonBeastPlayer", "en", maps)).toBe("Companion");
+    expect(displaySkillName(compSkill, compSkill.id, "zh-CN", maps)).toBe("伙伴");
+    expect(displaySkillName(compSkill, compSkill.id, "en", maps)).toBe("Companion");
 
     const disp: DisplayLocaleMaps = {
       "zh-CN": {

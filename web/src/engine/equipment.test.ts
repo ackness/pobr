@@ -37,7 +37,12 @@ function packet(instance_id: string): SourcePacket {
     provenance: { entity_id: "item", origin: "authored" },
   };
 }
-function engine(build: BuildSpec) {
+
+function equipped(...equipped_bases: NonNullable<BuildSpec["equipped_bases"]>): BuildSpec {
+  return { ...createBlankBuild(), equipped_bases };
+}
+
+function engine(build = createBlankBuild()) {
   return {
     build,
     catalog: null,
@@ -51,14 +56,14 @@ function engine(build: BuildSpec) {
 }
 const ring = "Metadata/Items/Rings/FourRing1";
 const ring2 = "Metadata/Items/Rings/FourRing2";
+const ironRing = { name: "Iron Ring", id: ring, slot_group: "ring" };
 const slots = [{ stat_id: "life", value: 20, is_local: false }];
 
 describe("equipment comparison", () => {
   test("a pasted ring previews both positions and keeps only unresolved lines in coverage", async () => {
-    const base = { name: "Iron Ring", id: ring, slot_group: "ring" };
     const ctx = {
-      ...engine(createBlankBuild()),
-      catalog: { baseById: new Map([[ring, base]]) },
+      ...engine(),
+      catalog: { baseById: new Map([[ring, ironRing]]) },
       decodeItemText: async (text: string, locale: string, kind: string) => {
         expect([text, locale, kind]).toEqual(["Life\nUnknown", "en", "jewellery"]);
         return [{ status: "ambiguous", candidates: [{ slots }] }, { status: "unmatched" }];
@@ -69,13 +74,13 @@ describe("equipment comparison", () => {
       },
     };
     const positions = (selected: PaperSlotId) =>
-      replacementSlots(ctx, base, selected).map((s) => s.id);
+      replacementSlots(ctx, ironRing, selected).map((s) => s.id);
     expect(positions("weapon1")).toEqual(["ring1", "ring2"]);
     expect(positions("ring2")).toEqual(["ring2", "ring1"]);
     const raw =
       "Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\nItem Level: 80\n--------\nLife\nUnknown";
     const parsed = parseEquipmentText("paste", raw);
-    expect(parsed.baseName).toBe(base.name);
+    expect(parsed.baseName).toBe(ironRing.name);
     const decoded = await decodeEquipment(ctx, "ring1", parsed, ring, "en");
     expect(decoded.omitted).toBe(2);
     const item = { ...decoded, ...resolveEquipmentLines(parsed, decoded.lines, { 0: 0 }) };
@@ -99,8 +104,7 @@ describe("equipment comparison", () => {
   test("replacing a white flask keeps its own quality and clears the old base", () => {
     const old = "Metadata/Items/Flasks/FourFlaskLife1";
     const baseId = "Metadata/Items/Flasks/FourFlaskLife9";
-    const build = createBlankBuild();
-    build.equipped_bases = [["flask", old]];
+    const build = equipped(["flask", old]);
     build.flask_quality = { [old]: 10 };
     const next = replaceSlotItem(build, "flask1", undefined, undefined, whiteItem(baseId, 20));
     expect(next.flask_quality).toEqual({ [baseId]: 20 });
@@ -108,8 +112,7 @@ describe("equipment comparison", () => {
   });
   test("the sixth charm retains its own slot and quality on duplicate bases", () => {
     const baseId = "Metadata/Items/Flasks/FourCharm7";
-    const build = createBlankBuild();
-    build.equipped_bases = [["charm", baseId]];
+    const build = equipped(["charm", baseId]);
     const next = replaceSlotItem(build, "charm6", undefined, undefined, {
       ...whiteItem(baseId, 15), unique: true,
       slots: [{ stat_id: "local_flask_use_on_affected_by_slow", value: 1, is_local: true }],
@@ -119,32 +122,24 @@ describe("equipment comparison", () => {
     expect(next.packets?.at(-1)?.provenance.charm).toEqual({ slot: 6, unique: true, quality: 15 });
   });
   test("drops exactly one ring including WeGame spirit and socket packets", () => {
-    const build = createBlankBuild();
-    build.equipped_bases = [
-      ["jewellery", ring],
-      ["jewellery", ring2],
-    ];
+    const build = equipped(["jewellery", ring], ["jewellery", ring2]);
+    const siblings = ["wg_item:10:Ring:global", "ui_slot:ring1"];
     build.packets = [
       "wg_item:1:Ring2:global",
       "wg_item:1:Ring2:local",
       "wg_spirit:1:Ring2",
       "wg_gear_jewel:1:0:global",
-      "wg_item:10:Ring:global",
-      "ui_slot:ring1",
+      ...siblings,
     ].map(packet);
     const { spec, patches } = equipmentProbe(engine(build), { slot: "ring2" });
     expect(patches).toBeUndefined();
     expect(spec.equipped_bases).toEqual([["jewellery", ring]]);
-    expect(spec.packets?.map((p) => p.instance_id)).toEqual([
-      "wg_item:10:Ring:global",
-      "ui_slot:ring1",
-    ]);
+    expect(spec.packets?.map((p) => p.instance_id)).toEqual(siblings);
     expect(build.packets).toHaveLength(6);
     expect(build.equipped_bases).toHaveLength(2);
   });
   test("keeps a sparse Ring 2 in place when Ring 1 is filled or emptied", () => {
-    const build = createBlankBuild();
-    build.equipped_bases = [["jewellery", ring2]];
+    const build = equipped(["jewellery", ring2]);
     const ctx = { ...engine(build), slotItemIds: { ring2: "wg_eq_2" } };
     expect(occupiedSlots(ctx).map((s) => s.id)).toEqual(["ring2"]);
     const next = replaceSlotItem(build, "ring1", undefined, undefined, whiteItem(ring), ctx);
@@ -152,23 +147,17 @@ describe("equipment comparison", () => {
     expect(equipmentProbe(ctx, { slot: "ring2" }).spec.equipped_bases).toEqual([]);
   });
   test("batch includes baseline and packet removal, preserving full-spec fallback order and coverage", async () => {
-    const build = createBlankBuild();
-    build.equipped_bases = [
-      ["armour", "Metadata/Items/Armours/Helmets/Helm"],
-      ["weapon_main", "Wand"],
-    ];
+    const build = equipped(["armour", "Metadata/Items/Armours/Helmets/Helm"], ["weapon_main", "Wand"]);
     build.weapon_quality = [20, 0];
-    build.packets = ["import_item_17_1", "import_named_grant_17_1", "import_item_170_1"].map(
-      packet,
-    );
+    const helmetPackets = ["import_item_17_1", "import_named_grant_17_1"];
+    build.packets = [...helmetPackets, "import_item_170_1"].map(packet);
     const ctx = {
       ...engine(build),
       evalBatch: async (patches: SimulationPatch[][]) => {
         expect(patches).toEqual([
           [],
           [
-            { op: "remove_packet", instance_id: "import_item_17_1" },
-            { op: "remove_packet", instance_id: "import_named_grant_17_1" },
+            ...helmetPackets.map((instance_id) => ({ op: "remove_packet", instance_id })),
             { op: "unequip_base", slot: "armour" },
           ],
         ]);
@@ -190,10 +179,9 @@ describe("equipment comparison", () => {
     expect(rows[1].after.complete).toBe(false);
   });
   test("preview carries exact weapon quality and drops old armour override", () => {
-    const b = createBlankBuild();
-    b.equipped_bases = [["weapon_off", "Old"]];
-    b.item_armour_overrides = [["weapon_off", "Old", [100, 0, 20, 0]]];
-    const { patches, spec } = equipmentProbe(engine(b), {
+    const build = equipped(["weapon_off", "Old"]);
+    build.item_armour_overrides = [["weapon_off", "Old", [100, 0, 20, 0]]];
+    const { patches, spec } = equipmentProbe(engine(build), {
       slot: "weapon2",
       item: whiteItem("New", 22),
     });
@@ -206,8 +194,9 @@ describe("equipment comparison", () => {
     for (const [armour, ward] of [["Armour", "Runic Ward"], ["护甲", "符文结界"], ["護甲", "符文保護"]]) {
       const raw = `Rarity: NORMAL\nShield\n--------\nQuality: +20%\n${armour}：360\n${ward}: 156\n--------`;
       const parsed = parseEquipmentText("2", raw);
-      const ctx = engine({ ...createBlankBuild(), equipped_bases: [["weapon_off", id]],
-        item_armour_overrides: [["weapon_off", id, [100, 0, 0, 0]]] });
+      const build = equipped(["weapon_off", id]);
+      build.item_armour_overrides = [["weapon_off", id, [100, 0, 0, 0]]];
+      const ctx = engine(build);
       const item = await decodeEquipment(ctx, "weapon2", parsed, id, "en");
       const { spec, patches } = equipmentProbe(ctx, { slot: "weapon2", item });
       expect(patches).toBeUndefined();
@@ -216,12 +205,7 @@ describe("equipment comparison", () => {
     }
   });
   test("a late swap cannot overwrite an edit and both weapon sets round trip intact", async () => {
-    const build = createBlankBuild();
-    build.equipped_bases = [
-      ["weapon_main", "Axe"],
-      ["jewellery", ring],
-      ["weapon_off", "Sword"],
-    ];
+    const build = equipped(["weapon_main", "Axe"], ["jewellery", ring], ["weapon_off", "Sword"]);
     build.weapon_quality = [17, 23];
     build.packets = ["import_item_1_0", "ui_slot:weapon2"].map(packet);
     build.item_armour_overrides = [];
@@ -284,20 +268,15 @@ describe("equipment comparison", () => {
     expect(probe.spec.import_unsupported).toEqual([b.import_unsupported[1]]);
   });
   test("base implicits are counted once while authored lines, runes and enchants stay active", () => {
-    const item = parseRawItemText(
-      "item",
-      [
-        "Rarity: RARE",
-        "Ring",
-        "Iron Ring",
-        "Implicits: 4",
-        "+10 to Strength",
-        "{rune}+90 to maximum Life",
-        "{enchant}+5 to Dexterity",
-        "{custom}+1 to Intelligence",
-        "{crafted}+25% to Fire Resistance",
-      ].join("\n"),
-    );
+    const item = parseRawItemText("item", `Rarity: RARE
+Ring
+Iron Ring
+Implicits: 4
++10 to Strength
+{rune}+90 to maximum Life
+{enchant}+5 to Dexterity
+{custom}+1 to Intelligence
+{crafted}+25% to Fire Resistance`);
     expect(equipmentLines(item, true)).toEqual([
       "+90 to maximum Life",
       "+5 to Dexterity",
@@ -308,7 +287,7 @@ describe("equipment comparison", () => {
   });
   test("a socket stays attached to its item and its Bonded text is not a second roll", async () => {
     const raw = "Rarity: RARE\nTest\nGold Gloves\nRune: Perfect Body Rune\nImplicits: 2\n{rune}+90 to maximum Life\n{rune}Bonded: +20 to maximum Life";
-    const ctx = { ...engine(createBlankBuild()), decodeItemText: async (text: string) => {
+    const ctx = { ...engine(), decodeItemText: async (text: string) => {
       expect(text).toBe("+90 to maximum Life");
       return [{ status: "resolved" as const, slots, stat_ids: ["life"], template: "", any_local: false }];
     }};
@@ -367,7 +346,6 @@ describe("trade item import", () => {
   });
   test("resolves bases across locales and forwards signed Chinese resistances to the decoder", async () => {
     const [{ item }] = parseTradeItems(JSON.stringify(source));
-    const base = { name: "Iron Ring", id: ring, slot_group: "ring" };
     const names = {
       en: {},
       "zh-CN": { base_items: { [ring]: "铁戒指" } },
@@ -378,7 +356,7 @@ describe("trade item import", () => {
       parseEquipmentText("cn", "物品类别: 戒指\n稀 有 度: 魔法\n强壮的铁戒指\n--------\n力量 +5"),
       parseEquipmentText("tw", "物品種類: 戒指\n稀有度：稀有\n測試\n鐵戒指\n--------\n力量 +5"),
     ])
-      expect(findItemBase(candidate, { raw: { bases: [base] } }, names)).toEqual(base);
+      expect(findItemBase(candidate, { raw: { bases: [ironRing] } }, names)).toEqual(ironRing);
     const ctx = {
       catalog: null,
       build: { ...createBlankBuild(), skip_base_implicits: true },

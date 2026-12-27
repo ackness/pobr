@@ -6,6 +6,10 @@ import { createBlankBuild, ENEMY_TIER_SCENARIOS } from "./presets";
 import { removeVaultItem } from "./useEquipment";
 import { createBlankStage } from "./workspaceStore";
 
+const skillGroups = () => ["first", "second"].map((id) => ({
+  id, label: "", enabled: true, mainActiveSkill: 1, gems: [],
+}));
+
 test("planner candidates never enter the raw BuildSpec replacement path", () => {
   const native = createBlankBuild();
   expect(parseBuildFile(JSON.stringify(native), "stage.json")).toEqual(native);
@@ -33,9 +37,7 @@ test("export binds the active stage, all weapon sets and socket items without sh
   stage.slotItemTexts = { helmet: raw("Helm") };
   stage.jewelSocketItemIds = { 344: "Ruby" };
   stage.notes = "A & B";
-  stage.skillGroups = ["first", "second"].map((id) => ({
-    id, mainActiveSkill: 1, label: "", enabled: true, gems: [],
-  }));
+  stage.skillGroups = skillGroups();
   stage.activeSkillGroupId = "second";
   for (const id of ["Wand", "Bow", "Ruby"]) expect(removeVaultItem(stage, id)).toBe(stage);
   expect(removeVaultItem(stage, "Unused").vaultItems).toEqual(stage.vaultItems.slice(0, 3));
@@ -63,9 +65,7 @@ test("PoB import uses the engine's active hands, group and rewards, including an
     notes: "Notes",
     hasNativeInputs: false,
     mainSocketGroup: 2,
-    skillGroups: ["first", "second"].map((id) => ({
-      id, label: "", enabled: true, mainActiveSkill: 1, gems: [],
-    })),
+    skillGroups: skillGroups(),
     activeWeaponSet: 3,
     weaponSetNodes: [[11], [22], [33]],
     slotItemIds: {

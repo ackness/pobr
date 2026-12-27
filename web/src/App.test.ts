@@ -95,7 +95,7 @@ if (isMainThread) {
     if (hash !== undefined) window.location.hash = hash;
     await happyDOM.waitUntilComplete();
   });
-  const desktop = () => act(async () => happyDOM.setViewport({ width: 1280, height: 800 }));
+  const resize = (viewport = { width: 1280, height: 800 }) => act(async () => happyDOM.setViewport(viewport));
   const trigger = find('[data-slot="dialog-trigger"][aria-keyshortcuts]');
   const modifier = trigger.getAttribute("aria-keyshortcuts")!.includes("Meta") ? "metaKey" : "ctrlKey";
   const key = (name: string, mod = false, isComposing = false) => act(async () => {
@@ -120,6 +120,7 @@ if (isMainThread) {
   });
 
   const rail = find("aside");
+  const expectRail = () => expect(rail.textContent);
   const toggle = find('aside > [data-slot="collapsible-trigger"]');
   const expectExpanded = (expanded: boolean) => expect(toggle.getAttribute("aria-expanded")).toBe(String(expanded));
   expectExpanded(false);
@@ -178,13 +179,14 @@ if (isMainThread) {
       }
       for (const reason of invalid) expect(find("main").textContent).toContain(reason);
       expect(queryAll('main a[href^="#/config"]')).toHaveLength(2);
-      const link = find(`main a[href="#/config?field=${field}"]`);
+      const href = `#/config?field=${field}`;
+      const link = find(`main a[href="${href}"]`);
       expect(link.textContent).toContain(en[`var.${field}`]);
       await act(async () => {
         link.click();
         await Promise.all([import("./features/scenario/ScenarioPanel"), happyDOM.waitUntilComplete()]);
       });
-      expect(window.location.hash).toBe(`#/config?field=${field}`);
+      expect(window.location.hash).toBe(href);
       expect(focusedLabel()).toContain(en[`var.${field}`]);
     }
     await setValue(en["scenario.searchConfig"], "rage");
@@ -218,24 +220,23 @@ if (isMainThread) {
     }
   } else if (withBuild) {
     const incomplete = formatMessage("en", "topbar.coverageIncomplete", { count: 1 });
-    expect(rail.textContent).toContain(incomplete);
-    expect(rail.textContent).toContain("1,234");
+    for (const text of [incomplete, "1,234"]) expectRail().toContain(text);
     await click(toggle);
     expectExpanded(true);
     const pin = find("aside [aria-pressed]");
     await click(pin);
     expect(pin.getAttribute("aria-pressed")).toBe("true");
-    expect(rail.textContent).toContain(en["results.pinnedMetrics"]);
+    expectRail().toContain(en["results.pinnedMetrics"]);
     failure = true;
     const tier = await selectMapping();
-    expect(rail.textContent).toContain(en["results.evaluating"]);
-    expect(rail.textContent).not.toContain("1,234");
+    expectRail().toContain(en["results.evaluating"]);
+    expectRail().not.toContain("1,234");
     await settle();
     expect(find('aside [role="alert"]').textContent).toContain("stopped");
-    expect(rail.textContent).not.toContain(incomplete);
+    expectRail().not.toContain(incomplete);
     failure = false;
     await click(find('aside [role="alert"] button'));
-    expect(rail.textContent).toContain(incomplete);
+    expectRail().toContain(incomplete);
     const field = document.body.appendChild(document.createElement("textarea"));
     field.focus();
     await key("z", true);
@@ -246,7 +247,7 @@ if (isMainThread) {
       expect(tier.value).toBe(expected);
     }
     await settle();
-    await desktop();
+    await resize();
     const calcs = [...rail.querySelectorAll("button")].find((b) => b.textContent.includes(en["nav.calcs"]))!;
     await click(calcs);
     await loadCalcs();
@@ -290,7 +291,7 @@ if (isMainThread) {
     await act(async () => lock.resolve());
     expect(savedStage(1).notes).toBe("latest");
   } else {
-    expect(rail.textContent).toContain(en["topbar.engineOffline"]);
+    expectRail().toContain(en["topbar.engineOffline"]);
     const entries = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "closed");
     for (const entry of entries) expect(entry.label).toBeTruthy();
     const languages = entries.find((entry) => entry.label === en["topbar.localeLabel"])!;
@@ -332,9 +333,9 @@ if (isMainThread) {
     expect(queryAll('[role="dialog"]')).toHaveLength(0);
     await setValue(languages.ref, cn.value);
     expect(document.documentElement.lang).toBe("zh-CN");
-    await desktop();
+    await resize();
     expectExpanded(true);
-    await act(async () => happyDOM.setViewport(mobile));
+    await resize(mobile);
     expectExpanded(false);
   }
 }
