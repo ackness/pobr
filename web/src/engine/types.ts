@@ -164,6 +164,7 @@ export const PLAYER_CONDS = [
   "sprinting",
   "shapeshifted",
   "bonded",
+  "on_leyline",
   "changed_to_animal_recently",
   "majority_red_supports",
   "majority_green_supports",

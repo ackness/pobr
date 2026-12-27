@@ -126,15 +126,17 @@ impl Remnants {
         }
         let ready = !l.shared && elapsed.map_or(l.remnant_delay == 0., |t| t >= 0.);
         let amount = if ready { effect } else { 0. };
-        for (resource, base) in ["life_per_remnant", "mana_per_remnant", "ward_per_remnant"]
-            .into_iter()
-            .zip(self.recovery)
-        {
-            if base > 0. {
-                put(resource, base * amount);
-            }
+        let [life, mana, ward] = self.recovery;
+        if life > 0. {
+            put("life_per_remnant", life * amount);
         }
-        survival.mana_remnant_gain += self.recovery[1] * amount;
+        if mana > 0. {
+            put("mana_per_remnant", mana * amount);
+        }
+        if ward > 0. {
+            put("ward_per_remnant", snap.ward_recovery(ward * amount));
+        }
+        survival.mana_remnant_gain += mana * amount;
         let flame = |i| self.only_flame.is_none_or(|colour| colour == i) && self.flames[i] > 0.;
         let life = p.leech_pool(TagMask::LIFE);
         let red = if life == TagMask::ES {

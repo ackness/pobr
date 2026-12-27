@@ -282,6 +282,7 @@ export const messages = {
   "cond.dodge_rolling": ["Dodge rolling", "正在翻滚", "正在翻滾"],
   "cond.heavy_stunned_recently": ["Heavy Stunned recently", "近期受到重度晕眩", "近期受到沉重暈眩"],
   "cond.dodge_rolled_recently": ["Dodge rolled recently", "近期翻滚过", "近期翻滾過"],
+  "cond.on_leyline": ["Standing on a Leyline", "站在地脉上", "站在地脈上"],
   "cond.bonded": ["Enable Bonded modifiers", "启用纽带词缀", "啟用羈絆詞綴"],
   "cond.shapeshifted": ["Currently shapeshifted", "处于变形状态", "處於變形狀態"],
   "cond.changed_to_animal_recently": ["Changed to animal form recently", "近期变形为动物", "近期變形為動物"],
@@ -1821,7 +1822,7 @@ export const messages = {
   "local.delayed_life_loss_pct": ["Hit life loss deferred over 4 s", "击中导致的生命损失中延后 4 秒分摊的比例", "擊中造成的生命損失中延後 4 秒分攤的比例"],
   "local.chaos_hit_life_loss_per_second": ["Life lost per second after the chaos hit", "混沌击中后每秒损失的生命", "混沌擊中後每秒損失的生命"],
   "local.ward_before_hit": ["Runic Ward before hit", "击中前的符文结界", "擊中前的符文保護"],
-  "local.ward_per_second": ["Runic Ward regenerated per second", "每秒再生的符文结界", "每秒再生的符文保護"],
+  "local.ward_per_second": ["Net Runic Ward per second", "每秒符文结界净变化", "每秒符文保護淨變化"],
   "local.ward_on_block": ["Runic Ward recovered on block", "格挡时回复的符文结界", "格擋時回復的符文保護"],
   "local.ward_on_charm_use": [
     "Runic Ward per charm use",

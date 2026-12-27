@@ -873,6 +873,7 @@ pub enum ModKey {
     ArmourToElemPerLowRes,
     WardFromBodyDef,
     WardRegen,
+    WardDrain,
     Darkness,
     FreezeThreshold,
     SelfAilmentDuration,

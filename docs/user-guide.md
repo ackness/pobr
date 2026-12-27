@@ -76,7 +76,7 @@ For **Elemental Conflux**, select the active element or choose **Average bonus**
 
 **Elemental Archon** uses the time since spending maximum mana or starting energy shield recharge, depending on the allocated passive. If a previous Archon ended recently, enter the seconds since losing it too. Triggers during an active buff or recovery period do not refresh it. A non-instant attack ends the buff. **Calcs** shows duration, recovery and current effect.
 
-Runic Ward protects against lethal damage. **Missing Runic Ward (%)** changes the amount available before a hit. It defaults to a full pool. Regeneration, block recovery and recovery on use appear separately in **Calcs**. They never increase the maximum.
+Runic Ward protects against lethal damage. **Missing Runic Ward (%)** changes the amount available before a hit. It defaults to a full pool. With **Standing on a Leyline** and Ward remaining, **Calcs** shows the drain as a negative rate. Ward recovery stops until you leave the Leyline or it dissipates at zero Ward, ending the damage bonus.
 
 **Leech** in **Calcs** shows one successful hit at its average roll, separately for each hand. The engine applies mitigation, limits the whole hit to 40,000 damage for leech, then applies the enemy's leech resistance. Critical hits have their own cap check. Without an enemy level, amounts are labeled before resistance. Faster leech shortens the duration. Amounts describe one instance, so they do not add to passive regeneration. Select the resource you are already leeching in **Config** for conditional bonuses.
 

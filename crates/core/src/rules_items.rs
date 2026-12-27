@@ -910,6 +910,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("immune_to_chill_if_majority_blue_supports_socketed", K::SelfImmunity, FLAT, TM::CHILL, C::MajorityBlueSupports),
         ("immune_to_bleeding_if_helmet_grants_higher_armour_than_evasion", K::SelfImmunity, FLAT, TM::BLEED, C::HelmetArmourGtEvasion),
         ("immune_to_poison_if_helmet_grants_higher_evasion_than_armour", K::SelfImmunity, FLAT, TM::POISON, C::HelmetEvasionGtArmour),
+        ("skill_leylines_ward_degeneration_per_minute", K::WardDrain, PER_MINUTE, TM::NONE, C::OnLeyline),
         ("skill_leylines_damage_+%_final", K::Damage, MORE, TM::NONE, C::OnLeyline),
     ];
     for (id, key, (mode, unit), req, cond) in conds {

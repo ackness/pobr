@@ -454,7 +454,7 @@ impl Equipped<'_> {
                 }
             }
             if r.ward > 0. {
-                put("ward_recovered", life * r.ward / 100.);
+                put("ward_recovered", snap.ward_recovery(life * r.ward / 100.));
             }
             if r.loss_without_ward > 0. {
                 let loss = snap.max_life * r.loss_without_ward / 100.;

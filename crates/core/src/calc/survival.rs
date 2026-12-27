@@ -402,7 +402,15 @@ pub(super) fn evaluate_survival(
         .max(0.0)
         .floor();
     let missing_ward = snap.var(crate::ScenarioVar::MissingWardPct);
-    snap.ward = max_ward * (1. - missing_ward / 100.);
+    let ward = max_ward * (1. - missing_ward / 100.);
+    let drain = if ward > 0. {
+        v.base(K::WardDrain, none).max(0.)
+    } else {
+        0.
+    };
+    snap.ward = ward;
+    // A depleted Leyline dissipates. The ward drain is a loss, not a skill cost.
+    snap.set_condition(ConditionKey::OnLeyline, drain > 0.);
     if missing_ward > 0. && max_ward > 0. {
         snap.conditions.insert(ConditionKey::WhileMissingWard);
     }
@@ -782,18 +790,19 @@ pub(super) fn evaluate_survival(
     let remnant_effect_mult = 100.0 * vu.mult(K::RemnantEffect, none);
     let mana_remnant_gain =
         vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0) * (remnant_effect_mult / 100.0);
+    let ward_gain = |key| snap.ward_recovery(vu.base(key, TM::WARD));
     for (name, value) in [
         ("delayed_life_loss_pct", delayed * 100.),
         ("chaos_hit_life_loss_per_second", debt / 4.),
         ("ward_before_hit", snap.ward),
-        ("ward_per_second", ward_regen),
-        ("ward_on_block", vu.base(K::BlockRecovery, TM::WARD)),
+        ("ward_per_second", snap.ward_recovery(ward_regen) - drain),
+        ("ward_on_block", ward_gain(K::BlockRecovery)),
         (
             "ward_on_charm_use",
             if vu.flag(F::CannotUseCharms, none) {
                 0.
             } else {
-                vu.base(K::CharmRecovery, TM::WARD)
+                ward_gain(K::CharmRecovery)
             },
         ),
         (
@@ -805,7 +814,7 @@ pub(super) fn evaluate_survival(
             },
         ),
     ] {
-        if value > 0. || max_ward > 0. && name == "ward_before_hit" {
+        if value != 0. || max_ward > 0. && name == "ward_before_hit" {
             snap.skill_use.insert(name.into(), value);
         }
     }

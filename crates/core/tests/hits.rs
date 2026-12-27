@@ -1337,6 +1337,23 @@ fn ward_only_absorbs_lethal_damage_and_recovery_does_not_inflate_capacity() {
         approx(r.skill_use["ward_on_block"], 40.);
         approx(r.skill_use["max_darkness"], 35.);
     }
+    let Some(pack) = load_pack() else { return };
+    b.scenario.conditions.insert(ConditionKey::OnLeyline);
+    b.spell_base = fire_spell().spell_base;
+    let remnants = "MetaRemnantsOfKalguurPlayer";
+    b.active_buffs = vec![level_20(remnants), level_20("LeylinesPlayer")];
+    for (missing, hit, rate) in [(100., 100., 24.), (50., 129., -5582. / 60.)] {
+        b.scenario.vars.insert(ScenarioVar::MissingWardPct, missing);
+        let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.skill_use["ward_per_second"], rate);
+        assert_eq!(r.skill_use.contains_key("ward_on_block"), rate > 0.);
+        approx(
+            r.buff_stats[remnants]["ward_per_remnant"],
+            if rate > 0. { 205. } else { 0. },
+        );
+    }
 }
 
 #[test]

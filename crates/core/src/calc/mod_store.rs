@@ -232,6 +232,14 @@ impl StatSnapshot {
         }
     }
 
+    pub(super) fn ward_recovery(&self, amount: f64) -> f64 {
+        if self.has_cond(ConditionKey::OnLeyline) {
+            0.
+        } else {
+            amount
+        }
+    }
+
     pub(super) fn after_hit(&self, seconds: f64) -> bool {
         let clock = ScenarioVar::SecondsSinceHitOnTarget;
         self.within(clock, seconds)
