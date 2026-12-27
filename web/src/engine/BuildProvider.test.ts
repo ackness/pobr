@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,23 +23,39 @@ import type {
   WhatIfReport,
 } from "./types";
 
-function fakeAdapter(overrides: Partial<EngineAdapter> = {}) {
-  return {
-    async health() { return { status: "ok" }; },
-    ...overrides,
-  } as EngineAdapter;
+// Only independent edits get their own act. Batched changes share an explicit callback.
+function edit<Args extends unknown[]>(change: (...args: Args) => unknown, ...args: Args) {
+  return act(async () => change(...args));
 }
 
-const coverageGate = (ambiguous: string[] = []) => ({
-  unsupported: [],
-  ambiguous,
-  modeled_slots: 0,
-  no_combat_slots: 0,
-});
+function pendingRequest<T>() {
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
+  const wait = mock((_signal?: AbortSignal) => promise);
+  return {
+    wait,
+    get aborted() { return wait.mock.lastCall?.[0]?.aborted; },
+    resolve: (value: T) => act(async () => resolve(value)),
+    reject: (message: string) => act(async () => reject(new Error(message))),
+  };
+}
 
+const coverageGate = (ambiguous: string[]) => ({
+  unsupported: [], ambiguous, modeled_slots: 0, no_combat_slots: 0,
+});
+const evaluation = (combined_dps: number, ambiguous: string[] = []): EvalReport => ({
+  complete: ambiguous.length === 0,
+  metrics: { combined_dps },
+  coverage_gate: coverageGate(ambiguous),
+  active_skill_stats: {},
+  trigger_rates: {},
+});
+const partialReport = evaluation(1, ["unknown"]);
+
+const en = MESSAGES.en;
 type Panel = (id: string) => ReactNode;
 
-function createWorkbench() {
+function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
+  const adapter = { health: async () => ({ status: "ok" }), ...overrides } as EngineAdapter;
   const dom = new Window();
   const globals = {
     window: dom,
@@ -71,20 +87,23 @@ function createWorkbench() {
     tabs[id] = useBuild();
     return panel(id);
   }
-  const render = (adapter: EngineAdapter, panel: Panel, ids = ["a"]) => act(async () => {
+  const render = (panel: Panel, { ids = ["a"], adapterOverride = adapter } = {}) => act(async () => {
     const providers = ids.map((id) => h(BuildProvider, {
       key: id,
-      adapterOverride: adapter,
+      adapterOverride,
       children: h(Probe, { id, panel }),
     }));
     root.render(h(I18nProvider, null, providers));
+    return tabs;
   });
+  const query = container.querySelector.bind(container);
+  const queryAll = container.querySelectorAll.bind(container);
   const button = (key: TranslationKey) =>
-    [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === MESSAGES.en[key])!;
+    [...queryAll("button")].find((b) => b.textContent?.trim() === en[key])!;
   const click = (key: TranslationKey) => act(async () => button(key).click());
-  const alert = () => container.querySelector('[role="alert"]');
+  const alert = () => query('[role="alert"]');
   const select = (option: number | string) => act(async () => {
-    const target = container.querySelector("select")!;
+    const target = query("select")!;
     target.value = typeof option === "number" ? target.options[option]!.value : option;
     target.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
@@ -96,7 +115,7 @@ function createWorkbench() {
       else Reflect.deleteProperty(globalThis, key);
     }
   }
-  return { container, tabs, render, button, click, alert, select, [Symbol.asyncDispose]: close };
+  return { adapter, container, render, query, queryAll, button, click, alert, select, [Symbol.asyncDispose]: close };
 }
 
 const stored = () => window.localStorage.getItem(WORKSPACE_STORAGE_KEY)!;
@@ -104,15 +123,14 @@ const storedNotes = (build: number, stage: number) => JSON.parse(stored()).build
 
 function workspaceTabs() {
   const app = createWorkbench();
-  const adapter = fakeAdapter();
-  const open = (...ids: string[]) => app.render(adapter, (id) => id === "a" ? h(BuildPage) : null, ids);
+  const open = (...ids: string[]) => app.render((id) => id === "a" ? h(BuildPage) : null, { ids });
   const { setItem } = window.localStorage;
   const quotaFull = (full: boolean) => Object.defineProperty(window.localStorage, "setItem", {
     configurable: true,
     value: full ? () => { throw new DOMException("Full", "QuotaExceededError"); } : setItem,
   });
   const restore = (file: Blob) => act(async () => {
-    const picker = app.container.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!;
+    const picker = app.query<HTMLInputElement>('input[accept=".json,application/json"]')!;
     Object.defineProperty(picker, "files", { configurable: true, value: [file] });
     picker.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
@@ -121,13 +139,12 @@ function workspaceTabs() {
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();
-  const { open, tabs, container } = app;
-  const remove = (index: number) => container.querySelectorAll<HTMLButtonElement>(
-    `button[aria-label="${MESSAGES.en["library.delete"]}"]`,
+  const remove = (index: number) => app.queryAll<HTMLButtonElement>(
+    `button[aria-label="${en["library.delete"]}"]`,
   )[index].click();
-  await open("a");
+  const tabs = await app.open("a");
   const first = tabs.a.activeStageId;
-  await act(async () => tabs.a.createStage("B"));
+  await edit(tabs.a.createStage, "B");
   await act(async () => {
     tabs.a.setLevel(20);
     tabs.a.setLevel(30);
@@ -135,7 +152,7 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   });
   expect(tabs.a.build.level).toBe(20);
   window.confirm = () => false;
-  await act(async () => remove(1));
+  await edit(remove, 1);
   expect(tabs.a.canUndo && tabs.a.canRedo).toBe(true);
   window.confirm = () => true;
   await act(async () => { remove(1); tabs.a.redo(); });
@@ -143,20 +160,19 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   expect(tabs.a.activeStageId).toBe(first);
   expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
   expect(tabs.a.build.level).toBe(1);
-  await act(async () => tabs.a.setLevel(42));
+  await edit(tabs.a.setLevel, 42);
   await act(async () => { tabs.a.duplicateBuild(tabs.a.activeBuildId); tabs.a.undo(); });
   expect(tabs.a.build.level).toBe(42);
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
-  await act(async () => tabs.a.deleteBuild(tabs.a.activeBuildId));
+  await edit(tabs.a.deleteBuild, tabs.a.activeBuildId);
   window.confirm = () => false;
-  await act(async () => remove(0));
+  await edit(remove, 0);
   expect(tabs.a.build.level).toBe(42);
 });
 
 test("undo and redo keep later notes and vault edits and ignore no-op changes", async () => {
   await using app = workspaceTabs();
-  const { open, tabs } = app;
-  await open("a");
+  const tabs = await app.open("a");
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe");
   await act(async () => {
     tabs.a.setLevel(20);
@@ -182,7 +198,7 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
     tabs.a.undo();
   });
   expect(tabs.a.notes).toBe("new");
-  await act(async () => tabs.a.redo());
+  await edit(tabs.a.redo);
   expect(tabs.a.notes).toBe("import notes");
   await act(async () => {
     tabs.a.setAscendancyName("Titan");
@@ -195,32 +211,31 @@ test("undo and redo keep later notes and vault edits and ignore no-op changes", 
 
 test("malformed edits, partial recovery and failed replacements leave storage intact", async () => {
   await using app = workspaceTabs();
-  const { open, tabs, quotaFull } = app;
-  await open("a");
+  const tabs = await app.open("a");
   const saved = stored();
   const remote = JSON.parse(saved);
   const [good] = remote.builds[0].stages;
   const broken = { ...good.build, scenario: { conditions: [null] } };
-  await act(async () => tabs.a.replaceBuild(broken));
+  await edit(tabs.a.replaceBuild, broken);
   expect(tabs.a.saveError).toBe("write");
   expect(stored()).toBe(saved);
-  await act(async () => tabs.a.undo());
+  await edit(tabs.a.undo);
   // A corrupt duplicate must not hide the healthy stage that follows it.
   remote.builds[0].stages.unshift({ ...good, build: broken });
   const raw = JSON.stringify(remote);
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, raw);
-  await act(async () => tabs.a.setNotes("local"));
+  await edit(tabs.a.setNotes, "local");
   expect(tabs.a.saveError).toBe("read");
   expect(tabs.a.notes).toBe("local");
   expect(stored()).toBe(raw);
-  await open("b");
+  await app.open("b");
   expect(tabs.b.stages).toEqual([good]);
   expect(tabs.b.activeStageId).toBe(good.id);
   expect(tabs.b.saveError).toBe("read");
-  quotaFull(true);
+  app.quotaFull(true);
   await act(async () => { expect(tabs.b.retrySave()).toBe(false); });
-  quotaFull(false);
-  await act(async () => tabs.b.setNotes("unsaved"));
+  app.quotaFull(false);
+  await edit(tabs.b.setNotes, "unsaved");
   expect(stored()).toBe(raw);
   expect(tabs.b.saveError).toBe("read");
   await act(async () => { tabs.b.retrySave(); });
@@ -229,17 +244,16 @@ test("malformed edits, partial recovery and failed replacements leave storage in
 
 test.each(["local", "remote", "batched"])("a late restore preserves newer %s edits", async (kind: string) => {
   await using app = workspaceTabs();
-  const { open, tabs, restore, quotaFull } = app;
-  await open("a");
-  await act(async () => tabs.a.setLevel(42));
-  await open("a", "b");
+  const tabs = await app.open("a");
+  await edit(tabs.a.setLevel, 42);
+  await app.open("a", "b");
   window.confirm = () => true;
   const read = Promise.withResolvers<string>();
-  await restore({ size: 1, text: () => read.promise } as Blob);
+  await app.restore({ size: 1, text: () => read.promise } as Blob);
   const id = kind === "remote" ? "b" : "a";
-  quotaFull(kind === "local"); // Local edits may not have reached storage.
-  if (kind !== "batched") await act(async () => tabs[id].setNotes(id));
-  quotaFull(false);
+  app.quotaFull(kind === "local"); // Local edits may not have reached storage.
+  if (kind !== "batched") await edit(tabs[id].setNotes, id);
+  app.quotaFull(false);
   const saved = stored();
   await act(async () => {
     if (kind === "batched") tabs.a.setNotes(id);
@@ -254,19 +268,18 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
 
 test("tabs merge independent edits and can back up unsaved changes after a conflict", async () => {
   await using app = workspaceTabs();
-  const { open, tabs, restore, quotaFull } = app;
   using download = spyOn(URL, "createObjectURL");
-  await open("a");
+  const tabs = await app.open("a");
   const first = tabs.a.activeStageId;
-  await act(async () => tabs.a.createStage("B"));
-  await open("a", "b");
-  await act(async () => tabs.a.selectStage(first));
-  await act(async () => tabs.a.setNotes("first"));
-  await act(async () => tabs.b.setNotes("second"));
+  await edit(tabs.a.createStage, "B");
+  await app.open("a", "b");
+  await edit(tabs.a.selectStage, first);
+  await edit(tabs.a.setNotes, "first");
+  await edit(tabs.b.setNotes, "second");
   expect(tabs.b.stages.map((s) => s.notes)).toEqual(["first", "second"]);
-  await act(async () => tabs.a.createBuild("new"));
+  await edit(tabs.a.createBuild, "new");
   expect(storedNotes(1, 1)).toBe("second");
-  await act(async () => tabs.b.setNotes("changed"));
+  await edit(tabs.b.setNotes, "changed");
   expect(tabs.b.builds).toHaveLength(2);
   const original = stored();
   await act(async () => {
@@ -275,20 +288,20 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
     tabs.a.setNotes("conflict");
   });
   expect(tabs.a.saveError).toBe("conflict");
-  await act(async () => tabs.a.setNotes("unsaved"));
+  await edit(tabs.a.setNotes, "unsaved");
   expect(stored()).toBe(original);
   window.HTMLAnchorElement.prototype.click = () => {};
   await app.click("workspace.backup");
-  await act(async () => tabs.a.setLevel(42));
+  await edit(tabs.a.setLevel, 42);
   for (const action of ["cancel", "full", "restore"]) {
     window.confirm = () => action !== "cancel";
-    quotaFull(action === "full");
-    await restore(download.mock.calls[0][0] as Blob);
+    app.quotaFull(action === "full");
+    await app.restore(download.mock.calls[0][0] as Blob);
     expect(tabs.a.canUndo).toBe(action !== "restore");
     expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
     if (action !== "restore") expect(stored()).toBe(original);
   }
-  await act(async () => tabs.b.createBuild("stale"));
+  await edit(tabs.b.createBuild, "stale");
   expect(tabs.b.saveError).toBe("conflict");
   expect(storedNotes(1, 1)).toBe("unsaved");
 });
@@ -330,240 +343,221 @@ const bundle = {
   ],
 };
 
-for (const [format, code, first, second, packet] of [
-  ["PoB2", "opaque-pob-code", "1", "2", "import_item_1_0"],
-  ["WeGame", JSON.stringify(bundle), "wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"],
-] as const) {
-  test(`${format} import → weapon swap → skill → evaluation → undo and redo`, async () => {
-    await using app = createWorkbench();
-    const { container, tabs } = app;
-    const evaluated: BuildSpec[] = [];
-    const imported = {
-      meta: format === "PoB2" ? pobMeta : undefined,
-      build: {
-        ...createBlankBuild(),
-        skill_level: ["First", 20],
-        weapon_quality: [15, 0],
-        equipped_bases: [["weapon_main", "Axe"]],
-        packets: [{ instance_id: packet, domain: { kind: "item", slot: "weapon_main" }, slots: [] }],
-        import_unsupported: [{ instance_id: packet, stat_id: "unknown", value: 1, reason: "unmatched_item_line" }],
-        use_max_charges: [true, true, true],
-        radius_jewel_grants: [[42, 840, true, "damage_+%", 5]],
-        socketed_jewel_anoints: [[42, [11]]],
-        active_buffs: [["Buff", 10]],
-        life_reserved_groups: [["Buff", 10, ["Support"]]],
-      },
-      summary: { class_name: "Warrior", main_skill: "First", level: 80 },
-    };
-    const adapter = fakeAdapter({
-      async [format === "WeGame" ? "importWeGameJson" : "importBuildCode"](input: string) {
-        expect(input).toBe(code);
-        return imported;
-      },
-      async evalBatch(_build, patches, metric_ids) {
-        return {
-          metric_ids,
-          values: patches.flatMap((row) =>
-            metric_ids.map((m) => {
-              if (m !== "combined_dps") return 7;
-              return row.some((p) => p?.op === "remove_linked_support") ? 123.75 - 12.25 : 100;
-            }),
-          ),
-          complete: patches.map(() => true),
-          unsupported_counts: patches.map(() => 0),
-          added_unsupported_counts: patches.map(() => 0),
-        };
-      },
-      async eval(build) {
-        evaluated.push(build);
-        return {
-          metrics: { combined_dps: 123.75 },
-          self_effects: { chill: { duration_mult: 58, avoidance_pct: 31 } },
-          buff_stats: { Buff: { interval_seconds: 7.2142857, area_mult: 145 } },
-          flasks: [{
-            base_index: 1, base_id: "Charm", trigger: "freeze", triggered: true,
-            max_charges: 40, charges_used: 40, uses_from_full: 1, charges_per_minute: 0,
-            charge_gain_mult: 120, duration_seconds: 3, life: 0, mana: 0, instant_pct: 0,
-          }],
-          source_stats: {
-            "linked_support:0:SupportTest": [
-              { stat_id: "support_stat", value: 25, is_local: false },
-            ],
-          },
-          complete: true,
-          coverage_gate: coverageGate(),
-          active_skill_stats: {},
-          trigger_rates: {},
-        };
-      },
-    });
-    await app.render(adapter, () => h(CalcsPanel));
-    await act(async () => {
-      await tabs.a.importBuildCode(code);
-    });
-    expect(tabs.a.skillGroups).toHaveLength(2);
-    expect(tabs.a.slotItemIds.weapon1).toBe(first);
-    if (format === "PoB2") expect(tabs.a.skillGroups[0].includeInFullDps).toBe(true);
-    await act(async () => tabs.a.switchWeaponSet(2));
-    expect(tabs.a.activeWeaponSet).toBe(2);
-    expect(tabs.a.slotItemIds.weapon1).toBe(second);
-    expect(tabs.a.build.scenario?.conditions).toContain("weapon_set_two");
-    expect(tabs.a.build.packets).toEqual([]);
-    expect(tabs.a.saveError).toBeNull();
-    expect(tabs.a.build.import_unsupported).toEqual(format === "PoB2"
-      ? [{ instance_id: "ui_slot:weapon1", stat_id: "item_lines", value: 1, reason: "unresolved_item_lines" }]
-      : []);
-    const swapped = tabs.a.build;
-    await act(async () => tabs.a.selectSkillGroup(tabs.a.skillGroups[1].id));
-    const selected = tabs.a.build;
-    await act(async () => tabs.a.runEval());
-    expect(evaluated.at(-1)).toMatchObject({
-      skill_level: ["Second", 20],
-      linked_supports: ["SupportTest"],
-      scenario: { conditions: ["weapon_set_two"] },
-    });
-    if (format === "PoB2")
-      expect(selected).toMatchObject({
-        skill_quality: 17,
-        skill_set_index: 1,
-        linked_support_levels: [["SupportTest", 3]],
-      });
-    expect(tabs.a.evalReport?.metrics.combined_dps).toBe(123.75);
-    for (const text of ["7.21", "145%", "120%", "58%", "31%", MESSAGES.en["charm.freeze"]]) {
-      expect(container.textContent).toContain(text);
-    }
-    await act(async () => tabs.a.undo());
-    expect(tabs.a.build).toEqual(swapped);
-    expect(tabs.a.activeSkillGroupId).toBe(tabs.a.skillGroups[0].id);
-    await act(async () => tabs.a.undo());
-    expect(tabs.a.slotItemIds.weapon1).toBe(first);
-    expect(tabs.a.build.packets).toEqual(imported.build.packets);
-    await act(async () => tabs.a.redo());
-    await act(async () => tabs.a.redo());
-    expect(tabs.a.build).toEqual(selected);
-    expect(tabs.a.canRedo).toBe(false);
-    await act(async () => tabs.a.switchWeaponSet(1));
-    expect(tabs.a.build.packets).toEqual(imported.build.packets);
-    expect(tabs.a.build.import_unsupported).toEqual(imported.build.import_unsupported);
-    expect(tabs.a.build.weapon_quality).toEqual([15, 0]);
-    expect(tabs.a.build.equipped_bases).toEqual(imported.build.equipped_bases);
-    const before = tabs.a.build;
-    await app.click("calcs.fullDps");
-    const checks = container.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
-    expect(checks).toHaveLength(2);
-    expect(checks[0].checked).toBe(format === "PoB2");
-    await act(async () => {
-      for (const check of checks) if (!check.checked) check.click();
-    });
-    expect(tabs.a.build).toBe(before);
-    expect(tabs.a.skillGroups.every((g) => g.includeInFullDps)).toBe(true);
-    expect(container.querySelector("tfoot td")?.textContent).toBe("200.0");
-    await act(async () => tabs.a.undo());
-    expect(tabs.a.skillGroups[1].includeInFullDps).toBeFalsy();
-    await act(async () => tabs.a.redo());
-    await act(async () => tabs.a.runEval());
-    await app.click("calcs.attribution");
-    expect(container.querySelector("details code")?.textContent).toBe("support_stat");
-    expect(container.textContent).toContain("-12.3");
-    await act(async () => tabs.a.selectSkillGroup(tabs.a.skillGroups[0].id));
-    if (format === "PoB2") expect(tabs.a.build.skill_set_index).toBe(1);
-    await act(async () => tabs.a.switchWeaponSet(2));
-    await act(async () => tabs.a.switchWeaponSet(1));
-    expect(tabs.a.build.import_unsupported).toEqual(imported.build.import_unsupported);
-    await act(async () => tabs.a.setJewelSocketPackets(42, [], null));
-    expect(tabs.a.build.radius_jewel_grants).toEqual([]);
-    expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
-    await act(async () => tabs.a.toggleActiveBuff("Buff"));
-    expect(tabs.a.build.life_reserved_groups).toEqual([]);
-    await act(async () => tabs.a.setScenarioVar("frenzy_charges", 0));
-    expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
-    expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
-    const elapsed = "seconds_since_enemy_hit_you";
-    await act(async () => tabs.a.setScenarioVar(elapsed, 0));
-    expect(tabs.a.build.scenario?.vars?.[elapsed]).toBe(0);
-    await act(async () => tabs.a.setScenarioVar(elapsed));
-    expect(tabs.a.build.scenario?.vars?.[elapsed]).toBeUndefined();
-    if (format === "PoB2") {
-      const secondGroup = tabs.a.skillGroups[1].id;
-      await act(async () => tabs.a.toggleSkillGroupEnabled(secondGroup));
-      await act(async () => tabs.a.toggleSkillGroupEnabled(secondGroup));
-      expect(tabs.a.build.life_reserved_groups).toEqual([["Second", 20, ["SupportTest"]]]);
-      expect(tabs.a.build.active_buff_qualities).toContainEqual(["Second", 17]);
-      await act(async () => tabs.a.removeSkillGroup(secondGroup));
-      expect(tabs.a.build.active_buff_qualities).not.toContainEqual(["Second", 17]);
-      expect(tabs.a.build.life_reserved_groups).toEqual([]);
-
-      await act(async () => tabs.a.undo());
-      await act(async () => tabs.a.toggleSkillGroupEnabled(secondGroup));
-      const firstGroup = tabs.a.activeSkillGroupId!;
-      await act(async () => tabs.a.removeSkillGroup(firstGroup));
-      expect(tabs.a.activeSkillGroupId).toBeNull();
-      expect(tabs.a.build.skill_level).toBeNull();
-      await act(async () => tabs.a.toggleSkillGroupEnabled(secondGroup));
-      expect(tabs.a.build.skill_level).toEqual(["Second", 20]);
-      await act(async () => tabs.a.removeSkillGroup(secondGroup));
-      expect(tabs.a.build).toMatchObject({
-        skill_level: null, skill_quality: 0, skill_set_index: 0, active_minion: null,
-        linked_supports: [], linked_support_levels: [], life_reserved_groups: [],
-      });
-      await act(async () => tabs.a.undo());
-      expect(tabs.a.build.linked_supports).toEqual(["SupportTest"]);
-
-      await act(async () => { await tabs.a.importBuildCode(new File(["  ", code, "\n"], "PoB.txt")); });
-      expect(tabs.a.skillGroups).toHaveLength(2);
-      expect(tabs.a.build.skill_level).toEqual(imported.build.skill_level);
-      const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
-      const previousId = tabs.a.activeBuildId;
-      await act(async () => { await tabs.a.importBuildCode(new File([native], "Saved.json"), "new"); });
-      expect(tabs.a.activeBuildId).not.toBe(previousId);
-      expect(tabs.a.activeBuildName).toBe("Saved");
-      expect(tabs.a.build.level).toBe(58);
-      const delayed = Promise.withResolvers<string>();
-      const pending = tabs.a.importBuildCode({ name: "Late.json", size: 5, text: () => delayed.promise } as File);
-      await act(async () => tabs.a.selectBuild(previousId));
-      delayed.resolve(native);
-      await expect(pending).rejects.toThrow();
-      expect(tabs.a.activeBuildId).toBe(previousId);
-      expect(tabs.a.build.level).not.toBe(58);
-    }
+test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluation → undo and redo", async (format: string) => {
+  const isPob = format === "PoB2";
+  const code = isPob ? "opaque-pob-code" : JSON.stringify(bundle);
+  const [first, second, packet] = isPob
+    ? ["1", "2", "import_item_1_0"]
+    : ["wg_eq_1", "wg_eq_2", "wg_item:0:Weapon:global"];
+  const imported = {
+    meta: isPob ? pobMeta : undefined,
+    build: {
+      ...createBlankBuild(),
+      skill_level: ["First", 20],
+      weapon_quality: [15, 0],
+      equipped_bases: [["weapon_main", "Axe"]],
+      packets: [{ instance_id: packet, domain: { kind: "item", slot: "weapon_main" }, slots: [] }],
+      import_unsupported: [{ instance_id: packet, stat_id: "unknown", value: 1, reason: "unmatched_item_line" }],
+      use_max_charges: [true, true, true],
+      radius_jewel_grants: [[42, 840, true, "damage_+%", 5]],
+      socketed_jewel_anoints: [[42, [11]]],
+      active_buffs: [["Buff", 10]],
+      life_reserved_groups: [["Buff", 10, ["Support"]]],
+    },
+    summary: { class_name: "Warrior", main_skill: "First", level: 80 },
+  };
+  const evaluate = mock(async (_build: BuildSpec): Promise<EvalReport> => ({
+    ...evaluation(123.75),
+    self_effects: { chill: { duration_mult: 58, avoidance_pct: 31 } },
+    buff_stats: { Buff: { interval_seconds: 7.2142857, area_mult: 145 } },
+    flasks: [{
+      base_index: 1, base_id: "Charm", trigger: "freeze", triggered: true,
+      max_charges: 40, charges_used: 40, uses_from_full: 1, charges_per_minute: 0,
+      charge_gain_mult: 120, duration_seconds: 3, life: 0, mana: 0, instant_pct: 0,
+    }],
+    source_stats: {
+      "linked_support:0:SupportTest": [
+        { stat_id: "support_stat", value: 25, is_local: false },
+      ],
+    },
+  }));
+  await using app = createWorkbench({
+    async [isPob ? "importBuildCode" : "importWeGameJson"](input: string) {
+      expect(input).toBe(code);
+      return imported;
+    },
+    async evalBatch(_build, patches, metric_ids) {
+      return {
+        metric_ids,
+        values: patches.flatMap((row) =>
+          metric_ids.map((m) => {
+            if (m !== "combined_dps") return 7;
+            return row.some((p) => p?.op === "remove_linked_support") ? 123.75 - 12.25 : 100;
+          }),
+        ),
+        complete: patches.map(() => true),
+        unsupported_counts: patches.map(() => 0),
+        added_unsupported_counts: patches.map(() => 0),
+      };
+    },
+    eval: evaluate,
   });
-}
+  const tabs = await app.render(() => h(CalcsPanel));
+  await edit(tabs.a.importBuildCode, code);
+  expect(tabs.a.skillGroups).toHaveLength(2);
+  expect(tabs.a.slotItemIds.weapon1).toBe(first);
+  if (isPob) expect(tabs.a.skillGroups[0].includeInFullDps).toBe(true);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.activeWeaponSet).toBe(2);
+  expect(tabs.a.slotItemIds.weapon1).toBe(second);
+  expect(tabs.a.build.scenario?.conditions).toContain("weapon_set_two");
+  expect(tabs.a.build.packets).toEqual([]);
+  expect(tabs.a.saveError).toBeNull();
+  expect(tabs.a.build.import_unsupported).toEqual(isPob
+    ? [{ instance_id: "ui_slot:weapon1", stat_id: "item_lines", value: 1, reason: "unresolved_item_lines" }]
+    : []);
+  const swapped = tabs.a.build;
+  await edit(tabs.a.selectSkillGroup, tabs.a.skillGroups[1].id);
+  const selected = tabs.a.build;
+  await edit(tabs.a.runEval);
+  expect(evaluate.mock.lastCall?.[0]).toMatchObject({
+    skill_level: ["Second", 20],
+    linked_supports: ["SupportTest"],
+    scenario: { conditions: ["weapon_set_two"] },
+  });
+  if (isPob)
+    expect(selected).toMatchObject({
+      skill_quality: 17,
+      skill_set_index: 1,
+      linked_support_levels: [["SupportTest", 3]],
+    });
+  expect(tabs.a.evalReport?.metrics.combined_dps).toBe(123.75);
+  for (const text of ["7.21", "145%", "120%", "58%", "31%", en["charm.freeze"]]) {
+    expect(app.container.textContent).toContain(text);
+  }
+  await edit(tabs.a.undo);
+  expect(tabs.a.build).toEqual(swapped);
+  expect(tabs.a.activeSkillGroupId).toBe(tabs.a.skillGroups[0].id);
+  await edit(tabs.a.undo);
+  expect(tabs.a.slotItemIds.weapon1).toBe(first);
+  expect(tabs.a.build.packets).toEqual(imported.build.packets);
+  await edit(tabs.a.redo);
+  await edit(tabs.a.redo);
+  expect(tabs.a.build).toEqual(selected);
+  expect(tabs.a.canRedo).toBe(false);
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.packets).toEqual(imported.build.packets);
+  expect(tabs.a.build.import_unsupported).toEqual(imported.build.import_unsupported);
+  expect(tabs.a.build.weapon_quality).toEqual([15, 0]);
+  expect(tabs.a.build.equipped_bases).toEqual(imported.build.equipped_bases);
+  const before = tabs.a.build;
+  await app.click("calcs.fullDps");
+  const checks = app.queryAll<HTMLInputElement>("input[type=checkbox]");
+  expect(checks).toHaveLength(2);
+  expect(checks[0].checked).toBe(isPob);
+  await act(async () => {
+    for (const check of checks) if (!check.checked) check.click();
+  });
+  expect(tabs.a.build).toBe(before);
+  expect(tabs.a.skillGroups.every((g) => g.includeInFullDps)).toBe(true);
+  expect(app.query("tfoot td")?.textContent).toBe("200.0");
+  await edit(tabs.a.undo);
+  expect(tabs.a.skillGroups[1].includeInFullDps).toBeFalsy();
+  await edit(tabs.a.redo);
+  await edit(tabs.a.runEval);
+  await app.click("calcs.attribution");
+  expect(app.query("details code")?.textContent).toBe("support_stat");
+  expect(app.container.textContent).toContain("-12.3");
+  await edit(tabs.a.selectSkillGroup, tabs.a.skillGroups[0].id);
+  if (isPob) expect(tabs.a.build.skill_set_index).toBe(1);
+  for (const set of [2, 1] as const) await edit(tabs.a.switchWeaponSet, set);
+  expect(tabs.a.build.import_unsupported).toEqual(imported.build.import_unsupported);
+  await edit(tabs.a.setJewelSocketPackets, 42, [], null);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([]);
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
+  await edit(tabs.a.toggleActiveBuff, "Buff");
+  expect(tabs.a.build.life_reserved_groups).toEqual([]);
+  await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
+  expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+  const elapsed = "seconds_since_enemy_hit_you";
+  await edit(tabs.a.setScenarioVar, elapsed, 0);
+  expect(tabs.a.build.scenario?.vars?.[elapsed]).toBe(0);
+  await edit(tabs.a.setScenarioVar, elapsed);
+  expect(tabs.a.build.scenario?.vars?.[elapsed]).toBeUndefined();
+
+  if (!isPob) return;
+  const secondGroup = tabs.a.skillGroups[1].id;
+  await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
+  await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
+  expect(tabs.a.build.life_reserved_groups).toEqual([["Second", 20, ["SupportTest"]]]);
+  expect(tabs.a.build.active_buff_qualities).toContainEqual(["Second", 17]);
+  await edit(tabs.a.removeSkillGroup, secondGroup);
+  expect(tabs.a.build.active_buff_qualities).not.toContainEqual(["Second", 17]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([]);
+
+  await edit(tabs.a.undo);
+  await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
+  const firstGroup = tabs.a.activeSkillGroupId!;
+  await edit(tabs.a.removeSkillGroup, firstGroup);
+  expect(tabs.a.activeSkillGroupId).toBeNull();
+  expect(tabs.a.build.skill_level).toBeNull();
+  await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
+  expect(tabs.a.build.skill_level).toEqual(["Second", 20]);
+  await edit(tabs.a.removeSkillGroup, secondGroup);
+  expect(tabs.a.build).toMatchObject({
+    skill_level: null, skill_quality: 0, skill_set_index: 0, active_minion: null,
+    linked_supports: [], linked_support_levels: [], life_reserved_groups: [],
+  });
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.linked_supports).toEqual(["SupportTest"]);
+
+  await edit(tabs.a.importBuildCode, new File(["  ", code, "\n"], "PoB.txt"));
+  expect(tabs.a.skillGroups).toHaveLength(2);
+  expect(tabs.a.build.skill_level).toEqual(imported.build.skill_level);
+  const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
+  const previousId = tabs.a.activeBuildId;
+  await edit(tabs.a.importBuildCode, new File([native], "Saved.json"), "new");
+  expect(tabs.a.activeBuildId).not.toBe(previousId);
+  expect(tabs.a.activeBuildName).toBe("Saved");
+  expect(tabs.a.build.level).toBe(58);
+  const delayed = Promise.withResolvers<string>();
+  const pending = tabs.a.importBuildCode({ name: "Late.json", size: 5, text: () => delayed.promise } as File);
+  await edit(tabs.a.selectBuild, previousId);
+  delayed.resolve(native);
+  await expect(pending).rejects.toThrow();
+  expect(tabs.a.activeBuildId).toBe(previousId);
+  expect(tabs.a.build.level).not.toBe(58);
+});
 
 test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
   await using app = createWorkbench();
-  await app.render(fakeAdapter(), () => h(ScenarioPanel));
-  const { tabs, container } = app;
-  const toggle = (key: TranslationKey) => act(async () => [...container.querySelectorAll("label")]
-    .find((label) => label.textContent?.trim() === MESSAGES.en[key])!.querySelector<HTMLElement>('[role="switch"]')!.click());
+  const tabs = await app.render(() => h(ScenarioPanel));
+  const toggle = (key: TranslationKey) => act(async () => [...app.queryAll("label")]
+    .find((label) => label.textContent?.trim() === en[key])!.querySelector<HTMLElement>('[role="switch"]')!.click());
   const conditions = () => tabs.a.build.scenario?.conditions;
   await toggle("cond.enemy_rare_or_unique");
   for (const rarity of ["enemy_magic", "enemy_rare", "enemy_unique"] as const) {
     await toggle(`cond.${rarity}`);
     expect(conditions()).toEqual(["enemy_rare_or_unique", rarity]);
   }
-  await act(async () => tabs.a.undo());
+  await edit(tabs.a.undo);
   expect(conditions()).toEqual(["enemy_rare_or_unique", "enemy_rare"]);
   await toggle("cond.enemy_rare");
   expect(conditions()).toEqual(["enemy_rare_or_unique"]);
 });
 
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {
-  await using app = createWorkbench();
-  const { container, tabs, button } = app;
   const slots = ["one", "two"].map((stat_id) => ({ stat_id, value: 3, is_local: false }));
   const resolved: LineDecode = { status: "resolved", slots, stat_ids: ["one", "two"], template: "", any_local: false };
   const unmatched: LineDecode = { status: "unmatched", raw_line: "unknown" };
-  let request: PromiseWithResolvers<LineDecode[]>;
-  let signal: AbortSignal | undefined;
-  const adapter = fakeAdapter({
-    decodeItemText(_text, _locale, _slot, abort) {
-      signal = abort;
-      return request.promise;
-    },
+  let request: ReturnType<typeof pendingRequest<LineDecode[]>>;
+  await using app = createWorkbench({
+    decodeItemText: (_text, _locale, _slot, signal) => request.wait(signal),
   });
-  const draft = () => container.querySelector("textarea")!;
+  const draft = () => app.query("textarea")!;
   const submit = async (text: string) => {
-    request = Promise.withResolvers<LineDecode[]>();
+    request = pendingRequest<LineDecode[]>();
     await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(draft(), text);
       draft().dispatchEvent(new window.InputEvent("input", { bubbles: true }));
@@ -571,15 +565,13 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
     await app.click("scenario.customModsApply");
     return request;
   };
-  await app.render(adapter, () => h(ScenarioPanel));
+  const tabs = await app.render(() => h(ScenarioPanel));
   await app.click("scenario.tabCustom");
-  await act(async () => tabs.a.applyDecodedSlotItem("ring1", null, "other", slots, "en"));
+  await edit(tabs.a.applyDecodedSlotItem, "ring1", null, "other", slots, "en");
   const other = tabs.a.build.packets;
   const text = "both\n\nunknown\nambiguous";
-  await submit(text);
-  await act(async () => request.resolve([
-    resolved, unmatched, { status: "ambiguous", raw_line: "ambiguous", candidates: [] },
-  ]));
+  const initial = await submit(text);
+  await initial.resolve([resolved, unmatched, { status: "ambiguous", raw_line: "ambiguous", candidates: [] }]);
   expect(tabs.a.build.packets?.at(-1)).toMatchObject({ instance_id: "ui_custom_mods", slots });
   expect(tabs.a.toast).toMatchObject({
     tone: "warning", message: formatMessage("en", "scenario.customModsPartial", { count: 1, skipped: 2 }),
@@ -587,8 +579,9 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
   expect(tabs.a.build.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_custom_mods", value: 2 });
   const applied = tabs.a.build;
   for (const result of [[], [unmatched], [{ ...resolved, slots: [] }], null]) {
-    await submit("unknown");
-    await act(async () => result ? request.resolve(result) : request.reject(new Error("offline")));
+    const invalid = await submit("unknown");
+    if (result) await invalid.resolve(result);
+    else await invalid.reject("offline");
     expect(tabs.a.build).toBe(applied);
     expect(tabs.a.customModsText).toBe(text);
     expect(draft().value).toBe("unknown");
@@ -600,37 +593,37 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
   expect(tabs.a.customModsText).toBe("");
   expect(tabs.a.build.packets).toEqual(other);
   expect(tabs.a.build.import_unsupported).toEqual([]);
-  await act(async () => tabs.a.undo());
+  await edit(tabs.a.undo);
   expect(tabs.a.build).toEqual(applied);
   expect(draft().value).toBe(text);
 
   const late = await submit("old draft");
-  await act(async () => tabs.a.duplicateBuild(tabs.a.activeBuildId));
-  expect(signal?.aborted).toBe(true);
+  await edit(tabs.a.duplicateBuild, tabs.a.activeBuildId);
+  expect(late.aborted).toBe(true);
   expect(draft().value).toBe(text);
-  await submit("new draft");
-  await act(async () => late.resolve([resolved]));
+  const current = await submit("new draft");
+  await late.resolve([resolved]);
   expect(tabs.a.canUndo).toBe(false);
-  expect(button("scenario.customModsApply").disabled).toBe(true);
-  await act(async () => request.resolve([resolved]));
+  expect(app.button("scenario.customModsApply").disabled).toBe(true);
+  await current.resolve([resolved]);
   expect(tabs.a.toast?.tone).toBe("positive");
   expect(tabs.a.customModsText).toBe("new draft");
   expect(tabs.a.build.import_unsupported).toEqual([]);
 
-  await submit("late");
-  await act(async () => tabs.a.createStage());
-  await act(async () => request.reject(new Error("late error")));
+  const oldStage = await submit("late");
+  await edit(tabs.a.createStage);
+  await oldStage.reject("late error");
   expect(tabs.a.canUndo).toBe(false);
   expect(draft().value).toBe("");
   expect(app.alert()).toBeNull();
-  await submit("before edit");
-  await act(async () => tabs.a.setNotes("keep this edit"));
-  await act(async () => request.resolve([resolved]));
+  const beforeEdit = await submit("before edit");
+  await edit(tabs.a.setNotes, "keep this edit");
+  await beforeEdit.resolve([resolved]);
   expect(tabs.a.toast?.tone).toBe("warning");
   expect(tabs.a.notes).toBe("keep this edit");
   expect(tabs.a.customModsText).toBe("");
   expect(tabs.a.canUndo).toBe(false);
-  Reflect.deleteProperty(adapter, "decodeItemText");
+  Reflect.deleteProperty(app.adapter, "decodeItemText");
   await submit("missing decoder");
   expect(app.alert()).not.toBeNull();
   await submit("");
@@ -639,112 +632,92 @@ test("custom modifiers report skipped lines, protect earlier edits and follow th
 });
 
 test("What-If only displays results for the current patches, build and adapter", async () => {
-  await using app = createWorkbench();
-  const { container, tabs, button } = app;
   const report: WhatIfReport = {
     complete: false,
     deltas: [{ metric: "armour", before: 1, after: 2, delta: 1, pct_change: 100 }],
     coverage_gate: coverageGate(["unknown"]),
   };
-  let request = Promise.withResolvers<WhatIfReport>();
-  let signal: AbortSignal | undefined;
-  const render = () => {
-    const adapter = fakeAdapter({
-      whatIf(_build, _patches, _metrics, abort) {
-        signal = abort;
-        return request.promise;
-      },
-    });
-    return app.render(adapter, () => h(ScenarioPanel));
-  };
+  let request = pendingRequest<WhatIfReport>();
+  await using app = createWorkbench({
+    whatIf: (_build, _patches, _metrics, signal) => request.wait(signal),
+  });
+  const tabs = await app.render(() => h(ScenarioPanel));
   const patch = { op: "allocate_passive", graph_id: 1 } as const;
   const start = async () => {
-    request = Promise.withResolvers<WhatIfReport>();
+    request = pendingRequest<WhatIfReport>();
     await act(async () => { void tabs.a.runWhatIf(); });
     expect(tabs.a.whatIfLoading).toBe(true);
+    return request;
   };
-  await render();
   await act(async () => {
-    button("scenario.tabWhatIf").click();
+    app.button("scenario.tabWhatIf").click();
     tabs.a.addWhatIfPatch(patch);
   });
-  await start();
-  await act(async () => request.resolve(report));
-  expect(container.querySelector("caption")?.textContent).toBe(MESSAGES.en["plan.incomplete"]);
-  expect(container.querySelector("tbody")).not.toBeNull();
-  await act(async () => tabs.a.addWhatIfPatch(patch));
+  const initial = await start();
+  await initial.resolve(report);
+  expect(app.query("caption")?.textContent).toBe(en["plan.incomplete"]);
+  expect(app.query("tbody")).not.toBeNull();
+  await edit(tabs.a.addWhatIfPatch, patch);
   expect(tabs.a.whatIfReport).toBeNull();
-  expect(container.querySelector("tbody")).toBeNull();
+  expect(app.query("tbody")).toBeNull();
 
-  await start();
-  await act(async () => tabs.a.removeWhatIfPatch(0));
-  expect(signal?.aborted).toBe(true);
+  const stale = await start();
+  await edit(tabs.a.removeWhatIfPatch, 0);
+  expect(stale.aborted).toBe(true);
   expect(tabs.a.whatIfLoading).toBe(false);
-  const stale = request;
-  await start();
-  await act(async () => stale.reject(new Error("stale error")));
+  const pending = await start();
+  await stale.reject("stale error");
   expect(tabs.a.whatIfError).toBeNull();
   expect(tabs.a.whatIfLoading).toBe(true);
-  await act(async () => tabs.a.clearWhatIfPatches());
-  await act(async () => request.resolve(report));
+  await edit(tabs.a.clearWhatIfPatches);
+  await pending.resolve(report);
   expect(tabs.a.whatIfReport).toBeNull();
   expect(tabs.a.whatIfLoading).toBe(false);
 
-  await act(async () => tabs.a.addWhatIfPatch(patch));
-  await start();
-  await act(async () => tabs.a.setScenarioVar("rage", 10));
-  await act(async () => request.resolve(report));
-  expect(tabs.a.whatIfReport).toBeNull();
-  await start();
-  await render();
-  await act(async () => request.resolve(report));
-  expect(tabs.a.whatIfReport).toBeNull();
+  await edit(tabs.a.addWhatIfPatch, patch);
+  for (const change of ["build", "adapter"]) {
+    const previous = await start();
+    if (change === "build") await edit(tabs.a.setScenarioVar, "rage", 10);
+    else await app.render(() => h(ScenarioPanel), { adapterOverride: { ...app.adapter } });
+    await previous.resolve(report);
+    expect(tabs.a.whatIfReport).toBeNull();
+  }
   expect(tabs.a.whatIfLoading).toBe(false);
   const original = tabs.a.build;
   await act(async () => {
-    tabs.a.addWhatIfPatch({ op: "allocate_passive", graph_id: 1 });
+    tabs.a.addWhatIfPatch({ ...patch });
     tabs.a.addWhatIfPatch({ op: "set_condition", condition: "while_moving", active: true });
     tabs.a.addWhatIfPatch({ op: "set_scenario_var", var: "rage", value: 12 });
   });
-  await act(async () => tabs.a.applyWhatIfToBaseline());
+  await edit(tabs.a.applyWhatIfToBaseline);
   expect(tabs.a.build.scenario?.vars?.rage).toBe(12);
   expect(tabs.a.build.scenario?.conditions).toContain("while_moving");
   expect(tabs.a.build.allocated_passives?.filter((n) => n === 1)).toEqual([1]);
   expect(tabs.a.whatIfPatches).toEqual([]);
-  await act(async () => tabs.a.undo());
+  await edit(tabs.a.undo);
   expect(tabs.a.build).toEqual(original);
 });
 
-const partialReport: EvalReport = {
-  complete: false,
-  metrics: { combined_dps: 1 },
-  coverage_gate: coverageGate(["unknown"]),
-  active_skill_stats: {},
-  trigger_rates: {},
-};
-
 test("comparison keeps pinned coverage and hides stale or failed target results", async () => {
-  await using app = createWorkbench();
-  const { container, tabs } = app;
-  const delayed = Promise.withResolvers<EvalReport>();
+  const delayed = pendingRequest<EvalReport>();
   let compare = false;
-  const adapter = fakeAdapter({
-    async eval() { return compare ? delayed.promise : partialReport; },
+  await using app = createWorkbench({
+    async eval() { return compare ? delayed.wait() : partialReport; },
   });
-  const firstMetric = () => container.querySelector("tbody td:nth-child(2)")?.textContent;
-  await app.render(adapter, () => h(ComparePanel));
-  await act(async () => tabs.a.setMainSkill("First"));
-  await act(async () => { await tabs.a.runEval(); });
-  await act(async () => tabs.a.pinBaseline());
-  await act(async () => tabs.a.duplicateStage());
-  await act(async () => { await tabs.a.runEval(); });
+  const firstMetric = () => app.query("tbody td:nth-child(2)")?.textContent;
+  const tabs = await app.render(() => h(ComparePanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  await edit(tabs.a.pinBaseline);
+  await edit(tabs.a.duplicateStage);
+  await edit(tabs.a.runEval);
   const pinned = firstMetric();
   expect(pinned).toContain("1");
-  expect(container.querySelector("thead th:nth-child(2) span")).not.toBeNull();
+  expect(app.query("thead th:nth-child(2) span")).not.toBeNull();
   compare = true;
   await app.select(1);
   expect(firstMetric()).not.toBe(pinned);
-  await act(async () => delayed.reject(new Error("comparison failed")));
+  await delayed.reject("comparison failed");
   expect(app.alert()?.textContent).toContain("comparison failed");
   expect(firstMetric()).not.toBe(pinned);
   await app.select(0);
@@ -753,88 +726,73 @@ test("comparison keeps pinned coverage and hides stale or failed target results"
 });
 
 test("base rankings follow the paper slot, metric and build and keep incomplete rows separate", async () => {
-  await using app = createWorkbench();
-  const { container, tabs } = app;
-  const plans: PlanRequest[] = [];
-  let request = Promise.withResolvers<CandidatePlanReport>();
-  let signal: AbortSignal | undefined;
-  const adapter = fakeAdapter({
-    async eval() { return partialReport; },
-    plan(req, abort) {
-      plans.push(req);
-      signal = abort;
-      return request.promise;
-    },
-  });
+  let request = pendingRequest<CandidatePlanReport>();
+  const plan = mock((_req: PlanRequest, signal?: AbortSignal) => request.wait(signal));
+  await using app = createWorkbench({ plan, eval: async () => partialReport });
   const render = (selectedSlot: "helmet" | "boots") =>
-    app.render(adapter, () => h(BasePicker, { planner: true, selectedSlot }));
-  const rank = () => act(async () => container.querySelector("button")!.click());
+    app.render(() => h(BasePicker, { planner: true, selectedSlot }));
+  const rank = () => act(async () => app.query("button")!.click());
   const row = {
-    id: "Boots", before: 1, after: 2, delta: 1, pct_change: 100, complete: true, unsupported_count: 0, added_unsupported_count: 0,
+    id: "Boots", before: 1, after: 2, delta: 1, pct_change: 100,
+    complete: true, unsupported_count: 0, added_unsupported_count: 0,
   };
   const report: CandidatePlanReport = {
     metric: "combined_dps", baseline: 1, baseline_complete: false, baseline_unsupported_count: 1, ranked: [],
     incomplete: [row, { ...row, id: "Unmodeled", complete: false }],
   };
-  await render("helmet");
-  await act(async () => tabs.a.setMainSkill("First"));
-  await act(async () => tabs.a.runEval());
+  const tabs = await render("helmet");
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
   expect(tabs.a.evalReport?.complete).toBe(false);
   await rank();
-  expect(plans[0].candidates).toEqual(["Helmet"]);
+  expect(plan.mock.calls[0][0].candidates).toEqual(["Helmet"]);
   const stale = request;
   await render("boots");
-  expect(signal?.aborted).toBe(true);
-  request = Promise.withResolvers<CandidatePlanReport>();
+  expect(stale.aborted).toBe(true);
+  request = pendingRequest<CandidatePlanReport>();
   await rank();
-  expect(plans[1].candidates).toEqual(["Boots"]);
-  await act(async () => request.resolve(report));
-  await act(async () => stale.resolve({
+  expect(plan.mock.calls[1][0].candidates).toEqual(["Boots"]);
+  await request.resolve(report);
+  await stale.resolve({
     ...report, baseline_complete: true, ranked: [{ ...row, id: "Helmet" }], incomplete: [],
-  }));
-  expect(container.textContent).not.toContain("Helmet");
-  expect(container.textContent).toContain(MESSAGES.en["plan.noResults"]);
+  });
+  expect(app.container.textContent).not.toContain("Helmet");
+  expect(app.container.textContent).toContain(en["plan.noResults"]);
   const statuses = () =>
-    [...container.querySelectorAll("tbody td:nth-child(5)")].map((c) => c.textContent);
-  expect(statuses()).toEqual([MESSAGES.en["plan.incomplete"], MESSAGES.en["plan.incomplete"]]);
+    [...app.queryAll("tbody td:nth-child(5)")].map((c) => c.textContent);
+  expect(statuses()).toEqual([en["plan.incomplete"], en["plan.incomplete"]]);
 
   await app.select("armour");
   expect(statuses()).toEqual([]);
-  request = Promise.withResolvers<CandidatePlanReport>();
+  request = pendingRequest<CandidatePlanReport>();
   await rank();
-  expect(plans[2].metric).toBe("armour");
-  await act(async () => request.resolve({
+  expect(plan.mock.calls[2][0].metric).toBe("armour");
+  await request.resolve({
     ...report,
     metric: "armour",
     baseline_complete: true,
     ranked: [row],
     incomplete: [report.incomplete[1]],
-  }));
-  expect(statuses()).toEqual([MESSAGES.en["plan.complete"], MESSAGES.en["plan.incomplete"]]);
-  await act(async () => tabs.a.setScenarioVar("rage", 10));
+  });
+  expect(statuses()).toEqual([en["plan.complete"], en["plan.incomplete"]]);
+  await edit(tabs.a.setScenarioVar, "rage", 10);
   expect(statuses()).toEqual([]);
 });
 
 test("skill ranking sends all native links in one planner request without editing the build", async () => {
-  await using app = createWorkbench();
-  const { tabs } = app;
-  const plans: PlanRequest[] = [];
-  const adapter = fakeAdapter({
-    async plan(req) {
-      plans.push(req);
-      return {
-        metric: req.metric, baseline: 1, baseline_complete: true, baseline_unsupported_count: 0,
-        ranked: [], incomplete: [],
-      };
-    },
-  });
-  await app.render(adapter, () => h(SkillsPanel));
-  await act(async () => tabs.a.setMainSkill("First"));
+  const plan = mock(async ({ metric }: PlanRequest) => ({
+    metric, baseline: 1, baseline_complete: true, baseline_unsupported_count: 0,
+    ranked: [], incomplete: [],
+  }));
+  await using app = createWorkbench({ plan });
+  const tabs = await app.render(() => h(SkillsPanel));
+  await edit(tabs.a.setMainSkill, "First");
   const before = tabs.a.build;
   await app.click("skills.rankAction");
-  expect(plans).toHaveLength(1);
-  expect(plans[0].kind).toBe("supports");
-  const gems = plans[0].candidates.map((c) => (c as { gem: string }).gem);
+  expect(plan.mock.calls).toHaveLength(1);
+  const request: PlanRequest = plan.mock.calls[0][0];
+  expect(request.kind).toBe("supports");
+  const gems = request.candidates.map((c) => (c as { gem: string }).gem);
   expect(gems.toSorted()).toEqual(["OtherSupport", "SupportTest"]);
   expect(tabs.a.build).toBe(before);
 });
