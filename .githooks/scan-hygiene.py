@@ -93,15 +93,23 @@ def published_master(destination: str) -> str:
     return ""  # Empty remote or unknown commit. Scan all reachable history.
 
 
-def check_tip(errors: list[str], oid: str) -> str:
+def check_tip(errors: list[str], oid: str) -> str | None:
     # rev-list peels tags without showing their messages or taggers.
-    while git("cat-file", "-t", oid).strip() == b"tag":
+    while (kind := git("cat-file", "-t", oid).strip()) == b"tag":
         raw = git("cat-file", "tag", oid)
         check_text("tag " + oid[:10], raw, errors)
         tagger = re.search(rb"^tagger .*<([^<>]+)> ", raw.partition(b"\n\n")[0], re.M)
         check_email(oid[:10] + ":tagger", tagger[1] if tagger else b"", errors)
         oid = raw.splitlines()[0].removeprefix(b"object ").decode("ascii")
-    return git("rev-parse", "--verify", oid + "^{commit}").decode().strip()
+    if kind == b"commit":
+        return oid
+    if kind == b"tree":
+        changes(errors, EMPTY_TREE, oid)
+    elif kind == b"blob":
+        check_text("blob " + oid[:10], git("cat-file", "blob", oid), errors)
+    else:
+        raise SystemExit("Unexpected Git object type")
+    return None
 
 
 def main(args: list[str]) -> int:
@@ -122,11 +130,13 @@ def main(args: list[str]) -> int:
         case ["pre-push", destination]:
             master = None
             for line in sys.stdin:
-                _, tip, ref, old = line.split()
+                _, tip, ref, old = line.removesuffix("\n").rsplit(" ", 3)
                 if not tip.strip("0"):
                     continue
                 check_text("destination ref", os.fsencode(ref), errors)
                 tip = check_tip(errors, tip)
+                if tip is None:
+                    continue
                 if not old.strip("0"):
                     # A published ancestor can still contribute a file to a new ref.
                     changes(errors, EMPTY_TREE, tip)
