@@ -5,8 +5,8 @@ use super::{
 };
 use crate::calc::mod_store::ModEntry;
 use crate::{
-    AggMode as M, BindingRegistry, EffectOp, GamePack, ModKey as K, ModTag, SkillStatSetRecord,
-    StatSlot, TagMask, TargetSel as T, ValueExpr,
+    AggMode as M, BindingRegistry, EffectOp, FlagId as F, GamePack, ModKey as K, ModTag,
+    SkillStatSetRecord, StatSlot, TagMask, TargetSel as T, ValueExpr,
 };
 
 impl LocalBonuses {
@@ -32,7 +32,7 @@ impl LocalBonuses {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.count == 0 && self.hit_links.is_empty()
     }
 
     pub fn bind_share(&mut self, support: &SkillStatSetRecord, slots: &mut Vec<StatSlot>) {
@@ -46,13 +46,55 @@ impl LocalBonuses {
         }
     }
 
+    pub(super) fn bind_ops(
+        &mut self,
+        set: &SkillStatSetRecord,
+        pack: &GamePack,
+        ops: &[EffectOp],
+        v: f64,
+        distance: bool,
+        hit: bool,
+    ) -> bool {
+        if ops.is_empty() {
+            return false;
+        }
+        if hit
+            && ops.iter().all(|op| {
+                matches!(
+                    op,
+                    EffectOp::ConvertOrGain {
+                        target: T::Player | T::SupportedSkill,
+                        req: TagMask::NONE,
+                        exc: TagMask::NONE,
+                        pct_slot: 0,
+                        ..
+                    }
+                )
+            })
+        {
+            for op in ops {
+                self.mods.add_conversion(T::Player, op, v, true);
+            }
+            return true;
+        }
+        // Some native stats produce coupled bonuses. Only commit a complete set.
+        let map = |op| local_mod(op, set, pack, v, distance, self.added_cooldown, hit);
+        let Some(entries) = ops.iter().map(map).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        for (target, key, entry) in entries {
+            self.mods.add(target, key, entry);
+        }
+        true
+    }
+
     pub fn bind(
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,
         registry: &BindingRegistry,
         pack: &GamePack,
-        distance_known: bool,
+        link: Option<(&str, bool)>,
     ) -> bool {
         let has = |ty: &str| has_ci(&set.skill_types, ty);
         let id = slot.stat_id.as_str();
@@ -77,13 +119,17 @@ impl LocalBonuses {
                 let Some(ops) = registry.single_ops(id) else {
                     return false;
                 };
-                // Some native stats produce coupled bonuses. Only commit a complete set.
-                let map = |op| local_mod(op, set, pack, v, distance_known, self.added_cooldown);
-                let Some(entries) = ops.iter().map(map).collect::<Option<Vec<_>>>() else {
+                let distance = link.is_some_and(|(_, known)| known);
+                if !self.bind_ops(set, pack, ops, v, distance, false) {
+                    // A support roll is covered only when its owner has a real hit source.
+                    if let Some((instance, _)) = link
+                        && has("Hit")
+                        && self.bind_ops(set, pack, ops, v, distance, true)
+                    {
+                        self.hit_links.push((instance.into(), slot.clone()));
+                        return true;
+                    }
                     return false;
-                };
-                for (target, key, entry) in entries {
-                    self.mods.add(target, key, entry);
                 }
             }
         }
@@ -99,6 +145,7 @@ fn local_mod(
     roll: f64,
     distance_known: bool,
     added_cooldown: bool,
+    hit: bool,
 ) -> Option<(T, K, ModEntry)> {
     let EffectOp::Mod {
         target,
@@ -137,6 +184,29 @@ fn local_mod(
             _ => return None,
         }
         T::Minion
+    } else if hit && matches!(target, T::Player | T::SupportedSkill) {
+        let ctx = skill_types_to_mask(&set.skill_types);
+        match (key, mode) {
+            (
+                K::Flag(
+                    F::GainAllAsColdInstead
+                    | F::AlwaysHit
+                    | F::CannotCrit
+                    | F::CannotFreeze
+                    | F::DealNoElementalDamage
+                    | F::DealNoChaosDamage,
+                ),
+                M::Flag,
+            ) if value == 1. => {}
+            (K::AilmentEffect, M::Inc | M::More)
+                if matches!(*req, TagMask::CHILL | TagMask::FREEZE) => {}
+            (K::Damage | K::HitDamage, M::Inc | M::More) | (K::Penetration, M::Base)
+                if crate::DamageType::ALL
+                    .into_iter()
+                    .any(|d| (ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}
+            _ => return None,
+        }
+        T::Player
     } else if matches!(target, T::Player | T::SupportedSkill) {
         let has = |ty: &str| has_ci(&set.skill_types, ty);
         let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);

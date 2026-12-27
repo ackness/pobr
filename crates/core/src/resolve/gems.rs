@@ -83,7 +83,7 @@ pub(super) fn selector<'a>(pack: &GamePack, stat: &'a str) -> Option<&'a str> {
     if kind.contains('_')
         && !kind
             .strip_suffix("_spell")
-            .is_some_and(|t| super::DAMAGE_TYPES.contains(&t))
+            .is_some_and(|t| crate::DamageType::NAMES.contains(&t))
     {
         return None;
     }

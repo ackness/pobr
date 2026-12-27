@@ -3031,6 +3031,56 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
 }
 
 #[test]
+fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let (ice, storm, frost) = (
+        "HeraldOfIcePlayer",
+        "HeraldOfThunderPlayer",
+        "ArcticArmourPlayer",
+    );
+    let mut b = BuildSpec {
+        skill_level: Some(level_20("LightningBoltPlayer")),
+        equipped_bases: vec![(
+            SlotKind::WeaponMain,
+            "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
+        )],
+        skip_base_implicits: true,
+        active_buffs: [ice, storm, frost].map(level_20).into(),
+        ..Default::default()
+    };
+    b.scenario.enemy_resists[2] = 20.;
+    b.scenario.enemy_evasion = Some(1_000_000.);
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, FreezeBuildup]);
+    let first = run(b.clone());
+    b.active_buff_supports = buff_links(&[
+        (ice, "SupportAddedChaosDamagePlayer"),
+        (ice, "SupportEmbitterPlayer"),
+        (ice, "SupportFreezePlayer"),
+        (storm, "SupportAddedColdDamagePlayer"),
+        (frost, "SupportAddedColdDamagePlayer"),
+    ]);
+    let r = run(b.clone());
+    assert_complete(&r);
+    assert_eq!(r.metrics, first.metrics);
+    b.linked_supports
+        .push("SupportAddedFireDamagePlayer".into());
+    let main = run(b);
+    assert_complete(&main);
+    assert_ne!(main.metrics, r.metrics);
+    assert_eq!(main.buff_stats, r.buff_stats);
+    approx(r.metrics[&FreezeBuildup], 100.);
+    let hit = "main_hand_avg_hit";
+    approx(first.buff_stats[ice][hit], 7.5 * 2.86 * 0.8);
+    approx(r.buff_stats[ice][hit], 7.5 * 2.86 * 1.2 * 0.8);
+    approx(r.buff_stats[storm][hit], 7.5 * 1.22 * (0.5 + 0.25 * 0.8));
+    approx(r.buff_stats[frost][hit], 205. * 1.25 * 0.8);
+    approx(r.buff_stats[frost]["freeze_buildup"], 300.);
+    approx(r.buff_stats[ice]["freeze_buildup"], 0.);
+}
+
+#[test]
 fn charges_keep_their_type_source_and_recipient() {
     let Some(pack) = common::load_pack() else {
         return;

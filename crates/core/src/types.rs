@@ -12,6 +12,7 @@ pub enum DamageType {
 }
 
 impl DamageType {
+    pub(crate) const NAMES: [&str; 5] = ["physical", "fire", "cold", "lightning", "chaos"];
     pub const ALL: [Self; 5] = [
         Self::Physical,
         Self::Fire,

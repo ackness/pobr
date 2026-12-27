@@ -14,6 +14,16 @@ use super::{ActorInputs, AilmentsDot, BuildSpec, HandHits, Rates};
 use crate::rules::{FlagId, ModKey, ScenarioVar, TagMask, TargetSel};
 use crate::types::DamageType;
 
+impl super::ModView<'_> {
+    pub(super) fn freeze_buildup(self, ctx: TagMask) -> f64 {
+        if self.flag(FlagId::CannotFreeze, ctx) {
+            return 0.;
+        }
+        100. * self.mult(ModKey::FreezeBuildup, ctx)
+            * self.mult(ModKey::AilmentEffect, ctx | TagMask::FREEZE)
+    }
+}
+
 fn threshold_chance(
     hit: f64,
     threshold: Option<f64>,

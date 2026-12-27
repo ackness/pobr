@@ -63,13 +63,25 @@ pub enum Arrow {
 }
 
 /// Per-impact effects. The number of children never multiplies single-target damage.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Impact {
     pub chains: f64,
     pub diamond: bool,
     pub blunt: bool,
     pub damage: f64,
     pub hit: f64,
+}
+
+impl Default for Impact {
+    fn default() -> Self {
+        Self {
+            chains: 0.,
+            diamond: false,
+            blunt: false,
+            damage: 1.,
+            hit: 1.,
+        }
+    }
 }
 
 impl ModView<'_> {
@@ -81,11 +93,7 @@ impl ModView<'_> {
         gate: &mut CoverageGate,
     ) -> Impact {
         let stat = |s| self.base(K::Projectile(s), ctx);
-        let mut impact = Impact {
-            damage: 1.,
-            hit: 1.,
-            ..Impact::default()
-        };
+        let mut impact = Impact::default();
         if ctx.matches(T::PROJECTILE_SPEED, T::NONE) {
             let speed = self.projectile_speed(ctx);
             if speed != 1. {

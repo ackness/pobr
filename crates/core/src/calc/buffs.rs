@@ -28,6 +28,7 @@ const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner"
 pub(crate) struct LocalBonuses {
     count: usize,
     mods: ModStore,
+    hit_links: Vec<(String, StatSlot)>,
     no_elemental_ailments: bool,
     cooldown: f64,
     added_cooldown: bool,
@@ -42,10 +43,12 @@ pub(crate) struct LocalBonuses {
     shared: bool,
 }
 
+mod hits;
 mod links;
 
 pub(crate) struct BuffInput {
     pub(super) id: String,
+    hit: Option<hits::Hit>,
     pub(super) pack: Option<CompanionPack>,
     tags: TagMask,
     local: LocalBonuses,
@@ -82,6 +85,7 @@ impl BuffInput {
         stats: &mut BTreeMap<&str, f64>,
         mut local: LocalBonuses,
         pack: &GamePack,
+        registry: &crate::BindingRegistry,
     ) -> Option<Self> {
         let companions = CompanionPack::from_grant(set, stats, level.level, pack);
         let remnants = has_ci(&set.skill_types, "GeneratesRemnants");
@@ -129,6 +133,7 @@ impl BuffInput {
             stats.retain(|id, v| !costs.bind(id, *v));
             costs
         });
+        let hit = hits::Hit::new(set, level, stats, &mut local, pack, registry);
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
         // Herald explosions store their base radius on the secondary stat set.
@@ -160,7 +165,8 @@ impl BuffInput {
             && grant.is_none()
             && !remnants
             && !level.has_cost()
-            && local.count == 0
+            && local.is_empty()
+            && hit.is_none()
             && reservation_inc == 0.
             && [radius, duration, interval, delay, cast_ms]
                 .iter()
@@ -170,6 +176,7 @@ impl BuffInput {
         }
         Some(Self {
             id: set.effect_id.clone(),
+            hit,
             pack: companions,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             local,

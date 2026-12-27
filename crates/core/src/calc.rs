@@ -357,6 +357,7 @@ pub(crate) struct ResolvedBuild {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AddedRangeEntry {
+    pub skill_only: bool,
     pub req: TagMask,
     pub exc: TagMask,
     pub element: DamageType,
@@ -493,7 +494,7 @@ pub(crate) fn evaluate_pipeline(
     let (mut survival, mut snap, flasks) =
         survival::evaluate_survival(build, &actors, flasks, &buffs, &mut resolved.coverage_gate);
     let mut buff_stats = BTreeMap::new();
-    for buff in buffs {
+    for buff in &buffs {
         let row = buff.settle(
             &actors.mods,
             &mut snap,
@@ -506,7 +507,7 @@ pub(crate) fn evaluate_pipeline(
                     .as_ref()
                     .is_some_and(|(id, _)| id == &buff.id),
         );
-        buff_stats.insert(buff.id, row);
+        buff_stats.insert(buff.id.clone(), row);
     }
     let mut skill_use = std::mem::take(&mut snap.skill_use);
     snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
@@ -516,6 +517,12 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert(name.into(), v);
         },
     );
+    // All debuffs are settled. Evaluate secondary hits before the main projectile path.
+    for buff in buffs {
+        if let Some(row) = buff_stats.get_mut(&buff.id) {
+            buff.settle_hits(build, &actors, &snap, row, &mut resolved.coverage_gate);
+        }
+    }
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(ctx, &mut skill_use);
     snap.impact = player.impact(
@@ -590,7 +597,16 @@ pub(crate) fn evaluate_pipeline(
             rates.damage_per_second(
                 build,
                 actors.settled_weapons.iter().map(|w| {
-                    resolve_5elem_hit(build, &actors, &snap, w, false, TagMask::AREA, scale).avg_hit
+                    resolve_5elem_hit(
+                        build,
+                        &actors,
+                        &snap,
+                        w,
+                        build_skill_ctx(build, Some(w.slot)) | TagMask::AREA,
+                        scale,
+                        None,
+                    )
+                    .avg_hit
                 }),
             )
         };
@@ -1131,6 +1147,7 @@ fn stage2_actor_inputs(
                     flat_ally_bonus += (lo + hi) * 0.5;
                 } else if check_hit(hit_p_ok(*t, *req)) {
                     global_added_ranges.push(AddedRangeEntry {
+                        skill_only: is_src || *t == TargetSel::SupportedSkill,
                         req: *req,
                         exc: *exc,
                         element: *el,
@@ -1301,7 +1318,20 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     let is_spell = build.spell_base.is_some() || hand_slot.is_none();
     let mut ctx = if is_spell { TM::SPELL } else { TM::ATTACK }
         | skill_types_to_mask(&build.active_skill_types);
-    let weapon_slot = hand_slot.unwrap_or(SlotKind::WeaponMain);
+    ctx |= weapon_context(build, hand_slot.unwrap_or(SlotKind::WeaponMain));
+    if build.active_skill_types.is_empty() && !is_spell {
+        ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
+            TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
+        } else {
+            TM::MELEE
+        };
+    }
+    ctx
+}
+
+fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
+    use TagMask as TM;
+    let mut ctx = TM::NONE;
     if let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot) {
         const WP: &[(&str, TM)] = &[
             ("/Bows/", TM::BOW.union(TM::TWO_HAND)),
@@ -1338,13 +1368,6 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     }) {
         ctx |= TM::SHIELD;
     }
-    if build.active_skill_types.is_empty() && !is_spell {
-        ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
-            TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
-        } else {
-            TM::MELEE
-        };
-    }
     ctx
 }
 
@@ -1353,22 +1376,27 @@ fn resolve_5elem_hit(
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hand: &SettledWeapon,
-    is_spell: bool,
-    extra: TagMask,
+    skill_ctx: TagMask,
     skill_base_mult: f64,
+    local: Option<&ModStore>,
 ) -> hit::ResolvedHit {
-    let skill_ctx = build_skill_ctx(build, (!is_spell).then_some(hand.slot)) | extra;
-    let (p, e) = (
-        actors.mods.view(TargetSel::Player, snap),
-        actors.mods.view(TargetSel::Enemy, snap),
-    );
+    let is_spell = if local.is_some() {
+        skill_ctx.matches(TagMask::SPELL, TagMask::NONE)
+    } else {
+        build.spell_base.is_some()
+    };
+    let view = |target| {
+        let v = actors.mods.view(target, snap);
+        local.map_or(v, |own| v.for_skill(own))
+    };
+    let (p, e) = (view(TargetSel::Player), view(TargetSel::Enemy));
     let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
     for e in actors
         .global_added_ranges
         .iter()
-        .filter(|e| skill_ctx.matches(e.req, e.exc))
+        .filter(|e| (local.is_none() || !e.skill_only) && skill_ctx.matches(e.req, e.exc))
     {
         if let (Some(lo), Some(hi)) = (
             eval_tags(e.min, &e.tags, snap),
@@ -1396,7 +1424,7 @@ fn resolve_5elem_hit(
     }
 
     let life_cost = snap.var(ScenarioVar::SkillLifeCost).max(0.0);
-    if life_cost > 0.0 {
+    if local.is_none() && life_cost > 0.0 {
         let add_p = life_cost * p.base(ModKey::LifeCostDamagePct, skill_ctx).max(0.0) / 100.0;
         base_min[0] += add_p;
         base_max[0] += add_p;
@@ -1628,7 +1656,7 @@ fn resolve_5elem_hit(
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
     hit::ResolvedHit {
-        avg_hit: if build.deals_no_hit_damage {
+        avg_hit: if local.is_none() && build.deals_no_hit_damage {
             0.0
         } else {
             total_hit * hit_chance
@@ -1651,13 +1679,7 @@ fn stage3_hand_hits(
     default_ctx: TagMask,
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
-    let freeze_buildup_base = if p.flag(FlagId::CannotFreeze, default_ctx) {
-        0.0
-    } else {
-        100.0
-            * p.mult(ModKey::FreezeBuildup, default_ctx)
-            * p.mult(ModKey::AilmentEffect, default_ctx | TagMask::FREEZE)
-    };
+    let freeze_buildup_base = p.freeze_buildup(default_ctx);
     if build.deals_no_damage {
         return HandHits {
             skill_ctx: default_ctx,
@@ -1673,7 +1695,15 @@ fn stage3_hand_hits(
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
     let eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| HandHit {
         slot: w.slot,
-        hit: resolve_5elem_hit(build, actors, snap, w, is_spell, TagMask::NONE, mult),
+        hit: resolve_5elem_hit(
+            build,
+            actors,
+            snap,
+            w,
+            build_skill_ctx(build, (!is_spell).then_some(w.slot)),
+            mult,
+            None,
+        ),
         local_aps: aps,
         local_bleed_chance: w.lw.bleed_chance,
         ignore_poison_cap: w.ignore_poison_cap,

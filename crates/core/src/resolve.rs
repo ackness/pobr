@@ -50,7 +50,6 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply|",
     "skill_time_of_need_gain_x_life|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
-    "active_skill_chill_effect_+%_final|active_skill_hit_damage_freeze_multiplier_+%_final|",
     "skill_leylines_damage_+%_final|skill_igneous_shield_grants_block_chance_+%|",
     "herald_of_blood_bleeding_effect_granted_+%|",
     "skill_grants_%_of_physical_hit_damage_you_deal_causes_additional_blood_loss|",
@@ -229,7 +228,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || build.scenario.enemy_level.is_some()
 }
 
-fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool {
+pub(crate) fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool {
     s.is_some_and(|s| {
         s.implicit_stats
             .iter()
@@ -273,18 +272,72 @@ fn stat_of(
         .unwrap_or(0.0)
 }
 
-const DAMAGE_TYPES: [&str; 5] = ["physical", "fire", "cold", "lightning", "chaos"];
+pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
+    let source = id.strip_suffix("_damage")?;
+    let (kind, upper) = match source.strip_prefix("spell_minimum_base_") {
+        Some(t) => (t, false),
+        None => (source.strip_prefix("spell_maximum_base_")?, true),
+    };
+    Some((
+        crate::DamageType::NAMES.iter().position(|&s| s == kind)?,
+        upper,
+    ))
+}
 
 fn spell_base_ranges(
     r: &crate::pack::SkillLevelRecord,
     s: Option<&crate::pack::SkillStatSetRecord>,
 ) -> ([f64; 5], [f64; 5]) {
-    let (mut mins, mut maxs) = ([0.0; 5], [0.0; 5]);
-    for (i, e) in DAMAGE_TYPES.into_iter().enumerate() {
-        mins[i] = stat_of(r, s, &format!("spell_minimum_base_{e}_damage"));
-        maxs[i] = stat_of(r, s, &format!("spell_maximum_base_{e}_damage")).max(mins[i]);
+    let (mut mins, mut maxs) = ([0.; 5], [0.; 5]);
+    for (id, value) in s
+        .into_iter()
+        .flat_map(|s| &s.constant_stats)
+        .map(|(id, v)| (id, *v))
+        .chain(r.level_stats.iter().map(|(id, v)| (id, f64::from(*v))))
+    {
+        if let Some((i, upper)) = spell_channel(id) {
+            (if upper { &mut maxs } else { &mut mins })[i] = value;
+        }
     }
-    (mins, maxs)
+    (mins, std::array::from_fn(|i| maxs[i].max(mins[i])))
+}
+
+pub(crate) struct DamageRow<'a> {
+    pub level: &'a crate::SkillLevelRecord,
+    pub set: Option<&'a crate::SkillStatSetRecord>,
+    pub spell_min: [f64; 5],
+    pub spell_max: [f64; 5],
+}
+
+/// A reservation or meta container may carry the actual hit in its second stat set.
+pub(crate) fn damage_row<'a>(
+    pack: &'a GamePack,
+    mut rec: &'a crate::SkillLevelRecord,
+) -> DamageRow<'a> {
+    let (eid, set_i) = (&rec.effect_id, rec.set_index);
+    let mut selected_set = pack.skill_set(eid, set_i);
+    let (mut spell_min, mut spell_max) = spell_base_ranges(rec, selected_set);
+    if set_i == 0
+        && spell_max.iter().sum::<f64>() == 0.0
+        && rec.base_multiplier.unwrap_or(0) == 0
+        && stat_of(rec, selected_set, "base_chaos_damage_to_deal_per_minute") == 0.0
+        && let Some(alt_rec) = pack.find_skill_level(eid, 1, rec.level)
+    {
+        let alt_set = pack.skill_set(eid, 1);
+        let (alt_min, alt_max) = spell_base_ranges(alt_rec, alt_set);
+        let alt_atk = !is_no_dmg_set(alt_set)
+            && (alt_rec.base_multiplier.is_some_and(|b| b != 0)
+                || (is_no_dmg_set(selected_set) && alt_rec.base_multiplier.is_some()));
+        if alt_max.iter().sum::<f64>() > 0.0 || alt_atk {
+            (rec, selected_set, spell_min, spell_max) = (alt_rec, alt_set, alt_min, alt_max);
+        }
+    }
+    DamageRow {
+        level: rec,
+        set: selected_set,
+        spell_min,
+        spell_max,
+    }
 }
 
 fn collect_skill_slots(
@@ -298,8 +351,7 @@ fn collect_skill_slots(
         .chain(lv_stats.iter().map(|(k, v)| (k.as_str(), f64::from(*v))))
         .filter(|&(s, _)| {
             !skip_base
-                || (!s.starts_with("spell_minimum_base_")
-                    && !s.starts_with("spell_maximum_base_")
+                || (spell_channel(s).is_none()
                     && s != "base_chaos_damage_to_deal_per_minute"
                     && !OFF_HAND_SHIELD_STATS.contains(&s)
                     && !MAIN_HAND_UNARMED_STATS.contains(&s))
@@ -1391,7 +1443,7 @@ impl<'a> ResolveCtx<'a> {
             return err(u, level, f64::from(level), "support_as_active_skill");
         }
         let set_i = out.skill_set_index;
-        let Some(mut rec) = bonus.record(pack, eid, set_i, level) else {
+        let Some(rec) = bonus.record(pack, eid, set_i, level) else {
             let r = if set_i > 0 {
                 "unknown_skill_set_index"
             } else {
@@ -1399,23 +1451,12 @@ impl<'a> ResolveCtx<'a> {
             };
             return err(u, level, f64::from(set_i), r);
         };
-        let mut selected_set = pack.skill_set(eid, set_i);
-        let (mut spell_min, mut spell_max) = spell_base_ranges(rec, selected_set);
-        if set_i == 0
-            && spell_max.iter().sum::<f64>() == 0.0
-            && rec.base_multiplier.unwrap_or(0) == 0
-            && stat_of(rec, selected_set, "base_chaos_damage_to_deal_per_minute") == 0.0
-            && let Some(alt_rec) = pack.find_skill_level(eid, 1, rec.level)
-        {
-            let alt_set = pack.skill_set(eid, 1);
-            let (alt_min, alt_max) = spell_base_ranges(alt_rec, alt_set);
-            let alt_atk = !is_no_dmg_set(alt_set)
-                && (alt_rec.base_multiplier.is_some_and(|b| b != 0)
-                    || (is_no_dmg_set(selected_set) && alt_rec.base_multiplier.is_some()));
-            if alt_max.iter().sum::<f64>() > 0.0 || alt_atk {
-                (rec, selected_set, spell_min, spell_max) = (alt_rec, alt_set, alt_min, alt_max);
-            }
-        }
+        let DamageRow {
+            level: rec,
+            set: selected_set,
+            spell_min,
+            spell_max,
+        } = damage_row(pack, rec);
         let skill_stat = |id: &str| stat_of(rec, selected_set, id);
         let chaos_dot_pm = skill_stat("base_chaos_damage_to_deal_per_minute");
         if chaos_dot_pm > 0.0 {
@@ -2037,6 +2078,15 @@ impl<'a> ResolveCtx<'a> {
                     if v == 0.0 {
                         continue;
                     }
+                    let bind = |local: &mut LocalBonuses, target| {
+                        local.bind(
+                            &slot,
+                            target,
+                            self.registry,
+                            pack,
+                            Some((&instance, distance)),
+                        )
+                    };
                     match id {
                         // Explicit active_buffs can be sustained by another gem in the group.
                         _ if self.registry.grants_player_buff(id)
@@ -2069,17 +2119,18 @@ impl<'a> ResolveCtx<'a> {
                         _ if eligible && let Some(kind) = gems::selector(pack, id) => {
                             bonus.gem.add(kind, v as i32, owner, false)
                         }
-                        _ if eligible
-                            && bonus.local.bind(&slot, buff, self.registry, pack, distance) => {}
+                        _ if eligible && bind(&mut bonus.local, buff) => {}
                         _ if let Some((child, matched)) = &granted
                             && matched[i]
-                            && bonus
-                                .granted
-                                .get_or_insert_with(|| {
-                                    (*child, LocalBonuses::linked(&sets, matched, pack))
-                                })
-                                .1
-                                .bind(&slot, child, self.registry, pack, distance) => {}
+                            && bind(
+                                &mut bonus
+                                    .granted
+                                    .get_or_insert_with(|| {
+                                        (*child, LocalBonuses::linked(&sets, matched, pack))
+                                    })
+                                    .1,
+                                child,
+                            ) => {}
                         _ => self
                             .unsup
                             .log(instance.clone(), id, v, "unmodeled_buff_support"),
@@ -2296,7 +2347,9 @@ impl<'a> ResolveCtx<'a> {
             {
                 if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
                     let mut stats = buff_stats(set, level, q);
-                    if let Some(input) = BuffInput::new(set, level, &mut stats, local, pack) {
+                    if let Some(input) =
+                        BuffInput::new(set, level, &mut stats, local, pack, self.registry)
+                    {
                         buffs.push(input);
                     }
                 } else {
@@ -2320,7 +2373,7 @@ impl<'a> ResolveCtx<'a> {
             all_stats.retain(|id, v| {
                 !(glory && id.contains("glory")
                     || charges && id.starts_with("chance_to_gain_1_more_"))
-                    || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, false)
+                    || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, None)
             });
             if ss.pack_member.is_some() {
                 let key = "active_skill_minion_life_+%_final";
@@ -2339,13 +2392,15 @@ impl<'a> ResolveCtx<'a> {
                             vec![slot],
                             Some(PKT_MINION | PKT_SKILL_SRC),
                         );
-                    } else if !local.bind(&slot, ss, self.registry, pack, false) {
+                    } else if !local.bind(&slot, ss, self.registry, pack, None) {
                         all_stats.insert(key, value);
                     }
                 }
             }
             local.curse_inc = curse_effect + bonus.curse;
-            if let Some(input) = BuffInput::new(ss, lv_rec, &mut all_stats, local, pack) {
+            if let Some(input) =
+                BuffInput::new(ss, lv_rec, &mut all_stats, local, pack, self.registry)
+            {
                 buffs.push(input);
             }
             if inactive_banner {
@@ -2426,16 +2481,12 @@ impl<'a> ResolveCtx<'a> {
                     if val != 0.0 {
                         slots.push(global_slot(sid, val));
                     }
-                } else if (matches!(
+                } else if matches!(
                     sid,
-                    "spell_minimum_base_cold_damage" | "spell_maximum_base_cold_damage"
-                ) && eff == "ArcticArmourPlayer")
-                    || (matches!(
-                        sid,
-                        "secondary_minimum_base_fire_damage" | "secondary_maximum_base_fire_damage"
-                    ) && eff == "FlamewalkerPlayer")
+                    "secondary_minimum_base_fire_damage" | "secondary_maximum_base_fire_damage"
+                ) && eff == "FlamewalkerPlayer"
                 {
-                    // Retaliation / secondary ground hit damage of the buff skill itself, not a player buff.
+                    // Secondary ground damage belongs to this skill.
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }

@@ -7,19 +7,16 @@ use crate::rules::{
 use crate::rules_items::m;
 use crate::types::DamageType as D;
 
-const TYPES: [(&str, D); 5] = [
-    ("physical", D::Physical),
-    ("fire", D::Fire),
-    ("cold", D::Cold),
-    ("lightning", D::Lightning),
-    ("chaos", D::Chaos),
-];
+fn types() -> impl Iterator<Item = (&'static str, D)> {
+    D::NAMES.into_iter().zip(D::ALL)
+}
+
 const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
-    for (name, dt) in TYPES {
+    for (name, dt) in types() {
         let req = TM::element_req(dt);
         reg.register_single(
             format!("{name}_spell_skill_gem_level_+"),
@@ -114,7 +111,7 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
             }],
         )
     };
-    for (name, dt) in TYPES {
+    for (name, dt) in types() {
         let suffix = format!("added_{name}_damage");
         for (prefix, target) in [
             ("local_", T::SelfItem),
@@ -204,8 +201,8 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
             )],
         )?;
     }
-    for (dest, to) in TYPES {
-        for (src, from) in TYPES {
+    for (dest, to) in types() {
+        for (src, from) in types() {
             if from == to {
                 continue;
             }

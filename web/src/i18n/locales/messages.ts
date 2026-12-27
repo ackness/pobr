@@ -2207,6 +2207,7 @@ export const messages = {
     "拾取效果剩餘延遲（秒）",
   ],
   "local.mana_per_remnant": ["Mana per remnant", "每个残片回复魔力", "每個痕跡回復魔力"],
+  "local.chill_effect_mult": ["Chill magnitude", "冰缓效果", "冰緩效果"],
   "local.supported_elemental_hit_mult": [
     "Elemental hit multiplier from supports",
     "辅助提供的元素击中倍率",
