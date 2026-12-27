@@ -123,14 +123,14 @@ export function fitsSlot(slot: PaperSlotId, base: UiBaseItem) {
 export function replacementSlots(engine: Engine, base: UiBaseItem, selected: PaperSlotId) {
   const occupied = occupiedSlots(engine);
   const compatible = PAPER_SLOTS.filter(({ id }) => fitsSlot(id, base));
-  const squire = isSquireSlot(selected) && compatible.some(({ id }) => isSquireSlot(id));
-  return compatible
-    .filter(
-      (slot) =>
-        isSquireSlot(slot.id) === squire &&
-        (slot.section !== "extra" || occupied.includes(slot) || slot.id === selected),
-    )
-    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
+  const squire = isSquireSlot(selected) && compatible.some(({ section }) => section === "squire");
+  const choices = [];
+  for (const slot of compatible) {
+    if ((slot.section === "squire") !== squire) continue;
+    if (slot.id === selected) choices.unshift(slot);
+    else if (slot.section !== "extra" || occupied.includes(slot)) choices.push(slot);
+  }
+  return choices;
 }
 
 function normalizeRollRanges(line: string): string {
@@ -186,9 +186,7 @@ export async function decodeEquipment(
   language: Locale,
   signal?: AbortSignal,
 ) {
-  const kind = baseId
-    ? engineSlotForBase(slot, baseId, engine.catalog?.baseById)
-    : PAPER_SLOT_MAP.get(slot)!.engineSlot;
+  const kind = engineSlotForBase(slot, baseId, engine.catalog?.baseById);
   const text = equipmentLines(item, !!baseId && !engine.build.skip_base_implicits).join("\n");
   const locale = detectModLocale(text, detectModLocale(item.rawText, language));
   const lines = text ? await engine.decodeItemText(text, locale, kind, signal) : [];

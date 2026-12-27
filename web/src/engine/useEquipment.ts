@@ -6,6 +6,7 @@ import { findItemBase, fitsSlot, parseEquipmentText } from "./equipment";
 import { equipmentRolls, type ParsedItemMeta } from "./pobXmlMeta";
 import {
   cloneBuildSpec,
+  playerSlotFamily,
   replaceSlotItem,
   setHandWeaponQuality,
   setPaperSlotBase,
@@ -116,10 +117,8 @@ export function useEquipment(
         const slotItemTexts = { ...stage.slotItemTexts };
         delete slotItemIds[paperSlot];
         delete slotItemTexts[paperSlot];
-        if (
-          baseId &&
-          (paperSlot.startsWith("squire_") || /^(ring|arm|leg|charm|flask)\d$/.test(paperSlot))
-        ) {
+        // A bare base cannot identify a squire slot or tell Ring 1 from Ring 2.
+        if (baseId && playerSlotFamily(paperSlot).length !== 1) {
           slotItemTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? baseId}\nImplicits: 0`;
         }
         const build = setPaperSlotBase(stage.build, paperSlot, baseId, catalog?.baseById, prevItemId, stage);
