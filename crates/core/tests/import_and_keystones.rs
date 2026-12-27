@@ -3604,6 +3604,59 @@ fn timed_buffs_require_their_own_events_and_do_not_stack_with_forced_conditions(
 }
 
 #[test]
+fn marks_separate_the_target_debuff_from_the_activation_buff() {
+    use ScenarioVar::{
+        SecondsSinceFreezingMarkActivated as Freeze, SecondsSinceVoltaicMarkActivated as Shock,
+    };
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let (ice, volt) = ("FreezingMarkPlayer", "VoltaicMarkPlayer");
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, ArmourBreakAmount]);
+    let mut b = common::physical(100.);
+    set_var(&mut b, Freeze, 0.);
+    assert_reason(&run(b.clone()), "missing_mark_source");
+    b.active_buffs = [ice, volt].map(level_20).into();
+    b.active_buff_qualities.push(level_20(ice));
+    b.active_buff_supports = buff_links(&[
+        (ice, "SupportMarkOfSiphoningPlayerTwo"),
+        (ice, "SupportMarkForDeathPlayerTwo"),
+        (ice, "ProlongedDurationSupportPlayerTwo"),
+        (ice, "SupportChargedMarkPlayer"),
+    ]);
+    set_var(&mut b, Shock, 0.);
+    for (age, hit) in [(0., 160.), (10., 130.), (13.5, 100.)] {
+        set_var(&mut b, Freeze, age);
+        set_var(&mut b, Shock, age);
+        let r = run(b.clone());
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&ArmourBreakAmount], 100.);
+        assert!(!r.skill_use.contains_key("unresisted_life_leech"));
+    }
+    b.scenario.active_mark = Some(ice.into());
+    set_var(&mut b, Freeze, 0.);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 100.);
+    b.active_buff_supports
+        .push((ice.into(), "SupportEternalMarkPlayer".into()));
+    let r = run(b);
+    assert_complete(&r);
+    approx(r.metrics[&MainHandAvgHit], 130.);
+    approx(r.metrics[&ArmourBreakAmount], 140.);
+    approx(r.skill_use["unresisted_life_leech"], 8.);
+    assert_buff_stats(
+        &r,
+        &[
+            (ice, "mark_activations", 2.),
+            (ice, "mark_buildup_pct", 55.),
+            (ice, "mark_buff_seconds", 13.5),
+            (ice, "shocked_ground_radius_m", 2.3),
+            (ice, "shocked_ground_seconds", 8.1),
+        ],
+    );
+}
+
+#[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let Some((pack, dec)) = load_pack() else {
         return;

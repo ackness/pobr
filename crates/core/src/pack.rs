@@ -188,6 +188,7 @@ impl SkillStatSetRecord {
         }
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
         self.empowering_cry()
+            || self.elemental_mark()
             || has("CreatesPackCompanion")
             || has("Herald")
             || has("AppliesCurse")
@@ -227,6 +228,7 @@ impl SkillStatSetRecord {
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
         self.pack_member.is_some()
             || self.empowering_cry()
+            || self.elemental_mark()
             || has("Buff") && has("Banner") && !has("Hit")
             || has("Herald")
             || self.persistent_buff()

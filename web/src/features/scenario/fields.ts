@@ -81,6 +81,8 @@ export const SCENARIO_VARS = [
   "seconds_since_supported_shock",
   "seconds_since_supported_electrocute",
   "seconds_since_supported_freeze",
+  "seconds_since_freezing_mark_activated",
+  "seconds_since_voltaic_mark_activated",
   "seconds_since_warcry_hit",
   "warcry_power",
   "linked_targets",

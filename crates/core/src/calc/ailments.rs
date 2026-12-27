@@ -86,8 +86,17 @@ impl super::ModView<'_> {
         let blunt = tags.matches(T::STUN, T::NONE)
             && self.snap.impact.blunt
             && !ctx.matches(T::MINION, T::NONE);
-        let mut amount =
-            100. * self.mult_with_inc(K::Buildup, ctx | tags, if blunt { 600. } else { 0. });
+        let extra = if blunt {
+            600.
+        } else if kind == T::ELECTROCUTE {
+            self.snap.mark.electrocute
+        } else {
+            0.
+        };
+        let mut amount = 100. * self.mult_with_inc(K::Buildup, ctx | tags, extra);
+        if kind == T::FREEZE {
+            amount *= 1. + self.snap.mark.freeze / 100.;
+        }
         if kind == T::STUN && self.snap.has_cond(crate::ConditionKey::EnemyDazed) {
             amount *= 1. + 0.5 * self.mult(K::BuffEffect, T::DAZE);
         }

@@ -472,6 +472,8 @@ pub enum ScenarioVar {
     SecondsSinceMinionDeath,
     SecondsSinceSupportedIgnite,
     SecondsSinceSupportedFreeze,
+    SecondsSinceFreezingMarkActivated,
+    SecondsSinceVoltaicMarkActivated,
     SecondsSinceSupportedShock,
     SecondsSinceSupportedElectrocute,
     SecondsSinceWarcryHit,

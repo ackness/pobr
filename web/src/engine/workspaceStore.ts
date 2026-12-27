@@ -142,7 +142,7 @@ function validScenario(sc: ScenarioSpec) {
     [path.pierced, path.chained].every((n) => n === undefined || (Number.isInteger(n) && n >= 0 && n <= 65535)) &&
     [path.forked, path.terrain_chain].every(optionalBoolean))) &&
     optionalMap(sc.vars, Number.isFinite) && optionalList(sc.conditions, isText) &&
-    optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) &&
+    optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) && optionalText(sc.active_mark) &&
     [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold]
       .every(optionalNumber) &&
     [sc.enemy_resists, sc.enemy_exposures, sc.enemy_hit_damage].every((v) => v == null || numbers(v, 5));

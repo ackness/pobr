@@ -123,6 +123,8 @@ pub struct ScenarioInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charm_event: Option<CharmEvent>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_mark: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub projectile: Option<ProjectilePath>,
     /// Observed player modifier IDs with elapsed seconds since each rare kill.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -607,7 +609,13 @@ pub(crate) fn evaluate_pipeline(
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
-    let initial = StatSnapshot::from_build(build, pack);
+    let mut initial = StatSnapshot::from_build(build, pack);
+    buffs::marks::validate(
+        &buffs,
+        &build.scenario,
+        &mut initial,
+        &mut resolved.coverage_gate.unsupported,
+    );
     let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial);
     let (mut survival, mut snap, flasks) = survival::evaluate_survival(
         build,
@@ -625,11 +633,7 @@ pub(crate) fn evaluate_pipeline(
             &mut survival,
             &mut resolved.coverage_gate,
             resolved.pack_order,
-            build.active_minion.is_some()
-                && build
-                    .skill_level
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &buff.id),
+            build,
         );
         buff_stats.insert(buff.id.clone(), row);
     }

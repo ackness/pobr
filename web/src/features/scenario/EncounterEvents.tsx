@@ -13,6 +13,9 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const issues = evalReport?.coverage_gate.unsupported;
   const needs = (field: string) => configField === field ||
     issues?.some((u) => u.reason === `missing_scenario_input:${field}`);
+  const marks = new Set(build.active_buffs?.map(([id]) => id)
+    .filter((id) => catalog?.skillById.get(id)?.types?.includes("Mark")));
+  if (sc.active_mark) marks.add(sc.active_mark);
   const conflux = "ElementalConfluxPlayer";
   const observed = sc.stolen_mods;
   const path = sc.projectile;
@@ -23,6 +26,16 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const name = (id: string) => id.replace(/^PlayerMonster/, "").replace(/1$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
   const save = (stolen_mods?: [string, number][]) => updateScenario({ stolen_mods });
   return <>
+    {marks.size > 0 && (
+      <label className="flex items-center gap-3 text-xs text-fg">
+        {t("scenario.activeMark")}
+        <select className={selectClass} value={sc.active_mark ?? ""}
+          onChange={(e) => updateScenario({ active_mark: e.target.value || undefined })}>
+          <option value="">{t("scenario.unknownDrops")}</option>
+          {[...marks].map((id) => <option key={id} value={id}>{localizeSkill(id)}</option>)}
+        </select>
+      </label>
+    )}
     {(sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
       <label className="flex items-center gap-3 text-xs text-fg">
         {localizeSkill(conflux)}

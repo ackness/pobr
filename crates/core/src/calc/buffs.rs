@@ -11,7 +11,7 @@ const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
-    (has_ci(&set.skill_types, "Spell") || set.empowering_cry())
+    (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.elemental_mark())
         && ![
             "Instant",
             "FixedCastTime",
@@ -44,6 +44,8 @@ pub(crate) struct LocalBonuses {
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
     shared: bool,
+    mark: marks::Mark,
+    charged_mark: Option<String>,
     retain: f64,
     rage: f64,
     details: Vec<(&'static str, f64)>,
@@ -62,6 +64,7 @@ impl LocalBonuses {
 
 mod hits;
 mod links;
+pub(super) mod marks;
 mod remnants;
 
 mod stages;
@@ -90,6 +93,7 @@ pub(crate) struct BuffInput {
     interval: Option<f64>,
     cycle: Option<Cycle>,
     cry: Option<warcry::Warcry>,
+    activation: Option<marks::Activation>,
     delay: Option<f64>,
     remnants: Option<remnants::Remnants>,
     cast_ms: Option<f64>,
@@ -137,10 +141,14 @@ impl BuffInput {
             costs
         });
         let hit = hits::Hit::new(set, level, quality, stats, &mut local, pack, registry);
+        if local.charged_mark.is_some() {
+            stats.insert(marks::GROUND, 1.);
+        }
         let n = stats.len();
         stats.retain(|id, v| !local.detail(id, *v, set));
         let cycle = Cycle::take(stats);
         let cry = warcry::Warcry::take(stats);
+        let activation = marks::Activation::take(stats, &mut local, pack, level.level);
         local.count += n - stats.len();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
@@ -208,6 +216,7 @@ impl BuffInput {
             interval,
             cycle,
             cry,
+            activation,
             delay,
             remnants,
             cast_ms,
@@ -288,7 +297,7 @@ impl BuffInput {
         survival: &mut Survival,
         gate: &mut crate::CoverageGate,
         order: Option<crate::plugins::companions::PackOrder>,
-        primary: bool,
+        build: &crate::BuildSpec,
     ) -> BTreeMap<String, f64> {
         let tags = self.tags;
         let l = &self.local;
@@ -302,7 +311,12 @@ impl BuffInput {
         };
         if let Some(group) = &self.pack {
             let view = mods.view(TargetSel::Minion, snap);
-            let mv = if primary {
+            let mv = if build.active_minion.is_some()
+                && build
+                    .skill_level
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &self.id)
+            {
                 view
             } else {
                 view.for_skill(&l.mods)
@@ -400,7 +414,7 @@ impl BuffInput {
             );
         }
         if let Some(ms) = self.cast_ms {
-            let speed = p.action_speed(tags, self.cry.is_none());
+            let speed = p.action_speed(tags, tags.matches(TagMask::SPELL, TagMask::NONE));
             put("cast_speed_mult", 100. * speed);
             if speed > 0. {
                 put("cast_time_seconds", ms / 1000. / speed);
@@ -540,6 +554,12 @@ impl BuffInput {
         if let Some(exposures) = exposures {
             snap.exposures = exposures;
         }
+        self.mark(
+            build.scenario.active_mark.as_ref() == Some(&self.id),
+            mods,
+            snap,
+            &mut row,
+        );
         snap.charged_repeats += charged_repeats;
         gate.modeled_slots += l.count;
         gate.no_combat_slots += l.cosmetic;

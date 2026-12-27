@@ -827,7 +827,9 @@ fn project_metric(
         MetricId::StunBuildup => player.buildup(skill, T::STUN),
         MetricId::FreezeBuildup => out.hits.freeze_buildup,
         MetricId::ArmourBreakAmount if player.flag(crate::FlagId::CannotBreakArmour, skill) => 0.,
-        MetricId::ArmourBreakAmount => mult(K::ArmourBreakAmount, skill),
+        MetricId::ArmourBreakAmount => {
+            mult(K::ArmourBreakAmount, skill) * (1. + out.snapshot.mark.armour_break / 100.)
+        }
         MetricId::SlowPotency => player.eval(K::SlowPotency, skill, 100.),
         MetricId::MaimChance => chance(T::MAIM),
         MetricId::BlindChance => chance(T::BLIND),

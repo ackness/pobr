@@ -85,6 +85,15 @@ impl LocalBonuses {
             self.count += n - slots.len();
             self.ground = Some(g);
         }
+        if owner.elemental_mark()
+            && let [grant] = support.additional_granted_effects.as_slice()
+            && let [s] = slots.as_slice()
+            && s.stat_id == super::marks::GROUND
+            && s.value == 1.
+        {
+            self.charged_mark = Some(grant.clone());
+            slots.clear();
+        }
         if owner.pack_member.is_none() {
             return;
         }
@@ -180,6 +189,7 @@ impl LocalBonuses {
                 self.retain += v / 100.
             }
             "warcry_grant_X_rage_per_5_power" if set.empowering_cry() => self.rage += v,
+            _ if set.elemental_mark() && self.mark.bind(id, v) => {}
             _ if self.detail(id, v, set) => {}
             "support_mothers_ward_base_duration_ms"
                 if has("Persistent") && has("Buff") && v > 0. =>

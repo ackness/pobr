@@ -272,6 +272,7 @@ export const hasExplicitZero = (key: string) =>
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
+  active_mark?: string;
   projectile?: ProjectilePath | null;
   stolen_mods?: [string, number][];
   enemy_level?: number | null;

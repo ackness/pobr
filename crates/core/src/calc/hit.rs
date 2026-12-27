@@ -87,10 +87,19 @@ impl super::ModView<'_> {
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
-        for (src, local) in [T::LIFE, T::MANA].into_iter().zip(hand.lw.physical_leech) {
+        for ((src, local), siphon) in [T::LIFE, T::MANA]
+            .into_iter()
+            .zip(hand.lw.physical_leech)
+            .zip(self.snap.mark.leech)
+        {
+            let siphon = if ctx.matches(T::ATTACK, T::NONE) {
+                siphon
+            } else {
+                0.
+            };
             let all = self.base(K::HitLeech, ctx | src);
             let phys = self.base(K::PhysicalLeech, ctx | src) + local;
-            if all == 0. && phys == 0. {
+            if all == 0. && phys == 0. && siphon == 0. {
                 continue;
             }
             let pool = self.leech_pool(src);
@@ -110,7 +119,7 @@ impl super::ModView<'_> {
                 let total: f64 = hit.iter().sum();
                 let cap = self.snap.constants.effective_max_damage_for_leech;
                 let scale = cap / total.max(cap);
-                (total * all + self.contribution(ctx, pool, hit) * phys) * scale
+                (total * all + self.contribution(ctx, pool, hit) * phys + hit[0] * siphon) * scale
             }) * effectiveness
                 * self.leech_mult(pool)
                 / 100.;
