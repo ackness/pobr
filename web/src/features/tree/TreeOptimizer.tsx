@@ -1,18 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import { LoaderCircleIcon, RouteIcon } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import type { MetricId, TreeScope } from "../../engine/types";
+import type { MetricId, TreeResult, TreeRow, TreeScope } from "../../engine/types";
 import { useI18n } from "../../i18n";
 
-export interface TreePreview {
-  added: number[];
-  removed: number[];
-}
+export type TreePreview = Pick<Extract<TreeResult, { mode: "route" }>, "added" | "removed" | "refund_delta">;
 
 interface Props {
   onApply: (preview: TreePreview) => void;
@@ -51,8 +49,8 @@ export function TreeOptimizer({
   };
   useEffect(() => () => setPreview(null), [request, setPreview]);
 
-  const selectCut = (ids: number[]) => {
-    setPreview({ removed: ids, added: [] });
+  const selectCut = ({ ids, delta }: TreeRow) => {
+    setPreview({ removed: ids, added: [], refund_delta: delta });
     focus(ids[0]);
   };
 
@@ -60,7 +58,7 @@ export function TreeOptimizer({
     setPreview(null);
     const result = await calculate();
     if (result?.mode === "refund" && result.rows.length) {
-      selectCut(result.rows[0].ids);
+      selectCut(result.rows[0]);
     } else if (result?.mode === "route" && result.added.length) {
       setPreview(result);
       focus(result.steps[0].ids.at(-1)!);
@@ -96,10 +94,12 @@ export function TreeOptimizer({
         </div>
       ) : null}
       {mode !== "add" ? <p className="text-muted leading-relaxed">{t("tree.refundHint")}</p> : null}
-      <Button variant="primary" className="w-full"
+      <Button variant="primary" className="w-full aria-busy:opacity-50 aria-busy:cursor-wait"
         disabled={busy || !request || (mode !== "add" && scope.start_node == null)}
+        focusableWhenDisabled={busy}
+        aria-busy={busy}
         onClick={() => void run()}>
-        {busy ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : <RouteIcon className="size-3.5" />}
+        {busy ? <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" /> : <RouteIcon className="size-3.5" />}
         {busy ? t("tree.routeRunning") : t(runKey, { count: budget })}
       </Button>
       <div role="status" className="text-muted leading-relaxed">
@@ -123,8 +123,20 @@ export function TreeOptimizer({
             </>
           ) : null}
           {preview.removed.length ? (
-            <TreeRefundNotice ids={preview.removed} focus={focus} metric={metric}
-              delta={plan?.refund_delta ?? rows?.find((row) => row.ids === preview.removed)?.delta ?? 0} />
+            <div>
+              <div className="flex justify-between gap-1 text-warning">
+                <strong>− {t("tree.mode.refund")} ({preview.removed.length})</strong>
+                <span>{formatDelta(preview.refund_delta, metric)}</span>
+              </div>
+              <div className="mt-1 max-h-32 overflow-auto">
+                {preview.removed.map((id) => (
+                  <PlainButton key={id} className="block truncate max-w-full py-1 hover:underline cursor-pointer"
+                    onClick={() => focus(id)}>
+                    {localizePassive(id)} · #{id}
+                  </PlainButton>
+                ))}
+              </div>
+            </div>
           ) : null}
           <div className="flex flex-wrap gap-1">
             <Button size="sm" variant="primary" className="flex-1" onClick={() => {
@@ -140,8 +152,8 @@ export function TreeOptimizer({
       {rows?.length ? (
         <div className="divide-y divide-border">
           {rows.map((row) => (
-            <PlainButton key={row.ids[0]} onClick={() => selectCut(row.ids)}
-              aria-pressed={preview?.removed === row.ids}
+            <PlainButton key={row.ids[0]} onClick={() => selectCut(row)}
+              aria-pressed={preview?.removed[0] === row.ids[0]}
               className="w-full p-2 text-left cursor-pointer hover:bg-surface-raised aria-pressed:bg-accent">
               <span className="flex justify-between gap-2">
                 <span className="truncate">−{row.ids.length} · {localizePassive(row.ids[0])}</span>
@@ -155,45 +167,65 @@ export function TreeOptimizer({
           ))}
         </div>
       ) : null}
-      {plan?.steps.map((step) => (
-        <PlainButton key={step.ids.at(-1)!} onClick={() => focus(step.ids.at(-1)!)}
-          className="w-full text-left p-2 rounded-app-sm border border-border hover:bg-surface-raised cursor-pointer">
-          <span className="flex justify-between gap-2">
-            <strong className="truncate">+ {localizePassive(step.ids.at(-1)!)}</strong>
-            <span>{t("tree.pathPoints", { count: step.ids.length })}</span>
-          </span>
-          <span className="mt-1 flex justify-between text-muted">
-            <span>{formatDelta(step.delta, metric)}</span>
-            {t("tree.perPoint", { value: formatDelta(step.per_point, metric) })}
-          </span>
-        </PlainButton>
-      ))}
+      {plan ? <TreePaths rows={plan.steps} focus={focus} metric={metric} /> : null}
     </div>
   );
 }
 
-function TreeRefundNotice({ ids, focus, metric, delta }: {
-  ids: number[];
-  focus: Props["focus"];
-  metric: MetricId;
-  delta: number;
+export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | "metric"> & {
+  rows: TreeRow[];
+  power?: { ranks: ReadonlyMap<number, number>; allocate: (ids: number[]) => void };
 }) {
   const { t } = useI18n();
   const { localizePassive } = useBuild();
-  return (
-    <div>
-      <div className="flex justify-between gap-1 text-warning">
-        <strong>− {t("tree.mode.refund")} ({ids.length})</strong>
-        <span>{formatDelta(delta, metric)}</span>
-      </div>
-      <div className="mt-1 max-h-32 overflow-auto">
-        {ids.map((id) => (
-          <PlainButton key={id} className="block truncate max-w-full py-1 hover:underline cursor-pointer"
-            onClick={() => focus(id)}>
-            {localizePassive(id)} · #{id}
+  const listId = useId();
+  return rows.map(({ ids, delta, per_point, pct_change, complete, added_unsupported }) => {
+    const id = ids.at(-1)!;
+    const name = localizePassive(id);
+    const rank = power?.ranks.get(id);
+    const details = `${listId}-${id}`;
+    return (
+      <div key={id} className={power
+        ? "relative p-2.5 space-y-1.5 hover:bg-surface-raised/50 transition-colors"
+        : "relative p-2 space-y-1 rounded-app-sm border border-border hover:bg-surface-raised"}>
+        <div className="flex items-center gap-1.5">
+          <PlainButton
+            onClick={() => focus(id)}
+            aria-describedby={`${details}-points ${details}`}
+            className="min-w-0 flex-1 flex items-center gap-1.5 text-left text-xs font-semibold text-fg hover:text-primary cursor-pointer after:absolute after:inset-0"
+          >
+            {rank ? (
+              <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
+                {rank}
+              </span>
+            ) : null}
+            <span className="truncate">{power ? name : `+ ${name}`}</span>
           </PlainButton>
-        ))}
+          <Badge id={`${details}-points`} variant="outline">{t("tree.pathPoints", { count: ids.length })}</Badge>
+          {power ? (
+            <Button size="sm" variant="outline" className="relative" aria-label={`${t("passives.allocate")} ${name}`}
+              onClick={() => {
+                power.allocate(ids);
+                focus(id);
+              }}>
+              {t("passives.allocate")}
+            </Button>
+          ) : null}
+        </div>
+        <div id={details} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-muted tabular-nums">
+          <span className={delta > 0 ? "font-semibold text-positive" : delta < 0 ? "font-semibold text-negative" : ""}>
+            {formatDelta(delta, metric)}{power ? ` (${formatPct(pct_change)})` : null}
+          </span>
+          <span>{t("tree.perPoint", { value: formatDelta(per_point, metric) })}</span>
+          {power ? (
+            <span className={complete ? "text-positive font-medium" : "text-warning font-medium"}>
+              {complete ? t("plan.complete") : added_unsupported
+                ? t("tree.addsUnsupported", { count: added_unsupported })
+                : t("plan.incomplete")}
+            </span>
+          ) : null}
+        </div>
       </div>
-    </div>
-  );
+    );
+  });
 }
