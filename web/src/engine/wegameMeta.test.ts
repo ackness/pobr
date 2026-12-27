@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildCatalogIndex } from "./catalog";
 import { importStage } from "./importBuild";
+import { parseRawItemText } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import { shareKey } from "../../public/_worker.js";
 import { buildCodeTarget } from "../../public/build-import.mjs";
@@ -47,12 +48,28 @@ describe("WeGame & shortlink URL detection", () => {
           typeLine: "层叠锁甲",
           frameType: 3,
           ilvl: 82,
+          properties: [
+            { type: 6, values: [] },
+            { type: 6, values: [["+15%", 1]] },
+            { name: "{0} / {1}", values: [["護甲", 0], ["250", 1]] },
+          ],
+          socketedItems: [
+            { frameType: 4, baseType: "Gem" },
+            { frameTypeId: "Gem", baseType: "Support" },
+            { typeLine: "Rune" },
+          ],
           explicitMods: [
             { description: "+60 [Spirit|精魂]", flags: { fractured: true } },
             { description: "[Armour|护甲]提高 100%", flags: { crafted: true } },
           ],
           runeMods: ["[ShamanOnlyMods|羁绊]： +40 生命上限"],
         },
+        { inventoryId: "Weapon", baseType: "Axe" },
+        { inventoryId: "Offhand2", baseType: "Shield" },
+        { inventoryId: "Weapon3", baseType: "Bow" },
+        { inventoryId: "Flask", baseType: "黄金咒符", x: 2 },
+        { inventoryId: "Flask", baseType: "黃金護符", x: 3 },
+        { inventoryId: "Flask", baseType: "Golden Charm", x: 7 },
       ],
       talent_tree: { hashes: [41263], specialisations: { set1: [101], set2: [202] } },
       jewel_data: JSON.stringify([
@@ -65,6 +82,7 @@ describe("WeGame & shortlink URL detection", () => {
             mod_descriptions: [{ type: 0, values: ["生命上限总降 16%"] }],
           },
         },
+        { socket_id: "PassiveJewel_3", jewel: { baseType: "Ruby", explicitMods: ["+10 to Strength"] } },
       ]),
       skills: [
         {
@@ -101,12 +119,26 @@ describe("WeGame & shortlink URL detection", () => {
       (id) => id, "Test",
     );
     expect(meta.slotItemIds.bodyarmour).toBe("wg_eq_1");
+    expect(meta.slotItemIds.weapon1).toBeUndefined();
+    expect(meta.slotItemIds.weapon2).toBe("wg_eq_3");
+    expect(meta.slotItemIds).toMatchObject({
+      charm1: "wg_eq_5", charm2: "wg_eq_6", charm6: "wg_eq_7",
+    });
+    expect(meta.weaponSetSlotIds).toEqual([
+      { weapon1: "wg_eq_2" }, { weapon2: "wg_eq_3" }, { weapon1: "wg_eq_4" },
+    ]);
+    expect(meta.vaultItems[0]).toMatchObject({
+      quality: 15, runeCount: 1, runes: ["Rune"], properties: [{ label: "", value: "護甲 / 250" }],
+    });
     const lines = meta.vaultItems[0].modLines;
     expect(lines?.[0].isBonded).toBe(true);
     for (const source of ["fractured", "crafted"] as const) {
       expect(lines?.some((m) => m.sources.includes(source))).toBe(true);
     }
     expect(meta.jewelSocketItemIds[41263]).toBe("wg_jewel_1");
+    const [first, second] = meta.vaultItems.slice(-2);
+    expect(parseRawItemText(first.id, first.rawText).explicits).toEqual(["生命上限总降 16%"]);
+    expect(second).toMatchObject({ baseName: "Ruby", explicits: ["+10 to Strength"] });
     expect(meta.activeWeaponSet).toBe(2);
     expect(meta.activeSkillGroupId).toBe("squire");
     expect(meta.skillGroups[0].gems).toHaveLength(2);
