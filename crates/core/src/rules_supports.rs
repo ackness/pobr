@@ -133,6 +133,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             to,
             pct_slot: 0,
             is_gain: true,
+            window_ms: None,
             tags,
         };
         if stat == SR::CurrentMana {
@@ -274,7 +275,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_ammo_conservation_crossbow_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
         ("support_auto_shotgun_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
         ("support_innervate_chance_to_shock_+%_final", K::AilmentChance, MORE, TM::SHOCK),
-        ("support_innervate_buff_base_duration_ms", K::Unmodeled, MILLISECONDS, TM::NONE),
         ("support_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),

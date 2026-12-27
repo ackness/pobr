@@ -1039,8 +1039,9 @@ fn stage2_actor_inputs(
             })
         };
         let hit_p_ok = |t: TargetSel, req: TagMask| {
-            to_p && matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
-                && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill))
+            to_p && (t == TargetSel::BuffOwner
+                || matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
+                    && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill)))
                 && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
         };
         let mut check_hit = |ok: bool| {
@@ -1049,6 +1050,27 @@ fn stage2_actor_inputs(
             }
             ok
         };
+        if let EffectOp::AddDamageRange {
+            window_ms: Some(w), ..
+        }
+        | EffectOp::ConvertOrGain {
+            window_ms: Some(w), ..
+        } = &bound.op
+        {
+            let more = w
+                .more
+                .filter(|(c, _)| init_snap.has_cond(*c))
+                .map_or(0., |(_, i)| slot_v(i));
+            let seconds = slot_v(w.duration_slot) / 1000. * (1. + more / 100.);
+            let active = if w.events.iter().any(|e| init_snap.vars.contains_key(e)) {
+                w.events.iter().any(|e| init_snap.within(*e, seconds))
+            } else {
+                w.fallback.is_some_and(|c| init_snap.has_cond(c))
+            };
+            if !active {
+                continue;
+            }
+        }
         match &bound.op {
             EffectOp::Mod {
                 target: t,
@@ -1305,14 +1327,9 @@ fn stage2_actor_inputs(
                 element: el,
                 min_slot,
                 max_slot,
-                window_ms,
                 tags,
+                ..
             } => {
-                if let Some((event, duration)) = window_ms
-                    && !init_snap.within(*event, slot_v(*duration) / 1000.)
-                {
-                    continue;
-                }
                 let lo = slot_v(*min_slot);
                 let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
                 if *t == TargetSel::SelfItem && has_weapon {
@@ -1348,7 +1365,7 @@ fn stage2_actor_inputs(
                 } else if *t == TargetSel::AlliesInPresence && build.minion.is_none() {
                     // Solo player holding an ally-in-presence aura weapon (e.g. Sceptre): record into ally bonus.
                     flat_ally_bonus += (lo + hi) * 0.5;
-                } else if check_hit((*t == TargetSel::BuffOwner && to_p) || hit_p_ok(*t, *req)) {
+                } else if check_hit(hit_p_ok(*t, *req)) {
                     global_added_ranges.push(AddedRangeEntry {
                         skill_only: *t != TargetSel::BuffOwner
                             && (is_src || *t == TargetSel::SupportedSkill),
@@ -1387,7 +1404,12 @@ fn stage2_actor_inputs(
                     _ if check_hit(hit_p_ok(*target, *req)) => TargetSel::Player,
                     _ => continue,
                 };
-                mods.add_conversion(actor, &bound.op, slot_v(*pct_slot), is_src);
+                mods.add_conversion(
+                    actor,
+                    &bound.op,
+                    slot_v(*pct_slot),
+                    is_src && *target != TargetSel::BuffOwner,
+                );
             }
             EffectOp::GemBonus(_) => reject("missing_skill_target"),
             EffectOp::CrossActorSnapshot { .. }

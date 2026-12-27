@@ -44,9 +44,9 @@ pub use pack::{
 };
 pub use planner_file::{export_planner_file, import_planner_file};
 pub use rules::{
-    AggMode, BindingRegistry, BoundEffect, CmpOp, ConditionKey, CoverageGate, EffectOp, FlagId,
-    ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar, StageId, StatRef, TagMask, TargetSel,
-    UnitKind, UnsupportedEntry, ValueExpr,
+    AggMode, BindingRegistry, BoundEffect, BuffWindow, CmpOp, ConditionKey, CoverageGate, EffectOp,
+    FlagId, ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar, StageId, StatRef, TagMask,
+    TargetSel, UnitKind, UnsupportedEntry, ValueExpr,
 };
 pub use rules_items::build_default_registry;
 pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};

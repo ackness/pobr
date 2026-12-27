@@ -460,6 +460,7 @@ pub enum ScenarioVar {
     SecondsSinceSupportedIgnite,
     SecondsSinceSupportedFreeze,
     SecondsSinceSupportedShock,
+    SecondsSinceSupportedElectrocute,
     SecondsSinceWarcryHit,
     SecondsSinceRemnantPickup,
     SecondsSinceFireInfusion,
@@ -1245,6 +1246,14 @@ pub enum PluginId {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BuffWindow {
+    pub events: Vec<ScenarioVar>,
+    pub duration_slot: usize,
+    pub more: Option<(ConditionKey, usize)>,
+    pub fallback: Option<ConditionKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum EffectOp {
     Mod {
         target: TargetSel,
@@ -1269,7 +1278,7 @@ pub enum EffectOp {
         min_slot: usize,
         max_slot: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        window_ms: Option<(ScenarioVar, usize)>,
+        window_ms: Option<BuffWindow>,
         #[serde(default)]
         tags: Vec<ModTag>,
     },
@@ -1283,6 +1292,8 @@ pub enum EffectOp {
         to: DamageType,
         pct_slot: usize,
         is_gain: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window_ms: Option<BuffWindow>,
         #[serde(default)]
         tags: Vec<ModTag>,
     },
@@ -1439,6 +1450,9 @@ impl BindingRegistry {
         if matches!(
             ops,
             [EffectOp::Mod {
+                target: TargetSel::BuffOwner,
+                ..
+            } | EffectOp::ConvertOrGain {
                 target: TargetSel::BuffOwner,
                 ..
             } | EffectOp::AddDamageRange {

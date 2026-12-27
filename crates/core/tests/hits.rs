@@ -783,6 +783,38 @@ fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
         approx(r.metrics[&MainHandAvgHit], hit);
         assert_complete(&r);
     }
+    use ConditionKey::{EnemyUnique, HasIceBite};
+    use ScenarioVar::{
+        SecondsSinceSupportedElectrocute as Electrocute, SecondsSinceSupportedFreeze as Freeze,
+        SecondsSinceSupportedShock as Shock,
+    };
+    let mut staff = physical(100.);
+    staff.skill_level = Some(("MeleeQuarterstaffPlayer".into(), 23));
+    let shock = "SupportInnervatePlayer";
+    let ice = "SupportIceBitePlayer";
+    let unique = Some(EnemyUnique);
+    let active = Some(HasIceBite);
+    for (gem, times, condition, hit) in [
+        (shock, vec![], None, 361.),
+        (shock, vec![(Shock, 0.)], None, 451.25),
+        (shock, vec![(Shock, 5.), (Electrocute, 4.99)], None, 451.25),
+        (shock, vec![(Shock, 1.), (Electrocute, 1.)], None, 451.25),
+        (shock, vec![(Shock, 5.)], None, 361.),
+        (ice, vec![(Freeze, 0.)], None, 451.25),
+        (ice, vec![(Freeze, 6.)], None, 361.),
+        (ice, vec![(Freeze, 6.)], unique, 451.25),
+        (ice, vec![(Freeze, 9.)], unique, 361.),
+        (ice, vec![], active, 451.25),
+        (ice, vec![(Freeze, 6.)], active, 361.),
+    ] {
+        let mut b = with_support(staff.clone(), gem);
+        b.scenario.vars.extend(times);
+        b.scenario.conditions.extend(condition);
+        approx(
+            complete_metrics(eval_pack(&pack, b, &[MainHandAvgHit]))[&MainHandAvgHit],
+            hit,
+        );
+    }
     let mut shield = with_support(skill("ShieldChargePlayer", 20), "SupportVanguardPlayerTwo");
     shield
         .scenario

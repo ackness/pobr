@@ -1,9 +1,9 @@
 //! Closed families shared by items, passives, active skills and supports.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
-    ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
-    ValueExpr,
+    AggMode as M, BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F,
+    ModKey as K, ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T,
+    UnitKind as U, ValueExpr,
 };
 use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, per, reg_all};
 use crate::types::DamageType as D;
@@ -95,7 +95,12 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
             element: D::Fire,
             min_slot: 0,
             max_slot: 1,
-            window_ms: Some((V::SecondsSinceCombustionKill, 2)),
+            window_ms: Some(BuffWindow {
+                events: vec![V::SecondsSinceCombustionKill],
+                duration_slot: 2,
+                more: None,
+                fallback: None,
+            }),
             tags: vec![],
         }],
     )?;
@@ -150,30 +155,34 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
-fn gain(target: T, req: TM, from: Option<D>, to: D, tags: Vec<Tag>) -> EffectOp {
+fn transfer(
+    target: T,
+    req: TM,
+    from: Option<D>,
+    to: D,
+    is_gain: bool,
+    tags: Vec<Tag>,
+    window_ms: Option<BuffWindow>,
+) -> EffectOp {
     EffectOp::ConvertOrGain {
         target,
         req,
         from,
         to,
         tags,
+        window_ms,
+        is_gain,
         exc: TM::NONE,
         pct_slot: 0,
-        is_gain: true,
     }
 }
 
+fn gain(target: T, req: TM, from: Option<D>, to: D, tags: Vec<Tag>) -> EffectOp {
+    transfer(target, req, from, to, true, tags, None)
+}
+
 fn convert(target: T, req: TM, from: D, to: D) -> EffectOp {
-    EffectOp::ConvertOrGain {
-        target,
-        req,
-        from: Some(from),
-        to,
-        tags: vec![],
-        exc: TM::NONE,
-        pct_slot: 0,
-        is_gain: false,
-    }
+    transfer(target, req, Some(from), to, false, vec![], None)
 }
 
 fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -269,12 +278,27 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
+    #[rustfmt::skip]
+    let buffs = [
+        (D::Lightning, vec![V::SecondsSinceSupportedShock, V::SecondsSinceSupportedElectrocute], None, None,
+         vec!["support_innervate_buff_grant_%_added_lightning_attack_damage", "support_innervate_buff_base_duration_ms"]),
+        (D::Cold, vec![V::SecondsSinceSupportedFreeze], Some((C::EnemyUnique, 2)), Some(C::HasIceBite),
+         vec!["support_ice_bite_buff_grant_%_added_cold_attack_damage", "support_ice_bite_base_buff_duration", "support_ice_bite_vs_unique_buff_duration_+%_final"]),
+    ];
+    for (to, events, more, fallback, ids) in buffs {
+        let window = BuffWindow {
+            events,
+            duration_slot: 1,
+            more,
+            fallback,
+        };
+        let effect = transfer(T::BuffOwner, TM::NONE, None, to, true, vec![], Some(window));
+        reg.register_multi(ids.into_iter().map(String::from).collect(), vec![effect])?;
+    }
     let when = |cond| vec![Tag::Cond(cond, false)];
     let unholy_might = || vec![Tag::Cond(C::OnLowMana, true), Tag::Scale(30.)];
     #[rustfmt::skip]
     let gains = [
-        ("support_ice_bite_buff_grant_%_added_cold_attack_damage", T::SupportedSkill, TM::ATTACK, None, D::Cold, when(C::HasIceBite)),
-        ("support_innervate_buff_grant_%_added_lightning_attack_damage", T::SupportedSkill, TM::ATTACK, None, D::Lightning, vec![]),
         ("support_charged_shots_%_damage_to_gain_as_lightning", T::SupportedSkill, TM::ATTACK, None, D::Lightning, vec![]),
         ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", T::Enemy, TM::NONE, None, D::Chaos, when(C::EnemyInPresence)),
         ("enemies_in_presence_physical_damage_%_to_gain_as_fire", T::Enemy, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyInPresence)),

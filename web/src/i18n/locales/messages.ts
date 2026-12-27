@@ -513,6 +513,11 @@ export const messages = {
     "距被辅助技能使敌人点燃的秒数",
     "距被輔助技能使敵人點燃的秒數",
   ],
+  "var.seconds_since_supported_electrocute": [
+    "Seconds since supported skill electrocuted the enemy",
+    "距被辅助技能使敌人触电的秒数",
+    "距被輔助技能使敵人觸電的秒數",
+  ],
   "var.seconds_since_supported_shock": [
     "Seconds since supported skill shocked the enemy",
     "距被辅助技能使敌人感电的秒数",
