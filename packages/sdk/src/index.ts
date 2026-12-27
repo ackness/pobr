@@ -1,7 +1,4 @@
-/**
- * Minimal zero-dependency TypeScript SDK over `pobr-wasm` (browser / Cloudflare Workers).
- * Every method is a 1:1 typed bridge to the ~12 WASM primitives; zero duplicated calc logic.
- */
+/** Shared browser and Worker contract for the Rust evaluator. */
 
 // Generated from core by bun scripts/sync-metric-ids.ts.
 export type MetricId =
@@ -178,16 +175,24 @@ export type SlotKind = (typeof SLOT_KINDS)[number];
 export const LOCALE_CODES = ["en", "zh-CN", "zh-TW"] as const;
 export type LocaleCode = (typeof LOCALE_CODES)[number];
 
+export interface UnsupportedEntry {
+  instance_id: string;
+  stat_id: string;
+  value: number;
+  reason: string;
+}
+
 export interface CoverageGate {
   modeled_slots: number;
   no_combat_slots: number;
-  unsupported: Array<{
-    instance_id: string;
-    stat_id: string;
-    value: number;
-    reason: string;
-  }>;
+  unsupported: UnsupportedEntry[];
   ambiguous: string[];
+}
+
+export interface SourceSlot {
+  stat_id: string;
+  value: number;
+  is_local: boolean;
 }
 
 export const ARROWS = ["crescendo", "splinter", "reversing", "diamond", "covetous", "blunt"] as const;
@@ -231,7 +236,7 @@ export interface EvalReport {
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;
-  source_stats?: Record<string, Array<{ stat_id: string; value: number; is_local: boolean }>>;
+  source_stats?: Record<string, SourceSlot[]>;
   active_skill_stats: Record<string, [number, string]>;
   trigger_rates: Record<string, number>;
 }
@@ -365,6 +370,11 @@ export interface ImportedBuild<T = Record<string, unknown>> {
   };
 }
 
+export interface PlannerExport {
+  json: string;
+  warnings: string[];
+}
+
 export interface WhatIfReport {
   complete: boolean;
   deltas: MetricDelta[];
@@ -405,6 +415,8 @@ export interface PobrWasmBindings {
   importBuildCode(code: string): string;
   importPlannerFile(json: string): string;
   importWeGameJson(json: string): string;
+  exportBuildCode(doc: string): string;
+  exportPlannerFile(doc: string): string;
   closeSession(sessionId: number): boolean;
 }
 
@@ -502,6 +514,14 @@ export class PobrClient {
     return JSON.parse(
       this.wasm.decodeItemText(text, JSON.stringify(locale), JSON.stringify(slot)),
     );
+  }
+
+  exportBuildCode(document: unknown): string {
+    return this.wasm.exportBuildCode(JSON.stringify(document));
+  }
+
+  exportPlannerFile(document: unknown): PlannerExport {
+    return JSON.parse(this.wasm.exportPlannerFile(JSON.stringify(document)));
   }
 
   decodeBuildCode(code: string): unknown {

@@ -1,5 +1,5 @@
 import type { WorkerCall } from "./wasmWorker";
-import type { BuildDocument, PlannerExport } from "./buildExchange";
+import type { BuildDocument } from "./buildExchange";
 import type {
   BatchEvalResult,
   SimulationPatch,
@@ -12,6 +12,7 @@ import type {
   LineDecode,
   MetricId,
   PlanRequest,
+  PlannerExport,
   SlotKind,
   TreeRequest,
   TreeResult,

@@ -58,7 +58,7 @@ Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a 
 
 An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
 
-Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
+Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`, then assign each new metric to a Web display group. The SDK test checks the exact set against core. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
 
 ### Plan passive paths and refunds
 

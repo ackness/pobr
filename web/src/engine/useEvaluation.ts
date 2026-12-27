@@ -10,7 +10,7 @@ import {
   type EngineAdapter,
   type HealthResponse,
   type MetricId,
-  type PlanRequest,
+  type PlanOptions,
   type TreeRequest,
 } from "./types";
 import { WasmEngineAdapter } from "./wasmAdapter";
@@ -160,7 +160,7 @@ export function useEvaluation(
   }, [previewWhatIf, build, whatIfPatches]);
   const whatIf = useManualAnalysis(whatIfRequest);
   const runPlan = useCallback(
-    (req: Omit<PlanRequest, "build">, signal: AbortSignal, target = build) =>
+    (req: PlanOptions, signal: AbortSignal, target = build) =>
       adapter.plan({ ...req, build: target }, signal),
     [adapter, build],
   );

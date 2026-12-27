@@ -40,11 +40,6 @@ export function pobStageMetadata({ meta }: ImportedBuild): ParsedBuildMeta {
   };
 }
 
-export interface PlannerExport {
-  json: string;
-  warnings: string[];
-}
-
 // Detection only. Rust validates the original bytes, including duplicate fields.
 export function looksLikePlanner(text: string): boolean {
   return text.startsWith("{") && /"(passives|inventory_slots)"\s*:/.test(text);

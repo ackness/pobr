@@ -60,6 +60,8 @@ function makeFakeWasm(opts?: { failEval?: boolean }): {
       }),
     decodeItemText: () => JSON.stringify({}),
     decodeBuildCode: () => JSON.stringify({}),
+    exportBuildCode: (doc) => "code:" + doc,
+    exportPlannerFile: (doc) => JSON.stringify({ json: doc, warnings: [] }),
     importPlannerFile: (json) => json,
     importWeGameJson: (json) => json,
     importBuildCode: (code) => {

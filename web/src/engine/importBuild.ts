@@ -30,7 +30,7 @@ export async function importStage(
   if (!wegameBundle && (/\.(?:json|build)$/i.test(filename) || trimmed.startsWith("{"))) {
     const native = parseBuildFile(trimmed, filename);
     if (native) {
-      await adapter.eval(native, []);
+      await adapter.eval(native, ["max_life"]);
       const title = filename.replace(/\.json$/i, "") || native.class_name || stageName;
       return { result: null, title, nextStage: createBlankStage(native, stageName) };
     }

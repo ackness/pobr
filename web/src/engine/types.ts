@@ -1,164 +1,18 @@
-export { ARROWS, CHARM_EVENTS, type ProjectilePath, type ImportSummary } from "../../../packages/sdk/src/index";
-import type { CharmEvent, ProjectilePath, EvalReport as SdkReport, ImportedBuild as SdkImport } from "../../../packages/sdk/src/index";
-import type { BuildDocument, PlannerExport } from "./buildExchange";
+import type { BuildDocument } from "./buildExchange";
+import type {
+  BatchEvalResult, CandidatePlanReport, CharmEvent, EvalReport, ImportedBuild as SdkImport,
+  MetricId, PlannerExport, ProjectilePath, SlotKind, SourceSlot, TreeRequest, TreeResult,
+  UnsupportedEntry, WhatIfReport,
+} from "../../../packages/sdk/src/index";
 
-// Generated from core by bun scripts/sync-metric-ids.ts.
-export type MetricId =
-  | "combined_dps"
-  | "hit_dps"
-  | "combined_aps"
-  | "main_hand_aps"
-  | "off_hand_aps"
-  | "main_hand_avg_hit"
-  | "off_hand_avg_hit"
-  | "projectile_count"
-  | "ignite_mult"
-  | "ignite_dps"
-  | "bleed_dps"
-  | "poison_dps"
-  | "shock_effect"
-  | "ignite_chance"
-  | "bleed_chance"
-  | "poison_chance"
-  | "shock_chance"
-  | "total_trigger_rate"
-  | "max_life"
-  | "max_mana"
-  | "max_es"
-  | "armour"
-  | "evasion"
-  | "fire_res"
-  | "cold_res"
-  | "lightning_res"
-  | "chaos_res"
-  | "phys_max_hit"
-  | "fire_max_hit"
-  | "cold_max_hit"
-  | "lightning_max_hit"
-  | "chaos_max_hit"
-  | "worst_max_hit"
-  | "ehp"
-  | "crit_chance"
-  | "crit_mult"
-  | "life_regen"
-  | "life_recovery_rate_mult"
-  | "mana_recovery_rate_mult"
-  | "life_before_hit"
-  | "life_on_reaching_low_life"
-  | "mana_regen"
-  | "evade_chance"
-  | "block_chance"
-  | "chaos_es_absorbed"
-  | "chaos_life_taken"
-  | "ally_in_presence_bonus_damage"
-  | "ally_out_of_presence_bonus_damage"
-  | "minion_dps"
-  | "minion_max_life"
-  | "minion_aps"
-  | "minion_elem_resist"
-  | "minion_chaos_resist"
-  | "minion_life_regen"
-  | "minion_glory_gen_mult"
-  | "minion_rage_regen"
-  | "spirit"
-  | "movement_speed"
-  | "area_of_effect"
-  | "skill_duration"
-  | "skill_duration_sec"
-  | "mana_cost_efficiency"
-  | "es_recharge_delay"
-  | "es_recharge_rate_mult"
-  | "dodge_roll_speed_mult"
-  | "hit_damage_taken_mult"
-  | "dot_damage_taken_mult"
-  | "chaos_dot_damage_taken_mult"
-  | "stun_threshold"
-  | "ailment_threshold"
-  | "freeze_threshold"
-  | "max_rage"
-  | "crit_damage_reduction"
-  | "life_recoup"
-  | "mana_recoup"
-  | "life_leech_amount"
-  | "stun_buildup"
-  | "freeze_buildup"
-  | "armour_break_amount"
-  | "slow_potency"
-  | "maim_chance"
-  | "blind_chance"
-  | "knockback_chance"
-  | "knockback_distance_mult"
-  | "curse_delay_mult"
-  | "max_ward"
-  | "thorns_damage"
-  | "reservation_efficiency"
-  | "flask_recovery_mult"
-  | "flask_mana_recovery_mult"
-  | "flask_life_recovery_rate_mult"
-  | "flask_mana_recovery_rate_mult"
-  | "flask_es_recovery_mult"
-  | "flask_charges_per_min"
-  | "life_flask_charges_per_min"
-  | "mana_flask_charges_per_min"
-  | "charm_charges_per_min"
-  | "dodge_roll_distance_bonus"
-  | "life_flask_charges_gained_mult"
-  | "life_flask_charges_used_mult"
-  | "mana_flask_charges_gained_mult"
-  | "mana_flask_charges_used_mult"
-  | "charm_charges_gained_mult"
-  | "charm_charges_used_mult"
-  | "presence_area_mult"
-  | "remnant_pickup_range_mult"
-  | "charm_duration_mult"
-  | "flask_duration_mult"
-  | "flask_instant_pct"
-  | "flask_charge_on_kill_chance"
-  | "charm_utility_mult"
-  | "charm_life_recovery"
-  | "charm_mana_recovery"
-  | "charm_spirit_duration"
-  | "charm_ignite_dps"
-  | "guard_pool"
-  | "life_on_kill"
-  | "mana_on_kill"
-  | "life_on_block"
-  | "mana_on_block"
-  | "es_on_block"
-  | "life_gain_on_hit"
-  | "warcry_recovery_pct"
-  | "banner_recovery_pct"
-  | "es_regen"
-  | "self_ailment_duration_mult"
-  | "self_ailment_avoidance"
-  | "self_immunity_count"
-  | "curse_effect_on_self"
-  | "blind_effect"
-  | "rage_on_hit"
-  | "warcry_power_mult"
-  | "exerted_attacks"
-  | "glory_gen_mult"
-  | "meta_energy_gen_mult"
-  | "projectile_chains"
-  | "mark_effect_mult"
-  | "remnant_effect_mult"
-  | "mana_remnant_gain"
-  | "archon_effect_mult"
-  | "parry_debuff_mult"
-  | "fissure_chance"
-  | "max_frenzy_charges"
-  | "max_power_charges"
-  | "max_endurance_charges"
-  | "charge_gen_chance"
-  | "enemy_unlucky_damage_chance"
-  | "intimidate_chance"
-  | "intimidate_effect_mult"
-  | "combo_infusion_bonus"
-  | "melee_range"
-  | "cooldown_uses"
-  | "bleed_duration"
-  | "shock_duration"
-  | "freeze_duration";
+export {
+  ARROWS, CHARM_EVENTS, SLOT_KINDS, type CoverageGate, type ImportSummary, type RankedCandidate,
+  type TreeRow, type TreeScope,
+} from "../../../packages/sdk/src/index";
+export type {
+  BatchEvalResult, CandidatePlanReport, EvalReport, MetricId, PlannerExport, ProjectilePath,
+  SlotKind, SourceSlot, TreeRequest, TreeResult, UnsupportedEntry, WhatIfReport,
+};
 
 export const PRIMARY_METRICS = [
   "combined_dps",
@@ -274,20 +128,6 @@ export const METRIC_GROUPS = [
 const metrics = METRIC_GROUPS.flatMap(([, group]) => group);
 export const METRIC_IDS: readonly MetricId[] = metrics.map(({ id }) => id);
 export const METRIC_UNITS: ReadonlyMap<string, MetricUnit> = new Map(metrics.map(({ id, unit }) => [id, unit]));
-
-export const SLOT_KINDS = [
-  "weapon_main",
-  "weapon_off",
-  "armour",
-  "shield",
-  "jewellery",
-  "quiver",
-  "flask",
-  "charm",
-  "jewel",
-] as const;
-
-export type SlotKind = (typeof SLOT_KINDS)[number];
 
 export type UiSlotGroup =
   | "weapon_main"
@@ -483,12 +323,6 @@ export interface SourceDomain {
   [key: string]: unknown;
 }
 
-export interface SourceSlot {
-  stat_id: string;
-  value: number;
-  is_local: boolean;
-}
-
 export interface SourceProvenance {
   charm?: { slot: number; quality: number; unique?: boolean };
   reflection?: [string, string];
@@ -541,120 +375,12 @@ export type SimulationPatch =
   | { op: "unequip_base_at"; index: number }
   | { op: "remove_squire_weapon"; slot: SlotKind };
 
-export interface UnsupportedEntry {
-  instance_id: string;
-  stat_id: string;
-  value: number;
-  reason: string;
-}
-
-export interface CoverageGate {
-  modeled_slots: number;
-  no_combat_slots: number;
-  unsupported: UnsupportedEntry[];
-  ambiguous: string[];
-}
-
-export interface EvalReport extends Pick<SdkReport, "flasks" | "buff_stats" | "self_effects" | "skill_use"> {
-  complete: boolean;
-  metrics: Partial<Record<MetricId, number>>;
-  coverage_gate: CoverageGate;
-  source_stats?: Record<string, SourceSlot[]>;
-  active_skill_stats: Record<string, [number, string]>;
-  trigger_rates: Record<string, number>;
-}
-
-export interface BatchEvalResult {
-  metric_ids: MetricId[];
-  values: number[];
-  complete: boolean[];
-  unsupported_counts: number[];
-  added_unsupported_counts: number[];
-}
-
-export interface WhatIfDelta {
-  metric: string;
-  before: number;
-  after: number;
-  delta: number;
-  pct_change: number;
-}
-
-export interface WhatIfReport {
-  complete: boolean;
-  deltas: WhatIfDelta[];
-  coverage_gate: CoverageGate;
-}
-
-export type PlanKind = "supports" | "passives" | "bases";
-
-export interface TreeScope {
-  class_starts: number[];
-  start_node?: number;
-  ascendancy_start?: number;
-  weapon_sets?: [number[], number[], number[]];
-  protected_ids?: number[];
-}
-
-export type TreeRequest = { scope: TreeScope } & (
-  | { mode: "paths" }
-  | { mode: "power"; metric: MetricId; include_small: boolean }
-  | { mode: "refund"; metric: MetricId }
-  | { mode: "route"; metric: MetricId; budget: number; reallocate: boolean }
+export type PlanOptions = { metric: MetricId; top_k: number } & (
+  | { kind: "supports"; candidates: Array<SupportSpec | { gem: string; buffs?: string[] }> }
+  | { kind: "passives"; candidates: number[] }
+  | { kind: "bases"; slot: SlotKind; candidates: string[] }
 );
-
-export interface TreeRow {
-  ids: number[];
-  delta: number;
-  per_point: number;
-  pct_change: number;
-  complete: boolean;
-  added_unsupported: number;
-}
-
-export type TreeResult =
-  | { mode: "paths"; paths: Record<number, number[]>; bridges: number[] }
-  | { mode: "refund" | "power"; rows: TreeRow[] }
-  | {
-      mode: "route";
-      added: number[];
-      removed: number[];
-      after: number;
-      delta: number;
-      pct_change: number;
-      refund_delta: number;
-      complete: boolean;
-      steps: TreeRow[];
-    };
-
-export interface RankedCandidate {
-  id: string;
-  before: number;
-  after: number;
-  delta: number;
-  pct_change: number;
-  complete: boolean;
-  unsupported_count: number;
-  added_unsupported_count: number;
-}
-
-export interface CandidatePlanReport {
-  metric: MetricId;
-  baseline: number;
-  baseline_complete: boolean;
-  baseline_unsupported_count: number;
-  ranked: RankedCandidate[];
-  incomplete: RankedCandidate[];
-}
-
-export interface PlanRequest {
-  build: BuildSpec;
-  kind: PlanKind;
-  candidates: Array<string | number | SupportSpec | { gem: string; buffs?: string[] }>;
-  slot?: SlotKind;
-  metric: MetricId;
-  top_k: number;
-}
+export type PlanRequest = PlanOptions & { build: BuildSpec };
 
 export type ImportedBuild = SdkImport<BuildSpec>;
 

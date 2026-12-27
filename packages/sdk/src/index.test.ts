@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { METRIC_IDS } from "../../../web/src/engine/types.ts";
 import { syncMetricIds } from "../../../scripts/sync-metric-ids.ts";
 import { createWasmClient, type PobrWasmBindings } from "./index";
 
@@ -87,6 +88,8 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
       calls.push(`decodeBuildCode:${code}`);
       return JSON.stringify({ ok: true });
     },
+    exportBuildCode: (doc) => "code:" + doc,
+    exportPlannerFile: (doc) => JSON.stringify({ json: doc, warnings: [] }),
     importPlannerFile: (json) => json,
     importWeGameJson: (json) => json,
     importBuildCode: (code) => {
@@ -116,7 +119,7 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
 
 describe("@pobr/sdk", () => {
   test("SDK and standalone web metric types match core", () => {
-    syncMetricIds();
+    expect([...METRIC_IDS].sort()).toEqual(syncMetricIds().sort());
   });
 
   test("forwards pack, session, planner, and close calls cleanly", () => {
@@ -143,6 +146,8 @@ describe("@pobr/sdk", () => {
       session.planBaseItems("weapon_main", ["base_sword_t2"], "combined_dps", 5).ranked[0]?.id,
     ).toBe("base_sword_t2");
     const imported = client.importBuildCode("eJxtest");
+    expect(client.exportBuildCode(imported)).toBe("code:" + JSON.stringify(imported));
+    expect(client.exportPlannerFile(imported)).toEqual({ json: JSON.stringify(imported), warnings: [] });
     expect(imported.summary.class_name).toBe("Warrior");
     expect(imported.summary.main_skill).toBe("Infernal Step");
     expect(imported.meta.activeWeaponSet).toBe(2);
