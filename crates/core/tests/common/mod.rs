@@ -116,6 +116,17 @@ pub fn passive_pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
     nonlocal_pkt(id, SourceDomain::Passive, stats)
 }
 
+pub fn skill_pkt(id: &str, effect: &str, stats: &[(&str, f64)]) -> SourcePacket {
+    nonlocal_pkt(
+        id,
+        SourceDomain::Skill {
+            effect_id: effect.into(),
+            set_id: effect.into(),
+        },
+        stats,
+    )
+}
+
 pub fn jewellery(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
     nonlocal_pkt(
         id,
