@@ -534,11 +534,16 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
 
     // Shield armour PerStat scaling (`attack_damage_+%_per_75_armour_or_evasion_on_shield`):
     // 300 shield armour => 4 steps * 10% = +40% inc attack damage => 100 -> 140.
-    // Run without pack by setting resolved_slot_defences directly via base override fallback.
+    // A displayed shield value is also sufficient in a packless snapshot.
     let shield = "Metadata/Items/Armours/Shields/ShieldStr1";
     let shield_scale = BuildSpec {
-        item_armour_overrides: vec![(Shield, shield.into(), [300.0, 0.0, 0.0, 25.0])],
-        resolved_slot_defences: vec![(Shield, shield.into(), [300.0, 0.0, 0.0])],
+        item_armour_overrides: vec![pobr_core::ArmourOverride(
+            Shield,
+            shield.into(),
+            [300.0, 0.0, 0.0, 25.0],
+            0.,
+            0.,
+        )],
         packets: vec![passive_pkt(
             "sh",
             &[("attack_damage_+%_per_75_armour_or_evasion_on_shield", 10.0)],
@@ -939,6 +944,58 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
 }
 
 #[test]
+fn local_defences_and_printed_totals_feed_the_same_shield() {
+    let Some(pack) = load_pack() else { return };
+    let id = "Metadata/Items/Armours/Shields/FourShieldStr6EndgameVerisium";
+    let mut b = skill("ShieldWallPlayer", 20);
+    b.skip_base_implicits = true;
+    b.equipped_bases.push((WeaponOff, id.into()));
+    b.packets.push(item_pkt(
+        "shield",
+        Shield,
+        &[
+            ("local_base_physical_damage_reduction_rating", 44., true),
+            ("local_armour_and_energy_shield_+%", 50., true),
+            ("local_additional_block_chance_%", 4., true),
+            ("local_block_chance_+%", 20., true),
+            ("local_ward", 24., true),
+        ],
+    ));
+    let eval = |b| eval_pack(&pack, b, &[Armour, BlockChance, MaxWard, MainHandAvgHit]);
+    // (156 + 44) × 1.5 × 1.2 armour, (26 + 4) × 1.2 block, (106 + 24) × 1.2 ward.
+    b.item_armour_overrides.push(pobr_core::ArmourOverride(
+        WeaponOff,
+        id.into(),
+        [0.; 4],
+        0.,
+        20.,
+    ));
+    let rolled = eval(b.clone());
+    for (k, v) in [(Armour, 360.), (BlockChance, 36.), (MaxWard, 156.)] {
+        approx(rolled.metrics[&k], v);
+    }
+    b.item_armour_overrides = serde_json::from_value(serde_json::json!([[
+        "weapon_off",
+        id,
+        [360., 0., 0., 36.],
+        156.
+    ]]))
+    .unwrap();
+    let shown = eval(b.clone());
+    assert_eq!(rolled.metrics, shown.metrics);
+    assert_eq!(rolled.coverage_gate, shown.coverage_gate);
+    assert!(
+        shown
+            .coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| u.instance_id.0 != "shield")
+    );
+    b.allocated_passives.push(23005);
+    approx(eval(b).metrics[&BlockChance], 35.);
+}
+
+#[test]
 fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
     let Some(pack) = load_pack() else {
         return;
@@ -952,7 +1009,13 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         .id;
     let with_shield = |id| BuildSpec {
         equipped_bases: vec![(Shield, shield_id.clone())],
-        item_armour_overrides: vec![(Shield, shield_id.clone(), [1000.0, 0.0, 0.0, 25.0])],
+        item_armour_overrides: vec![pobr_core::ArmourOverride(
+            Shield,
+            shield_id.clone(),
+            [1000.0, 0.0, 0.0, 25.0],
+            0.,
+            0.,
+        )],
         ..skill(id, 20)
     };
     // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`),

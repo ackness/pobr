@@ -1,0 +1,191 @@
+//! Resolve each item's local rolls once, before global modifiers and shield-based attacks.
+use super::{BaseItemRecord, ResolveCtx, SlotKind as S, SourceDomain, UnsupLog};
+use crate::{
+    AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, TagMask, TargetSel, UnitKind,
+};
+
+const KEYS: [K; 5] = [
+    K::Armour,
+    K::Evasion,
+    K::EnergyShield,
+    K::BlockChance,
+    K::Ward,
+];
+const LOCAL: &[(&str, &[usize])] = &[
+    ("local_base_physical_damage_reduction_rating", &[0]),
+    ("local_base_evasion_rating", &[1]),
+    ("local_energy_shield", &[2]),
+    ("local_additional_block_chance_%", &[3]),
+    ("local_ward", &[4]),
+    ("local_physical_damage_reduction_rating_+%", &[0]),
+    ("local_evasion_rating_+%", &[1]),
+    ("local_energy_shield_+%", &[2]),
+    ("local_block_chance_+%", &[3]),
+    ("local_ward_+%", &[4]),
+    ("local_armour_and_evasion_+%", &[0, 1]),
+    ("local_armour_and_energy_shield_+%", &[0, 2]),
+    ("local_evasion_and_energy_shield_+%", &[1, 2]),
+    ("local_armour_and_evasion_and_energy_shield_+%", &[0, 1, 2]),
+];
+
+pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
+    for &(id, channels) in LOCAL {
+        let mode = if id.ends_with("_+%") { M::Inc } else { M::Base };
+        let unit = if mode == M::Inc || id.ends_with('%') {
+            UnitKind::PercentPoints
+        } else {
+            UnitKind::Flat
+        };
+        let ops = channels
+            .iter()
+            .map(|&i| {
+                crate::rules_items::m(TargetSel::SelfItem, KEYS[i], mode, unit, TagMask::NONE)
+            })
+            .collect();
+        reg.register_single(id, ops)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn channels(id: &str) -> Option<&'static [usize]> {
+    if !id.starts_with("local_") {
+        return None;
+    }
+    LOCAL
+        .iter()
+        .find_map(|&(key, fields)| (key == id).then_some(fields))
+}
+
+impl BaseItemRecord {
+    pub(crate) fn record_defences(
+        &self,
+        out: &mut Vec<ArmourOverride>,
+        slot: S,
+        def: [f64; 4],
+        ward: f64,
+        quality: f64,
+    ) {
+        if ward > 0. || self.armour.is_some() && (quality > 0. || def.iter().any(|&v| v > 0.)) {
+            out.push(ArmourOverride(slot, self.id.clone(), def, ward, quality));
+        }
+    }
+
+    pub(crate) fn mod_slot(&self, slot: S) -> S {
+        if slot != S::WeaponOff {
+            return slot;
+        }
+        match self.id.rsplit('/').nth(1) {
+            Some("Quivers") => S::Quiver,
+            Some("Shields") => S::Shield,
+            Some("Foci" | "Focii") => S::Armour,
+            Some("Sceptres") => S::Jewellery,
+            _ => slot,
+        }
+    }
+}
+
+impl ResolveCtx<'_> {
+    pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        let out = &mut self.out;
+        let mut overrides = std::mem::take(&mut out.item_armour_overrides);
+        for &(slot, base) in gear {
+            let a = base.armour.unwrap_or_default();
+            let mut shown = [0.; 5];
+            let mut quality = 0.;
+            if let Some(i) = overrides.iter().position(|v| v.0 == slot && v.1 == base.id) {
+                let ArmourOverride(_, _, values, ward, q) = overrides.swap_remove(i);
+                shown[..4].copy_from_slice(&values);
+                shown[4] = ward;
+                quality = q;
+                if shown.iter().chain([&q]).any(|v| !v.is_finite() || *v < 0.)
+                    || base.armour.is_none() && values != [0.; 4]
+                {
+                    self.unsup
+                        .log0(&base.id, "defences", "invalid_armour_override");
+                    shown = [0.; 5];
+                    quality = 0.;
+                }
+            }
+            let mut flat = [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from);
+            let mut inc = [0.; 5];
+            let kind = base.mod_slot(slot);
+            let unique = gear.iter().filter(|(s, b)| b.mod_slot(*s) == kind).count() == 1;
+            out.packets.retain_mut(|p| {
+                let (SourceDomain::Item { slot: src, .. }
+                | SourceDomain::Clipboard { slot: src, .. }) = p.domain
+                else {
+                    return true;
+                };
+                let id = &p.provenance.entity_id;
+                if (src != kind && src != slot)
+                    || p.slots.is_empty()
+                    || !(id == &base.id || unique && id.is_empty())
+                    || p.instance_id.is_squire()
+                {
+                    return true;
+                }
+                p.slots.retain(|s| {
+                    let Some(fields) = channels(&s.stat_id) else {
+                        return true;
+                    };
+                    if !s.value.is_finite() || (base.armour.is_none() && fields != [4]) {
+                        return true;
+                    }
+                    let dst = if s.stat_id.ends_with("_+%") {
+                        &mut inc
+                    } else {
+                        &mut flat
+                    };
+                    for &i in fields {
+                        dst[i] += s.value;
+                    }
+                    out.resolved_slots += 1;
+                    false
+                });
+                !p.slots.is_empty()
+            });
+            for (i, d) in flat.iter_mut().enumerate() {
+                let more = if i == 3 || base.armour.is_none() {
+                    1.
+                } else {
+                    1. + quality / 100.
+                };
+                *d = if shown[i] > 0. {
+                    shown[i]
+                } else {
+                    (*d * (1. + inc[i] / 100.) * more).max(0.).round()
+                };
+            }
+            let [armour, evasion, es, block, ward] = flat;
+            if base.armour.is_none() && ward == 0. {
+                continue;
+            }
+            out.armour_movement_bp = out.armour_movement_bp.saturating_add(a.movement_speed_bp);
+            out.base_armour += armour;
+            out.base_evasion += evasion;
+            out.base_es += es;
+            out.base_ward += ward;
+            if kind == S::Shield {
+                let replace = super::strip_stat_sum(
+                    &mut out.packets,
+                    "block_chance_from_equipped_shield_is_%",
+                );
+                out.resolved_slots += usize::from(replace > 0.);
+                out.base_block_chance =
+                    out.base_block_chance
+                        .max(if replace > 0. { replace } else { block });
+            }
+            out.item_armour_overrides.push(ArmourOverride(
+                slot,
+                base.id.clone(),
+                [armour, evasion, es, block],
+                ward,
+                quality,
+            ));
+        }
+        for item in overrides {
+            self.unsup
+                .log0(item.1, "defences", "orphan_armour_override");
+        }
+    }
+}

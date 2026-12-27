@@ -847,23 +847,11 @@ pub fn import_wegame_json(
         ];
         let spirit = prop_num(item, 25).unwrap_or(0.0);
         if let Some(b) = br {
-            if slot == SlotKind::WeaponOff {
-                dslot = [
-                    ("/Quivers/", SlotKind::Quiver),
-                    ("/Shields/", SlotKind::Shield),
-                    ("/Foci/", SlotKind::Armour),
-                    ("/Focii/", SlotKind::Armour),
-                    ("/Sceptres/", SlotKind::Jewellery),
-                ]
-                .into_iter()
-                .find_map(|(k, s)| b.id.contains(k).then_some(s))
-                .unwrap_or(slot);
-            }
+            dslot = b.mod_slot(slot);
             if inv != "Chakra" {
                 build.equipped_bases.push((slot, b.id.clone()));
-                if def.iter().sum::<f64>() > 0.0 {
-                    build.item_armour_overrides.push((slot, b.id.clone(), def));
-                }
+                let quality = prop_num(item, 6).unwrap_or_default();
+                b.record_defences(&mut build.item_armour_overrides, slot, def, 0., quality);
                 if spirit > 0.0 {
                     build.packets.push(SourcePacket {
                         instance_id: SourceInstanceId(format!("wg_spirit:{i}:{inv}")),
@@ -952,13 +940,11 @@ pub fn import_wegame_json(
             ),
             (&mut decoded_cnt, &mut unmatched_cnt),
         )?;
-        if matches!(slot, SlotKind::Flask | SlotKind::Charm)
-            && let Some(base) = br
-        {
-            crate::resolve::attach_flask(
+        if let Some(base) = br {
+            crate::resolve::attach_item(
                 &mut build.flask_quality,
                 &mut build.packets[start..],
-                &base.id,
+                base,
                 prop_num(item, 6).unwrap_or_default() as u16,
                 item["x"]
                     .as_u64()

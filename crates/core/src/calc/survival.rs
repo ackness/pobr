@@ -117,7 +117,7 @@ pub(super) fn evaluate_survival(
     let mut snap = StatSnapshot::from_build(build);
 
     let mut defs = [[0.0_f64; 3]; 6];
-    let mut accum = |s: SlotKind, id: &str, v: [f64; 3]| {
+    for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
         let k = match s {
             SlotKind::Armour if id.contains("/BodyArmours/") => 0,
             SlotKind::Armour if id.contains("/Helmets/") => 1,
@@ -125,25 +125,9 @@ pub(super) fn evaluate_survival(
             SlotKind::WeaponOff if id.contains("/Foci/") || id.contains("/Focii/") => 3,
             SlotKind::Armour if id.contains("/Boots/") => 4,
             SlotKind::Armour if id.contains("/Gloves/") => 5,
-            _ => return,
+            _ => continue,
         };
         (0..3).for_each(|i| defs[k][i] += v[i]);
-    };
-    if !build.resolved_slot_defences.is_empty() {
-        build
-            .resolved_slot_defences
-            .iter()
-            .for_each(|(s, id, v)| accum(*s, id, *v));
-    } else {
-        for (s, id) in &build.equipped_bases {
-            if let Some((_, _, v)) = build
-                .item_armour_overrides
-                .iter()
-                .find(|x| x.0 == *s && x.1 == *id)
-            {
-                accum(*s, id, [v[0], v[1], v[2]]);
-            }
-        }
     }
     let [b, h, sh, f, bt, gl] = defs;
     (
@@ -716,7 +700,7 @@ pub(super) fn evaluate_survival(
     let body_ward = ((snap.body_armour + snap.body_evasion) / 5.0).floor()
         * vu.base(K::WardFromBodyDef, TM::BODY_ARMOUR).max(0.0)
         + (snap.body_es / 5.0).floor() * vu.base(K::WardFromBodyDef, TM::ES).max(0.0);
-    let max_ward = vu.eval(K::Ward, none, body_ward).max(0.0);
+    let max_ward = vu.eval(K::Ward, none, build.base_ward + body_ward).max(0.0);
     let es_regen = (if snap.has_cond(ConditionKey::BeenHitRecently) {
         (evasion * vu.eval(K::EsRegenFromEvasion, TM::ES, 0.0) / 100.0).max(0.0)
     } else {

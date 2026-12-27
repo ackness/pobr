@@ -60,6 +60,7 @@ pub fn build_default_registry() -> Result<BindingRegistry, String> {
     crate::rules_damage::register(&mut reg)?;
     register_attribute_pool_and_defence(&mut reg)?;
     register_local_item_stats(&mut reg)?;
+    crate::resolve::equipment::register(&mut reg)?;
     register_offence_and_skill_stats(&mut reg)?;
     register_self_ailments(&mut reg)?;
     register_glory(&mut reg)?;
@@ -170,7 +171,6 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("maximum_energy_shield_+%", K::EnergyShield, INC, TM::NONE),
         ("base_maximum_ward", K::Ward, FLAT, TM::NONE),
         ("maximum_ward_+%", K::Ward, INC, TM::NONE),
-        ("local_ward", K::Ward, FLAT, TM::NONE),
         ("base_spirit_from_equipment", K::Spirit, FLAT, TM::NONE),
         ("base_spirit", K::Spirit, FLAT, TM::NONE),
         ("spirit_+%", K::Spirit, INC, TM::NONE),
@@ -240,17 +240,6 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_weapon_range_+", K::MeleeRange, FLAT, TM::NONE),
         ("local_+%_weapon_range", K::MeleeRange, INC, TM::NONE),
         ("local_always_hit", K::Flag(F::AlwaysHit), FLAG, TM::NONE),
-        ("local_armour_and_evasion_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_armour_and_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_evasion_and_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_armour_and_evasion_and_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_base_physical_damage_reduction_rating", K::Unmodeled, FLAT, TM::NONE),
-        ("local_physical_damage_reduction_rating_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_base_evasion_rating", K::Unmodeled, FLAT, TM::NONE),
-        ("local_evasion_rating_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_energy_shield", K::Unmodeled, FLAT, TM::NONE),
-        ("local_energy_shield_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_ward_+%", K::Unmodeled, INC, TM::NONE),
         ("local_maximum_quality_+", K::Unmodeled, FLAT, TM::NONE),
         ("local_chance_to_bleed_on_hit_%", K::LocalBleedChance, PERCENT, TM::NONE),
         ("local_chance_to_bleed_on_hit_25%", K::LocalBleedChance, PERCENT, TM::NONE),
@@ -269,8 +258,6 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     ])?;
     // Local weapon/shield/sceptre modifiers that affect player combat stats directly.
     reg_all(reg, T::Player, &[
-        ("local_block_chance_+%", K::BlockChance, INC, TM::NONE),
-        ("local_additional_block_chance_%", K::BlockChance, PERCENT, TM::NONE),
         ("local_spirit_+%", K::Spirit, INC, TM::NONE),
         ("local_life_gain_per_target", K::LifeGainOnHit, FLAT, TM::LIFE),
         ("local_life_leech_from_physical_damage_permyriad", K::LifeLeechAmount, PERMYRIAD, TM::LIFE | TM::PHYS),

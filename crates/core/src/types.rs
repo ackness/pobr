@@ -72,6 +72,14 @@ impl SlotKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SourceInstanceId(pub String);
 
+impl SourceInstanceId {
+    pub(crate) fn is_squire(&self) -> bool {
+        ["squire_", "import_squire_", "ui_slot:squire_"]
+            .iter()
+            .any(|prefix| self.0.starts_with(prefix))
+    }
+}
+
 /// Origin domain of a `SourcePacket`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

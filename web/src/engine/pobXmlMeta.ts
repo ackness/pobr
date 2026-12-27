@@ -1,7 +1,7 @@
 /** Display metadata for imported skills and raw item text. */
 import type { Locale } from "../i18n/types";
 import { CHARM_SLOTS, type PaperSlotId } from "./presets";
-import type { SlotKind, SourcePacket, UnsupportedEntry } from "./types";
+import type { ArmourOverride, SlotKind, SourcePacket, UnsupportedEntry } from "./types";
 
 /** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
 export function detectModLocale(text: string, fallback: Locale): Locale {
@@ -94,8 +94,8 @@ export interface WeaponSetHandSlots {
   w2Base?: [SlotKind, string];
   w1Quality?: number;
   w2Quality?: number;
-  w1ArmourOverride?: [SlotKind, string, [number, number, number, number]];
-  w2ArmourOverride?: [SlotKind, string, [number, number, number, number]];
+  w1ArmourOverride?: ArmourOverride;
+  w2ArmourOverride?: ArmourOverride;
   w1Packets?: SourcePacket[];
   w2Packets?: SourcePacket[];
   unsupported?: UnsupportedEntry[];
@@ -148,8 +148,30 @@ export const SLOT_NAME_TO_PAPER: Record<string, PaperSlotId> = {
   "Squire Boots": "squire_boots",
 };
 
-const PROPERTY_RE =
-  /^(Armour|Evasion(?: Rating)?|Energy Shield|Block(?: Chance)?|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to):\s*(.+)$/i;
+const DEFENCES = [
+  "Armour|护甲|護甲",
+  "Evasion|Evasion Rating|闪避值|閃避值",
+  "Energy Shield|能量护盾|能量護盾",
+  "Block|Block Chance|Chance to Block|格挡几率|格擋機率",
+  "Ward|Runic Ward|符文结界|符文保護",
+];
+const propertyIndex = new Map(DEFENCES.flatMap((labels, i) =>
+  labels.split("|").map((label) => [label.toLowerCase(), i] as const),
+));
+export const PROPERTY_RE = new RegExp(
+  `^(${DEFENCES.join("|")}|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to)[:：]\\s*(.+)$`,
+  "i",
+);
+
+export function equipmentRolls(item: ParsedItemMeta) {
+  const values: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+  for (const { label, value } of item.properties ?? []) {
+    const i = propertyIndex.get(label.toLowerCase());
+    const n = Number.parseFloat(value.replaceAll(",", ""));
+    if (i != null && Number.isFinite(n) && n > 0) values[i] = n;
+  }
+  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values };
+}
 
 function parseModTags(raw: string): {
   text: string;

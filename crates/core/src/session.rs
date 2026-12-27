@@ -566,7 +566,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                     build.flask_quality.remove(&base.1);
                     build
                         .item_armour_overrides
-                        .retain(|(s, id, _)| (*s, id) != (base.0, &base.1));
+                        .retain(|r| r.0 != base.0 || r.1 != base.1);
                 }
                 match base.0 {
                     crate::types::SlotKind::WeaponMain => build.weapon_quality[0] = 0.0,
@@ -615,6 +615,9 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                     let old = &mut build.equipped_bases[*idx].1;
                     if old != base_id {
                         build.flask_quality.remove(old);
+                        build
+                            .item_armour_overrides
+                            .retain(|r| r.0 != *slot || r.1 != *old);
                         old.clone_from(base_id);
                     }
                 }
@@ -625,12 +628,15 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                 ),
             }
         }
-        P::UnequipBase { slot } => build.equipped_bases.retain(|(s, id)| {
-            if s == slot {
-                build.flask_quality.remove(id);
-            }
-            s != slot
-        }),
+        P::UnequipBase { slot } => {
+            build.item_armour_overrides.retain(|r| r.0 != *slot);
+            build.equipped_bases.retain(|(s, id)| {
+                if s == slot {
+                    build.flask_quality.remove(id);
+                }
+                s != slot
+            });
+        }
     }
 }
 

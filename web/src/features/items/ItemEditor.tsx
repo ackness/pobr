@@ -85,6 +85,10 @@ export function ItemEditor({
       socketCount > 0 ? Array.from({ length: socketCount }, () => "S").join(" ") : undefined;
     const seed: ParsedItemMeta = {
       ...initialMeta,
+      // Printed totals cease to describe an edited item.
+      properties: baseName === initialMeta.baseName && quality === (initialMeta.quality ?? 0) &&
+        implicits === initLines.imp && explicits === initLines.exp && (runes === initialMeta.runes || (!initialMeta.runes && !runes.length))
+        ? initialMeta.properties : undefined,
       rarity,
       title: title.trim() || baseName.trim() || "Item",
       baseName: baseName.trim() || title.trim() || "Item",

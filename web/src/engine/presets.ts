@@ -5,6 +5,7 @@ import {
   type ScenarioPatch,
   type ScenarioSpec,
   type BuildSpec,
+  type ArmourOverride,
   type MetricId,
   type SlotKind,
   type SourcePacket,
@@ -320,61 +321,47 @@ export function engineSlotForBase(
 export function setPaperSlotBase(
   build: BuildSpec,
   paperSlot: PaperSlotId,
-  baseId: string,
-  baseById?: ReadonlyMap<string, UiBaseItem>,
-  explicitSlot?: SlotKind,
+  baseId: string | undefined,
+  bases?: ReadonlyMap<string, UiBaseItem>,
+  previousId?: string,
   hints?: SlotHints,
 ): BuildSpec {
   const next = cloneBuildSpec(build);
-  // Squire gear lives in `squire_weapons` + `ui_slot:squire_*` packets, never player's equipped_bases.
+  clearSlotSources(next, paperSlot, previousId);
   if (isSquireSlot(paperSlot)) {
-    next.has_squire = true;
+    if (baseId) next.has_squire = true;
     if (paperSlot === "squire_weapon1" || paperSlot === "squire_weapon2") {
-      const wSlot: SlotKind =
-        paperSlot === "squire_weapon1" ? "weapon_main" : "weapon_off";
-      const list = [...(next.squire_weapons ?? [])].filter(
-        (w) => w.slot !== wSlot,
-      );
-      const w = baseById?.get(baseId)?.weapon;
-      if (w) {
-        const [damageMin, damageMax, critBp, speedMs] = w;
-        list.push({
-          slot: wSlot,
-          base_phys_min: damageMin,
-          base_phys_max: damageMax,
-          base_aps: speedMs > 0 ? 1000 / speedMs : 1.0,
-          base_crit_pct: critBp / 100,
-        });
+      const slot = paperSlot === "squire_weapon1" ? "weapon_main" : "weapon_off";
+      const hands = (next.squire_weapons ?? []).filter((w) => w.slot !== slot);
+      const weapon = baseId && bases?.get(baseId)?.weapon;
+      if (weapon) {
+        const [min, max, crit, ms] = weapon;
+        hands.push({ slot, base_phys_min: min, base_phys_max: max, base_aps: ms > 0 ? 1000 / ms : 1, base_crit_pct: crit / 100 });
       }
-      next.squire_weapons = list;
+      next.squire_weapons = hands;
     }
     return next;
   }
-  const current = [...(next.equipped_bases ?? [])];
-  const assigned = assignBasesToPaperSlots(current, baseById, hints);
-  const existing = assigned.get(paperSlot);
-  // Core `build_code.rs` & `survival.rs` keep all Weapon 2 bases (Focus/Shield/Quiver/OffHand) on `weapon_off`.
-  const engSlot =
-    explicitSlot ??
-    (paperSlot === "weapon2"
-      ? "weapon_off"
-      : engineSlotForBase(paperSlot, baseId, baseById));
-  if (existing) {
-    if (next.flask_quality) delete next.flask_quality[existing.baseId];
+  const current = next.equipped_bases ?? [];
+  const assigned = assignBasesToPaperSlots(current, bases, hints);
+  const old = assigned.get(paperSlot);
+  if (old) {
+    current.splice(old.index, 1);
+    delete next.flask_quality?.[old.baseId];
     if (next.item_armour_overrides) {
-      next.item_armour_overrides = next.item_armour_overrides.filter(
-        ([s, oid]) => !(s === existing.slot && oid === existing.baseId),
-      );
+      next.item_armour_overrides = next.item_armour_overrides.filter(([s, id]) => s !== old.slot || id !== old.baseId);
     }
-    current[existing.index] = [engSlot, baseId];
-  } else {
+  }
+  if (baseId) {
+    // All off-hand bases share a storage slot, including shields, foci and quivers.
+    const slot = paperSlot === "weapon2" ? "weapon_off" : engineSlotForBase(paperSlot, baseId, bases);
     const family = paperSlot.replace(/\d+$/, "");
     const following = [...assigned].find(
       ([id]) => family !== "weapon" && id.replace(/\d+$/, "") === family && id > paperSlot,
     );
-    current.splice(following?.[1].index ?? current.length, 0, [engSlot, baseId]);
+    current.splice(old?.index ?? following?.[1].index ?? current.length, 0, [slot, baseId]);
+    next.equipped_bases = current;
   }
-  next.equipped_bases = current;
   return next;
 }
 
@@ -419,6 +406,7 @@ export interface DecodedEquipment {
   slots: SourcePacket["slots"];
   locale: Locale;
   quality: number;
+  defences?: [number, number, number, number, number];
   unique?: boolean;
   omitted?: number;
 }
@@ -446,6 +434,13 @@ export function replaceSlotItem(
     packet.provenance.charm = { slot: Number(slot.slice(5)), quality, unique: item.unique };
   }
   const result = setPaperSlotPacket(next, slot, packet, previousId);
+  if (baseId && !isSquireSlot(slot) && (engineSlot === "armour" || engineSlot === "shield") &&
+      (quality > 0 || item.defences?.some(Boolean))) {
+    const [armour, evasion, es, block, ward] = item.defences ?? [0, 0, 0, 0, 0];
+    const roll: ArmourOverride = [slot === "weapon2" ? "weapon_off" : engineSlot, baseId, [armour, evasion, es, block]];
+    if (ward || quality) roll.push(ward, quality);
+    (result.item_armour_overrides ??= []).push(roll);
+  }
   if (baseId && (engineSlot === "flask" || (engineSlot === "charm" && !slots.length)) && quality > 0) {
     (result.flask_quality ??= {})[baseId] = quality;
   }
@@ -462,34 +457,12 @@ export function replaceSlotItem(
 
 export function clearPaperSlotBase(
   build: BuildSpec,
-  paperSlot: PaperSlotId,
-  baseById?: ReadonlyMap<string, UiBaseItem>,
-  importedItemId?: string,
+  slot: PaperSlotId,
+  bases?: ReadonlyMap<string, UiBaseItem>,
+  previousId?: string,
   hints?: SlotHints,
-): BuildSpec {
-  const next = cloneBuildSpec(build);
-  if (paperSlot === "squire_weapon1" || paperSlot === "squire_weapon2") {
-    const wSlot: SlotKind =
-      paperSlot === "squire_weapon1" ? "weapon_main" : "weapon_off";
-    next.squire_weapons = (next.squire_weapons ?? []).filter(
-      (w) => w.slot !== wSlot,
-    );
-  }
-  const current = [...(next.equipped_bases ?? [])];
-  const assigned = assignBasesToPaperSlots(current, baseById, hints);
-  const existing = assigned.get(paperSlot);
-  if (existing) {
-    current.splice(existing.index, 1);
-    next.equipped_bases = current;
-    if (next.flask_quality) delete next.flask_quality[existing.baseId];
-    if (next.item_armour_overrides) {
-      next.item_armour_overrides = next.item_armour_overrides.filter(
-        ([s, oid]) => !(s === existing.slot && oid === existing.baseId),
-      );
-    }
-  }
-  clearSlotSources(next, paperSlot, importedItemId);
-  return next;
+) {
+  return setPaperSlotBase(build, slot, undefined, bases, previousId, hints);
 }
 
 function clearSlotSources(next: BuildSpec, slot: PaperSlotId, previousId?: string) {
@@ -507,7 +480,7 @@ export function setPaperSlotPacket(
   packet: SourcePacket | null,
   importedItemId?: string,
 ): BuildSpec {
-  const next = cloneBuildSpec(build);
+  const next = { ...build };
   const instId = `ui_slot:${paperSlot}`;
   clearSlotSources(next, paperSlot, importedItemId);
   const list = next.packets ?? [];

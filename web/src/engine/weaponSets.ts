@@ -1,12 +1,11 @@
 import type { Locale } from "../i18n/types";
 import type { CatalogIndex } from "./catalog";
 import { decodeEquipment, findItemBase } from "./equipment";
-import type { ParsedItemMeta, WeaponSetHandSlots } from "./pobXmlMeta";
+import type { WeaponSetHandSlots } from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
   matchesSlotPacket,
-  PAPER_SLOT_MAP,
   replaceSlotItem,
 } from "./presets";
 import type { EngineAdapter } from "./types";
@@ -23,23 +22,6 @@ type SavedWeapons = WeaponSetHandSlots & { w1Index?: number; w2Index?: number };
 
 export function copyWeaponSets(stage: BuildStageEntry): [SavedWeapons, SavedWeapons, SavedWeapons] {
   return stage.weaponSetSlotIds ? [...stage.weaponSetSlotIds] : [{}, {}, {}];
-}
-
-const defenceLabels = [
-  /^(?:armour|护甲|護甲)$/i,
-  /^(?:evasion(?: rating)?|闪避值|閃避值)$/i,
-  /^(?:energy shield|能量护盾|能量護盾)$/i,
-  /^(?:block(?: chance)?|chance to block|格挡几率|格擋機率)$/i,
-];
-
-function headerDefences(item: ParsedItemMeta) {
-  const values: [number, number, number, number] = [0, 0, 0, 0];
-  for (const { label, value } of item.properties ?? []) {
-    const index = defenceLabels.findIndex((pattern) => pattern.test(label));
-    const n = Number.parseFloat(value.replace(/[^\d.]/g, ""));
-    if (index >= 0 && Number.isFinite(n) && n > 0) values[index] = n;
-  }
-  return values.some(Boolean) ? values : undefined;
 }
 
 function captureWeapons(stage: BuildStageEntry, catalog: CatalogIndex | null) {
@@ -121,21 +103,17 @@ export async function switchWeapons(
     const ordered =
       (incoming.w1Index ?? 0) > (incoming.w2Index ?? Infinity) ? [...weapons].reverse() : weapons;
     for (const { hand, key, item, base, packets, decoded } of ordered) {
-      let override = incoming[`${key}ArmourOverride`];
       if (decoded && item) {
         build = replaceSlotItem(build, hand, bases, undefined, decoded);
-        const defences = headerDefences(item);
-        if (decoded.baseId && defences) {
-          override = [PAPER_SLOT_MAP.get(hand)!.engineSlot, decoded.baseId, defences];
-        }
       } else {
+        const override = incoming[`${key}ArmourOverride`];
+        if (override) (build.item_armour_overrides ??= []).push(override);
         if (base) {
           const equipped = (build.equipped_bases ??= []);
           equipped.splice(incoming[`${key}Index`] ?? equipped.length, 0, base);
         }
         if (packets?.length) (build.packets ??= []).push(...packets);
       }
-      if (override) (build.item_armour_overrides ??= []).push(override);
       if (incoming[hand]) slotItemIds[hand] = incoming[hand];
       else delete slotItemIds[hand];
       if (item?.rawText) slotItemTexts[hand] = item.rawText;

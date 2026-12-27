@@ -56,6 +56,8 @@ For a custom minion, supply `skill_types` to distinguish a companion from other 
 
 Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
 
+An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
+
 Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
 
 ### Plan passive paths and refunds

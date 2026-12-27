@@ -140,6 +140,16 @@ pub struct SupportSpec {
     pub packet: SourcePacket,
 }
 
+/// Equipped base and displayed armour, evasion, energy shield, block, then optional ward and quality.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArmourOverride(
+    pub SlotKind,
+    pub String,
+    pub [f64; 4],
+    #[serde(default)] pub f64,
+    #[serde(default)] pub f64,
+);
+
 /// Minimal complete build specification consumed by `Session`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -154,11 +164,13 @@ pub struct BuildSpec {
     pub base_armour: f64,
     pub base_evasion: f64,
     pub base_block_chance: f64,
-    pub item_armour_overrides: Vec<(SlotKind, String, [f64; 4])>,
+    pub item_armour_overrides: Vec<ArmourOverride>,
     #[serde(skip)]
     pub armour_movement_bp: i32,
     #[serde(skip)]
-    pub resolved_slot_defences: Vec<(SlotKind, String, [f64; 3])>,
+    pub base_ward: f64,
+    #[serde(skip)]
+    pub resolved_slots: usize,
     pub skip_base_implicits: bool,
     pub passive_attribute_choices: Vec<(u32, String)>,
     pub socketed_jewels: Vec<(u32, Vec<SourcePacket>)>,
@@ -253,7 +265,8 @@ impl Default for BuildSpec {
             base_block_chance: 0.0,
             item_armour_overrides: Vec::new(),
             armour_movement_bp: 0,
-            resolved_slot_defences: Vec::new(),
+            base_ward: 0.,
+            resolved_slots: 0,
             skip_base_implicits: false,
             passive_attribute_choices: Vec::new(),
             socketed_jewels: Vec::new(),
@@ -657,6 +670,7 @@ fn stage1_resolve(
         CoverageGate::default(),
         BTreeSet::new(),
     );
+    gate.modeled_slots = build.resolved_slots;
     // Required event windows span at least four seconds. A positive recent flag
     // proves the event, but an absent flag does not rule out an earlier use.
     let known = |key: &ScenarioVar| {
@@ -691,10 +705,7 @@ fn stage1_resolve(
                         build.minion.as_ref().is_some_and(|m| !m.is_secondary),
                         PKT_MINION,
                     )
-            } else if pkt.instance_id.0.starts_with("squire_")
-                || pkt.instance_id.0.starts_with("import_squire_")
-                || pkt.instance_id.0.starts_with("ui_slot:squire_")
-            {
+            } else if pkt.instance_id.is_squire() {
                 b(
                     build.minion.as_ref().is_some_and(|m| m.is_squire),
                     PKT_MINION,

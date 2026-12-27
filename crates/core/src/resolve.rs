@@ -1,7 +1,9 @@
 //! Pack-backed domain resolution: resolves `BuildSpec` references (`allocated_passives`,
-//! `equipped_bases`, `skill_level`, `scenario.enemy_level`) against an immutable `GamePack v3`.
+//! `equipped_bases`, `skill_level`, `scenario.enemy_level`) against an immutable `GamePack`.
 //! Any unknown ID, duplicate weapon slot, or missing primary scaling row is recorded explicitly
 //! as an `UnsupportedEntry` (fail-closed).
+
+pub(crate) mod equipment;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,18 +153,21 @@ pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
     }
 }
 
-pub(crate) fn attach_flask(
+pub(crate) fn attach_item(
     qualities: &mut BTreeMap<String, u16>,
     packets: &mut [SourcePacket],
-    base: &str,
+    base: &BaseItemRecord,
     quality: u16,
     charm: Option<(u8, Option<bool>)>,
 ) {
-    if quality > 0 && (charm.is_none() || packets.is_empty()) {
-        qualities.insert(base.to_owned(), quality);
+    if base.flask.is_none() && base.armour.is_none() && !base.id.contains("/Weapons/") {
+        return;
+    }
+    if base.flask.is_some() && quality > 0 && (charm.is_none() || packets.is_empty()) {
+        qualities.insert(base.id.clone(), quality);
     }
     for packet in packets {
-        packet.provenance.entity_id = base.to_owned();
+        packet.provenance.entity_id.clone_from(&base.id);
         packet.provenance.charm = charm.map(|(slot, unique)| crate::types::CharmSource {
             slot,
             quality,
@@ -199,24 +204,6 @@ impl UnsupLog for Vec<UnsupportedEntry> {
     fn log(&mut self, i: impl Into<String>, s: impl Into<String>, v: f64, r: impl Into<String>) {
         self.push(UnsupportedEntry::new(i, s, v, r));
     }
-}
-
-fn shield_local_slots(packets: &[SourcePacket]) -> impl Iterator<Item = &StatSlot> {
-    packets
-        .iter()
-        .filter(|p| {
-            matches!(
-                p.domain,
-                SourceDomain::Item {
-                    slot: SlotKind::Shield | SlotKind::WeaponOff,
-                    ..
-                } | SourceDomain::Clipboard {
-                    slot: SlotKind::Shield | SlotKind::WeaponOff,
-                    ..
-                }
-            )
-        })
-        .flat_map(|p| &p.slots)
 }
 
 pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
@@ -1270,6 +1257,7 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_equipped_bases(&mut self) {
         let pack = self.pack;
         let mut seen_weapon_slots = BTreeSet::new();
+        let mut gear = Vec::new();
 
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
             u.log0(format!("base:{i}:{b}"), b, r);
@@ -1313,33 +1301,8 @@ impl<'a> ResolveCtx<'a> {
                 fail_base(self.unsup, idx, base_id, "missing_flask_properties");
                 continue;
             }
-            let mut def = base.armour.map_or([0.0; 4], |a| {
-                self.out.armour_movement_bp = self
-                    .out
-                    .armour_movement_bp
-                    .saturating_add(a.movement_speed_bp);
-                [a.armour, a.evasion, a.energy_shield, a.block].map(|v| f64::from(v.max(0)))
-            });
-            let ov = self
-                .out
-                .item_armour_overrides
-                .iter()
-                .find_map(|(s, oid, v)| (*s == slot && oid == &base.id).then_some(*v));
-            if let Some(ov) = ov {
-                for (d, v) in def.iter_mut().zip(ov) {
-                    if v > 0.0 {
-                        *d = v;
-                    }
-                }
-            }
-            let [d0, d1, d2, eff_blk] = def;
-            if d0 + d1 + d2 > 0.0 {
-                self.out.base_armour += d0;
-                self.out.base_evasion += d1;
-                self.out.base_es += d2;
-                self.out
-                    .resolved_slot_defences
-                    .push((slot, base.id.clone(), [d0, d1, d2]));
+            if base.armour.is_some() || slot.is_weapon() {
+                gear.push((slot, base));
             }
             if base.req_str > 0
                 && slot == SlotKind::Armour
@@ -1349,34 +1312,6 @@ impl<'a> ResolveCtx<'a> {
             {
                 self.out.boots_gloves_helmet_req_str += f64::from(base.req_str);
             }
-            if eff_blk > 0.0 && matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) {
-                let shield_blk_override = self
-                    .out
-                    .packets
-                    .iter()
-                    .flat_map(|p| &p.slots)
-                    .find(|s| {
-                        s.stat_id == "block_chance_from_equipped_shield_is_%" && s.value > 0.0
-                    })
-                    .map(|s| s.value);
-                let final_blk = if let Some(ov_blk) = shield_blk_override {
-                    ov_blk
-                } else if ov.is_some_and(|v| v[3] > 0.0) {
-                    eff_blk
-                } else {
-                    let (mut f, mut i) = (0.0, 0.0);
-                    for s in shield_local_slots(&self.out.packets) {
-                        match s.stat_id.as_str() {
-                            "local_additional_block_chance_%" => f += s.value,
-                            "local_block_chance_+%" => i += s.value,
-                            _ => {}
-                        }
-                    }
-                    ((eff_blk + f) * (1.0 + i / 100.0).max(0.0)).floor()
-                };
-                self.out.base_block_chance = self.out.base_block_chance.max(final_blk);
-            }
-
             if let Some(wp) = base.weapon
                 && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff)
             {
@@ -1440,13 +1375,12 @@ impl<'a> ResolveCtx<'a> {
                     slots,
                     None,
                 );
-                if base.flask.is_some()
-                    && let Some(pkt) = self.out.packets.get_mut(start)
-                {
+                if let Some(pkt) = self.out.packets.get_mut(start) {
                     pkt.provenance.entity_id.clone_from(&base_id);
                 }
             }
         }
+        self.resolve_defences(&gear);
     }
 
     fn strip_gem_level_bonuses(&mut self) -> (i32, i32, i32) {
@@ -1678,31 +1612,12 @@ impl<'a> ResolveCtx<'a> {
                 if !out.equipped_bases.iter().any(|(s, id)| is_sh(*s, id)) {
                     out.weapons.clear();
                 } else {
-                    let mut sh_arm: f64 = out
-                        .resolved_slot_defences
-                        .iter()
-                        .filter(|(s, id, _)| is_sh(*s, id))
-                        .map(|(_, _, d)| d[0])
-                        .sum();
-                    if !out
+                    let sh_arm: f64 = out
                         .item_armour_overrides
                         .iter()
-                        .any(|(s, id, d)| is_sh(*s, id) && d[0] > 0.0)
-                    {
-                        let (mut lf, mut li) = (0.0, 0.0);
-                        for sl in shield_local_slots(&out.packets) {
-                            match sl.stat_id.as_str() {
-                                "local_base_physical_damage_reduction_rating"
-                                | "local_base_armour" => lf += sl.value,
-                                "local_physical_damage_reduction_rating_+%"
-                                | "local_armour_and_evasion_+%"
-                                | "local_armour_and_energy_shield_+%"
-                                | "local_armour_evasion_and_energy_shield_+%" => li += sl.value,
-                                _ => {}
-                            }
-                        }
-                        sh_arm = ((sh_arm + lf) * (1.0 + li / 100.0)).max(0.0);
-                    }
+                        .filter(|item| is_sh(item.0, &item.1))
+                        .map(|item| item.2[0])
+                        .sum();
                     let (s15, s5) = (
                         (sh_arm / 15.0).floor().max(0.0),
                         (sh_arm / 5.0).floor().max(0.0),

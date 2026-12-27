@@ -1,6 +1,6 @@
 import type { useBuild } from "./BuildProvider";
 import type { CatalogIndex, LocaleNameMaps } from "./catalog";
-import { detectModLocale, parseRawItemText, type ParsedItemMeta } from "./pobXmlMeta";
+import { detectModLocale, equipmentRolls, parseRawItemText, PROPERTY_RE, type ParsedItemMeta } from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -58,7 +58,7 @@ const clipboardRarity: Record<string, string> = {
   遺物: "RELIC",
 };
 const clipboardField =
-  /^(?:Item Class|Rarity|Quality(?: \([^)]+\))?|Armour|Evasion Rating|Energy Shield|Block Chance|Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|Weapon Range|Requirements|Level|Str|Dex|Int|Sockets|Item Level|物品类别|物品種類|护甲|護甲|闪避值|閃避值|能量护盾|能量護盾|需求|等[级級]|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
+  /^(?:Item Class|Rarity|Quality(?: \([^)]+\))?|Requirements|Level|Str|Dex|Int|Sockets|Item Level|物品类别|物品種類|需求|等[级級]|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
 
 export function parseEquipmentText(id: string, rawText: string) {
   const text = rawText
@@ -73,7 +73,7 @@ export function parseEquipmentText(id: string, rawText: string) {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !clipboardField.test(l));
+    .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l));
   item.title = lines.shift() ?? item.title;
   const named =
     item.rarity === "RARE" ||
@@ -196,8 +196,7 @@ export async function decodeEquipment(
     rawText: item.rawText,
     lines,
     locale,
-    quality: item.quality ?? 0,
-    unique: item.rarity === "UNIQUE",
+    ...equipmentRolls(item),
     ...resolveEquipmentLines(item, lines),
   };
 }
@@ -240,7 +239,7 @@ export function equipmentProbe(engine: Engine, { slot, item }: Change) {
     kind === "flask" || kind === "charm" ||
     shared ||
     build.import_unsupported?.some((e) => matchesSlotPacket(e.instance_id, slot, previous)) ||
-    (build.item_armour_overrides?.length ?? 0) !== (spec.item_armour_overrides?.length ?? 0) ||
+    [spec, build].some((b) => b.item_armour_overrides?.some(([s]) => s === kind)) ||
     [0, 1].some((i) => (spec.weapon_quality?.[i] ?? 0) !== (build.weapon_quality?.[i] ?? 0))
   )
     return { spec };

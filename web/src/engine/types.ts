@@ -427,6 +427,8 @@ export interface WeaponSpec {
   base_poison_dps?: number;
 }
 
+export type ArmourOverride = [SlotKind, string, [number, number, number, number], ward?: number, quality?: number];
+
 export interface BuildSpec {
   level: number;
   class_name?: string;
@@ -439,7 +441,7 @@ export interface BuildSpec {
   skip_base_implicits?: boolean;
   import_unsupported?: UnsupportedEntry[];
   equipped_bases?: Array<[SlotKind, string]>;
-  item_armour_overrides?: Array<[SlotKind, string, [number, number, number, number]]>;
+  item_armour_overrides?: ArmourOverride[];
   allocated_passives?: number[];
   passive_attribute_choices?: Array<[number, string]>;
   passive_variant_overrides?: Array<[number, number]>;

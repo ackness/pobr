@@ -3,14 +3,12 @@ import type { Locale } from "../i18n/types";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
 import { findItemBase, fitsSlot, parseEquipmentText } from "./equipment";
-import type { ParsedItemMeta } from "./pobXmlMeta";
+import { equipmentRolls, type ParsedItemMeta } from "./pobXmlMeta";
 import {
-  clearPaperSlotBase,
   cloneBuildSpec,
   replaceSlotItem,
   setHandWeaponQuality,
   setPaperSlotBase,
-  setPaperSlotPacket,
   type PaperSlotId,
 } from "./presets";
 import {
@@ -124,16 +122,7 @@ export function useEquipment(
         ) {
           slotItemTexts[paperSlot] = `Rarity: NORMAL\n${base?.name ?? baseId}\nImplicits: 0`;
         }
-        const build = baseId
-          ? setPaperSlotBase(
-              setPaperSlotPacket(stage.build, paperSlot, null, prevItemId),
-              paperSlot,
-              baseId,
-              catalog?.baseById,
-              undefined,
-              stage,
-            )
-          : clearPaperSlotBase(stage.build, paperSlot, catalog?.baseById, prevItemId, stage);
+        const build = setPaperSlotBase(stage.build, paperSlot, baseId, catalog?.baseById, prevItemId, stage);
         return {
           ...stage,
           slotItemIds,
@@ -182,7 +171,7 @@ export function useEquipment(
             rawText,
             slots,
             locale: itemLocale,
-            quality: parsedMeta.quality ?? 0,
+            ...equipmentRolls(parsedMeta),
             omitted,
           },
           stage,

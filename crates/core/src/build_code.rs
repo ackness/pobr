@@ -71,6 +71,7 @@ type ParsedPobConfig = (
 struct ItemHeaderInfo {
     unique: Option<bool>,
     def: [f64; 4],
+    ward: f64,
     spirit: f64,
     quality: f64,
     corrupted: bool,
@@ -291,7 +292,7 @@ pub(crate) fn import_build_xml(
         };
         let (mut hdr, mut dslot) = (extract_item_header_info(raw), slot);
         let mut is_wand = false;
-        let mut flask_base = None;
+        let mut equipped = None;
         if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
             corrupted_items += 1;
         }
@@ -309,26 +310,15 @@ pub(crate) fn import_build_xml(
                 if br.id.contains("/Wands/") {
                     is_wand = true;
                 }
-                if hdr.def.iter().sum::<f64>() > 0.0 {
-                    build
-                        .item_armour_overrides
-                        .push((slot, br.id.clone(), hdr.def));
-                }
-                if slot == SlotKind::WeaponOff {
-                    dslot = [
-                        ("/Quivers/", SlotKind::Quiver),
-                        ("/Shields/", SlotKind::Shield),
-                        ("/Foci/", SlotKind::Armour),
-                        ("/Focii/", SlotKind::Armour),
-                        ("/Sceptres/", SlotKind::Jewellery),
-                    ]
-                    .into_iter()
-                    .find_map(|(k, s)| br.id.contains(k).then_some(s))
-                    .unwrap_or(slot);
-                }
-                if matches!(slot, SlotKind::Flask | SlotKind::Charm) {
-                    flask_base = Some(br.id.as_str());
-                }
+                equipped = Some(br);
+                dslot = br.mod_slot(slot);
+                br.record_defences(
+                    &mut build.item_armour_overrides,
+                    slot,
+                    hdr.def,
+                    hdr.ward,
+                    hdr.quality,
+                );
                 build.equipped_bases.push((slot, br.id.clone()));
                 if slot == SlotKind::Flask && active_flasks.contains(&id) {
                     build.scenario.conditions.insert(ConditionKey::DuringFlask);
@@ -387,13 +377,15 @@ pub(crate) fn import_build_xml(
                 &mut build.radius_jewel_grants,
             ),
         )?;
-        if let Some(base) = flask_base {
-            crate::resolve::attach_flask(
+        if let Some(base) = equipped {
+            crate::resolve::attach_item(
                 &mut build.flask_quality,
                 &mut build.packets[pkt_start..],
                 base,
                 hdr.quality as u16,
-                position.map(|pos| (pos, hdr.unique)),
+                position
+                    .filter(|_| slot == SlotKind::Charm)
+                    .map(|pos| (pos, hdr.unique)),
             );
         }
         let pkt_end = build.packets.len();
@@ -821,8 +813,9 @@ impl<'a> ItemDecodeSink<'a> {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
                     if let Some((h, _)) = item {
-                        cand.slots
-                            .retain(|s| !is_redundant_local_armour_stat(&s.stat_id, h));
+                        cand.slots.retain(|s| {
+                            !is_redundant_local_header_stat(&s.stat_id, h.def, h.spirit)
+                        });
                     }
                     self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots);
                     continue;
@@ -1025,22 +1018,9 @@ impl<'a> ItemDecodeSink<'a> {
 }
 
 pub(crate) fn is_redundant_local_header_stat(s: &str, def: [f64; 4], spirit: f64) -> bool {
-    const RULES: [&str; 4] = [
-        "physical_damage_reduction_rating|local_base_armour|armour_and_|armour_evasion_",
-        "evasion_rating|local_base_evasion|evasion_and_|armour_and_evasion|armour_evasion_",
-        "local_energy_shield|_and_energy_shield",
-        "local_block_chance|local_additional_block_chance",
-    ];
-    s.starts_with("local_")
-        && ((spirit > 0.0 && matches!(s, "local_spirit_+%" | "local_spirit"))
-            || RULES
-                .iter()
-                .enumerate()
-                .any(|(i, ks)| def[i] > 0.0 && ks.split('|').any(|k| s.contains(k))))
-}
-
-fn is_redundant_local_armour_stat(s: &str, h: &ItemHeaderInfo) -> bool {
-    is_redundant_local_header_stat(s, h.def, h.spirit)
+    (spirit > 0. && matches!(s, "local_spirit_+%" | "local_spirit"))
+        || crate::resolve::equipment::channels(s)
+            .is_some_and(|fields| fields.iter().all(|&i| def.get(i).is_some_and(|&v| v > 0.)))
 }
 
 type SlotSpec = (
@@ -1560,6 +1540,7 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Evasion Rating" | "Evasion" => info.def[1] = parse_val(v),
             "Energy Shield" => info.def[2] = parse_val(v),
             "Block Chance" => info.def[3] = parse_val(v),
+            "Ward" | "Runic Ward" => info.ward = parse_val(v),
             "Spirit" => info.spirit = parse_val(v),
             "Rarity" => {
                 info.unique = match v {

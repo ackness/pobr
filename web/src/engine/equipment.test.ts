@@ -201,6 +201,20 @@ describe("equipment comparison", () => {
     expect(spec.weapon_quality).toEqual([0, 22]);
     expect(spec.item_armour_overrides).toEqual([]);
   });
+  test("pasted defences replace equally sized overrides in every locale", async () => {
+    const id = "Metadata/Items/Armours/Shields/FourShieldStr6EndgameVerisium";
+    for (const [armour, ward] of [["Armour", "Runic Ward"], ["护甲", "符文结界"], ["護甲", "符文保護"]]) {
+      const raw = `Rarity: NORMAL\nShield\n--------\nQuality: +20%\n${armour}：360\n${ward}: 156\n--------`;
+      const parsed = parseEquipmentText("2", raw);
+      const ctx = engine({ ...createBlankBuild(), equipped_bases: [["weapon_off", id]],
+        item_armour_overrides: [["weapon_off", id, [100, 0, 0, 0]]] });
+      const item = await decodeEquipment(ctx, "weapon2", parsed, id, "en");
+      const { spec, patches } = equipmentProbe(ctx, { slot: "weapon2", item });
+      expect(patches).toBeUndefined();
+      expect(spec.item_armour_overrides).toEqual([["weapon_off", id, [360, 0, 0, 0], 156, 20]]);
+      expect(item.omitted).toBe(0);
+    }
+  });
   test("a late swap cannot overwrite an edit and both weapon sets round trip intact", async () => {
     const build = createBlankBuild();
     build.equipped_bases = [
