@@ -79,6 +79,12 @@ fn main() -> std::process::ExitCode {
 }
 
 fn dispatch(raw_args: &[String]) -> Result<(), CliErr> {
+    if let [arg] = raw_args
+        && matches!(arg.as_str(), "--version" | "-V")
+    {
+        println!("pobr {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let mut g = args::parse(raw_args)?;
     if matches!(g.command, "" | "--skill") {
         return skill::render_skill(&g);
@@ -163,8 +169,10 @@ fn cmd_doctor(g: &Options) -> Result<(), CliErr> {
     let pack = load_pack(g)?.map(|p| p.meta);
     let single = reg.single_count();
     let multi = reg.multi_count();
+    let version = env!("CARGO_PKG_VERSION");
     let report = json!({
         "status": "ok",
+        "version": version,
         "single_bindings": single,
         "multi_bindings": multi,
         "pack": pack,
@@ -172,7 +180,7 @@ fn cmd_doctor(g: &Options) -> Result<(), CliErr> {
     g.emit(&report, || {
         let patch = pack.as_ref().map_or("none", |m| m.game_patch.as_str());
         format!(
-            "status: ok\nsingle_bindings: {single}\nmulti_bindings: {multi}\npack_patch: {patch}\n"
+            "status: ok\nversion: {version}\nsingle_bindings: {single}\nmulti_bindings: {multi}\npack_patch: {patch}\n"
         )
     })
 }

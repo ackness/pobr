@@ -31,6 +31,7 @@ const TOPICS: &[(&str, &str)] = &[
 Run pobr --skill list, pobr --skill <topic> or pobr <command> --help.
 Try pobr --skill session | pobr serve --stdio for an offline example.
 
+  --version    Print the CLI version
   doctor       Check rules and an optional --pack game-pack.json
   calc         Evaluate a build with --metrics combined_dps,max_life
   what-if      Compare a --patch with the unchanged baseline

@@ -107,6 +107,12 @@ fn evaluates_partial_build_with_global_options_before_or_after_command() {
 
 #[test]
 fn discovers_help_and_bounds_machine_output() {
+    let doctor = parse(stdout(&["doctor", "--json"]));
+    assert_eq!(doctor["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        stdout(&["--version"]).trim(),
+        format!("pobr {}", env!("CARGO_PKG_VERSION"))
+    );
     let list = parse(stdout(&["--json", "--skill", "list", "--compact"]));
     for topic in ["verify", "plan", "decode-item", "import-code", "serve"] {
         assert!(list["topics"].as_array().unwrap().contains(&json!(topic)));
