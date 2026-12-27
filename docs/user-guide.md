@@ -30,7 +30,7 @@ In **Compare**, choose a saved stage or pin the current results. The table shows
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 
-In **Tree → Jewels**, select a radius jewel. Violet circles show equipped ranges. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.
+In **Tree → Jewels**, select a radius jewel. Violet circles show equipped ranges. The engine and the tree use the same client radii, including radius upgrades. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.
 
 In **Config**, choose a preset or edit the enemy stats. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
 

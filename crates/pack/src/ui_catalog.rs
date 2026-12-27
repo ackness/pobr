@@ -129,6 +129,7 @@ pub struct UiCatalog {
     pub stolen_mods: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jewel_slots: Vec<(u32, u32)>,
+    pub jewel_radii: BTreeMap<String, [u16; 3]>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -507,6 +508,7 @@ pub(crate) fn compile_ui_catalog_from_zip(
             .map(|m| m.id.clone())
             .collect(),
         jewel_slots: pack.jewel_slots.clone(),
+        jewel_radii: pack.jewel_radii.clone(),
     })
 }
 

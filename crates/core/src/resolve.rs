@@ -800,6 +800,14 @@ impl BuffBonus<'_> {
     }
 }
 
+pub(crate) fn jewel_effect(stat: &str) -> Option<bool> {
+    match stat {
+        "local_jewel_notable_passive_in_radius_effect_+%" => Some(true),
+        "local_jewel_small_passive_in_radius_effect_+%" => Some(false),
+        _ => None,
+    }
+}
+
 pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
     let mut sum = 0.0_f64;
     packets.retain_mut(|pkt| {
@@ -1115,11 +1123,9 @@ impl<'a> ResolveCtx<'a> {
                 missing(self.unsup);
                 continue;
             };
-            let scales = matches!(
-                sid.as_str(),
-                "local_jewel_notable_passive_in_radius_effect_+%"
-                    | "local_jewel_small_passive_in_radius_effect_+%"
-            );
+            let scope = jewel_effect(sid);
+            let scales = scope.is_some();
+            let notable_only = scope.unwrap_or(notable_only);
             let mut count = 0u32;
             let mut incomplete = false;
             for &gid in &unique {
@@ -1152,6 +1158,8 @@ impl<'a> ResolveCtx<'a> {
             }
             if incomplete {
                 missing(self.unsup);
+            } else if scales {
+                self.out.resolved_slots += 1;
             }
             if count > 0 {
                 rj_slots.push(global_slot(sid, val * f64::from(count)));

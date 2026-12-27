@@ -558,4 +558,5 @@ export interface UiCatalog {
   minions: UiMinionEntry[];
   stolen_mods?: string[];
   jewel_slots?: [number, number][];
+  jewel_radii?: Record<string, [radius: number, inner: number, outer: number]>;
 }

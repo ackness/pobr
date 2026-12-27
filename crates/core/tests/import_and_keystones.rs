@@ -2143,6 +2143,19 @@ Implicits: 0
         imp.build.import_unsupported
     );
     assert_eq!(imp.build.radius_jewel_grants.len(), 1);
+    let upgraded = xml.replace("Radius: Small\nImplicits: 0",
+        "Radius: Small\nImplicits: 0\nUpgrades Radius to Medium\n22% increased Effect of Notable Passive Skills in Radius");
+    let jewel = import_xml(&upgraded, &pack, &dec).build;
+    let implicit = import_xml(&upgraded.replace("Radius: Small\n", ""), &pack, &dec);
+    assert_eq!(
+        implicit.build.radius_jewel_grants,
+        jewel.radius_jewel_grants
+    );
+    assert_eq!(jewel.radius_jewel_grants.len(), 2);
+    assert!(jewel.radius_jewel_grants.iter().all(|g| g.1 == 966));
+    let upgraded = eval_pack(&pack, jewel, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&upgraded, "local_jewel_display_radius_change");
+    assert_no_unsupported_stat(&upgraded, "local_jewel_notable_passive_in_radius_effect_+%");
     for condition in [
         ConditionKey::DuringFlask,
         ConditionKey::UsedLifeFlaskRecently,

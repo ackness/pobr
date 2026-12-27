@@ -536,11 +536,6 @@ fn compile_game_pack_inner(
     let csd = collect_csd_records(&csd_doc, None);
 
     let named_grants = compile_named_grants(&member_bytes[consumed[17]], &stat_by_row)?;
-    let jewel_slots = compile_jewel_slots(
-        zip,
-        root_manifest,
-        &member_bytes["facts/tables/PassiveSkills.json"],
-    )?;
     let (gem_effects, mut grants) = compile_gem_effects(
         zip,
         root_manifest,
@@ -589,9 +584,16 @@ fn compile_game_pack_inner(
         monster_varieties: compiled_domains.monster_varieties,
         minion_level_scaling: compiled_domains.minion_level_scaling,
         named_grants,
-        jewel_slots,
+        jewel_slots: Vec::new(),
+        jewel_radii: BTreeMap::new(),
         gem_effects,
     };
+    compile_jewels(
+        &mut pack,
+        zip,
+        root_manifest,
+        &member_bytes["facts/tables/PassiveSkills.json"],
+    )?;
     pack.sort_for_lookup();
     for set in pack.skill_sets.iter().filter(|s| s.socket_level_cap != 0) {
         let granted = set
@@ -946,6 +948,26 @@ fn compile_named_grants(
 struct PassiveTreeSuppDoc {
     #[serde(rename = "PassiveJewelSlots", default)]
     passive_jewel_slots: Option<TableDoc<JewelSlotRow>>,
+    #[serde(rename = "PassiveJewelRadii")]
+    radii: TableDoc<JewelRadiusRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct JewelRadiusRow {
+    #[serde(rename = "ID")]
+    id: String,
+    radius: u16,
+    ring_inner_radius: u16,
+    ring_outer_radius: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct GameConstant {
+    id: String,
+    value: i32,
+    divisor: i32,
 }
 
 #[derive(Deserialize)]
@@ -960,33 +982,56 @@ struct PassiveGraphIdRow {
     graph_id: u32,
 }
 
-fn compile_jewel_slots(
+fn compile_jewels(
+    pack: &mut GamePack,
     zip: &SafeZip,
     manifest: &RootManifest,
     passive_skills_bytes: &[u8],
-) -> Result<Vec<(u32, u32)>, String> {
+) -> Result<(), String> {
     const PATH: &str = "passive-tree/supplement/tables.json";
     if !manifest.files.contains_key(PATH) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let doc: PassiveTreeSuppDoc = verified_json(zip, manifest, PATH)?;
+    let constants: TableDoc<GameConstant> =
+        verified_json(zip, manifest, "facts/tables/GameConstants.json")?;
+    let scale = constants
+        .rows
+        .into_iter()
+        .map(|r| r.values)
+        .find(|c| c.id == "PassiveTreeJewelDistanceMultiplier" && c.divisor > 0 && c.value > 0)
+        .ok_or("missing jewel distance multiplier")?;
+    let project = |raw| {
+        let v = i64::from(raw) * i64::from(scale.value) / i64::from(scale.divisor);
+        u16::try_from(v).map_err(|_| "jewel distance out of range")
+    };
+    for r in doc.radii.rows {
+        let v = r.values;
+        let size = [
+            project(v.radius)?,
+            project(v.ring_inner_radius)?,
+            project(v.ring_outer_radius)?,
+        ];
+        if size[0] == 0 || size[1] >= size[2] || pack.jewel_radii.insert(v.id, size).is_some() {
+            return Err(format!("invalid jewel radius row {}", r.row));
+        }
+    }
     let Some(slots_table) = doc.passive_jewel_slots else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     let ps_table: TableDoc<PassiveGraphIdRow> = serde_json::from_slice(passive_skills_bytes)
         .map_err(|e| format!("parse PassiveSkills.json for jewel slots: {e}"))?;
     let ps_by_row: BTreeMap<usize, u32> = ps_table.index(|v| v.graph_id);
-    let mut out = Vec::new();
     for r in slots_table.rows {
         if let Some(pk) = r.values.slot
             && let Some(&gid) = ps_by_row.get(&pk)
             && gid > 0
         {
-            out.push((r.row as u32, gid));
+            pack.jewel_slots.push((r.row as u32, gid));
         }
     }
-    out.sort_unstable();
-    Ok(out)
+    pack.jewel_slots.sort_unstable();
+    Ok(())
 }
 
 #[derive(Deserialize)]

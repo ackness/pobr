@@ -73,7 +73,7 @@ struct ItemHeaderInfo {
     selected_variant: Option<u32>,
     runes: Vec<String>,
     socket_class: Option<u16>,
-    radius: u16,
+    radius: String,
 }
 
 const ITEM_HEADER_KEYS: &str = concat!(
@@ -570,7 +570,7 @@ pub(crate) fn import_build_xml(
         ) else {
             continue;
         };
-        let hdr = extract_item_header_info(raw);
+        let mut hdr = extract_item_header_info(raw);
         if hdr.corrupted {
             corrupted_items += 1;
         }
@@ -584,6 +584,14 @@ pub(crate) fn import_build_xml(
                 continue;
             };
             jewel_base_name = Some(br.name.as_str());
+            if hdr.radius.is_empty()
+                && br
+                    .implicit_mods
+                    .iter()
+                    .any(|id| id == "JewelRadiusImplicit")
+            {
+                hdr.radius = "Small".into();
+            }
         }
         record_jewel_color(raw, jewel_base_name);
         let mut gids = Vec::new();
@@ -840,6 +848,7 @@ impl<'a> ItemDecodeSink<'a> {
             slot,
             is_local_section: false,
         };
+        let grant_start = radius_grants.len();
         let mut lines: Vec<_> = runes.iter().map(String::as_str).collect();
         if let Some(pack) = self.pack {
             let (has_sl, main_sn, dec_ref) =
@@ -922,7 +931,7 @@ impl<'a> ItemDecodeSink<'a> {
                 {
                     // Audited non-combat crafting/flavor/dodge-roll item metadata.
                 } else if let Some(nid) = socket_node
-                    && hdr.radius > 0
+                    && let Some(&[radius, ..]) = pack.jewel_radii.get(&hdr.radius)
                     && let Some((notable_only, rest)) = t
                         .strip_prefix("Notable Passive Skills in Radius also grant ")
                         .map(|r| (true, r))
@@ -936,7 +945,7 @@ impl<'a> ItemDecodeSink<'a> {
                     && let LineDecode::Resolved(cand) = decoded.remove(0)
                 {
                     for s in cand.slots {
-                        radius_grants.push((nid, hdr.radius, notable_only, s.stat_id, s.value));
+                        radius_grants.push((nid, radius, notable_only, s.stat_id, s.value));
                     }
                 } else {
                     lines.push(line);
@@ -970,17 +979,40 @@ impl<'a> ItemDecodeSink<'a> {
             Some((hdr, runes.len())),
             out_packets,
         )?;
-        if let Some(nid) = socket_node
-            && hdr.radius > 0
-        {
-            for p in &out_packets[out_start..] {
-                for s in &p.slots {
-                    if s.stat_id == "local_jewel_notable_passive_in_radius_effect_+%" {
-                        radius_grants.push((nid, hdr.radius, true, s.stat_id.clone(), s.value));
-                    } else if s.stat_id == "local_jewel_small_passive_in_radius_effect_+%" {
-                        radius_grants.push((nid, hdr.radius, false, s.stat_id.clone(), s.value));
+        if let (Some(nid), Some(pack)) = (socket_node, self.pack) {
+            let packets = &mut out_packets[out_start..];
+            let mut changes = packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .filter(|s| s.stat_id == "local_jewel_display_radius_change");
+            let upgrade = match (changes.next().map(|s| s.value), changes.next()) {
+                (Some(1.), None) => Some("Medium"),
+                (Some(2.), None) => Some("Large"),
+                (Some(3.), None) => Some("VeryLarge"),
+                _ => None,
+            };
+            if let Some(&[radius, ..]) = pack.jewel_radii.get(upgrade.unwrap_or(&hdr.radius)) {
+                for p in &mut *packets {
+                    p.slots.retain(|s| {
+                        let Some(notable) = crate::resolve::jewel_effect(&s.stat_id) else {
+                            return true;
+                        };
+                        radius_grants.push((nid, radius, notable, s.stat_id.clone(), s.value));
+                        false
+                    });
+                }
+                if radius_grants.len() > grant_start {
+                    for g in &mut radius_grants[grant_start..] {
+                        g.1 = radius;
+                    }
+                    if upgrade.is_some() {
+                        for p in packets {
+                            p.slots
+                                .retain(|s| s.stat_id != "local_jewel_display_radius_change");
+                        }
                     }
                 }
+                out_packets.retain(|p| !p.slots.is_empty());
             }
         }
         Ok(())
@@ -1259,15 +1291,7 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Catalyst" => info.catalyst = v.to_ascii_lowercase(),
             "CatalystQuality" => info.catalyst_quality = parse_val(v),
             "Selected Variant" => info.selected_variant = v.parse().ok(),
-            "Radius" => {
-                info.radius = match v {
-                    "Small" => 840,
-                    "Medium" => 1092,
-                    "Large" => 1260,
-                    "Very Large" => 1512,
-                    _ => 0,
-                };
-            }
+            "Radius" => info.radius = v.replace(' ', ""),
             "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
                 info.runes.push(v.to_owned())
             }

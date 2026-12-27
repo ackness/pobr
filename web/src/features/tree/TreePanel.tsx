@@ -272,7 +272,7 @@ export function TreePanel() {
     for (const socket of sockets) {
       const item = filledSockets.get(socket.id);
       if (!catalog || !item) continue;
-      const area = jewelCircle(socket, item.rawText, catalog.raw.passives, displayPacks);
+      const area = jewelCircle(socket, item.rawText, catalog.raw, displayPacks);
       if (area) areas.set(socket.id, area);
     }
     return areas;
