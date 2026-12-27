@@ -74,7 +74,10 @@ impl super::ModView<'_> {
             * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::DOT | TagMask::FIRE);
         (
             dps,
-            rules.base_ignite_duration * self.mult(ModKey::AilmentDuration, tag) / speed,
+            rules.base_ignite_duration
+                * self.mult(ModKey::AilmentDuration, tag)
+                * self.snap.debuff_duration
+                / speed,
         )
     }
 
@@ -161,7 +164,9 @@ impl super::ModView<'_> {
             } else {
                 kind | T::AILMENT | T::NON_DAMAGING_AILMENT
             };
-            let seconds = base * self.mult(ModKey::AilmentDuration, ctx | duration);
+            let seconds = base
+                * self.mult(ModKey::AilmentDuration, ctx | duration)
+                * self.snap.debuff_duration;
             row.insert(format!("{label}_buildup_mult"), factor);
             row.insert(format!("{label}_buildup_hit"), damage * factor / 100.);
             row.insert(format!("{label}_duration_seconds"), seconds);
@@ -279,13 +284,15 @@ pub(super) fn compute_ailments_dot(
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
     let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
-    let duration = |base: f64, tags| (base * p.mult(ModKey::AilmentDuration, tags)).max(0.);
-    let poison_dur = if flag(FlagId::PoisonUsesSkillDuration) {
+    let duration =
+        |base: f64, tags| base * p.mult(ModKey::AilmentDuration, tags) * snap.debuff_duration;
+    let poison_base = if flag(FlagId::PoisonUsesSkillDuration) {
         let (_, inc, more, _) = p.agg(ModKey::SkillDuration, psn_ctx);
         c.base_poison_duration * p.mult_with_inc(ModKey::AilmentDuration, psn_ctx, inc) * more
     } else {
-        duration(c.base_poison_duration, psn_ctx)
+        c.base_poison_duration * p.mult(ModKey::AilmentDuration, psn_ctx)
     } / psn_f;
+    let poison_dur = poison_base * snap.debuff_duration;
     let bleed_duration = duration(c.base_bleeding_duration, bld_ctx) / bld_f;
     let ignite_duration = duration(c.base_ignite_duration, ign_ctx) / ign_f;
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
@@ -345,8 +352,9 @@ pub(super) fn compute_ailments_dot(
                 let avg_flam = flam_nc * (1.0 - crit_on_hit) + flam_cr * crit_on_hit;
                 let eff_aps = build.hit_rate_override.unwrap_or(hand_aps);
                 let hit_rate = h.hit.hit_chance * eff_aps * hits.shotgun_mult.max(1.0);
-                let other_flam =
-                    avg_flam * (hit_rate * c.base_flammability_duration - 1.0).max(0.0);
+                let other_flam = avg_flam
+                    * (hit_rate * c.base_flammability_duration * snap.debuff_duration - 1.0)
+                        .max(0.0);
                 let ch_nc = chance(flam_nc + other_flam);
                 let ch_cr = chance(flam_cr + other_flam);
                 let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
@@ -527,7 +535,7 @@ pub(super) fn compute_ailments_dot(
         poison_dps: psn_cap_best + psn_uncapped,
         poison_chance: eff_poison_ch,
         poison_per_application,
-        poison_duration: poison_dur,
+        poison_duration: poison_base,
         shock_effect: shk_eff,
         shock_chance: shk_ch,
         chaos_dot_dps,

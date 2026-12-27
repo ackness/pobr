@@ -2147,6 +2147,7 @@ export const messages = {
   "local.ancestral_effect_mult": ["Ancestral Boost effect", "先祖加持效果", "先祖強化效果"],
   "local.ancestral_echoes": ["Ancestral echoes", "先祖回响次数", "先祖迴響次數"],
   "local.echo_chance_pct": ["Echo chance", "回响几率", "迴響機率"],
+  "local.curse_limit": ["Curse limit", "诅咒数量上限", "詛咒數量上限"],
   "local.curse_zone_limit": ["Cursed Ground limit", "诅咒地面数量上限", "詛咒地面數量上限"],
   "local.curse_delay_mult": ["Curse delay multiplier", "诅咒延迟倍率", "詛咒延遲倍率"],
   "local.curse_delay_seconds": ["Curse delay (s)", "诅咒延迟（秒）", "詛咒延遲（秒）"],

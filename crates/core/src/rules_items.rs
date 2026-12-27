@@ -369,7 +369,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("exposure_effect_+%", K::ExposureEffect, INC, TM::NONE),
         ("curse_effect_+%", K::BuffEffect, INC, TM::CURSE),
         ("unique_jewel_curse_duration_+%_final", K::SkillDuration, MORE, TM::CURSE),
-        ("number_of_additional_curses_allowed", K::Unmodeled, FLAT, TM::CURSE),
+        ("number_of_additional_curses_allowed", K::CurseLimit, FLAT, TM::CURSE),
         ("curse_delay_+%", K::CurseDelay, INC, TM::CURSE),
         ("mark_effect_+%", K::MarkEffect, INC, TM::MARK),
         ("mark_use_speed_+%", K::Speed, INC, TM::MARK),
@@ -516,6 +516,10 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("you_count_as_low_life", K::Flag(F::AlwaysLowLife), FLAG, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, FLAT, TM::CHILL),
     ])?;
+    reg.register_single("base_elemental_status_ailment_duration_+%", vec![EffectOp::Mod {
+        target: T::Player, key: K::AilmentDuration, mode: M::Inc, unit: U::PercentPoints,
+        req: TM::AILMENT, exc: TM::BLEED | TM::POISON, expr: ValueExpr::Slot(0), tags: vec![],
+    }])?;
     reg.register_single("mana_reservation_efficiency_-2%_per_1", vec![EffectOp::Mod { target: T::Player, key: K::Unmodeled, mode: M::Inc, unit: U::PercentPoints, req: TM::NONE, exc: TM::NONE, expr: ValueExpr::Scale { slot: 0, factor: -2.0 }, tags: vec![] }])?;
     reg.register_single("max_fortification_+1_per_5", vec![EffectOp::Mod { target: T::Player, key: K::PhysDamageReduction, mode: M::Cap, unit: U::Flat, req: TM::NONE, exc: TM::NONE, expr: ValueExpr::Scale { slot: 0, factor: 0.2 }, tags: vec![] }])
 }

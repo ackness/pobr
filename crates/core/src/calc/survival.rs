@@ -183,6 +183,19 @@ pub(super) fn evaluate_survival(
     {
         snap.conditions.insert(ConditionKey::Onslaught);
     }
+    let v = mods.view(TargetSel::Player, &snap);
+    let ground = v.flag(F::ConsecratedGround, none);
+    let immune = v.flag(F::CurseImmune, none);
+    let despair = !immune && v.flag(F::SelfDespair, none);
+    let curse_effect_on_self = if immune {
+        0.
+    } else {
+        100. * v.mult_with_inc(K::CurseEffectOnSelf, none, if ground { -50. } else { 0. })
+    };
+    let curses = crate::ScenarioVar::SelfCurses;
+    if immune || despair && snap.var(curses) < 1. {
+        snap.vars.insert(curses, f64::from(despair));
+    }
     settle_enemy(&mut snap, mods);
     let v0 = mods.view(TargetSel::Player, &snap);
     let [
@@ -409,6 +422,10 @@ pub(super) fn evaluate_survival(
         }
         let ctx = TM::damage_ctx(dt);
         let mut r = v.eval(K::Resist, ctx, if dt != D::Chaos { penalty } else { 0.0 });
+        if dt == D::Chaos && despair {
+            // Unlevelled Despair lowers chaos resistance by 30 percentage points.
+            r -= (0.30 * curse_effect_on_self).floor();
+        }
         if dt == D::Chaos && v.flag(F::ChaosResistDoubled, none) {
             r *= 2.0;
         }
@@ -628,7 +645,6 @@ pub(super) fn evaluate_survival(
     let as_to_life = v.flag(F::ArcaneSurgeToLifeRegen, none);
     let life_as_mult = if as_to_life { as_mult } else { 1.0 };
     let mana_as_mult = if as_to_life { 1.0 } else { as_mult };
-    let ground = v.flag(F::ConsecratedGround, none);
     let regen_pct = v.eval(K::LifeRegenPct, none, if ground { 5. } else { 0. });
     let net_life_per_second = (v.eval(K::LifeRegen, none, 0.0)
         + max_life * (regen_pct / 100.0) * v.mult(K::LifeRegen, none))
@@ -762,8 +778,6 @@ pub(super) fn evaluate_survival(
         } else {
             0.0
         };
-    let curse_effect_on_self =
-        100. * vu.mult_with_inc(K::CurseEffectOnSelf, none, if ground { -50. } else { 0. });
     let remnant_effect_mult = 100.0 * vu.mult(K::RemnantEffect, none);
     let mana_remnant_gain =
         vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0) * (remnant_effect_mult / 100.0);
@@ -834,7 +848,17 @@ pub(super) fn evaluate_survival(
 // A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
 fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
+    // Slowing a target's timers by 75% quadruples elapsed duration.
+    snap.debuff_duration = mods
+        .view(TargetSel::Enemy, snap)
+        .mult(K::EnemyExpiry, T::NONE)
+        .max(0.25)
+        .recip();
     let p = mods.view(TargetSel::Player, snap);
+    let limit = crate::resolve::curse_limit(
+        p.base(K::CurseLimit, T::CURSE),
+        p.flag(F::HexMaster, T::NONE),
+    );
     if snap.has_cond(C::EnemyArmourBroken) {
         let types = [T::FIRE, T::COLD, T::LIGHTNING, T::CHAOS]
             .into_iter()
@@ -853,7 +877,8 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     let radius = super::area_radius(40., p.presence_area());
     let wasting = p.flag(F::WastingOnHit, T::NONE);
     let penalty = 50. * p.mult(K::BuffEffect, T::WASTING).max(0.);
-    let active = wasting && snap.within(V::SecondsSinceHitOnTarget, 6.);
+    let wasting_time = 6. * snap.debuff_duration;
+    let active = wasting && snap.within(V::SecondsSinceHitOnTarget, wasting_time);
     // Undistanced encounters use the in-Presence target. Distance overrides that assumption.
     snap.set_condition(
         C::EnemyInPresence,
@@ -870,7 +895,7 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
         snap.vars.insert(V::WitheredStacks, 1.);
     }
     let p = mods.view(TargetSel::Player, snap);
-    let blind = 4. * p.mult(K::BuffDuration, T::BLIND);
+    let blind = 4. * p.mult(K::BuffDuration, T::BLIND) * snap.debuff_duration;
     let hinder = if snap.has_cond(C::EnemyHindered) || p.flag(F::EnemyHindered, T::NONE) {
         30.
     } else {
@@ -915,6 +940,9 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
         snap.intimidate_pct = intimidate;
     }
     let row = &mut snap.skill_use;
+    if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
+        row.insert("curse_limit".into(), limit as f64);
+    }
     if collect {
         row.insert("stealth_pickup_radius_m".into(), radius);
     }
@@ -925,7 +953,7 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
         row.insert("hinder_slow_pct".into(), hinder);
     }
     if wasting {
-        row.insert("abyssal_wasting_seconds".into(), 6.);
+        row.insert("abyssal_wasting_seconds".into(), wasting_time);
         row.insert("abyssal_wasting_regen_reduction_pct".into(), penalty);
     }
     if cannot_inflict {

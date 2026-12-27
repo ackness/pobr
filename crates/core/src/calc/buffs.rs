@@ -386,7 +386,7 @@ impl BuffInput {
         if let Some(base) = self.slower_expiry {
             put(
                 "slower_expiry_pct",
-                (base * (1. + l.curse_inc / 100.)).floor(),
+                (base * (1. + l.curse_inc / 100.)).floor().clamp(0., 75.),
             );
         }
         if l.no_elemental_ailments {

@@ -345,6 +345,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("keystone_unwavering_stance", F::UnwaveringStance),
         ("keystone_zealots_oath", F::ZealotsOath),
         ("keystone_hex_master", F::HexMaster),
+        ("unique_no_curse_delay", F::NoCurseDelay),
+        ("you_are_cursed_with_despair", F::SelfDespair),
+        ("immune_to_curses", F::CurseImmune),
         ("keystone_avatar_of_fire", F::AvatarOfFire),
         ("chaos_damage_resistance_is_doubled", F::ChaosResistDoubled),
         ("arrow_speed_additive_modifiers_also_apply_to_bow_damage", F::ArrowSpeedToBowDamage),
@@ -416,6 +419,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("elemental_damage_+%_if_enemy_ignited_recently", K::Damage, INC, TM::ELEM, C::IgnitedEnemyRecently),
         ("elemental_damage_+%_if_enemy_shocked_recently", K::Damage, INC, TM::ELEM, C::ShockedEnemyRecently),
         ("empowered_attack_damage_+%", K::Damage, INC, TM::ATTACK, C::EmpoweredAttack),
+        ("enemies_cursed_by_you_have_life_regeneration_rate_+%", K::EnemyLifeRegen, INC, TM::NONE, C::EnemyCursedByYou),
         ("damage_+%_to_rare_and_unique_enemies", K::Damage, INC, TM::NONE, C::EnemyRareOrUnique),
         ("attack_damage_+%_vs_rare_or_unique_enemy", K::Damage, INC, TM::ATTACK, C::EnemyRareOrUnique),
         ("ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final", K::Damage, MORE, TM::NONE, C::EnemyRareOrUnique),
@@ -520,29 +524,15 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![Tag::per_var(V::WitheredStacks, 1.)],
         )],
     )?;
-    reg.register_single(
-        "enemies_damage_taken_+%_while_cursed",
-        vec![mc(
-            T::Enemy,
-            K::EnemyDamageTaken,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            C::EnemyCursed,
-        )],
-    )?;
-    reg.register_single(
-        "enemies_in_presence_have_fire_resistance_%",
-        vec![mc(
-            T::Enemy,
-            K::EnemyResist,
-            M::Base,
-            U::PercentPoints,
-            TM::FIRE,
-            C::EnemyInPresence,
-        )],
-    )?;
-
+    #[rustfmt::skip]
+    let enemies = [
+        ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
+        ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
+        ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursed),
+    ];
+    for (id, key, (mode, unit), tag, cond) in enemies {
+        reg.register_single(id, vec![mc(T::Enemy, key, mode, unit, tag, cond)])?;
+    }
     Ok(())
 }
 

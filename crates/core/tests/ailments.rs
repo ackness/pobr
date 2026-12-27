@@ -475,6 +475,69 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
 }
 
 #[test]
+fn self_curses_respect_magnitude_and_immunity() {
+    for (immune, res, hit) in [(0., -22., 110.), (1., 0., 100.)] {
+        let b = weapon_build(
+            100.,
+            &[
+                ("you_are_cursed_with_despair", 1.),
+                ("curse_effect_on_self_+%", -25.),
+                ("damage_+%_per_active_curse_on_self", 10.),
+                ("immune_to_curses", immune),
+            ],
+        );
+        common::assert_values(b, [(ChaosRes, res, 1e-6), (MainHandAvgHit, hit, 1e-6)]);
+    }
+}
+
+#[test]
+fn curse_time_only_changes_slowed_recipients() {
+    use common::{eval_pack, level_20, load_pack};
+    let Some(pack) = load_pack() else { return };
+    let chains = "TemporalChainsPlayer";
+    let overrides = [
+        ("number_of_additional_curses_allowed", 1.),
+        ("unique_no_curse_delay", 1.),
+        ("curse_effect_+%", 300.),
+    ];
+    let hex = [("keystone_hex_master", 1.)];
+    for (stats, speed, delay, cap) in [
+        (&[][..], 1., 1., 1.),
+        (&hex[..], 0.75, 2., 2.),
+        (&overrides[..], 0.25, 0., 2.),
+    ] {
+        let mut b = weapon_build(
+            100.,
+            &[
+                ("base_chance_to_poison_on_hit_%", 100.),
+                ("poison_reflected_to_self", 1.),
+                ("base_elemental_status_ailment_duration_+%", 25.),
+                ("enemies_chaos_resistance_%_while_cursed", -3.),
+            ],
+        );
+        b.active_buffs = [level_20("ElementalWeaknessPlayer"), level_20(chains)].into();
+        if !stats.is_empty() {
+            b.packets.push(item_packet("curse", stats));
+        }
+        let r = eval_pack(
+            &pack,
+            b,
+            &[CurseDelayMult, BleedDuration, ShockDuration, PoisonDps],
+        );
+        assert_complete(&r);
+        approx(r.metrics[&PoisonDps], 20.6);
+        approx(r.metrics[&CurseDelayMult], 100. * delay);
+        approx(r.buff_stats[chains]["curse_delay_seconds"], 1.5 * delay);
+        approx(r.buff_stats[chains]["duration_seconds"], 9.);
+        approx(r.skill_use["curse_limit"], cap);
+        approx(r.metrics[&ShockDuration], 10. / speed);
+        approx(r.metrics[&BleedDuration], 8. / speed);
+        approx(r.skill_use["poison_duration_seconds"], 4. / speed);
+        approx(r.self_effects["poison"]["reflected_duration_seconds"], 4.);
+    }
+}
+
+#[test]
 fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     // Elemental hit with all_damage_can_poison + +2 additional poison stacks (cap=3) + 100% chance:
     // 1000 fire spell hit at 1.0 cast/s, 4s poison dur -> min(1.0*1.0*4.0, 3.0) = 3 stacks.

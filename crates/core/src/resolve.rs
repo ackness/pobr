@@ -742,6 +742,10 @@ fn life_reservation(
         .then(|| spirit * convert * mult / (1. + eff / 100.))
 }
 
+pub(crate) fn curse_limit(extra: f64, hex_master: bool) -> usize {
+    (1. + extra + f64::from(hex_master)) as usize
+}
+
 fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
     packets
         .iter()
@@ -2145,17 +2149,11 @@ impl<'a> ResolveCtx<'a> {
         };
         let (curse_effect, curse_limit) = if has_any("AppliesCurse") {
             let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
-            let cl = strip_stat_sum(&mut self.out.packets, "number_of_additional_curses_allowed")
-                + if self.out.packets.iter().any(|p| {
-                    p.slots
-                        .iter()
-                        .any(|s| s.stat_id == "keystone_hex_master" && s.value != 0.0)
-                }) {
-                    1.0
-                } else {
-                    0.0
-                };
-            (ce, (1.0 + cl).max(0.0) as usize)
+            let limit = curse_limit(
+                packet_sum(&self.out.packets, "number_of_additional_curses_allowed"),
+                packet_sum(&self.out.packets, "keystone_hex_master") > 0.,
+            );
+            (ce, limit)
         } else {
             (0.0, 1)
         };
@@ -2389,6 +2387,9 @@ impl<'a> ResolveCtx<'a> {
                         Some("cold_damage_resistance_%") => res[2] += sc,
                         Some("lightning_damage_resistance_%") => res[3] += sc,
                         Some("chaos_damage_resistance_%") => res[4] += sc,
+                        _ if sid == "base_temporal_chains_other_buff_time_passed_+%_to_apply" => {
+                            slots.push(global_slot(sid, sc));
+                        }
                         _ if sid == "base_skill_buff_total_armour_-_to_grant" => {
                             target.enemy_armour =
                                 target.enemy_armour.map(|a| (a - sc.max(0.)).max(0.));
@@ -2400,7 +2401,6 @@ impl<'a> ResolveCtx<'a> {
                                 | "active_skill_base_area_of_effect_radius"
                                 | "curse_effect_+%"
                                 | "base_skill_debuff_action_speed_+%_final_to_inflict"
-                                | "base_temporal_chains_other_buff_time_passed_+%_to_apply"
                                 | "curse_repulsion_applies_X_fragility"
                                 | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
                         ) || sid.starts_with("movement_speed_") => {}

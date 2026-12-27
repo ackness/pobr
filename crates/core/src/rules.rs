@@ -679,6 +679,9 @@ pub enum FlagId {
     UnwaveringStance,
     ZealotsOath,
     HexMaster,
+    NoCurseDelay,
+    SelfDespair,
+    CurseImmune,
     AvatarOfFire,
     ManaRegenToManaFlask,
     ManaRegenAlsoWard,
@@ -998,6 +1001,8 @@ pub enum ModKey {
     AreaOfEffect,
     SkillDuration,
     CurseDelay,
+    CurseLimit,
+    EnemyExpiry,
     CostEfficiency,
     Cost,
     BaseCost,
@@ -1073,7 +1078,7 @@ impl ModKey {
         match target {
             TargetSel::Enemy => matches!(
                 self,
-                Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist
+                Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist | Self::EnemyExpiry
             ),
             TargetSel::AlliesInPresence => {
                 matches!(

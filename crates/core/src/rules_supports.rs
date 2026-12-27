@@ -255,6 +255,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("wall_maximum_length_+%", K::WallLength, INC, TM::NONE),
         ("active_skill_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
         ("support_arms_length_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
+        ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_more_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
         ("support_reduced_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
@@ -314,6 +315,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Enemy, &[
+        ("base_temporal_chains_other_buff_time_passed_+%_to_apply", K::EnemyExpiry, INC, TM::NONE),
         ("enemy_damage_+%_final_from_curse", K::Damage, MORE, TM::NONE),
     ])?;
     reg.register_single(

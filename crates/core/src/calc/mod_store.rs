@@ -59,6 +59,7 @@ pub(crate) struct StatSnapshot {
     pub archon_effect: f64,
     pub intimidate_pct: f64,
     pub enemy_armour: f64,
+    pub debuff_duration: f64,
     pub broken_hits: (TagMask, f64),
     pub withered_pct: f64,
     pub withered_hits: TagMask,
@@ -578,6 +579,13 @@ impl<'a> ModView<'a> {
             }
         }
         grouped.values().for_each(|&g| more *= 1.0 + g / 100.0);
+        if k == ModKey::CurseDelay {
+            if self.flag(FlagId::NoCurseDelay, c) {
+                more = 0.;
+            } else if self.flag(FlagId::HexMaster, c) {
+                more *= 2.;
+            }
+        }
         if self.target == TargetSel::Player
             && k == ModKey::Damage
             && self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE)
@@ -652,8 +660,7 @@ impl<'a> ModView<'a> {
         if self.flag(FlagId::SunderDuration, ctx) {
             return self.mult(ModKey::ArmourBreakDuration, ctx);
         }
-        let hex = ctx.matches(TagMask::CURSE, TagMask::NONE) && self.flag(FlagId::HexMaster, ctx);
-        self.mult(ModKey::SkillDuration, ctx) * if hex { 2.0 } else { 1.0 }
+        self.mult(ModKey::SkillDuration, ctx)
     }
     pub(crate) fn base(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).0
