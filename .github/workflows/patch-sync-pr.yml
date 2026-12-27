@@ -1,0 +1,64 @@
+name: Check published PoE 2 inputs
+
+on:
+  repository_dispatch:
+    types: [pobr-locale-published]
+  workflow_dispatch:
+    inputs:
+      patch: {description: Game patch, type: string, required: true}
+      facts: {description: Published facts tag, type: string, required: true}
+      locale: {description: Published locale tag, type: string, required: true}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: patch-sync-pr-master
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Recompute the review lock from the owner releases
+        id: review
+        env:
+          PATCH: ${{ inputs.patch || github.event.client_payload.patch }}
+          FACTS: ${{ inputs.facts || github.event.client_payload.facts }}
+          LOCALE: ${{ inputs.locale || github.event.client_payload.locale }}
+          EXPECTED: ${{ github.event.client_payload.locale_sha256 }}
+        run: |
+          rustup toolchain install --no-self-update
+          cargo build --locked --release -p pobr-pack
+          python3 -I scripts/prepare-data.py --review "$PATCH" "$FACTS" "$LOCALE"
+          lock=pipeline/data.lock.v3.json
+          if [[ -f $lock ]]; then
+            if [[ -n $EXPECTED ]]; then jq -e --arg sha "$EXPECTED" '.inputs.locale.sha256 == $sha' "$lock"; fi
+            git -C . add -- "$lock"
+            git -C . diff --cached -- "$lock" > data-lock.patch
+            if [[ -s data-lock.patch ]]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.review.outputs.changed == 'true'
+        with:
+          name: data-lock-review
+          path: data-lock.patch
+          if-no-files-found: error
+      - name: Propose the reviewed input pair without changing production
+        if: github.event_name == 'repository_dispatch' && steps.review.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.POBR_PATCH_PR_TOKEN }}
+        run: |
+          if [[ -z $GH_TOKEN ]]; then echo "No PR token configured. Apply the review artifact manually."; exit 0; fi
+          branch="data/review-$GITHUB_RUN_ID"
+          title="data: review $(jq -r '.inputs.locale.tag' pipeline/data.lock.v3.json)"
+          git -C . -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            -c core.hooksPath=.githooks commit -m "$title"
+          git -C . -c core.hooksPath=.githooks -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --head "$branch" --base master --title "$title" \
+            --body "Verified the published inputs and rebuilt the candidate catalogs. Check the owner tags and use a separate data adoption PR after review."
