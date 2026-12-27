@@ -592,7 +592,7 @@ impl<'a> ItemDecodeSink<'a> {
                                 pack.scale_item(packet, m.pct, false);
                             }
                         }
-                        if packet.provenance.mod_tags.is_none() {
+                        if slot == SlotKind::Jewel || packet.provenance.mod_tags.is_none() {
                             packet.provenance.unique = item.and_then(|(h, _)| h.unique);
                         }
                     }
@@ -1272,20 +1272,19 @@ fn parse_item_mods_and_anoints(
             || line.ends_with(" to Maximum Quality")
             || (line.starts_with("Passives in Radius of ")
                 && line.contains("can be Allocated without being connected"))
-            || line
-                .strip_prefix("Allocates ")
-                .and_then(|rest| rest.strip_suffix(" Jewel sockets"))
-                .is_some_and(|n| n.bytes().next().is_some_and(|b| b.is_ascii_digit()))
         {
             continue;
         }
-        if let Some(t) = line.strip_prefix("Allocates ").map(str::trim) {
+        let mut s = expand_pob_ranges(line, range);
+        // Socket counts are native CSD modifiers. Only named allocations are anoints.
+        if let Some(t) = s.strip_prefix("Allocates ").map(str::trim)
+            && !t.starts_with(|c: char| c.is_ascii_digit())
+        {
             if !t.is_empty() {
                 anoints.push(t.to_owned());
             }
             continue;
         }
-        let mut s = expand_pob_ranges(line, range);
         if let Some((pct, kind)) = s.split_once("% increased Effect of ")
             && let Some(i) = ["Prefixes", "Suffixes"].iter().position(|&k| k == kind)
             && let Ok(v) = pct.trim().parse::<f64>()
