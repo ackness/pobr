@@ -22,36 +22,26 @@ export type TreeCameraCommand =
   | { kind: "fitBuild" | "reset" | "focusAsc" }
   | { kind: "focusNode"; nodeId: number; radius?: number };
 
-export const WEAPON_SETS = [1, 2, 3] as const;
-type WeaponSet = (typeof WEAPON_SETS)[number];
-export type TreeWeaponViewMode = "all" | "shared" | WeaponSet;
-
-export const WEAPON_SET_STYLES: Record<
-  WeaponSet,
+// Each dash segment pairs its tree length with a minimum screen length in pixels.
+export const WEAPON_SETS = [
+  { id: 1, color: "#38bdf8", glow: "rgba(56, 189, 248, 0.32)", dash: [], svgDash: undefined },
   {
-    color: string;
-    glow: string;
-    dash: readonly number[];
-    minScreenDash: readonly number[];
-    svgDash?: string;
-  }
-> = {
-  1: { color: "#38bdf8", glow: "rgba(56, 189, 248, 0.32)", dash: [], minScreenDash: [] },
-  2: {
+    id: 2,
     color: "#fb923c",
     glow: "rgba(251, 146, 60, 0.32)",
-    dash: [46, 32],
-    minScreenDash: [8, 5.5],
+    dash: [[46, 8], [32, 5.5]],
     svgDash: "5 3",
   },
-  3: {
+  {
+    id: 3,
     color: "#f8fafc",
     glow: "rgba(248, 250, 252, 0.34)",
-    dash: [18, 28],
-    minScreenDash: [3.2, 5],
+    dash: [[18, 3.2], [28, 5]],
     svgDash: "2 2.5",
   },
-};
+] as const;
+type WeaponSet = (typeof WEAPON_SETS)[number];
+export type TreeWeaponViewMode = "all" | "shared" | WeaponSet["id"];
 
 export interface TreeHoverState {
   node: UiPassiveNode;
@@ -164,9 +154,9 @@ export function TreeCanvas({
     const visibleAllocated = new Set(shared ? allocated : []);
     const visibleOwner = new Map<number, WeaponSet>();
     for (const set of WEAPON_SETS) {
-      for (const id of weaponSetNodes[set - 1]) {
+      for (const id of weaponSetNodes[set.id - 1]) {
         visibleAllocated.delete(id);
-        if (weaponViewMode === "all" || weaponViewMode === set) visibleOwner.set(id, set);
+        if (weaponViewMode === "all" || weaponViewMode === set.id) visibleOwner.set(id, set);
       }
     }
     for (const id of visibleOwner.keys()) visibleAllocated.add(id);
@@ -428,9 +418,8 @@ export function TreeCanvas({
         weaponView.visibleAllocated.has(b.id);
       const ownerA = weaponView.visibleOwner.get(a.id);
       const ownerB = weaponView.visibleOwner.get(b.id);
-      const crossSet =
-        ownerA !== undefined && ownerB !== undefined && ownerA !== ownerB;
-      const wsSet = !crossSet ? (ownerA ?? ownerB) : undefined;
+      const crossSet = ownerA && ownerB && ownerA.id !== ownerB.id;
+      const owner = crossSet ? undefined : ownerA ?? ownerB;
       const onHover = hoverEdges.get(a.id) === b.id || hoverEdges.get(b.id) === a.id;
       const onRefund = bothVisAlloc && (refunded.has(a.id) || refunded.has(b.id));
       const onPlan =
@@ -452,17 +441,12 @@ export function TreeCanvas({
       } else if (onPlan) {
         ctx.strokeStyle = "#34d399";
         ctx.lineWidth = Math.max(15, 3.0 / cam.scale);
-      } else if (bothVisAlloc && wsSet !== undefined) {
-        const st = WEAPON_SET_STYLES[wsSet];
-        ctx.strokeStyle = st.color;
+      } else if (bothVisAlloc && owner) {
+        ctx.strokeStyle = owner.color;
         ctx.lineWidth = Math.max(16, 3.1 / cam.scale);
-        if (st.dash.length > 0) {
+        if (owner.dash.length) {
           ctx.lineCap = "butt";
-          ctx.setLineDash(
-            st.dash.map((w, i) =>
-              Math.max(w, (st.minScreenDash[i] ?? 0) * invScale),
-            ),
-          );
+          ctx.setLineDash(owner.dash.map(([length, min]) => Math.max(length, min * invScale)));
         }
       } else if (bothVisAlloc && !crossSet) {
         ctx.strokeStyle = weaponView.dimShared
@@ -504,8 +488,7 @@ export function TreeCanvas({
         continue;
       }
       const r = radii[n.kind];
-      const wsOwner = weaponView.visibleOwner.get(n.id);
-      const ws = wsOwner && WEAPON_SET_STYLES[wsOwner];
+      const ws = weaponView.visibleOwner.get(n.id);
       const isAlloc = weaponView.visibleAllocated.has(n.id);
       const isCan = paths?.[n.id]?.length === 1;
       const isHovered = hover?.node.id === n.id;
@@ -581,7 +564,7 @@ export function TreeCanvas({
       }
 
       if (ws) {
-        badge(n.x + r * 0.9, n.y - r * 0.9, Math.max(r * 0.55, 8.5 / cam.scale), wsOwner, ws.color);
+        badge(n.x + r * 0.9, n.y - r * 0.9, Math.max(r * 0.55, 8.5 / cam.scale), ws.id, ws.color);
       }
       if (powerRank !== undefined) {
         badge(n.x - r * 0.95, n.y - r * 0.95, Math.max(r * 0.58, 9.5 / cam.scale),

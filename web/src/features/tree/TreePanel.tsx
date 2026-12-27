@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -7,6 +7,7 @@ import {
   FlameIcon,
   GemIcon,
   LoaderCircleIcon,
+  type LucideIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
   RotateCcwIcon,
@@ -17,23 +18,22 @@ import {
 } from "lucide-react";
 import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
+import { Button, type ButtonProps } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
-import { formatDelta, formatPct } from "../../engine/format";
+import { formatDelta } from "../../engine/format";
 import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
 import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
-import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
+import { TreeOptimizer, TreePaths, type TreePreview } from "./TreeOptimizer";
 import { JewelEditor } from "./JewelEditor";
 import {
   TreeCanvas,
-  WEAPON_SET_STYLES,
   WEAPON_SETS,
   type TreeCameraCommand,
   type TreeHoverState,
@@ -47,10 +47,38 @@ const tabs = [
 ] as const;
 type SidebarTab = (typeof tabs)[number][0];
 
+const cameraActions = [
+  ["fitBuild", "tree.fitBuild", CrosshairIcon],
+  ["reset", "tree.resetView", RotateCcwIcon],
+  ["focusAsc", "tree.focusAsc", CompassIcon],
+] as const;
+const emptyPath: number[] = [];
+
 const toolbar = "absolute left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10";
 const controls = "pointer-events-auto flex items-center bg-surface/92 backdrop-blur border border-border rounded-app shadow-[var(--shadow-md)]";
 const selectStyle = "h-7 min-w-0 max-w-full rounded-app-sm border border-border bg-bg px-2 text-xs text-fg cursor-pointer";
 const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:border aria-pressed:border-primary/40 aria-pressed:font-semibold";
+
+function TreeButton({ title, icon: Icon, busy, disabled, children, ...props }: ButtonProps & {
+  icon: LucideIcon;
+  children?: string;
+  busy?: boolean;
+}) {
+  return (
+    <Button
+      size="sm"
+      title={title}
+      disabled={busy || disabled}
+      focusableWhenDisabled={busy}
+      aria-busy={busy}
+      className="aria-busy:opacity-50 aria-busy:cursor-wait"
+      {...props}
+    >
+      {busy ? <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" /> : <Icon className="size-3.5" />}
+      {children ?? <span className="@max-xl:sr-only">{title}</span>}
+    </Button>
+  );
+}
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_DEFAULT = 396;
@@ -147,6 +175,9 @@ export function TreePanel() {
     a.name.toLowerCase() === asc || a.id.toLowerCase() === asc,
   ) : undefined;
   const activeAscId = activeAsc?.id;
+  const classOption = ({ name, id = name }: { name: string; id?: string }) => (
+    <option key={id} value={name}>{localizeAscendancy(id, name)}</option>
+  );
 
   const visibleNodes = useMemo(
     () => catalog?.raw.passives.filter((node) => isVisibleTreeNode(node, activeAscId)) ?? [],
@@ -156,18 +187,13 @@ export function TreePanel() {
     const q = search.trim().toLowerCase();
     const set = new Set<number>();
     if (!q) return set;
-    for (const n of visibleNodes) {
-      const loc = localizePassive(n.id).toLowerCase();
-      if (
-        loc.includes(q) ||
-        n.name.toLowerCase().includes(q) ||
-        (n.stats ?? []).some((s) => s.toLowerCase().includes(q))
-      ) {
-        set.add(n.id);
-      }
+    const matches = (text: string) => text.toLowerCase().includes(q);
+    for (const { id, name, stats } of visibleNodes) {
+      if (matches(localizePassive(id)) || matches(name) || stats?.some(matches)) set.add(id);
     }
     return set;
   }, [search, visibleNodes, localizePassive]);
+  const focusedId = cameraCmd.kind === "focusNode" ? cameraCmd.nodeId : undefined;
 
   const scope = useMemo<TreeScope>(() => ({
     class_starts: visibleNodes.filter((n) => n.kind === "class_start").map((n) => n.id),
@@ -207,11 +233,11 @@ export function TreePanel() {
   }, [powerScan]);
   const showHeatmap = heatmapOn && heatmap.scores.size > 0;
 
-  const pathFor = useCallback((node?: UiPassiveNode) => {
-    if (!node || !graph || allocated.has(node.id) || !isAllocatablePlannerNode(node, activeAscId)) return [];
-    return graph.paths[node.id] ?? [];
-  }, [graph, allocated, activeAscId]);
-  const hoverPath = useMemo(() => pathFor(hover?.node), [pathFor, hover?.node]);
+  const pathFor = (node?: UiPassiveNode) => {
+    if (!node || !graph || allocated.has(node.id) || !isAllocatablePlannerNode(node, activeAscId)) return null;
+    return graph.paths[node.id] ?? emptyPath;
+  };
+  const hoverPath = pathFor(hover?.node) ?? emptyPath;
   const hoverRequest = useMemo(() => {
     if (!hoverPath.length || !evalReport) return null;
     const patches = hoverPath.map((graph_id) => ({ op: "allocate_passive" as const, graph_id }));
@@ -273,9 +299,9 @@ export function TreePanel() {
   const selectNode = (node: UiPassiveNode) => {
     if (!allocated.has(node.id)) {
       const path = pathFor(node);
-      if (path.length) applyNodes({ added: path });
-      else if (graph && isAllocatablePlannerNode(node, activeAscId)) notify(t("tree.noPath"), "warning");
-      return;
+      if (!path) return;
+      if (!path.length) return notify(t("tree.noPath"), "warning");
+      return applyNodes({ added: path });
     }
     if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
     if (node.is_attr || node.kind === "jewel_socket") {
@@ -337,7 +363,7 @@ export function TreePanel() {
                 if (e.key !== "Enter" || e.nativeEvent.isComposing || !searchMatches.size) return;
                 e.preventDefault();
                 const ids = [...searchMatches];
-                const index = cameraCmd.kind === "focusNode" ? ids.indexOf(cameraCmd.nodeId) : -1;
+                const index = focusedId == null ? -1 : ids.indexOf(focusedId);
                 const next = e.shiftKey ? (index <= 0 ? ids.length - 1 : index - 1) : (index + 1) % ids.length;
                 focusNode(ids[next]);
               }}
@@ -347,8 +373,8 @@ export function TreePanel() {
             {searchMatches.size > 0 ? (
               <Badge variant="primary" aria-live="polite">
                 {searchMatches.size}
-                {cameraCmd.kind === "focusNode" && searchMatches.has(cameraCmd.nodeId) ? (
-                  <span className="sr-only">{localizePassive(cameraCmd.nodeId)}</span>
+                {focusedId != null && searchMatches.has(focusedId) ? (
+                  <span className="sr-only">{localizePassive(focusedId)}</span>
                 ) : null}
               </Badge>
             ) : null}
@@ -359,11 +385,12 @@ export function TreePanel() {
             aria-label={t("tree.weaponView")}
             className={cn(controls, "flex-wrap gap-1 p-1 text-xs @max-xl:order-last", !hasWeapons && "hidden")}
           >
-            {(["all", "shared", ...WEAPON_SETS] as const).map((mode) => {
+            {(["all", "shared", ...WEAPON_SETS] as const).map((view) => {
+              const isSet = typeof view !== "string";
+              const mode = isSet ? view.id : view;
               if (mode === 3 && !hasThird) return null;
-              const style = typeof mode === "number" ? WEAPON_SET_STYLES[mode] : null;
-              const count = typeof mode === "number" ? weaponSetNodes[mode - 1].length : 0;
-              const label = typeof mode === "number" ? t("tree.viewSetShort", { set: mode })
+              const count = isSet ? weaponSetNodes[view.id - 1].length : 0;
+              const label = isSet ? t("tree.viewSetShort", { set: mode })
                 : t(mode === "all" ? "tree.viewAll" : "tree.viewShared");
               return (
                 <PlainButton
@@ -373,14 +400,14 @@ export function TreePanel() {
                   onClick={() => setWeaponView(mode)}
                   className={cn(toggleStyle, "h-7 px-2")}
                 >
-                  {style ? (
+                  {isSet ? (
                     <svg viewBox="0 0 18 6" className="w-4 h-1.5 shrink-0" aria-hidden="true">
                       <line
                         x1="1" y1="3" x2="17" y2="3"
-                        stroke={style.color}
+                        stroke={view.color}
                         strokeWidth="2.5"
                         strokeLinecap="round"
-                        strokeDasharray={style.svgDash}
+                        strokeDasharray={view.svgDash}
                       />
                     </svg>
                   ) : null}
@@ -401,33 +428,22 @@ export function TreePanel() {
           </div>
 
           <div className={cn(controls, "gap-1 p-1")}>
-            <Button
-              size="sm" title={t("tree.heatmapLabel")}
+            <TreeButton
+              title={t("tree.heatmapLabel")}
+              icon={FlameIcon}
               variant={showHeatmap ? "primary" : "ghost"}
+              busy={powerLoading}
               aria-pressed={showHeatmap}
-              disabled={powerLoading || !powerQuery}
+              disabled={!powerQuery}
               onClick={() => heatmap.scores.size ? setHeatmapOn(!heatmapOn) : scanNodes()}
-            >
-              {powerLoading ? (
-                <LoaderCircleIcon className="size-3.5 animate-spin" />
-              ) : (
-                <FlameIcon className="size-3.5" />
-              )}
-              <span className="@max-xl:sr-only">{t("tree.heatmapLabel")}</span>
-            </Button>
-            <Button
-              size="sm" title={t("tree.sidebarToggle")}
+            />
+            <TreeButton
+              title={t("tree.sidebarToggle")}
+              icon={sidebarOpen ? PanelRightCloseIcon : PanelRightOpenIcon}
               variant={sidebarOpen ? "secondary" : "ghost"}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen((v) => !v)}
-            >
-              {sidebarOpen ? (
-                <PanelRightCloseIcon className="size-3.5" />
-              ) : (
-                <PanelRightOpenIcon className="size-3.5" />
-              )}
-              <span className="@max-xl:sr-only">{t("tree.sidebarToggle")}</span>
-            </Button>
+            />
           </div>
         </div>
 
@@ -479,63 +495,43 @@ export function TreePanel() {
 
             <select
               aria-label={t("tree.classLabel")}
+              className={selectStyle}
               value={activeClass?.name ?? "Warrior"}
               onChange={(e) => {
                 setClassName(e.target.value);
                 setCameraCmd({ kind: "fitBuild" });
               }}
-              className={selectStyle}
             >
-              {classes.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {localizeAscendancy(c.name, c.name)}
-                </option>
-              ))}
+              {classes.map(classOption)}
             </select>
-
             <select
               aria-label={t("tree.ascLabel")}
+              className={selectStyle}
               value={activeAsc?.name ?? ""}
               onChange={(e) => {
                 setAscendancyName(e.target.value);
                 setCameraCmd({ kind: e.target.value ? "focusAsc" : "fitBuild" });
               }}
-              className={selectStyle}
             >
               <option value="">{t("library.ascendancyNone")}</option>
-              {(activeClass?.ascendancies ?? []).map((a) => (
-                <option key={a.id} value={a.name}>
-                  {localizeAscendancy(a.id, a.name)}
-                </option>
-              ))}
+              {activeClass?.ascendancies.map(classOption)}
             </select>
-
           </div>
 
           <div className={cn(controls, "gap-1 p-1")}>
-            <Button size="sm" title={t("tree.fitBuild")} variant="ghost" onClick={() => setCameraCmd({ kind: "fitBuild" })}>
-              <CrosshairIcon className="size-3.5" />
-              <span className="@max-xl:sr-only">{t("tree.fitBuild")}</span>
-            </Button>
-            <Button size="sm" title={t("tree.resetView")} variant="ghost" onClick={() => setCameraCmd({ kind: "reset" })}>
-              <RotateCcwIcon className="size-3.5" />
-              <span className="@max-xl:sr-only">{t("tree.resetView")}</span>
-            </Button>
-            {activeAscId ? (
-              <Button
-                size="sm" title={t("tree.focusAsc")}
-                variant="outline"
-                onClick={() => setCameraCmd({ kind: "focusAsc" })}
-              >
-                <CompassIcon className="size-3.5" />
-                <span className="@max-xl:sr-only">{t("tree.focusAsc")}</span>
-              </Button>
-            ) : null}
+            {cameraActions.map(([kind, key, icon]) => kind === "focusAsc" && !activeAscId ? null : (
+              <TreeButton
+                key={kind}
+                title={t(key)}
+                icon={icon}
+                variant={kind === "focusAsc" ? "outline" : "ghost"}
+                onClick={() => setCameraCmd({ kind })}
+              />
+            ))}
             {treeCount > 0 ? (
-              <Button size="sm" variant="danger" onClick={() => setPassiveNodes(rewards)}>
-                <Trash2Icon className="size-3.5" />
+              <TreeButton icon={Trash2Icon} variant="danger" onClick={() => setPassiveNodes(rewards)}>
                 {t("tree.clearAll")}
-              </Button>
+              </TreeButton>
             ) : null}
           </div>
         </div>
@@ -572,21 +568,19 @@ export function TreePanel() {
 
             <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
               {sidebarTab !== "attr" ? (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted">
-                    {t("items.targetMetric")}
-                  </span>
+                <label className="flex items-center justify-between gap-2 text-xs text-muted">
+                  {t("items.targetMetric")}
                   <select
                     aria-label={t("items.targetMetric")}
+                    className={selectStyle}
                     value={metric}
                     onChange={(e) => setMetric(e.target.value as MetricId)}
-                    className={selectStyle}
                   >
                     {(["combined_dps", "minion_dps", "ehp", "max_life", "max_es"] as const).map((id) => (
                       <option key={id} value={id}>{t(`metric.${id}`)}</option>
                     ))}
                   </select>
-                </div>
+                </label>
               ) : null}
 
               {sidebarTab !== "attr" && issues > 0 ? (
@@ -619,78 +613,25 @@ export function TreePanel() {
                       />
                       <span>{t("tree.includeSmall")}</span>
                     </label>
-                    <Button
-                      size="sm"
+                    <TreeButton
+                      icon={SparklesIcon}
                       variant="primary"
-                      disabled={powerLoading || !evalReport}
+                      busy={powerLoading}
+                      disabled={!evalReport}
                       onClick={scanNodes}
                     >
-                      {powerLoading ? (
-                        <LoaderCircleIcon className="size-3.5 animate-spin" />
-                      ) : (
-                        <SparklesIcon className="size-3.5" />
-                      )}
-                      {powerLoading
-                        ? t("tree.powerScanning")
-                        : t("tree.powerRun")}
-                    </Button>
+                      {t(powerLoading ? "tree.powerScanning" : "tree.powerRun")}
+                    </TreeButton>
                   </div>
 
-                  {powerScan && powerScan.length > 0 ? (
+                  {powerScan?.length ? (
                     <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                      {powerScan.slice(0, 30).map((row) => {
-                        const id = row.ids.at(-1)!;
-                        const rank = heatmap.ranks.get(id);
-                        const name = localizePassive(id);
-                        return (
-                          <div key={id} className="relative p-2.5 space-y-1.5 hover:bg-surface-raised/50 transition-colors">
-                            <div className="flex items-center justify-between gap-2">
-                              <PlainButton
-                                onClick={() => focusNode(id)}
-                                className="text-xs font-semibold text-fg hover:text-primary text-left cursor-pointer flex items-center gap-1.5 min-w-0 after:absolute after:inset-0"
-                              >
-                                {rank ? (
-                                  <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
-                                    {rank}
-                                  </span>
-                                ) : null}
-                                <span className="truncate">{name}</span>
-                              </PlainButton>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <Badge variant="outline">{t("tree.pathPoints", { count: row.ids.length })}</Badge>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="relative"
-                                  aria-label={`${t("passives.allocate")} ${name}`}
-                                  onClick={() => {
-                                    applyNodes({ added: row.ids });
-                                    focusNode(id);
-                                  }}
-                                >
-                                  {t("passives.allocate")}
-                                </Button>
-                              </div>
-                            </div>
-                            <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
-                              <div className="flex items-center gap-2">
-                                <span className={row.delta > 0 ? "font-semibold text-positive" :
-                                  row.delta < 0 ? "font-semibold text-negative" : "text-muted"}>
-                                  {formatDelta(row.delta, metric)} ({formatPct(row.pct_change)})
-                                </span>
-                                <span className="text-muted">
-                                  {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
-                                </span>
-                              </div>
-                              <span className={row.complete ? "text-positive font-medium" : "text-warning font-medium"}>
-                                {row.complete ? t("plan.complete") : row.added_unsupported
-                                  ? t("tree.addsUnsupported", { count: row.added_unsupported })
-                                  : t("plan.incomplete")}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                      <TreePaths
+                        rows={powerScan.slice(0, 30)}
+                        focus={focusNode}
+                        metric={metric}
+                        power={{ ranks: heatmap.ranks, allocate: (added) => applyNodes({ added }) }}
+                      />
                     </div>
                   ) : (
                     <p className="text-xs text-muted">{t("tree.powerDesc")}</p>
