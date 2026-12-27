@@ -292,7 +292,9 @@ fn local_mod(
             (K::Buildup, M::Inc | M::More) if *req == TagMask::FREEZE => {}
             (K::Buildup | K::AilmentDuration, M::Inc | M::More)
                 if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE) => {}
-            (K::Damage | K::HitDamage, M::Inc | M::More) | (K::Penetration, M::Base)
+            (K::Damage | K::HitDamage, M::Inc | M::More)
+            | (K::DamageMax, M::More)
+            | (K::Penetration, M::Base)
                 if crate::DamageType::ALL
                     .into_iter()
                     .any(|d| (ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}

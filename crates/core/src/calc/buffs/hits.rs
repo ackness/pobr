@@ -16,8 +16,17 @@ pub(super) struct Hit {
     source: Source,
 }
 
+const BLOOD: &str =
+    "skill_herald_bleeding_enemies_explode_for_%_blood_loss_as_unscalable_physical_damage";
+const DECAY: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
+
 enum Source {
-    Spell([f64; 5], [f64; 5], f64),
+    Intrinsic(
+        [f64; 5],
+        [f64; 5],
+        f64,
+        Option<(&'static str, ScenarioVar, f64)>,
+    ),
     Weapon(f64, f64),
     Overkill(f64, f64),
 }
@@ -38,23 +47,32 @@ impl Hit {
         }
         let raw = damage_row(pack, level);
         let set = raw.set?;
-        let source = if stats.contains_key(super::OVERKILL) {
-            let secondary = pack.skill_set(&owner.effect_id, 1)?;
-            let lv = pack.find_skill_level(&owner.effect_id, 1, level.level)?;
-            let parameters = crate::resolve::buff_stats(secondary, lv, quality);
-            let fire = *parameters.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
-            if !has_ci(&secondary.implicit_stats, "always_ignite") {
-                return None;
+        let source = if has("NonWeaponAttack") && has("Herald") {
+            use crate::resolve::MAIN_HAND_UNARMED_STATS as BASE;
+            let params = crate::resolve::buff_stats(set, raw.level, quality);
+            if has_ci(&set.implicit_stats, "always_ignite") {
+                let fire = *params.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
+                let threshold = stats.remove(super::OVERKILL)?;
+                local.count += 2;
+                Source::Overkill(threshold, fire)
+            } else {
+                let consumed = [
+                    (BLOOD, ScenarioVar::EnemyBloodLoss),
+                    (DECAY, ScenarioVar::ConsumedDecay),
+                ]
+                .into_iter()
+                .find_map(|(id, var)| Some((id, var, *params.get(id)?)))?;
+                let base = |i: usize| {
+                    std::array::from_fn(|d| {
+                        params.get(BASE[2 * d + i]).copied().unwrap_or_default()
+                    })
+                };
+                Source::Intrinsic(base(0), base(1), raw.level.intrinsic_crit(), Some(consumed))
             }
-            local.count += 2;
-            Source::Overkill(stats.remove(super::OVERKILL)?, fire)
         } else if raw.spell_max.iter().any(|&v| v > 0.) {
             stats.retain(|id, _| crate::resolve::spell_channel(id).is_none());
-            Source::Spell(
-                raw.spell_min,
-                raw.spell_max,
-                f64::from(raw.level.spell_crit_chance.unwrap_or(0)) / 100.,
-            )
+            let crit = f64::from(raw.level.spell_crit_chance.unwrap_or(0)) / 100.;
+            Source::Intrinsic(raw.spell_min, raw.spell_max, crit, None)
         } else if has("Attack") && !has("NonWeaponAttack") && !is_no_dmg_set(Some(set)) {
             Source::Weapon(
                 raw.level.attack_multiplier()?,
@@ -98,16 +116,15 @@ impl BuffInput {
         let mut sources = T::NONE;
         let local = &self.local.mods;
         let mut applied = false;
+        let mut reason = None;
         if let Some(Hit { tags, source }) = self.hit {
             let mut eligible = [0.; 5];
+            let view = |actor| actors.mods.view(actor, snap).for_skill(local);
+            let p = view(TargetSel::Player);
             let mut project = |hand: &SettledWeapon, mult: f64| {
                 let ctx = tags | weapon_context(build, hand.slot);
                 let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
-                actors
-                    .mods
-                    .view(TargetSel::Player, snap)
-                    .for_skill(local)
-                    .on_damage(ctx, hand, hit.dealt, row);
+                p.on_damage(ctx, hand, hit.dealt, row);
                 let name = if hand.slot == SlotKind::WeaponOff {
                     "off_hand_avg_hit"
                 } else {
@@ -121,31 +138,47 @@ impl BuffInput {
             };
             match source {
                 Source::Overkill(threshold, fire) => {
-                    let view = |actor| actors.mods.view(actor, snap).for_skill(local);
                     let (dps, duration) = if self.local.no_elemental_ailments {
                         (0., 0.)
                     } else {
-                        view(TargetSel::Player).unscaled_ignite(
-                            view(TargetSel::Enemy),
-                            build,
-                            tags,
-                            fire,
-                        )
+                        p.unscaled_ignite(view(TargetSel::Enemy), build, tags, fire)
                     };
                     row.insert("overkill_threshold_pct".into(), threshold);
                     row.insert("ignite_dps_per_100_overkill".into(), dps);
                     row.insert("ignite_duration_seconds".into(), duration);
                     applied = true;
                 }
-                Source::Spell(base_min, base_max, base_crit_pct) => {
-                    let hand = SettledWeapon {
-                        slot: SlotKind::WeaponMain,
+                Source::Intrinsic(base_min, base_max, base_crit_pct, consumed) => {
+                    let mut hand = SettledWeapon {
+                        slot: if consumed.is_some() {
+                            SlotKind::Unknown
+                        } else {
+                            SlotKind::WeaponMain
+                        },
                         base_min,
                         base_max,
                         base_crit_pct,
                         ..Default::default()
                     };
-                    project(&hand, 1.);
+                    if let Some((id, var, factor)) = consumed {
+                        if let Some(&n) = snap.vars.get(&var).filter(|&&n| n > 0.) {
+                            gate.modeled_slots += 1;
+                            let damage = n * factor;
+                            if var == ScenarioVar::EnemyBloodLoss {
+                                hand.unscalable_phys = damage / 100.;
+                            } else {
+                                hand.base_min[4] += damage;
+                                hand.base_max[4] += damage;
+                            }
+                        } else {
+                            let missing = var.missing();
+                            gate.unsupported.log(&self.id, id, factor, &missing);
+                            reason = Some(missing);
+                        }
+                    }
+                    if reason.is_none() {
+                        project(&hand, 1.);
+                    }
                 }
                 Source::Weapon(mult, per_stage) => {
                     let stages = snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
@@ -157,7 +190,6 @@ impl BuffInput {
                 }
             }
             if applied {
-                let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
                 let own = local.view(TargetSel::Player, snap);
                 sources = p.controls(tags, eligible, !self.local.no_elemental_ailments, row);
                 let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
@@ -180,8 +212,12 @@ impl BuffInput {
             gate.modeled_slots += self.local.hit_links.len();
         } else {
             for (id, slot) in self.local.hit_links {
-                gate.unsupported
-                    .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
+                gate.unsupported.log(
+                    id,
+                    &slot.stat_id,
+                    slot.value,
+                    reason.as_deref().unwrap_or("unmodeled_buff_support"),
+                );
             }
         }
         sources

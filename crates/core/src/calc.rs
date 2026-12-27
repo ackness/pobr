@@ -436,6 +436,7 @@ impl ActorInputs {
 pub(crate) struct SettledWeapon {
     pub slot: SlotKind,
     pub settled_weapon_phys: f64,
+    pub unscalable_phys: f64,
     pub base_min: [f64; 5],
     pub base_max: [f64; 5],
     pub local_aps: f64,
@@ -1405,6 +1406,7 @@ fn stage2_actor_inputs(
                 SettledWeapon {
                     slot: w.slot,
                     settled_weapon_phys,
+                    unscalable_phys: 0.,
                     base_min,
                     base_max,
                     local_aps: w.base_aps * (1.0 + lw.aps_pct / 100.0),
@@ -1702,7 +1704,10 @@ fn resolve_5elem_hit(
     let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();
-        if post_min[i] <= 0.0 && post_max[i] <= 0.0 {
+        if post_min[i] <= 0.
+            && post_max[i] <= 0.
+            && !(dt == DamageType::Physical && hand.unscalable_phys > 0.)
+        {
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
@@ -1739,7 +1744,11 @@ fn resolve_5elem_hit(
         let (normal, critical) = if dt == DamageType::Physical {
             let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
             let ign_pdr = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
-            let mitigate = |hit| hit * (1. - snap.enemy_pdr(hit) * (1. - ign_pdr)) * phys_res;
+            // Unscalable damage joins the same armour check after attack scaling.
+            let mitigate = |hit: f64| {
+                let v = hit + hand.unscalable_phys;
+                v * (1. - snap.enemy_pdr(v) * (1. - ign_pdr)) * phys_res
+            };
             (mitigate(hit_scaled), mitigate(hit_scaled * crit_mult))
         } else {
             let is_elem = matches!(
@@ -1792,6 +1801,7 @@ fn resolve_5elem_hit(
     }
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
+    damaging_hit[0] += hand.unscalable_phys;
     hit::ResolvedHit {
         avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
         dealt,

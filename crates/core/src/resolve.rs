@@ -115,7 +115,7 @@ const OFF_HAND_SHIELD_STATS: [&str; 6] = [
     "off_hand_maximum_added_physical_damage_per_5_shield_armour",
 ];
 
-const MAIN_HAND_UNARMED_STATS: [&str; 10] = [
+pub(crate) const MAIN_HAND_UNARMED_STATS: [&str; 10] = [
     "main_hand_weapon_minimum_physical_damage",
     "main_hand_weapon_maximum_physical_damage",
     "main_hand_weapon_minimum_fire_damage",
@@ -1422,7 +1422,6 @@ impl<'a> ResolveCtx<'a> {
                     "missing_primary_skill_base_multiplier",
                 ),
             }
-            // Non-weapon attacks can store their intrinsic crit in either native column.
             let attack = |slot, min: f64, max: f64| WeaponSpec {
                 slot,
                 base_phys_min: min,
@@ -1432,11 +1431,7 @@ impl<'a> ResolveCtx<'a> {
                 } else {
                     f64::from(rec.cast_time_ms)
                 }),
-                base_crit_pct: rec
-                    .attack_crit_chance
-                    .filter(|&v| v != 0)
-                    .or(rec.spell_crit_chance)
-                    .map_or(5., |v| f64::from(v) / 100.),
+                base_crit_pct: rec.intrinsic_crit(),
                 ..Default::default()
             };
             let [oh_min, oh_max, s15_min, s15_max, s5_min, s5_max] =
@@ -1489,7 +1484,11 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let q = bonus.quality(out.skill_quality);
-            if set.projects_buff() {
+            if pack
+                .primary_skill_set(eid)
+                .is_some_and(|s| s.projects_buff())
+            {
+                out.deals_no_damage = true;
                 out.active_buffs.retain(|(id, _)| id != eid);
                 out.active_buff_qualities.retain(|(id, _)| id != eid);
                 out.active_buffs.push((eid.to_owned(), rec.level));

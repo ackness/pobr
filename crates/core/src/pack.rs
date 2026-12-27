@@ -131,6 +131,14 @@ impl SkillLevelRecord {
             .map(|v| (1. + f64::from(v) / 10_000.).max(0.))
     }
 
+    // Non-weapon attacks may store their intrinsic crit in either native column.
+    pub(crate) fn intrinsic_crit(&self) -> f64 {
+        self.attack_crit_chance
+            .filter(|&v| v != 0)
+            .or(self.spell_crit_chance)
+            .map_or(5., |v| f64::from(v) / 100.)
+    }
+
     pub(crate) fn cost_factor(&self) -> f64 {
         f64::from(self.cost_multiplier) / 100.
     }
@@ -182,8 +190,9 @@ impl SkillStatSetRecord {
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
         self.pack_member.is_some()
             || has("Buff") && has("Banner") && !has("Hit")
+            || has("Herald")
             || self.persistent_buff()
-                && !["Hit", "Attack", "DamageOverTime", "Herald"]
+                && !["Hit", "Attack", "DamageOverTime"]
                     .iter()
                     .any(|tag| has(tag))
     }

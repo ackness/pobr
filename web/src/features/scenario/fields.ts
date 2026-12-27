@@ -20,6 +20,8 @@ export const SCENARIO_VARS = [
   "withered_stacks",
   "enemy_shock_effect",
   "external_decay_per_second",
+  "consumed_decay",
+  "enemy_blood_loss",
   "critical_weakness_stacks",
   "poison_stacks_on_enemy",
   "poison_stacks_on_self",

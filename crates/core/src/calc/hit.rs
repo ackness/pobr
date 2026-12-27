@@ -80,6 +80,13 @@ impl super::ModView<'_> {
         } else {
             ""
         };
+        let loss = self.base(K::BloodLossOnHit, ctx);
+        if loss > 0. {
+            row.insert(
+                format!("{off}blood_loss_on_hit"),
+                dealt.expected(|v| v[0]) * loss / 100.,
+            );
+        }
         for (src, local) in [T::LIFE, T::MANA].into_iter().zip(hand.lw.physical_leech) {
             let all = self.base(K::HitLeech, ctx | src);
             let phys = self.base(K::PhysicalLeech, ctx | src) + local;

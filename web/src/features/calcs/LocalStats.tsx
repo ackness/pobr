@@ -12,7 +12,7 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
     const rows = groups.flatMap(([id, name, stats]) => {
       const entries = Object.entries(stats).flatMap(([key, value]) => {
         const base = key.replace(/^(ally_|unresisted_)/, "");
-        const field = base.includes("leech") ? base.replace(/^off_hand_/, "") : base;
+        const field = base === "off_hand_avg_hit" ? base : base.replace(/^off_hand_/, "");
         const local = t(`local.${field}` as TranslationKey);
         let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
         if (field !== base) label = t("local.offHand", { stat: label });

@@ -407,6 +407,8 @@ pub enum ScenarioVar {
     PurpleFlames,
     SacrificialFlames,
     ExternalDecayPerSecond,
+    EnemyBloodLoss,
+    ConsumedDecay,
     DemonFlameStacks,
     TailwindStacks,
     JaggedEdges,
@@ -479,6 +481,11 @@ pub enum ScenarioVar {
 }
 
 impl ScenarioVar {
+    pub(crate) fn missing(self) -> String {
+        let name = serde_json::to_value(self).expect("scenario vars are strings");
+        format!("missing_scenario_input:{}", name.as_str().unwrap())
+    }
+
     pub(crate) const CHARGES: [Self; 3] = [
         Self::PowerCharges,
         Self::FrenzyCharges,
@@ -888,6 +895,7 @@ pub enum ModKey {
     LeechRate,
     PhysicalLeech,
     HitLeech,
+    BloodLossOnHit,
     BloodLossOnKill,
     BloodLossConsumed,
     LifeOnKillFlat,
@@ -1549,16 +1557,8 @@ impl BindingRegistry {
             if let Some(key) = self.required.get(&slot.stat_id)
                 && !has_input(key)
             {
-                let name = serde_json::to_value(key).expect("scenario vars are strings");
-                gate.unsupported.log(
-                    id.0.clone(),
-                    &slot.stat_id,
-                    slot.value,
-                    format!(
-                        "missing_scenario_input:{}",
-                        name.as_str().unwrap_or_default()
-                    ),
-                );
+                gate.unsupported
+                    .log(id.0.clone(), &slot.stat_id, slot.value, key.missing());
             } else if let Some(ops) = self.single_ops(&slot.stat_id) {
                 emit(&ops, vec![slot.clone()]);
             } else {

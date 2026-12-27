@@ -1140,6 +1140,54 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
 }
 
 #[test]
+fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
+    use ScenarioVar::{ConsumedDecay, EnemyBloodLoss};
+    let Some(pack) = load_pack() else { return };
+    let (blood, decay) = ("HeraldOfBloodPlayer", "HeraldOfChayulaPlayer");
+    let mut b = physical_with(
+        100.,
+        "weapon",
+        &[
+            ("physical_damage_+%", 100.),
+            (
+                "%_of_physical_hit_damage_you_deal_causes_additional_blood_loss",
+                10.,
+            ),
+        ],
+    );
+    b.active_buffs = [blood, decay].map(level_20).into();
+    b.active_buff_qualities.push(level_20(blood));
+    b.active_buff_supports
+        .push((blood.into(), "SupportLifeLeechPlayerThree".into()));
+    let run = |b| eval_pack(&pack, b, &[CombinedDps, MainHandAvgHit]);
+    let missing = run(b.clone());
+    for name in ["enemy_blood_loss", "consumed_decay"] {
+        assert_reason(&missing, &format!("missing_scenario_input:{name}"));
+    }
+    b.scenario
+        .vars
+        .extend([(EnemyBloodLoss, 1000.), (ConsumedDecay, 123.)]);
+    let r = run(b.clone());
+    assert_complete(&r);
+    approx(r.metrics[&CombinedDps], 200.);
+    approx(r.skill_use["blood_loss_on_hit"], 20.);
+    let burst = 133.5 * 2. + 190.;
+    approx(r.buff_stats[blood]["main_hand_avg_hit"], burst);
+    approx(
+        r.buff_stats[blood]["unresisted_retained_life_leech"],
+        burst * 0.16,
+    );
+    approx(r.buff_stats[decay]["main_hand_avg_hit"], 123.);
+    b.skill_level = Some(level_20("UniqueAtziriHeraldPlayer"));
+    let selected = run(b);
+    approx(selected.metrics[&CombinedDps], 0.);
+    approx(
+        selected.buff_stats["UniqueAtziriHeraldPlayer"]["main_hand_avg_hit"],
+        250.,
+    );
+}
+
+#[test]
 fn decay_is_a_resource_not_a_damaging_ailment() {
     let Some(pack) = load_pack() else { return };
     let metrics = [CombinedDps, HitDps, SkillDurationSec, IgniteMult];
