@@ -194,6 +194,18 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
     assert!(!leech(b.clone()).contains_key("unresisted_mana_leech"));
     b.equipped_bases.clear();
     assert_rejected_stat(&eval_pack(&pack, b, &[]), "unexecuted_mod_key", id);
+    for (base, bonus) in [("Wands/FourWand1", 2.), ("OneHandSpears/FourSpear1", 2.3)] {
+        let mut b =
+            weapon_without_implicits(&format!("Metadata/Items/Weapons/OneHandWeapons/{base}"));
+        b.active_skill_types.push("Projectile".into());
+        add_stat(
+            &mut b,
+            "weapon",
+            "one_handed_melee_critical_strike_multiplier_+",
+            30.,
+        );
+        approx(pack_metric(&pack, b, CritMult), bonus);
+    }
     for id in [
         "lightning_arrow_damage_+%",
         "fire_trap_damage_+%",
@@ -798,6 +810,27 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         &[("accuracy_range_penalty_+%", -50.), (per, 333.)],
     ));
     assert_metrics(acc.clone(), [(MainHandAvgHit, 81.), (CritMult, 2.03)]);
+    add_stat(&mut acc, "global", "base_critical_strike_multiplier_+", 50.);
+    acc.packets.push(item_pkt(
+        "local",
+        WeaponMain,
+        &[("local_critical_strike_multiplier_+", 20., true)],
+    ));
+    assert_metrics(acc.clone(), [(CritMult, 1. + 1.2 * 1.53)]);
+    let mut exited = acc.clone();
+    add_stat(
+        &mut exited,
+        "exit",
+        "critical_hit_damage_+%_against_enemies_exited_your_presence_recently",
+        35.,
+    );
+    for (age, mult) in [(3.999, 1.88), (4., 1.53)] {
+        exited
+            .scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceEnemyLeftPresence, age);
+        assert_metrics(exited.clone(), [(CritMult, 1. + 1.2 * mult)]);
+    }
     let local = "local_weapon_accuracy_is_unaffected_by_distance";
     acc.packets
         .push(item_pkt("main", WeaponMain, &[(local, 1., true)]));
@@ -3146,6 +3179,31 @@ fn extra_projectiles_count_launches_independently_of_hits() {
         let r = assert_metrics(b.clone(), [(ProjectileCount, count), (CombinedDps, 100.)]);
         approx(r.skill_use["projectile_speed_mult"], 84.);
         b.scenario.conditions.insert(ConditionKey::WhileMoving);
+    }
+}
+
+#[test]
+fn arcane_surge_transfers_cast_speed_only_after_a_real_proc() {
+    let mut b = fire_spell();
+    b.active_skill_types = ["Spell", "Projectile"].map(String::from).into();
+    b.packets.push(passive_pkt(
+        "surge",
+        &[
+            ("gain_arcane_surge_on_crit_%_chance", 10.),
+            (
+                "cast_speed_additive_modifiers_also_apply_to_projectile_speed_at_%_value",
+                75.,
+            ),
+            ("arcane_surge_effect_on_self_+%", 100.),
+            ("base_cast_speed_+%", 20.),
+        ],
+    ));
+    b.scenario.conditions.insert(ConditionKey::CritRecently);
+    for (aps, speed) in [(1.2, 115.), (1.5, 137.5)] {
+        let r = assert_metrics(b.clone(), [(CombinedAps, aps)]);
+        approx(r.skill_use["surge_on_crit_pct"], 10.);
+        approx(r.skill_use["projectile_speed_mult"], speed);
+        b.scenario.conditions.insert(ConditionKey::ArcaneSurge);
     }
 }
 

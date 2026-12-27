@@ -29,7 +29,7 @@ impl ModView<'_> {
                 .filter(|e| e.mode == AggMode::Inc && e.req.matches(T::SPELL, T::NONE))
                 .filter_map(|e| eval_tags(e.val, &e.tags, self.snap))
                 .sum();
-            inc += cast * transfer / 100.;
+            inc += (cast + self.surge_speed()) * transfer / 100.;
         }
         inc
     }

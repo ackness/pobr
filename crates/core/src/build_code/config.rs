@@ -16,6 +16,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionEnemyStunned", C::EnemyStunned),
     ("conditionEnemyHeavyStunned", C::EnemyHeavyStunned),
     ("conditionCritRecently", C::CritRecently),
+    ("conditionTriggeredSkillRecently", C::TriggeredSkillRecently),
     ("conditionBeenHitRecently", C::BeenHitRecently),
     ("conditionMoving", C::WhileMoving),
     ("conditionSprinting", C::Sprinting),

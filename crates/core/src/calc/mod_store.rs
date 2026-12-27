@@ -827,13 +827,20 @@ impl<'a> ModView<'a> {
         (self.base(ModKey::OnHitChance, ctx | effect) / 100.).clamp(0., 1.)
     }
 
-    pub(super) fn action_speed(self, ctx: TagMask, spell: bool) -> f64 {
-        let surge = if spell && self.snap.has_cond(ConditionKey::ArcaneSurge) {
+    pub(super) fn surge_speed(self) -> f64 {
+        if self.snap.has_cond(ConditionKey::ArcaneSurge) {
             15. * self.mult(ModKey::BuffEffect, TagMask::ARCANE_SURGE)
         } else {
             0.
-        };
-        self.mult_with_inc(ModKey::Speed, ctx, surge)
+        }
+    }
+
+    pub(super) fn action_speed(self, ctx: TagMask, spell: bool) -> f64 {
+        self.mult_with_inc(
+            ModKey::Speed,
+            ctx,
+            if spell { self.surge_speed() } else { 0. },
+        )
     }
 
     pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {

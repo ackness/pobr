@@ -1858,6 +1858,7 @@ Implicits: 0
     <Gem skillId="SupportAcrimonyPlayer" level="2"/></Skill>
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
+    <Input name="conditionTriggeredSkillRecently" boolean="true"/>
     <Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="75"/>
     <Input name="overridePowerCharges" number="2"/><Input name="usePowerCharges" boolean="true"/>
     <Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="0"/>
@@ -1874,6 +1875,11 @@ Implicits: 0
     assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     for b in [&build, &reimported.build] {
+        assert!(
+            b.scenario
+                .conditions
+                .contains(&ConditionKey::TriggeredSkillRecently)
+        );
         assert_eq!(b.use_max_charges, [false, false, true]);
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),

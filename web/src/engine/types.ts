@@ -199,6 +199,7 @@ export const COMBAT_CONDS = [
   "critical_kill",
   "melee_hit_recently",
   "crit_recently",
+  "triggered_skill_recently",
   "banner_planted",
   "arcane_surge",
   "used_warcry_recently",

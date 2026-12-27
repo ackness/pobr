@@ -313,13 +313,23 @@ pub(super) fn evaluate_survival(
     snap.max_mana = max_mana;
     let p = mods.view(TargetSel::Player, &snap);
     let spent = p.base(K::UseThreshold, TM::MANA);
+    let on_crit = p.chance_on_hit(TM::CRITICAL, TM::ARCANE_SURGE);
     if p.flag(F::GrantArcaneSurge, none)
+        || on_crit == 1.
+            && snap.has_cond(ConditionKey::Within(
+                crate::ScenarioVar::SecondsSinceCrit,
+                8,
+            ))
         || (max_mana > 0.
             && (p.flag(F::GrantArcaneSurge, TM::MANA)
                 || (spent > 0.
                     && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.))))
     {
         snap.conditions.insert(ConditionKey::ArcaneSurge);
+    }
+    if on_crit > 0. {
+        snap.skill_use
+            .insert("surge_on_crit_pct".into(), 100. * on_crit);
     }
     if let Some(buff) = crate::plugins::archon::resolve(build, mods, &snap) {
         if buff.active {

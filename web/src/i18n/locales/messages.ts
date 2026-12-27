@@ -304,6 +304,7 @@ export const messages = {
   ],
   "cond.while_moving": ["While Moving", "移动中", "移動中"],
   "cond.melee_hit_recently": ["Melee Hit Recently", "近期近战击中", "近期近戰擊中"],
+  "cond.triggered_skill_recently": ["Triggered a skill recently", "近期触发过技能", "近期觸發過技能"],
   "cond.crit_recently": ["Crit Recently", "近期暴击过", "近期暴擊過"],
   "cond.while_surrounded": ["While Surrounded", "被包围时", "被包圍時"],
   "cond.banner_planted": ["Banner planted", "已放置旗帜", "已放置鬥旗"],
@@ -447,6 +448,8 @@ export const messages = {
   "var.warcries_used_recently": ["Warcries used recently", "近期使用战吼次数", "近期使用戰吼次數"],
   "var.attacks_used_recently": ["Attacks used recently", "近期使用攻击次数", "近期使用攻擊次數"],
   "var.enemies_killed_recently": ["Enemies killed recently", "近期击杀敌人数", "近期擊殺敵人數"],
+  "var.seconds_since_enemy_left_presence": ["Seconds since enemy left your Presence", "敌人离开存在范围后（秒）", "敵人離開存在範圍後（秒）"],
+  "var.seconds_since_power_charge_gained": ["Seconds since gaining a Power Charge", "获得暴击球后经过的秒数", "獲得暴擊球後經過的秒數"],
   "var.seconds_since_enemy_entered_presence": [
     "Since enemy entered your presence (s)",
     "敌人进入存在范围后（秒）",
@@ -1830,6 +1833,7 @@ export const messages = {
     "其他敵人的擴散擊中總秒傷",
   ],
   "local.opening_movement_speed_pct": ["Movement at the start of use", "起手时移动速度", "起手時移動速度"],
+  "local.surge_on_crit_pct": ["Arcane Surge chance on critical hit (%)", "暴击获得秘术增强的几率（%）", "暴擊獲得秘能波動的機率（%）"],
   "local.surge_mana_threshold": ["Mana spent for Arcane Surge", "秘术增强所需魔力消耗", "秘能波動所需魔力消耗"],
   "local.linked_surge_mana_threshold": [
     "Linked Arcane Surge threshold",

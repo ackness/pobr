@@ -453,6 +453,8 @@ pub enum ScenarioVar {
     EnemyBleedAge,
     BlocksLastTenSeconds,
     SecondsSinceEnemyEnteredPresence,
+    SecondsSinceEnemyLeftPresence,
+    SecondsSincePowerChargeGained,
     SecondsSinceEnemyHitYou,
     SecondsSinceKill,
     SecondsSinceLongSprint,
