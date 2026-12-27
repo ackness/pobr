@@ -481,6 +481,7 @@ pub enum AggMode {
 pub enum UnitKind {
     Flat,
     PercentPoints,
+    Permille,
     Permyriad,
     PerMinute,
     Milliseconds,
@@ -492,10 +493,10 @@ impl UnitKind {
     pub const fn normalize(self, raw: f64) -> f64 {
         match self {
             Self::Flat | Self::PercentPoints => raw,
+            Self::Permille | Self::Decimetres => raw / 10.,
             Self::Permyriad => raw / 100.0,
             Self::PerMinute => raw / 60.0,
             Self::Milliseconds => raw / 1000.0,
-            Self::Decimetres => raw / 10.0,
             Self::NegatedPercent => -raw,
         }
     }
@@ -882,6 +883,7 @@ pub enum ModKey {
     StackLimit,
     OnImmobiliseChance,
     SmallHitTaken,
+    DelayedLifeLoss,
     BuffRecovery,
     ReservationEfficiency,
     RageWhenHit,

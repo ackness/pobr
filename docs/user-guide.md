@@ -100,6 +100,8 @@ A support can give a skill a cooldown. **Stored skill uses** counts the initial 
 
 For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.
 
+For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
+
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.
 
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. Enter Rage before spending. The engine caps it at your maximum and shows inherent loss and its start delay separately from skill costs. Rageforged’s expected remaining Rage includes the chance to avoid spending it.

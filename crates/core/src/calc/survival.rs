@@ -1,6 +1,7 @@
 //! Stage 2 survival & defence calculations (runs BEFORE offence so `StatSnapshot` feeds
 //! `PerStat` / `InvPerStat` / `StatThresh` offence & exposure scaling in one immutable pass).
 
+use crate::resolve::UnsupLog;
 use crate::rules::{ConditionKey, FlagId, ModKey, TagMask, TargetSel};
 use crate::types::{DamageType, SlotKind};
 
@@ -432,15 +433,12 @@ pub(super) fn evaluate_survival(
         .base(K::MissingLifeRecoveredBeforeHit, none)
         .clamp(0., 100.);
     let life_before_hit = unreserved - missing * (1. - before / 100.);
-    // Runic Ward takes the lethal portion of damage after ES. It cannot pay life costs.
-    let protected_life = life_before_hit + snap.ward;
-    let mom_pool = if mom_frac >= 1.0 {
-        max_mana.max(0.0)
-    } else if mom_frac > 0.0 {
-        (protected_life * mom_frac / (1.0 - mom_frac)).min(max_mana.max(0.0))
-    } else {
-        0.0
-    };
+    let mut delayed = v.base(K::DelayedLifeLoss, none) / 100.;
+    if !(0. ..1.).contains(&delayed) {
+        gate.unsupported
+            .log0("life", "delayed_life_loss", "invalid_delayed_life_loss");
+        delayed = 0.;
+    }
     let es_bypass = (v.eval(K::EsBypassPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let eff_es = max_es * (1.0 - es_bypass);
     let guard_pool = v.eval(K::GuardPool, none, 0.0).max(uses.guard);
@@ -451,17 +449,26 @@ pub(super) fn evaluate_survival(
     };
     let (share, available) = BuffInput::hit_share(buffs, mods, &snap, gate);
     let redirect = |hit: f64| (hit * share).min(available);
-    let pool = |es: f64| {
-        let own = (protected_life + es + mom_pool + active_guard).max(0.);
-        own + redirect(own / (1. - share))
-    };
-    let full_pool = pool(eff_es);
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
         eff_es
     } else {
         eff_es * 0.5
     };
-    let chaos_pool = pool(es_chaos_cap);
+    let pools = |immediate: f64| {
+        // Ward absorbs only lethal hit damage, after life-loss prevention.
+        let protected = (life_before_hit + snap.ward) / immediate;
+        let mana = if mom_frac >= 1. {
+            max_mana.max(0.)
+        } else {
+            (protected * mom_frac / (1. - mom_frac)).min(max_mana.max(0.))
+        };
+        [eff_es, es_chaos_cap].map(|es| {
+            let own = (protected + es + mana + active_guard).max(0.);
+            own + redirect(own / (1. - share))
+        })
+    };
+    // Only the immediate hit benefits. The debt still drains life over four seconds.
+    let [full_pool, chaos_pool] = pools(1. - delayed);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
     let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
@@ -592,22 +599,23 @@ pub(super) fn evaluate_survival(
     });
     let worst_max_hit = max_hits.into_iter().fold(f64::INFINITY, f64::min);
 
-    let (chaos_es_absorbed, chaos_life_taken) =
+    let (chaos_es_absorbed, chaos_life_taken, debt) =
         if has_ci || build.scenario.incoming_chaos_hit <= 0.0 {
-            (0.0, 0.0)
+            (0.0, 0.0, 0.0)
         } else {
             let raw = build.scenario.incoming_chaos_hit;
             let inc_ch = raw - redirect(raw);
             let absorbed = inc_ch.min(es_chaos_cap);
             let after_es = (inc_ch - absorbed).max(0.0);
             let mana_taken = (after_es * mom_frac).min(max_mana.max(0.0));
-            let loss = (after_es - mana_taken).max(0.);
+            let life = (after_es - mana_taken).max(0.);
+            let loss = life * (1. - delayed);
             let protected = if loss >= life_before_hit {
                 (loss - (life_before_hit - 1.).max(0.)).min(snap.ward)
             } else {
                 0.
             };
-            (absorbed, loss - protected)
+            (absorbed, loss - protected, life * delayed)
         };
 
     let rage_degen_pct = v.eval(K::RageLifeDegenPct, none, 0.0).max(0.0);
@@ -706,6 +714,7 @@ pub(super) fn evaluate_survival(
         .filter(|_| share > 0.)
         .map(|(_, (nc, ch))| redirect(nc + ch));
     let ehp = hit.and_then(|(dmg, (nc, ch))| {
+        let [full_pool, chaos_pool] = pools(1.);
         let drain = (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
         let eff_block = (block_chance / 100.0) * (1.0 - block_dmg_taken);
         let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
@@ -759,6 +768,8 @@ pub(super) fn evaluate_survival(
     let mana_remnant_gain =
         vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0) * (remnant_effect_mult / 100.0);
     for (name, value) in [
+        ("delayed_life_loss_pct", delayed * 100.),
+        ("chaos_hit_life_loss_per_second", debt / 4.),
         ("ward_before_hit", snap.ward),
         ("ward_per_second", ward_regen),
         ("ward_on_block", vu.base(K::BlockRecovery, TM::WARD)),

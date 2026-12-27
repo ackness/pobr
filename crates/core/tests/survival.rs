@@ -256,6 +256,42 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
 }
 
 #[test]
+fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
+    use pobr_core::ScenarioVar::Rage;
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        allocated_passives: vec![56162, 60964],
+        base_es: 200.,
+        packets: vec![passive_pkt("cap", &[("maximum_rage", 100.)])],
+        ..Default::default()
+    };
+    b.scenario.incoming_chaos_hit = 500.;
+    b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    for (rage, pct) in [(0., 25.), (30., 40.), (110., 75.)] {
+        b.scenario.vars.insert(Rage, rage);
+        let r = eval_pack(&pack, b.clone(), &[PhysMaxHit, Ehp, ChaosLifeTaken]);
+        assert_complete(&r);
+        approx(
+            r.metrics[&PhysMaxHit],
+            200. + 1000. / (1. - pct / 100.),
+            1e-6,
+        );
+        approx(r.metrics[&Ehp], 1200., 1e-6);
+        approx(r.metrics[&ChaosLifeTaken], 400. - 4. * pct, 1e-6);
+        approx(r.skill_use["chaos_hit_life_loss_per_second"], pct, 1e-6);
+    }
+    b.packets
+        .push(passive_pkt("ward", &[("base_maximum_ward", 200.)]));
+    for (hit, loss) in [(4600., 999.), (4900., 1000.)] {
+        b.scenario.incoming_chaos_hit = hit;
+        let r = eval_pack(&pack, b.clone(), &[ChaosMaxHit, ChaosLifeTaken]);
+        assert_complete(&r);
+        approx(r.metrics[&ChaosLifeTaken], loss, 1e-6);
+        approx(r.metrics[&ChaosMaxHit], 4900., 1e-6);
+    }
+}
+
+#[test]
 fn mountain_teachings_check_the_whole_mitigated_hit_before_damage_taken() {
     use pobr_core::ScenarioVar::*;
     let Some(pack) = load_pack() else { return };
