@@ -2,7 +2,7 @@
 //! `SourcePacket` -> `BindingRegistry` -> typed `EffectOp` (`ModKey` + `TagMask(u64)` + `ModTag`)
 //! + explicit `Unsupported` / `NoCombatEffect` reporting (zero silent drops).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 
 use serde::{Deserialize, Serialize};
@@ -1176,6 +1176,7 @@ impl CoverageGate {
 pub struct BindingRegistry {
     single: BTreeMap<String, Vec<EffectOp>>,
     multi: BTreeMap<Vec<String>, Vec<EffectOp>>,
+    coupled: BTreeSet<String>,
     required: BTreeMap<String, ScenarioVar>,
 }
 
@@ -1187,7 +1188,7 @@ impl BindingRegistry {
         self.single.get(id).map(Vec::as_slice)
     }
     pub(crate) fn coupled(&self, id: &str) -> bool {
-        self.multi.keys().any(|ids| ids.iter().any(|s| s == id))
+        self.coupled.contains(id)
     }
 
     pub(crate) fn grants_player_buff(&self, id: &str) -> bool {
@@ -1212,10 +1213,11 @@ impl BindingRegistry {
     ) -> Result<(), String> {
         let k = stat_id.into();
         (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{k}`"))?;
-        self.single
-            .insert(k.clone(), ops)
-            .is_none()
-            .ok_or_else(|| format!("duplicate single binding for `{k}`"))
+        if self.single.contains_key(&k) {
+            return Err(format!("duplicate single binding for `{k}`"));
+        }
+        self.single.insert(k, ops);
+        Ok(())
     }
     pub(crate) fn register_input(
         &mut self,
@@ -1235,10 +1237,14 @@ impl BindingRegistry {
     ) -> Result<(), String> {
         (stat_ids.len() >= 2).ok_or("multi binding requires at least 2 stat ids")?;
         (!ops.is_empty()).ok_or_else(|| format!("empty effect list for `{stat_ids:?}`"))?;
-        self.multi
-            .insert(stat_ids.clone(), ops)
-            .is_none()
-            .ok_or_else(|| format!("duplicate multi binding for `{stat_ids:?}`"))
+        if self.multi.contains_key(&stat_ids)
+            || stat_ids.iter().collect::<BTreeSet<_>>().len() != stat_ids.len()
+        {
+            return Err(format!("duplicate multi binding or slot in `{stat_ids:?}`"));
+        }
+        self.coupled.extend(stat_ids.iter().cloned());
+        self.multi.insert(stat_ids, ops);
+        Ok(())
     }
 
     /// Binds a `SourcePacket`: matches coupled multi-slot tuples first (non-overlapping),
@@ -1254,22 +1260,28 @@ impl BindingRegistry {
         has_input: impl Fn(&ScenarioVar) -> bool,
         mut bind: impl FnMut(&StatSlot) -> bool,
     ) -> (Vec<(usize, BoundEffect)>, CoverageGate) {
-        let n = packet.slots.len();
-        let mut consumed = vec![false; n];
+        let mut available = Vec::with_capacity(packet.slots.len());
+        let mut paired = BTreeMap::<&str, VecDeque<usize>>::new();
         let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
         let id = &packet.instance_id;
         let u = &mut gate.unsupported;
-        if n == 0 {
+        if packet.slots.is_empty() {
             u.log0(id.0.clone(), "", "empty_packet");
             return (effects, gate);
         }
-        for (idx, slot) in packet.slots.iter().enumerate() {
+        for slot in &packet.slots {
             if !slot.value.is_finite() {
-                consumed[idx] = true;
                 u.log0(id.0.clone(), &slot.stat_id, "non_finite_value");
             } else if bind(slot) {
-                consumed[idx] = true;
                 gate.modeled_slots += 1;
+            } else {
+                if self.coupled(&slot.stat_id) {
+                    paired
+                        .entry(&slot.stat_id)
+                        .or_default()
+                        .push_back(available.len());
+                }
+                available.push(Some(slot));
             }
         }
         let mut emit = |ops: &[EffectOp], sv: Vec<StatSlot>| {
@@ -1295,37 +1307,25 @@ impl BindingRegistry {
                 effects.push((group, effect));
             }
         };
-        for (pattern, ops) in &self.multi {
-            if n < pattern.len() {
-                continue;
-            }
-            let idxs: Option<Vec<usize>> = pattern
-                .iter()
-                .map(|w| {
-                    packet
-                        .slots
+        // Consume complete tuples in occurrence order, leaving unmatched rolls for single bindings.
+        if paired.len() >= 2 {
+            for (pattern, ops) in &self.multi {
+                while pattern
+                    .iter()
+                    .all(|k| paired.get(k.as_str()).is_some_and(|q| !q.is_empty()))
+                {
+                    let slots = pattern
                         .iter()
-                        .enumerate()
-                        .position(|(i, s)| !consumed[i] && s.stat_id == *w)
-                })
-                .collect();
-            if let Some(idxs) = idxs {
-                let slots = idxs
-                    .into_iter()
-                    .map(|i| {
-                        consumed[i] = true;
-                        packet.slots[i].clone()
-                    })
-                    .collect();
-                emit(ops, slots);
+                        .map(|k| {
+                            let i = paired.get_mut(k.as_str()).unwrap().pop_front().unwrap();
+                            available[i].take().unwrap().clone()
+                        })
+                        .collect();
+                    emit(ops, slots);
+                }
             }
         }
-        for (_, slot) in packet
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| !consumed[i])
-        {
+        for slot in available.into_iter().flatten() {
             if let Some(key) = self.required.get(&slot.stat_id)
                 && !has_input(key)
             {

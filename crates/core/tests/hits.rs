@@ -1309,6 +1309,22 @@ fn codex_recheck_regressions() {
     assert_eq!(r.coverage_gate.modeled_slots, 1);
     approx(r.metrics[&MaxLife], 1010.);
 
+    let (lo, hi) = (
+        "attack_minimum_added_fire_damage",
+        "attack_maximum_added_fire_damage",
+    );
+    let r = eval_build(
+        physical_with(
+            100.,
+            "ranges",
+            &[(hi, 20.), (lo, 10.), (lo, 30.), (hi, 40.), (hi, 50.)],
+        ),
+        &[MainHandAvgHit],
+    );
+    assert_unsupported_stats(&r, &[hi]);
+    assert_eq!(r.coverage_gate.modeled_slots, 4);
+    approx(r.metrics[&MainHandAvgHit], 150.);
+
     // #6 Unexecuted AilmentDuration (ignite) and ProjectileSpeed More fail closed.
     for stat in [
         "ignite_duration_+%",
