@@ -3,7 +3,10 @@
 //! about absent inputs.
 
 pub mod common;
-use common::{approx_eps as approx, assert_reason, eval_build, eval_pack, load_pack, passive_pkt};
+use common::{
+    approx_eps as approx, assert_complete, assert_reason, assert_values, eval_build, eval_pack,
+    load_pack, passive_pkt,
+};
 
 use pobr_core::{BuildSpec, ConditionKey, MetricId::*, ScenarioInput};
 
@@ -21,45 +24,19 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
     let rep_life = eval_build(no_acc, &[MaxLife]);
     assert!(rep_life.complete);
 
-    // Zero evasion with no accuracy is honestly 0% evade (always hit).
-    let zero_eva = BuildSpec {
-        base_evasion: 0.0,
-        ..Default::default()
-    };
-    let rep_zero = eval_build(zero_eva, &[EvadeChance]);
-    assert!(rep_zero.complete);
-    approx(rep_zero.metrics[&EvadeChance], 0.0, 1e-9);
-
-    // Exact PoE2 formula: 95 * eva / (eva + 4 * acc).
-    // Counterexample to old guessed curve (which produced ~88.7% at lvl 90, eva=5000).
-    let with_acc = BuildSpec {
-        base_evasion: 5000.0,
-        scenario: ScenarioInput {
-            enemy_accuracy: Some(2821.0),
+    // Zero evasion requires no accuracy. A player with evasion has a 95% cap.
+    for (evasion, accuracy, expected) in [
+        (0., None, 0.),
+        (5000., Some(2821.), 95. * 5000. / (5000. + 4. * 2821.)),
+        (5000., Some(0.), 95.),
+    ] {
+        let mut b = BuildSpec {
+            base_evasion: evasion,
             ..Default::default()
-        },
-        ..Default::default()
-    };
-    let rep_acc = eval_build(with_acc, &[EvadeChance]);
-    assert!(rep_acc.complete);
-    approx(
-        rep_acc.metrics[&EvadeChance],
-        95.0 * 5000.0 / (5000.0 + 4.0 * 2821.0),
-        1e-9,
-    );
-
-    // Zero enemy accuracy caps evade at 95% (5% min monster hit chance).
-    let cap_acc = BuildSpec {
-        base_evasion: 5000.0,
-        scenario: ScenarioInput {
-            enemy_accuracy: Some(0.0),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let rep_cap = eval_build(cap_acc, &[EvadeChance]);
-    assert!(rep_cap.complete);
-    approx(rep_cap.metrics[&EvadeChance], 95.0, 1e-9);
+        };
+        b.scenario.enemy_accuracy = accuracy;
+        assert_values(b, [(EvadeChance, expected, 1e-9)]);
+    }
 }
 
 #[test]
@@ -143,18 +120,14 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
         )],
         ..Default::default()
     };
-    let r = eval_build(base_build.clone(), &[BlockChance]);
-    assert!(r.complete);
-    approx(r.metrics[&BlockChance], 36.0, 1e-9);
+    assert_values(base_build.clone(), [(BlockChance, 36.0, 1e-9)]);
 
     // Activating WhileSurrounded adds +50% inc -> 30 * 1.7 = 51%, capped at PoE2 inherent 50%.
     let mut surr = base_build;
     surr.scenario
         .conditions
         .insert(ConditionKey::WhileSurrounded);
-    let rs = eval_build(surr, &[BlockChance]);
-    assert!(rs.complete);
-    approx(rs.metrics[&BlockChance], 50.0, 1e-9);
+    assert_values(surr, [(BlockChance, 50.0, 1e-9)]);
 }
 
 #[test]
@@ -175,10 +148,7 @@ fn life_and_mana_regen_scaling() {
         )],
         ..Default::default()
     };
-    let r = eval_build(build, &[LifeRegen, ManaRegen]);
-    assert!(r.complete);
-    approx(r.metrics[&LifeRegen], 45.0, 1e-6);
-    approx(r.metrics[&ManaRegen], 50.0, 1e-6);
+    assert_values(build, [(LifeRegen, 45.0, 1e-6), (ManaRegen, 50.0, 1e-6)]);
 }
 
 #[test]
@@ -278,7 +248,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
             (CurseEffectOnSelf, 50.),
         ];
         let r = eval_build(b.clone(), &expected.map(|(k, _)| k));
-        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        assert_complete(&r);
         for (m, v) in expected {
             approx(r.metrics[&m], v, 1e-6);
         }
@@ -342,10 +312,13 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         "defend",
         &[("chance_to_double_armour_effect_on_hit_%", 30.)],
     ));
-    let r = eval_build(rolled, &[Ehp, PhysMaxHit]);
-    assert!(r.complete);
-    approx(r.metrics[&Ehp], 1000. / 0.45 / 0.42, 1e-6);
-    approx(r.metrics[&PhysMaxHit], rp.metrics[&PhysMaxHit], 1e-6);
+    assert_values(
+        rolled,
+        [
+            (Ehp, 1000. / 0.45 / 0.42, 1e-6),
+            (PhysMaxHit, rp.metrics[&PhysMaxHit], 1e-6),
+        ],
+    );
 
     // Mixed fire + chaos with chaos pool ES half-effectiveness:
     // Life 1000, ES 200 -> full_pool 1200, chaos_pool 1100.
@@ -359,9 +332,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
         },
         ..Default::default()
     };
-    let rm = eval_build(mixed_ehp, &[Ehp]);
-    assert!(rm.complete);
-    approx(rm.metrics[&Ehp], 1150.0, 1e-6);
+    assert_values(mixed_ehp, [(Ehp, 1150.0, 1e-6)]);
 
     // Invalid negative scenario inputs fail honestly.
     let bad = BuildSpec {

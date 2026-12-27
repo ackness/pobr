@@ -4,26 +4,16 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    approx, approx_eps, assert_reason, assert_rejected, eval_build, eval_pack, item_pkt,
-    nonlocal_pkt, passive_pkt,
+    approx, approx_eps, assert_complete, assert_reason, assert_rejected, assert_rejected_stat,
+    eval_build, eval_pack, item_pkt, level_20, main_hand, nonlocal_pkt, passive_pkt,
 };
 use std::sync::Arc;
 
 use pobr_core::{
-    BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, EvalReport, GamePack, ImportedBuild,
-    MetricId, Provenance, ScenarioInput, ScenarioVar, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, StatSlot, WeaponSpec, import_build_code,
+    BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, GamePack, ImportedBuild, MetricId,
+    Provenance, ScenarioInput, ScenarioVar, Session, SlotKind, SourceDomain, SourceInstanceId,
+    SourcePacket, StatSlot, import_build_code,
 };
-
-#[track_caller]
-fn assert_complete(report: &EvalReport) {
-    assert!(report.complete, "{:?}", report.coverage_gate.unsupported);
-}
-
-#[track_caller]
-fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
-    assert_rejected(report, |u| u.reason == reason && u.stat_id == stat_id);
-}
 
 fn encode_pob_xml(xml: &str) -> String {
     pobr_core::build_export::encode_pob_xml(xml).unwrap()
@@ -48,21 +38,6 @@ fn load_pack() -> Option<(Arc<GamePack>, Arc<ClipboardDecoder>)> {
     let pack = common::load_pack()?;
     let decoder = DECODER.get_or_init(|| Arc::new(ClipboardDecoder::from_pack(&pack)));
     Some((pack, decoder.clone()))
-}
-
-fn main_hand(aps: f64, crit_pct: f64) -> WeaponSpec {
-    WeaponSpec {
-        slot: SlotKind::WeaponMain,
-        base_phys_min: 100.0,
-        base_phys_max: 100.0,
-        base_aps: aps,
-        base_crit_pct: crit_pct,
-        ..Default::default()
-    }
-}
-
-fn level_20(id: &str) -> (String, u16) {
-    (id.into(), 20)
 }
 
 fn buff_links(links: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -263,7 +238,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
 
     // 1. CriticalWeakness adds +1%/stack (cap 10) to TOTAL crit (unscaled by crit_inc).
     let mut cw_build = BuildSpec {
-        weapons: vec![main_hand(1.0, 5.0)],
+        weapons: vec![main_hand(100., 1.0, 5.0)],
         packets: vec![passive_pkt("crit", &[("critical_strike_chance_+%", 100.0)])],
         ..Default::default()
     };
@@ -303,7 +278,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
 
     // 3. WitheredStacks scales Poison DPS (with WitheredEffect) and NOT Chaos Hit damage.
     let mut w_build = BuildSpec {
-        weapons: vec![main_hand(1.0, 0.0)],
+        weapons: vec![main_hand(100., 1.0, 0.0)],
         packets: vec![passive_pkt(
             "poi",
             &[
@@ -389,11 +364,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         ..Default::default()
     };
     let r_meta = eval_pack(&pack, meta_build, &[MaxLife]);
-    assert!(
-        r_meta.complete,
-        "single-slot meta-stat packets must prune cleanly: {:?}",
-        r_meta.coverage_gate.unsupported
-    );
+    assert_complete(&r_meta);
 
     // Yoke of Suffering two-line wrapped mod decodes via CSD newline normalization.
     let xml_yoke = r#"<PathOfBuilding2>
@@ -860,7 +831,7 @@ Implicits: 0
     assert!(
         conflux
             .active_buffs
-            .contains(&("ElementalConfluxPlayer".into(), 20))
+            .contains(&level_20("ElementalConfluxPlayer"))
     );
     let rep = eval_pack(&pack, conflux, &[CombinedDps]);
     assert_rejected_stat(
@@ -1365,11 +1336,7 @@ Implicits: 0
              <ItemSet id=\"1\"><Slot name=\"{slot_attr}\" itemId=\"1\"/></ItemSet></Items></PathOfBuilding2>"
         );
         let rep = eval_xml(&xml_ws, &[MaxLife]);
-        assert!(
-            rep.complete,
-            "slot={slot_attr:?} cr={cr} unsup={:?}",
-            rep.coverage_gate.unsupported
-        );
+        assert_complete(&rep);
         approx(rep.metrics[&MaxLife], 662.0);
     }
     let equipped = |items: &[&str], set: &str| {
@@ -1521,11 +1488,7 @@ Implicits: 0
         let set = format!(r#"<ItemSet id="1" weaponSet="{ws}">{slots}</ItemSet>"#);
         let xml = equipped(&[&sword_a, &sword_b], &set);
         let rep = eval_xml(&xml, &[MaxLife]);
-        assert!(
-            rep.complete,
-            "ws={ws} slots={slots} unsup={:?}",
-            rep.coverage_gate.unsupported
-        );
+        assert_complete(&rep);
         approx(rep.metrics[&MaxLife], exp_life);
     }
 
@@ -1744,11 +1707,7 @@ Implicits: 0
         </ItemSet>"#,
     );
     let rep = eval_xml(&xml_pfx, &[MaxLife, Armour]);
-    assert!(
-        rep.complete,
-        "crafted prefix-effect jewel + Exceptional Ornate Plate must be complete: {:?}",
-        rep.coverage_gate.unsupported
-    );
+    assert_complete(&rep);
     // Base Lv50 Witch Life is 642; +20 * 1.5 = +30 -> 672!
     approx(rep.metrics[&MaxLife], 672.0);
     approx(rep.metrics[&Armour], 500.0);
@@ -1981,10 +1940,7 @@ Implicits: 0
         <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
       </Items>"#,
     ).build;
-    assert_eq!(
-        poison.skill_level,
-        Some(("PoisonBurstArrowPlayer".into(), 20))
-    );
+    assert_eq!(poison.skill_level, Some(level_20("PoisonBurstArrowPlayer")));
     assert_eq!(poison.skill_set_index, 1);
     let rep_pba = eval_pack(&pack, poison, &[MainHandAvgHit, PoisonDps, CombinedDps]);
     approx_eps(rep_pba.metrics[&MainHandAvgHit], 0.0, 1e-9);
@@ -2015,7 +1971,7 @@ Implicits: 0
     let triggered = despair(2, "SupportDoedresUndoingPlayer");
     assert_eq!(
         triggered.skill_level,
-        Some(("ChaosFrogExplosionPlayer".into(), 20))
+        Some(level_20("ChaosFrogExplosionPlayer"))
     );
     assert!(
         triggered
@@ -2047,7 +2003,7 @@ Implicits: 0
     assert!(hit > rep_d.metrics[&MainHandAvgHit]);
     approx(hit, run(higher).metrics[&MainHandAvgHit]);
     let mut sibling = triggered.clone();
-    sibling.skill_level = Some(("DoomBlastPlayerTwo".into(), 20));
+    sibling.skill_level = Some(level_20("DoomBlastPlayerTwo"));
     sibling
         .linked_supports
         .push("SupportImpendingDoomTwoPlayer".into());
@@ -2087,11 +2043,11 @@ Implicits: 0
         select_skill("Sorceress", main, gems, EMPTY_ITEMS)
     };
     let imp_m = spellslinger(3);
-    assert_eq!(imp_m.build.skill_level, Some(("ArcPlayer".into(), 20)));
+    assert_eq!(imp_m.build.skill_level, Some(level_20("ArcPlayer")));
     let fallback = spellslinger(1);
     assert_eq!(
         fallback.build.skill_level,
-        Some(("FrostBombPlayer".into(), 20))
+        Some(level_20("FrostBombPlayer"))
     );
     assert_eq!(fallback.meta.unwrap().skill_groups[0].main_active_skill, 2);
 }
@@ -2350,7 +2306,7 @@ Implicits: 0
         let mut b = BuildSpec {
             skill_level: Some(level_20("ArcPlayer")),
             active_buffs: if in_df {
-                vec![("DemonFormPlayer".into(), 20)]
+                vec![level_20("DemonFormPlayer")]
             } else {
                 vec![]
             },
@@ -2399,7 +2355,7 @@ Implicits: 0
     let tw = eval_pack(
         &pack,
         BuildSpec {
-            weapons: vec![main_hand(2.0, 5.0)],
+            weapons: vec![main_hand(100., 2.0, 5.0)],
             skill_level: Some(level_20("TwisterPlayer")),
             ..Default::default()
         },
@@ -3303,7 +3259,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         ]
         .map(level_20)
         .into(),
-        active_buff_qualities: vec![("BlinkReservationPlayer".into(), 20)],
+        active_buff_qualities: vec![level_20("BlinkReservationPlayer")],
         active_buff_supports: buff_links(&[
             ("GhostDancePlayer", "SupportDirestrikePlayerTwo"),
             ("GhostDancePlayer", "SupportCoolheadedPlayer"),

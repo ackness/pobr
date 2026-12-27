@@ -5,8 +5,8 @@ pub mod common;
 use MetricId::*;
 use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
-    approx_strict as approx, assert_reason, assert_rejected, eval_build, eval_pack, item_pkt,
-    load_pack, passive_pkt,
+    approx_strict as approx, assert_complete, assert_reason, assert_rejected, eval_build,
+    eval_pack, item_pkt, level_20, load_pack, passive_pkt,
 };
 use pobr_core::{
     BuildSpec, ConditionKey, DamageType, EvalReport, MetricId, ScenarioInput, ScenarioVar,
@@ -70,10 +70,6 @@ fn spell_range(element: DamageType, min: f64, max: f64) -> SpellSpec {
     }
 }
 
-fn level_20(id: &str) -> (String, u16) {
-    (id.into(), 20)
-}
-
 fn skill(id: &str, level: u16) -> BuildSpec {
     BuildSpec {
         skill_level: Some((id.into(), level)),
@@ -113,7 +109,7 @@ fn local_off_hand(id: &str, stat: &str, value: f64) -> SourcePacket {
 #[track_caller]
 fn assert_metrics<const N: usize>(build: BuildSpec, expected: [(MetricId, f64); N]) {
     let r = eval_build(build, &expected.map(|(id, _)| id));
-    assert!(r.complete, "{:?}", r.coverage_gate);
+    assert_complete(&r);
     for (id, value) in expected {
         approx(r.metrics[&id], value);
     }
@@ -136,7 +132,7 @@ fn assert_unsupported_stats(r: &EvalReport, expected: &[&str]) {
 fn physical_hit(id: &str, stats: &[(&str, f64)], expected: f64) {
     let build = physical_with(100.0, id, stats);
     let r = eval_build(build, &[MainHandAvgHit]);
-    assert!(r.complete, "{id}: {:?}", r.coverage_gate);
+    assert_complete(&r);
     approx(r.metrics[&MainHandAvgHit], expected);
 }
 
@@ -146,7 +142,7 @@ fn shared_tree_positions_use_the_selected_class_effect() {
     let hit = |class: &str, nodes: &[u32]| {
         let b = BuildSpec {
             class_name: class.into(),
-            skill_level: Some(("LightningBoltPlayer".into(), 20)),
+            skill_level: Some(level_20("LightningBoltPlayer")),
             allocated_passives: nodes.to_vec(),
             ..Default::default()
         };
@@ -160,49 +156,43 @@ fn shared_tree_positions_use_the_selected_class_effect() {
 
 #[test]
 fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
-    // 1. Skill 40% Phys->Fire leaves 60 Phys; global 50% Phys->Fire takes 30 of those 60 (total 70 Fire, 30 Phys).
-    // With 100% Fire inc and 0% Phys inc: 30 * 1 + 70 * 2 = 170.
-    physical_hit(
-        "conv",
-        &[
+    // Global conversion sees the output of skill conversion. Two global conversions
+    // see the same input so neither can convert the other's output.
+    const COLD_TO_FIRE: &str = "non_skill_base_cold_damage_%_to_convert_to_fire";
+    for (id, first, next, expected) in [
+        (
+            "conv",
             (
                 "active_skill_base_physical_damage_%_to_convert_to_fire",
-                40.0,
+                40.,
             ),
-            ("non_skill_base_physical_damage_%_to_convert_to_fire", 50.0),
-            ("fire_damage_+%", 100.0),
-        ],
-        170.0,
-    );
-
-    // 2. Skill 50% Phys->Cold chains into global 50% Cold->Fire -> 50 Phys, 25 Cold, 25 Fire.
-    // With 100% Fire inc: 50 + 25 + 25 * 2 = 125.
-    physical_hit(
-        "chain",
-        &[
+            "non_skill_base_physical_damage_%_to_convert_to_fire",
+            170.,
+        ),
+        (
+            "chain",
             (
                 "active_skill_base_physical_damage_%_to_convert_to_cold",
-                50.0,
+                50.,
             ),
-            ("non_skill_base_cold_damage_%_to_convert_to_fire", 50.0),
-            ("fire_damage_+%", 100.0),
-        ],
-        125.0,
-    );
+            COLD_TO_FIRE,
+            125.,
+        ),
+        (
+            "no_chain",
+            ("non_skill_base_physical_damage_%_to_convert_to_cold", 50.),
+            COLD_TO_FIRE,
+            100.,
+        ),
+    ] {
+        physical_hit(
+            id,
+            &[first, (next, 50.), ("fire_damage_+%", 100.)],
+            expected,
+        );
+    }
 
-    // 3. Global-only Phys->Cold 50% + Cold->Fire 50% does NOT chain inside phase 2:
-    // result stays 50 Phys, 50 Cold, 0 Fire -> with 100% Fire inc, hit stays 100.
-    physical_hit(
-        "no_chain",
-        &[
-            ("non_skill_base_physical_damage_%_to_convert_to_cold", 50.0),
-            ("non_skill_base_cold_damage_%_to_convert_to_fire", 50.0),
-            ("fire_damage_+%", 100.0),
-        ],
-        100.0,
-    );
-
-    // 4. Reverse direction (Fire->Cold 100% in skill phase) works and ignores Fire inc.
+    // A fully converted fire spell scales with cold damage.
     let reverse = BuildSpec {
         packets: vec![passive_pkt(
             "rev",
@@ -216,7 +206,7 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
     };
     assert_metrics(reverse, [(MainHandAvgHit, 150.0)]);
 
-    // 5. Over-100% skill conversion leaves 0 Phys for global conversion (not additive).
+    // Converting over 100% leaves no physical damage for global conversion.
     physical_hit(
         "over",
         &[
@@ -237,41 +227,35 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
 
 #[test]
 fn gain_as_extra_has_no_double_application_or_recursion() {
-    // 1. 100% Phys->Lightning + 10% All gain as Fire must grant 10 Fire (not 20).
-    physical_hit(
-        "nd",
-        &[
+    // Gain uses the post-conversion pool once and cannot gain from other gains.
+    for (id, first, second, expected) in [
+        (
+            "nd",
             (
                 "active_skill_base_physical_damage_%_to_convert_to_lightning",
-                100.0,
+                100.,
             ),
-            ("non_skill_base_all_damage_%_to_gain_as_fire", 10.0),
-        ],
-        110.0,
-    );
-
-    // 2. 100% Phys->Fire + 25% Phys gain as Cold must grant 0 Cold (Phys is already 0 post-conversion).
-    physical_hit(
-        "npcg",
-        &[
+            ("non_skill_base_all_damage_%_to_gain_as_fire", 10.),
+            110.,
+        ),
+        (
+            "npcg",
             (
                 "active_skill_base_physical_damage_%_to_convert_to_fire",
-                100.0,
+                100.,
             ),
-            ("non_skill_base_physical_damage_%_to_gain_as_cold", 25.0),
-        ],
-        100.0,
-    );
-
-    // 3. 20% Phys gain as Fire + 50% All gain as Cold: Cold gains from original 100 Phys (50), not from gained 20 Fire.
-    physical_hit(
-        "nr",
-        &[
-            ("non_skill_base_physical_damage_%_to_gain_as_fire", 20.0),
-            ("non_skill_base_all_damage_%_to_gain_as_cold", 50.0),
-        ],
-        170.0,
-    );
+            ("non_skill_base_physical_damage_%_to_gain_as_cold", 25.),
+            100.,
+        ),
+        (
+            "nr",
+            ("non_skill_base_physical_damage_%_to_gain_as_fire", 20.),
+            ("non_skill_base_all_damage_%_to_gain_as_cold", 50.),
+            170.,
+        ),
+    ] {
+        physical_hit(id, &[first, second], expected);
+    }
 }
 
 #[test]
@@ -649,7 +633,7 @@ fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
             .insert(ScenarioVar::SecondsSinceCombustionKill, time);
         let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit]);
         approx(r.metrics[&MainHandAvgHit], hit);
-        assert!(r.complete, "{:?}", r.coverage_gate);
+        assert_complete(&r);
     }
     let mut shield = skill("ShieldChargePlayer", 20);
     shield
@@ -1078,11 +1062,7 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         ],
     ));
     let s1 = eval_build(survival, &[FireMaxHit, Ehp]);
-    assert!(
-        s1.complete,
-        "unsupported: {:?}",
-        s1.coverage_gate.unsupported
-    );
+    assert_complete(&s1);
     assert!(s1.metrics[&FireMaxHit] > s0.metrics[&FireMaxHit] * 1.5);
     assert!(s1.metrics[&Ehp] > s0.metrics[&Ehp] * 1.5);
 }
@@ -1729,7 +1709,7 @@ fn codex_recheck_regressions() {
     };
     let check = |b: &BuildSpec, bonus| {
         let r = eval_pack(&pack, b.clone(), &[Armour, Evasion, MovementSpeed]);
-        assert!(r.complete, "{:?}", r.coverage_gate);
+        assert_complete(&r);
         approx(r.metrics[&Armour], 1000. * (1. + bonus / 100.));
         approx(r.metrics[&Evasion], 2000. * (1. + bonus / 100.));
         approx(r.metrics[&MovementSpeed], 120. + bonus);
@@ -1774,11 +1754,7 @@ fn codex_recheck_regressions() {
         buffed_bolt("TransiencePlayer"),
         &[CombinedDps, CombinedAps],
     );
-    assert!(
-        r_trans.complete,
-        "TransiencePlayer must be complete: {:?}",
-        r_trans.coverage_gate.unsupported
-    );
+    assert_complete(&r_trans);
     approx(
         r_trans.metrics[&CombinedDps],
         lb_plain.metrics[&CombinedDps] * 1.08,
@@ -1807,7 +1783,7 @@ fn codex_recheck_regressions() {
     let r_tq0 = eval_pack(&pack, trans.clone(), &[CombinedAps]);
     trans
         .active_buff_qualities
-        .push(("TransiencePlayer".into(), 20));
+        .push(level_20("TransiencePlayer"));
     let r_tq20 = eval_pack(&pack, trans, &[CombinedAps]);
     assert!(r_tq0.complete && r_tq20.complete);
     assert!(
@@ -2330,7 +2306,7 @@ fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
                 StunThreshold,
             ],
         );
-        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        assert_complete(&r);
         r.metrics
     };
     let plain = eval(false, 0.0, 0.0, 0.0);
@@ -2630,7 +2606,7 @@ fn extra_projectiles_count_launches_independently_of_hits() {
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
     for count in [8.25, 8.55] {
         let r = eval_build(b.clone(), &[ProjectileCount, CombinedDps]);
-        assert!(r.complete, "{:?}", r.coverage_gate);
+        assert_complete(&r);
         approx(r.metrics[&ProjectileCount], count);
         approx(r.metrics[&CombinedDps], 100.);
         approx(r.skill_use["projectile_speed_mult"], 84.);
@@ -2744,7 +2720,7 @@ fn projectile_history_gates_secondary_hits_and_the_observed_arrow() {
             ..Default::default()
         };
         let r = run(&b, path);
-        assert!(r.complete, "{:?}", r.coverage_gate);
+        assert_complete(&r);
         approx(r.metrics[&CombinedDps], dps);
         approx(r.metrics[&ProjectileChains], chains);
         approx(r.metrics[&StunBuildup], stun);
@@ -2925,7 +2901,7 @@ fn target_debuffs_start_after_the_event_and_use_independent_durations() {
     b.scenario.enemy_evasion = Some(1200.);
     let run = |b: &BuildSpec| eval_build(b.clone(), &[MainHandAvgHit, ManaOnKill, MaxRage]);
     let first = run(&b);
-    assert!(first.complete, "{:?}", first.coverage_gate.unsupported);
+    assert_complete(&first);
     approx(first.metrics[&MainHandAvgHit], 71.);
     approx(first.metrics[&ManaOnKill], 0.);
     approx(first.skill_use["abyssal_wasting_regen_reduction_pct"], 60.);
@@ -2993,7 +2969,7 @@ fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
             b.clone(),
             &[MainHandAvgHit, MainHandAps, LifeRegen, MaxLife],
         );
-        assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+        assert_complete(&r);
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&MainHandAps], aps);
         approx(r.metrics[&LifeRegen] / r.metrics[&MaxLife], regen);

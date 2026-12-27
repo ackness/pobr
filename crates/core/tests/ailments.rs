@@ -3,10 +3,10 @@
 //! intrinsic Bleed/Poison chance gating, and enemy resistances.
 
 pub mod common;
-use common::{approx, eval_build};
+use common::{approx, assert_complete, eval_build, main_hand};
 use pobr_core::{
     BuildSpec, MetricId, MetricId::*, ScenarioInput, SlotKind, SourceDomain, SourcePacket,
-    SpellSpec, WeaponSpec,
+    SpellSpec,
 };
 
 const ALL_METRICS: &[MetricId] = &[
@@ -23,11 +23,7 @@ const ALL_METRICS: &[MetricId] = &[
 
 fn eval_all(build: BuildSpec) -> std::collections::BTreeMap<MetricId, f64> {
     let rep = eval_build(build, ALL_METRICS);
-    assert!(
-        rep.complete,
-        "unexpected incomplete gate: {:?}",
-        rep.coverage_gate
-    );
+    assert_complete(&rep);
     rep.metrics
 }
 
@@ -70,14 +66,7 @@ fn spell_build(
 
 fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
     let mut b = BuildSpec {
-        weapons: vec![WeaponSpec {
-            slot: SlotKind::WeaponMain,
-            base_phys_min: phys,
-            base_phys_max: phys,
-            base_aps: 1.0,
-            base_crit_pct: 0.0,
-            ..Default::default()
-        }],
+        weapons: vec![main_hand(phys, 1.0, 0.0)],
         ..BuildSpec::default()
     };
     if !stats.is_empty() {
@@ -107,7 +96,7 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     let off = run(b.clone());
     approx(off.metrics[&MainHandAvgHit], 400.);
     approx(off.metrics[&FireRes], 0.);
-    assert!(off.complete, "{:?}", off.coverage_gate);
+    assert_complete(&off);
     approx(off.skill_use["archon_duration_seconds"], 13.);
     approx(off.skill_use["archon_recovery_seconds"], 16.);
     b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 12.99);
@@ -166,7 +155,7 @@ fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
             age,
         );
         let r = eval_build(b.clone(), &[IgniteDps, ShockDuration, FreezeDuration]);
-        assert!(r.complete, "{:?}", r.coverage_gate);
+        assert_complete(&r);
         approx(r.metrics[&IgniteDps], damage);
         approx(r.metrics[&ShockDuration], 4.8);
         approx(r.metrics[&FreezeDuration], 4.);

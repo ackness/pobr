@@ -1,9 +1,43 @@
 //! Shared fixtures and one-shot evaluation for integration tests.
 use pobr_core::{
     BuildSpec, EvalReport, GamePack, MetricId, Session, SlotKind, SourceDomain, SourceInstanceId,
-    SourcePacket, StatSlot,
+    SourcePacket, StatSlot, WeaponSpec,
 };
 use std::sync::{Arc, LazyLock};
+
+pub fn main_hand(phys: f64, aps: f64, crit_pct: f64) -> WeaponSpec {
+    WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: phys,
+        base_phys_max: phys,
+        base_aps: aps,
+        base_crit_pct: crit_pct,
+        ..Default::default()
+    }
+}
+
+pub fn level_20(id: &str) -> (String, u16) {
+    (id.into(), 20)
+}
+
+#[track_caller]
+pub fn assert_complete(report: &EvalReport) {
+    assert!(report.complete, "{:?}", report.coverage_gate.unsupported);
+}
+
+#[track_caller]
+pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
+    assert_rejected(report, |u| u.reason == reason && u.stat_id == stat_id);
+}
+
+#[track_caller]
+pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64, f64); N]) {
+    let report = eval_build(build, &cases.map(|(metric, ..)| metric));
+    assert_complete(&report);
+    for (metric, expected, tolerance) in cases {
+        approx_eps(report.metrics[&metric], expected, tolerance);
+    }
+}
 
 pub fn load_pack() -> Option<Arc<GamePack>> {
     static PACK: LazyLock<Option<Arc<GamePack>>> = LazyLock::new(|| {
