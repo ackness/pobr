@@ -47,6 +47,11 @@ describe("HttpEngineAdapter", () => {
       "http://127.0.0.1:8787",
     );
     expect(normalizeApiBase("  ")).toBe("");
+    expect(normalizeApiBase("/engine/")).toBe("/engine");
+    for (const raw of ["https://user@example.org", "/engine?key=demo", "/engine#demo", "//site.test", "file:///test"]) {
+      expect(normalizeApiBase(raw)).toBeNull();
+      expect(() => new HttpEngineAdapter(raw)).toThrow("Invalid engine endpoint");
+    }
   });
 
   test("calls GET /health and parses response", async () => {
@@ -170,5 +175,12 @@ describe("HttpEngineAdapter", () => {
     const apiErr = caught as EngineApiError;
     expect(apiErr.status).toBe(400);
     expect(apiErr.detail).toContain("invalid candidate id");
+    expect(apiErr.url).toBe("/api/plan");
+    const fail = new HttpEngineAdapter("https://engine.example/private-dir", async (_, init) => {
+      expect(init?.credentials).toBe("omit");
+      expect(init?.redirect).toBe("error");
+      return new Response("read private-dir/build.json", { status: 500 });
+    });
+    await expect(fail.health()).rejects.toThrow("HTTP 500 (/health): Request failed");
   });
 });

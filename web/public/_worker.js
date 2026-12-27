@@ -252,7 +252,7 @@ export async function handleImportRequest(request) {
       const status = error_code === "not_found" ? 404 : UPSTREAM_FAILED;
       return Response.json(
         {
-          error: error instanceof Error ? error.message : "WeGame import failed.",
+          error: "WeGame import failed.",
           error_code,
         },
         { status, headers: API_NO_STORE },

@@ -44,6 +44,13 @@ fn session(input: &[u8]) -> Vec<Value> {
 #[test]
 fn rejects_bad_arguments_before_loading_inputs_or_running_commands() {
     for args in [
+        ["calc", "-b", "@private-dir/missing"],
+        ["doctor", "--pack", "private-dir/missing"],
+    ] {
+        let err = rejected(&args, 4);
+        assert!(!str::from_utf8(&err).unwrap().contains("private-dir"));
+    }
+    for args in [
         &["calc", "--buid", "missing.json"][..],
         &["calc", "--build", "--metrics", "max_life"],
         &["calc", "--metric", "max_life"],

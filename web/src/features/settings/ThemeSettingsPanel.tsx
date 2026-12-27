@@ -28,6 +28,7 @@ export default function ThemeSettingsPanel() {
   const [settings, update] = useTheme();
   const { apiBase, setApiBase, engineLabel, healthState } = useBuild();
   const [endpoint, setEndpoint] = useState(apiBase);
+  const normalized = normalizeApiBase(endpoint);
 
   function picker<K extends Exclude<keyof typeof THEME_OPTIONS, "preset">>(
     key: K,
@@ -135,18 +136,21 @@ export default function ThemeSettingsPanel() {
         <FieldLabel>{t("settings.apiBase")}</FieldLabel>
         <form className="flex gap-2" onSubmit={(event) => {
           event.preventDefault();
-          setEndpoint(normalizeApiBase(endpoint));
-          setApiBase(endpoint);
+          if (normalized === null) return;
+          setEndpoint(normalized);
+          setApiBase(normalized);
         }}>
           <Input
             value={endpoint}
+            aria-invalid={normalized === null}
+            autoComplete="off"
             onValueChange={setEndpoint}
             placeholder="http://127.0.0.1:8787"
             spellCheck={false}
           />
-          <Button type="submit">{t("settings.apiSave")}</Button>
+          <Button type="submit" disabled={normalized === null}>{t("settings.apiSave")}</Button>
         </form>
-        <FieldDescription>{t("settings.apiBaseHint")}</FieldDescription>
+        <FieldDescription>{t(normalized === null ? "settings.apiInvalid" : "settings.apiBaseHint")}</FieldDescription>
         {endpoint === apiBase && (
           <p role="status" className="text-xs wrap-anywhere">
             {healthState.status === "offline"

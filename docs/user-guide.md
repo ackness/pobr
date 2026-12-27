@@ -1,5 +1,11 @@
 # PoBR User Guide
 
+## Choose where calculations run
+
+The default engine runs in a browser worker. Pasting a build code or opening a local file does not send its contents to a server. Resolving a share link or searching trade makes a network request. Only use a remote calculation endpoint you trust with your build. In **Appearance & Engine**, enter an HTTP(S) base URL or a path such as `/engine`. Use a public endpoint path without credentials, query parameters or fragments. Clear the field to restore local calculation.
+
+Keep raw build codes, WeGame links, backups, user directories and API credentials out of public issue reports. Include a small synthetic example, the version and the unsupported stat IDs when possible.
+
 ## Import and evaluate a build
 
 1. Import from **Overview** to create a new build, or choose **New Build** or **Replace current stage** in **Build Library**.

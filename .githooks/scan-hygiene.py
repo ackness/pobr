@@ -1,160 +1,112 @@
 #!/usr/bin/env python3
-"""Lean repository hygiene scanner for pre-commit, commit-msg, and history checks.
-
-Separates index path checks from staged blob scans so docs may mention `.local/`
-while tracking `.local/...` or renaming into forbidden paths is blocked. Never
-echoes matched secret values.
-"""
-
+"""Check staged changes, published history and unpacked release files without logging values."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
-FORBIDDEN_PATH_RES = [
-    ("forbidden-local-dir", re.compile(r"(?:^|/)\.local(?:/|$)")),
-    ("forbidden-env-file", re.compile(r"(?:^|/)\.env(?:\.(?!example$).+)?$")),
-    ("forbidden-local-override", re.compile(r"\.local\.[^/]+$")),
-    ("forbidden-key-file", re.compile(r"\.(?:key|pem|p12|pfx)$")),
-]
-
-CONTENT_RULES = [
-    ("local-unix-home-path", re.compile(r"(?:/home/|/Users/)[A-Za-z0-9._-]+/")),
-    ("local-win-user-path", re.compile(r"[A-Za-z]:\\Users\\[A-Za-z0-9._ -]+\\")),
-    ("secret-github-token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
-    ("secret-aws-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("secret-slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("secret-private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("secret-openai-like", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
-]
-
-BAD_EMAIL_RE = re.compile(r"(?:@localhost\b|\.localdomain\b|\.local$|@[^.@]+$)", re.I)
-
-
-def run_git(*args: str, binary: bool = False) -> bytes | str:
-    res = subprocess.run(["git", *args], check=True, capture_output=True)
-    return res.stdout if binary else res.stdout.decode("utf-8", errors="replace")
+FORBIDDEN_PATHS = {
+    "local-dir": r"(?:^|/)\.(?:local|ssh|aws|wrangler)(?:/|$)",
+    "environment": r"(?:^|/)(?:\.env(?:\.(?!example$).+)?|\.npmrc|\.netrc|\.pypirc)$",
+    "override": r"\.local\.[^/]+$",
+    "key-file": r"(?:\.(?:key|pem|p12|pfx|pub)|(?:^|/)id_(?:rsa|dsa|ed25519|ecdsa))$",
+}
+# Byte patterns also cover path literals embedded in native binaries and WASM.
+RULES = {
+    "home-path": rb"(?:/home/|/Users/|[A-Za-z]:[\\/]Users[\\/])[a-zA-Z0-9._ \x80-\xff-]+[\\/]",
+    "github-token": rb"\b(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{20,}",
+    "aws-key": rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+    "slack-token": rb"\bxox[baprs]-[A-Za-z0-9-]{10,}",
+    "private-key": rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
+    "api-key": rb"\b(?:sk-|AIza|glpat-|npm_)[a-zA-Z0-9_-]{24,}",
+    "inline-credential": rb"""(?i)\b(?:api[_-]?(?:key|token)|access[_-]?token|client[_-]?secret|password|secret[_-]?key)["']?\s*[:=]\s*["']?[a-z0-9_/+=.-]{12,}""",
+    "authorization": rb"(?i)\b(?:bearer|basic)\s+[a-z0-9_/+=.-]{20,}",
+    "url-credential": rb"""(?i)https?://[^\s/:@'"]+:[^\s/@'"]+@""",
+}
+PATTERNS = [(name, re.compile(pattern)) for name, pattern in RULES.items()]
+BAD_EMAIL = re.compile(r"(?:@localhost\b|\.localdomain\b|\.local$|@[^.@]+$)", re.I)
 
 
-def check_path(path: str, errors: list[str]) -> None:
-    for rule_id, pat in FORBIDDEN_PATH_RES:
-        if pat.search(path):
-            errors.append(f"[{rule_id}] blocked path: {path}")
+def git(*args: str) -> bytes:
+    return subprocess.check_output(["git", "-C", ".", *args])
 
 
-def check_text(label: str, raw: bytes, errors: list[str], *, skip_self: bool = False) -> None:
-    if skip_self or b"\x00" in raw[:8192]:
-        return
-    text = raw.decode("utf-8", errors="replace")
-    for lineno, line in enumerate(text.splitlines(), 1):
-        for rule_id, pat in CONTENT_RULES:
-            if pat.search(line):
-                errors.append(f"[{rule_id}] {label}:{lineno} (value redacted)")
+def check_text(label: str, raw: bytes, errors: list[str]) -> None:
+    if b"\\" in raw:
+        raw = raw.replace(b"\\\\", b"\\").replace(b"\\/", b"/")
+    for rule, pattern in PATTERNS:
+        if hit := pattern.search(raw):
+            line = raw.count(b"\n", 0, hit.start()) + 1
+            errors.append(f"[{rule}] {label}:{line} (value redacted)")
 
 
-def check_email(role: str, email: str, errors: list[str]) -> None:
-    email = email.strip()
-    if not email or BAD_EMAIL_RE.search(email):
+def allowed(path: str, errors: list[str]) -> bool:
+    if any(pattern.search(os.fsencode(path)) for _, pattern in PATTERNS):
+        errors.append("sensitive filename (value redacted)")
+        return False
+    for rule, pattern in FORBIDDEN_PATHS.items():
+        if re.search(pattern, path, re.I):
+            errors.append(f"[{rule}] blocked path: {path}")
+            return False
+    return True
+
+
+def check_email(role: str, email: bytes, errors: list[str]) -> None:
+    value = os.fsdecode(email).strip()
+    if not value or BAD_EMAIL.search(value):
         errors.append(f"[bad-author-email] {role} email looks local/unconfigured")
 
 
-def scan_pre_commit() -> list[str]:
+def changes(errors: list[str], parent: str = "", rev: str = "") -> None:
+    args = [parent, rev] if rev else ["--cached"]
+    paths = git("diff", "--no-renames", "--name-only", "--diff-filter=ACMT", "-z", *args)
+    for name in paths.split(b"\0"):
+        path = os.fsdecode(name)
+        if path and allowed(path, errors):
+            check_text(f"{rev[:10]}:{path}", git("show", f"{rev}:{path}"), errors)
+
+
+def main(args: list[str]) -> int:
     errors: list[str] = []
-    raw = run_git("diff", "--cached", "--name-status", "-z", binary=True)
-    tokens = raw.split(b"\x00")
-    i = 0
-    while i < len(tokens) and tokens[i]:
-        status = tokens[i].decode("utf-8", errors="replace")
-        i += 1
-        if status.startswith(("R", "C")):
-            _old = tokens[i].decode("utf-8", errors="replace")
-            new = tokens[i + 1].decode("utf-8", errors="replace")
-            i += 2
-            path = new
-        else:
-            path = tokens[i].decode("utf-8", errors="replace")
-            i += 1
-        if status == "D":
-            continue
-        check_path(path, errors)
-        blob = run_git("show", f":{path}", binary=True)
-        check_text(path, blob, errors, skip_self=(path == ".githooks/scan-hygiene.py"))
-
-    author_email = os.environ.get("GIT_AUTHOR_EMAIL") or run_git("config", "user.email").strip()
-    committer_email = os.environ.get("GIT_COMMITTER_EMAIL") or author_email
-    check_email("author", author_email, errors)
-    check_email("committer", committer_email, errors)
-    return errors
-
-
-def scan_commit_msg(msg_file: str) -> list[str]:
-    errors: list[str] = []
-    with open(msg_file, "rb") as f:
-        lines = [ln for ln in f.read().splitlines() if not ln.startswith(b"#")]
-    check_text("commit-msg", b"\n".join(lines), errors)
-    return errors
-
-
-def scan_history(rev_range: str) -> list[str]:
-    errors: list[str] = []
-    revs = [r for r in run_git("rev-list", rev_range).splitlines() if r]
-    for rev in revs:
-        short = rev[:10]
-        meta = run_git("show", "-s", "--format=%ae%n%ce%n%B", rev)
-        parts = meta.split("\n", 2)
-        if len(parts) >= 2:
-            check_email(f"{short}:author", parts[0], errors)
-            check_email(f"{short}:committer", parts[1], errors)
-        if len(parts) == 3:
-            check_text(f"{short}:commit-msg", parts[2].encode("utf-8"), errors)
-        parent = run_git("rev-parse", f"{rev}^").strip() if run_git("show", "-s", "--format=%P", rev).strip() else EMPTY_TREE
-        raw = run_git("diff-tree", "-r", "--no-commit-id", "--name-status", "-z", parent, rev, binary=True)
-        tokens = raw.split(b"\x00")
-        i = 0
-        while i < len(tokens) and tokens[i]:
-            status = tokens[i].decode("utf-8", errors="replace")
-            i += 1
-            if status.startswith(("R", "C")):
-                new = tokens[i + 1].decode("utf-8", errors="replace")
-                i += 2
-                path = new
-            else:
-                path = tokens[i].decode("utf-8", errors="replace")
-                i += 1
-            if status == "D":
-                continue
-            check_path(path, errors)
-            blob = run_git("show", f"{rev}:{path}", binary=True)
-            check_text(f"{short}:{path}", blob, errors, skip_self=(path == ".githooks/scan-hygiene.py"))
-    return errors
-
-
-def main() -> int:
-    if len(sys.argv) < 2:
-        sys.stderr.write("usage: scan-hygiene.py <pre-commit|commit-msg FILE|history RANGE>\n")
-        return 2
-    mode = sys.argv[1]
-    if mode == "pre-commit":
-        errors = scan_pre_commit()
-    elif mode == "commit-msg" and len(sys.argv) == 3:
-        errors = scan_commit_msg(sys.argv[2])
-    elif mode == "history":
-        rev_range = sys.argv[2] if len(sys.argv) == 3 else "HEAD"
-        errors = scan_history(rev_range)
-    else:
-        sys.stderr.write("invalid arguments\n")
-        return 2
-    if errors:
-        sys.stderr.write("Hygiene check failed:\n")
-        for err in errors:
-            sys.stderr.write(f"  - {err}\n")
-        return 1
-    return 0
+    match args:
+        case ["pre-commit"]:
+            changes(errors)
+            author = os.fsencode(os.getenv("GIT_AUTHOR_EMAIL", "")) or git("config", "user.email")
+            check_email("author", author, errors)
+            check_email("committer", os.fsencode(os.getenv("GIT_COMMITTER_EMAIL", "")) or author, errors)
+        case ["commit-msg", file]:
+            lines = Path(file).read_bytes().splitlines()
+            check_text("commit-msg", b"\n".join(s for s in lines if not s.startswith(b"#")), errors)
+        case ["history", *refs] if len(refs) <= 1:
+            for oid in git("rev-list", *(refs or ["HEAD"])).splitlines():
+                rev = oid.decode()
+                parents, author, committer, body = git("show", "-s", "--format=%P%n%ae%n%ce%n%B", rev).split(b"\n", 3)
+                check_email(rev[:10] + ":author", author, errors)
+                check_email(rev[:10] + ":committer", committer, errors)
+                check_text(rev[:10] + ":commit-msg", body, errors)
+                changes(errors, parents.decode().split(" ")[0] or EMPTY_TREE, rev)
+        case ["files", *paths] if paths:
+            for root in map(Path, paths):
+                if not root.exists() or root.is_symlink():
+                    errors.append("missing or linked release input")
+                    continue
+                for file in root.rglob("*") if root.is_dir() else [root]:
+                    rel = file.relative_to(root.parent).as_posix()
+                    if file.is_symlink():
+                        errors.append(f"linked release file: {rel}")
+                    elif file.is_file() and allowed(rel, errors):
+                        check_text(rel, file.read_bytes(), errors)
+        case _:
+            sys.stderr.write("usage: scan-hygiene.py pre-commit | commit-msg FILE | history [RANGE] | files PATH...\n")
+            return 2
+    for error in errors:
+        print(error, file=sys.stderr)
+    return int(bool(errors))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

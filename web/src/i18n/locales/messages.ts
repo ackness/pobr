@@ -706,6 +706,11 @@ export const messages = {
   "settings.accentHueValue": ["Hue {hue}°", "色相 {hue}°", "色相 {hue}°"],
   "settings.resetAccent": ["Use preset accent", "恢复预设强调色", "恢復預設強調色"],
   "settings.apiBase": ["Optional Remote API Endpoint", "可选远端 API 地址", "可選遠端 API 位址"],
+  "settings.apiInvalid": [
+    "Enter an HTTP(S) URL or a site path without credentials, query parameters or fragments.",
+    "请输入 HTTP(S) 地址或站内路径，请移除凭据、查询参数和片段。",
+    "請輸入 HTTP(S) 位址或站內路徑，請移除憑證、查詢參數與片段。",
+  ],
   "settings.apiBaseHint": [
     "Leave blank for local calculation. A remote engine receives your build data.",
     "留空使用本地计算。配置远端引擎后，会将构筑数据发送到该地址。",

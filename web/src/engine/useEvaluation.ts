@@ -24,7 +24,7 @@ type HealthState =
 function readInitialApiBase(): string {
   if (typeof window === "undefined") return "";
   try {
-    return normalizeApiBase(window.localStorage.getItem(API_BASE_STORAGE_KEY) ?? "");
+    return normalizeApiBase(window.localStorage.getItem(API_BASE_STORAGE_KEY) ?? "") ?? "";
   } catch {
     return "";
   }
@@ -73,6 +73,7 @@ export function useEvaluation(
 
   const setApiBase = useCallback((next: string) => {
     const clean = normalizeApiBase(next);
+    if (clean === null) return;
     if (clean === apiBase) void health.run();
     else setApiBaseState(clean);
     try {

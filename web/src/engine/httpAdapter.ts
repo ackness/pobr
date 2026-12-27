@@ -16,8 +16,17 @@ export class EngineApiError extends Error {
   }
 }
 
-export function normalizeApiBase(raw: string): string {
-  return raw.trim().replace(/\/+$/, "");
+export function normalizeApiBase(raw: string): string | null {
+  const base = raw.trim().replace(/\/+$/, "");
+  if (!base) return "";
+  if (/[?#\\\s]/.test(base) || base.startsWith("//")) return null;
+  try {
+    const url = new URL(base, "https://example.invalid");
+    if (url.username || url.password || !/^https?:$/.test(url.protocol)) return null;
+    return base.startsWith("/") || /^https?:\/\//i.test(base) ? base : null;
+  } catch {
+    return null;
+  }
 }
 
 type FetchLike = (
@@ -30,7 +39,9 @@ export class HttpEngineAdapter implements EngineAdapter {
   private readonly fetchImpl: FetchLike;
 
   constructor(apiBase = "", fetchImpl?: FetchLike) {
-    this.apiBase = normalizeApiBase(apiBase);
+    const base = normalizeApiBase(apiBase);
+    if (base === null) throw new Error("Invalid engine endpoint");
+    this.apiBase = base;
     this.fetchImpl = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
@@ -42,19 +53,19 @@ export class HttpEngineAdapter implements EngineAdapter {
     path: string,
     init: RequestInit,
   ): Promise<T> {
-    const target = this.url(path);
-    const response = await this.fetchImpl(target, init);
+    const response = await this.fetchImpl(this.url(path), {
+      ...init, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+    });
     if (!response.ok) {
-      let detail = response.statusText || "Request failed";
+      // Proxy bodies can contain internal paths or credentials. Only show short status words.
+      let detail = "Request failed";
       try {
         const text = await response.text();
-        if (text) {
-          detail = text.slice(0, 320);
-        }
+        if (/^[a-z]{1,16}(?: [a-z]{1,16}){0,7}$/i.test(text)) detail = text;
       } catch {
-        // keep statusText
+        // Keep the generic status.
       }
-      throw new EngineApiError(response.status, target, detail);
+      throw new EngineApiError(response.status, path, detail);
     }
     return (await response.json()) as T;
   }
@@ -99,12 +110,7 @@ export class HttpEngineAdapter implements EngineAdapter {
 
   async fetchSampleBuilds(signal?: AbortSignal): Promise<SampleBuild[]> {
     try {
-      const target = this.url("/api/sample-builds");
-      const response = await this.fetchImpl(target, { method: "GET", signal });
-      if (!response.ok) {
-        return [];
-      }
-      const data = (await response.json()) as { samples?: SampleBuild[] };
+      const data = await this.requestJson<{ samples?: SampleBuild[] }>("/api/sample-builds", { signal });
       return Array.isArray(data.samples) ? data.samples : [];
     } catch {
       return [];

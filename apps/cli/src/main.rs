@@ -116,15 +116,15 @@ fn load_payload(spec: &str) -> Result<String, CliErr> {
     let (raw, source) = if spec == "-" {
         let raw = io::read_to_string(io::stdin().take(limit))
             .map_err(|e| CliErr::new(EXIT_BAD_REQUEST, "io", e.to_string()))?;
-        (raw, "stdin payload".to_owned())
+        (raw, "stdin payload")
     } else if let Some(path) = spec
         .strip_prefix('@')
         .or_else(|| Path::new(spec).is_file().then_some(spec))
     {
         let raw = fs::File::open(path)
             .and_then(|f| io::read_to_string(f.take(limit)))
-            .map_err(|e| data_error(format!("read {path}: {e}")))?;
-        (raw, format!("file {path}"))
+            .map_err(|e| data_error(format!("read input: {e}")))?;
+        (raw, "input file")
     } else {
         return Ok(spec.to_owned());
     };
@@ -134,8 +134,7 @@ fn load_payload(spec: &str) -> Result<String, CliErr> {
 }
 
 fn read_data(path: impl AsRef<Path>) -> Result<Vec<u8>, String> {
-    let path = path.as_ref();
-    fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
+    fs::read(path).map_err(|e| format!("read data pack: {e}"))
 }
 
 fn load_pack(g: &Options) -> Result<Option<GamePack>, CliErr> {

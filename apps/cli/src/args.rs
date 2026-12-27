@@ -50,7 +50,7 @@ pub(super) fn json_errors(args: &[String]) -> bool {
 
 fn parse_id<T: DeserializeOwned>(flag: &str, value: &str) -> Result<T, CliErr> {
     T::deserialize(value.into_deserializer())
-        .map_err(|_: Error| bad_request(format!("invalid {flag} value `{value}`")))
+        .map_err(|_: Error| bad_request(format!("invalid {flag} value")))
 }
 
 fn positive_number(flag: &str, value: &str) -> Result<usize, CliErr> {
@@ -84,7 +84,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 "plan" | "--skill" | "decode-code" | "import-code" if opts.operand.is_none() => {
                     opts.operand = Some(arg)
                 }
-                _ => return Err(bad_request(format!("unexpected argument `{arg}`"))),
+                _ => return Err(bad_request("unexpected argument")),
             }
             continue;
         }
@@ -144,7 +144,12 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             ("--locale-pack", "decode-item" | "import-code", _) => {
                 opts.locale_packs.push(value()?.into())
             }
-            _ => return Err(bad_request(format!("unknown option `{arg}`"))),
+            _ => {
+                return Err(bad_request(format!(
+                    "unknown option `{}`",
+                    flag.split('=').next().unwrap()
+                )));
+            }
         }
     }
 

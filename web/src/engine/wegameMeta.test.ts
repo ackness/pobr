@@ -15,9 +15,9 @@ import {
 describe("WeGame & shortlink URL detection", () => {
   test("accepts standard and hcfrom-query WeGame share URLs", () => {
     const helperUrl = "https://www.wegame.com.cn/helper/poe2/";
-    const shareId = "yHjGhZB1D04motu6mkGPXwNS6zM1-c1TMXx-IgG4N3A2quowlDIYpjwO8K0G64ZP";
+    const shareId = "Demo-42_".repeat(8);
     const withQuery = `${helperUrl}?hcfrom=WeGame.helper#/share/${shareId}`;
-    const plain = `${helperUrl}#/share/lldY05rzxGJWJlrBXTyU9OBvxxgc1bc1Wt0RKCGylMrxFqgkSEr-L69CM4E1xHOt`;
+    const plain = `${helperUrl}#/share/${shareId}`;
     expect(isWeGameShareUrl(withQuery)).toBe(true);
     expect(isWeGameShareUrl(plain)).toBe(true);
     expect(shareKey(withQuery)).toBe(shareId);
