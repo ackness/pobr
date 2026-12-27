@@ -372,10 +372,8 @@ pub(crate) fn minion_level(
         .saturating_add(bonus)
         .clamp(i32::from(lo), i32::from(hi));
     let level = levels[lookup(effective as u16)?].1.clamp(1, 100);
-    pack.monster_levels
-        .binary_search_by_key(&level, |m| m.level)
-        .map(|i| &pack.monster_levels[i])
-        .map_err(|_| (level, "unknown_minion_level"))
+    pack.monster_level(level)
+        .ok_or((level, "unknown_minion_level"))
 }
 
 pub(crate) fn find_minion_variety<'a>(
@@ -1712,11 +1710,7 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_squire(&mut self) {
         let pack = self.pack;
         let sq_lvl = u16::from(self.out.level).saturating_sub(1).clamp(1, 100);
-        let ml = pack
-            .monster_levels
-            .binary_search_by_key(&sq_lvl, |m| m.level)
-            .ok()
-            .map(|i| &pack.monster_levels[i]);
+        let ml = pack.monster_level(sq_lvl);
         let var =
             find_minion_variety(pack, "Metadata/Monsters/Companions/SquirePlayerSummoned").ok();
         let life_mult = var.map_or(0.10, |v| f64::from(v.life_mult.max(0)) / 100.0);
@@ -2498,18 +2492,13 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn resolve_monster_level(&mut self, level: u16) {
-        let Ok(idx) = self
-            .pack
-            .monster_levels
-            .binary_search_by_key(&level, |m| m.level)
-        else {
+        let Some(m) = self.pack.monster_level(level) else {
             let (i, s) = (format!("monster:{level}"), format!("monster_level:{level}"));
             return self
                 .unsup
                 .log(i, s, f64::from(level), "unknown_monster_level");
         };
-        let (m, sc): (&MonsterLevelRecord, _) =
-            (&self.pack.monster_levels[idx], &mut self.out.scenario);
+        let sc = &mut self.out.scenario;
         sc.enemy_armour.get_or_insert(f64::from(m.armour.max(0)));
         sc.enemy_accuracy
             .get_or_insert(f64::from(m.accuracy.max(0)));

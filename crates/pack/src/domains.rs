@@ -520,8 +520,15 @@ fn compile_monster_levels(
         seen_levels.insert(level).ok_or_else(|| {
             format!("duplicate monster level {level} in DefaultMonsterStats.json")
         })?;
+        let leech_resistance = [v.leech_resistance, v.rare_unique_leech_resistance];
+        if leech_resistance.iter().any(|&bp| bp > 10000) {
+            return Err(format!(
+                "invalid leech resistance for monster level {level}"
+            ));
+        }
         out.push(MonsterLevelRecord {
             level,
+            leech_resistance,
             life: v.monster_life,
             ally_life: v.ally_life,
             armour: v.armour,
@@ -812,10 +819,12 @@ struct SsplRow {
     additional_stats_values: Vec<i32>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct MonsterStatRow {
     display_level: String,
+    leech_resistance: u16,
+    rare_unique_leech_resistance: u16,
     monster_life: i32,
     ally_life: i32,
     armour: i32,

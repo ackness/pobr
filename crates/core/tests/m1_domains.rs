@@ -52,7 +52,7 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 12);
+    assert_eq!(pack.meta.schema_version, 13);
     assert_eq!(pack.constants, Default::default());
     assert_eq!(pack.jewel_radii["Medium"], [966, 924, 1176]);
     for (id, cap) in [
@@ -121,6 +121,8 @@ fn m1_full_domains_and_referential_integrity() {
         "expected v3 support allowed_skill_types"
     );
     assert_eq!(pack.monster_levels.len(), 100);
+    assert_eq!(pack.monster_level(82).unwrap().leech_resistance, [9316; 2]);
+    assert_eq!(pack.constants.effective_max_damage_for_leech, 40000.);
     assert!(pack.monster_levels[81].ally_life > 0);
     assert!(pack.monster_levels[81].minion_damage > 0.0);
     assert!(pack.monster_varieties.len() > 1_000);

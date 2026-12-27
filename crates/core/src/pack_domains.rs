@@ -53,6 +53,7 @@ game_constants! {
     base_chill_duration = 8.,
     poison_hit_damage_percent_per_minute = 1200.,
     base_poison_duration = 4.,
+    effective_max_damage_for_leech = 40000.,
     bleeding_hit_damage_percent_per_minute = 1800.,
     base_bleeding_duration = 8.,
 }
@@ -175,7 +176,6 @@ pub struct SkillLevelRecord {
 
 /// Monster baseline stats by area/monster level from `DefaultMonsterStats.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-#[serde(default)]
 pub struct MonsterLevelRecord {
     pub level: u16,
     pub life: i32,
@@ -186,6 +186,8 @@ pub struct MonsterLevelRecord {
     pub damage: f64,
     pub minion_damage: f64,
     pub ailment_threshold: i32,
+    /// Basis points for normal/magic and rare/unique monsters.
+    pub leech_resistance: [u16; 2],
 }
 
 /// Monster variety metadata compiled from `MonsterVarieties` + `MonsterTypes` + `MonsterResistances`.

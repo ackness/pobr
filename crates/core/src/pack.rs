@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 12;
+pub const PACK_SCHEMA_VERSION: u32 = 13;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -315,6 +315,11 @@ impl GamePack {
             .iter()
             .all(|m| m.minion_damage.is_finite() && m.minion_damage >= 0.0)
             .ok_or("invalid monster_levels minion_damage")?;
+        pack.monster_levels
+            .iter()
+            .flat_map(|m| m.leech_resistance)
+            .all(|bp| bp <= 10000)
+            .ok_or("invalid monster leech resistance")?;
         pack.skill_sets
             .iter()
             .all(|s| s.constant_stats.iter().all(|(_, v)| v.is_finite()))
@@ -412,6 +417,13 @@ impl GamePack {
             return Some((owner, set));
         }
         Some((owner, owner))
+    }
+
+    pub fn monster_level(&self, level: u16) -> Option<&MonsterLevelRecord> {
+        self.monster_levels
+            .binary_search_by_key(&level, |m| m.level)
+            .ok()
+            .map(|i| &self.monster_levels[i])
     }
 
     pub fn primary_skill_set(&self, effect_id: &str) -> Option<&SkillStatSetRecord> {

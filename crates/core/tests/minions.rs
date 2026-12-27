@@ -324,6 +324,7 @@ fn codex_minion_and_pack_validation_regressions() {
             ailment_threshold: 100,
             ally_life: 1000,
             minion_damage: 50.0,
+            leech_resistance: [0; 2],
         }],
         monster_varieties: vec![MonsterVarietyRecord {
             id: OVERFLOW.into(),
