@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 14;
+pub const PACK_SCHEMA_VERSION: u32 = 15;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -229,6 +229,7 @@ impl SkillStatSetRecord {
 /// One socketable grant for the eligible item classes, before local item scaling.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SocketGrant {
+    pub kind: String,
     pub category: String,
     pub classes: Vec<u16>,
     pub effect_stat: Option<String>,

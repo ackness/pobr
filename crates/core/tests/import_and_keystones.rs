@@ -2066,7 +2066,7 @@ Upgrades Radius to Medium
     let (marker, src) = build
         .packets
         .iter()
-        .find_map(|p| p.provenance.reflection.as_ref())
+        .find_map(|p| p.provenance.reflection.as_deref())
         .unwrap();
     let session = Session::open_with_pack(build.clone(), pack.clone()).unwrap();
     let both = session.eval(&[MaxLife]);
@@ -3326,13 +3326,7 @@ fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let Some((pack, dec)) = load_pack() else {
         return;
     };
-    for (rune, line, expected, supported) in [
-        ("Perfect Body Rune", "{rune}+90", 144., true),
-        ("Perfect Body Rune", "{rune}+144", 144., true),
-        ("Perfect Body Rune", "{rune}+105", 105., false),
-        ("Perfect Body Rune", "+90", 90., false),
-        ("Unknown Rune", "{rune}+90", 90., false),
-    ] {
+    let item = |rune: &str, line: &str| {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="80"/><Items><Item id="1">
 Rarity: RARE
@@ -3345,7 +3339,16 @@ Implicits: 1
 60% increased effect of Socketed Augment Items
 </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
         );
-        let b = import_xml(&xml, &pack, &dec).build;
+        import_xml(&xml, &pack, &dec).build
+    };
+    for (rune, line, expected, supported) in [
+        ("Perfect Body Rune", "{rune}+90", 144., true),
+        ("Perfect Body Rune", "{rune}+144", 144., true),
+        ("Perfect Body Rune", "{rune}+105", 105., false),
+        ("Perfect Body Rune", "+90", 90., false),
+        ("Unknown Rune", "{rune}+90", 90., false),
+    ] {
+        let b = item(rune, line);
         let life: Vec<_> = stat_sources(&b, "base_maximum_life")
             .map(|(_, value)| value)
             .collect();
@@ -3357,4 +3360,16 @@ Implicits: 1
             r.coverage_gate.unsupported
         );
     }
+    let mut session =
+        Session::open_with_pack(item("Perfect Body Rune", "{rune}+144"), pack).unwrap();
+    let metrics = &[MaxLife, MaxMana];
+    let base = session.eval(metrics);
+    session.apply_patch(&BuildPatch::AllocatePassive { graph_id: 42253 });
+    let enabled = session.eval(metrics);
+    assert_complete(&enabled);
+    for id in metrics {
+        approx(enabled.metrics[id] - base.metrics[id], 32.);
+    }
+    session.apply_patch(&BuildPatch::DeallocatePassive { graph_id: 42253 });
+    assert_eq!(session.eval(metrics).metrics, base.metrics);
 }

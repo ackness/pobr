@@ -282,6 +282,7 @@ export const messages = {
   "cond.dodge_rolling": ["Dodge rolling", "正在翻滚", "正在翻滾"],
   "cond.heavy_stunned_recently": ["Heavy Stunned recently", "近期受到重度晕眩", "近期受到沉重暈眩"],
   "cond.dodge_rolled_recently": ["Dodge rolled recently", "近期翻滚过", "近期翻滾過"],
+  "cond.bonded": ["Enable Bonded modifiers", "启用纽带词缀", "啟用羈絆詞綴"],
   "cond.shapeshifted": ["Currently shapeshifted", "处于变形状态", "處於變形狀態"],
   "cond.changed_to_animal_recently": ["Changed to animal form recently", "近期变形为动物", "近期變形為動物"],
   "cond.sprinting": ["Sprinting", "冲刺中", "衝刺中"],
@@ -635,6 +636,7 @@ export const messages = {
     "擴散範圍內的其他敵人數",
   ],
   "var.nearby_enemies": ["Nearby Enemies", "附近敌人数量", "附近敵人數量"],
+  "var.socketed_idols": ["Socketed Idols", "已镶嵌雕像数", "已鑲嵌魔偶數"],
   "var.socketed_runes": ["Socketed Runes", "已镶嵌符文数", "已鑲嵌符文數"],
 
   /* Settings */

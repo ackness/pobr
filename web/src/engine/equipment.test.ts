@@ -306,6 +306,17 @@ describe("equipment comparison", () => {
     ]);
     expect(equipmentLines(item, false)).toEqual([...item.implicits, ...item.explicits]);
   });
+  test("a socket stays attached to its item and its Bonded text is not a second roll", async () => {
+    const raw = "Rarity: RARE\nTest\nGold Gloves\nRune: Perfect Body Rune\nImplicits: 2\n{rune}+90 to maximum Life\n{rune}Bonded: +20 to maximum Life";
+    const ctx = { ...engine(createBlankBuild()), decodeItemText: async (text: string) => {
+      expect(text).toBe("+90 to maximum Life");
+      return [{ status: "resolved" as const, slots, stat_ids: ["life"], template: "", any_local: false }];
+    }};
+    const item = await decodeEquipment(ctx, "gloves", parseRawItemText("1", raw), "gloves", "en");
+    expect(item.omitted).toBe(0);
+    const { spec } = equipmentProbe(ctx, { slot: "gloves", item });
+    expect(spec.packets?.[0].provenance.augments?.names).toEqual(["Perfect Body Rune"]);
+  });
   test("rolls facts-backed uniques without changing fixed lines", () => {
     const boots = (n: number) => uniqueDrafts(n).find((i) => i.title === "Kaom's Roots")!;
     expect(boots(0).explicits[0]).toBe("+200 to maximum Life");

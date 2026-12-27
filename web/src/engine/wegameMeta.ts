@@ -3,7 +3,7 @@
  * Rust owns the character, skill groups and active weapon set.
  */
 
-import { serializeItemRawText } from "./pobXmlMeta";
+import { BONDED_PREFIX, serializeItemRawText } from "./pobXmlMeta";
 import type { ImportedBuild } from "./types";
 import type { CatalogIndex } from "./catalog";
 import { cleanPoeMarkup } from "./format";
@@ -228,8 +228,8 @@ function toModLines(item: Record<string, unknown>): {
       for (const sub of text.split("\n")) {
         const line = sub.trim();
         if (!line) continue;
-        const isBonded = /^(?:羁绊[:：]|羈絆[:：]|Bonded:)/i.test(line);
-        const clean = line.replace(/^(?:羁绊[:：]|羈絆[:：]|Bonded:)\s*/i, "");
+        const isBonded = BONDED_PREFIX.test(line);
+        const clean = line.replace(BONDED_PREFIX, "");
         modLines.push({
           raw: extraSources.map((source) => `{${source}}`).join("") + line,
           text: clean,

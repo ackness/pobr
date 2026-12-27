@@ -16,6 +16,8 @@ struct Core {
 
 #[derive(Deserialize)]
 struct CoreType {
+    #[serde(rename = "Id")]
+    kind: String,
     #[serde(rename = "EffectStat")]
     effect: Option<usize>,
 }
@@ -63,7 +65,7 @@ pub(crate) fn base_inputs(
     let grants: TableDoc<Grant> = parse_member(members, "facts/tables/SoulCoreStats.json")?;
     let types: TableDoc<CoreType> = parse_member(members, "facts/tables/SoulCoreTypes.json")?;
     let items: TableDoc<ItemClass> = parse_member(members, "facts/tables/ItemClasses.json")?;
-    let types: BTreeMap<_, _> = types.index(|v| v.effect);
+    let types = types.index(|v| v);
     let by_stat: BTreeMap<_, _> = stats.rows.iter().map(|r| (r.row, &r.values)).collect();
     let mut out = BaseInputs::default();
     let mut names = BTreeMap::new();
@@ -77,9 +79,9 @@ pub(crate) fn base_inputs(
         let name = names
             .get(&row.values.base_item_type)
             .ok_or_else(|| format!("unknown base in SoulCores row {}", row.row))?;
-        let effect = types
-            .get(&row.values.kind)
-            .ok_or("unknown SoulCoreType")?
+        let ty = types.get(&row.values.kind).ok_or("unknown SoulCoreType")?;
+        let effect = ty
+            .effect
             .map(|s| {
                 by_stat
                     .get(&s)
@@ -89,7 +91,9 @@ pub(crate) fn base_inputs(
             .transpose()?;
         if name.is_empty()
             || !seen_names.insert(name)
-            || socketables.insert(row.row, (name, effect)).is_some()
+            || socketables
+                .insert(row.row, (name, &ty.kind, effect))
+                .is_some()
         {
             return Err(format!("ambiguous socketable in SoulCores row {}", row.row));
         }
@@ -120,7 +124,7 @@ pub(crate) fn base_inputs(
                 row.row
             )
         };
-        let (name, effect) = socketables.get(&g.soul_core).ok_or_else(invalid)?;
+        let (name, kind, effect) = socketables.get(&g.soul_core).ok_or_else(invalid)?;
         let (category, classes) = classes.get(&g.stat_category).ok_or_else(invalid)?;
         let join = |ids: Vec<usize>, values: Vec<i32>| {
             (ids.len() == values.len()).ok_or_else(invalid)?;
@@ -136,6 +140,7 @@ pub(crate) fn base_inputs(
             .entry((*name).clone())
             .or_default()
             .push(SocketGrant {
+                kind: (*kind).clone(),
                 category: category.clone(),
                 classes: classes.clone(),
                 effect_stat: effect.cloned(),

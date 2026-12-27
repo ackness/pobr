@@ -407,7 +407,7 @@ impl<'a> LookupIndex<'a> {
         ),
         counts: (&mut usize, &mut usize),
     ) -> Result<(), String> {
-        let (slot, inst_prefix, bonded, hdr_def, hdr_spirit) = ctx;
+        let (slot, inst_prefix, has_augments, hdr_def, hdr_spirit) = ctx;
         let (out_packets, out_anoints, unsup) = out;
         let (decoded_cnt, unmatched_cnt) = counts;
         let mut to_decode = Vec::new();
@@ -429,19 +429,17 @@ impl<'a> LookupIndex<'a> {
                 }
             }
             for sub in raw.split('\n') {
-                let mut line = clean_wegame_text(sub);
+                let line = clean_wegame_text(sub);
                 if line.is_empty() {
                     continue;
                 }
-                if let Some(rest) = line
-                    .strip_prefix("羁绊：")
-                    .or_else(|| line.strip_prefix("羁绊:"))
-                    .or_else(|| line.strip_prefix("Bonded:"))
+                // Named sockets supply Bonded stats at evaluation time.
+                if has_augments
+                    && ["纽带：", "纽带:", "羁绊：", "羁绊:", "Bonded:"]
+                        .iter()
+                        .any(|k| line.starts_with(k))
                 {
-                    if !bonded {
-                        continue;
-                    }
-                    line = rest.trim().to_owned();
+                    continue;
                 }
                 if line.starts_with("获得技能")
                     || line.starts_with("Grants Skill:")
@@ -771,15 +769,9 @@ pub fn import_wegame_json(
         }
     }
 
-    let enable_bonded = meta.ascendancy_name.eq_ignore_ascii_case("Shaman")
-        || build.allocated_passives.iter().any(|&g| {
-            pack.passive(g)
-                .is_some_and(|p| p.id.to_ascii_lowercase().contains("bonded"))
-        });
-
     // 2. Equipments: bases, rolled defences/quality/spirit, runes, anoints, embedded gear jewels.
     let granted_levels = collect_granted_skill_levels(&share.equipments);
-    let (mut total_runes, mut corrupted_items) = (0usize, 0usize);
+    let mut corrupted_items = 0usize;
     for (i, item) in share.equipments.iter().enumerate() {
         let inv = str_field(item, "inventoryId");
         let Some((mut slot, pat)) = classify_slot(inv, active_ws) else {
@@ -834,6 +826,7 @@ pub fn import_wegame_json(
         {
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = q;
         }
+        let mut runes = Vec::new();
         if let Some(subs) = item.get("socketedItems").and_then(Value::as_array) {
             for (si, sub) in subs.iter().enumerate() {
                 let frame = sub.get("frameType").and_then(Value::as_u64).unwrap_or(0);
@@ -841,11 +834,9 @@ pub fn import_wegame_json(
                 if is_gem {
                     continue;
                 }
-                let sub_base = str_field(sub, "baseType");
-                if idx
-                    .resolve_base(sub_base, "/Jewels/")
-                    .is_some_and(|b| b.id.contains("/Jewels/"))
-                {
+                let sub_base = item_name(sub);
+                let base = idx.resolve_base(sub_base, "/Jewels/");
+                if base.is_some_and(|b| b.id.contains("/Jewels/")) {
                     let jmods = collect_item_mod_strings(sub);
                     let mut janoints = Vec::new();
                     idx.decode_mod_lines(
@@ -853,7 +844,7 @@ pub fn import_wegame_json(
                         (
                             SlotKind::Jewel,
                             &format!("wg_gear_jewel:{i}:{si}"),
-                            enable_bonded,
+                            false,
                             [0.0; 4],
                             0.0,
                         ),
@@ -866,7 +857,7 @@ pub fn import_wegame_json(
                     )?;
                     build.allocated_passives.extend(janoints);
                 } else if !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
-                    total_runes += 1;
+                    runes.push(base.map_or(sub_base, |b| &b.name).to_owned());
                 }
             }
         }
@@ -878,7 +869,7 @@ pub fn import_wegame_json(
             (
                 dslot,
                 &format!("wg_item:{i}:{inv}"),
-                enable_bonded,
+                !runes.is_empty(),
                 def,
                 spirit,
             ),
@@ -889,6 +880,11 @@ pub fn import_wegame_json(
             ),
             (&mut decoded_cnt, &mut unmatched_cnt),
         )?;
+        if let Some(p) = build.packets.get_mut(start)
+            && !runes.is_empty()
+        {
+            p.provenance.augments = Some(Box::new(crate::Augments::new(runes)));
+        }
         if let Some(base) = br {
             crate::resolve::attach_item(
                 &mut build.flask_quality,
@@ -912,12 +908,6 @@ pub fn import_wegame_json(
             }
         }
         build.allocated_passives.extend(item_anoints);
-    }
-    if total_runes > 0 {
-        build
-            .scenario
-            .vars
-            .insert(ScenarioVar::SocketedRunes, total_runes as f64);
     }
     if corrupted_items > 0 {
         build
@@ -975,7 +965,7 @@ pub fn import_wegame_json(
             (
                 SlotKind::Jewel,
                 &format!("wg_tree_jewel:{gid}"),
-                enable_bonded,
+                false,
                 [0.0; 4],
                 0.0,
             ),

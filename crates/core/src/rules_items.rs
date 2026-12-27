@@ -936,10 +936,15 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("local_hand_wraps_energy_shield_per_2_levels", T::Player, K::EnergyShield, M::Base, TM::NONE, Tag::PerStat { stat: SR::Level, div: 2.0, cap: None }),
         ("maximum_life_+%_per_equipped_corrupted_item", T::Player, K::Life, M::Inc, TM::NONE, Tag::per_var(V::CorruptedItems, 1.0)),
         ("spirit_+%_per_equipped_corrupted_item", T::Player, K::Spirit, M::Inc, TM::NONE, Tag::per_var(V::CorruptedItems, 1.0)),
+        ("base_chaos_damage_resistance_%_per_equipped_corrupted_item", T::Player, K::Resist, M::Base, TM::CHAOS, Tag::per_var(V::CorruptedItems, 1.)),
+        ("base_spirit_per_socketed_idol", T::Player, K::Spirit, M::Base, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
+        ("reservation_efficiency_+%_of_skills_per_socketed_idol", T::Player, K::ReservationEfficiency, M::Inc, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
+        ("companion_damage_+%_per_socketed_idol", T::Minion, K::Damage, M::Inc, TM::COMPANION, Tag::per_var(V::SocketedIdols, 1.)),
+        ("resist_all_elements_%_per_socketed_rune", T::Player, K::Resist, M::Base, TM::ELEM, Tag::per_var(V::SocketedRunes, 1.)),
         ("maximum_life_+%_per_stackable_unique_jewel", T::Player, K::Life, M::Inc, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
     ];
     for (id, target, key, mode, req, tag) in per_rows {
-        let unit = if matches!(mode, M::Base) && matches!(key, K::Evasion | K::EnergyShield) {
+        let unit = if matches!(mode, M::Base) && matches!(key, K::Evasion | K::EnergyShield | K::Spirit) {
             U::Flat
         } else {
             U::PercentPoints

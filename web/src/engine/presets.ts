@@ -400,6 +400,7 @@ export function setHandWeaponQuality(
 }
 
 export interface DecodedEquipment {
+  runes?: string[];
   baseId: string | null;
   rawText: string;
   slots: SourcePacket["slots"];
@@ -429,6 +430,7 @@ export function replaceSlotItem(
     slots,
     provenance: { entity_id: baseId ?? slot, origin: "authored", raw_text: rawText },
   };
+  if (item.runes?.length) packet.provenance.augments = { names: item.runes };
   if (/^ring[123]$/.test(slot)) packet.provenance.ring = Number(slot.slice(4));
   if (engineSlot === "charm" && slots.length) {
     packet.provenance.charm = { slot: Number(slot.slice(5)), quality, unique: item.unique };

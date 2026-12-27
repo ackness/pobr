@@ -1,7 +1,6 @@
 //! Minimal, bounds-checked PoB Build Code decoder (URL-safe Base64 + zlib + lean XML).
 //! Enforces pre-allocation compressed and decompressed caps; zero `quick-xml` or `base64` deps.
 
-mod augments;
 pub(crate) mod config;
 pub(crate) mod quests;
 
@@ -190,7 +189,7 @@ pub(crate) fn import_build_xml(
         }
     }
 
-    let (enable_bonded_mods, quest_lines, in_demon_form) =
+    let (quest_lines, in_demon_form) =
         config::read(&root, &mut build, native.is_some(), &mut unsup)?;
     let mut meta = BuildMeta {
         notes: decoded.notes,
@@ -240,7 +239,6 @@ pub(crate) fn import_build_xml(
     let mut sink = ItemDecodeSink {
         pack,
         decoder,
-        bonded: enable_bonded_mods,
         decoded_item_packets: 0,
         unmatched_item_lines: 0,
         unsupported: &mut unsup,
@@ -255,7 +253,7 @@ pub(crate) fn import_build_xml(
                 None
             }
         };
-    let (mut total_socketed_runes, mut corrupted_items) = (0usize, 0usize);
+    let mut corrupted_items = 0usize;
     for (slot, base_pat, id, position) in equipped_slots {
         let Some((raw, mut hdr)) = get_item(&id, "slot_item", sink.unsupported) else {
             continue;
@@ -303,9 +301,6 @@ pub(crate) fn import_build_xml(
             if mana {
                 conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
-        }
-        if !matches!(slot, SlotKind::Jewel | SlotKind::Flask | SlotKind::Charm) {
-            total_socketed_runes += hdr.runes.len();
         }
         if hdr.quality > 0.0 && slot.is_weapon() {
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
@@ -442,7 +437,6 @@ pub(crate) fn import_build_xml(
         }
     }
     for (key, count) in [
-        (ScenarioVar::SocketedRunes, total_socketed_runes),
         (ScenarioVar::CorruptedItems, corrupted_items),
         (ScenarioVar::GrandSpectrumCount, grand_spectrums),
     ] {
@@ -479,7 +473,6 @@ pub(crate) fn import_build_xml(
 struct ItemDecodeSink<'a> {
     pack: Option<&'a GamePack>,
     decoder: Option<&'a ClipboardDecoder>,
-    bonded: bool,
     decoded_item_packets: usize,
     unmatched_item_lines: usize,
     unsupported: &'a mut Vec<UnsupportedEntry>,
@@ -560,12 +553,14 @@ impl<'a> ItemDecodeSink<'a> {
             slot,
         };
         let mut lines = dec.decode_block(text, LocaleCode::En, slot)?;
-        if let Some((hdr, n)) = item
-            && n > 0
-            && let Some(pack) = self.pack
-        {
-            augments::normalize(&mut lines, n, hdr, self.bonded, pack);
-        }
+        let augments = item.and_then(|(hdr, n)| {
+            let class = hdr.socket_class?;
+            if hdr.runes.is_empty() {
+                return None;
+            }
+            crate::Augments::new(hdr.runes.clone()).normalize(&mut lines, n, class, self.pack?)
+        });
+        let start = out_packets.len();
         for (li, line) in lines.into_iter().enumerate() {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
@@ -583,6 +578,9 @@ impl<'a> ItemDecodeSink<'a> {
             self.unmatched_item_lines += 1;
             let (i, r) = (format!("{prefix}_{li}"), format!("{pfx}_{reason_kind}"));
             self.unsupported.log0(i, raw, r);
+        }
+        if let Some(first) = out_packets.get_mut(start) {
+            first.provenance.augments = augments;
         }
         Ok(())
     }
@@ -605,7 +603,7 @@ impl<'a> ItemDecodeSink<'a> {
                 (SlotKind::Jewel, &mut jewel_anoints, packets)
             }
         };
-        let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr, self.bonded);
+        let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr);
         for t in &anoints {
             if let Some(p) = self.pack
                 && let Some(n) = p
@@ -1151,7 +1149,6 @@ fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> 
 fn parse_item_mods_and_anoints(
     raw_text: &str,
     hdr: &ItemHeaderInfo,
-    enable_bonded_mods: bool,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut runes = Vec::new();
     let (mut out, mut anoints, mut logical) = (Vec::new(), Vec::new(), Vec::<String>::new());
@@ -1191,7 +1188,7 @@ fn parse_item_mods_and_anoints(
     for entry in &logical {
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
         let (mut rune, mut affix) = (false, None);
-        let mut line = strip_braced_tags(entry, |tag| {
+        let line = strip_braced_tags(entry, |tag| {
             if tag == "rune" {
                 rune = true;
             } else if tag == "unscalable" {
@@ -1220,13 +1217,8 @@ fn parse_item_mods_and_anoints(
         if !allowed || line.is_empty() {
             continue;
         }
-        if let Some(rest) = line.strip_prefix("Bonded:") {
-            if !enable_bonded_mods {
-                continue;
-            }
-            line = rest.trim_start();
-        }
-        if line.starts_with("Grants Skill:")
+        if line.starts_with("Bonded:") && !hdr.runes.is_empty()
+            || line.starts_with("Grants Skill:")
             || line == "Requires no charge to use"
             || line == "Cannot be used more than once per second"
             || line.ends_with(" to Maximum Quality")

@@ -154,6 +154,9 @@ function validUnsupported(entry: UnsupportedEntry) {
 function validPacket(p: SourcePacket) {
   if (!isText(p?.instance_id) || !isText(p.domain?.kind)) return false;
   const source = p.provenance;
+  const augments = source?.augments;
+  if (augments != null && (!strings(augments.names) || !optionalText(augments.as_if) ||
+      !numericMap(augments.effects))) return false;
   const charm = source?.charm;
   if (charm != null && (!Number.isInteger(charm.slot) || charm.slot < 1 || charm.slot > 6 ||
       !Number.isInteger(charm.quality) || charm.quality < 0 || charm.quality > 65535 ||

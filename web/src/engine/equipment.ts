@@ -1,6 +1,6 @@
 import type { useBuild } from "./BuildProvider";
 import type { CatalogIndex, LocaleNameMaps } from "./catalog";
-import { detectModLocale, equipmentRolls, parseRawItemText, PROPERTY_RE, type ParsedItemMeta } from "./pobXmlMeta";
+import { BONDED_PREFIX, detectModLocale, equipmentRolls, parseRawItemText, PROPERTY_RE, type ParsedItemMeta } from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -155,7 +155,7 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
     : [...item.implicits, ...item.explicits];
   return lines
     .map(normalizeRollRanges)
-    .filter((l) => l && !/^(?:Bonded:|羁绊[:：]|羈絆[:：]|Grants Skill:|Allocates )/i.test(l));
+    .filter((l) => l && !BONDED_PREFIX.test(l) && !/^(?:Grants Skill:|Allocates )/i.test(l));
 }
 
 export function resolveEquipmentLines(
@@ -172,7 +172,9 @@ export function resolveEquipmentLines(
           : undefined;
     return choice?.slots.length ? [choice.slots] : [];
   });
-  const total = Math.max(lines.length, item.implicits.length + item.explicits.length);
+  const bonded = item.runes?.some((name) => name !== "None")
+    ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
+  const total = Math.max(lines.length, item.implicits.length + item.explicits.length - bonded);
   return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
 }
 

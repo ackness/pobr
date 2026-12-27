@@ -202,6 +202,10 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.socketed_jewels.is_empty()
         || !build.socketed_jewel_anoints.is_empty()
         || !build.equipped_bases.is_empty()
+        || build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some())
         || !build.flask_quality.is_empty()
         || build.skill_level.is_some()
         || !build.socketed_skills.is_empty()
@@ -1328,6 +1332,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
+        crate::augments::apply(self.out, pack, self.unsup);
         pack.item_bonuses(self.out, false);
         if !self.out.equipped_bases.is_empty() {
             self.resolve_defences(&gear);

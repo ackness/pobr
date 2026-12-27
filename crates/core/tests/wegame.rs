@@ -210,3 +210,31 @@ fn wegame_keeps_flask_quality_without_mod_lines() {
     );
     assert!((report.flasks[0].life - 1104.0).abs() < 1e-6);
 }
+
+#[test]
+fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
+    let Some((pack, zh, decoder)) = load_pack_and_zh() else {
+        return;
+    };
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Shaman"},
+    "equipments":[{"inventoryId":"Gloves","baseType":"Gold Gloves",
+    "socketedItems":[{"baseType":"完美身躯符文"}],
+    "runeMods":["+90 to maximum Life","纽带：+20 to maximum Life"]}],
+    "talent_tree":{"hashes":[]},"skills":[]}"#;
+    let build = import_wegame_json(input, &pack, Some(&zh), &decoder)
+        .unwrap()
+        .build;
+    let s = Session::open_with_pack(build, pack).unwrap();
+    let metrics = &[MaxLife, MaxMana];
+    let (a, b) = (
+        s.eval(metrics),
+        s.eval_patched(
+            &[pobr_core::BuildPatch::AllocatePassive { graph_id: 42253 }],
+            metrics,
+        ),
+    );
+    common::assert_complete(&b);
+    for id in metrics {
+        common::approx(b.metrics[id] - a.metrics[id], 20.);
+    }
+}

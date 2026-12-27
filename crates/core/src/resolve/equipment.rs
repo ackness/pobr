@@ -203,7 +203,7 @@ impl ResolveCtx<'_> {
 pub(crate) fn restore_rolls(build: &mut BuildSpec, unsup: &mut Vec<crate::UnsupportedEntry>) {
     build.packets.retain_mut(|p| {
         let item = &p.provenance;
-        if let Some((owner, source)) = &item.reflection {
+        if let Some((owner, source)) = item.reflection.as_deref() {
             if owner == source
                 || p.domain.slot() != S::Jewellery
                 || p.instance_id.0.strip_suffix("_reflected") != Some(source.0.as_str())
@@ -264,7 +264,10 @@ fn reflect_ring(build: &mut BuildSpec, preview: bool) {
         .filter(|p| p.provenance.ring == Some(3 - slot) && equipped(p))
     {
         let mut copy = src.clone();
-        copy.provenance.reflection = Some((owner.instance_id.clone(), src.instance_id.clone()));
+        copy.provenance.reflection = Some(Box::new((
+            owner.instance_id.clone(),
+            src.instance_id.clone(),
+        )));
         copy.provenance.ring = Some(slot);
         copy.provenance
             .entity_id

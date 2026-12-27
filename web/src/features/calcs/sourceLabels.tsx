@@ -9,6 +9,8 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   in_game_random_effect: ["Random in-game effect not simulated", "暂不支持模拟游戏内随机效果", "暫不支援模擬遊戲內隨機效果"],
   unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
   missing_mote_limit: ["Missing Essence of Virtue", "缺少美德壁垒的升华来源", "缺少高尚禦盾的昇華來源"],
+  orphan_socket_grants: ["Augments have no equipped base", "增幅物缺少已装备的底材", "增幅物缺少已裝備的基底"],
+  unknown_socket_grants: ["Cannot verify socket bonuses", "无法确认插槽加成", "無法確認插槽加成"],
   missing_flask_source: ["Required flask missing", "缺少对应药剂", "缺少對應藥劑"],
   ambiguous_flask_base: ["Cannot identify a unique flask or charm", "无法确定对应药剂或咒符", "無法確定對應藥劑或護符"],
   missing_control_source: ["No hit can build up this effect", "没有能累积此效果的击中", "沒有能累積此效果的擊中"],

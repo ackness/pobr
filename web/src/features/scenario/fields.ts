@@ -38,6 +38,7 @@ export const SCENARIO_VARS = [
   "nearby_enemies",
   "nearby_secondary_enemies",
   "socketed_runes",
+  "socketed_idols",
   "different_warcries_used_recently",
   "cooldown_skills_used_last_eight_seconds",
   "skills_on_cooldown",

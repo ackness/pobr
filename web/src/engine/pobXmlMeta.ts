@@ -131,6 +131,8 @@ export const PROPERTY_RE = new RegExp(
   "i",
 );
 
+export const BONDED_PREFIX = /^(?:Bonded:|(?:纽带|羁绊|羈絆)[:：])\s*/i;
+
 export function equipmentRolls(item: ParsedItemMeta) {
   const values: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   for (const { label, value } of item.properties ?? []) {
@@ -138,7 +140,8 @@ export function equipmentRolls(item: ParsedItemMeta) {
     const n = Number.parseFloat(value.replaceAll(",", ""));
     if (i != null && Number.isFinite(n) && n > 0) values[i] = n;
   }
-  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values };
+  const runes = item.runes?.filter((name) => name && name !== "None");
+  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values, runes };
 }
 
 function parseModTags(raw: string): {
@@ -317,7 +320,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
       if (sources.includes("desecrated")) desecrated = true;
       if (sources.includes("fractured")) fractured = true;
 
-      const isBonded = /^(?:Bonded:|羁绊[:：]|羈絆[:：])/i.test(text);
+      const isBonded = BONDED_PREFIX.test(text);
       const isImpRange = i < implicitCount;
       const section: ParsedModLine["section"] =
         sources.includes("rune") || isBonded

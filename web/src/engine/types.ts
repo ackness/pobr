@@ -163,6 +163,7 @@ export const PLAYER_CONDS = [
   "while_moving",
   "sprinting",
   "shapeshifted",
+  "bonded",
   "changed_to_animal_recently",
   "majority_red_supports",
   "majority_green_supports",
@@ -357,6 +358,7 @@ export interface SourceDomain {
 }
 
 export interface SourceProvenance {
+  augments?: { names: string[]; as_if?: string; effects?: Record<string, number> };
   charm?: { slot: number; quality: number; unique?: boolean };
   ring?: number;
   rolls?: number[];

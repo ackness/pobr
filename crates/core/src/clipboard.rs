@@ -273,85 +273,63 @@ fn pack_local_map(pack: &GamePack) -> BTreeMap<&str, bool> {
         .collect()
 }
 
+// Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
+#[rustfmt::skip]
+const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
+    ("recover_%_maximum_life_on_kill", &["maximum_life_%_lost_on_kill"]),
+    ("recover_%_maximum_mana_on_kill", &["maximum_mana_%_gained_on_kill"]),
+    ("local_flask_recovers_instantly", &["local_flask_recovery_amount_%_to_recover_instantly"]),
+    ("enemies_in_presence_are_blinded", &["enemies_in_presence_are_blinded_by_the_wendigo"]),
+    ("base_armour_%_applies_to_lightning_damage", &["base_armour_applies_to_lightning_damage"]),
+    ("base_enemy_critical_strike_chance_+%_against_self", &["enemy_critical_strike_chance_+%_against_self_20_times_value"]),
+    ("hand_wraps_evasion_rating_and_energy_shield_+%_final", &["evasion_rating_and_energy_shield_+%_final_from_killstreak"]),
+    ("life_lost_%_per_minute_nonlethal", &["life_degeneration_%_per_minute_not_in_grace"]),
+    ("oracle_maximum_mana_+%_final", &["vivisection_maximum_mana_+%_final"]),
+    ("berserker_damage_+%_final", &["doedre_aura_damage_+%_final", "vivisection_damage_+%_final"]),
+    (
+        "display_can_take_character_start_point",
+        &[
+            "local_jewel_can_allocate_passives_from_str_start",
+            "local_jewel_can_allocate_passives_from_dex_start",
+            "local_jewel_can_allocate_passives_from_int_start",
+            "local_jewel_can_allocate_passives_from_strdex_start",
+            "local_jewel_can_allocate_passives_from_strint_start",
+            "local_jewel_can_allocate_passives_from_dexint_start",
+        ],
+    ),
+    ("spirit_+%", &["local_spirit_+%"]),
+    (
+        "oracle_maximum_life_+%_final",
+        &[
+            "monster_life_+%_final_from_rarity",
+            "monster_life_+%_final_from_map",
+            "maximum_life_+%_final_from_caster_weapon_runic_ward_socketable",
+            "titan_maximum_life_+%_final",
+            "unique_jewel_reserved_blood_maximum_life_+%_final",
+            "vivisection_maximum_life_+%_final",
+        ],
+    ),
+];
+
+pub(crate) fn canonical_stat(id: &str) -> &str {
+    EXACT_SYNONYMS
+        .iter()
+        .find_map(|&(key, aliases)| aliases.contains(&id).then_some(key))
+        .unwrap_or(id)
+}
+
 fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandidate> {
     let first = candidates.first().filter(|_| candidates.len() >= 2)?;
     if candidates.iter().any(|c| c.slots.len() != 1) {
         return None;
     }
-    // Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
-    const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
-        (
-            "recover_%_maximum_life_on_kill",
-            &["maximum_life_%_lost_on_kill"],
-        ),
-        (
-            "recover_%_maximum_mana_on_kill",
-            &["maximum_mana_%_gained_on_kill"],
-        ),
-        (
-            "local_flask_recovers_instantly",
-            &["local_flask_recovery_amount_%_to_recover_instantly"],
-        ),
-        (
-            "enemies_in_presence_are_blinded",
-            &["enemies_in_presence_are_blinded_by_the_wendigo"],
-        ),
-        (
-            "base_armour_%_applies_to_lightning_damage",
-            &["base_armour_applies_to_lightning_damage"],
-        ),
-        (
-            "base_enemy_critical_strike_chance_+%_against_self",
-            &["enemy_critical_strike_chance_+%_against_self_20_times_value"],
-        ),
-        (
-            "hand_wraps_evasion_rating_and_energy_shield_+%_final",
-            &["evasion_rating_and_energy_shield_+%_final_from_killstreak"],
-        ),
-        (
-            "life_lost_%_per_minute_nonlethal",
-            &["life_degeneration_%_per_minute_not_in_grace"],
-        ),
-        (
-            "oracle_maximum_mana_+%_final",
-            &["vivisection_maximum_mana_+%_final"],
-        ),
-        (
-            "berserker_damage_+%_final",
-            &["doedre_aura_damage_+%_final", "vivisection_damage_+%_final"],
-        ),
-        (
-            "display_can_take_character_start_point",
-            &[
-                "local_jewel_can_allocate_passives_from_str_start",
-                "local_jewel_can_allocate_passives_from_dex_start",
-                "local_jewel_can_allocate_passives_from_int_start",
-                "local_jewel_can_allocate_passives_from_strdex_start",
-                "local_jewel_can_allocate_passives_from_strint_start",
-                "local_jewel_can_allocate_passives_from_dexint_start",
-            ],
-        ),
-        ("spirit_+%", &["local_spirit_+%"]),
-        (
-            "oracle_maximum_life_+%_final",
-            &[
-                "monster_life_+%_final_from_rarity",
-                "monster_life_+%_final_from_map",
-                "maximum_life_+%_final_from_caster_weapon_runic_ward_socketable",
-                "titan_maximum_life_+%_final",
-                "unique_jewel_reserved_blood_maximum_life_+%_final",
-                "vivisection_maximum_life_+%_final",
-            ],
-        ),
-    ];
-    for &(preferred, aliases) in EXACT_SYNONYMS {
-        if candidates
-            .iter()
-            .all(|c| c.stat_ids[0] == preferred || aliases.contains(&c.stat_ids[0].as_str()))
-            && let Some(hit) = candidates.iter().find(|c| c.stat_ids[0] == preferred)
-        {
-            return Some(hit.clone());
-        }
+    let preferred = canonical_stat(&first.stat_ids[0]);
+    if candidates
+        .iter()
+        .all(|c| canonical_stat(&c.stat_ids[0]) == preferred)
+        && let Some(hit) = candidates.iter().find(|c| c.stat_ids[0] == preferred)
+    {
+        return Some(hit.clone());
     }
     let (stem, val, local) = (
         canonical_stem(&first.stat_ids[0]),

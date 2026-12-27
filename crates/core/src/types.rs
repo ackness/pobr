@@ -144,16 +144,18 @@ pub struct Provenance {
     pub entity_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub augments: Option<Box<crate::Augments>>,
     /// Before equipment and tree bonuses. Present only on scaled import previews.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rolls: Vec<f64>,
+    #[serde(default, skip_serializing_if = "<[f64]>::is_empty")]
+    pub rolls: Box<[f64]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charm: Option<CharmSource>,
     /// Imported ring copy depends on both the reflection modifier and the opposite line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reflection: Option<(SourceInstanceId, SourceInstanceId)>,
+    pub reflection: Option<Box<(SourceInstanceId, SourceInstanceId)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw_text: Option<String>,
+    pub raw_text: Option<Box<str>>,
     #[serde(default)]
     pub origin: StatOrigin,
 }

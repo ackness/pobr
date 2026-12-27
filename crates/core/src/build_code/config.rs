@@ -73,6 +73,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionRaisingShield", C::RaisingShield),
     ("conditionHitRecentlyWithMelee", C::MeleeHitEnemyRecently),
     ("conditionShapeshifted", C::Shapeshifted),
+    ("enableBondedMods", C::Bonded),
     ("conditionShapeshiftToAnimal", C::ChangedToAnimalRecently),
     ("conditionEnemyDebilitated", C::EnemyDebilitated),
     ("conditionChannelling", C::Channelling),
@@ -159,9 +160,9 @@ pub(super) fn read(
     build: &mut BuildSpec,
     native: bool,
     errors: &mut Vec<UnsupportedEntry>,
-) -> Result<(bool, Vec<String>, bool), String> {
+) -> Result<(Vec<String>, bool), String> {
     let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"))? else {
-        return Ok((false, Vec::new(), true));
+        return Ok((Vec::new(), true));
     };
     let index = |tag: &'static str| {
         let mut nodes = BTreeMap::new();
@@ -269,7 +270,6 @@ pub(super) fn read(
         sc.enemy_hit_damage = Some(dmg);
     }
     Ok((
-        input.enabled("enableBondedMods"),
         lines,
         !input.nodes.contains_key("inDemonForm") || input.enabled("inDemonForm"),
     ))

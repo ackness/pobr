@@ -1,6 +1,8 @@
 //! `pobr-core`: immutable game-pack schema, orthogonal rule engine, staged calc
 //! kernel, 3-locale clipboard decoder, minimal PoB Build Code codec, and `eval_batch`.
 
+mod augments;
+pub use augments::Augments;
 pub mod build_code;
 pub mod build_document;
 pub mod build_export;
