@@ -9,10 +9,13 @@ import { ARROWS, type BuildSpec, type ImportSummary, type MetricId, type Scenari
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
 
-export interface BuildStageEntry {
+interface NamedEntry {
   id: string;
   name: string;
   updatedAt: number;
+}
+
+export interface BuildStageEntry extends NamedEntry {
   build: BuildSpec;
   ascendancyName?: string;
   notes?: string;
@@ -34,10 +37,7 @@ export interface BuildStageEntry {
   customModsText?: string;
 }
 
-export interface SavedBuildEntry {
-  id: string;
-  name: string;
-  updatedAt: number;
+export interface SavedBuildEntry extends NamedEntry {
   activeStageId: string;
   stages: BuildStageEntry[];
 }
@@ -58,14 +58,13 @@ export function createEntryId(prefix = "bd"): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export function createBlankStage(
-  build: BuildSpec,
-  name = "Stage 1",
-): BuildStageEntry {
+export function createNamedEntry(name: string, prefix?: string): NamedEntry {
+  return { id: createEntryId(prefix), name, updatedAt: Date.now() };
+}
+
+export function createBlankStage(build: BuildSpec, name = "Stage 1"): BuildStageEntry {
   return {
-    id: createEntryId("stg"),
-    name,
-    updatedAt: Date.now(),
+    ...createNamedEntry(name, "stg"),
     build: structuredClone(build),
     ascendancyName: "",
     notes: "",
@@ -85,9 +84,7 @@ export function createBlankStage(
 
 export function createSavedBuild(stage: BuildStageEntry, name: string): SavedBuildEntry {
   return {
-    id: createEntryId(),
-    name,
-    updatedAt: Date.now(),
+    ...createNamedEntry(name),
     activeStageId: stage.id,
     stages: [stage],
   };
@@ -99,7 +96,7 @@ export function createBlankWorkspace(stageName: string): WorkspaceState {
   return { activeId: initial.id, builds: [initial] };
 }
 
-function namedEntries<T extends { id: string; name: string; updatedAt: number }>(entries: T[]) {
+function namedEntries<T extends NamedEntry>(entries: T[]) {
   const seen = new Set<string>();
   return entries.filter((entry) => {
     if (!isText(entry?.id) || !entry.id || seen.has(entry.id)) return false;
@@ -126,7 +123,11 @@ const numbers = (v: unknown, length: number) => Array.isArray(v) && v.length ===
 const integers = (v: unknown) => Array.isArray(v) && v.every(Number.isInteger);
 const flags = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(isBoolean);
 const record = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
-const numericMap = (v: object | undefined) => v === undefined || (record(v) && Object.values(v).every(Number.isFinite));
+const validLevel = (v: number) => Number.isInteger(v) && v >= 1 && v <= 100;
+
+function optionalMap(map: object | undefined, valid: (value: unknown) => boolean) {
+  return map === undefined || (record(map) && Object.values(map).every(valid));
+}
 
 function optionalList<T>(items: T[] | undefined, valid: (item: T) => boolean) {
   return items === undefined || (Array.isArray(items) && items.every(valid));
@@ -140,7 +141,7 @@ function validScenario(sc: ScenarioSpec) {
     (path.arrow == null || ARROWS.includes(path.arrow)) &&
     [path.pierced, path.chained].every((n) => n === undefined || (Number.isInteger(n) && n >= 0 && n <= 65535)) &&
     [path.forked, path.terrain_chain].every(optionalBoolean))) &&
-    numericMap(sc.vars) && optionalList(sc.conditions, isText) &&
+    optionalMap(sc.vars, Number.isFinite) && optionalList(sc.conditions, isText) &&
     optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) &&
     [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold]
       .every(optionalNumber) &&
@@ -156,7 +157,7 @@ function validPacket(p: SourcePacket) {
   const source = p.provenance;
   const augments = source?.augments;
   if (augments != null && (!strings(augments.names) || !optionalText(augments.as_if) ||
-      !numericMap(augments.effects))) return false;
+      !optionalMap(augments.effects, Number.isFinite))) return false;
   const charm = source?.charm;
   if (charm != null && (!Number.isInteger(charm.slot) || charm.slot < 1 || charm.slot > 6 ||
       !Number.isInteger(charm.quality) || charm.quality < 0 || charm.quality > 65535 ||
@@ -173,7 +174,7 @@ function validPacket(p: SourcePacket) {
 function validItem(item: ParsedItemMeta) {
   return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
-    optionalText(item.sockets) && numericMap(item.requirements) &&
+    optionalText(item.sockets) && optionalMap(item.requirements, Number.isFinite) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&
@@ -194,9 +195,8 @@ function validGroup(g: ParsedSkillGroup) {
 
 function validStage(s: BuildStageEntry) {
   const b = s?.build;
-  if (!Number.isInteger(b?.level) || b.level < 1 || b.level > 100 ||
-      ![b.base_life, b.base_mana, b.base_es].every(Number.isFinite)) return false;
-  if (b.base_pool_level != null && (!Number.isInteger(b.base_pool_level) || b.base_pool_level < 1 || b.base_pool_level > 100)) return false;
+  if (!validLevel(b?.level) || (b.base_pool_level != null && !validLevel(b.base_pool_level))) return false;
+  if (![b.base_life, b.base_mana, b.base_es].every(Number.isFinite)) return false;
   if (b.skill_level != null && !namedValue(b.skill_level)) return false;
   if (b.scenario !== undefined && !validScenario(b.scenario)) return false;
   if (s.activeWeaponSet !== undefined && ![1, 2, 3].includes(s.activeWeaponSet)) return false;
@@ -204,13 +204,11 @@ function validStage(s: BuildStageEntry) {
   if (s.weaponSetNodes && s.weaponSetNodes.length !== 3) return false;
   return [b.class_name, b.skill_parent, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,
       s.activeSkillGroupId, s.importSummary?.ascendancy_name].every(optionalText) &&
-    [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds]
-      .every((v) => v === undefined || (record(v) && strings(Object.values(v)))) &&
-    optionalList(b.allocated_passives, Number.isInteger) && numericMap(b.flask_quality) &&
-    (b.meta_links === undefined || (record(b.meta_links) && Object.values(b.meta_links).every(namedValue))) &&
+    [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds].every((v) => optionalMap(v, isText)) &&
+    optionalList(b.allocated_passives, Number.isInteger) && optionalMap(b.flask_quality, Number.isFinite) &&
+    optionalMap(b.meta_links, namedValue) && optionalMap(b.skill_nodes, Number.isInteger) &&
     (b.trigger_group === undefined || (record(b.trigger_group) && namedValue(b.trigger_group.owner) &&
       Number.isFinite(b.trigger_group.quality) && Array.isArray(b.trigger_group.others) && b.trigger_group.others.every(namedValue))) &&
-    numericMap(b.skill_nodes) && Object.values(b.skill_nodes ?? {}).every(Number.isInteger) &&
     (b.use_max_charges === undefined || flags(b.use_max_charges)) &&
     optionalList(b.passive_attribute_choices, (v) => indexedPair(v) && isText(v[1])) &&
     optionalList(b.equipped_bases, stringPair) && optionalList(b.packets, validPacket) &&
@@ -305,36 +303,38 @@ export function loadWorkspace(stageName: string): WorkspaceSnapshot & { readFail
   return { raw: raw ?? null, workspace: createBlankWorkspace(stageName), readFailed: raw !== null };
 }
 
-// A missing entry is a deletion only if it was present in the last successful save.
-function mergeEntries<T extends { id: string }>(
+// Keep local references when both tabs agree. Undefined means deletion, null means conflict.
+function mergeValue<T>(base: T, local: T, remote: T) {
+  const same = (a: T, b: T) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  if (same(local, remote) || same(base, remote)) return local;
+  return same(base, local) ? remote : null;
+}
+
+function mergeEntries<T extends NamedEntry>(
   base: T[], local: T[], remote: T[],
   combine?: (before: T, here: T, there: T) => T | null,
 ): T[] | null {
   const index = (list: T[]) => new Map(list.map((entry) => [entry.id, entry]));
   const [original, mine, theirs] = [index(base), index(local), index(remote)];
-  const same = (a?: T, b?: T) => a === b || JSON.stringify(a) === JSON.stringify(b);
   const result: T[] = [];
   for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
     const before = original.get(id), here = mine.get(id), there = theirs.get(id);
-    if (combine && before && here && there) {
-      const merged = combine(before, here, there);
-      if (!merged) return null;
-      result.push(merged);
-    } else if (same(here, there) || same(before, there)) {
-      if (here) result.push(here);
-    } else if (same(before, here)) {
-      if (there) result.push(there);
-    } else return null;
+    const merged = combine && before && here && there
+      ? combine(before, here, there)
+      : mergeValue(before, here, there);
+    if (merged === null) return null;
+    if (merged !== undefined) result.push(merged);
   }
   return result.length ? result : null;
 }
 
 function mergeBuild(base: SavedBuildEntry, local: SavedBuildEntry, remote: SavedBuildEntry) {
-  if (local.name !== base.name && remote.name !== base.name && local.name !== remote.name) return null;
+  const name = mergeValue(base.name, local.name, remote.name);
+  if (name === null) return null;
   const stages = mergeEntries(base.stages, local.stages, remote.stages);
   return stages && {
     ...local,
-    name: local.name === base.name ? remote.name : local.name,
+    name,
     updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0),
     activeStageId: selectedId(stages, local.activeStageId),
     stages,
@@ -409,21 +409,20 @@ export function pushHistory<T>(stack: HistoryStack<T>, prev: T): HistoryStack<T>
   return { past: [...stack.past, prev].slice(-MAX_HISTORY), future: [] };
 }
 
-export function stepUndo<T>(
-  stack: HistoryStack<T>,
-  current: T,
-): { next: T; stack: HistoryStack<T> } | null {
-  if (stack.past.length === 0) return null;
-  const past = stack.past.slice(0, -1);
-  const next = stack.past.at(-1)!;
-  return { next, stack: { past, future: [current, ...stack.future] } };
+type HistoryStep<T> = { next: T; stack: HistoryStack<T> } | null;
+
+export function stepUndo<T>({ past, future }: HistoryStack<T>, current: T): HistoryStep<T> {
+  if (!past.length) return null;
+  return {
+    next: past.at(-1)!,
+    stack: { past: past.slice(0, -1), future: [current, ...future] },
+  };
 }
 
-export function stepRedo<T>(
-  stack: HistoryStack<T>,
-  current: T,
-): { next: T; stack: HistoryStack<T> } | null {
-  if (stack.future.length === 0) return null;
-  const [next, ...future] = stack.future;
-  return { next: next!, stack: { past: [...stack.past, current], future } };
+export function stepRedo<T>({ past, future }: HistoryStack<T>, current: T): HistoryStep<T> {
+  if (!future.length) return null;
+  return {
+    next: future[0]!,
+    stack: { past: [...past, current], future: future.slice(1) },
+  };
 }
