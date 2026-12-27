@@ -1258,6 +1258,44 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
     approx(eval(b.clone()).metrics[&BlockChance], 35.);
     b.allocated_passives.clear();
 
+    let mut held = b.clone();
+    held.weapon_quality[0] = 20.;
+    held.packets.push(item_pkt(
+        "mace",
+        WeaponMain,
+        &[
+            ("local_physical_damage_+%", 50., true),
+            ("local_life_gain_per_target", 7., true),
+        ],
+    ));
+    held.packets.push(passive_pkt(
+        "rally",
+        &[(
+            "rally_allies_in_presence_gain_%_of_main_hand_weapon_damage",
+            10.,
+        )],
+    ));
+    let r = eval_pack(
+        &pack,
+        held,
+        &[LifeGainOnHit, AllyInPresenceBonusDamage, MainHandAvgHit],
+    );
+    approx(r.metrics[&LifeGainOnHit], 0.);
+    approx(r.metrics[&AllyInPresenceBonusDamage], 27.);
+    approx(r.metrics[&MainHandAvgHit], shown.metrics[&MainHandAvgHit]);
+    assert!(
+        r.coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| u.instance_id.0 != "mace")
+    );
+    let slam = eval_pack(
+        &pack,
+        skill("TriggeredThunderousImpactPlayer", 20),
+        &[CritChance, MainHandAps],
+    );
+    approx(slam.metrics[&CritChance], 0.09);
+    approx(slam.metrics[&MainHandAps], 1.);
     let body = "Metadata/Items/Armours/BodyArmours/FourBodyStr12";
     let share = "local_%_of_item_armour_granted_to_allies_in_presence";
     b.packets

@@ -203,6 +203,9 @@ pub struct BuildSpec {
     pub weapon_quality: [f64; 2],
     pub dual_wield_mode: DualWieldMode,
     pub weapons: Vec<WeaponSpec>,
+    /// A shield or unarmed attack has its own base, independent of equipped weapons.
+    #[serde(skip)]
+    pub attack_base: Option<Vec<WeaponSpec>>,
     pub packets: Vec<SourcePacket>,
     pub supports: Vec<SupportSpec>,
     pub skill_set: Option<SkillSetInput>,
@@ -285,6 +288,11 @@ pub struct BuildSpec {
 }
 
 impl BuildSpec {
+    pub(crate) fn attack_with(&mut self, weapon: Option<WeaponSpec>) {
+        self.attack_base = Some(weapon.into_iter().collect());
+        self.skill_reload_time_ms = None;
+    }
+
     pub(crate) fn can_hit(&self) -> bool {
         !self.deals_no_hit_damage && !self.deals_no_damage
     }
@@ -315,6 +323,7 @@ impl Default for BuildSpec {
             flask_quality: BTreeMap::new(),
             weapon_quality: [0.0, 0.0],
             dual_wield_mode: DualWieldMode::Alternating,
+            attack_base: None,
             weapons: vec![WeaponSpec {
                 slot: SlotKind::WeaponMain,
                 base_phys_min: 100.0,
@@ -407,10 +416,17 @@ pub(crate) struct AddedRangeEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct ActorInputs {
     pub settled_weapons: Vec<SettledWeapon>,
+    pub attack_base: Option<Vec<SettledWeapon>>,
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub mods: ModStore,
     pub global_added_ranges: Vec<AddedRangeEntry>,
     pub ally_in_presence_bonus_damage: f64,
+}
+
+impl ActorInputs {
+    fn attack_hands(&self) -> &[SettledWeapon] {
+        self.attack_base.as_deref().unwrap_or(&self.settled_weapons)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -610,11 +626,7 @@ pub(crate) fn evaluate_pipeline(
         );
     }
     let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
-    for hand in actors
-        .settled_weapons
-        .iter()
-        .filter(|w| w.strike_range > 0.)
-    {
+    for hand in actors.attack_hands().iter().filter(|w| w.strike_range > 0.) {
         let tags = build_skill_ctx(build, Some(hand.slot)) | TagMask::MELEE;
         let range = (hand.strike_range + player.base(ModKey::MeleeRange, tags)).max(0.);
         melee_range = melee_range.max(range);
@@ -644,7 +656,7 @@ pub(crate) fn evaluate_pipeline(
         } else {
             rates.damage_per_second(
                 build,
-                actors.settled_weapons.iter().map(|w| {
+                actors.attack_hands().iter().map(|w| {
                     resolve_5elem_hit(
                         build,
                         &actors,
@@ -980,7 +992,9 @@ fn stage2_actor_inputs(
                                 slot_v(0) == 1.
                             }
                             P::ChainChance if *req == TagMask::ATTACK => {
-                                has_weapon && build.weapons.len() == 1
+                                has_weapon
+                                    && build.attack_base.is_none()
+                                    && build.weapons.len() == 1
                             }
                             _ => true,
                         }
@@ -1111,6 +1125,10 @@ fn stage2_actor_inputs(
                         k,
                         ModKey::OnKillChance | ModKey::OnHitChance | ModKey::GainOnHit
                     );
+                if local_proc && !is_squire_pkt && build.attack_base.is_some() {
+                    // The equipped weapon did not deliver this attack.
+                    continue;
+                }
                 if local_proc && (is_squire_pkt || build.weapons.len() != 1) {
                     reject("unexecuted_mod_key");
                 } else if *t == TargetSel::SelfItem && !local_proc {
@@ -1342,8 +1360,13 @@ fn stage2_actor_inputs(
     let ally_in_presence_bonus_damage: f64 =
         rally_ratios.iter().map(|r| mh_settled * r).sum::<f64>() + flat_ally_bonus;
 
+    let attack_base = build
+        .attack_base
+        .as_ref()
+        .map(|ws| settle_list(ws, &BTreeMap::new(), [0.; 2]));
     ActorInputs {
         settled_weapons,
+        attack_base,
         settled_squire_weapons,
         mods,
         global_added_ranges,
@@ -1396,10 +1419,16 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
 /// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
-    let is_spell = build.spell_base.is_some() || hand_slot.is_none();
+    let is_spell =
+        build.spell_base.is_some() || (hand_slot.is_none() && build.attack_base.is_none());
     let mut ctx = if is_spell { TM::SPELL } else { TM::ATTACK }
         | skill_types_to_mask(&build.active_skill_types);
-    ctx |= weapon_context(build, hand_slot.unwrap_or(SlotKind::WeaponMain));
+    let slot = if build.attack_base.is_some() {
+        SlotKind::Unknown
+    } else {
+        hand_slot.unwrap_or(SlotKind::WeaponMain)
+    };
+    ctx |= weapon_context(build, slot);
     if build.active_skill_types.is_empty() && !is_spell {
         ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
@@ -1413,7 +1442,9 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
 fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
     use TagMask as TM;
     let mut ctx = TM::NONE;
-    if let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot) {
+    if weapon_slot.is_weapon()
+        && let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot)
+    {
         const WP: &[(&str, TM)] = &[
             ("/Bows/", TM::BOW.union(TM::TWO_HAND)),
             ("/Crossbows/", TM::CROSSBOW.union(TM::TWO_HAND)),
@@ -1767,7 +1798,7 @@ fn stage3_hand_hits(
         vec![eval_hand(&sw, true, 1.0, sp.base_cast_rate)]
     } else {
         actors
-            .settled_weapons
+            .attack_hands()
             .iter()
             .map(|w| {
                 let b = w.local_aps * skill_aps_mult;

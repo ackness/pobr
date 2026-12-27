@@ -1521,6 +1521,23 @@ impl<'a> ResolveCtx<'a> {
                     "missing_primary_skill_base_multiplier",
                 ),
             }
+            // Non-weapon attacks can store their intrinsic crit in either native column.
+            let attack = |slot, min: f64, max: f64| WeaponSpec {
+                slot,
+                base_phys_min: min,
+                base_phys_max: max.max(min),
+                base_aps: rate_from_ms(if rec.attack_time_ms > 0 {
+                    f64::from(rec.attack_time_ms)
+                } else {
+                    f64::from(rec.cast_time_ms)
+                }),
+                base_crit_pct: rec
+                    .attack_crit_chance
+                    .filter(|&v| v != 0)
+                    .or(rec.spell_crit_chance)
+                    .map_or(5., |v| f64::from(v) / 100.),
+                ..Default::default()
+            };
             let [oh_min, oh_max, s15_min, s15_max, s5_min, s5_max] =
                 OFF_HAND_SHIELD_STATS.map(skill_stat);
             let (oh_max, s15_max, s5_max) =
@@ -1530,7 +1547,7 @@ impl<'a> ResolveCtx<'a> {
                     matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
                 };
                 if !out.equipped_bases.iter().any(|(s, id)| is_sh(*s, id)) {
-                    out.weapons.clear();
+                    out.attack_with(None);
                 } else {
                     let sh_arm: f64 = out
                         .item_armour_overrides
@@ -1542,38 +1559,16 @@ impl<'a> ResolveCtx<'a> {
                         (sh_arm / 15.0).floor().max(0.0),
                         (sh_arm / 5.0).floor().max(0.0),
                     );
-                    out.weapons = vec![WeaponSpec {
-                        slot: SlotKind::Shield,
-                        base_phys_min: oh_min + s15_min * s15 + s5_min * s5,
-                        base_phys_max: oh_max + s15_max * s15 + s5_max * s5,
-                        base_aps: rate_from_ms(rec.attack_time_ms),
-                        base_crit_pct: rec
-                            .attack_crit_chance
-                            .map_or(5.0, |bp| f64::from(bp) / 100.0),
-                        ..Default::default()
-                    }];
-                    out.weapon_quality = [0.0, 0.0];
+                    out.attack_with(Some(attack(
+                        SlotKind::Shield,
+                        oh_min + s15_min * s15 + s5_min * s5,
+                        oh_max + s15_max * s15 + s5_max * s5,
+                    )));
                 }
             } else {
                 let mh = MAIN_HAND_UNARMED_STATS.map(skill_stat);
-                let has_mh = (0..5).any(|i| mh[i * 2] > 0.0 || mh[i * 2 + 1] > 0.0);
-                if has_mh {
-                    let aps_ms = if rec.attack_time_ms > 0 {
-                        f64::from(rec.attack_time_ms)
-                    } else {
-                        f64::from(rec.cast_time_ms)
-                    };
-                    out.weapons = vec![WeaponSpec {
-                        slot: SlotKind::WeaponMain,
-                        base_phys_min: mh[0],
-                        base_phys_max: mh[1].max(mh[0]),
-                        base_aps: rate_from_ms(aps_ms),
-                        base_crit_pct: rec
-                            .attack_crit_chance
-                            .map_or(5.0, |bp| f64::from(bp) / 100.0),
-                        ..Default::default()
-                    }];
-                    out.weapon_quality = [0.0, 0.0];
+                if mh.iter().any(|&v| v > 0.) {
+                    out.attack_with(Some(attack(SlotKind::WeaponMain, mh[0], mh[1])));
                 }
             }
         }
