@@ -134,19 +134,21 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             div: 100.,
             cap: None,
         });
-        reg.register_single(
-            damage,
-            vec![EffectOp::ConvertOrGain {
-                target: T::Player,
-                req,
-                exc: TM::CHANNEL,
-                from: None,
-                to,
-                pct_slot: 0,
-                is_gain: true,
-                tags,
-            }],
-        )?;
+        let gain = EffectOp::ConvertOrGain {
+            target: T::Player,
+            req,
+            exc: TM::CHANNEL,
+            from: None,
+            to,
+            pct_slot: 0,
+            is_gain: true,
+            tags,
+        };
+        if stat == SR::CurrentMana {
+            reg.register_input(damage, V::MissingManaPct, gain)?;
+        } else {
+            reg.register_single(damage, vec![gain])?;
+        }
         let mut tags = scale;
         tags.push(Tag::PercentStat {
             stat: SR::MaxMana,

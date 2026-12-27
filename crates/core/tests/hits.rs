@@ -1024,7 +1024,23 @@ fn current_mana_and_high_mana_scale_their_own_spell_effects() {
         ..skill("CometPlayer", 20)
     };
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
-    for (missing, cost, damage) in [(35., 295., 1.48), (36., 234., 1.24), (61., 234., 1.12)] {
+    for low in [false, true] {
+        let mut unknown = b.clone();
+        if low {
+            unknown.scenario.conditions.insert(ConditionKey::OnLowMana);
+        }
+        let r = run(unknown);
+        assert_reason(&r, "missing_scenario_input:missing_mana_pct");
+        approx(r.metrics[&MainHandAvgHit], 984.);
+        approx(r.skill_use["mana_cost"], 234.);
+    }
+    for (missing, cost, damage) in [
+        (0., 295., 1.8),
+        (35., 295., 1.48),
+        (36., 234., 1.24),
+        (61., 234., 1.12),
+        (100., 234., 1.),
+    ] {
         b.scenario.vars.insert(ScenarioVar::MissingManaPct, missing);
         let r = run(b.clone());
         approx(r.skill_use["mana_cost"], cost);

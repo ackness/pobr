@@ -293,18 +293,18 @@ impl StatSnapshot {
             }
             C::HighMana => {
                 self.max_mana > 0.
-                    && self.var(V::MissingManaPct) <= 35.
-                    && !self.has_cond(C::OnLowMana)
+                    && self.vars.get(&V::MissingManaPct).map_or_else(
+                        || !has(C::OnLowMana) && (has(cond) || has(C::Above90PctMana)),
+                        |&v| v <= 35.,
+                    )
             }
-            C::Above90PctMana if self.vars.contains_key(&V::MissingManaPct) => {
-                self.max_mana > 0. && self.var(V::MissingManaPct) < 10.
+            C::Above90PctMana => {
+                self.vars
+                    .get(&V::MissingManaPct)
+                    .map_or_else(|| has(cond), |&v| self.max_mana > 0. && v < 10.)
                     || self.full_mana_on_low_mana && self.has_cond(C::OnLowMana)
             }
             C::OnLowLife => self.always_low_life || has(C::OnLowLife),
-            C::Above90PctMana => {
-                has(C::Above90PctMana)
-                    || (self.full_mana_on_low_mana && self.has_cond(C::OnLowMana))
-            }
             C::DuringFlask => self.flask_always_active || has(C::DuringFlask),
             C::EnemyCloseRange => {
                 has(C::EnemyCloseRange) || self.enemy_distance.is_some_and(|d| d <= 20.0)

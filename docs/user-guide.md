@@ -62,7 +62,7 @@ For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage 
 
 **Ancestral Boost** describes the selected use. A blank timer means the linked support is ready. Set seconds since the last boost to model a use during its interval. Count prior self-used Slams for every-second-use effects. Enter time since a rare or unique heavy stun only for the next attack. For Ancestral Advantage, enter time since the last qualifying consumption of Parried only on the next Strike or Slam. Sources do not stack. Strike echoes are listed separately because they can land on other targets. The DPS estimate uses the selected state throughout.
 
-**Missing mana (%)** controls current mana. Pyromantic Pact uses full mana by default and doubles its own effects at 65% mana or higher. Its extra fire damage counts full hundreds of current mana. Archmage uses maximum mana. Both exclude channelling skills.
+**Missing mana (%)** sets the current mana for this hit. Enter 0 for full mana. A blank field leaves Pyromantic Pact’s extra fire damage unresolved and shows its normal cost. At 65% mana or higher, Pact doubles both its added cost and its damage per full 100 current mana. Zenith requires more than 90%. Archmage uses maximum mana. Both Pact and Archmage exclude channelling skills.
 
 **Minimum mana to start** can drop to zero while the nominal cost stays the same. Enter seconds since reaching Low Mana for Atmospheric Mana. For Arcane Surge, track the linked skill's spending separately from the character's total. The timer starts when a threshold is reached. Multiple active sources grant one buff.
 
