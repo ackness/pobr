@@ -140,6 +140,17 @@ impl SkillLevelRecord {
             .map(|v| (1. + f64::from(v) / 10_000.).max(0.))
     }
 
+    // Secondary spell sets store a signed correction to the same level's primary chance.
+    pub(crate) fn spell_crit_pct(&self, pack: &GamePack) -> f64 {
+        let base = if self.set_index == 0 {
+            None
+        } else {
+            pack.find_skill_level(&self.effect_id, 0, self.level)
+                .and_then(|r| r.spell_crit_chance)
+        };
+        (f64::from(base.unwrap_or(0)) + f64::from(self.spell_crit_chance.unwrap_or(0))) / 100.
+    }
+
     // Non-weapon attacks may store their intrinsic crit in either native column.
     pub(crate) fn intrinsic_crit(&self) -> f64 {
         self.attack_crit_chance

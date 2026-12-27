@@ -1444,9 +1444,7 @@ impl<'a> ResolveCtx<'a> {
                 base_min: Some(spell_min),
                 base_max: Some(spell_max),
                 base_cast_rate: rate_from_ms(rec.cast_time_ms),
-                base_crit_pct: rec
-                    .spell_crit_chance
-                    .map_or(0.0, |bp| f64::from(bp) / 100.0),
+                base_crit_pct: rec.spell_crit_pct(pack),
             });
         } else if (is_no_dmg_set(selected_set) && !fake_hit_poison)
             || skill_stat("base_chaos_damage_to_deal_per_minute") > 0.

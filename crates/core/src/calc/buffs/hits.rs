@@ -71,8 +71,12 @@ impl Hit {
             }
         } else if raw.spell_max.iter().any(|&v| v > 0.) {
             stats.retain(|id, _| crate::resolve::spell_channel(id).is_none());
-            let crit = f64::from(raw.level.spell_crit_chance.unwrap_or(0)) / 100.;
-            Source::Intrinsic(raw.spell_min, raw.spell_max, crit, None)
+            Source::Intrinsic(
+                raw.spell_min,
+                raw.spell_max,
+                raw.level.spell_crit_pct(pack),
+                None,
+            )
         } else if has("Attack") && !has("NonWeaponAttack") && !is_no_dmg_set(Some(set)) {
             Source::Weapon(
                 raw.level.attack_multiplier()?,

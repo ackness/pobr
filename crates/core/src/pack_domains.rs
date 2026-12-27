@@ -132,13 +132,12 @@ pub struct FlaskProps {
     pub mana: u16,
 }
 
-/// Per-level scaling row for a granted effect from `GrantedEffectsPerLevel` + primary `StatSetsPerLevel`.
-/// `base_multiplier`, `attack_crit_chance`, and `spell_crit_chance` are `None` when no matching
-/// primary stat-set-per-level row exists (never silently zeroed).
 pub(crate) fn is_zero<T: PartialEq + Default>(v: &T) -> bool {
     *v == T::default()
 }
 
+/// Raw granted effect and stat set for one level. Absent set rows leave multiplier
+/// and crit fields unset. Secondary spell crit values are signed offsets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillLevelRecord {
     pub effect_id: String,

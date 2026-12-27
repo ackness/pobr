@@ -1541,6 +1541,23 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         "expected ShieldBlockPlayer constant_stats off-hand damage > 500, got {block_hit}"
     );
 
+    for (id, chance) in [
+        ("CometPlayer", 0.13),
+        ("BallLightningPlayer", 0.07),
+        ("SparkPlayer", 0.11),
+    ] {
+        let mut b = skill(id, 20);
+        b.skill_set_index = 1;
+        let crit = |b| eval_pack(&pack, b, &[CritChance]).metrics[&CritChance];
+        approx(crit(b.clone()), chance);
+        add_stat(
+            &mut b,
+            "override",
+            "base_spell_critical_strike_chance_override_permyriad",
+            400.,
+        );
+        approx(crit(b), 0.04);
+    }
     // Multi-StatSet: GasArrowPlayer set 1 is GasDegen (`display_statset_no_hit_damage` -> 0 hit),
     // while set 2 is GasExplosion (damaging hit > 0).
     let mut gas_arrow = skill("GasArrowPlayer", 20);
