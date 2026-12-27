@@ -956,6 +956,13 @@ fn stage2_actor_inputs(
                             && slot_v(0) == 1.
                             && has_mod(ModKey::InfusionUse, TagMask::SPELL, false)
                     }
+                    ModKey::Flag(FlagId::ChainingLightning) => is_src && slot_v(0) == 1.,
+                    ModKey::WildshardsPerCast | ModKey::ExtraVolleyChance(8) => {
+                        ctx.matches(
+                            *req | TagMask::PROJECTILE_NUMBER,
+                            TagMask::FIXED_PROJECTILES,
+                        ) && !build.deals_no_damage
+                    }
                     ModKey::BaseProjectiles | ModKey::ExtraProjectiles if *req == TagMask::NONE => {
                         ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
                             && !build.deals_no_damage

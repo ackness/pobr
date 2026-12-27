@@ -15,9 +15,8 @@ impl ModView<'_> {
         if ctx.matches(T::FIXED_PROJECTILES, T::NONE) {
             return base;
         }
-        // Surpassing rolls award one per 100%. A chance to fire two is one capped roll.
-        let extra = self.base(K::ExtraProjectileChance, ctx).max(0.) / 100.
-            + self.base(K::ExtraPairChance, ctx).clamp(0., 100.) / 50.;
+        let extra =
+            self.base(K::ExtraProjectileChance, ctx).max(0.) / 100. + self.snap.impact.extra_volley;
         self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.)
     }
 
@@ -66,6 +65,7 @@ pub enum Arrow {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Impact {
     pub chains: f64,
+    extra_volley: f64,
     pub diamond: bool,
     pub blunt: bool,
     pub damage: f64,
@@ -76,6 +76,7 @@ impl Default for Impact {
     fn default() -> Self {
         Self {
             chains: 0.,
+            extra_volley: 0.,
             diamond: false,
             blunt: false,
             damage: 1.,
@@ -100,17 +101,41 @@ impl ModView<'_> {
                 out.insert("projectile_speed_mult".into(), 100. * speed);
             }
         }
+        if ctx.matches(T::PROJECTILE_NUMBER, T::FIXED_PROJECTILES) {
+            let chance = |n| self.base(K::ExtraVolleyChance(n), ctx).clamp(0., 100.) / 100.;
+            let nova = chance(8);
+            impact.extra_volley = 2. * chance(2) + 8. * nova;
+            if nova > 0. {
+                out.insert("nova_chance_pct".into(), 100. * nova);
+            }
+            let gained = self.base(K::WildshardsPerCast, ctx);
+            if gained > 0. {
+                out.insert("wildshards_per_cast".into(), gained);
+                if let Some(n) = self.snap.vars.get(&crate::ScenarioVar::Wildshards) {
+                    out.insert("wildshards_spent".into(), n.floor().max(0.) * nova);
+                }
+            }
+        }
+        let lightning = self.flag(crate::FlagId::ChainingLightning, ctx);
+        let bonus = if lightning && !ctx.matches(T::PROJECTILE, T::NONE) {
+            self.base(K::NonProjectileLightningChains, ctx)
+        } else {
+            0.
+        };
         let cannot_chain = stat(P::CannotChain) != 0. || ctx.matches(T::NO_CHAIN, T::NONE);
         let chains = |extra| {
             if cannot_chain {
                 0.
             } else {
-                self.eval(K::ProjectileChains, ctx | T::PROJECTILE, extra)
+                self.eval(K::ProjectileChains, ctx | T::PROJECTILE, extra + bonus)
                     .max(0.)
                     .floor()
             }
         };
         impact.chains = chains(0.);
+        if lightning && impact.chains > 0. {
+            out.insert("lightning_rod_chain_budget".into(), impact.chains);
+        }
         let Some(path) = scenario
             .projectile
             .filter(|_| ctx.matches(T::PROJECTILE, T::NONE))

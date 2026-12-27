@@ -69,6 +69,7 @@ export const SCENARIO_VARS = [
   "sacrificial_flames",
   "skill_life_cost",
   "khatal_stacks",
+  "wildshards",
   "blinded_enemies_in_presence",
   "enemies_ignited_last_eight_seconds",
   "enemies_frozen_last_eight_seconds",

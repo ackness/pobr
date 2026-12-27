@@ -422,6 +422,7 @@ pub enum ScenarioVar {
     MagicKillsDuringSkill,
     RareOrUniqueKillsDuringSkill,
     KhatalStacks,
+    Wildshards,
     BlindedEnemiesInPresence,
     EnemiesIgnitedLastEightSeconds,
     EnemiesFrozenLastEightSeconds,
@@ -686,6 +687,7 @@ pub enum FlagId {
     CritCullingStrike,
     FullManaOnLowMana,
     CannotConsumeInfusion,
+    ChainingLightning,
     Conduit,
 }
 
@@ -900,7 +902,9 @@ pub enum ModKey {
     BaseProjectiles,
     ExtraProjectiles,
     ExtraProjectileChance,
-    ExtraPairChance,
+    ExtraVolleyChance(u8),
+    WildshardsPerCast,
+    NonProjectileLightningChains,
     ProjectileSpeedFromCast,
     AftershockChance,
     CritChance,
@@ -975,6 +979,7 @@ pub enum ModKey {
 impl ModKey {
     pub const fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         if matches!(self, Self::Unmodeled)
+            || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
             || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))

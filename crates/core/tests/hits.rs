@@ -2639,6 +2639,49 @@ fn extra_projectiles_count_launches_independently_of_hits() {
 }
 
 #[test]
+fn wildshards_change_launches_but_not_single_target_damage() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = skill("ArcPlayer", 20);
+    b.linked_supports
+        .push("SupportWildshardsPlayerThree".into());
+    b.packets.push(passive_pkt(
+        "lightning",
+        &[(
+            "non_projectile_chaining_lightning_skill_additional_chains",
+            2.,
+        )],
+    ));
+    let run = |b| {
+        eval_pack(
+            &pack,
+            b,
+            &[ProjectileCount, MainHandAvgHit, ProjectileChains],
+        )
+    };
+    let base = run(b.clone());
+    assert_reason(&base, "missing_scenario_input:wildshards");
+    for (n, chance) in [(0., 0.), (2., 0.4), (6., 1.)] {
+        b.scenario.vars.insert(ScenarioVar::Wildshards, n);
+        let r = run(b.clone());
+        approx(r.metrics[&ProjectileCount], 1. + 8. * chance);
+        approx(r.metrics[&MainHandAvgHit], base.metrics[&MainHandAvgHit]);
+        approx(r.skill_use["lightning_rod_chain_budget"], 9.);
+        approx(
+            r.skill_use
+                .get("wildshards_spent")
+                .copied()
+                .unwrap_or_default(),
+            n * chance,
+        );
+    }
+    b.skill_level = Some(level_20("OrbOfStormsPlayer"));
+    b.linked_supports.clear();
+    let chains = run(b.clone()).metrics[&ProjectileChains];
+    b.packets.clear();
+    approx(run(b).metrics[&ProjectileChains], chains - 2.);
+}
+
+#[test]
 fn projectile_history_gates_secondary_hits_and_the_observed_arrow() {
     use pobr_core::{Arrow::*, ProjectilePath};
     let mut b = physical(100.);

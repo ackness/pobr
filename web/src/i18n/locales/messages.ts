@@ -507,6 +507,7 @@ export const messages = {
   "var.seconds_since_fire_infusion": ["Since Fire Infusion pickup (s)", "距拾取火焰灌注（秒）", "距拾取火焰灌注（秒）"],
   "var.seconds_since_cold_infusion": ["Since Cold Infusion pickup (s)", "距拾取冰霜灌注（秒）", "距拾取冰冷灌注（秒）"],
   "var.seconds_since_lightning_infusion": ["Since Lightning Infusion pickup (s)", "距拾取闪电灌注（秒）", "距拾取閃電灌注（秒）"],
+  "var.wildshards": ["Wildshards at the roll", "判定时的狂野碎片层数", "判定時的野性碎片層數"],
   "var.seconds_since_remnant_pickup": ["Since remnant pickup (s)", "距拾取残片（秒）", "距拾取痕跡（秒）"],
   "var.seconds_since_ignited_ground_dropped": [
     "Age of ignited ground under the enemy (s)",
@@ -2244,6 +2245,10 @@ export const messages = {
   "local.remnant_reappears_once_seconds": ["One reappearance after pickup (s)", "拾取后再次出现一次（秒）", "拾取後再出現一次（秒）"],
   "local.stealth_pickup_radius_m": ["Collect all remnants on breaking stealth (m)", "脱离潜行时拾取全部残片的半径（米）", "脫離潛行時拾取所有痕跡的半徑（公尺）"],
   "local.expected_infusions_removed": ["Expected infusions removed", "预计扣除灌注层数", "預計扣除灌注層數"],
+  "local.wildshards_per_cast": ["Wildshards per cast", "每次施法获得的狂野碎片", "每次施法獲得的野性碎片"],
+  "local.wildshards_spent": ["Expected Wildshards spent", "预计消耗狂野碎片", "預計消耗野性碎片"],
+  "local.nova_chance_pct": ["Chance to fire 8 extra projectiles in a circle", "额外环形发射 8 枚投射物的几率", "額外環形發射 8 枚投射物的機率"],
+  "local.lightning_rod_chain_budget": ["Chains available to Lightning Rod", "引雷针可用连锁次数", "雷霆之杖可用連鎖次數"],
   "local.remnant_pickup_range_mult": ["Remnant pickup range", "残片拾取范围倍率", "痕跡拾取範圍倍率"],
   "local.remnant_effect_mult": ["Remnant effect", "残片效果倍率", "痕跡效果倍率"],
   "local.additional_remnant_chance_pct": ["Extra remnant chance", "额外产生残片几率", "額外產生痕跡機率"],

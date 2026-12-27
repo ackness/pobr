@@ -285,6 +285,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
         ("support_brutality_physical_damage_+%_final", K::Damage, MORE, TM::PHYS),
         ("projectiles_nova", K::Unmodeled, PERCENT, TM::NONE),
+        ("is_source_of_chaining_lightning_damage", K::Flag(F::ChainingLightning), (M::Flag,U::Flat), TM::NONE),
+        ("gain_X_wildshard_stacks_on_cast", K::WildshardsPerCast, FLAT, TM::SPELL),
+        ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), (M::Flag,U::Flat), TM::NONE),
         ("cannot_consume_lightning_infusions", K::Flag(F::CannotConsumeInfusion), (M::Flag,U::Flat), TM::LIGHTNING),
     ])?;
@@ -414,6 +417,18 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
                 cap: Some(50.),
             }],
         )],
+    )?;
+    reg.register_input(
+        "spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova_per_wildshard_stack",
+        V::Wildshards,
+        mt(
+            T::SupportedSkill,
+            K::ExtraVolleyChance(8),
+            M::Base,
+            U::PercentPoints,
+            TM::SPELL,
+            vec![Tag::per_var(V::Wildshards, 1.)],
+        ),
     )?;
     register_scaling(reg)?;
     register_gains(reg)?;
