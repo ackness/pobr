@@ -1,0 +1,52 @@
+name: Wrong number or bug
+description: A value differs from the game or Path of Building 2, or something is broken. 中文也可以。
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the selected skill, configuration and exact action or command when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: build
+    attributes:
+      label: Minimal example
+      description: >-
+        Use a synthetic example. Remove personal codes, links, notes, account
+        identifiers, local paths and credentials before posting.
+      render: text
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Numbers compared
+      description: >-
+        For a calculation difference: the stat, the PoBR value and the value
+        in game or in PoB2 (with the PoB2 version).
+      placeholder: "Evasion: PoBR 4,210 / PoB2 0.18.0 4,655"
+  - type: input
+    id: version
+    attributes:
+      label: PoBR version and data version
+      description: Use the release tag and patch from pobr doctor, or the revision and game_patch from /version.json.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Web app
+        - CLI
+        - WASM package
+        - Other
+    validations:
+      required: true

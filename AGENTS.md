@@ -1,4 +1,4 @@
-# AGENTS.md — PoBR Next
+# AGENTS.md — PoBR
 
 Concise authoritative rules for humans and coding agents. Rewrite or delete
 obsolete rules instead of appending history.
@@ -33,7 +33,7 @@ obsolete rules instead of appending history.
   Rust/PoBR dependency) and `{repoe, locale, rules}` -> `pobr`. No reverse deps.
 - **Data trust**: download into a fresh empty dir, verify locked SHA-256 and
   bounds-checked extraction (reject path traversal/symlinks) before promoting
-  to read-only `<workspace>/inputs/`. Never derive production rules/data from PoB2.
+  to the digest-addressed cache. Never derive production rules/data from PoB2.
 - **Domain reference sources**: when clarifying PoE2 mechanics or formulas,
   consult the official PoE2 Wiki, `poe2db.tw`, `11wonder/poe2-foundry`, and PoB2
   algorithms as conceptual/oracle references only—then adapt cleanly into
@@ -80,7 +80,7 @@ obsolete rules instead of appending history.
   or [developer guide](docs/developer-guide.md) in the same PR as a change to
   documented workflows, interfaces, or setup. Edit the existing section, remove
   superseded instructions, and link to executable examples and command help.
-  Keep rollout and benchmark history in the draft PR.
+  Keep rollout evidence in the PR and private benchmark files outside Git.
 - **Anti-cement tests**: prefer compact data-driven tables (inline Rust or
   shared JSON/TOML) and offline black-box Oracle parity. Never snapshot UI prose
   or assert CI YAML strings.

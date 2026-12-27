@@ -2,7 +2,7 @@
 
 ## Choose where calculations run
 
-The default engine runs in a browser worker. Pasting a build code or opening a local file does not send its contents to a server. Resolving a share link or searching trade makes a network request. Only use a remote calculation endpoint you trust with your build. In **Appearance & Engine**, enter an HTTP(S) base URL or a path such as `/engine`. Use a public endpoint path without credentials, query parameters or fragments. Clear the field to restore local calculation.
+The default browser worker processes pasted codes and local files on your device. Share links and trade searches contact external services. To calculate remotely, open **Appearance & Engine → Optional Remote API Endpoint**. Enter a trusted HTTP(S) base URL or a path such as `/engine` without credentials, query parameters or fragments. Choose **Save & Check**. The remote service receives build data for evaluation, item decoding and planning. Clear the field to restore local calculation.
 
 Keep raw build codes, WeGame links, backups, user directories and API credentials out of public issue reports. Include a small synthetic example, the version and the unsupported stat IDs when possible.
 
@@ -13,8 +13,6 @@ Keep raw build codes, WeGame links, backups, user directories and API credential
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
 WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Configuration** for encounter conditions and **Items** for Squire gear missing from the share.
-
-For local calculations, leave **Appearance & Engine → Optional Remote API Endpoint** blank. To use an HTTP engine, enter a trusted address and select **Save & Check**. The status shows whether the engine is online. A remote engine receives your build data and supports batch evaluation, item decoding and tree planning.
 
 With the local WASM engine, **Copy PoB2 code** shares the current stage including notes, skill groups, equipment text, jewel sockets, passive choices and encounter settings. PoBR stores extra calculation inputs in a `PoBR` XML section. Other tools may discard that section when saving. Use English item text for interoperability with PoB2.
 
@@ -204,6 +202,8 @@ Use **Calcs → Coverage** to tell what can change the result.
 The CLI reports these cases as `missing_scenario_input:<field>` and `in_game_random_effect` in `coverage_gate.unsupported`. **Attribution** also links to the missing fields.
 
 ## Use the CLI
+
+Run `pobr --version` to identify a release. Use `pobr doctor --pack game-pack.json --json` to check the engine version and game patch together. For a downloaded CLI, use the matching data archive and substitute `./pobr` for `./target/debug/pobr` in the examples.
 
 After [building the CLI](developer-guide.md#toolchain-and-pack-inputs), try these offline commands from the repository root. They need no game pack.
 

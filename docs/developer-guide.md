@@ -2,27 +2,26 @@
 
 ## Toolchain and pack inputs
 
-Run commands from the repository root with mise and rustup. [`rust-toolchain.toml`](../rust-toolchain.toml) pins Rust, rustfmt, Clippy and the WASM target. Build `./target/debug/pobr` with `mise exec -- cargo build --locked -p pobr` or [try a session](#try-a-session) without game data.
+Run commands from the repository root. Install Git, rustup, mise, a native compiler, Bash and jq. Review [mise.toml](../mise.toml) and [rust-toolchain.toml](../rust-toolchain.toml) before trusting the checkout. The Web build uses pnpm with a frozen lockfile. Bun runs the SDK, Worker and Web tests.
 
-For native IDs, use a local ZIP from a RePoE `facts/*` release and its pinned SHA-256. The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. Rebuild the pack and engine together when the schema changes. The compiler uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. The CLI session reads one JSON request per line.
+```sh
+mise trust
+mise install
+mise exec -- rustup toolchain install --no-self-update
+mise exec -- cargo build --locked -p pobr
+./target/debug/pobr --version
+./target/debug/pobr --skill session | ./target/debug/pobr serve --stdio
+```
+
+[Try a session](#try-a-session) without external data. To load native IDs and start the Web editor, run `mise run data:prepare` and follow the [Web guide](../web/README.md). To build and test everything, run `mise run check`. Both use [locked public inputs](cross-repo-guide.md). No API key, account or game directory is required. The first run downloads tools, dependencies and the specified owner releases.
+
+The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. It uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. For compiler work, use a verified local facts archive from the [data lock](../pipeline/data.lock.json) and its published digest.
 
 ```sh
 mise exec -- cargo run --locked -p pobr-pack -- \
   --facts "${FACTS_ARCHIVE:?}" --sha256 "${FACTS_SHA256:?}" --out target/game-pack.json
 mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio --pack target/game-pack.json
 ```
-
-For Web and full tests, [prepare the assets](../web/scripts/prepare-assets.mjs) with the matching `locale/*` ZIP and its pinned digest. This builds the browser bindings in `web/public/wasm/` and writes the game pack, UI catalog and three locale packs to `web/public/data/`. The locale ZIP supplies Chinese names for WeGame imports.
-
-```sh
-mise exec -- cargo fetch --locked
-mise exec -- cargo build --locked --release -p pobr-pack
-mise exec node@26.15.1 -- node web/scripts/prepare-assets.mjs \
-  --facts "${FACTS_ARCHIVE:?}" --facts-sha256 "${FACTS_SHA256:?}" \
-  --locale-zip "${LOCALE_ARCHIVE:?}" --locale-sha256 "${LOCALE_SHA256:?}"
-```
-
-Add `--skip-wasm` for data alone or `--art "$ART_ARCHIVE"` for the [locked atlas](../web/art.lock.json). Rebuild just the bindings with `mise exec -- scripts/build-wasm.sh web "$PWD/web/public/wasm"`.
 
 Rebuild game pack **18**, locale packs **2** and the UI catalog together. Combat constants are decoded from verified `GameConstants` rows, including their divisors. Standalone evaluations use defaults checked against the pinned client. Both tree consumers use the same projected jewel radii from `PassiveJewelRadii` and `PassiveTreeJewelDistanceMultiplier`. The compiler checks the client socket level cap against each support or granted effect and its last level row. Only marked effects copy levels. Strike sequences use native stat-set links and `UseSetAttackMulti` to distinguish an authored 100% hit from inherited scaling. The `gem_effects` map resolves item and active skill IDs. `passive_skills` links each passive definition to its native grant and any generic effect sharing its active skill. Prism of Belief uses `SkillGemsForUniqueStat.Index` from the client, paired with the level roll in the same packet. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
 
@@ -54,7 +53,7 @@ From the repository root, run the session fixture below. It opens a build with 3
 mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson
 ```
 
-Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L20) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
+Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L19) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
 
 ### Sessions and diagnostics
 
@@ -109,35 +108,25 @@ WASM accepts the serialized document without `op` in `exportBuildCode` and `expo
 
 - `repoe` owns game facts and `poe2-zh-cn-stats` owns curated translations. `crates/pack` compiles the inputs and `crates/core` evaluates native stat IDs. Use PoB2 and the legacy engine as verification references.
 - `crates/planner` composes core queries. CLI, WASM, SDK, and Worker adapters expose those operations to callers. When adding a binding, verify a numerical effect through the public evaluation API and retain a regression case for unsupported behavior.
-- [`web/`](../web/README.md) runs as an independent HTTP client. See [`scripts/build-wasm.sh`](../scripts/build-wasm.sh) for WASM packaging. For a local Worker host, initialize the WASM bindings and game pack before calling `createWorkerHandler(bindings)`. The default Wrangler entry expects a host-provided `POBR_WASM` binding and reports HTTP 503 for calculation requests when it is absent. Reference builds use an optional preview-host endpoint.
+- [Web](../web/README.md) imports the shared SDK and uses a local WASM worker by default. It can connect to the optional [HTTP Worker](../apps/worker/src/index.ts). A host must initialize its WASM bindings and load the game pack before calling `createWorkerHandler(bindings)`. The default entry expects a host-provided `POBR_WASM` binding and reports HTTP 503 for calculations when absent. The Pages Worker serves the public import and trade routes separately.
 
 ## Verify and document changes
 
-Update this guide or the [user guide](user-guide.md) alongside workflow or interface changes. Keep benchmark and rollout history in the [draft PR](https://github.com/ackness/pobr/pull/604).
+Use a separate worktree for each writer. In a fresh clone, enable the tracked hooks with `git -C . config core.hooksPath .githooks`. In a shared clone with different hook layouts, scope the setting to the worktree or use `git -C . -c core.hooksPath=.githooks` on each write. Review staged files and commit messages before pushing. If a sensitive value is found, remove it from the outgoing history and rotate any exposed credential. Never paste the value into a report.
 
-### Without game data
-
-Use these commands for a quick check. To reproduce the full run, prefix the Cargo commands in [PR Checks](../.github/workflows/pr.yml) with `mise exec --`. CI discovers workspace tests and excludes pack-only cases by exact name. The Web build typechecks `web/src`.
+Run checks for the affected modules while developing. Update this guide or the [user guide](user-guide.md) with interface and workflow changes. Run the complete [PR gate](../.github/workflows/pr.yml) locally before pushing changes to the engine, adapters, packaging or data.
 
 ```sh
-mise exec -- cargo test --locked --workspace --exclude pobr-core
-mise exec -- cargo test --locked -p pobr-core --lib --test hits
-mise exec -- cargo build --locked -p pobr-wasm --target wasm32-unknown-unknown
-mise exec node@26.15.1 pnpm@12.30.1 bun@1.4.5 -- sh -ec '
-  bun test --cwd packages/sdk
-  bun test --cwd apps/worker
-  cd web
-  pnpm install --frozen-lockfile
-  pnpm exec tsc --strict --noEmit --target ES2022 --module NodeNext --allowImportingTsExtensions \
-    ../packages/sdk/src/index.ts ../apps/worker/src/index.ts
-  pnpm run build
-  bun test
-'
+mise run check
+mise exec -- actionlint .github/workflows/*.yml
+mise exec -- python3 -I .githooks/scan-hygiene.py tree
+mise exec -- python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
+git -C . diff --check origin/master...HEAD
 ```
 
-### With locked data
+[The check script](../scripts/check.sh) compiles the locked inputs, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) adds four native targets and checks data identity across archives.
 
-WeGame and other tests can return early without data. After [preparing the assets](#toolchain-and-pack-inputs), use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 audit, set `POBR_POB2_SAMPLE_CODE` to the absolute path of a build code file kept outside Git.
+For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 
 ```sh
 data="$PWD/web/public/data"
