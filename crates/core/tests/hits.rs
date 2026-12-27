@@ -722,18 +722,62 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         .push(item_pkt("main", WeaponMain, &[(local, 1., true)]));
     assert_hit(acc, 96.);
 
-    // Culling strike vs Unique (5% -> /0.95) vs Normal (35% -> /0.65).
-    let mut cull = physical_with(
-        95.0,
-        "cull",
-        &[("kill_enemy_on_hit_if_under_10%_life", 1.0)],
+    use ConditionKey::{EnemyRare, EnemyRareOrUnique, EnemyUnique};
+    let threshold = "base_culling_strike_threshold_+%";
+    let vs_rare = "culling_strike_threshold_+%_vs_rare_or_unique_monsters";
+    for (rarity, bonuses, skips) in [
+        (Some(EnemyRareOrUnique), &[][..], 0.05),
+        (None, &[], 0.35),
+        (Some(EnemyUnique), &[(threshold, 25.)], 0.0625),
+        (
+            Some(EnemyUnique),
+            &[(threshold, 25.), (vs_rare, 40.)],
+            0.0825,
+        ),
+    ] {
+        let mut b = physical_with(95., "cull", &[("kill_enemy_on_hit_if_under_10%_life", 1.)]);
+        if !bonuses.is_empty() {
+            b.packets.push(passive_pkt("hunter", bonuses));
+        }
+        b.scenario.conditions.extend(rarity);
+        assert_metrics(b, [(CombinedDps, 95. / (1. - skips))]);
+    }
+    let buff = "support_culling_strike_threshold_+%_on_cull_for_seconds_from_code";
+    for (age, skips) in [(19.99, 0.12), (20., 0.10)] {
+        let mut b = physical_with(
+            90.,
+            "link",
+            &[("culling_strike_vs_rare_or_unique_enemy", 1.), (buff, 20.)],
+        );
+        b.scenario.conditions.insert(EnemyRare);
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceSupportedCull, age);
+        assert_metrics(b, [(CombinedDps, 90. / (1. - skips))]);
+    }
+
+    let mut dual = physical(100.);
+    dual.weapons[0].base_crit_pct = 10.;
+    dual.weapons.push(WeaponSpec {
+        slot: WeaponOff,
+        ..main_hand(100., 1., 30.)
+    });
+    dual.scenario.apply_crit_average = true;
+    add_stat(
+        &mut dual,
+        "crit",
+        "support_critical_damage_critical_strike_chance_+%_final",
+        -20.,
     );
-    cull.scenario
-        .conditions
-        .insert(ConditionKey::EnemyRareOrUnique);
-    assert_metrics(cull.clone(), [(CombinedDps, 100.0)]);
-    cull.scenario.conditions.clear();
-    assert_metrics(cull, [(CombinedDps, 95.0 / 0.65)]);
+    assert_metrics(
+        dual,
+        [
+            (CritChance, 0.16),
+            (MainHandAvgHit, 108.),
+            (OffHandAvgHit, 124.),
+            (CombinedDps, 116.),
+        ],
+    );
 
     // Shield armour PerStat scaling (`attack_damage_+%_per_75_armour_or_evasion_on_shield`):
     // 300 shield armour => 4 steps * 10% = +40% inc attack damage => 100 -> 140.
@@ -2156,7 +2200,34 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
             ("faster_poison_%_per_current_rage", 1.0),
         ],
     ));
-    let deadly = hit_and_poison(poison);
+    let deadly = hit_and_poison(poison.clone());
+    poison
+        .scenario
+        .conditions
+        .insert(ConditionKey::EnemyIsolated);
+    add_stat(
+        &mut poison,
+        "siege",
+        "support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies",
+        25.,
+    );
+    let siege = complete_metrics(hit_and_poison(poison.clone()));
+    approx(
+        siege[&MainHandAvgHit],
+        deadly.metrics[&MainHandAvgHit] * 1.25,
+    );
+    approx(siege[&PoisonDps], deadly.metrics[&PoisonDps]);
+    poison.scenario.conditions.insert(ConditionKey::EnemyUnique);
+    poison.packets.push(passive_pkt(
+        "increases",
+        &[
+            ("damage_+%", 100.),
+            ("hit_damage_+%_vs_unique_enemies", 50.),
+        ],
+    ));
+    let increased = complete_metrics(hit_and_poison(poison));
+    approx(increased[&MainHandAvgHit], siege[&MainHandAvgHit] * 2.5);
+    approx(increased[&PoisonDps], siege[&PoisonDps] * 2.);
     let before = complete_metrics(base);
     let after = complete_metrics(deadly);
     approx(after[&MainHandAvgHit], before[&MainHandAvgHit] * 0.70);

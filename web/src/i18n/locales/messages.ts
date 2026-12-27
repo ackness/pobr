@@ -455,6 +455,7 @@ export const messages = {
     "距能量护盾开始充能（秒）",
     "距能量護盾開始充能（秒）",
   ],
+  "var.seconds_since_supported_cull": ["Time since this skill culled (s)", "距此技能上次扑杀（秒）", "距此技能上次撲殺（秒）"],
   "var.seconds_since_crit": ["Time since critical hit (s)", "距上次暴击（秒）", "距上次暴擊（秒）"],
   "var.seconds_since_melee_hit": ["Time since melee hit (s)", "距上次近战命中（秒）", "距上次近戰命中（秒）"],
   "var.seconds_since_power_charge_consumed": [
@@ -2126,6 +2127,7 @@ export const messages = {
     "平均每次打擊傷害倍率",
   ],
   "local.seconds_per_use": ["Time per use (s)", "每次使用耗时（秒）", "每次使用耗時（秒）"],
+  "local.cull_threshold_pct": ["Culling strike threshold (%)", "扑杀阈值（%）", "撲殺門檻（%）"],
   "local.expected_charges_left": ["Expected charges left", "预计剩余能量球", "預期剩餘充能球"],
   "local.frenzy_charges_needed": ["More frenzy charges needed", "还需狂怒球", "還需要狂怒球"],
   "local.zone_radius_m": ["Final zone radius (m)", "最终区域半径（米）", "最終區域半徑（公尺）"],

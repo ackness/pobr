@@ -502,6 +502,16 @@ pub(crate) struct HandHits {
     pub freeze_buildup: f64,
 }
 
+impl HandHits {
+    // Alternating and simultaneous attacks both use each hand once per cycle.
+    pub(crate) fn mean(&self, value: impl Fn(&hit::ResolvedHit) -> f64, fallback: f64) -> f64 {
+        match self.hands.as_slice() {
+            [] => fallback,
+            hands => hands.iter().map(|h| value(&h.hit)).sum::<f64>() / hands.len() as f64,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct HandHit {
     pub slot: SlotKind,
@@ -782,9 +792,15 @@ pub(crate) fn evaluate_pipeline(
         + ailments.poison_dps
         + ailments.chaos_dot_dps;
     let skill_ctx = hits.skill_ctx;
-    if raw_dps > 0.0 {
-        let p_cull = actors.mods.view(TargetSel::Player, &snap);
-        let cull_thresh = if snap.has_cond(ConditionKey::EnemyRare) {
+    let cull = if player.flag(FlagId::CullingStrike, skill_ctx) {
+        1.
+    } else if player.flag(FlagId::CritCullingStrike, skill_ctx) {
+        hits.mean(|h| h.crit_chance, 0.)
+    } else {
+        0.
+    };
+    if cull > 0. && build.can_hit() && hit_dps > 0. {
+        let threshold = if snap.has_cond(ConditionKey::EnemyRare) {
             snap.constants.culling_strike_rare_threshold
         } else if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
             snap.constants.culling_strike_unique_threshold
@@ -792,14 +808,16 @@ pub(crate) fn evaluate_pipeline(
             snap.constants.culling_strike_magic_threshold
         } else {
             snap.constants.culling_strike_normal_threshold
-        } / 100.;
-        if p_cull.flag(FlagId::CullingStrike, skill_ctx) {
-            raw_dps /= 1.0 - cull_thresh;
-        } else if p_cull.flag(FlagId::CritCullingStrike, skill_ctx)
-            && let Some(h) = hits.hands.first()
-            && h.hit.crit_chance > 0.0
-        {
-            raw_dps /= 1.0 - cull_thresh * h.hit.crit_chance.clamp(0.0, 1.0);
+        } * player.mult(ModKey::CullThreshold, skill_ctx);
+        skill_use.insert("cull_threshold_pct".into(), threshold);
+        if threshold < 100. {
+            raw_dps /= 1. - cull * threshold / 100.;
+        } else {
+            resolved.coverage_gate.unsupported.log0(
+                "calc",
+                "cull_threshold",
+                "invalid_cull_threshold",
+            );
         }
     }
     let combined_dps = if raw_dps.is_finite() {
@@ -1798,20 +1816,17 @@ fn resolve_5elem_hit(
             (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
         };
         let (_, dmg_inc, dmg_more, _) = p.agg(ModKey::Damage, dt_ctx);
-        let common = (1.0 + (dmg_inc + proj_speed_dmg_inc) / 100.0).max(0.0)
-            * dmg_more
-            * rage_more
-            * skill_base_mult
-            * snap.impact.damage;
-        let smin = (post_min[i] * common).max(0.0);
-        let smax = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(smin);
-        let scaled = hit::expected_roll_prob(smin, smax, luck_frac);
-        damaging_min[i] = smin;
-        damaging_max[i] = smax;
-        damaging_hit[i] = scaled;
-        // Hit-only damage multipliers (e.g. Deadly Poison / Stronger Ignites / Deep Cuts `-30%`
-        // less Hit damage) scale actual hit damage without cutting ailment base hits.
-        let hit_scaled = scaled * p.mult(ModKey::HitDamage, dt_ctx) * snap.impact.hit;
+        let common = dmg_more * rage_more * skill_base_mult * snap.impact.damage;
+        let min = (post_min[i] * common).max(0.);
+        let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
+        let roll = hit::expected_roll_prob(min, max, luck_frac);
+        // Hit increases share the additive pool but never scale the ailment seed.
+        let inc = 1. + (dmg_inc + proj_speed_dmg_inc) / 100.;
+        damaging_min[i] = min * inc.max(0.);
+        damaging_max[i] = max * inc.max(0.);
+        damaging_hit[i] = roll * inc.max(0.);
+        let (_, hit_inc, hit_more, _) = p.agg(ModKey::HitDamage, dt_ctx);
+        let hit_scaled = roll * (inc + hit_inc / 100.).max(0.) * hit_more * snap.impact.hit;
 
         if local.is_none() && build.deals_no_hit_damage {
             continue;

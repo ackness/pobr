@@ -641,7 +641,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("energy_shield_+_per_8_helmet_armour", K::EnergyShield, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("damage_+%_per_1%_block_chance", K::Damage, INC, TM::NONE, per(SR::BlockChance, 1.0)),
         ("damage_+%_vs_enemies_affected_by_status_ailments", K::Damage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
-        ("hit_damage_+%_vs_enemies_affected_by_ailments", K::Damage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
+        ("hit_damage_+%_vs_enemies_affected_by_ailments", K::HitDamage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
         ("abyss_mod_spell_damage_+%_final_with_spells_that_cost_life", K::Damage, MORE, TM::SPELL, positive(V::SkillLifeCost)),
         ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
         ("ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life", K::EnergyShield, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),

@@ -223,8 +223,8 @@ fn try_condition_suffix(
         (&["_vs_cursed_enemies"], Cond(C::EnemyCursed, false)),
         (&["_vs_frozen_enemies"], Cond(C::EnemyFrozen, false)),
         (&["_vs_bleeding_enemies"], Cond(C::EnemyBleeding, false)),
-        (&["_vs_rare_or_unique_enemies"], Cond(C::EnemyRareOrUnique, false)),
-        (&["_vs_unique_enemies"], Cond(C::EnemyUnique, false)),
+        (&["_vs_rare_or_unique_enemies", "_vs_rare_or_unique_monsters"], Cond(C::EnemyRareOrUnique, false)),
+        (&["_vs_unique_enemies", "_vs_unique_monsters"], Cond(C::EnemyUnique, false)),
         (&["_if_used_flask_in_past_8_seconds"], Cond(C::UsedFlaskWithin(8), false)),
         (&["_if_energy_shield_recharge_started_in_past_2_seconds"], Cond(C::Within(V::SecondsSinceEsRechargeStart, 2), false)),
         (&["_while_you_have_energy_shield"], ModTag::StatThresh {stat: StatRef::CurrentEsPct, op: CmpOp::Gt, val: 0.}),
@@ -248,7 +248,6 @@ fn try_condition_suffix(
                 "penetrate_elemental_resistance_%" => "base_penetrate_elemental_resistances_%",
                 "movement_speed_+%" => "base_movement_velocity_+%",
                 "area_of_effect_+%" => "base_skill_area_of_effect_+%",
-                "hit_damage_+%" => "damage_+%",
                 "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+" => {
                     "base_critical_strike_multiplier_+"
                 }

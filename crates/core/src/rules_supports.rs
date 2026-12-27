@@ -279,6 +279,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
+        ("support_critical_damage_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
         ("support_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
         ("support_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
         ("projectiles_nova", K::Unmodeled, PERCENT, TM::NONE),
@@ -347,7 +348,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     reg_conditions(reg, T::SupportedSkill, &[
         ("support_executioner_damage_+%_final_while_on_low_life", K::Damage, MORE, TM::NONE, C::OnLowLife),
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::Damage, MORE, TM::NONE, C::EnemyLowLife),
-        ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", K::Damage, MORE, TM::NONE, C::EnemyIsolated),
+        ("culling_strike_vs_rare_or_unique_enemy", K::Flag(F::CullingStrike), FLAG, TM::NONE, C::EnemyRareOrUnique),
+        ("support_culling_strike_threshold_+%_on_cull_for_seconds_from_code", K::CullThreshold, INC, TM::NONE, C::Within(V::SecondsSinceSupportedCull, 20)),
+        ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", K::HitDamage, MORE, TM::NONE, C::EnemyIsolated),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", K::Damage, MORE, TM::SPELL, C::Above90PctMana),
         ("support_rigwald_attack_speed_+%_in_weapon_set_one", K::Speed, INC, TM::ATTACK, C::WeaponSetOne),
         ("support_rigwald_damage_+%_final_in_weapon_set_one", K::Damage, MORE, TM::NONE, C::WeaponSetOne),

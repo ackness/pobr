@@ -754,8 +754,8 @@ fn project_metric(
                 }
             });
         }
-        MetricId::CritChance => main_hand().map_or(0.0, |h| h.hit.crit_chance),
-        MetricId::CritMult => main_hand().map_or(2.0, |h| h.hit.crit_mult),
+        MetricId::CritChance => out.hits.mean(|h| h.crit_chance, 0.),
+        MetricId::CritMult => out.hits.mean(|h| h.crit_mult, 2.),
         MetricId::LifeRegen => out.survival.net_life_per_second.max(0.),
         MetricId::LifeRecoveryRateMult => mult(K::RecoveryRate, T::LIFE),
         MetricId::ManaRecoveryRateMult => mult(K::RecoveryRate, T::MANA),

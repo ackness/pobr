@@ -64,6 +64,7 @@ export const SCENARIO_VARS = [
   "seconds_since_glory_skill",
   "seconds_since_es_recharge_start",
   "seconds_since_crit",
+  "seconds_since_supported_cull",
   "seconds_since_melee_hit",
   "seconds_since_power_charge_consumed",
   "seconds_since_frenzy_charge_consumed",
