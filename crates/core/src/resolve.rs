@@ -44,6 +44,7 @@ fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
 
 pub(crate) const DEMON_DAMAGE: &str = "demon_form_spell_damage_+%_final_per_stack";
 const DIRECT_BUFF_STATS: &str = concat!(
+    "recovery_from_flasks_applies_to_allies_in_presence_%|",
     "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
     "pyromantic_pact_all_damage_%_to_gain_as_fire_to_grant_to_non_channelling_spells_per_100_current_mana|",
     "charge_mastery_skill_speed_+%_with_frenzy_charges|",
@@ -82,23 +83,12 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
     "skill_desired_amount_override|skill_specific_stat_description_mode|",
     "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display|",
-    "base_remnant_duration_ms|base_cooldown_modifiable_repeat_interval_ms|",
+    "base_cooldown_modifiable_repeat_interval_ms|",
     "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
     "cooldown_recovery_modifiers_also_apply_to_repeat_interval|ghost_dance_max_stacks|",
     "wind_dancer_stages_gained_every_x_ms|",
     "herald_of_thunder_storm_max_hits|",
-    "mana_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
-    "mana_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
-    "ward_remnants_chance_to_spawn_orb_on_killing_enemy_%|",
-    "ward_remnants_chance_to_spawn_remnant_on_immobilise_%|",
-    "ward_remnants_spawn_remnant_on_immobilise_cooldown_ms|",
-    "breach_flame_spawn_radius|breach_flame_spawn_rate_ms|breach_walk_base_visibility_range|",
     "base_deal_no_damage_over_time|maximum_number_of_arctic_armour_stationary_stacks|",
-    "infusion_remnants_chance_to_spawn_orb_on_killing_enemy_with_elemental_ailment_%|",
-    "infusion_remnants_spawn_remnant_on_crit_vs_elemental_ailment_enemy_every_X_ms|",
-    "infusion_remnants_%_chance_to_spawn_cold_infusion_on_freezing_an_enemy|",
-    "infusion_remnants_%_chance_to_spawn_fire_infusion_on_igniting_an_enemy|",
-    "infusion_remnants_%_chance_to_spawn_lightning_infusion_on_shocking_an_enemy|",
     "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
     "skill_leylines_density_per_myriad|skill_leylines_minimum_distance_between_leyline_ground_units|",
     "skill_leylines_respawn_time_ms|skill_leylines_reveal_radius|",
@@ -109,7 +99,6 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "ascendancy_cadigans_masterwork_chance_%_for_2_mods|",
     "ascendancy_cadigans_masterwork_chance_%_for_3_mods|",
     "critical_chance_against_aura_apply_brittle_every_x_ms|",
-    "recovery_from_flasks_applies_to_allies_in_presence_%|",
     "herald_of_agony_poison_spread_on_kill_radius_base_magnitude_to_grant|",
     "hinder_chance_%_on_spreading_poioson|",
     "skill_spreads_each_poison_X_times_across_available_targets_when_spreading_poisons|",
@@ -242,9 +231,10 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
 
 pub(crate) fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool {
     s.is_some_and(|s| {
-        s.implicit_stats
-            .iter()
-            .any(|k| k == "base_deal_no_damage" || k == "display_statset_no_hit_damage")
+        s.projects_buff()
+            || s.implicit_stats
+                .iter()
+                .any(|k| k == "base_deal_no_damage" || k == "display_statset_no_hit_damage")
     })
 }
 
@@ -2420,9 +2410,11 @@ impl<'a> ResolveCtx<'a> {
             let mut local = bonus.local;
             let glory = has_ci(&ss.skill_types, "CanGainGlory");
             let charges = has_ci(&ss.skill_types, "GeneratesCharges");
+            let remnants = has_ci(&ss.skill_types, "GeneratesRemnants");
             all_stats.retain(|id, v| {
                 !(glory && id.contains("glory")
-                    || charges && id.starts_with("chance_to_gain_1_more_"))
+                    || charges && id.starts_with("chance_to_gain_1_more_")
+                    || remnants && id.starts_with("remnant_"))
                     || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, None)
             });
             if ss.pack_member.is_some() {

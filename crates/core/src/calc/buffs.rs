@@ -37,8 +37,6 @@ pub(crate) struct LocalBonuses {
     death_delay: f64,
     share: f64,
     recoup: f64,
-    remnant_effect: f64,
-    pickup: f64,
     pub curse_inc: f64,
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
@@ -47,6 +45,7 @@ pub(crate) struct LocalBonuses {
 
 mod hits;
 mod links;
+mod remnants;
 
 pub(crate) struct BuffInput {
     pub(super) id: String,
@@ -69,10 +68,7 @@ pub(crate) struct BuffInput {
     duration: Option<f64>,
     interval: Option<f64>,
     delay: Option<f64>,
-    remnants: bool,
-    recovery: [f64; 3],
-    flames: [f64; 3],
-    only_flame: Option<usize>,
+    remnants: Option<remnants::Remnants>,
     cast_ms: Option<f64>,
     movement: Option<f64>,
     reservation_inc: f64,
@@ -91,28 +87,8 @@ impl BuffInput {
         registry: &crate::BindingRegistry,
     ) -> Option<Self> {
         let companions = CompanionPack::from_grant(set, stats, level.level, pack);
-        let remnants = has_ci(&set.skill_types, "GeneratesRemnants");
-        let mut take = |id: &str| {
-            if remnants {
-                stats.remove(id).unwrap_or_default()
-            } else {
-                0.
-            }
-        };
-        local.remnant_effect += take("remnant_effect_+%");
-        local.pickup += take("remnant_pickup_range_+%");
-        let recovery = [
-            "life_remnants_gain_per_globe",
-            "mana_remnants_mana_gain_per_globe",
-            "ward_remnants_gain_per_globe",
-        ]
-        .map(&mut take);
-        let flames = [
-            "breach_flame_life_leech_%",
-            "breach_flame_mana_leech_%",
-            "breach_flame_chaos_addition_%",
-        ]
-        .map(take);
+        let remnants = has_ci(&set.skill_types, "GeneratesRemnants")
+            .then(|| remnants::Remnants::new(stats, &mut local));
         let reservation_inc = stats
             .remove("base_reservation_efficiency_+%")
             .unwrap_or_default();
@@ -166,7 +142,7 @@ impl BuffInput {
             && barrage_per_charge.is_none()
             && charge_interval.is_none()
             && grant.is_none()
-            && !remnants
+            && remnants.is_none()
             && !level.has_cost()
             && local.is_empty()
             && hit.is_none()
@@ -201,9 +177,6 @@ impl BuffInput {
             interval,
             delay,
             remnants,
-            recovery,
-            flames,
-            only_flame: None,
             cast_ms,
             movement: has_ci(&set.skill_types, "UsableWhileMoving").then(|| {
                 stats
@@ -233,17 +206,9 @@ impl BuffInput {
                 _ => {}
             }
         }
-        if self.flames[2] == 0. || slot.value != 1. || self.only_flame.is_some() {
-            return false;
-        }
-        self.only_flame = [
-            "can_only_spawn_red_flame_of_chayula_remnants",
-            "can_only_spawn_blue_flame_of_chayula_remnants",
-            "can_only_spawn_purple_flame_of_chayula_remnants",
-        ]
-        .iter()
-        .position(|&id| id == slot.stat_id);
-        self.only_flame.is_some()
+        self.remnants
+            .as_mut()
+            .is_some_and(|remnants| remnants.bind_colour(slot))
     }
 
     // One fraction is shared by the eligible pack. Never add fractions from multiple links.
@@ -512,66 +477,9 @@ impl BuffInput {
             charged_repeats = charges * per * (1. + double);
             put("expected_charges_left", left);
         }
-        if self.remnants {
-            let effect = p.mult_with_inc(K::RemnantEffect, tags, l.remnant_effect);
-            put(
-                "remnant_pickup_range_mult",
-                100.0 * p.mult_with_inc(K::RemnantPickupRange, tags, l.pickup),
-            );
-            put("remnant_effect_mult", 100.0 * effect);
-            put(
-                "additional_remnant_chance_pct",
-                p.base(K::AdditionalRemnantChance, tags).clamp(0.0, 100.0),
-            );
-            put(
-                "duplicate_pickup_chance_pct",
-                p.base(K::DuplicateRemnantPickupChance, tags)
-                    .clamp(0.0, 100.0),
-            );
-            // The whole effect is delayed *after* pickup, including the base amount.
-            let elapsed = snap
-                .vars
-                .get(&crate::ScenarioVar::SecondsSinceRemnantPickup)
-                .map(|t| t - l.remnant_delay);
-            if l.remnant_delay > 0. {
-                put(
-                    "remnant_wait_seconds",
-                    (-elapsed.unwrap_or(-l.remnant_delay)).max(0.),
-                );
-            }
-            let ready = !l.shared && elapsed.map_or(l.remnant_delay == 0., |t| t >= 0.);
-            let amount = if ready { effect } else { 0. };
-            for (resource, base) in ["life_per_remnant", "mana_per_remnant", "ward_per_remnant"]
-                .into_iter()
-                .zip(self.recovery)
-            {
-                if base > 0. {
-                    put(resource, base * amount);
-                }
-            }
-            survival.mana_remnant_gain += self.recovery[1] * amount;
-            let flame = |i| self.only_flame.is_none_or(|colour| colour == i) && self.flames[i] > 0.;
-            for (i, key, pool) in [
-                (0, "red_flame_life", snap.max_life),
-                (1, "blue_flame_mana", snap.max_mana),
-            ] {
-                if flame(i) {
-                    put(key, pool * self.flames[i] * amount / 100.);
-                }
-            }
-            if flame(2) {
-                let stacks = snap
-                    .var(crate::ScenarioVar::PurpleFlames)
-                    .floor()
-                    .clamp(0., 10.);
-                let gain = if elapsed.is_some_and(|t| t >= 8.) {
-                    0.
-                } else {
-                    (self.flames[2] * amount).floor() * stacks
-                };
-                put("purple_flame_gain_pct", gain);
-                snap.gain_all_as[crate::DamageType::Chaos.idx()] += gain;
-            }
+        if let Some(remnants) = &self.remnants {
+            snap.gain_all_as[crate::DamageType::Chaos.idx()] +=
+                remnants.settle(p, l, tags, survival, put);
         }
         if let Some(exposures) = exposures {
             snap.exposures = exposures;

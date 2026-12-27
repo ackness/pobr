@@ -165,7 +165,6 @@ impl LocalBonuses {
             "support_last_gasp_duration_ms" if set.pack_member.is_some() && v > 0. => {
                 self.death_delay = v / 1000.
             }
-            "remnant_effect_+%" if has("GeneratesRemnants") => self.remnant_effect += v,
             "remnant_delay_X_ms" if has("GeneratesRemnants") && v > 0. => {
                 self.remnant_delay += v / 1000.
             }
@@ -326,7 +325,9 @@ fn local_mod(
                         .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
             }
             (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
-            | (K::RemnantPickupRange, M::Inc | M::More) => has("GeneratesRemnants"),
+            | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => {
+                has("GeneratesRemnants")
+            }
             (K::OnHitChance, M::Base)
             | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
             (K::Damage, M::More) => {

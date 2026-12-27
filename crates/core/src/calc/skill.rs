@@ -301,6 +301,10 @@ impl ModView<'_> {
             ("hinder_on_hit_pct", 100. * hinder),
             ("rage_when_hit", self.base(K::RageWhenHit, ctx)),
             ("rage_per_second", self.base(K::RageRegen, ctx)),
+            (
+                "remnant_reappears_once_seconds",
+                self.base(K::RemnantReappearTime, ctx),
+            ),
         ] {
             if value > 0. {
                 row.insert(name.into(), value);

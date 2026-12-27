@@ -2808,6 +2808,7 @@ Used when you become Frozen
         }
     }
     let mut use_flask = b.clone();
+    use_flask.skill_level = Some(level_20("AlchemistsBoonPlayer"));
     use_flask.packets.push(passive_pkt(
         "on_use",
         &[
@@ -2825,10 +2826,20 @@ Used when you become Frozen
             .scenario
             .vars
             .insert(ScenarioVar::SecondsSinceManaFlaskUse, time);
-        let r = eval_pack(&pack, use_flask.clone(), &[GuardPool]);
+        if time > 0. {
+            use_flask
+                .scenario
+                .conditions
+                .insert(ConditionKey::HasAllyInPresence);
+        }
+        let r = eval_pack(&pack, use_flask.clone(), &[GuardPool, CombinedDps]);
         assert_complete(&r);
         let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
         approx(f.life, 34.1);
+        assert_eq!(r.metrics[&CombinedDps], 0.);
+        let share = if time > 0. { 0.34 } else { 0. };
+        approx(f.on_use["ally_mana"], f.mana * share);
+        approx(f.on_use["ally_life"], f.life * share);
         let lf = r.flasks.iter().find(|f| f.base_id == life.base_id).unwrap();
         approx(lf.on_use["ward_recovered"], 0.15 * lf.life);
         approx(
@@ -2889,6 +2900,38 @@ fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
             (150, 0., 15.)
         );
         approx(r.metrics[&CombinedDps], 225. * bonus);
+    }
+}
+
+#[test]
+fn remnant_generation_is_not_an_attack_or_a_pickup() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let id = "MetaRemnantsOfKalguurPlayer";
+    let mut b = BuildSpec {
+        skill_level: Some(level_20(id)),
+        skill_quality: 20,
+        linked_supports: vec!["SupportAdditionalRemnantTwoPlayer".into()],
+        allocated_passives: vec![46124, 63739, 20677, 49189],
+        ..Default::default()
+    };
+    for (age, life, mana) in [(0., 20., 18.), (4., 0., 12.)] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceRemnantPickup, age);
+        let r = eval_pack(&pack, b.clone(), &[CombinedDps, LifeRegen, ManaRegen]);
+        assert_eq!(r.metrics[&CombinedDps], 0.);
+        assert_complete(&r);
+        approx(r.metrics[&LifeRegen], life);
+        approx(r.metrics[&ManaRegen], mana);
+        let ward = &r.buff_stats[id];
+        approx(ward["remnants_per_kill"], 0.30 * 1.35);
+        approx(ward["remnants_per_immobilise"], 0.55 * 1.35);
+        assert_eq!(ward["immobilise_interval_seconds"], 3.);
+        approx(ward["ward_per_remnant"], 205. * 1.2);
+        assert_eq!(r.skill_use["stealth_pickup_radius_m"], 4.);
+        assert_eq!(r.skill_use["remnant_reappears_once_seconds"], 3.);
     }
 }
 
@@ -3026,6 +3069,8 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         (plating, "duration_seconds", 10.8),
         (ghost, "interval_seconds", 10.1 / 1.4),
         (mana, "additional_remnant_chance_pct", 35.),
+        (mana, "remnants_per_ailment_kill", 0.25 * 1.35),
+        (mana, "ailment_crit_interval_seconds", 2.),
         (mana, "remnant_pickup_range_mult", 160.),
         (mana, "mana_per_remnant", 281. * 1.45),
         (ice, "radius_m", 1.9),

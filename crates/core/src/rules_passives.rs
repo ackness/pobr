@@ -267,6 +267,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("energy_generated_+%", K::MetaEnergyGen, INC, TM::TRIGGERED),
         ("active_skill_energy_generated_+%_final", K::MetaEnergyGen, MORE, TM::TRIGGERED),
         ("remnant_effect_+%", K::RemnantEffect, INC, TM::NONE),
+        ("remnants_you_create_reappear_X_ms_after_being_collected", K::RemnantReappearTime, MILLISECONDS, TM::NONE),
         ("glory_generation_+%_for_banners", K::GloryGen, INC, TM::BANNER),
         ("surpassing_chance_%_to_create_an_additional_fissure", K::FissureChance, PERCENT, TM::NONE),
         ("surpassing_chance_%_for_fissures_to_branch", K::FissureChance, PERCENT, TM::NONE),
@@ -417,6 +418,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("crits_have_culling_strike", F::CritCullingStrike),
         ("you_count_as_full_mana_while_on_low_mana", F::FullManaOnLowMana),
         ("abyssal_wasting_on_hit", F::WastingOnHit),
+        ("collect_all_remnants_in_presence_when_losing_stealth", F::CollectOnStealthBreak),
     ];
     for (id, flag) in flags {
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
@@ -633,6 +635,24 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
 
     let percent = |stat| Tag::PercentStat { stat, cap: None };
+    let pickup = V::SecondsSinceRemnantPickup;
+    for (pool, key, stat) in [
+        ("life", K::LifeRegen, SR::MaxLife),
+        ("mana", K::ManaRegen, SR::MaxMana),
+    ] {
+        reg.register_input(
+            &format!("recover_%_{pool}_per_minute_while_you_have_picked_up_a_remnant_recently"),
+            pickup,
+            mt(
+                T::Player,
+                key,
+                M::Base,
+                U::PerMinute,
+                TM::NONE,
+                vec![percent(stat), Tag::Cond(C::Within(pickup, 4), false)],
+            ),
+        )?;
+    }
     #[rustfmt::skip]
     let rows = [
         ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::ArchonGrant),

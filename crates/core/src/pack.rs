@@ -136,13 +136,13 @@ impl SkillStatSetRecord {
         has("CreatesPackCompanion")
             || has("Herald")
             || has("AppliesCurse")
-            || has("Banner")
+            || has("Banner") && has("Buff")
             || (has("Aura")
                 && !self
                     .implicit_stats
                     .iter()
                     .any(|x| x == "curse_apply_as_aura"))
-            || (has("Buff") && has("Persistent") && !has("CreatesMinion") && !has("Meta"))
+            || self.persistent_buff()
             || (has("Buff")
                 && has("EmpowersOtherSkill")
                 && self.constant("empower_barrage_base_number_of_barrage_repeats") > 0.)
@@ -162,8 +162,20 @@ impl SkillStatSetRecord {
             })
     }
 
+    fn persistent_buff(&self) -> bool {
+        let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
+        has("Buff") && has("Persistent") && !has("CreatesMinion") && !has("Meta")
+    }
+
+    /// Inspect a reservation without adding a default weapon hit or applying its links twice.
     pub(crate) fn projects_buff(&self) -> bool {
-        self.pack_member.is_some() || self.skill_types.iter().any(|t| t == "Banner")
+        let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
+        self.pack_member.is_some()
+            || has("Buff") && has("Banner") && !has("Hit")
+            || self.persistent_buff()
+                && !["Hit", "Attack", "DamageOverTime", "Herald"]
+                    .iter()
+                    .any(|tag| has(tag))
     }
 
     pub(crate) fn has_stat(

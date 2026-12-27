@@ -106,6 +106,7 @@ struct Rolls {
     no_mana: bool,
     guard: f64,
     transfer: f64,
+    share: f64,
     ward: f64,
     loss_without_ward: f64,
     retain: f64,
@@ -219,6 +220,7 @@ pub(super) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> bool {
             ("life_recovery_from_flasks_also_recovers_mana_%", true)
             | ("mana_recovery_from_flasks_also_recovers_life_%", false) => &mut r.transfer,
             ("life_recovery_from_flasks_also_recovers_ward_%", true) => &mut r.ward,
+            ("recovery_from_flasks_applies_to_allies_in_presence_%", _) => &mut r.share,
             ("flasks_%_chance_to_not_consume_charges", _) if r.retain + slot.value < 100. => {
                 &mut r.retain
             }
@@ -452,6 +454,16 @@ impl Equipped<'_> {
                 }
             }
         }
+        let life = life + if base.mana > 0 { extra } else { 0. };
+        let mana = mana + if base.life > 0 { extra } else { 0. };
+        if r.share > 0. && uses_from_full > 0 {
+            let present = snap.has_cond(ConditionKey::HasAllyInPresence);
+            for (key, value) in [("ally_life", life), ("ally_mana", mana)] {
+                if value > 0. {
+                    put(key, if present { value * r.share / 100. } else { 0. });
+                }
+            }
+        }
         uses.reports.push(FlaskReport {
             base_index: self.index,
             charm_slot: self.charm.map(|c| c.slot),
@@ -462,8 +474,8 @@ impl Equipped<'_> {
             charge_gain_mult: gain * 100.0,
             charges_per_minute,
             on_use,
-            life: life + if base.mana > 0 { extra } else { 0. },
-            mana: mana + if base.life > 0 { extra } else { 0. },
+            life,
+            mana,
             instant_pct,
             duration_seconds: if r.bloodwell_seconds > 0. {
                 r.bloodwell_seconds

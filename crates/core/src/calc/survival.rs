@@ -800,6 +800,7 @@ pub(super) fn evaluate_survival(
 fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
     let p = mods.view(TargetSel::Player, snap);
+    let collect = p.flag(F::CollectOnStealthBreak, T::NONE);
     let radius = super::area_radius(40., p.presence_area());
     let wasting = p.flag(F::WastingOnHit, T::NONE);
     let penalty = 50. * p.mult(K::BuffEffect, T::WASTING).max(0.);
@@ -866,6 +867,9 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
         snap.intimidate_pct = intimidate;
     }
     let row = &mut snap.skill_use;
+    if collect {
+        row.insert("stealth_pickup_radius_m".into(), radius);
+    }
     if snap.enemy_distance.is_some() || radius != 4. {
         row.insert("presence_radius_m".into(), radius);
     }
