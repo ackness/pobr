@@ -55,14 +55,10 @@ function apiProxyPlugin(): Plugin {
         webRes.headers.forEach((v, k) => res.setHeader(k, v));
         const body = Buffer.from(await webRes.arrayBuffer());
         res.end(body);
-      } catch (err) {
+      } catch {
         res.statusCode = 500;
         res.setHeader("content-type", "application/json");
-        res.end(
-          JSON.stringify({
-            error: err instanceof Error ? err.message : "API proxy error.",
-          }),
-        );
+        res.end(JSON.stringify({ error: "API proxy error." }));
       }
     })();
   };
@@ -86,6 +82,7 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "react", test: /node_modules\/(react|react-dom|scheduler)\// },
+            { name: "messages", test: /\/src\/i18n\/locales\// },
             { name: "workbench", test: /\/src\/App\.tsx$/ },
           ],
         },

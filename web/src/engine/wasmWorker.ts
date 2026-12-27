@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+/// <reference types="vite/client" />
 import { createWasmClient, type PobrWasmBindings } from "../../../packages/sdk/src/index";
 import type { Locale } from "../i18n/types";
 import type { BuildDocument } from "./buildExchange";
@@ -49,7 +50,11 @@ let activeLocale: Locale = "en";
 async function fetchBytes(path: string) {
   const response = await fetch(path);
   if (!response.ok) throw new Error(`fetch ${path} failed (HTTP ${response.status})`);
-  return new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Some static hosts already decode .gz files via Content-Encoding.
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 async function loadEngine() {
@@ -59,7 +64,7 @@ async function loadEngine() {
       await mod.default({ module_or_path: "/wasm/pobr_wasm_bg.wasm" });
       return mod;
     }),
-    fetchBytes("/data/game-pack.json"),
+    fetchBytes(import.meta.env.PROD ? "/data/game-pack.gz" : "/data/game-pack.json"),
   ]);
   const client = createWasmClient(wasm);
   const meta = client.loadPack(pack);
