@@ -446,15 +446,7 @@ impl ModView<'_> {
                 granted = granted.max(banner);
             }
         }
-        let rarity = if self.snap.has_cond(C::EnemyUnique) {
-            0.5
-        } else if self.snap.has_cond(C::EnemyRare) {
-            0.7
-        } else if self.snap.has_cond(C::EnemyMagic) {
-            0.85
-        } else {
-            1.
-        };
+        let rarity = super::enemy_debuff_mult(&self.snap.conditions);
         let empty = super::ModStore::default();
         let global = self.for_skill(&empty);
         for element in [D::Fire, D::Cold, D::Lightning] {

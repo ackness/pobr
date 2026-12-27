@@ -2424,6 +2424,28 @@ fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
     };
     let defaults = import("", "", "");
     assert_eq!(defaults.summary.passive_count, 9);
+    use ConditionKey::{EnemyRare, EnemyRareOrUnique, EnemyUnique};
+    assert!(defaults.build.scenario.conditions.contains(&EnemyUnique));
+    for name in ["None", "Pinnacle", "Boss", "Uber"] {
+        let cfg = format!(
+            r#"<Input name="enemyIsBoss" string="{name}"/><Input name="multiplierNearbyRareOrUniqueEnemies" number="2"/>"#
+        );
+        let sc = import("", &cfg, "").build.scenario;
+        assert_eq!(sc.conditions.contains(&EnemyUnique), name != "None");
+        assert!(!sc.conditions.contains(&EnemyRareOrUnique));
+        approx(sc.vars[&ScenarioVar::NearbyRareOrUniqueEnemies], 2.);
+    }
+    let rare = import(
+        "",
+        r#"<Input name="enemyIsBoss" string="None"/><Input name="conditionEnemyRareOrUnique" boolean="true"/>"#,
+        "",
+    );
+    assert!(rare.build.scenario.conditions.contains(&EnemyRare));
+    let bad = import("", r#"<Input name="enemyIsBoss" string="bogus"/>"#, "");
+    assert!(
+        has_import_issue(&bad.build, "invalid_config_input")
+            && !bad.build.scenario.conditions.contains(&EnemyUnique)
+    );
     assert_eq!(
         import("44745,34570", "", "").build.allocated_passives,
         [44745, 34570]
@@ -3160,17 +3182,31 @@ fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
         )],
         ..lightning_bolt([weak])
     };
-    let check = |b: &BuildSpec, mult, hinder| {
+    let check = |b: &BuildSpec, mult, hinder: Option<f64>| {
         let r = eval_pack(&pack, b.clone(), &[CombinedDps, SlowPotency]);
         assert_complete(&r);
         approx(r.metrics[&SlowPotency], 120.);
         approx(r.skill_use["hinder_duration_seconds"], 6.);
         approx(r.skill_use["hinder_on_hit_pct"], 25.);
-        assert_eq!(r.skill_use.get("hinder_slow_pct").copied(), hinder);
+        if let Some(slow) = hinder {
+            approx(r.skill_use["hinder_slow_pct"], slow);
+        } else {
+            assert!(!r.skill_use.contains_key("hinder_slow_pct"));
+        }
         approx(r.buff_stats[weak]["curse_zone_limit"], 2.);
         approx(r.metrics[&CombinedDps], (30. + 565.) / 2. / 0.85 * mult);
     };
     check(&b, 1.59 * 1.1 * 1.2, Some(18.));
+    use ConditionKey::{EnemyMagic, EnemyRare, EnemyUnique};
+    for (rarity, damage, slow) in [
+        (EnemyMagic, 1.50, 15.3),
+        (EnemyRare, 1.41, 12.6),
+        (EnemyUnique, 1.30, 9.),
+    ] {
+        b.scenario.conditions.insert(rarity);
+        check(&b, damage * 1.1 * 1.2, Some(slow));
+        b.scenario.conditions.remove(&rarity);
+    }
     b.scenario
         .conditions
         .insert(ConditionKey::EnemyOutsideCursedGround);

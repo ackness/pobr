@@ -108,6 +108,8 @@ For a random elemental gain, the average hit gives each element equal weight. Ai
 
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. **Calcs** uses the unrounded recharge interval to estimate life recovered when a skill goes on cooldown. Stored uses and repeating buffs do not multiply this recovery. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 
+PoB2 imports use the format’s default Pinnacle boss when a versioned configuration omits its boss setting. An explicit **No** overrides that default. The number of nearby rare or unique enemies is independent of the target. Magic, rare and unique targets reduce curse, exposure and slow effects by 15%, 30% and 50% respectively.
+
 For Trinity, enter total Affinity in **Trinity Resonance**. Each full 30 grants one damage step, up to 300. The quality speed bonus starts at 250.
 
 For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.

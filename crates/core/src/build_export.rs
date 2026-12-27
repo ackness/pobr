@@ -80,11 +80,21 @@ fn write_skills(xml: &mut String, m: &BuildMeta) {
 fn write_config(xml: &mut String, b: &BuildSpec) {
     let s = &b.scenario;
     xml.push_str(r#"<Config activeConfigSet="1"><ConfigSet id="1">"#);
+    let boss = if s.conditions.contains(&C::EnemyUnique) {
+        "Pinnacle"
+    } else {
+        "None"
+    };
+    write!(xml, r#"<Input name="enemyIsBoss" string="{boss}"/>"#).unwrap();
     let mut flag = |name: &str, on: bool| {
         if on {
             write!(xml, r#"<Input name="{name}" boolean="true"/>"#).unwrap()
         }
     };
+    flag(
+        "conditionEnemyRareOrUnique",
+        s.conditions.contains(&C::EnemyRare),
+    );
     for &(k, c) in CONDS {
         flag(k, s.conditions.contains(&c))
     }
@@ -117,9 +127,6 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         {
             num(key, *n);
         }
-    }
-    if s.conditions.contains(&C::EnemyRareOrUnique) {
-        num("multiplierNearbyRareOrUniqueEnemies", 1.0)
     }
     for &(k, v) in VARS
         .iter()

@@ -94,6 +94,10 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("decayInflictedPerSecond", V::ExternalDecayPerSecond),
     ("windDancerStacks", V::WindDancerStacks),
     ("multiplierNearbyEnemies", V::NearbyEnemies),
+    (
+        "multiplierNearbyRareOrUniqueEnemies",
+        V::NearbyRareOrUniqueEnemies,
+    ),
     ("purpleFlameStacks", V::PurpleFlames),
     ("multiplierSacrificialFlame", V::SacrificialFlames),
     ("demonFormStacks", V::DemonFlameStacks),
@@ -151,7 +155,11 @@ impl Inputs<'_> {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
                     MANA => (0.0..=100.0).contains(&v),
-                    _ if CHARGES.iter().any(|&(_, name)| key == name) => v >= 0. && v.fract() == 0.,
+                    _ if key == "multiplierNearbyRareOrUniqueEnemies"
+                        || CHARGES.iter().any(|&(_, name)| key == name) =>
+                    {
+                        v >= 0. && v.fract() == 0.
+                    }
                     _ => true,
                 }
         })
@@ -238,11 +246,18 @@ pub(super) fn read(
     if let Some(v) = input.number("resistancePenalty") {
         sc.base_resistance_penalty = v;
     }
-    if input
-        .number("multiplierNearbyRareOrUniqueEnemies")
-        .is_some_and(|v| v >= 1.)
+    // Versioned PoB2 builds omit the default Pinnacle target. A nearby rare is independent.
+    let key = "enemyIsBoss";
+    let boss = input.read::<String>(key, "string", |v| {
+        matches!(v.as_str(), "None" | "Boss" | "Pinnacle" | "Uber")
+    });
+    let rare = input.enabled("conditionEnemyRareOrUnique");
+    if boss.as_ref().is_some_and(|v| v != "None")
+        || versioned && !native && !input.nodes.contains_key(key)
     {
-        sc.conditions.insert(C::EnemyRareOrUnique);
+        sc.conditions.insert(C::EnemyUnique);
+    } else if rare {
+        sc.conditions.insert(C::EnemyRare);
     }
     let weakness = "enemyCriticalWeaknessStacks";
     let stacks = input.number(weakness);

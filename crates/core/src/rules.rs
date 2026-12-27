@@ -400,6 +400,7 @@ pub enum ScenarioVar {
     SocketedRunes,
     SocketedIdols,
     NearbyEnemies,
+    NearbyRareOrUniqueEnemies,
     NearbySecondaryEnemies,
     CorruptedItems,
     GrandSpectrumCount,
@@ -542,6 +543,7 @@ impl UnitKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CmpOp {
+    Eq,
     Ge,
     Gt,
     Le,
@@ -551,6 +553,7 @@ pub enum CmpOp {
 impl CmpOp {
     pub fn test(self, lhs: f64, rhs: f64) -> bool {
         match self {
+            Self::Eq => lhs == rhs,
             Self::Ge => lhs >= rhs,
             Self::Gt => lhs > rhs,
             Self::Le => lhs <= rhs,

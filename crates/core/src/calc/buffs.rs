@@ -379,14 +379,20 @@ impl BuffInput {
             }
         }
         if let Some(base) = self.slow {
-            // Curse and slow magnitude are additive. Enemy-specific resistance is downstream.
+            // Temporal Chains is both a curse and a slow. Rarity affects each separately.
+            let rarity = super::enemy_debuff_mult(&snap.conditions);
             let mult = p.mult_with_inc(K::SlowPotency, tags, l.curse_inc);
-            put("slow_magnitude_pct", (base * mult).floor());
+            put(
+                "slow_magnitude_pct",
+                (base * mult * rarity).floor() * rarity,
+            );
         }
         if let Some(base) = self.slower_expiry {
             put(
                 "slower_expiry_pct",
-                (base * (1. + l.curse_inc / 100.)).floor().clamp(0., 75.),
+                (base * (1. + l.curse_inc / 100.) * super::enemy_debuff_mult(&snap.conditions))
+                    .round()
+                    .clamp(0., 75.),
             );
         }
         if l.no_elemental_ailments {

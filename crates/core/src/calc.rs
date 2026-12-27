@@ -38,6 +38,15 @@ pub(crate) const ACTION_MOVEMENT: &str = "movement_speed_+%_final_while_performi
 pub(crate) const EXPOSURE: f64 = 30.;
 pub const SERVER_TICK_S: f64 = 0.033;
 
+/// The client's rarity modifiers reduce curses, exposures and slows independently.
+pub(crate) fn enemy_debuff_mult(conditions: &BTreeSet<ConditionKey>) -> f64 {
+    use ConditionKey::{EnemyMagic, EnemyRare, EnemyUnique};
+    [(EnemyUnique, 0.5), (EnemyRare, 0.7), (EnemyMagic, 0.85)]
+        .into_iter()
+        .find_map(|(rarity, mult)| conditions.contains(&rarity).then_some(mult))
+        .unwrap_or(1.)
+}
+
 /// Generic spell hit baseline resolved from `GamePack.skill_levels` (`cast_time_ms` + `level_stats`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]

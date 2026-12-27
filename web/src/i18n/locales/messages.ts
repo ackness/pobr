@@ -636,6 +636,7 @@ export const messages = {
     "溅射范围内的其他敌人数",
     "擴散範圍內的其他敵人數",
   ],
+  "var.nearby_rare_or_unique_enemies": ["Nearby Rare or Unique Enemies", "附近稀有或传奇敌人数量", "附近稀有或傳奇敵人數量"],
   "var.nearby_enemies": ["Nearby Enemies", "附近敌人数量", "附近敵人數量"],
   "var.socketed_idols": ["Socketed Idols", "已镶嵌雕像数", "已鑲嵌魔偶數"],
   "var.socketed_runes": ["Socketed Runes", "已镶嵌符文数", "已鑲嵌符文數"],

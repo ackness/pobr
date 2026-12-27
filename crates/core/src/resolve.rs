@@ -2208,7 +2208,6 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             let bonus = bonuses.remove(&eff).unwrap_or_else(BuffBonus::neutral);
-            let curse_mult = (1.0 + (curse_effect + bonus.curse) / 100.0).max(0.0);
             let u = &mut *self.unsup;
             let inst = format!("active_buff:{eff}:{base_lvl}");
             if let Some(prev) = seen.insert(eff.clone(), base_lvl) {
@@ -2407,6 +2406,8 @@ impl<'a> ResolveCtx<'a> {
                 let count = target.vars.entry(V::CursesOnEnemy).or_default();
                 *count = count.max(curse_count as f64);
             }
+            let curse_mult = (1. + (curse_effect + bonus.curse) / 100.).max(0.)
+                * crate::calc::enemy_debuff_mult(&target.conditions);
             let damage_known = target.enemy_hit().is_some();
             let u = &mut *self.unsup;
             for (sid, val) in all_stats.into_iter().filter(|(_, v)| *v != 0.0) {
@@ -2415,7 +2416,7 @@ impl<'a> ResolveCtx<'a> {
                     .or_else(|| sid.strip_prefix("base_skill_aura_buff_"))
                     .and_then(|s| s.strip_suffix("_to_apply"));
                 if is_curse {
-                    let sc = val.signum() * (val.abs() * curse_mult).floor();
+                    let sc = (val * curse_mult).round();
                     let res = &mut target.enemy_resists;
                     match body {
                         Some("all_elements_resistance_%") => {

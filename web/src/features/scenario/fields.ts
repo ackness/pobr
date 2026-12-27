@@ -36,6 +36,7 @@ export const SCENARIO_VARS = [
   "scavenged_plating_stacks",
   "trinity_resonance",
   "nearby_enemies",
+  "nearby_rare_or_unique_enemies",
   "nearby_secondary_enemies",
   "socketed_runes",
   "socketed_idols",

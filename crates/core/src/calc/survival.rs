@@ -910,7 +910,8 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore, can_
         30.
     } else {
         p.base(K::HinderMagnitude, T::NONE)
-    } * p.mult(K::SlowPotency, T::HINDER);
+    } * p.mult(K::SlowPotency, T::HINDER)
+        * super::enemy_debuff_mult(&snap.conditions);
     let guaranteed =
         |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
     let exposure =
