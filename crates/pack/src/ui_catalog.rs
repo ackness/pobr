@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use pobr_core::GamePack;
 use serde::{Deserialize, Serialize};
 
-use crate::zip_read::SafeZip;
-use crate::{RootManifest, TableDoc, verified_json};
+use crate::{
+    ActiveSkillRow, BaseNameRow, GrantedEffectRow, SkillGemLinkRow, StatSetRow, TableDoc,
+    parse_member,
+};
 
 pub const UI_CATALOG_SCHEMA_VERSION: u32 = 1;
 
@@ -198,22 +200,17 @@ fn base_slot_group(id: &str, has_weapon: bool) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn compile_ui_catalog_from_zip(
-    zip: &SafeZip,
-    manifest: &RootManifest,
-    actual_sha: &str,
+pub(super) fn compile(
     pack: &GamePack,
+    members: &BTreeMap<&str, Vec<u8>>,
+    ge_by_row: &BTreeMap<usize, GrantedEffectRow>,
+    as_by_row: &BTreeMap<usize, ActiveSkillRow>,
+    stat_sets: &BTreeMap<usize, StatSetRow>,
+    gems: &TableDoc<SkillGemLinkRow>,
+    bases: &BTreeMap<usize, BaseNameRow>,
 ) -> Result<UiCatalog, String> {
-    let ot_path = manifest
-        .files
-        .keys()
-        .find(|k| {
-            k.starts_with("passive-tree/tree-reference/official-tree-") && k.ends_with(".json")
-        })
-        .ok_or("facts manifest missing official-tree reference JSON")?;
-    let ot: OfficialTree = verified_json(zip, manifest, ot_path)?;
-    let ps_doc: TableDoc<PassiveUiRow> =
-        verified_json(zip, manifest, "facts/tables/PassiveSkills.json")?;
+    let ot: OfficialTree = parse_member(members, "passive-tree/tree-reference/official-tree.json")?;
+    let ps_doc: TableDoc<PassiveUiRow> = parse_member(members, "facts/tables/PassiveSkills.json")?;
     let mut ps_by_id: BTreeMap<String, PassiveUiRow> = BTreeMap::new();
     for r in ps_doc.rows {
         if !r.values.id.is_empty() {
@@ -221,7 +218,7 @@ pub(crate) fn compile_ui_catalog_from_zip(
         }
     }
 
-    let dt: DisplayTablesUi = verified_json(zip, manifest, "display-tables/default/tables.json")?;
+    let dt: DisplayTablesUi = parse_member(members, "display-tables/default/tables.json")?;
     let asc_names: BTreeMap<String, String> = dt
         .ascendancy
         .rows
@@ -229,20 +226,6 @@ pub(crate) fn compile_ui_catalog_from_zip(
         .map(|r| (r.values.id, r.values.name))
         .collect();
     let gem_ef_by_row: BTreeMap<usize, GemEffectRow> = dt.gem_effects.index(|v| v);
-
-    let ge_doc: TableDoc<GrantedEffectUiRow> =
-        verified_json(zip, manifest, "facts/tables/GrantedEffects.json")?;
-    let ge_by_row: BTreeMap<usize, GrantedEffectUiRow> = ge_doc.index(|v| v);
-
-    let as_doc: TableDoc<ActiveSkillUiRow> =
-        verified_json(zip, manifest, "facts/tables/ActiveSkills.json")?;
-    let as_by_row: BTreeMap<usize, ActiveSkillUiRow> = as_doc.index(|v| v);
-
-    let sg_doc: TableDoc<SkillGemUiRow> =
-        verified_json(zip, manifest, "facts/tables/SkillGems.json")?;
-    let bi_doc: TableDoc<BaseItemUiRow> =
-        verified_json(zip, manifest, "facts/tables/BaseItemTypes.json")?;
-    let bi_by_row: BTreeMap<usize, BaseItemUiRow> = bi_doc.index(|v| v);
 
     // 1. Passive tree nodes + class start nodes
     let effect = |node: &OtNode| {
@@ -372,11 +355,11 @@ pub(crate) fn compile_ui_catalog_from_zip(
     // 2. Player-usable skills & supports joined with SkillGems/GemEffects/ActiveSkills
     type GemMeta = (Option<String>, Option<String>, u8, Option<String>);
     let mut gem_meta_by_effect: BTreeMap<String, GemMeta> = BTreeMap::new();
-    for sg in sg_doc.rows {
-        let v = sg.values;
-        let base = v.base_item_type.and_then(|r| bi_by_row.get(&r));
-        for ef_row in v.gem_effects {
-            let Some(ef) = gem_ef_by_row.get(&ef_row) else {
+    for sg in &gems.rows {
+        let v = &sg.values;
+        let base = v.base_item_type.and_then(|r| bases.get(&r));
+        for ef_row in &v.gem_effects {
+            let Some(ef) = gem_ef_by_row.get(ef_row) else {
                 continue;
             };
             let Some(ge_row) = ef.granted_effect else {
@@ -410,20 +393,15 @@ pub(crate) fn compile_ui_catalog_from_zip(
     }
 
     let labels: TableDoc<EffectLabel> =
-        verified_json(zip, manifest, "facts/tables/GrantedEffectLabels.json")?;
+        parse_member(members, "facts/tables/GrantedEffectLabels.json")?;
     let labels = labels.index(|v| v);
-    let sets: TableDoc<StatSetUiRow> =
-        verified_json(zip, manifest, "facts/tables/GrantedEffectStatSets.json")?;
     let mut labels_by_set = BTreeMap::new();
-    for row in sets.rows {
-        if let Some(key) = row.values.label {
+    for (&row, set) in stat_sets {
+        if let Some(key) = set.label {
             let label = labels.get(&key).ok_or_else(|| {
-                format!(
-                    "GrantedEffectStatSets row {} references unknown label {key}",
-                    row.row
-                )
+                format!("GrantedEffectStatSets row {row} references unknown label {key}")
             })?;
-            labels_by_set.insert(row.values.id, label);
+            labels_by_set.insert(&set.id, label);
         }
     }
 
@@ -534,9 +512,9 @@ pub(crate) fn compile_ui_catalog_from_zip(
     Ok(UiCatalog {
         meta: UiCatalogMeta {
             schema_version: UI_CATALOG_SCHEMA_VERSION,
-            game_patch: manifest.target.game_patch.clone(),
-            realm: manifest.target.realm.clone(),
-            facts_sha256: actual_sha.to_owned(),
+            game_patch: pack.meta.game_patch.clone(),
+            realm: pack.meta.realm.clone(),
+            facts_sha256: pack.meta.facts_sha256.clone(),
         },
         classes,
         passives,
@@ -637,20 +615,6 @@ struct GemEffectRow {
     granted_effect: Option<usize>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-struct GrantedEffectUiRow {
-    id: String,
-    active_skill: Option<usize>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct StatSetUiRow {
-    id: String,
-    label: Option<usize>,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct EffectLabel {
@@ -658,26 +622,4 @@ struct EffectLabel {
     // Both Hidden and MinionInfoHidden clear this flag, independently of description visibility.
     #[serde(rename = "Flag0")]
     visible: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-struct ActiveSkillUiRow {
-    id: String,
-    displayed_name: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-struct SkillGemUiRow {
-    base_item_type: Option<usize>,
-    gem_effects: Vec<usize>,
-    gem_colour: Option<u8>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-struct BaseItemUiRow {
-    id: String,
-    name: String,
 }

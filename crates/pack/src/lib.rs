@@ -9,6 +9,7 @@ mod zip_read;
 pub use locale::compile_locale_pack;
 pub use ui_catalog::UiCatalog;
 
+use domains::parse_member;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -153,55 +154,7 @@ pub fn compile_facts_bundle(
     langs: &[String],
     with_ui_catalog: bool,
 ) -> Result<(GamePack, Vec<pobr_core::LocalePack>, Option<UiCatalog>), String> {
-    let (zip, root_manifest, actual_sha) = read_verified_zip(facts_zip_path, expected_sha256)?;
-    let (pack, csd_doc) = compile_game_pack_inner(&zip, &root_manifest, &actual_sha)?;
-    let mut locale_packs = Vec::with_capacity(langs.len());
-    for lang in langs {
-        locale_packs.push(locale::compile_locale_pack_from_zip(
-            &zip,
-            &root_manifest,
-            &actual_sha,
-            &csd_doc,
-            lang,
-        )?);
-    }
-    let catalog = if with_ui_catalog {
-        Some(ui_catalog::compile_ui_catalog_from_zip(
-            &zip,
-            &root_manifest,
-            &actual_sha,
-            &pack,
-        )?)
-    } else {
-        None
-    };
-    Ok((pack, locale_packs, catalog))
-}
-
-/// Compiles a verified `repoe-facts-*.zip` into a `GamePack` and any requested `LocalePack`s
-/// in a single pass (reading and parsing `descriptions.json` only once).
-pub fn compile_facts_and_locales(
-    facts_zip_path: &Path,
-    expected_sha256: Option<&str>,
-    langs: &[String],
-) -> Result<(GamePack, Vec<pobr_core::LocalePack>), String> {
-    let (pack, locales, _) = compile_facts_bundle(facts_zip_path, expected_sha256, langs, false)?;
-    Ok((pack, locales))
-}
-
-pub fn compile_facts_zip(
-    facts_zip_path: &Path,
-    expected_sha256: Option<&str>,
-) -> Result<GamePack, String> {
-    let (pack, _) = compile_facts_and_locales(facts_zip_path, expected_sha256, &[])?;
-    Ok(pack)
-}
-
-fn compile_game_pack_inner(
-    zip: &SafeZip,
-    root_manifest: &RootManifest,
-    actual_sha: &str,
-) -> Result<(GamePack, CsdDoc), String> {
+    let (zip, root_manifest, actual_sha) = &read_verified_zip(facts_zip_path, expected_sha256)?;
     let game_patch = root_manifest.target.game_patch.clone();
     let realm = root_manifest.target.realm.clone();
 
@@ -247,18 +200,17 @@ fn compile_game_pack_inner(
     for path in consumed {
         member_bytes.insert(path, verify_member(zip, root_manifest, path)?);
     }
-    if root_manifest
-        .files
-        .contains_key("facts/tables/AttributeRequirements.json")
-    {
-        member_bytes.insert(
-            "facts/tables/AttributeRequirements.json",
-            verify_member(
-                zip,
-                root_manifest,
-                "facts/tables/AttributeRequirements.json",
-            )?,
-        );
+    for path in [
+        "facts/tables/AttributeRequirements.json",
+        "facts/tables/SkillGems.json",
+    ] {
+        if root_manifest.files.contains_key(path) {
+            member_bytes.insert(path, verify_member(zip, root_manifest, path)?);
+        }
+    }
+    if with_ui_catalog {
+        let path = "facts/tables/GrantedEffectLabels.json";
+        member_bytes.insert(path, verify_member(zip, root_manifest, path)?);
     }
     if let Some(tree_path) = root_manifest.files.keys().find(|p| {
         p.starts_with("passive-tree/tree-reference/official-tree-") && p.ends_with(".json")
@@ -269,8 +221,7 @@ fn compile_game_pack_inner(
         );
     }
 
-    let stats_table: TableDoc<StatRow> = serde_json::from_slice(&member_bytes[consumed[0]])
-        .map_err(|e| format!("parse Stats.json: {e}"))?;
+    let stats_table: TableDoc<StatRow> = parse_member(&member_bytes, consumed[0])?;
     let base_inputs = domains::base_inputs(&member_bytes, &stats_table)?;
     let mut stat_by_row: BTreeMap<usize, (String, bool)> = BTreeMap::new();
     let mut stats = Vec::with_capacity(stats_table.rows.len());
@@ -285,8 +236,7 @@ fn compile_game_pack_inner(
         });
     }
 
-    let mods_table: TableDoc<ModRow> = serde_json::from_slice(&member_bytes[consumed[1]])
-        .map_err(|e| format!("parse Mods.json: {e}"))?;
+    let mods_table: TableDoc<ModRow> = parse_member(&member_bytes, consumed[1])?;
     let mut mod_ids_by_row: BTreeMap<usize, String> = BTreeMap::new();
     let mut mods = Vec::new();
     for row in mods_table.rows {
@@ -353,29 +303,23 @@ fn compile_game_pack_inner(
     }
 
     // Compile skill/support stat sets preserving authored vs ignored stat provenance.
-    let ge_table: TableDoc<GrantedEffectRow> =
-        serde_json::from_slice(&member_bytes[consumed[2]])
-            .map_err(|e| format!("parse GrantedEffects.json: {e}"))?;
-    let gss_table: TableDoc<StatSetRow> = serde_json::from_slice(&member_bytes[consumed[3]])
-        .map_err(|e| format!("parse GrantedEffectStatSets.json: {e}"))?;
+    let ge_table: TableDoc<GrantedEffectRow> = parse_member(&member_bytes, consumed[2])?;
+    let gss_table: TableDoc<StatSetRow> = parse_member(&member_bytes, consumed[3])?;
     let gss_by_row: BTreeMap<usize, StatSetRow> = gss_table.index(|v| v);
 
     let types = |path| -> Result<BTreeMap<usize, String>, String> {
-        let doc: TableDoc<TypeIdRow> = serde_json::from_slice(&member_bytes[path])
-            .map_err(|e| format!("parse {path}: {e}"))?;
+        let doc: TableDoc<TypeIdRow> = parse_member(&member_bytes, path)?;
         Ok(doc.index(|v| v.id))
     };
     let active_skill_type_by_row = types("facts/tables/ActiveSkillType.json")?;
     let minion_types = types("facts/tables/MinionType.json")?;
     let active_skills_table: TableDoc<ActiveSkillRow> =
-        serde_json::from_slice(&member_bytes["facts/tables/ActiveSkills.json"])
-            .map_err(|e| format!("parse ActiveSkills.json: {e}"))?;
+        parse_member(&member_bytes, "facts/tables/ActiveSkills.json")?;
     let active_skills = active_skills_table.index(|r| r);
 
     type QualityEntry = (Vec<i32>, Vec<(String, i32)>);
     let quality_table: TableDoc<QualityStatsRow> =
-        serde_json::from_slice(&member_bytes["facts/tables/GrantedEffectQualityStats.json"])
-            .map_err(|e| format!("parse GrantedEffectQualityStats.json: {e}"))?;
+        parse_member(&member_bytes, "facts/tables/GrantedEffectQualityStats.json")?;
     let mut quality_by_ge: BTreeMap<usize, Vec<QualityEntry>> = BTreeMap::new();
     for r in quality_table.rows {
         let v = r.values;
@@ -531,20 +475,23 @@ fn compile_game_pack_inner(
     }
 
     // Compile item CSD description records across en / zh-CN / zh-TW groups, preserving negate.
-    let csd_doc: CsdDoc = serde_json::from_slice(&member_bytes[consumed[4]])
-        .map_err(|e| format!("parse item-descriptions: {e}"))?;
+    let csd_doc: CsdDoc = parse_member(&member_bytes, consumed[4])?;
     // GamePack keeps ONLY canonical English CSD (lang = None);
     // all translated CSD templates live exclusively in decoupled LocalePacks.
     let csd = collect_csd_records(&csd_doc, None);
 
     let named_grants = compile_named_grants(&member_bytes[consumed[17]], &stat_by_row)?;
-    let (gem_effects, mut grants) = compile_gem_effects(
-        zip,
-        root_manifest,
-        &member_bytes["facts/tables/BaseItemTypes.json"],
-        &active_skills,
-        &effects,
-    )?;
+    let bases: TableDoc<BaseNameRow> =
+        parse_member(&member_bytes, "facts/tables/BaseItemTypes.json")?;
+    let bases = bases.index(|v| v);
+    let gems: TableDoc<SkillGemLinkRow> =
+        if with_ui_catalog || member_bytes.contains_key("facts/tables/SkillGems.json") {
+            parse_member(&member_bytes, "facts/tables/SkillGems.json")?
+        } else {
+            TableDoc { rows: vec![] }
+        };
+    let (gem_effects, mut grants) =
+        compile_gem_effects(zip, root_manifest, &gems, &bases, &active_skills, &effects)?;
     let compiled_domains =
         domains::compile_domains(&member_bytes, &mod_ids_by_row, &effects, &stat_by_row)?;
 
@@ -610,7 +557,45 @@ fn compile_game_pack_inner(
             return Err(format!("invalid socket level limit for {}", set.effect_id));
         }
     }
-    Ok((pack, csd_doc))
+    let catalog = with_ui_catalog
+        .then(|| {
+            ui_catalog::compile(
+                &pack,
+                &member_bytes,
+                &effects,
+                &active_skills,
+                &gss_by_row,
+                &gems,
+                &bases,
+            )
+        })
+        .transpose()?;
+    let locales = langs
+        .iter()
+        .map(|lang| {
+            locale::compile_locale_pack_from_zip(zip, root_manifest, actual_sha, &csd_doc, lang)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((pack, locales, catalog))
+}
+
+/// Compiles a verified `repoe-facts-*.zip` into a `GamePack` and any requested `LocalePack`s
+/// in a single pass (reading and parsing `descriptions.json` only once).
+pub fn compile_facts_and_locales(
+    facts_zip_path: &Path,
+    expected_sha256: Option<&str>,
+    langs: &[String],
+) -> Result<(GamePack, Vec<pobr_core::LocalePack>), String> {
+    let (pack, locales, _) = compile_facts_bundle(facts_zip_path, expected_sha256, langs, false)?;
+    Ok((pack, locales))
+}
+
+pub fn compile_facts_zip(
+    facts_zip_path: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<GamePack, String> {
+    let (pack, _) = compile_facts_and_locales(facts_zip_path, expected_sha256, &[])?;
+    Ok(pack)
 }
 
 fn verified_json<T: for<'de> Deserialize<'de>>(
@@ -780,6 +765,7 @@ struct QualityStatsRow {
 #[serde(rename_all = "PascalCase", default)]
 struct ActiveSkillRow {
     id: String,
+    displayed_name: String,
     active_skill_types: Vec<usize>,
     minion_active_skill_types: Vec<usize>,
 }
@@ -794,6 +780,7 @@ struct TypeIdRow {
 #[serde(rename_all = "PascalCase")]
 struct StatSetRow {
     id: String,
+    label: Option<usize>,
     #[serde(default)]
     constant_stats: Vec<usize>,
     #[serde(default)]
@@ -1059,15 +1046,17 @@ fn compile_jewels(
     Ok(())
 }
 
-#[derive(Deserialize)]
-struct IdOnlyRow {
-    #[serde(rename = "Id", default)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+struct BaseNameRow {
     id: String,
+    name: String,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 struct SkillGemLinkRow {
+    gem_colour: Option<u8>,
     base_item_type: Option<usize>,
     gem_effects: Vec<usize>,
 }
@@ -1091,7 +1080,8 @@ type GemEffectsCompiled = (Vec<(String, String)>, BTreeMap<String, GemGrant>);
 fn compile_gem_effects(
     zip: &SafeZip,
     manifest: &RootManifest,
-    base_items_bytes: &[u8],
+    gems: &TableDoc<SkillGemLinkRow>,
+    bases: &BTreeMap<usize, BaseNameRow>,
     active: &BTreeMap<usize, ActiveSkillRow>,
     effects: &BTreeMap<usize, GrantedEffectRow>,
 ) -> Result<GemEffectsCompiled, String> {
@@ -1124,13 +1114,10 @@ fn compile_gem_effects(
 
     let mut grants = BTreeMap::<String, GemGrant>::new();
     // SkillGems BaseItemType -> primary GrantedEffects.Id (covers every active & support gem).
-    const SG_PATH: &str = "facts/tables/SkillGems.json";
     const GE_PATH: &str = "facts/tables/GemEffects.json";
-    if manifest.files.contains_key(SG_PATH) && manifest.files.contains_key(GE_PATH) {
-        let bi_table: TableDoc<IdOnlyRow> = serde_json::from_slice(base_items_bytes)
-            .map_err(|e| format!("parse BaseItemTypes.json for gem_effects: {e}"))?;
-        let bi_by_row: BTreeMap<usize, String> = bi_table.index(|v| v.id);
-        let gems: TableDoc<SkillGemLinkRow> = verified_json(zip, manifest, SG_PATH)?;
+    if manifest.files.contains_key("facts/tables/SkillGems.json")
+        && manifest.files.contains_key(GE_PATH)
+    {
         let links: TableDoc<GemEffectLinkRow> = verified_json(zip, manifest, GE_PATH)?;
         let tags: TableDoc<TypeIdRow> = verified_json(zip, manifest, "facts/tables/GemTags.json")?;
         let tags = tags.index(|tag| tag.id);
@@ -1162,11 +1149,11 @@ fn compile_gem_effects(
                 }
             }
         }
-        for r in gems.rows {
-            if let Some(base) = r.values.base_item_type.and_then(|k| bi_by_row.get(&k))
+        for r in &gems.rows {
+            if let Some(base) = r.values.base_item_type.and_then(|k| bases.get(&k))
                 && let Some(&id) = r.values.gem_effects.iter().find_map(|k| by_row.get(k))
             {
-                map.insert(base.clone(), id.clone());
+                map.insert(base.id.clone(), id.clone());
             }
         }
     }

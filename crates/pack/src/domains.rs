@@ -20,7 +20,7 @@ pub(crate) struct CompiledDomains {
     pub minion_level_scaling: Vec<(u16, u16)>,
 }
 
-fn parse_member<T: for<'de> Deserialize<'de>>(
+pub(super) fn parse_member<T: for<'de> Deserialize<'de>>(
     members: &BTreeMap<&str, Vec<u8>>,
     path: &str,
 ) -> Result<T, String> {
