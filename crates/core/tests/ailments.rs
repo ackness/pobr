@@ -4,8 +4,8 @@
 
 pub mod common;
 use common::{
-    approx, assert_complete, eval_build, eval_pack, jewellery, level_20, load_pack, main_hand,
-    physical, spell,
+    approx, assert_complete, assert_values, complete_metrics, eval_build, eval_pack, jewellery,
+    level_20, load_pack, main_hand, physical, spell,
 };
 use pobr_core::{
     BuildSpec, DamageType,
@@ -14,6 +14,8 @@ use pobr_core::{
     MetricId::*,
 };
 
+const BLEED_ON_ATTACK: (&str, f64) = ("bleed_on_hit_with_attacks_%", 100.);
+const POISON_ON_HIT: (&str, f64) = ("base_chance_to_poison_on_hit_%", 100.);
 const ALL_METRICS: &[MetricId] = &[
     CombinedDps,
     IgniteDps,
@@ -115,11 +117,10 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     );
     b.active_buffs.push(level_20("OverwhelmingPresencePlayer"));
     b.scenario.enemy_ailment_threshold = Some(1000.);
-    let r = eval_pack(&pack, b, &[StunBuildup, ShockChance, IgniteMult]);
-    assert_complete(&r);
-    approx(r.metrics[&StunBuildup], 100. / 0.75);
-    approx(r.metrics[&ShockChance], 0.05 / 0.76);
-    approx(r.metrics[&IgniteMult], 1.);
+    let values = complete_metrics(eval_pack(&pack, b, &[StunBuildup, ShockChance, IgniteMult]));
+    approx(values[&StunBuildup], 100. / 0.75);
+    approx(values[&ShockChance], 0.05 / 0.76);
+    approx(values[&IgniteMult], 1.);
 }
 
 #[test]
@@ -293,10 +294,7 @@ fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
             300.,
         ),
     ] {
-        let mut mods = vec![
-            ("bleed_on_hit_with_attacks_%", 100.),
-            ("base_chance_to_poison_on_hit_%", 100.),
-        ];
+        let mut mods = vec![BLEED_ON_ATTACK, POISON_ON_HIT];
         mods.extend(extra);
         let hit = eval_all(weapon_build(1000., &mods)).metrics;
         approx(hit[&BleedDps], bleed);
@@ -338,7 +336,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     let mut bleed = weapon_build(
         1000.,
         &[
-            ("bleed_on_hit_with_attacks_%", 100.),
+            BLEED_ON_ATTACK,
             ("base_aggravate_bleeding_on_attack_hit_chance_%", 100.),
         ],
     );
@@ -357,7 +355,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     let mut aged = weapon_build(
         1000.,
         &[
-            ("bleed_on_hit_with_attacks_%", 100.),
+            BLEED_ON_ATTACK,
             ("aggravate_bleeding_older_than_ms_on_hit", 1000.),
             ("base_aggravate_bleeding_when_inflicted_chance_%", 50.),
         ],
@@ -395,7 +393,7 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
     let mut b = weapon_build(
         100.,
         &[
-            ("base_chance_to_poison_on_hit_%", 100.),
+            POISON_ON_HIT,
             ("poison_reflected_to_self", 1.),
             ("chaos_damage_resistance_%_per_poison_stack", 10.),
             ("damage_+%_per_poison_up_to_75%", 30.),
@@ -451,7 +449,7 @@ fn self_curses_respect_magnitude_and_immunity() {
                 ("immune_to_curses", immune),
             ],
         );
-        common::assert_values(b, [(ChaosRes, res, 1e-6), (MainHandAvgHit, hit, 1e-6)]);
+        assert_values(b, [(ChaosRes, res, 1e-6), (MainHandAvgHit, hit, 1e-6)]);
     }
 }
 
@@ -459,6 +457,16 @@ fn self_curses_respect_magnitude_and_immunity() {
 fn curse_time_only_changes_slowed_recipients() {
     let Some(pack) = load_pack() else { return };
     let chains = "TemporalChainsPlayer";
+    let mut base = weapon_build(
+        100.,
+        &[
+            POISON_ON_HIT,
+            ("poison_reflected_to_self", 1.),
+            ("base_elemental_status_ailment_duration_+%", 25.),
+            ("enemies_chaos_resistance_%_while_cursed", -3.),
+        ],
+    );
+    base.active_buffs = vec![level_20("ElementalWeaknessPlayer"), level_20(chains)];
     let overrides = [
         ("number_of_additional_curses_allowed", 1.),
         ("unique_no_curse_delay", 1.),
@@ -470,19 +478,9 @@ fn curse_time_only_changes_slowed_recipients() {
         (&hex[..], 0.75, 2., 2.),
         (&overrides[..], 0.25, 0., 2.),
     ] {
-        let mut b = weapon_build(
-            100.,
-            &[
-                ("base_chance_to_poison_on_hit_%", 100.),
-                ("poison_reflected_to_self", 1.),
-                ("base_elemental_status_ailment_duration_+%", 25.),
-                ("enemies_chaos_resistance_%_while_cursed", -3.),
-            ],
-        );
-        b.active_buffs = [level_20("ElementalWeaknessPlayer"), level_20(chains)].into();
         let r = eval_pack(
             &pack,
-            with_mods(b, "curse", stats),
+            with_mods(base.clone(), "curse", stats),
             &[CurseDelayMult, BleedDuration, ShockDuration, PoisonDps],
         );
         assert_complete(&r);
@@ -504,7 +502,7 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     // 1000 fire spell hit at 1.0 cast/s, 4s poison dur -> min(1.0*1.0*4.0, 3.0) = 3 stacks.
     // Per stack = 1000 * 0.20 = 200 -> 3 stacks = 600 DPS.
     let mut mods = vec![
-        ("base_chance_to_poison_on_hit_%", 100.),
+        POISON_ON_HIT,
         ("all_damage_can_poison", 1.),
         ("number_of_additional_poison_stacks", 2.),
     ];
@@ -523,16 +521,13 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
         ((mark, 10.), false, 50., 10.),
         ((mark, 10.), true, 55., 11.),
     ] {
-        let mut b = spell_build(&[Chaos], 100., &[mods[0], stat]);
+        let mut b = spell_build(&[Chaos], 100., &[POISON_ON_HIT, stat]);
         b.scenario.conditions.insert(ConditionKey::EnemyInPresence);
         if marked {
             b.scenario.conditions.insert(ConditionKey::EnemyMarked);
         }
         b.scenario.enemy_resists[Chaos.idx()] = 50.;
-        let r = eval_build(b, &[MainHandAvgHit, PoisonDps]);
-        assert_complete(&r);
-        approx(r.metrics[&MainHandAvgHit], hit);
-        approx(r.metrics[&PoisonDps], poison);
+        assert_values(b, [(MainHandAvgHit, hit, 1e-6), (PoisonDps, poison, 1e-6)]);
     }
 
     // +100% faster_poison_% doubles per-stack DPS (400) and halves duration (2s -> 2 stacks at 1 APS)
@@ -542,7 +537,7 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
 
     // Four overlapping uniform rolls from 100 to 200. The best roll averages 180,
     // the best two 180 + 160. Each has 20% per second as its base magnitude.
-    let mut rolled = weapon_build(100., &mods[..1]);
+    let mut rolled = weapon_build(100., &[POISON_ON_HIT]);
     rolled.weapons[0].base_phys_max = 200.;
     rolled.scenario.apply_crit_average = true;
     approx(eval_all(rolled.clone()).metrics[&PoisonDps], 36.);

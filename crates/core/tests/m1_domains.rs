@@ -9,13 +9,18 @@ use pobr_core::{
 
 pub mod common;
 
+const TW_ATTACK_SPEED: &str = "增加20%攻擊速度";
+
 fn load_pack() -> std::sync::Arc<GamePack> {
     common::load_pack().expect("POBR_NEXT_PACK")
 }
 
+fn input_bytes(id: &str) -> Vec<u8> {
+    fs::read(env::var(id).expect(id)).expect(id)
+}
+
 fn locale(id: &str) -> LocalePack {
-    let path = env::var(id).expect(id);
-    LocalePack::from_json_slice(&fs::read(path).expect(id)).expect(id)
+    LocalePack::from_json_slice(&input_bytes(id)).expect(id)
 }
 
 #[test]
@@ -164,45 +169,37 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     bad.meta.game_patch = "0.0.0".into();
     assert!(bad.validate_against(&pack).is_err());
 
+    let decode_weapon = |decoder: &ClipboardDecoder, text, loc| {
+        decoder
+            .decode_block(text, loc, SlotKind::WeaponMain)
+            .unwrap_or_else(|e| panic!("decode {loc:?} weapon: {e}"))
+            .into_iter()
+            .next()
+            .expect("missing weapon line")
+    };
+    let resolved_slots = |line| match line {
+        LineDecode::Resolved(c) => c.slots,
+        other => panic!("expected resolved line, got {other:?}"),
+    };
+
     // Without LocalePacks, GamePack decodes English but NOT Traditional Chinese.
     let en_only = ClipboardDecoder::from_pack(&pack);
-    let en_res = en_only
-        .decode_block(
-            "20% increased Attack Speed",
-            LocaleCode::En,
-            SlotKind::WeaponMain,
-        )
-        .expect("en decode");
-    let LineDecode::Resolved(en_cand) = &en_res[0] else {
-        panic!("expected English line to resolve, got {:?}", en_res[0]);
-    };
-    let tw_without_loc = en_only
-        .decode_block("增加20%攻擊速度", LocaleCode::ZhTw, SlotKind::WeaponMain)
-        .expect("tw decode without locale");
+    let en_line = decode_weapon(&en_only, "20% increased Attack Speed", LocaleCode::En);
+    let en_slots = resolved_slots(en_line);
+    let tw_without_loc = decode_weapon(&en_only, TW_ATTACK_SPEED, LocaleCode::ZhTw);
     assert!(
-        matches!(tw_without_loc[0], LineDecode::Unmatched { .. }),
+        matches!(tw_without_loc, LineDecode::Unmatched { .. }),
         "without LocalePack, zh-TW must not match"
     );
 
     // With LocalePacks attached, zh-TW/zh-CN decoding is driven by LocalePack.
     let with_loc = ClipboardDecoder::from_pack_with_locales(&pack, &[&tw, &cn]).expect("locales");
-    let tw_res = with_loc
-        .decode_block("增加20%攻擊速度", LocaleCode::ZhTw, SlotKind::WeaponMain)
-        .expect("tw decode");
-    let LineDecode::Resolved(tw_cand) = &tw_res[0] else {
-        panic!(
-            "expected zh-TW line to resolve with LocalePack, got {:?}",
-            tw_res[0]
-        );
-    };
-    assert_eq!(en_cand.slots[0].stat_id, tw_cand.slots[0].stat_id);
-    assert_eq!(en_cand.slots[0].value, tw_cand.slots[0].value);
+    let tw_slots = resolved_slots(decode_weapon(&with_loc, TW_ATTACK_SPEED, LocaleCode::ZhTw));
+    assert_eq!(en_slots[0].stat_id, tw_slots[0].stat_id);
+    assert_eq!(en_slots[0].value, tw_slots[0].value);
 
     // Native jewel selectors follow the gem across edits and locales.
-    let read = |text, loc| match with_loc.decode_line(text, loc, SlotKind::Jewel) {
-        LineDecode::Resolved(c) => c.slots,
-        other => panic!("{other:?}"),
-    };
+    let read = |text, loc| resolved_slots(with_loc.decode_line(text, loc, SlotKind::Jewel));
     let mut jewel = common::item_pkt("prism", SlotKind::Jewel, &[]);
     jewel.slots = read("+2 to Level of all Spark Skills", LocaleCode::En);
     assert_eq!(jewel.slots, read("所有电球技能等级 +2", LocaleCode::ZhCn));
@@ -229,7 +226,7 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     let r1 = session.eval(&[MetricId::CombinedDps]);
     let r2 = session.eval(&[MetricId::CombinedDps]);
     assert_eq!(r1, r2);
-    assert!(r1.complete);
+    common::assert_complete(&r1);
 }
 
 #[test]
@@ -247,6 +244,11 @@ fn planner_v1_ids_hints_and_invalid_files() {
         "inventory_slots":[{"inventory_id":"Helm1","additional_text":"A suggestion","level_interval":4}]
     });
     let import = |s: &str| import_planner_file(s, &pack, Some(&en));
+    let export = |build, meta| {
+        let out = export_planner_file(BuildDocument { build, meta }, &pack, Some(&en)).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&out.json).unwrap();
+        (out, data)
+    };
     let first = import(&source.to_string()).unwrap();
     let b = &first.imported.build;
     assert_eq!(
@@ -268,17 +270,8 @@ fn planner_v1_ids_hints_and_invalid_files() {
     );
     assert_eq!(b.active_buffs, [("HeraldOfAshPlayer".into(), 1)]);
     assert!(b.equipped_bases.is_empty());
-    let out = export_planner_file(
-        BuildDocument {
-            build: b.clone(),
-            meta: first.meta,
-        },
-        &pack,
-        Some(&en),
-    )
-    .unwrap();
+    let (out, data) = export(b.clone(), first.meta);
     assert!(out.warnings.is_empty());
-    let data: serde_json::Value = serde_json::from_str(&out.json).unwrap();
     for k in ["name", "author", "link", "description", "ascendancy"] {
         assert_eq!(data[k], source[k]);
     }
@@ -294,19 +287,8 @@ fn planner_v1_ids_hints_and_invalid_files() {
         json!([{"id":"spell_and_minion_damage1","weapon_set":0,"level_interval":[2,9]}]);
     let v = import(&variant.to_string()).unwrap();
     assert_eq!(v.imported.build.allocated_passives, [4739]);
-    let saved = export_planner_file(
-        BuildDocument {
-            build: v.imported.build,
-            meta: v.meta,
-        },
-        &pack,
-        Some(&en),
-    )
-    .unwrap();
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&saved.json).unwrap()["passives"],
-        variant["passives"]
-    );
+    let (_, data) = export(v.imported.build, v.meta);
+    assert_eq!(data["passives"], variant["passives"]);
 
     let mut swapped = source.clone();
     swapped["skills"][0]["weapon_set"] = json!(2);
@@ -319,17 +301,8 @@ fn planner_v1_ids_hints_and_invalid_files() {
         ("Weapon 1 Swap".into(), "Rarity: NORMAL\nBone Wand".into()),
         ("Jewel 344".into(), "Ruby".into()),
     ]);
-    let saved = export_planner_file(
-        BuildDocument {
-            build: second.imported.build,
-            meta: second.meta,
-        },
-        &pack,
-        Some(&en),
-    )
-    .unwrap();
+    let (saved, data) = export(second.imported.build, second.meta);
     assert_eq!(saved.warnings.len(), 2);
-    let data: serde_json::Value = serde_json::from_str(&saved.json).unwrap();
     assert_eq!(data["inventory_slots"][1]["inventory_id"], "Weapon2");
     assert!(
         import(&saved.json)
@@ -373,8 +346,8 @@ fn planner_v1_ids_hints_and_invalid_files() {
 #[test]
 fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
     let mut store = pobr_core::SessionStore::default();
-    let pack = fs::read(env::var("POBR_NEXT_PACK").unwrap()).unwrap();
-    let tw = fs::read(env::var("POBR_NEXT_LOCALE_TW").unwrap()).unwrap();
+    let pack = input_bytes("POBR_NEXT_PACK");
+    let tw = input_bytes("POBR_NEXT_LOCALE_TW");
     assert!(store.load_locale(&tw).is_err());
     store.load_pack(&pack).unwrap();
     let id = store.open(BuildSpec::default()).unwrap();
@@ -382,7 +355,7 @@ fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
     store.load_locale(&tw).unwrap();
     let decode = |store: &pobr_core::SessionStore| {
         store.decoder().unwrap().decode_line(
-            "增加20%攻擊速度",
+            TW_ATTACK_SPEED,
             LocaleCode::ZhTw,
             SlotKind::WeaponMain,
         )

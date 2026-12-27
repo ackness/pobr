@@ -10,13 +10,19 @@ use common::{
 
 use pobr_core::{BuildSpec, ConditionKey, MetricId::*};
 
+fn evasion_build(base_evasion: f64, accuracy: Option<f64>) -> BuildSpec {
+    let mut build = BuildSpec {
+        base_evasion,
+        ..Default::default()
+    };
+    build.scenario.enemy_accuracy = accuracy;
+    build
+}
+
 #[test]
 fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
     // Missing enemy_accuracy with evasion > 0 must NOT guess; EvadeChance fails honestly.
-    let no_acc = BuildSpec {
-        base_evasion: 5000.0,
-        ..Default::default()
-    };
+    let no_acc = evasion_build(5000.0, None);
     let rep = eval_build(no_acc.clone(), &[EvadeChance]);
     assert_reason(&rep, "missing_enemy_accuracy");
 
@@ -29,12 +35,10 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         (5000., Some(2821.), 95. * 5000. / (5000. + 4. * 2821.)),
         (5000., Some(0.), 95.),
     ] {
-        let mut b = BuildSpec {
-            base_evasion: evasion,
-            ..Default::default()
-        };
-        b.scenario.enemy_accuracy = accuracy;
-        assert_values(b, [(EvadeChance, expected, 1e-9)]);
+        assert_values(
+            evasion_build(evasion, accuracy),
+            [(EvadeChance, expected, 1e-9)],
+        );
     }
 }
 
@@ -46,16 +50,12 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
         .iter()
         .find(|m| m.level == 90)
         .expect("level 90 monster row");
-    let mut b = BuildSpec {
-        base_evasion: 5000.0,
-        ..Default::default()
-    };
-    b.scenario.enemy_level = Some(90);
 
     // Explicit enemy_accuracy wins over enemy_level pack lookup.
     for (accuracy, effective) in [(None, f64::from(m90.accuracy)), (Some(1000.), 1000.)] {
-        b.scenario.enemy_accuracy = accuracy;
-        let values = complete_metrics(eval_pack(&pack, b.clone(), &[EvadeChance]));
+        let mut build = evasion_build(5000.0, accuracy);
+        build.scenario.enemy_level = Some(90);
+        let values = complete_metrics(eval_pack(&pack, build, &[EvadeChance]));
         approx(values[&EvadeChance], 95. * 5000. / (5000. + 4. * effective));
     }
 }
@@ -220,12 +220,9 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
 fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
     use pobr_core::ScenarioVar::Rage;
     let Some(pack) = load_pack() else { return };
-    let mut b = BuildSpec {
-        allocated_passives: vec![56162, 60964],
-        base_es: 200.,
-        packets: vec![passive_pkt("cap", &[("maximum_rage", 100.)])],
-        ..Default::default()
-    };
+    let mut b = passive_build("cap", &[("maximum_rage", 100.)]);
+    b.allocated_passives = vec![56162, 60964];
+    b.base_es = 200.;
     b.scenario.incoming_chaos_hit = 500.;
     b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
     for (rage, pct) in [(0., 25.), (30., 40.), (110., 75.)] {
@@ -241,10 +238,9 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
         .push(passive_pkt("ward", &[("base_maximum_ward", 200.)]));
     for (hit, loss) in [(4600., 999.), (4900., 1000.)] {
         b.scenario.incoming_chaos_hit = hit;
-        let r = eval_pack(&pack, b.clone(), &[ChaosMaxHit, ChaosLifeTaken]);
-        assert_complete(&r);
-        approx(r.metrics[&ChaosLifeTaken], loss);
-        approx(r.metrics[&ChaosMaxHit], 4900.);
+        let values = complete_metrics(eval_pack(&pack, b.clone(), &[ChaosMaxHit, ChaosLifeTaken]));
+        approx(values[&ChaosLifeTaken], loss);
+        approx(values[&ChaosMaxHit], 4900.);
     }
 }
 
