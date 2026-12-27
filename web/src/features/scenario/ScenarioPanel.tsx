@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  LoaderCircleIcon,
-  SearchIcon,
-} from "lucide-react";
+import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input, Textarea } from "../../components/ui/Field";
+import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { Switch } from "../../components/ui/Switch";
 import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
@@ -26,8 +22,6 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { ENEMY_DAMAGE, ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from "./fields";
 import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
-
-type ConfigTab = "options" | "rewards" | "custom" | "whatif";
 
 const stackLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
   khatal_stacks: 8, purple_flames: 10, sacrificial_flames: 3, withered_stacks: 10,
@@ -59,7 +53,13 @@ export function ScenarioPanel() {
     notify,
   } = useBuild();
 
-  const [tab, setTab] = useState<ConfigTab>("options");
+  const tabs = [
+    ["options", t("scenario.tabOptions")],
+    ["rewards", t("scenario.tabRewards")],
+    ["custom", t("scenario.tabCustom")],
+    ["whatif", t("scenario.tabWhatIf")],
+  ] as const;
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("options");
   const [search, setSearch] = useState("");
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(false);
@@ -143,56 +143,33 @@ export function ScenarioPanel() {
 
   return (
     <div className="space-y-5">
-      <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-fg tracking-tight">
-            {t("scenario.title")}
-          </h1>
-          <p className="text-xs text-muted mt-1">
-            {t("scenario.description")}
-          </p>
-        </div>
-
-        {/* Enemy Tier Selector */}
+      <PanelHeader title={t("scenario.title")} description={t("scenario.description")}>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted mr-1">
             {t("enemyTier.label")}:
           </span>
-          {ENEMY_TIERS.map((tier) => (
-            <button
-              key={tier}
-              type="button"
-              onClick={() => setEnemyTier(tier)}
-              className={
-                enemyTier === tier
-                  ? "px-2.5 py-1 rounded-app-sm border border-primary bg-accent text-accent-fg text-xs font-semibold cursor-pointer"
-                  : "px-2.5 py-1 rounded-app-sm border border-border bg-surface text-xs text-muted hover:text-fg cursor-pointer"
-              }
-            >
-              {t(`enemyTier.${tier}`)}
-            </button>
-          ))}
+          <PanelChoices
+            variant="filter"
+            value={enemyTier}
+            onValueChange={setEnemyTier}
+            options={ENEMY_TIERS.map((tier) => [tier, t(`enemyTier.${tier}`)])}
+          />
         </div>
-      </div>
+      </PanelHeader>
 
-      {/* Collapsible Enemy Stat Parameters */}
       <section className="rounded-app border border-border bg-surface px-4 py-3 space-y-3">
         <button
           type="button"
           aria-expanded={showEnemyDetails}
           onClick={() => setShowEnemyDetails((v) => !v)}
-          className="w-full flex items-center justify-between text-xs font-semibold text-fg cursor-pointer"
+          className="group w-full flex items-center justify-between text-xs font-semibold text-fg cursor-pointer"
         >
           <span>
             {t("scenario.enemyDetailsToggle", {
               level: sc.enemy_level ?? "—",
             })}
           </span>
-          {showEnemyDetails ? (
-            <ChevronDownIcon className="size-4 text-muted" />
-          ) : (
-            <ChevronRightIcon className="size-4 text-muted" />
-          )}
+          <ChevronRightIcon className="size-4 text-muted group-aria-expanded:rotate-90" aria-hidden="true" />
         </button>
 
         {showEnemyDetails ? (
@@ -267,71 +244,32 @@ export function ScenarioPanel() {
 
       {tab === "options" && <EncounterEvents focus={(field) => focusField === field ? focusInput : undefined} />}
 
-      {/* Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
-        {(
-          [
-            ["options", "scenario.tabOptions"],
-            ["rewards", "scenario.tabRewards"],
-            ["custom", "scenario.tabCustom"],
-            ["whatif", "scenario.tabWhatIf"],
-          ] as const
-        ).map(([id, key]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={
-              tab === id
-                ? "px-3 py-1.5 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-semibold cursor-pointer"
-                : "px-3 py-1.5 rounded-app-sm text-xs text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-            }
-          >
-            {t(key)}
-          </button>
-        ))}
+        <PanelChoices options={tabs} value={tab} onValueChange={setTab} />
       </div>
 
       {tab === "rewards" ? <QuestRewards /> : null}
 
-      {/* TAB 1: Categorized Conditions & Scenario Vars */}
       {tab === "options" ? (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative w-full sm:w-72">
-              <SearchIcon className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <Input
-                value={search}
-                onValueChange={setSearch}
-                aria-label={t("scenario.searchConfig")}
-                placeholder={t("scenario.searchConfig")}
-                className="pl-8"
-              />
-            </div>
+            <PanelSearch
+              label={t("scenario.searchConfig")}
+              value={search}
+              onValueChange={setSearch}
+              className="sm:w-72"
+            />
 
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setOnlyActive(false)}
-                className={
-                  !onlyActive
-                    ? "px-2.5 py-1 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-medium cursor-pointer"
-                    : "px-2.5 py-1 rounded-app-sm border border-border text-xs text-muted hover:text-fg cursor-pointer"
-                }
-              >
-                {t("scenario.filterAll")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setOnlyActive(true)}
-                className={
-                  onlyActive
-                    ? "px-2.5 py-1 rounded-app-sm bg-accent text-accent-fg border border-primary/40 text-xs font-medium cursor-pointer"
-                    : "px-2.5 py-1 rounded-app-sm border border-border text-xs text-muted hover:text-fg cursor-pointer"
-                }
-              >
-                {t("scenario.filterActive", { count: totalActive })}
-              </button>
+              <PanelChoices
+                variant="subtle"
+                value={onlyActive}
+                onValueChange={setOnlyActive}
+                options={[
+                  [false, t("scenario.filterAll")],
+                  [true, t("scenario.filterActive", { count: totalActive })],
+                ]}
+              />
             </div>
           </div>
 
@@ -414,7 +352,6 @@ export function ScenarioPanel() {
         </div>
       ) : null}
 
-      {/* TAB 2: Custom Modifiers */}
       {tab === "custom" ? (
         <section className="rounded-app border border-border bg-surface p-4 space-y-3 max-w-2xl">
           <p className="text-xs text-muted leading-relaxed">
@@ -446,7 +383,6 @@ export function ScenarioPanel() {
         </section>
       ) : null}
 
-      {/* TAB 3: CoW What-If Patch Simulator */}
       {tab === "whatif" ? (
         <section className="rounded-app border border-border bg-surface p-4 space-y-4">
           <div>

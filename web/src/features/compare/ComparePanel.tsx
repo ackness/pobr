@@ -3,6 +3,7 @@ import { useAnalysis } from "../../engine/useAnalysis";
 import { BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
@@ -138,21 +139,14 @@ export function ComparePanel() {
 
   return (
     <div className="space-y-5">
-      <div className="border-b border-border pb-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-fg tracking-tight">
-            {t("compare.title")}
-          </h1>
-          <p className="text-xs text-muted mt-1">{t("compare.desc")}</p>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <PanelHeader title={t("compare.title")} description={t("compare.desc")}>
+        <div className="flex min-w-0 items-center gap-2">
           <span className="text-xs text-muted">{t("compare.targetLabel")}</span>
           <select
             aria-label={t("compare.targetLabel")}
             value={selected.id}
             onChange={(e) => setSelectedId(e.target.value)}
-            className="h-8 rounded-app-sm border border-border-strong bg-surface px-2.5 text-xs text-fg outline-none cursor-pointer"
+            className="h-8 min-w-0 rounded-app-sm border border-border-strong bg-surface px-2.5 text-xs text-fg cursor-pointer"
           >
             {options.map((opt) => (
               <option key={opt.id} value={opt.id}>
@@ -164,7 +158,7 @@ export function ComparePanel() {
             <LoaderCircleIcon className="size-4 animate-spin text-primary" />
           ) : null}
         </div>
-      </div>
+      </PanelHeader>
 
       {analysis.error && (
         <div role="alert" className="flex items-center justify-between gap-3 text-negative text-sm">
