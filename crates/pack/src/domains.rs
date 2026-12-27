@@ -6,70 +6,25 @@ use pobr_core::{
 };
 use serde::Deserialize;
 
-use crate::{GrantedEffectRow, TableDoc, TypeIdRow};
+use crate::{
+    DEFAULT_DISPLAY, Facts, GrantedEffectRow, OFFICIAL_TREE, TableDoc, TypeIdRow, parse_member,
+};
 
 type ClassOverrides = BTreeMap<String, BTreeMap<u32, u32>>;
-
-pub(crate) struct CompiledDomains {
-    pub class_overrides: ClassOverrides,
-    pub passives: Vec<PassiveNodeRecord>,
-    pub passive_rows: BTreeMap<usize, PassiveSkillRow>,
-    pub base_items: Vec<BaseItemRecord>,
-    pub skill_levels: Vec<SkillLevelRecord>,
-    pub monster_levels: Vec<MonsterLevelRecord>,
-    pub monster_varieties: Vec<MonsterVarietyRecord>,
-    pub minion_level_scaling: Vec<(u16, u16)>,
-}
-
-pub(super) fn parse_member<T: for<'de> Deserialize<'de>>(
-    members: &BTreeMap<&str, Vec<u8>>,
-    path: &str,
-) -> Result<T, String> {
-    let bytes = members
-        .get(path)
-        .ok_or_else(|| format!("missing verified member: {path}"))?;
-    serde_json::from_slice(bytes).map_err(|e| format!("parse {path}: {e}"))
-}
 
 mod augments;
 mod buffs;
 pub(crate) use augments::base_inputs;
 pub(crate) use buffs::player_buffs;
 
-pub(crate) fn compile_domains(
-    members: &BTreeMap<&str, Vec<u8>>,
-    mod_ids_by_row: &BTreeMap<usize, String>,
-    effects: &BTreeMap<usize, GrantedEffectRow>,
-    stat_by_row: &BTreeMap<usize, (String, bool)>,
-) -> Result<CompiledDomains, String> {
-    let rows: TableDoc<PassiveSkillRow> = parse_member(members, "facts/tables/PassiveSkills.json")?;
-    let passive_rows = rows.index(|v| v);
-    let (passives, class_overrides) = compile_passives(&passive_rows, members)?;
-    let base_items = compile_base_items(members, mod_ids_by_row)?;
-    let skill_levels = compile_skill_levels(members, effects, stat_by_row)?;
-    let monster_levels = compile_monster_levels(members)?;
-    let monster_varieties = compile_monster_varieties(members, effects)?;
-    let minion_level_scaling = compile_minion_level_scaling(members)?;
-    Ok(CompiledDomains {
-        class_overrides,
-        passive_rows,
-        passives,
-        base_items,
-        skill_levels,
-        monster_levels,
-        monster_varieties,
-        minion_level_scaling,
-    })
-}
-
-fn compile_passives(
+pub(super) fn compile_passives(
+    facts: &Facts,
     ps_by_row: &BTreeMap<usize, PassiveSkillRow>,
-    members: &BTreeMap<&str, Vec<u8>>,
 ) -> Result<(Vec<PassiveNodeRecord>, ClassOverrides), String> {
-    let dt_doc: DisplayAscendancyDoc = parse_member(members, "display-tables/default/tables.json")?;
-    let asc_by_row: BTreeMap<usize, String> = dt_doc.ascendancy.index(|v| v.id);
+    let dt_doc: DisplayAscendancyDoc = facts.json(DEFAULT_DISPLAY)?;
+    let asc_by_row = dt_doc.ascendancy.index(|v| v.id);
 
-    let passives_doc: PassivesJson = parse_member(members, "facts/passives.json")?;
+    let passives_doc: PassivesJson = facts.json("facts/passives.json")?;
     let mut stats_by_def_row: BTreeMap<usize, Vec<(String, i32)>> = BTreeMap::new();
     for def in passives_doc.definitions {
         let stats = def
@@ -80,21 +35,16 @@ fn compile_passives(
         stats_by_def_row.insert(def.definition.row, stats);
     }
 
-    let node_positions: BTreeMap<u32, (i32, i32)> = members
-        .get("passive-tree/tree-reference/official-tree.json")
-        .map(|bytes| -> Result<BTreeMap<u32, (i32, i32)>, String> {
-            let doc: OfficialTreeDoc = serde_json::from_slice(bytes)
-                .map_err(|e| format!("failed to parse official-tree.json: {e}"))?;
-            let mut m = BTreeMap::new();
-            for (k, node) in doc.nodes {
-                if let (Ok(gid), Some(x), Some(y)) = (k.parse::<u32>(), node.x, node.y) {
-                    m.insert(gid, (x.round() as i32, y.round() as i32));
-                }
+    let mut node_positions = BTreeMap::new();
+    if let Some(bytes) = facts.shared.get(OFFICIAL_TREE) {
+        let doc: OfficialTreeDoc = serde_json::from_slice(bytes)
+            .map_err(|e| format!("failed to parse official-tree.json: {e}"))?;
+        for (k, node) in doc.nodes {
+            if let (Ok(gid), Some(x), Some(y)) = (k.parse::<u32>(), node.x, node.y) {
+                node_positions.insert(gid, (x.round() as i32, y.round() as i32));
             }
-            Ok(m)
-        })
-        .transpose()?
-        .unwrap_or_default();
+        }
+    }
 
     let mut out = Vec::with_capacity(passives_doc.default_graph_instances.len());
     let mut graph_ids = BTreeSet::new();
@@ -162,8 +112,7 @@ fn compile_passives(
             })?;
         }
     }
-    let characters: TableDoc<Character> = parse_member(members, "facts/tables/Characters.json")?;
-    let names: BTreeMap<_, _> = characters.index(|v| v.name);
+    let names = facts.table::<Character>("Characters")?.index(|v| v.name);
     let mut overrides = ClassOverrides::new();
     for row in passives_doc.class_overrides {
         let name = names
@@ -182,16 +131,14 @@ fn compile_passives(
     Ok((out, overrides))
 }
 
-fn compile_base_items(
-    members: &BTreeMap<&str, Vec<u8>>,
+pub(super) fn compile_base_items(
+    facts: &Facts,
+    base_doc: TableDoc<BaseItemRow>,
     mod_ids_by_row: &BTreeMap<usize, String>,
 ) -> Result<Vec<BaseItemRecord>, String> {
-    let base_doc: TableDoc<BaseItemRow> = parse_member(members, "facts/tables/BaseItemTypes.json")?;
-    let weapon_doc: TableDoc<WeaponTypeRow> =
-        parse_member(members, "facts/tables/WeaponTypes.json")?;
-    let armour_doc: TableDoc<ArmourTypeRow> =
-        parse_member(members, "facts/tables/ArmourTypes.json")?;
-    let sh_doc: TableDoc<ShieldTypeRow> = parse_member(members, "facts/tables/ShieldTypes.json")?;
+    let weapon_doc = facts.table::<WeaponTypeRow>("WeaponTypes")?;
+    let armour_doc = facts.table::<ArmourTypeRow>("ArmourTypes")?;
+    let sh_doc = facts.table::<ShieldTypeRow>("ShieldTypes")?;
     let mut shield_blocks: BTreeMap<usize, i32> = BTreeMap::new();
     for r in sh_doc.rows {
         let Some(bt) = r.values.base_item_type else {
@@ -241,9 +188,9 @@ fn compile_base_items(
     }
 
     let mut req_strs: BTreeMap<usize, u16> = BTreeMap::new();
-    if members.contains_key("facts/tables/AttributeRequirements.json") {
-        let req_doc: TableDoc<AttrReqRow> =
-            parse_member(members, "facts/tables/AttributeRequirements.json")?;
+    if let Some(req_doc) =
+        facts.optional_json::<TableDoc<AttrReqRow>>("facts/tables/AttributeRequirements.json")?
+    {
         for r in req_doc.rows {
             if let Some(bt) = r.values.base_item_type
                 && r.values.req_str > 0
@@ -253,7 +200,7 @@ fn compile_base_items(
         }
     }
 
-    let flasks = compile_flasks(members, &base_doc)?;
+    let flasks = compile_flasks(facts, &base_doc)?;
     let mut out = Vec::with_capacity(base_doc.rows.len());
     for r in base_doc.rows {
         let v = r.values;
@@ -286,7 +233,7 @@ fn compile_base_items(
 }
 
 fn compile_flasks(
-    members: &BTreeMap<&str, Vec<u8>>,
+    facts: &Facts,
     bases: &TableDoc<BaseItemRow>,
 ) -> Result<BTreeMap<usize, FlaskProps>, String> {
     #[derive(Deserialize)]
@@ -304,8 +251,8 @@ fn compile_flasks(
         life_per_use: u16,
         mana_per_use: u16,
     }
-    let charges: TableDoc<Charges> = parse_member(members, "facts/tables/ComponentCharges.json")?;
-    let flasks: TableDoc<Flask> = parse_member(members, "facts/tables/Flasks.json")?;
+    let charges = facts.table::<Charges>("ComponentCharges")?;
+    let flasks = facts.table::<Flask>("Flasks")?;
     let mut by_id = BTreeMap::new();
     for row in charges.rows {
         let c = row.values;
@@ -349,82 +296,63 @@ fn compile_flasks(
     Ok(out)
 }
 
-type SsplEntry = (i32, i32, i32, Vec<(String, i32)>);
-
-fn compile_skill_levels(
-    members: &BTreeMap<&str, Vec<u8>>,
+pub(super) fn compile_skill_levels(
+    facts: &Facts,
     effects: &BTreeMap<usize, GrantedEffectRow>,
     stat_by_row: &BTreeMap<usize, (String, bool)>,
 ) -> Result<Vec<SkillLevelRecord>, String> {
-    let types: TableDoc<TypeIdRow> = parse_member(members, "facts/tables/CostTypes.json")?;
-    let costs: BTreeMap<_, _> = types.index(|v| v.id);
-    let gepl_doc: TableDoc<GeplRow> =
-        parse_member(members, "facts/tables/GrantedEffectsPerLevel.json")?;
-    let sspl_doc: TableDoc<SsplRow> =
-        parse_member(members, "facts/tables/GrantedEffectStatSetsPerLevel.json")?;
+    let costs = facts.ids("CostTypes")?;
+    let sspl_doc = facts.table::<SsplRow>("GrantedEffectStatSetsPerLevel")?;
 
     // Index stat-set-per-level scaling by (stat_set_row, effect_row, gem_level)
     // so each effect joins strictly to its primary & additional GrantedEffects.StatSets.
-    let mut sspl_map: BTreeMap<(usize, usize, u16), SsplEntry> = BTreeMap::new();
+    let mut sspl_map = BTreeMap::new();
     for r in sspl_doc.rows {
         let v = r.values;
-        if v.float_stats.len() != v.base_resolved_values.len() {
-            return Err(format!(
-                "GrantedEffectStatSetsPerLevel.json row {} has mismatched FloatStats ({}) vs BaseResolvedValues ({})",
-                r.row,
-                v.float_stats.len(),
-                v.base_resolved_values.len()
-            ));
+        let row = r.row;
+        let mut level_stats = Vec::new();
+        for (field, values_field, stats, values) in [
+            (
+                "FloatStats",
+                "BaseResolvedValues",
+                v.float_stats,
+                v.base_resolved_values,
+            ),
+            (
+                "AdditionalStats",
+                "AdditionalStatsValues",
+                v.additional_stats,
+                v.additional_stats_values,
+            ),
+        ] {
+            if stats.len() != values.len() {
+                return Err(format!(
+                    "GrantedEffectStatSetsPerLevel.json row {row} has mismatched {field} ({}) vs {values_field} ({})",
+                    stats.len(),
+                    values.len()
+                ));
+            }
+            for (key, value) in stats.into_iter().zip(values) {
+                let (id, _) = stat_by_row.get(&key).ok_or_else(|| {
+                    format!("GrantedEffectStatSetsPerLevel.json row {row} references unknown {field} row {key}")
+                })?;
+                level_stats.push((id, value));
+            }
         }
-        let mut level_stats: Vec<(String, i32)> = Vec::new();
-        for (&stat_fk, &val) in v.float_stats.iter().zip(&v.base_resolved_values) {
-            let (sid, _) = stat_by_row.get(&stat_fk).ok_or_else(|| {
-                format!(
-                    "GrantedEffectStatSetsPerLevel.json row {} references unknown FloatStats row {stat_fk}",
-                    r.row
-                )
-            })?;
-            level_stats.push((sid.clone(), val));
-        }
-        if v.additional_stats.len() != v.additional_stats_values.len() {
-            return Err(format!(
-                "GrantedEffectStatSetsPerLevel.json row {} has mismatched AdditionalStats ({}) vs AdditionalStatsValues ({})",
-                r.row,
-                v.additional_stats.len(),
-                v.additional_stats_values.len()
-            ));
-        }
-        for (&stat_fk, &val) in v.additional_stats.iter().zip(&v.additional_stats_values) {
-            let (sid, _) = stat_by_row.get(&stat_fk).ok_or_else(|| {
-                format!(
-                    "GrantedEffectStatSetsPerLevel.json row {} references unknown AdditionalStats row {stat_fk}",
-                    r.row
-                )
-            })?;
-            level_stats.push((sid.clone(), val));
-        }
-        let stat_set = v.stat_set.ok_or_else(|| {
-            format!(
-                "GrantedEffectStatSetsPerLevel.json row {} is missing StatSet",
-                r.row
-            )
-        })?;
-        let level = v.gem_level.ok_or_else(|| {
-            format!(
-                "GrantedEffectStatSetsPerLevel.json row {} is missing GemLevel",
-                r.row
-            )
-        })?;
-        for ge_row in v.granted_effects {
-            let prev = sspl_map.insert(
-                (stat_set, ge_row, level),
-                (
-                    v.base_multiplier,
-                    v.attack_crit_chance,
-                    v.spell_crit_chance,
-                    level_stats.clone(),
-                ),
-            );
+        let missing = |field: &str| {
+            format!("GrantedEffectStatSetsPerLevel.json row {row} is missing {field}")
+        };
+        let stat_set = v.stat_set.ok_or_else(|| missing("StatSet"))?;
+        let level = v.gem_level.ok_or_else(|| missing("GemLevel"))?;
+        let scaling = (
+            v.base_multiplier,
+            v.attack_crit_chance,
+            v.spell_crit_chance,
+            level_stats,
+        );
+        let entries = std::iter::repeat_n(scaling, v.granted_effects.len());
+        for (ge_row, entry) in v.granted_effects.into_iter().zip(entries) {
+            let prev = sspl_map.insert((stat_set, ge_row, level), entry);
             prev.is_none().ok_or_else(|| {
                 format!(
                     "duplicate GrantedEffectStatSetsPerLevel key (StatSet={stat_set}, GrantedEffect={ge_row}, GemLevel={level})"
@@ -433,9 +361,10 @@ fn compile_skill_levels(
         }
     }
 
+    let levels = facts.table::<GeplRow>("GrantedEffectsPerLevel")?;
     let mut seen_keys = BTreeSet::new();
-    let mut out = Vec::new();
-    for r in gepl_doc.rows {
+    let mut out = Vec::with_capacity(levels.rows.len());
+    for r in levels.rows {
         let v = r.values;
         let (Some(ge_row), Some(level)) = (v.granted_effect, v.level) else {
             return Err(format!(
@@ -496,18 +425,17 @@ fn compile_skill_levels(
                 base_multiplier: vals.map(|t| t.0),
                 attack_crit_chance: vals.map(|t| t.1),
                 spell_crit_chance: vals.map(|t| t.2),
-                level_stats: vals.map_or_else(Vec::new, |t| t.3.clone()),
+                level_stats: vals.map_or_default(|t| {
+                    t.3.iter().map(|&(id, value)| (id.clone(), value)).collect()
+                }),
             });
         }
     }
     Ok(out)
 }
 
-fn compile_monster_levels(
-    members: &BTreeMap<&str, Vec<u8>>,
-) -> Result<Vec<MonsterLevelRecord>, String> {
-    let doc: TableDoc<MonsterStatRow> =
-        parse_member(members, "facts/tables/DefaultMonsterStats.json")?;
+pub(super) fn compile_monster_levels(facts: &Facts) -> Result<Vec<MonsterLevelRecord>, String> {
+    let doc = facts.table::<MonsterStatRow>("DefaultMonsterStats")?;
     let mut seen_levels = BTreeSet::new();
     let mut out = Vec::with_capacity(doc.rows.len());
     for r in doc.rows {
@@ -540,34 +468,20 @@ fn compile_monster_levels(
             ailment_threshold: v.ailment_threshold,
         });
     }
-    out.sort_by_key(|m| m.level);
     Ok(out)
 }
 
-fn compile_monster_varieties(
-    members: &BTreeMap<&str, Vec<u8>>,
+pub(super) fn compile_monster_varieties(
+    facts: &Facts,
     effects: &BTreeMap<usize, GrantedEffectRow>,
 ) -> Result<Vec<MonsterVarietyRecord>, String> {
-    let res_doc: TableDoc<MonsterResRow> =
-        parse_member(members, "facts/tables/MonsterResistances.json")?;
-    let res_by_row: BTreeMap<usize, [i32; 4]> = res_doc
-        .rows
-        .into_iter()
-        .map(|r| {
-            let v = r.values;
-            (
-                r.row,
-                [
-                    v.fire1.first().copied().unwrap_or(0),
-                    v.cold1.first().copied().unwrap_or(0),
-                    v.lightning1.first().copied().unwrap_or(0),
-                    v.chaos1.first().copied().unwrap_or(0),
-                ],
-            )
-        })
-        .collect();
-    let type_doc: TableDoc<MonsterTypeRow> =
-        parse_member(members, "facts/tables/MonsterTypes.json")?;
+    let res_by_row = facts
+        .table::<MonsterResRow>("MonsterResistances")?
+        .index(|r| {
+            [r.fire1, r.cold1, r.lightning1, r.chaos1]
+                .map(|values| values.first().copied().unwrap_or(0))
+        });
+    let type_doc = facts.table::<MonsterTypeRow>("MonsterTypes")?;
     let mut by_type = BTreeMap::new();
     for row in type_doc.rows {
         let mut resists = [0i32; 4];
@@ -586,8 +500,7 @@ fn compile_monster_varieties(
             (resists, row.values.base_damage_ignores_attack_speed),
         );
     }
-    let var_doc: TableDoc<MonsterVarietyRow> =
-        parse_member(members, "facts/tables/MonsterVarieties.json")?;
+    let var_doc = facts.table::<MonsterVarietyRow>("MonsterVarieties")?;
     let mut out = Vec::with_capacity(var_doc.rows.len());
     for r in var_doc.rows {
         let v = r.values;
@@ -624,18 +537,13 @@ fn compile_monster_varieties(
     Ok(out)
 }
 
-fn compile_minion_level_scaling(
-    members: &BTreeMap<&str, Vec<u8>>,
-) -> Result<Vec<(u16, u16)>, String> {
-    let doc: TableDoc<MinionScalingRow> =
-        parse_member(members, "facts/tables/MinionGemLevelScaling.json")?;
-    let mut out: Vec<(u16, u16)> = doc
+pub(super) fn compile_minion_level_scaling(facts: &Facts) -> Result<Vec<(u16, u16)>, String> {
+    Ok(facts
+        .table::<MinionScalingRow>("MinionGemLevelScaling")?
         .rows
         .into_iter()
         .map(|r| (r.values.gem_level, r.values.minion_level))
-        .collect();
-    out.sort_by_key(|&(g, _)| g);
-    Ok(out)
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -719,21 +627,15 @@ pub(crate) struct PassiveSkillRow {
 #[derive(Deserialize)]
 struct DisplayAscendancyDoc {
     #[serde(rename = "Ascendancy")]
-    ascendancy: TableDoc<AscendancyRow>,
-}
-
-#[derive(Deserialize)]
-struct AscendancyRow {
-    #[serde(rename = "Id")]
-    id: String,
+    ascendancy: TableDoc<TypeIdRow>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct BaseItemRow {
-    id: String,
+pub(super) struct BaseItemRow {
+    pub id: String,
     #[serde(default)]
-    name: String,
+    pub name: String,
     item_class: Option<u16>,
     drop_level: Option<u16>,
     #[serde(rename = "Implicit_Mods", default)]
