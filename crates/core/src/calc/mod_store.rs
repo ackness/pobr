@@ -56,6 +56,7 @@ pub(crate) struct StatSnapshot {
     pub mark: super::buffs::marks::Mark,
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
+    pub rod: f64,
     pub global_exposure: bool,
     pub elemental_archon: bool,
     pub archon_effect: f64,
@@ -621,7 +622,11 @@ impl<'a> ModView<'a> {
             .filter(move |e| c.matches(e.req, e.exc))
     }
 
-    pub(super) fn conversions(self, ctx: TagMask) -> Option<super::hit::ConversionTable> {
+    pub(super) fn conversions(
+        self,
+        ctx: TagMask,
+        hit: bool,
+    ) -> Option<super::hit::ConversionTable> {
         let mut table = None;
         for c in self
             .store
@@ -646,6 +651,10 @@ impl<'a> ModView<'a> {
                 (false, Some(src)) => table.global[src.idx()][dst] += pct,
                 (false, None) => unreachable!(),
             }
+        }
+        if hit && self.snap.rod > 0. {
+            let t = table.get_or_insert_default();
+            t.gain_all_as[crate::DamageType::Lightning.idx()] += self.snap.rod;
         }
         table
     }

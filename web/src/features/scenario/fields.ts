@@ -93,6 +93,8 @@ export const SCENARIO_VARS = [
   "seconds_since_lightning_infusion",
   "purple_flames",
   "sacrificial_flames",
+  "frost_bomb_pulses",
+  "seconds_since_rod_attached",
   "shot_number",
   "skill_life_cost",
   "trigger_rate",

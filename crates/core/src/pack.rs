@@ -473,8 +473,14 @@ impl GamePack {
         &rest[..rest.partition_point(|s| s.effect_id == id)]
     }
 
-    /// A mark granted by a hit skill is replaced when another mark is socketed.
-    pub fn secondary_effect(&self, owner: &SkillStatSetRecord) -> Option<&SkillStatSetRecord> {
+    /// A damaging skill may also supply a target effect, directly or via an inbuilt mark.
+    pub fn secondary_effect<'a>(
+        &'a self,
+        owner: &'a SkillStatSetRecord,
+    ) -> Option<&'a SkillStatSetRecord> {
+        if owner.debuff_input().is_some() {
+            return Some(owner);
+        }
         owner
             .additional_granted_effects
             .iter()

@@ -522,7 +522,7 @@ pub(super) fn evaluate_survival(
         armour * pct / 100.
     });
     let enemy = mods.view(TargetSel::Enemy, &snap);
-    let enemy_conv = enemy.conversions(none);
+    let enemy_conv = enemy.conversions(none, false);
     let dealt = enemy.mult(K::Damage, none).max(0.);
     let incoming = |base: [f64; 5]| {
         enemy_conv

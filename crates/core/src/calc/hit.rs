@@ -32,6 +32,7 @@ impl super::ModView<'_> {
             T::LIFE | T::MANA | T::ES => T::PHYS,
             T::FREEZE => T::COLD,
             T::SHOCK => T::LIGHTNING,
+            T::ELECTROCUTE if self.snap.rod > 0. => T::LIGHTNING,
             T::IGNITE => T::FIRE,
             T::POISON => T::PHYS | T::CHAOS,
             _ => T::NONE,

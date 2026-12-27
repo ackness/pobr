@@ -62,6 +62,7 @@ impl LocalBonuses {
     }
 }
 
+pub(super) mod debuff;
 mod hits;
 mod links;
 pub(super) mod marks;
@@ -74,6 +75,7 @@ use stages::Cycle;
 pub(crate) struct BuffInput {
     pub(super) id: String,
     hit: Option<hits::Hit>,
+    debuff: Option<debuff::Debuff>,
     pub(super) pack: Option<CompanionPack>,
     tags: TagMask,
     local: LocalBonuses,
@@ -145,6 +147,10 @@ impl BuffInput {
             stats.insert(marks::GROUND, 1.);
         }
         let n = stats.len();
+        let debuff = set.debuff(|id| stats.get(id).copied().unwrap_or_default());
+        if let Some(d) = debuff {
+            stats.retain(|id, _| !d.params().0.contains(id));
+        }
         stats.retain(|id, v| !local.detail(id, *v, set));
         let cycle = Cycle::take(stats);
         let cry = warcry::Warcry::take(stats);
@@ -195,6 +201,7 @@ impl BuffInput {
         Some(Self {
             id: set.effect_id.clone(),
             hit,
+            debuff,
             pack: companions,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage_per_charge,

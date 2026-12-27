@@ -250,7 +250,7 @@ pub(super) fn evaluate_minion(
                 elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0);
         }
     }
-    let post_dmgs = mv.conversions(base_ctx).map_or(base_dmgs, |table| {
+    let post_dmgs = mv.conversions(base_ctx, true).map_or(base_dmgs, |table| {
         super::hit::apply_conversion_and_gain(base_dmgs, &table)
     });
     let mut avg_hit = 0.0_f64;

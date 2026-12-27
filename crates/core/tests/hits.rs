@@ -962,6 +962,68 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
 }
 
 #[test]
+fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
+    use ScenarioVar::{FrostBombPulses as Pulses, SecondsSinceRodAttached as Rod};
+    let Some(pack) = load_pack() else { return };
+    let (bomb, arrow) = ("FrostBombPlayer", "ElectrocutingArrowPlayer");
+    let mut b = fire_spell();
+    b.scenario.enemy_level = Some(72);
+    b.scenario.enemy_resists[1] = 50.;
+    b.scenario.enemy_exposures[1] = -30.;
+    b.active_buffs.push((bomb.into(), 14));
+    b.active_buff_qualities.push(level_20(bomb));
+    link_buff(&mut b, bomb, "SupportPotentExposurePlayer");
+    let hit = |b| pack_metric(&pack, b, MainHandAvgHit);
+    approx(hit(b.clone()), 80.);
+    for (n, expected) in [(0., 89.), (1., 91.6), (20., 128.)] {
+        b.scenario.vars.insert(Pulses, n);
+        approx(hit(b.clone()), expected);
+    }
+    b.scenario.conditions.insert(ConditionKey::EnemyUnique);
+    approx(hit(b.clone()), 89.);
+    b.scenario.enemy_level = Some(73);
+    let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+    assert_reason(&r, "enemy_above_level_limit");
+    approx(r.metrics[&MainHandAvgHit], 65.);
+
+    let mut main = with_support(skill(bomb, 20), "SupportPotentExposurePlayer");
+    main.scenario.enemy_level = Some(82);
+    main.scenario.enemy_resists[2] = 50.;
+    main.scenario.vars.insert(Pulses, 0.);
+    // The same group can remain in the document after switching main skills.
+    main.active_buffs.push(level_20(bomb));
+    link_buff(&mut main, bomb, "SupportPotentExposurePlayer");
+    approx(hit(main), 298. * 0.89);
+
+    let mut b = fire_spell();
+    b.active_buffs.push(level_20(arrow));
+    b.active_buff_qualities.push(level_20(arrow));
+    approx(hit(b.clone()), 100.);
+    for (age, expected) in [(25., 100.), (24.99, 130.), (0., 130.)] {
+        b.scenario.vars.insert(Rod, age);
+        approx(hit(b.clone()), expected);
+    }
+    b.minion = Some(pobr_core::MinionSpec {
+        base_damage: 100.,
+        base_aps: 1.,
+        base_crit_pct: 0.,
+        ..Default::default()
+    });
+    let r = eval_pack(&pack, b.clone(), &[MinionDps]);
+    approx(r.metrics[&MinionDps], 130.);
+    approx(r.skill_use["electrocute_buildup_hit"], 30.);
+    b.scenario
+        .conditions
+        .insert(ConditionKey::EnemyElectrocuted);
+    approx(hit(b.clone()), 100.);
+    b.active_buffs.clear();
+    assert_reason(
+        &eval_pack(&pack, b, &[MainHandAvgHit]),
+        "missing_debuff_source",
+    );
+}
+
+#[test]
 fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     let Some(pack) = load_pack() else { return };
     let curse = "ElementalWeaknessPlayer";

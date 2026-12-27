@@ -283,6 +283,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub skill_costs: Option<skill::SkillCosts>,
     #[serde(skip)]
+    pub skill_debuff: Option<buffs::debuff::Debuff>,
+    #[serde(skip)]
     pub skill_cost_multiplier: f64,
     #[serde(skip)]
     pub skill_reload_time_ms: Option<f64>,
@@ -409,6 +411,7 @@ impl Default for BuildSpec {
             skill_cooldown_ms: None,
             skill_stored_uses: 0,
             skill_costs: None,
+            skill_debuff: None,
             skill_cost_multiplier: 1.,
             skill_reload_time_ms: None,
             skill_base_cast_rate: None,
@@ -637,6 +640,14 @@ pub(crate) fn evaluate_pipeline(
         );
         buff_stats.insert(buff.id.clone(), row);
     }
+    buffs::debuff::apply(
+        build,
+        &buffs,
+        &actors.mods,
+        &mut snap,
+        ctx,
+        &mut resolved.coverage_gate,
+    );
     let mut skill_use = std::mem::take(&mut snap.skill_use);
     actors
         .mods
@@ -1741,7 +1752,12 @@ fn resolve_5elem_hit(
         base_max[dt.idx()] += flat + flat_max;
     }
 
-    let mut conv = p.conversions(p.mana_context(skill_ctx)).unwrap_or_default();
+    let mut conv = p
+        .conversions(
+            p.mana_context(skill_ctx),
+            local.is_some() || build.can_hit(),
+        )
+        .unwrap_or_default();
     conv.gain_as_cold_instead = p.flag(FlagId::GainAllAsColdInstead, skill_ctx);
     for (pct, extra) in conv.gain_all_as.iter_mut().zip(snap.gain_all_as) {
         *pct += extra;

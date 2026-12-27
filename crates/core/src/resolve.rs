@@ -1667,6 +1667,18 @@ impl<'a> ResolveCtx<'a> {
                     slots.push(global_slot(id, value));
                 }
             }
+            if let Some(effect) = set.debuff(|id| {
+                slots
+                    .iter()
+                    .filter(|s| s.stat_id == id)
+                    .map(|s| s.value)
+                    .sum()
+            }) {
+                let n = slots.len();
+                slots.retain(|s| !effect.params().0.contains(&s.stat_id.as_str()));
+                out.resolved_slots += n - slots.len();
+                out.skill_debuff = Some(effect);
+            }
             let mut costs = rec.costs();
             slots.retain(|s| !costs.bind(&s.stat_id, s.value));
             out.skill_costs = Some(costs);
@@ -2062,6 +2074,18 @@ impl<'a> ResolveCtx<'a> {
         );
     }
 
+    // A selected attack uses its main links. Other attacks enter only for an observed target state.
+    fn project_effect(&self, set: &crate::SkillStatSetRecord) -> bool {
+        set.debuff_input().is_none_or(|v| {
+            self.out.scenario.vars.contains_key(&v)
+                && self
+                    .out
+                    .skill_level
+                    .as_ref()
+                    .is_none_or(|(id, _)| id != &set.effect_id)
+        })
+    }
+
     // Resolve each link once. A support may affect its own buff and emit player stats.
     fn buff_bonuses(&mut self) -> BTreeMap<String, BuffBonus<'a>> {
         let pack = self.pack;
@@ -2090,6 +2114,9 @@ impl<'a> ResolveCtx<'a> {
             let Some((owner, buff)) = pack.buff_set(bf) else {
                 continue;
             };
+            if !self.project_effect(owner) {
+                continue;
+            }
             let has = |ty: &str| has_ci(&buff.skill_types, ty);
             let mut bonus = BuffBonus::neutral();
             let count = sups.len();
@@ -2272,11 +2299,10 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             let bonus = bonuses.remove(&eff).unwrap_or_else(BuffBonus::neutral);
-            let u = &mut *self.unsup;
             let inst = format!("active_buff:{eff}:{base_lvl}");
             if let Some(prev) = seen.insert(eff.clone(), base_lvl) {
                 if prev != base_lvl {
-                    u.log(
+                    self.unsup.log(
                         inst,
                         &eff,
                         f64::from(base_lvl),
@@ -2286,7 +2312,7 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             }
             let Some((owner, ss)) = pack.buff_set(&eff) else {
-                u.log(
+                self.unsup.log(
                     inst,
                     format!("active_buff:{eff}"),
                     f64::from(base_lvl),
@@ -2294,6 +2320,10 @@ impl<'a> ResolveCtx<'a> {
                 );
                 continue;
             };
+            if !self.project_effect(owner) {
+                continue;
+            }
+            let u = &mut *self.unsup;
             // Projected primary gems already carry their effective level and quality.
             let projected = owner.projects_buff()
                 && self

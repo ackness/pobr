@@ -412,6 +412,8 @@ pub enum ScenarioVar {
     SocketedIdols,
     NearbyEnemies,
     MarkedTargetEnemies,
+    FrostBombPulses,
+    SecondsSinceRodAttached,
     NearbyRareOrUniqueEnemies,
     NearbySecondaryEnemies,
     CorruptedItems,
