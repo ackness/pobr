@@ -61,6 +61,7 @@ pub(crate) struct StatSnapshot {
     pub blind_penalty: f64,
     pub gain_all_as: [f64; 5],
     pub charged_repeats: f64,
+    pub ancestral_bonus: f64,
 }
 
 // A recent event proves a longer window. An explicit clock takes precedence.
@@ -250,6 +251,8 @@ impl StatSnapshot {
                     || has(C::HeavyStunnedEnemyRecently)
                     || has(C::StunnedWithTwoHandedMeleeRecently)
             }
+            C::EmpoweredAttack => has(cond) || self.has_cond(C::Boosted),
+            C::Boosted => has(cond) || has(C::AncestrallyBoosted),
             C::EnemyCursed => {
                 has(cond) || has(C::EnemyCursedByYou) || self.var(V::CursesOnEnemy) >= 1.
             }
@@ -537,6 +540,16 @@ impl<'a> ModView<'a> {
                 .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req == TagMask::COMPANION)
                 .filter_map(|e| eval_tags(e.val, &e.tags, self.snap))
                 .sum::<f64>();
+        }
+        if self.snap.ancestral_bonus > 0.
+            && self.target == TargetSel::Player
+            && self.local.is_none()
+        {
+            match k {
+                ModKey::AreaOfEffect => inc += 25. * self.snap.ancestral_bonus,
+                ModKey::Damage => more *= 1. + 0.30 * self.snap.ancestral_bonus,
+                _ => {}
+            }
         }
         if self.target == TargetSel::Enemy {
             match k {

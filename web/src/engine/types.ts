@@ -171,6 +171,11 @@ export const PLAYER_CONDS = [
 ] as const;
 
 export const COMBAT_CONDS = [
+  "ambushing",
+  "used_from_readied",
+  "used_from_readied_recently",
+  "empowered_attack",
+  "boosted",
   "on_full_es",
   "charm_active",
   "guard_active",

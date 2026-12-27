@@ -54,6 +54,67 @@ pub(crate) struct Cooldown {
     pub seconds: Option<f64>,
 }
 
+impl super::StatSnapshot {
+    pub(super) fn ancestral_boost(
+        &mut self,
+        mods: &super::ModStore,
+        ctx: T,
+        types: &[String],
+        out: &mut BTreeMap<String, f64>,
+    ) {
+        use crate::{ConditionKey as C, ScenarioVar as V, TargetSel, resolve::has_ci};
+        let p = mods.view(TargetSel::Player, self);
+        let echo = p.base(K::EchoChance, ctx).clamp(0., 100.);
+        if echo > 0. {
+            out.insert("echo_chance_pct".into(), echo);
+        }
+        let interval = p.base(K::AncestralInterval, ctx);
+        let uses = p.base(K::AncestralUses, ctx);
+        let timed = interval > 0. && uses >= 1.;
+        if timed {
+            out.insert("ancestral_interval_seconds".into(), interval);
+        }
+        let parry = p.base(K::BoostsOnParry, ctx);
+        let mut pending = false;
+        if parry > 0. {
+            let duration = p.base(K::ParryBoostDuration, ctx);
+            out.insert("boosts_on_parry".into(), parry);
+            out.insert(
+                "parry_boost_cooldown_seconds".into(),
+                p.base(K::ParryBoostCooldown, ctx),
+            );
+            out.insert("parry_boost_duration_seconds".into(), duration);
+            pending = (ctx & (T::STRIKE | T::SLAM)) != T::NONE
+                && self.within(V::SecondsSinceParryConsumed, duration);
+        }
+        let alternate = p.flag(F::AlternateSlam, ctx) && self.var(V::PriorSlams).floor() % 2. == 1.;
+        let ready = timed
+            && self
+                .vars
+                .get(&V::SecondsSinceAncestralBoost)
+                .is_none_or(|&t| t >= interval);
+        if !(ready || alternate || pending || p.flag(F::AncestralReady, ctx))
+            || (ctx & (T::TOTEM | T::TRIGGERED)) != T::NONE
+            || has_ci(types, "UsedByProxy")
+            || has_ci(types, "CannotSpiritStrike")
+        {
+            return;
+        }
+        let effect = if p.flag(F::DoubleAncestral, ctx) {
+            2.
+        } else {
+            1.
+        };
+        self.conditions.insert(C::AncestrallyBoosted);
+        out.insert("ancestral_effect_mult".into(), effect * 100.);
+        if ctx.matches(T::STRIKE, T::NONE) || has_ci(types, "SpecialAncestralBoost") {
+            out.insert("ancestral_echoes".into(), 2. * effect);
+        } else {
+            self.ancestral_bonus = effect;
+        }
+    }
+}
+
 impl ModView<'_> {
     pub(super) fn mana_context(self, ctx: T) -> T {
         if ctx.matches(T::SPELL, T::NONE)

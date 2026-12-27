@@ -229,10 +229,18 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
             }
         }
         let all = format!("non_skill_base_all_damage_%_to_gain_as_{dest}");
-        for (suffix, req) in [("", TM::NONE), ("_with_attacks", TM::ATTACK)] {
+        for (suffix, req, tags) in [
+            ("", TM::NONE, vec![]),
+            ("_with_attacks", TM::ATTACK, vec![]),
+            (
+                "_with_empowered_attacks",
+                TM::ATTACK,
+                vec![Tag::Cond(C::EmpoweredAttack, false)],
+            ),
+        ] {
             reg.register_single(
                 format!("{all}{suffix}"),
-                vec![gain(T::Player, req, None, to, vec![])],
+                vec![gain(T::Player, req, None, to, tags)],
             )?;
         }
         if to == D::Physical {

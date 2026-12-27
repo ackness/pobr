@@ -831,7 +831,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         // The native description requires a mana flask despite the generic ID.
         ("chaos_damage_resistance_%_if_used_flask_in_past_8_seconds", K::Resist, PERCENT, TM::CHAOS, C::Within(V::SecondsSinceManaFlaskUse, 8)),
         ("damage_+%_if_used_life_flask_in_past_8_seconds", K::Damage, INC, TM::NONE, C::Within(V::SecondsSinceLifeFlaskUse, 8)),
-        ("damage_+%_if_you_have_used_a_skill_from_readied_stance_recently", K::Damage, INC, TM::NONE, C::EmpoweredAttack),
+        ("damage_+%_if_you_have_used_a_skill_from_readied_stance_recently", K::Damage, INC, TM::NONE, C::UsedFromReadiedRecently),
         ("spell_damage_+%_while_es_full", K::Damage, INC, TM::SPELL, C::OnFullEs),
         ("skill_speed_+%_if_consumed_frenzy_charge_in_past_8_seconds", K::Speed, INC, TM::NONE, C::Within(V::SecondsSinceFrenzyChargeConsumed, 8)),
         ("movement_speed_+%_if_used_a_mark_recently", K::MovementSpeed, INC, TM::NONE, C::UsedMarkRecently),

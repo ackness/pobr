@@ -531,6 +531,7 @@ pub(crate) fn evaluate_pipeline(
         let n = snap.var(ScenarioVar::SacrificialFlames);
         snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
     }
+    snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(
         ctx,
@@ -1008,6 +1009,11 @@ fn stage2_actor_inputs(
                         build.minion.is_some()
                             && init_snap.has_cond(ConditionKey::HasAllyInPresence)
                     }
+                    ModKey::AncestralInterval
+                    | ModKey::AncestralUses
+                    | ModKey::BoostsOnParry
+                    | ModKey::ParryBoostCooldown
+                    | ModKey::ParryBoostDuration => is_src && ctx.matches(*req, *exc),
                     ModKey::WallLength => matches!(resolved.action, Some(Action::Wall(_))),
                     _ => true,
                 };

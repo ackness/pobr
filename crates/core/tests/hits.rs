@@ -2393,6 +2393,89 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
 }
 
 #[test]
+fn ancestral_sources_share_one_boost_and_echoes_do_not_multiply_hits() {
+    use ScenarioVar::*;
+    let Some(pack) = load_pack() else { return };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, AreaOfEffect]);
+    let mut slam = skill("SunderPlayer", 20);
+    let base = run(slam.clone()).metrics[&MainHandAvgHit];
+    slam.linked_supports
+        .push("FistOfWarSupportPlayerThree".into());
+    slam.packets.push(passive_pkt("boost", &[
+        ("ancestral_slam_every_other_slam", 1.),
+        ("next_attack_is_ancestrally_boosted_for_x_seconds_on_heavy_stunning_unique_or_rare_enemy", 4.),
+    ]));
+    for (since, prior, stun, n) in [
+        (0., 0., 4., 0.),
+        (10., 0., 8., 2.),
+        (1., 1., 5., 2.),
+        (2., 0., 3., 2.),
+        (12., 1., 1., 2.),
+    ] {
+        slam.scenario.vars.extend([
+            (SecondsSinceAncestralBoost, since),
+            (PriorSlams, prior),
+            (SecondsSinceRareHeavyStun, stun),
+        ]);
+        let r = run(slam.clone());
+        approx(r.metrics[&MainHandAvgHit], base * (1. + 0.3 * n));
+        approx(r.metrics[&AreaOfEffect], 100. + 25. * n);
+    }
+    let mut strike = skill("EngagePlayer", 20);
+    let base = run(strike.clone()).metrics[&MainHandAvgHit];
+    strike.linked_supports = [
+        "SupportAncestralCallPlayerTwo",
+        "SupportAncestralAdvantagePlayer",
+    ]
+    .map(String::from)
+    .into();
+    for (since, parry, echoes) in [(0., 8., 0.), (3., 10., 2.), (1., 7., 2.)] {
+        strike.scenario.vars.extend([
+            (SecondsSinceAncestralBoost, since),
+            (SecondsSinceParryConsumed, parry),
+        ]);
+        let r = run(strike.clone());
+        approx(r.metrics[&MainHandAvgHit], base);
+        approx(
+            r.skill_use
+                .get("ancestral_echoes")
+                .copied()
+                .unwrap_or_default(),
+            echoes,
+        );
+        approx(r.skill_use["ancestral_interval_seconds"], 3.);
+        approx(r.skill_use["parry_boost_cooldown_seconds"], 2.);
+    }
+}
+
+#[test]
+fn empowered_and_boosted_are_independent_of_ambush_and_ready_stance() {
+    let mut b = physical_with(
+        100.,
+        "conditions",
+        &[
+            ("ambushing_skill_damage_+%", 20.),
+            ("base_leech_amount_+%_if_used_from_readied", 40.),
+            ("boosted_skills_damage_+%", 10.),
+            ("empowered_attack_damage_+%", 30.),
+            (
+                "non_skill_base_all_damage_%_to_gain_as_cold_with_empowered_attacks",
+                50.,
+            ),
+        ],
+    );
+    for (c, hit, leech) in [
+        (ConditionKey::EmpoweredAttack, 195., 100.),
+        (ConditionKey::Boosted, 210., 100.),
+        (ConditionKey::Ambushing, 120., 100.),
+        (ConditionKey::UsedFromReadied, 100., 140.),
+    ] {
+        b.scenario.conditions = [c].into();
+        assert_metrics(b.clone(), [(MainHandAvgHit, hit), (LifeLeechAmount, leech)]);
+    }
+}
+
+#[test]
 fn infernal_step_gains_before_striking_and_only_repeats_are_faster() {
     let Some(pack) = load_pack() else { return };
     for (before, n) in [(0., 1.), (1., 2.), (3., 3.)] {

@@ -11,6 +11,49 @@ use crate::rules_items::{
 };
 use crate::types::DamageType as D;
 
+// All parameters of a linked effect must come from the same support instance.
+#[rustfmt::skip]
+fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
+    type Field<'a> = (&'a str, K, (M, U), TM, Option<Tag>);
+    let mut group = |fields: &[Field<'_>]| {
+        let (names, ops) = fields.iter().enumerate().map(|(i, (name, key, (mode, unit), req, tag))| {
+            ((*name).into(), EffectOp::Mod {
+                target: T::SupportedSkill, key: *key, mode: *mode, unit: *unit,
+                req: *req, exc: TM::NONE, expr: crate::ValueExpr::Slot(i),
+                tags: tag.clone().into_iter().collect(),
+            })
+        }).unzip();
+        reg.register_multi(names, ops)
+    };
+    group(&[
+        ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
+        ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
+    ])?;
+    for (cost, bonus, resource, unit, condition) in [
+        ("support_momentum_distance_travelled_to_gain_momentum", "support_momnetum_damage_+%_final_with_momentum", TM::MOVE, U::Decimetres, C::HaveMomentum),
+        ("support_rageforged_consumes_X_rage_to_enrage_skill_use", "support_rageforged_enraged_damage_+%_final", TM::RAGE, U::Flat, C::EnragedSkill),
+    ] {
+        group(&[
+            (cost, K::UseThreshold, (M::Base, unit), resource, None),
+            (bonus, K::Damage, MORE, TM::NONE, Some(Tag::Cond(condition, false))),
+        ])?;
+    }
+    for (interval, capacity, req) in [
+        ("ancestral_slam_interval_duration", "support_ancestral_slam_big_hit_max_count", TM::SLAM),
+        ("ancestral_call_spirit_strike_interval_ms", "support_ancestral_call_strike_is_ancestral_boosted", TM::ATTACK),
+    ] {
+        group(&[
+            (interval, K::AncestralInterval, MILLISECONDS, req, None),
+            (capacity, K::AncestralUses, FLAT, req, None),
+        ])?;
+    }
+    group(&[
+        ("ancestral_advantage_ancestrally_boost_next_X_attacks_on_consuming_parried", K::BoostsOnParry, FLAT, TM::NONE, None),
+        ("ancestral_advantage_cooldown_ms", K::ParryBoostCooldown, MILLISECONDS, TM::NONE, None),
+        ("ancestral_advantage_duration_ms", K::ParryBoostDuration, MILLISECONDS, TM::NONE, None),
+    ])
+}
+
 pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     reg_all(reg, T::BuffOwner, &[
@@ -25,6 +68,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     let windows = [
+        ("next_attack_is_ancestrally_boosted_for_x_seconds_on_heavy_stunning_unique_or_rare_enemy", T::Player, F::AncestralReady, U::Flat, TM::ATTACK, V::SecondsSinceRareHeavyStun),
         ("inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence", T::Player, F::WitherOnEntry, U::Flat, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
         ("support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms", T::BuffOwner, F::Intimidate, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
         ("enemies_intimidated_x_seconds_when_immobilised", T::Player, F::Intimidate, U::Flat, TM::NONE, V::SecondsSinceImmobilisingTarget),
@@ -45,31 +89,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             )],
         )?;
     }
-    reg.register_multi(
-        vec![
-            "support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold".into(),
-            "support_arcane_surge_base_duration_ms".into(),
-        ],
-        vec![
-            m(
-                T::SupportedSkill,
-                K::UseThreshold,
-                M::Base,
-                U::PercentPoints,
-                TM::ARCANE_SURGE,
-            ),
-            EffectOp::Mod {
-                target: T::SupportedSkill,
-                key: K::Flag(F::GrantArcaneSurge),
-                mode: M::Flag,
-                unit: U::Milliseconds,
-                req: TM::MANA,
-                exc: TM::NONE,
-                expr: crate::ValueExpr::Slot(1),
-                tags: vec![Tag::During(V::SecondsSinceSupportedManaThreshold)],
-            },
-        ],
-    )?;
+    linked_parameters(reg)?;
     reg.register_single(
         "support_lineage_remnants_grant_cdr_buff_on_collection",
         vec![mt(
@@ -142,6 +162,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
+        ("support_ancestral_call_damage_+%_final", K::Damage, MORE, TM::ATTACK),
         ("support_attack_skills_elemental_damage_+%_final", K::Damage, MORE, TM::ATTACK | TM::ELEM),
         ("support_melee_physical_damage_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_steel_infusion_elemental_damage_+%_final", K::Damage, MORE, TM::ELEM),
@@ -364,30 +385,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             vec![],
         )],
     )?;
-    // A requirement and its payoff belong to the same support instance.
-    #[rustfmt::skip]
-    let thresholds = [
-        ("support_momentum_distance_travelled_to_gain_momentum", "support_momnetum_damage_+%_final_with_momentum", TM::MOVE, U::Decimetres, C::HaveMomentum),
-        ("support_rageforged_consumes_X_rage_to_enrage_skill_use", "support_rageforged_enraged_damage_+%_final", TM::RAGE, U::Flat, C::EnragedSkill),
-    ];
-    for (required, bonus, resource, unit, condition) in thresholds {
-        reg.register_multi(
-            vec![required.into(), bonus.into()],
-            vec![
-                m(T::SupportedSkill, K::UseThreshold, M::Base, unit, resource),
-                EffectOp::Mod {
-                    target: T::SupportedSkill,
-                    key: K::Damage,
-                    mode: M::More,
-                    unit: U::PercentPoints,
-                    req: TM::NONE,
-                    exc: TM::NONE,
-                    expr: crate::ValueExpr::Slot(1),
-                    tags: vec![Tag::Cond(condition, false)],
-                },
-            ],
-        )?;
-    }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
         ("inflict_exposure_for_x_ms_on_ignite", K::ExposureDuration, MILLISECONDS, TM::IGNITE),
