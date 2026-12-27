@@ -117,7 +117,7 @@ export const METRIC_GROUPS = [
     ...rows("seconds", ["charm_spirit_duration"]),
   ]],
   ["calcs.sectionMinion", [
-    ...rows("value", ["minion_dps", "minion_max_life"]),
+    ...rows("value", ["minion_dps", "minion_avg_hit", "minion_max_life"]),
     ...rows("decimal", ["minion_aps"]),
     ...rows("percent", ["minion_elem_resist", "minion_chaos_resist"]),
     ...rows("perSecond", ["minion_life_regen", "minion_rage_regen"]),

@@ -1801,12 +1801,9 @@ impl<'a> ResolveCtx<'a> {
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
             spec.is_spell = true;
         } else {
-            let atk_s = 1.0 / spec.base_aps;
-            let bm = ge_lv
+            spec.base_damage *= ge_lv
                 .and_then(|lv| lv.base_multiplier)
                 .map_or(1.0, |b| (1.0 + f64::from(b) / 10_000.0).max(0.0));
-            spec.base_damage =
-                ml.minion_damage.floor() * (f64::from(var.damage_mult.max(0)) / 100.0) * atk_s * bm;
             spec.damage_type = Some(D::Physical);
         }
         self.out.minion = Some(spec);

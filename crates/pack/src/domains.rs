@@ -573,7 +573,10 @@ fn compile_monster_varieties(
                     .ok_or("monster resistance overflow")?;
             }
         }
-        by_type.insert(row.row, resists);
+        by_type.insert(
+            row.row,
+            (resists, row.values.base_damage_ignores_attack_speed),
+        );
     }
     let var_doc: TableDoc<MonsterVarietyRow> =
         parse_member(members, "facts/tables/MonsterVarieties.json")?;
@@ -593,17 +596,17 @@ fn compile_monster_varieties(
             })?;
             granted_effects.push(effect.id.clone());
         }
-        let resists = v
+        let &(resists, base_damage_ignores_attack_speed) = v
             .monster_type
             .and_then(|id| by_type.get(&id))
-            .copied()
-            .unwrap_or_default();
+            .ok_or_else(|| format!("unknown MonsterType for {}", v.id))?;
         out.push(MonsterVarietyRecord {
             id: v.id,
             name: v.name,
             damage_mult: v.damage_multiplier,
             life_mult: v.life_multiplier,
             attack_speed_ms: v.attack_speed,
+            base_damage_ignores_attack_speed,
             attack_crit_bp: (v.attack_crit * 10_000.0).round() as i32,
             granted_effects,
             resists,
@@ -833,8 +836,10 @@ struct MonsterResRow {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct MonsterTypeRow {
-    #[serde(rename = "MonsterResistances", default)]
+    base_damage_ignores_attack_speed: bool,
+    #[serde(default)]
     monster_resistances: Vec<usize>,
 }
 

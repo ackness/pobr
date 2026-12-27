@@ -804,6 +804,7 @@ export const messages = {
   "metric.enemy_unlucky_damage_chance": ["Chance enemy damage is unlucky", "敌人伤害不幸几率", "敵人傷害不幸機率"],
   "metric.minion_dps": ["Minion DPS", "召唤物 DPS", "召喚物 DPS"],
   "metric.minion_max_life": ["Minion Life", "召唤物生命", "召喚物生命"],
+  "metric.minion_avg_hit": ["Minion average hit", "召唤物平均每击伤害", "召喚物平均每擊傷害"],
   "metric.minion_aps": ["Minion APS", "召唤物攻速", "召喚物攻速"],
   "metric.minion_elem_resist": ["Minion Elem Res", "召唤物元素抗", "召喚物元素抗"],
   "metric.minion_chaos_resist": ["Minion Chaos Res", "召唤物混沌抗", "召喚物混沌抗"],

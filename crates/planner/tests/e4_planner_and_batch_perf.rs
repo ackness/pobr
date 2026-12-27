@@ -5,7 +5,9 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pobr_core::MetricId::{Armour, CombinedDps, MaxLife, MaxMana, MinionDps, ShockEffect};
+use pobr_core::MetricId::{
+    Armour, CombinedDps, MaxLife, MaxMana, MinionAps, MinionAvgHit, MinionDps, ShockEffect,
+};
 use pobr_core::{
     BuildPatch, BuildSpec, EvalReport, GamePack, MetricId, Provenance, Session, SlotKind,
     SourceDomain, SourceInstanceId, SourcePacket, StatSlot, SupportSpec, WeaponSpec,
@@ -311,10 +313,22 @@ fn check_support_targets(pack: &Arc<GamePack>, destruction: &SupportSpec, master
     let player = rank_one(&bolt, mastery, CombinedDps);
     assert!(player.baseline_complete);
     assert_close(only_ranked(&player).after, 397.647_058_823_5, 1e-4);
-    let minion = rank_one(&bolt, mastery, MinionDps);
-    let row = only_ranked(&minion);
-    assert_close(row.after, 234.6, 1e-6);
-    assert_close(row.delta, 0.0, 1e-6);
+    let check_archer = |session: &Session, candidate: &SupportSpec, before, after, eps| {
+        let rank = |metric| rank_one(session, candidate, metric);
+        for (metric, base, expected) in [
+            (MinionAvgHit, before, after),
+            (MinionAps, 1. / 1.5, 1. / 1.5),
+            (MinionDps, before / 1.5, after / 1.5),
+        ] {
+            let report = rank(metric);
+            assert!(report.baseline_complete && report.incomplete.is_empty());
+            assert_close(report.baseline, base, eps);
+            let row = only_ranked(&report);
+            assert_close(row.after, expected, eps);
+            assert_close(row.delta, expected - base, eps);
+        }
+    };
+    check_archer(&bolt, mastery, 234.6, 234.6, 1e-6);
 
     // Minion Mastery on the summoning gem does propagate to the archer.
     summoner.level = 50;
@@ -324,11 +338,13 @@ fn check_support_targets(pack: &Arc<GamePack>, destruction: &SupportSpec, master
         "SupportMinionMasteryPlayer",
         &[("supported_minion_skill_gem_level_+", 1.0)],
     );
-    let minion = rank_one(&open(pack, summoner), &minion_mastery, MinionDps);
-    assert!(minion.baseline_complete);
-    assert_close(minion.baseline, 246.33, 1e-4);
-    assert!(minion.incomplete.is_empty());
-    assert_close(only_ranked(&minion).after, 277.725, 1e-4);
+    check_archer(
+        &open(pack, summoner),
+        &minion_mastery,
+        246.33,
+        277.725,
+        1e-4,
+    );
 }
 
 fn check_support_conflicts(pack: &Arc<GamePack>) {

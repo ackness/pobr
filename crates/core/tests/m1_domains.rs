@@ -47,7 +47,7 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 5);
+    assert_eq!(pack.meta.schema_version, 6);
     assert_eq!(pack.meta.realm, "international");
 
     // GamePack CSD must contain ONLY canonical English (lang = None).
@@ -109,6 +109,11 @@ fn m1_full_domains_and_referential_integrity() {
     assert!(pack.monster_levels[81].ally_life > 0);
     assert!(pack.monster_levels[81].minion_damage > 0.0);
     assert!(pack.monster_varieties.len() > 1_000);
+    assert!(
+        pack.monster_varieties
+            .iter()
+            .any(|m| !m.base_damage_ignores_attack_speed)
+    );
     assert!(pack.minion_level_scaling.len() >= 30);
 }
 

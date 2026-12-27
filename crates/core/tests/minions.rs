@@ -295,7 +295,8 @@ fn codex_minion_and_pack_validation_regressions() {
             name: "Test".into(),
             life_mult: 100,
             damage_mult: 100,
-            attack_speed_ms: 1000,
+            attack_speed_ms: 1500,
+            base_damage_ignores_attack_speed: false,
             attack_crit_bp: 500,
             resists: [i32::MAX, 1, 1, 0],
             granted_effects: vec![],
@@ -321,9 +322,11 @@ fn codex_minion_and_pack_validation_regressions() {
             active_minion: Some(("Metadata/Monsters/TestOverflow".into(), 20, 1)),
             ..Default::default()
         },
-        &[MinionElemResist, MinionDps],
+        &[MinionElemResist, MinionAvgHit, MinionDps],
     );
     assert!(r_ov.complete);
+    approx(r_ov.metrics[&MinionAvgHit], 75.);
+    approx(r_ov.metrics[&MinionDps], 50.);
     assert!(r_ov.metrics[&MinionElemResist].is_finite());
 
     for (m_id, sk_idx, want_reason) in [
@@ -713,9 +716,7 @@ fn codex_minion_and_pack_validation_regressions() {
             )
         };
 
-    // Codex f150f322 #2: Player-only `SupportLightningMasteryPlayer` must boost `LightningBoltPlayer`
-    //                    WITHOUT leaking +1 level to non-Lightning `SkeletonArcher`, identically
-    //                    across both `linked_supports` and `supports`.
+    // Lightning Mastery only affects the bolt. The archer's base damage is per hit.
     let base_lm = BuildSpec {
         skill_level: Some(("LightningBoltPlayer".into(), 20)),
         active_minion: Some((SKELETON_ARCHER.into(), 20, 1)),
@@ -726,17 +727,18 @@ fn codex_minion_and_pack_validation_regressions() {
         "SupportLightningMasteryPlayer",
         "sup:lm",
         "supported_lightning_skill_gem_level_+",
-        &[CombinedDps, MinionDps],
+        &[CombinedDps, MinionAvgHit, MinionAps, MinionDps],
     );
     assert!(r_linked.complete && r_sup.complete);
     approx(r_linked.metrics[&CombinedDps], r_sup.metrics[&CombinedDps]);
     assert!((r_linked.metrics[&CombinedDps] - 397.647_058_8).abs() < 1e-4);
-    approx(r_linked.metrics[&MinionDps], 234.6);
-    approx(r_sup.metrics[&MinionDps], 234.6);
+    for r in [r_linked, r_sup] {
+        approx(r.metrics[&MinionAvgHit], 234.6);
+        approx(1. / r.metrics[&MinionAps], 1.5);
+        approx(r.metrics[&MinionDps], 156.4);
+    }
 
-    // Codex a77816b8 #2: `SupportMinionMasteryPlayer` (+1 minion gem level) on summoning gem
-    //                    `VerisiumManifestationPlayer Lv20` propagates +1 to summoned minion
-    //                    across BOTH `linked_supports` and `supports` (matching Lv21 direct).
+    // Minion Mastery on the summoning gem raises the archer to level 21.
     let base_mm = BuildSpec {
         level: 50,
         class_name: "Witch".into(),
@@ -753,13 +755,15 @@ fn codex_minion_and_pack_validation_regressions() {
         "SupportMinionMasteryPlayer",
         "sup:mm",
         "supported_minion_skill_gem_level_+",
-        &[MinionDps, MinionMaxLife],
+        &[MinionAvgHit, MinionAps, MinionDps, MinionMaxLife],
     );
-    assert!(r_mm_linked.complete && r_mm_sup.complete);
-    approx(r_mm_linked.metrics[&MinionDps], 277.725);
-    approx(r_mm_linked.metrics[&MinionMaxLife], 1489.4);
-    approx(r_mm_sup.metrics[&MinionDps], 277.725);
-    approx(r_mm_sup.metrics[&MinionMaxLife], 1489.4);
+    for r in [r_mm_linked, r_mm_sup] {
+        assert!(r.complete);
+        approx(r.metrics[&MinionAvgHit], 277.725);
+        approx(1. / r.metrics[&MinionAps], 1.5);
+        approx(r.metrics[&MinionDps], 185.15);
+        approx(r.metrics[&MinionMaxLife], 1489.4);
+    }
 }
 
 #[test]

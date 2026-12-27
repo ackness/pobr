@@ -133,7 +133,6 @@ pub struct MonsterLevelRecord {
 
 /// Monster variety metadata compiled from `MonsterVarieties` + `MonsterTypes` + `MonsterResistances`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(default)]
 pub struct MonsterVarietyRecord {
     pub id: String,
     pub name: String,
@@ -141,7 +140,8 @@ pub struct MonsterVarietyRecord {
     pub life_mult: i32,
     pub attack_speed_ms: i32,
     pub attack_crit_bp: i32,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub base_damage_ignores_attack_speed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_effects: Vec<String>,
     pub resists: [i32; 4],
 }

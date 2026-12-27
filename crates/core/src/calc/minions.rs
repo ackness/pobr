@@ -57,10 +57,18 @@ impl MinionSpec {
         var: &crate::MonsterVarietyRecord,
         level: &crate::MonsterLevelRecord,
     ) -> Self {
+        let base_aps = crate::resolve::rate_from_ms(var.attack_speed_ms);
+        let damage = level.minion_damage.floor() * f64::from(var.damage_mult.max(0)) / 100.;
         Self {
+            // The type decides whether the native figure is per hit or per second.
+            base_damage: if var.base_damage_ignores_attack_speed {
+                damage
+            } else {
+                damage / base_aps
+            },
             base_life: f64::from(level.ally_life.max(0)) * (f64::from(var.life_mult.max(0)) / 100.),
             native_resists: var.resists,
-            base_aps: crate::resolve::rate_from_ms(var.attack_speed_ms),
+            base_aps,
             base_crit_pct: f64::from(var.attack_crit_bp) / 100.,
             ..Self::default()
         }
@@ -94,7 +102,7 @@ impl MinionSpec {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MinionSummary {
-    pub dps: f64,
+    pub avg_hit: f64,
     pub max_life: f64,
     pub aps: f64,
     pub elem_resist: f64,
@@ -258,7 +266,7 @@ pub(super) fn evaluate_minion(
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
     let rage_regen = mv.eval(ModKey::RageRegen, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
-        dps: avg_hit * aps,
+        avg_hit,
         max_life,
         aps,
         elem_resist: m.elemental_resistance(mv, actor),

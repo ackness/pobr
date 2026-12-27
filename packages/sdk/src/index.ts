@@ -51,6 +51,7 @@ export type MetricId =
   | "ally_in_presence_bonus_damage"
   | "ally_out_of_presence_bonus_damage"
   | "minion_dps"
+  | "minion_avg_hit"
   | "minion_max_life"
   | "minion_aps"
   | "minion_elem_resist"

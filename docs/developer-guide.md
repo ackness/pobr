@@ -4,7 +4,7 @@
 
 Run commands from the repository root with mise and rustup. [`rust-toolchain.toml`](../rust-toolchain.toml) pins Rust, rustfmt, Clippy and the WASM target. Build `./target/debug/pobr` with `mise exec -- cargo build --locked -p pobr` or [try a session](#try-a-session) without game data.
 
-For native IDs, use a local ZIP from a RePoE `facts/*` release and its pinned SHA-256. The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. Rebuild the pack and engine together when adding a template. The CLI session reads one JSON request per line.
+For native IDs, use a local ZIP from a RePoE `facts/*` release and its pinned SHA-256. The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. Rebuild the pack and engine together when the schema changes. Game-pack v6 requires `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. The CLI session reads one JSON request per line.
 
 ```sh
 mise exec -- cargo run --locked -p pobr-pack -- \
