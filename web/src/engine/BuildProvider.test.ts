@@ -794,6 +794,10 @@ test("skill sets follow the calculated socket and preserve unlisted imports unti
   ]);
   await app.select("7");
   expect(tabs.a.build.skill_set_index).toBe(7);
+  await edit(tabs.a.setMainSkill, "Multi", 14);
+  expect(picker()!.value).toBe("7");
+  await edit(tabs.a.setMainSkill, "Single");
+  expect(tabs.a.build.skill_set_index ?? 0).toBe(0);
 
   await edit(tabs.a.importBuildCode, "opaque-pob-code");
   expect(picker()!.value).toBe("42");
