@@ -236,11 +236,12 @@ pub(super) fn evaluate_minion(
         (base_crit_pct.max(0.0) * mv.mult(ModKey::CritChance, base_ctx) / 100.0).clamp(0.0, 1.0)
     };
     let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0 + local_cm) / 100.0).max(1.0);
-    let crit_factor = if build.scenario.apply_crit_average && crit_chance > 0.0 {
-        1.0 + crit_chance * (crit_mult - 1.0)
-    } else {
-        1.0
-    };
+    let (mut dealt, ..) = super::hit::DamageTaken::new(
+        crit_chance,
+        crit_mult,
+        0.,
+        build.scenario.apply_crit_average,
+    );
     let no_mit = !use_squire_w && m.base_damages.is_none() && m.damage_type.is_none();
     let mut base_dmgs = [0.0_f64; 5];
     if !m.deals_no_damage {
@@ -253,7 +254,6 @@ pub(super) fn evaluate_minion(
     let post_dmgs = mv.conversions(base_ctx, true).map_or(base_dmgs, |table| {
         super::hit::apply_conversion_and_gain(base_dmgs, &table)
     });
-    let mut avg_hit = 0.0_f64;
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);
         let base = post_dmgs[dt.idx()];
@@ -267,24 +267,25 @@ pub(super) fn evaluate_minion(
         {
             continue;
         }
-        let pre_mit = base
-            * mv.mult(ModKey::Damage, ctx)
-            * crit_factor
-            * order.filter(|_| pack).map_or(1., |o| o.damage);
-        let mit = if no_mit {
-            1.0
+        let amount =
+            base * mv.mult(ModKey::Damage, ctx) * order.filter(|_| pack).map_or(1., |o| o.damage);
+        if no_mit {
+            dealt.settle(dt, ev, ctx, |m, _| amount * m);
         } else if dt == DamageType::Physical {
-            let pdr = snap.enemy_pdr(pre_mit);
-            (1.0 - pdr) * (1.0 - build.scenario.enemy_resists[0].clamp(-200.0, 90.0) / 100.0)
+            let phys = 1. - build.scenario.enemy_resists[0].clamp(-200., 90.) / 100.;
+            dealt.settle(dt, ev, ctx, |m, _| {
+                amount * m * (1. - snap.enemy_pdr(amount * m)) * phys
+            });
         } else {
-            let pen = mv.base(ModKey::Penetration, ctx) + local_pen[dt.idx()];
             let player = actors.mods.view(TargetSel::Player, &msnap);
             let res = player.target_resist(ev, build, base_ctx, dt);
-            let r = super::hit::apply_penetration_floor(res, pen, 0.);
-            (1.0 - r / 100.0).max(0.0)
-        };
-        avg_hit += (pre_mit * mit * ev.mult(ModKey::EnemyDamageTaken, ctx)).max(0.0);
+            let (normal, critical) = mv.resist_multipliers(ctx, dt, res, local_pen[dt.idx()]);
+            dealt.settle(dt, ev, ctx, |m, crit| {
+                amount * m * if crit { critical } else { normal }
+            });
+        }
     }
+    let avg_hit = dealt.expected(|v| v.iter().sum());
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
     if aps > 0.0

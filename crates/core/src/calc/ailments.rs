@@ -441,8 +441,7 @@ pub(super) fn compute_ailments_dot(
                     shock_terms,
                 ))
             };
-            let normal = (1. - q) * shock_chance(1.);
-            let critical = q * shock_chance(h.hit.crit_mult);
+            let [normal, critical] = h.hit.dealt.chances(shock_chance);
             let ch = normal + critical;
             shk_ch = shk_ch.max(ch);
             if ch > 0. {

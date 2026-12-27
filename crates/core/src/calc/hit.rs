@@ -4,22 +4,94 @@
 
 use super::{DamageType, FlagId as F, ModKey as K, TagMask as T};
 
-/// Keep crit outcomes separate when the recipient imposes a per-hit threshold or cap.
-#[derive(Debug, Clone, Copy, Default)]
+/// Keep separate damage vectors until armour and per-hit recovery caps have been applied.
+#[derive(Debug, Clone, Default)]
+struct Roll {
+    weight: f64,
+    critical: Option<f64>,
+    hit: [f64; 5],
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct DamageTaken {
-    pub normal: [f64; 5],
-    pub critical: [f64; 5],
-    pub crit: f64,
+    first: [Roll; 2],
+    retries: Vec<Roll>,
 }
 
 impl DamageTaken {
-    pub(super) fn expected(&self, f: impl Fn([f64; 5]) -> f64) -> f64 {
-        let normal = f(self.normal);
-        if self.crit == 0. {
-            normal
-        } else {
-            normal * (1. - self.crit) + f(self.critical) * self.crit
+    pub(super) fn new(chance: f64, mult: f64, loss: f64, average: bool) -> (Self, f64, f64) {
+        let roll = |weight, critical| Roll {
+            weight,
+            critical,
+            hit: [0.; 5],
+        };
+        let mut result = Self {
+            first: [roll(1. - chance, None), roll(chance, Some(mult))],
+            retries: Vec::new(),
+        };
+        let mut stats = (chance, mult);
+        if chance > 0. && loss > 0. {
+            // Each failure removes another share of the original bonus. The remaining
+            // probability still counts as a critical hit after the bonus is exhausted.
+            let mut left = 1. - chance;
+            let mut bonus = chance * (mult - 1.);
+            let mut remaining = 100. - loss;
+            while remaining > 0. && left > 0. {
+                let extra = (mult - 1.) * remaining / 100.;
+                let weight = chance * left;
+                result.retries.push(roll(weight, Some(1. + extra)));
+                bonus += weight * extra;
+                left -= weight;
+                remaining -= loss;
+            }
+            result.first[0] = roll(left, Some(1.));
+            stats = (1., 1. + bonus);
         }
+        if !average {
+            result.first = [roll(1., None), Roll::default()];
+            result.retries.clear();
+        }
+        (result, stats.0, stats.1)
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        dt: DamageType,
+        enemy: super::ModView<'_>,
+        ctx: T,
+        f: impl Fn(f64, bool) -> f64,
+    ) {
+        let crit = std::cell::LazyCell::new(|| enemy.mult(K::EnemyDamageTaken, ctx | T::CRITICAL));
+        let normal = enemy.mult(K::EnemyDamageTaken, ctx);
+        for roll in self.first.iter_mut().chain(&mut self.retries) {
+            if roll.weight > 0. {
+                let damage = match roll.critical {
+                    Some(m) => f(m, true) * *crit,
+                    None => f(1., false) * normal,
+                };
+                roll.hit[dt.idx()] = damage.max(0.);
+            }
+        }
+    }
+
+    fn rolls(&self) -> impl Iterator<Item = &Roll> {
+        self.first
+            .iter()
+            .chain(&self.retries)
+            .filter(|r| r.weight > 0.)
+    }
+
+    pub(super) fn expected(&self, f: impl Fn([f64; 5]) -> f64) -> f64 {
+        self.rolls().map(|r| r.weight * f(r.hit)).sum()
+    }
+
+    pub(super) fn chances(&self, f: impl Fn(f64) -> f64) -> [f64; 2] {
+        let mut chances = [0.; 2];
+        for roll in self.rolls() {
+            chances[usize::from(roll.critical.is_some())] +=
+                roll.weight * f(roll.critical.unwrap_or(1.));
+        }
+        chances
     }
 }
 
@@ -70,7 +142,7 @@ impl super::ModView<'_> {
         self,
         ctx: T,
         hand: &super::SettledWeapon,
-        dealt: DamageTaken,
+        dealt: &DamageTaken,
         row: &mut std::collections::BTreeMap<String, f64>,
     ) {
         if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
@@ -157,7 +229,7 @@ pub(crate) struct ConversionTable {
 }
 
 /// Output of resolving a single 5-element hit prior to action-rate multiplication.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ResolvedHit {
     pub avg_hit: f64,
     pub(super) dealt: DamageTaken,

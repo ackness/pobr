@@ -128,7 +128,7 @@ impl BuffInput {
             let mut project = |hand: &SettledWeapon, mult: f64| {
                 let ctx = tags | weapon_context(build, hand.slot);
                 let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
-                p.on_damage(ctx, hand, hit.dealt, row);
+                p.on_damage(ctx, hand, &hit.dealt, row);
                 let name = if hand.slot == SlotKind::WeaponOff {
                     "off_hand_avg_hit"
                 } else {

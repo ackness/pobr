@@ -341,9 +341,68 @@ fn leech_caps_each_crit_outcome_and_never_uses_attack_modifiers_for_spells() {
         ..Default::default()
     });
     b.scenario.apply_crit_average = true;
-    let r = assert_metrics(b, [(MainHandAvgHit, 45000.)]);
+    let r = assert_metrics(b.clone(), [(MainHandAvgHit, 45000.)]);
     approx(r.skill_use["unresisted_es_leech"], 35000. * 0.2);
     assert!(!r.skill_use.contains_key("unresisted_life_leech"));
+    add_stat(&mut b, "force", INEVITABLE, -50.);
+    // The second roll has half bonus, later successes remain critical at zero bonus.
+    let r = assert_metrics(
+        b,
+        [
+            (MainHandAvgHit, 48750.),
+            (CritChance, 1.),
+            (CritMult, 1.625),
+        ],
+    );
+    approx(r.skill_use["unresisted_es_leech"], 37500. * 0.2);
+}
+
+const INEVITABLE: &str =
+    "oracle_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll";
+
+#[test]
+fn critical_rolls_pass_through_armour_before_averaging() {
+    let mut b = physical_with(
+        100.,
+        "oracle",
+        &[
+            (INEVITABLE, -50.),
+            ("marked_enemy_critical_hit_damage_taken_+%", 20.),
+        ],
+    );
+    b.scenario.apply_crit_average = true;
+    b.scenario.enemy_armour = Some(1000.);
+    b.scenario.conditions.insert(ConditionKey::EnemyMarked);
+    let armour = |d: f64| d * d / (d + 100.);
+    let normal = armour(100.);
+    let crit = armour(200.) * 1.2;
+    let forced = 0.5 * crit + 0.25 * (armour(150.) + normal) * 1.2;
+    for (pct, chance, hit) in [(0., 0., normal), (100., 1., crit), (50., 1., forced)] {
+        b.weapons[0].base_crit_pct = pct;
+        assert_metrics(b.clone(), [(MainHandAvgHit, hit), (CritChance, chance)]);
+    }
+    b.minion = Some(pobr_core::MinionSpec {
+        base_damage: 100.,
+        base_aps: 1.,
+        base_crit_pct: 50.,
+        damage_type: Some(DamageType::Physical),
+        ..Default::default()
+    });
+    add_stat(
+        &mut b,
+        "fixed",
+        "critical_strike_chance_cannot_be_rerolled",
+        1.,
+    );
+    let expected = 0.5 * (crit + normal);
+    assert_metrics(
+        b,
+        [
+            (MainHandAvgHit, expected),
+            (CritChance, 0.5),
+            (MinionDps, expected),
+        ],
+    );
 }
 
 #[test]

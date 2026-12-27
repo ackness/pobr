@@ -1210,6 +1210,7 @@ fn stage2_actor_inputs(
                             _ => true,
                         }
                     }
+                    ModKey::RerollCritLoss => (1.0..=100.0).contains(&-slot_v(0)),
                     ModKey::Flag(FlagId::CannotConsumeInfusion) => {
                         is_src
                             && slot_v(0) == 1.
@@ -1826,6 +1827,7 @@ fn resolve_5elem_hit(
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
     let guaranteed = is_spell || local.is_none() && build.deals_no_hit_damage;
     let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
+    let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
     } else {
@@ -1835,17 +1837,28 @@ fn resolve_5elem_hit(
             .var(ScenarioVar::CriticalWeaknessStacks)
             .clamp(0.0, 10.0);
         let chance = ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.);
-        if snap.impact.diamond {
+        if snap.impact.diamond && reroll {
             chance * (2. - chance)
         } else {
             chance
         }
     };
-    let mut dealt = hit::DamageTaken::default();
-    if build.scenario.apply_crit_average {
-        dealt.crit = pre_crit;
-    }
-    let crit_factor = 1. + dealt.crit * (crit_mult - 1.);
+    let loss = if reroll {
+        p.entries(ModKey::RerollCritLoss, skill_ctx)
+            .map(|m| m.val)
+            .reduce(f64::min)
+            .unwrap_or_default()
+    } else {
+        0.
+    };
+    let average = build.scenario.apply_crit_average;
+    let (mut dealt, crit_chance, crit_mult) =
+        hit::DamageTaken::new(pre_crit, crit_mult, loss, average);
+    let crit_factor = if average {
+        1. + crit_chance * (crit_mult - 1.)
+    } else {
+        1.
+    };
     let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();
@@ -1877,23 +1890,20 @@ fn resolve_5elem_hit(
         if local.is_none() && build.deals_no_hit_damage {
             continue;
         }
-        let dt_taken_mult = e.mult(ModKey::EnemyDamageTaken, dt_ctx);
-        let (normal, critical) = if dt == DamageType::Physical {
-            let phys_res = 1.0 - build.scenario.enemy_resists[i].clamp(-200.0, 90.0) / 100.0;
-            let ign_pdr = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
-            // Unscalable damage joins the same armour check after attack scaling.
-            let mitigate = |hit: f64| {
-                let v = hit + hand.unscalable_phys;
-                v * (1. - snap.enemy_pdr(v) * (1. - ign_pdr)) * phys_res
-            };
-            (mitigate(hit_scaled), mitigate(hit_scaled * crit_mult))
+        if dt == DamageType::Physical {
+            let phys_res = 1. - build.scenario.enemy_resists[i].clamp(-200., 90.) / 100.;
+            let ignore = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.) / 100.).clamp(0., 1.);
+            dealt.settle(dt, e, dt_ctx, |mult, _| {
+                let v = hit_scaled * mult + hand.unscalable_phys;
+                v * (1. - snap.enemy_pdr(v) * (1. - ignore)) * phys_res
+            });
         } else {
             let res = p.target_resist(e, build, skill_ctx, dt);
             let (normal, critical) = p.resist_multipliers(dt_ctx, dt, res, hand.lw.pen[i]);
-            (hit_scaled * normal, hit_scaled * crit_mult * critical)
-        };
-        dealt.normal[i] = (normal * dt_taken_mult).max(0.);
-        dealt.critical[i] = (critical * dt_taken_mult).max(0.);
+            dealt.settle(dt, e, dt_ctx, |mult, crit| {
+                hit_scaled * mult * if crit { critical } else { normal }
+            });
+        }
     }
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
@@ -1905,7 +1915,7 @@ fn resolve_5elem_hit(
         damaging_min,
         damaging_max,
         hit_chance,
-        crit_chance: pre_crit * hit_chance,
+        crit_chance: crit_chance * hit_chance,
         crit_mult,
     }
 }
@@ -1937,7 +1947,7 @@ fn stage3_hand_hits(
     let mut eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, (!is_spell).then_some(w.slot));
         let hit = resolve_5elem_hit(build, actors, snap, w, ctx, mult, None);
-        p.on_damage(ctx, w, hit.dealt, row);
+        p.on_damage(ctx, w, &hit.dealt, row);
         HandHit {
             slot: w.slot,
             hit,

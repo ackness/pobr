@@ -80,6 +80,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("active_skill_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
         ("damage_+%_with_two_handed_weapons", K::Damage, INC, TM::ATTACK | TM::TWO_HAND),
         ("critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
+        ("oracle_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::NONE),
+        ("attack_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::ATTACK),
         ("accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
         ("ailment_chance_+%", K::AilmentChance, INC, TM::NONE),
         ("block_chance_+%", K::BlockChance, INC, TM::NONE),
@@ -342,6 +344,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("body_armour_grants_base_armour_applies_to_chaos_damage", F::ArmourAppliesToChaos),
         ("lightning_resistance_does_not_apply_to_lighting_damage", F::NoLightningResForLightning),
         ("crits_have_culling_strike", F::CritCullingStrike),
+        ("critical_strike_chance_cannot_be_rerolled", F::CannotRerollCrit),
         ("you_count_as_full_mana_while_on_low_mana", F::FullManaOnLowMana),
         ("abyssal_wasting_on_hit", F::WastingOnHit),
         ("collect_all_remnants_in_presence_when_losing_stealth", F::CollectOnStealthBreak),
@@ -507,6 +510,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
         ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursed),
         ("marked_enemy_damage_taken_+%", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyMarked),
+        ("marked_enemy_critical_hit_damage_taken_+%", K::EnemyDamageTaken, INC, TM::CRITICAL, C::EnemyMarked),
     ])?;
     Ok(())
 }
