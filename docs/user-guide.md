@@ -100,7 +100,7 @@ Dual-wield critical chance and multiplier show the mean across hands. Each hand 
 
 For Cadiro’s Gambit, select one observed arrow. In patch 1.0, Crescendo adds six chains and Diamond rolls critical hit chance twice, keeping the better roll. Neither the distribution of arrow types nor damage from possible return hits is assumed. The coverage ledger links directly to the missing selection.
 
-In **Config**, select the Mark currently on the target. For Freezing Mark and Voltaic Mark, enter the seconds since activation to inspect the separate damage buff. Leave the time blank if it never triggered or you reapplied the Mark. An active Mark can coexist with its buff on the first activation with Eternal Mark. A generic **Marked** target does not identify a skill.
+In **Config**, select the Mark currently on the target. For Freezing Mark and Voltaic Mark, enter the seconds since activation to inspect the separate damage buff. Leave the time blank if it never triggered or you reapplied the Mark. An active Mark can coexist with its buff on the first activation with Eternal Mark. For Predator’s Mark from Pounce, enter the number of the target’s enemies within 6 metres of it. Socketing another Mark replaces the built-in one. A generic **Marked** target does not identify a skill.
 
 For **Charged Shots**, leave the shot number at zero to average the extra damage and mana recovery over one cycle. Enter a shot number starting at 1 for an individual attack. The first tier refunds mana after payment. The cost shown remains the amount needed up front.
 

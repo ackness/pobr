@@ -11,7 +11,7 @@ const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
-    (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.elemental_mark())
+    (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
         && ![
             "Instant",
             "FixedCastTime",

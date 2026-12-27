@@ -411,6 +411,7 @@ pub enum ScenarioVar {
     SocketedRunes,
     SocketedIdols,
     NearbyEnemies,
+    MarkedTargetEnemies,
     NearbyRareOrUniqueEnemies,
     NearbySecondaryEnemies,
     CorruptedItems,

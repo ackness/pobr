@@ -256,10 +256,21 @@ impl BuildMeta {
                     .push((gem.skill_id.clone(), gem.level, others));
             }
 
+            // A socketed skill replaces a meta gem's default secondary effect.
+            let secondary = active().nth(1).is_none()
+                && active().next().is_some_and(|gem| {
+                    pack.is_some_and(|p| {
+                        p.primary_skill_set(&gem.skill_id)
+                            .and_then(|set| p.secondary_effect(set))
+                            .is_some()
+                    })
+                });
             let mut buffs = Vec::new();
             for gem in active() {
                 let id = &gem.skill_id;
-                if skip == Some(id) || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode") {
+                if skip == Some(id) && !secondary
+                    || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode")
+                {
                     continue;
                 }
                 b.has_squire |= id == "SquireCompanionPlayer";
@@ -278,7 +289,7 @@ impl BuildMeta {
                     continue;
                 };
                 let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
-                if set.is_buff(level, in_demon_form) {
+                if secondary || set.is_buff(level, in_demon_form) {
                     if let Some((host, _)) = b.meta_links.get(id)
                         && active().next().is_none_or(|g| g.skill_id != *host)
                     {
@@ -309,7 +320,7 @@ impl BuildMeta {
                     b.active_buff_qualities.push((id.clone(), gem.quality));
                 }
             }
-            if skip.is_none()
+            if (skip.is_none() || secondary)
                 && let Some(p) = pack
             {
                 for (si, link) in group.enabled(true).enumerate() {

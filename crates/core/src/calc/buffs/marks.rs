@@ -5,6 +5,8 @@ use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V, SkillStatSetRe
 pub(super) const GROUND: &str = "support_trigger_shocked_ground_on_mark_activate";
 const DURATION: &str = "base_secondary_skill_effect_duration";
 const LIMIT: &str = "number_of_marks_allowed_per_type";
+const PER_ENEMY: &str = "skill_wolf_mark_damage_taken_+%_per_nearby_enemy";
+const CAP: &str = "skill_wolf_mark_damage_taken_+%_cap";
 #[rustfmt::skip]
 const MARKS: [(&str, &str, D, V); 2] = [
     ("freezing_mark_damage_buff_damage_%_to_gain_as_cold", "freezing_mark_hit_damage_freeze_multiplier_+%_final", D::Cold, V::SecondsSinceFreezingMarkActivated),
@@ -12,9 +14,10 @@ const MARKS: [(&str, &str, D, V); 2] = [
 ];
 
 impl SkillStatSetRecord {
-    pub(crate) fn elemental_mark(&self) -> bool {
+    pub(crate) fn supported_mark(&self) -> bool {
         self.skill_types.iter().any(|t| t == "Mark")
-            && MARKS.iter().any(|&(id, ..)| self.constant(id) > 0.)
+            && (self.constant(PER_ENEMY) > 0.
+                || MARKS.iter().any(|&(id, ..)| self.constant(id) > 0.))
     }
 }
 
@@ -22,6 +25,7 @@ impl SkillStatSetRecord {
 pub(crate) struct Mark {
     pub leech: [f64; 2],
     pub armour_break: f64,
+    pub taken: f64,
     pub freeze: f64,
     pub electrocute: f64,
     retained: bool,
@@ -44,12 +48,22 @@ impl Mark {
     }
 }
 
+enum Effect {
+    Elemental {
+        clock: V,
+        kind: D,
+        gain: f64,
+        ms: f64,
+        buildup: f64,
+    },
+    Predator {
+        per: f64,
+        cap: f64,
+    },
+}
+
 pub(super) struct Activation {
-    clock: V,
-    kind: D,
-    gain: f64,
-    ms: f64,
-    buildup: f64,
+    effect: Effect,
     ground: Option<(f64, f64)>,
 }
 
@@ -69,26 +83,38 @@ impl Activation {
                 && ms > 0.)
                 .then_some((radius, ms))
         });
-        let (gain, buildup, kind, clock) =
-            MARKS.into_iter().find(|&(id, ..)| stats.contains_key(id))?;
-        let (pct, ms) = (*stats.get(buildup)?, *stats.get(DURATION)?);
-        if ms <= 0. || stats.get(LIMIT) != Some(&1.) {
+        if stats.get(LIMIT) != Some(&1.) {
             return None;
         }
-        for k in [buildup, DURATION, LIMIT] {
-            stats.remove(k);
-        }
+        let effect = if let (Some(&per), Some(&cap)) = (stats.get(PER_ENEMY), stats.get(CAP)) {
+            for id in [
+                PER_ENEMY,
+                CAP,
+                "triggerable_in_any_set",
+                "secondary_skill_triggered_by_primary_skill_of_gem",
+            ] {
+                stats.remove(id);
+            }
+            Effect::Predator { per, cap }
+        } else {
+            let (gain, buildup, kind, clock) =
+                MARKS.into_iter().find(|&(id, ..)| stats.contains_key(id))?;
+            let ms = stats.get(DURATION).copied().filter(|v| *v > 0.)?;
+            let buildup = stats.remove(buildup)?;
+            stats.remove(DURATION);
+            Effect::Elemental {
+                clock,
+                kind,
+                gain: stats.remove(gain)?,
+                ms,
+                buildup,
+            }
+        };
+        stats.remove(LIMIT);
         if ground.is_some() {
             stats.remove(GROUND);
         }
-        Some(Self {
-            ground,
-            clock,
-            kind,
-            gain: stats.remove(gain)?,
-            ms,
-            buildup: pct,
-        })
+        Some(Self { ground, effect })
     }
 }
 
@@ -105,7 +131,6 @@ impl BuffInput {
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
         let time = p.duration_mult(self.tags) / 1000.;
-        let duration = m.ms * time;
         if let Some((radius, ms)) = m.ground {
             use crate::TagMask as T;
             let tags = T::AREA | T::SPELL | T::TRIGGERED;
@@ -119,24 +144,38 @@ impl BuffInput {
             );
         }
         let mut mark = self.local.mark;
-        let buildup = (m.buildup * p.mult(K::MarkEffect, self.tags)).trunc();
-        if m.kind == D::Cold {
-            mark.freeze = buildup;
-        } else {
-            mark.electrocute = buildup;
-        }
-        // An older activation cannot belong to a newly applied mark.
-        let first = mark.retained && snap.within(m.clock, self.duration.unwrap_or_default() * time);
-        let triggered = snap.within(m.clock, duration) && (!active || first);
+        let scale = p.mult(K::MarkEffect, self.tags);
         row.insert("mark_activations".into(), 1. + f64::from(mark.retained));
-        row.insert("mark_buildup_pct".into(), buildup);
-        row.insert("mark_buff_seconds".into(), duration);
-        row.insert(
-            "mark_extra_damage_pct".into(),
-            if triggered { m.gain } else { 0. },
-        );
-        if triggered {
-            snap.gain_all_as[m.kind.idx()] += m.gain;
+        match m.effect {
+            Effect::Predator { per, cap } => {
+                if active && let Some(n) = snap.count(V::MarkedTargetEnemies) {
+                    mark.taken = ((per * n).min(cap) * scale).trunc();
+                }
+                row.insert("mark_damage_taken_pct".into(), mark.taken);
+            }
+            Effect::Elemental {
+                clock,
+                kind,
+                gain,
+                ms,
+                buildup,
+            } => {
+                let buildup = (buildup * scale).trunc();
+                if kind == D::Cold {
+                    mark.freeze = buildup;
+                } else {
+                    mark.electrocute = buildup;
+                }
+                // A new mark does not establish that an earlier one triggered.
+                let first =
+                    mark.retained && snap.within(clock, self.duration.unwrap_or_default() * time);
+                let triggered = snap.within(clock, ms * time) && (!active || first);
+                let extra = if triggered { gain } else { 0. };
+                row.insert("mark_buildup_pct".into(), buildup);
+                row.insert("mark_buff_seconds".into(), ms * time);
+                row.insert("mark_extra_damage_pct".into(), extra);
+                snap.gain_all_as[kind.idx()] += extra;
+            }
         }
         if active {
             snap.mark = mark;
@@ -152,17 +191,28 @@ pub(in crate::calc) fn validate(
 ) {
     use crate::resolve::UnsupLog;
     if let Some(id) = &sc.active_mark {
-        if buffs.iter().any(|b| b.id == *id && b.activation.is_some()) {
+        if let Some(m) = buffs
+            .iter()
+            .find(|b| b.id == *id)
+            .and_then(|b| b.activation.as_ref())
+        {
             snap.conditions.insert(C::EnemyMarked);
+            if matches!(m.effect, Effect::Predator { .. })
+                && snap.count(V::MarkedTargetEnemies).is_none()
+            {
+                issues.log0("scenario", id, V::MarkedTargetEnemies.missing());
+            }
         } else {
             issues.log0("scenario", id, "missing_mark_source");
         }
     }
     for (id, _, _, clock) in MARKS {
         if sc.vars.contains_key(&clock)
-            && !buffs
-                .iter()
-                .any(|b| b.activation.as_ref().is_some_and(|m| m.clock == clock))
+            && !buffs.iter().any(|b| {
+                b.activation.as_ref().is_some_and(
+                    |m| matches!(m.effect, Effect::Elemental { clock: c, .. } if c == clock),
+                )
+            })
         {
             issues.log0("scenario", id, "missing_mark_source");
         }

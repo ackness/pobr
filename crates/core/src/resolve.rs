@@ -2096,7 +2096,8 @@ impl<'a> ResolveCtx<'a> {
             let sets: Vec<_> = sups.values().copied().collect();
             let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
             let minion = buff.pack_member.is_some();
-            if minion || owner.effect_id != buff.effect_id {
+            let granted_mark = owner.effect_id != buff.effect_id && buff.supported_mark();
+            if minion || owner.effect_id != buff.effect_id && !granted_mark {
                 let types = if minion {
                     &buff.minion_skill_types
                 } else {
@@ -2115,6 +2116,10 @@ impl<'a> ResolveCtx<'a> {
             bonus.local = LocalBonuses::linked(&sets, &eligible, pack);
             let distance = self.out.scenario.enemy_distance.is_some();
             for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
+                // Only links applicable to the mark affect this projection of the attack.
+                if granted_mark && !eligible {
+                    continue;
+                }
                 let instance = format!("buff_support:{bf}:{sup}");
                 let level = pack.skill_level_slice(sup, 0).first();
                 let mut slots = collect_skill_slots(set, level);

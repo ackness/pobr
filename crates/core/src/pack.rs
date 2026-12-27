@@ -188,7 +188,7 @@ impl SkillStatSetRecord {
         }
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
         self.empowering_cry()
-            || self.elemental_mark()
+            || self.supported_mark()
             || has("CreatesPackCompanion")
             || has("Herald")
             || has("AppliesCurse")
@@ -228,7 +228,7 @@ impl SkillStatSetRecord {
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
         self.pack_member.is_some()
             || self.empowering_cry()
-            || self.elemental_mark()
+            || self.supported_mark()
             || has("Buff") && has("Banner") && !has("Hit")
             || has("Herald")
             || self.persistent_buff()
@@ -473,7 +473,16 @@ impl GamePack {
         &rest[..rest.partition_point(|s| s.effect_id == id)]
     }
 
-    /// Reservation and placement belong to one gem. Keep the reservation ID on the build.
+    /// A mark granted by a hit skill is replaced when another mark is socketed.
+    pub fn secondary_effect(&self, owner: &SkillStatSetRecord) -> Option<&SkillStatSetRecord> {
+        owner
+            .additional_granted_effects
+            .iter()
+            .filter_map(|id| self.primary_skill_set(id))
+            .find(|s| s.supported_mark())
+    }
+
+    /// Keep the socketed gem as the owner of its granted effect.
     pub(crate) fn buff_set(
         &self,
         effect_id: &str,
@@ -486,7 +495,7 @@ impl GamePack {
         {
             return Some((owner, set));
         }
-        Some((owner, owner))
+        Some((owner, self.secondary_effect(owner).unwrap_or(owner)))
     }
 
     pub fn monster_level(&self, level: u16) -> Option<&MonsterLevelRecord> {

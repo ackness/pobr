@@ -3657,6 +3657,43 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
 }
 
 #[test]
+fn predator_mark_counts_the_targets_enemies_only_without_a_socketed_mark() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let wolf = "WolfPouncePlayer";
+    let project = |other: &str| {
+        let group = supported_gems(wolf, Some(20), "SupportEternalMarkPlayer") + other;
+        let skills = skill_set_xml(1, &[SPARK_GEM, &group]);
+        import_xml(&build_xml(80, "Druid", &[&skills]), &pack, &dec).build
+    };
+    let b = project("");
+    assert_eq!(b.active_buffs, [level_20(wolf)]);
+    assert_eq!(
+        project(&gem_xml("FreezingMarkPlayer", 20)).active_buffs,
+        [level_20("FreezingMarkPlayer")]
+    );
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let mut shot = common::physical(100.);
+    shot.active_buffs = b.active_buffs;
+    shot.active_buff_qualities = b.active_buff_qualities;
+    shot.active_buff_supports = b.active_buff_supports;
+    set_var(&mut shot, ScenarioVar::NearbyEnemies, 15.);
+    approx(run(shot.clone()).metrics[&MainHandAvgHit], 100.);
+    shot.scenario.active_mark = Some("WolfPounceMarkPlayer".into());
+    assert_reason(
+        &run(shot.clone()),
+        "missing_scenario_input:marked_target_enemies",
+    );
+    for (count, hit) in [(0., 100.), (8., 132.), (16., 160.)] {
+        set_var(&mut shot, ScenarioVar::MarkedTargetEnemies, count);
+        let r = run(shot.clone());
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], hit);
+    }
+}
+
+#[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let Some((pack, dec)) = load_pack() else {
         return;

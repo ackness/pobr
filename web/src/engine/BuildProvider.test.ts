@@ -340,6 +340,7 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
       { id: "Curse", name: "Curse", color: 3, is_curse: true },
       { id: "Aura", name: "Aura", color: 3, types: ["IsBlasphemy"] },
       { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"] },
+      { id: "Pounce", name: "Pounce", color: 2, secondary_effect: "Predator" },
     ],
   });
   const groups = [hand, host];
@@ -353,6 +354,11 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   const enabled = applySkillGroupToBuild(next, cast, index);
   expect(enabled.trigger_group).toEqual({ owner: ["Cast", 19], quality: 10, others: [["First", 12]] });
   expect(applySkillGroupToBuild(enabled, hand, index).trigger_group).toBeUndefined();
+  const wolf = { ...host, gems: [gem("Pounce", 18, 20)] };
+  const buff = (group: ParsedSkillGroup, set = 1) => syncSkillGroups({}, [group], [wolf, group], index, set);
+  expect(buff(wolf).active_buff_qualities).toEqual([["Pounce", 20]]);
+  expect(buff(wolf, 2).active_buffs).toEqual([]);
+  expect(buff({ ...wolf, gems: [...wolf.gems, curse] }).active_buffs).toEqual([["Curse", 20]]);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {

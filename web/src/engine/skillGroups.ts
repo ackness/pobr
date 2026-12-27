@@ -18,7 +18,8 @@ function groupEffects(group: Group, catalog: CatalogIndex | null) {
   const gems = group?.enabled ? group.gems.filter((g) => g.enabled && g.skillId) : [];
   const active = gems.filter((g) => !g.isSupport);
   const links = gems.filter((g) => g.isSupport).map((g) => g.skillId);
-  const buffs = active.filter((g) => isBuffLikeSkill(g.skillId, catalog));
+  const buffs = active.filter((g) => isBuffLikeSkill(g.skillId, catalog) ||
+    (active.length === 1 && catalog?.skillById.get(g.skillId)?.secondary_effect));
   // A meta gem can own the reservation even when its socketed curses own the buffs.
   const owner = active[0];
   const reservation: Reservation | undefined = owner && links.some((id) => catalog?.skillById.get(id)?.reserves_life)

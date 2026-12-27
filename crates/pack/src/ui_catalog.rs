@@ -87,6 +87,8 @@ pub struct UiSkillEntry {
     pub is_support: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub additional_granted_effects: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_effect: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub reserves_life: bool,
     pub color: u8,
@@ -402,6 +404,7 @@ pub(super) fn compile(
             stat_sets,
             is_support: ss.is_support,
             additional_granted_effects: ss.additional_granted_effects.clone(),
+            secondary_effect: pack.secondary_effect(ss).map(|s| s.effect_id.clone()),
             reserves_life: ss.life_reservation_per_spirit() > 0.0,
             color: gm.map_or(0, |g| g.colour),
             types: ss.skill_types.clone(),

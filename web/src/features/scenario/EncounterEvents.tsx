@@ -13,7 +13,7 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const issues = evalReport?.coverage_gate.unsupported;
   const needs = (field: string) => configField === field ||
     issues?.some((u) => u.reason === `missing_scenario_input:${field}`);
-  const marks = new Set(build.active_buffs?.map(([id]) => id)
+  const marks = new Set(build.active_buffs?.map(([id]) => catalog?.skillById.get(id)?.secondary_effect ?? id)
     .filter((id) => catalog?.skillById.get(id)?.types?.includes("Mark")));
   if (sc.active_mark) marks.add(sc.active_mark);
   const conflux = "ElementalConfluxPlayer";

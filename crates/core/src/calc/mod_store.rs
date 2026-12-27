@@ -258,6 +258,13 @@ impl StatSnapshot {
         }
     }
 
+    pub(super) fn count(&self, var: ScenarioVar) -> Option<f64> {
+        self.vars
+            .get(&var)
+            .copied()
+            .filter(|v| *v >= 0. && v.fract() == 0.)
+    }
+
     pub(super) fn ward_recovery(&self, amount: f64) -> f64 {
         if self.has_cond(ConditionKey::OnLeyline) {
             0.
@@ -708,7 +715,7 @@ impl<'a> ModView<'a> {
                     }
                 }
                 ModKey::EnemyDamageTaken => {
-                    inc += self.snap.intimidate_pct;
+                    inc += self.snap.intimidate_pct + self.snap.mark.taken;
                     if self.snap.has_cond(ConditionKey::EnemyShocked) {
                         inc += self
                             .snap
