@@ -205,6 +205,7 @@ pub enum ConditionKey {
     WhileMissingWard,
     NotHitRecently,
     BeenHitRecently,
+    LostGhostShroudRecently,
     BlockedRecently,
     AffectedByHerald,
     AffectedByHeraldAsh,

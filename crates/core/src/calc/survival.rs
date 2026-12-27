@@ -726,15 +726,12 @@ pub(super) fn evaluate_survival(
     let freeze_threshold = vu
         .eval(K::FreezeThreshold, TM::FREEZE, ailment_threshold)
         .max(0.0);
-    let es_regen = (if snap.has_cond(ConditionKey::BeenHitRecently) {
-        (evasion * vu.eval(K::EsRegenFromEvasion, TM::ES, 0.0) / 100.0).max(0.0)
-    } else {
-        0.0
-    }) + if vu.flag(F::ZealotsOath, none) {
-        net_life_per_second.max(0.)
-    } else {
-        0.0
-    };
+    let es_regen = (evasion * vu.eval(K::EsRegenFromEvasion, TM::ES, 0.) / 100.).max(0.)
+        + if vu.flag(F::ZealotsOath, none) {
+            net_life_per_second.max(0.)
+        } else {
+            0.0
+        };
     let curse_effect_on_self =
         100. * vu.mult_with_inc(K::CurseEffectOnSelf, none, if ground { -50. } else { 0. });
     let remnant_effect_mult = 100.0 * vu.mult(K::RemnantEffect, none);

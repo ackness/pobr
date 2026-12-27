@@ -2916,7 +2916,15 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         ..Default::default()
     };
     let session = |b: &BuildSpec| Session::open_with_pack(b.clone(), pack.clone()).unwrap();
+    b.base_evasion = 500.;
+    b.scenario.conditions.insert(ConditionKey::BeenHitRecently);
+    assert_eq!(session(&b).eval(&[EsRegen]).metrics[&EsRegen], 0.);
+    b.scenario
+        .conditions
+        .insert(ConditionKey::LostGhostShroudRecently);
     let metrics = &[
+        EsRegen,
+        Evasion,
         AreaOfEffect,
         SkillDuration,
         CombinedDps,
@@ -3024,6 +3032,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         (curse, "duration_seconds", 9.9),
         (plating, "duration_seconds", 10.8),
         (ghost, "interval_seconds", 10.1 / 1.4),
+        (ghost, "time_to_max_stacks_seconds", 3. * 10.1 / 1.4),
         (mana, "additional_remnant_chance_pct", 35.),
         (mana, "remnants_per_ailment_kill", 0.25 * 1.35),
         (mana, "ailment_crit_interval_seconds", 2.),
@@ -3033,6 +3042,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     ] {
         approx(r.buff_stats[skill][key], value);
     }
+    approx(r.metrics[&EsRegen], r.metrics[&Evasion] * 0.02);
     approx(r.metrics[&ManaRemnantGain], 281. * 1.45);
     let primary = linked.eval_patched(
         &[BuildPatch::AddSupport {
@@ -3150,7 +3160,10 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
             "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
         )],
         skip_base_implicits: true,
-        active_buffs: [ice, storm, frost].map(level_20).into(),
+        active_buffs: [ice, storm, frost, "WitheringPresencePlayer"]
+            .map(level_20)
+            .into(),
+        active_buff_qualities: [storm, frost].map(level_20).into(),
         ..Default::default()
     };
     b.scenario.enemy_resists[2] = 20.;
@@ -3179,6 +3192,15 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
     approx(r.buff_stats[ice][hit], 7.5 * 2.86 * 1.2 * 0.8);
     approx(r.buff_stats[storm][hit], 7.5 * 1.22 * (0.5 + 0.25 * 0.8));
     approx(r.buff_stats[frost][hit], 205. * 1.25 * 0.8);
+    approx(
+        r.buff_stats[frost]["time_to_max_stacks_seconds"],
+        6. * 0.725,
+    );
+    approx(r.buff_stats[storm]["storm_hits"], 5.);
+    assert_eq!(
+        r.buff_stats["WitheringPresencePlayer"]["peak_withered_stacks"],
+        5.
+    );
     approx(r.buff_stats[frost]["freeze_buildup"], 300.);
     approx(r.buff_stats[ice]["freeze_buildup"], 0.);
 }
@@ -3300,6 +3322,10 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     approx(blink["cooldown_uses"], 2.);
     approx(blink["cast_time_seconds"], 0.7 / 1.2);
     approx(blink["interval_seconds"], 3.5 / (1.5 * 0.6));
+    approx(
+        r.buff_stats["WindDancerPlayer"]["time_to_max_stacks_seconds"],
+        3. * 1.12,
+    );
     let wind = "TriggeredWindDancerPlayer";
     let row = &r.buff_stats[wind];
     approx(row["area_mult"], 435.);

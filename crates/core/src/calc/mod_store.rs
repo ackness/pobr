@@ -176,7 +176,7 @@ impl StatSnapshot {
     pub(crate) fn var(&self, var: ScenarioVar) -> f64 {
         let value = self.vars.get(&var).copied().unwrap_or_default();
         match var {
-            ScenarioVar::WitheredStacks => value.floor().clamp(0., 10.),
+            ScenarioVar::WitheredStacks => value.floor().clamp(0., super::WITHER_LIMIT),
             ScenarioVar::SacrificialFlames => value.floor().clamp(0., 3.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
@@ -254,6 +254,7 @@ impl StatSnapshot {
                 .iter()
                 .any(|&v| self.has_cond(C::Within(v, t))),
             C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
+            C::BeenHitRecently => has(cond) || has(C::LostGhostShroudRecently),
             C::HitEnemyRecently => has(cond) || has(C::MeleeHitRecently),
             C::StunnedEnemyRecently => {
                 has(cond)

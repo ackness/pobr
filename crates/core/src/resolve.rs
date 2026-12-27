@@ -82,13 +82,9 @@ const DIRECT_BUFF_STATS: &str = concat!(
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
     "skill_desired_amount_override|skill_specific_stat_description_mode|",
-    "wind_dancer_maximum_number_of_stages|scavenged_plating_maximum_stacks_display|",
     "base_cooldown_modifiable_repeat_interval_ms|",
     "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
-    "cooldown_recovery_modifiers_also_apply_to_repeat_interval|ghost_dance_max_stacks|",
-    "wind_dancer_stages_gained_every_x_ms|",
-    "herald_of_thunder_storm_max_hits|",
-    "base_deal_no_damage_over_time|maximum_number_of_arctic_armour_stationary_stacks|",
+    "cooldown_recovery_modifiers_also_apply_to_repeat_interval|base_deal_no_damage_over_time|",
     "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
     "skill_leylines_density_per_myriad|skill_leylines_minimum_distance_between_leyline_ground_units|",
     "skill_leylines_respawn_time_ms|skill_leylines_reveal_radius|",
@@ -107,8 +103,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "wild_beast_energy_per_hit|wild_beast_maximum_energy|",
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
     "base_cultural_banner_initial_spawned_object_count|cultural_standard_limit|",
-    "skill_withering_presence_frequency_ms|active_skill_ignite_proliferation_delay_ms|",
-    "flamewalker_ignite_proliferation_radius|base_active_skill_buff_stack_gain_frequency_ms|",
+    "active_skill_ignite_proliferation_delay_ms|flamewalker_ignite_proliferation_radius|",
     "active_skill_ignore_setting_aim_stance|",
     "base_osm_duration|empowered_barrage_maximum_cooldown_ms|empower_barrage_cooldown_%_of_attack_time|",
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
@@ -2358,20 +2353,6 @@ impl<'a> ResolveCtx<'a> {
             } else {
                 1.0
             };
-            for (sid, var) in [
-                ("wind_dancer_maximum_number_of_stages", V::WindDancerStacks),
-                (
-                    "scavenged_plating_maximum_stacks_display",
-                    V::ScavengedPlatingStacks,
-                ),
-            ] {
-                if let Some(&(_, val)) = ss.constant_stats.iter().find(|(k, _)| k == sid)
-                    && let Some(v) = self.out.scenario.vars.get_mut(&var)
-                {
-                    *v = v.clamp(0.0, val.max(0.0));
-                }
-            }
-
             let mut slots = Vec::new();
             let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
             // Only a valid, active parent can grant character-wide modifiers.
@@ -2447,6 +2428,7 @@ impl<'a> ResolveCtx<'a> {
             if let Some(input) =
                 BuffInput::new(ss, lv_rec, q, &mut all_stats, local, pack, self.registry)
             {
+                input.cap_stages(&mut self.out.scenario);
                 buffs.push(input);
             }
             if inactive_banner {

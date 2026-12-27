@@ -183,6 +183,7 @@ export const COMBAT_CONDS = [
   "guard_active",
   "not_hit_recently",
   "been_hit_recently",
+  "lost_ghost_shroud_recently",
   "blocked_recently",
   "killed_recently",
   "critical_kill",

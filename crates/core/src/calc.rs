@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+const WITHER_LIMIT: f64 = 10.;
+
 mod ailments;
 pub(crate) mod buffs;
 mod charges;
