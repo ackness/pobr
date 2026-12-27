@@ -1667,7 +1667,11 @@ fn resolve_5elem_hit(
             skill_ctx,
             (-6.0 + 6.0 * snap.level + dex_acc).max(0.0),
         );
-        hit::poe2_hit_chance(total_acc, build.scenario.enemy_evasion, always)
+        hit::poe2_hit_chance(
+            total_acc,
+            snap.enemy_rating(build.scenario.enemy_evasion),
+            always,
+        )
     };
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);

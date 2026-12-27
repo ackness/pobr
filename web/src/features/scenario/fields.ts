@@ -34,6 +34,11 @@ export const SCENARIO_VARS = [
   "blocks_last_ten_seconds",
   "seconds_since_enemy_entered_presence",
   "seconds_since_enemy_hit_you",
+  "seconds_since_hit_on_target",
+  "seconds_since_blinding_target",
+  "seconds_since_immobilising_target",
+  "seconds_since_stealth_broken",
+  "seconds_since_glory_skill",
   "seconds_since_es_recharge_start",
   "seconds_since_crit",
   "seconds_since_melee_hit",
@@ -68,6 +73,7 @@ export const SCENARIO_VARS = [
 
 export const ENEMY_FIELDS = [
   ["enemy_level", "scenario.enemyLevel"],
+  ["enemy_distance", "scenario.enemyDistance", 10],
   ["enemy_armour", "scenario.enemyArmour"],
   ["enemy_evasion", "scenario.enemyEvasion"],
   ["enemy_accuracy", "scenario.enemyAccuracy"],

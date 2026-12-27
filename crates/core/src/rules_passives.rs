@@ -217,6 +217,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("projectile_ailment_chance_+%", K::AilmentChance, INC, TM::PROJECTILE | TM::AILMENT),
         ("impale_magnitude_+%", K::Unmodeled, INC, TM::PHYS),
         ("blind_effect_+%", K::BlindEffect, INC, TM::BLIND),
+        ("blind_duration_+%", K::BuffDuration, INC, TM::BLIND),
+        ("abyssal_wasting_effect_+%", K::BuffEffect, INC, TM::WASTING),
         ("base_debuff_slow_magnitude_+%", K::SlowPotency, INC, TM::NONE),
         // Defences, thresholds, deflection, block, recovery, flasks, reservation, costs (Family 3)
         ("freeze_threshold_+%", K::FreezeThreshold, INC, TM::FREEZE),
@@ -328,13 +330,11 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("deadeye_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("movement_speed_penalty_+%_while_raising_shield", K::MovementPenalty, INC, TM::ACTIVE_BLOCK),
         ("marked_enemy_accuracy_rating_+%", K::Evasion, (M::Inc, U::NegatedPercent), TM::MARK),
-        ("enemies_you_blind_have_critical_strike_chance_+%", K::CritDamageReduction, (M::Base, U::NegatedPercent), TM::BLIND),
         ("defend_with_%_of_armour_against_critical_hits", K::CritDamageReduction, PERCENT, TM::NONE),
         ("attacks_chance_to_maim_on_hit_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM),
         ("skill_time_of_need_gain_x_life", K::LifeRegen, FLAT, TM::NONE),
         ("mana_remnants_mana_gain_per_globe", K::ManaRemnantGain, FLAT, TM::MANA),
         ("skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently", K::EsRegenFromEvasion, PER_MINUTE, TM::ES),
-        ("enemies_in_presence_lightning_resist_equal_to_yours", K::Flag(F::EnemyLightningResEqualsYours), FLAG, TM::LIGHTNING),
         ("hits_ignore_enemy_monster_physical_damage_reduction_%_chance", K::IgnorePhysDrChance, PERCENT, TM::PHYS),
         ("elemental_damage_reduction_%_from_evasion_rating", K::ChaosDrFromEvasion, PERCENT, TM::ELEM),
         ("chronomancer_damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE),
@@ -362,7 +362,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("elemental_penetration_can_go_down_to_override", K::Flag(F::ElemPenBelowZero), FLAG, TM::ELEM),
         ("chance_for_extra_damage_roll_%", K::ExtraDamageRollChance, PERCENT, TM::NONE),
         ("chance_for_extra_damage_roll_with_lightning_damage_%", K::ExtraDamageRollChance, PERCENT, TM::LIGHTNING),
-        ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::IgnoreEnemyRes), FLAG, TM::CHAOS),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Minion, &[
@@ -411,7 +410,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("lightning_resistance_does_not_apply_to_lighting_damage", F::NoLightningResForLightning),
         ("crits_have_culling_strike", F::CritCullingStrike),
         ("you_count_as_full_mana_while_on_low_mana", F::FullManaOnLowMana),
-        ("abyssal_wasting_also_blinds", F::BlindOnHit),
+        ("abyssal_wasting_on_hit", F::WastingOnHit),
     ];
     for (id, flag) in flags {
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
@@ -460,7 +459,16 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("maim_bleeding_enemies_on_hit_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM, C::EnemyBleeding),
         ("active_skill_knockback_distance_+%_final_while_dual_wielding", K::KnockbackDistance, MORE, TM::ATTACK, C::DualWielding),
         ("attack_damage_vs_bleeding_enemies_+%", K::Damage, INC, TM::ATTACK, C::EnemyBleeding),
-        ("critical_strike_chance_+%_vs_immobilised_enemies", K::CritChance, INC, TM::NONE, C::EnemyImmobilised),
+        ("enemies_in_presence_lightning_resist_equal_to_yours", K::Flag(F::EnemyLightningResEqualsYours), FLAG, TM::LIGHTNING, C::EnemyInPresence),
+        ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::IgnoreEnemyRes), FLAG, TM::CHAOS, C::EnemyInPresence),
+        ("enemies_in_presence_are_blinded", K::Flag(F::BlindOnHit), FLAG, TM::NONE, C::EnemyInPresence),
+        ("enemies_in_presence_life_regeneration_+%", K::EnemyLifeRegen, INC, TM::NONE, C::EnemyInPresence),
+        ("enemies_you_blind_have_critical_strike_chance_+%", K::EnemyCritChance, INC, TM::NONE, C::EnemyBlinded),
+        ("abyssal_wasting_also_blinds", K::Flag(F::BlindOnHit), FLAG, TM::NONE, C::EnemyWasting),
+        ("abyssal_wasting_also_hinders", K::Flag(F::EnemyHindered), FLAG, TM::NONE, C::EnemyWasting),
+        ("abyssal_wasting_also_prevents_enemies_from_applying_elemental_ailments", K::Flag(F::EnemyCannotInflictElementalAilments), FLAG, TM::NONE, C::EnemyWasting),
+        ("recover_%_maximum_life_on_killing_poisoned_enemy", K::LifeOnKillPct, PERCENT, TM::LIFE, C::EnemyPoisoned),
+        ("recover_X_mana_on_killing_blows_which_are_critical_hits", K::ManaOnKillFlat, FLAT, TM::MANA, C::CriticalKill),
         ("spell_damage_+%_while_you_have_arcane_surge", K::Damage, INC, TM::SPELL, C::ArcaneSurge),
         ("projectile_damage_+%_if_youve_dealt_melee_hit_recently", K::Damage, INC, TM::PROJECTILE, C::MeleeHitRecently),
         ("stun_threshold_+%_when_on_full_life", K::StunThreshold, INC, TM::NONE, C::OnFullLife),
@@ -530,12 +538,13 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
     reg.register_single(
         "enemies_in_presence_have_fire_resistance_%",
-        vec![m(
+        vec![mc(
             T::Enemy,
             K::EnemyResist,
             M::Base,
             U::PercentPoints,
             TM::FIRE,
+            C::EnemyInPresence,
         )],
     )?;
 

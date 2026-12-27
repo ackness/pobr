@@ -193,17 +193,19 @@ export function ScenarioPanel() {
 
         {showEnemyDetails ? (
           <div className="pt-2 border-t border-border space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {ENEMY_FIELDS.map(([field, label]) => (
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">
+              {ENEMY_FIELDS.map(([field, label, scale = 1]) => (
                 <label key={field} className="flex flex-col gap-1 text-xs text-muted">
                   <span>{t(label)}</span>
                   <Input
                     ref={focusField === field ? focusInput : undefined}
                     type="number"
-                    value={String(sc[field] ?? "")}
+                    step={1 / scale}
+                    value={sc[field] == null ? "" : String(sc[field] / scale)}
                     placeholder={field === "base_resistance_penalty" ? "0"
+                      : field === "enemy_distance" ? t("scenario.inPresence")
                       : t(sc.enemy_level ? "scenario.byLevel" : "scenario.unknownDrops")}
-                    onValueChange={(v) => updateScenario({ [field]: v === "" ? undefined : Number(v) })}
+                    onValueChange={(v) => updateScenario({ [field]: v === "" ? undefined : Number(v) * scale })}
                   />
                 </label>
               ))}

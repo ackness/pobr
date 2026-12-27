@@ -338,6 +338,7 @@ export const COMBAT_CONDS = [
   "been_hit_recently",
   "blocked_recently",
   "killed_recently",
+  "critical_kill",
   "melee_hit_recently",
   "crit_recently",
   "banner_planted",

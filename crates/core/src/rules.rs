@@ -1,5 +1,5 @@
 //! Orthogonal semantic rule engine:
-//! `SourcePacket` -> `BindingRegistry` -> typed `EffectOp` (`ModKey` + `TagMask(u64)` + `ModTag`)
+//! `SourcePacket` -> `BindingRegistry` -> typed `EffectOp` (`ModKey` + `TagMask(u128)` + `ModTag`)
 //! + explicit `Unsupported` / `NoCombatEffect` reporting (zero silent drops).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -116,6 +116,7 @@ impl TagMask {
     pub const FIXED_PROJECTILES: Self = Self(1 << 89);
     pub const NO_CHAIN: Self = Self(1 << 90);
     pub const NO_TERRAIN_CHAIN: Self = Self(1 << 91);
+    pub const WASTING: Self = Self(1 << 92);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -249,6 +250,13 @@ pub enum ConditionKey {
     ConsumedInfusionRecently,
     AtMaxRage,
     EnemyBlinded,
+    CriticalKill,
+    #[serde(skip)]
+    EnemyInPresence,
+    #[serde(skip)]
+    EnemyPoisoned,
+    #[serde(skip)]
+    EnemyWasting,
     EnemyHindered,
     EnemyMaimed,
     KilledRecently,
@@ -362,6 +370,11 @@ pub enum ScenarioVar {
     BlocksLastTenSeconds,
     SecondsSinceEnemyEnteredPresence,
     SecondsSinceEnemyHitYou,
+    SecondsSinceHitOnTarget,
+    SecondsSinceBlindingTarget,
+    SecondsSinceImmobilisingTarget,
+    SecondsSinceStealthBroken,
+    SecondsSinceGlorySkill,
     SecondsSinceEsRechargeStart,
     SecondsSinceCrit,
     SecondsSinceMeleeHit,
@@ -635,6 +648,9 @@ pub enum FlagId {
     ArmourAppliesToChaos,
     ExposureOnHit,
     BlindOnHit,
+    WastingOnHit,
+    EnemyHindered,
+    EnemyCannotInflictElementalAilments,
     EnemyLightningResEqualsYours,
     NoLightningResForLightning,
     CritCullingStrike,
@@ -892,6 +908,8 @@ pub enum ModKey {
     KnockbackDistance,
     WallLength,
     BlindEffect,
+    EnemyLifeRegen,
+    EnemyCritChance,
     CooldownRecovery,
     BuffEffect,
     ProjectileSpeed,
@@ -929,6 +947,7 @@ impl ModKey {
                 && (!matches!(mode, AggMode::Inc | AggMode::More)
                     || (req.0
                         & (TagMask::RAGE.0
+                            | TagMask::WASTING.0
                             | TagMask::ARCHON.0
                             | TagMask::ARCANE_SURGE.0
                             | TagMask::AURA.0

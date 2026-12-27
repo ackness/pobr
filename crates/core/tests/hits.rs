@@ -2597,6 +2597,51 @@ fn strike_range_is_per_hand_and_splash_uses_area_damage_only_on_other_targets() 
 }
 
 #[test]
+fn target_debuffs_start_after_the_event_and_use_independent_durations() {
+    use {ConditionKey as C, ScenarioVar as V};
+    #[rustfmt::skip]
+    let stats = [
+        ("abyssal_wasting_on_hit", 1.), ("abyssal_wasting_also_blinds", 1.),
+        ("abyssal_wasting_effect_+%", 20.),
+        ("enemies_in_presence_life_regeneration_+%", -75.), ("blind_duration_+%", 20.),
+        ("enemies_intimidated_x_seconds_when_immobilised", 4.),
+        ("recover_X_mana_on_killing_blows_which_are_critical_hits",10.),
+        ("max_rage_+_if_glory_skill_used_in_last_20_seconds",15.),
+    ];
+    let mut b = physical_with(100., "debuffs", &stats);
+    b.level = 81;
+    b.scenario.enemy_evasion = Some(1200.);
+    let run = |b: &BuildSpec| eval_build(b.clone(), &[MainHandAvgHit, ManaOnKill, MaxRage]);
+    let first = run(&b);
+    assert!(first.complete, "{:?}", first.coverage_gate.unsupported);
+    approx(first.metrics[&MainHandAvgHit], 71.);
+    approx(first.metrics[&ManaOnKill], 0.);
+    approx(first.skill_use["abyssal_wasting_regen_reduction_pct"], 60.);
+    b.scenario.conditions.insert(C::CriticalKill);
+    b.scenario.enemy_distance = Some(40.);
+    for (time, hit, regen) in [(0., 85.8, 0.), (4., 78., 0.), (6., 71., 25.)] {
+        for v in [
+            V::SecondsSinceHitOnTarget,
+            V::SecondsSinceImmobilisingTarget,
+            V::SecondsSinceGlorySkill,
+        ] {
+            b.scenario.vars.insert(v, time);
+        }
+        let r = run(&b);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&ManaOnKill], 10.);
+        approx(r.metrics[&MaxRage], 45.);
+        approx(r.skill_use["enemy_life_regen_mult"], regen);
+    }
+    b.scenario.enemy_distance = Some(41.);
+    assert!(!run(&b).skill_use.contains_key("enemy_life_regen_mult"));
+    for (t, hit) in [(4.79, 78.), (4.8, 71.)] {
+        b.scenario.vars.insert(V::SecondsSinceBlindingTarget, t);
+        approx(run(&b).metrics[&MainHandAvgHit], hit);
+    }
+}
+
+#[test]
 fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
     use {ConditionKey as C, ScenarioVar as V};
     #[rustfmt::skip]

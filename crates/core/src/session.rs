@@ -321,6 +321,7 @@ impl Session {
             ),
             (b.skill_added_attack_time_ms, "skill_added_attack_time_ms"),
             (sc.enemy_armour, "enemy_armour"),
+            (sc.enemy_distance, "enemy_distance"),
             (sc.enemy_evasion, "enemy_evasion"),
             (sc.enemy_accuracy, "enemy_accuracy"),
             (sc.enemy_ailment_threshold, "enemy_ailment_threshold"),
@@ -828,10 +829,7 @@ fn project_metric(
         MetricId::ManaFlaskChargesUsedMult => mult(K::ChargesUsed, mana_flask),
         MetricId::CharmChargesGainedMult => mult(K::ChargesPerMinute, T::CHARM),
         MetricId::CharmChargesUsedMult => mult(K::ChargesUsed, T::CHARM),
-        MetricId::PresenceAreaMult => {
-            let doubled = player.flag(crate::FlagId::DoublePresenceRadius, T::NONE);
-            mult(K::PresenceArea, T::NONE) * if doubled { 4.0 } else { 1.0 }
-        }
+        MetricId::PresenceAreaMult => 100. * player.presence_area(),
         MetricId::RemnantPickupRangeMult => mult(K::RemnantPickupRange, T::NONE),
         MetricId::CharmDurationMult => mult(K::ItemDuration, T::CHARM),
         MetricId::FlaskDurationMult => mult(K::ItemDuration, T::FLASK),
@@ -871,7 +869,7 @@ fn project_metric(
             )
             .max(0.),
         MetricId::CurseEffectOnSelf => out.survival.curse_effect_on_self,
-        MetricId::BlindEffect => out.survival.blind_effect,
+        MetricId::BlindEffect => mult(K::BlindEffect, T::BLIND).max(0.),
         MetricId::RageOnHit => amount(K::RageOnHit, T::MELEE),
         MetricId::WarcryPowerMult => mult(K::WarcryPower, skill | T::WARCRY),
         MetricId::ExertedAttacks => amount(K::ExertedAttacks, skill | T::WARCRY),

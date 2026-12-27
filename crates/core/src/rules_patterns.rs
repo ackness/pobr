@@ -153,7 +153,7 @@ fn try_condition_suffix(
         (&["_when_on_full_life", "_while_on_full_life", "_on_full_life"], Cond(C::OnFullLife, false)),
         (&["_when_on_low_mana", "_while_on_low_mana", "_on_low_mana"], Cond(C::OnLowMana, false)),
         (&["_during_flask_effect", "_while_using_flask"], Cond(C::DuringFlask, false)),
-        (&["_if_have_crit_recently", "_if_you_have_dealt_a_critical_strike_recently"], Cond(C::CritRecently, false)),
+        (&["_if_have_crit_recently", "_if_crit_recently", "_if_you_have_dealt_a_critical_strike_recently"], Cond(C::CritRecently, false)),
         (&["_if_have_crit_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceCrit, 8), false)),
         (&["_if_have_not_dealt_critical_strike_recently"], Cond(C::CritRecently, true)),
         (&["_if_blocked_recently"], Cond(C::BlockedRecently, false)),
@@ -181,6 +181,10 @@ fn try_condition_suffix(
         (&["_if_consumed_endurance_charge_recently"], Cond(C::ConsumedEnduranceChargeRecently, false)),
         (&["_if_consumed_power_charge_in_past_8_seconds"], Cond(C::Within(V::SecondsSincePowerChargeConsumed, 8), false)),
         (&["_if_consumed_frenzy_charge_recently"], Cond(C::ConsumedFrenzyChargeRecently, false)),
+        (&["_if_minion_died_recently"], Cond(C::Within(V::SecondsSinceMinionDeath, 4), false)),
+        (&["_when_recently_broken_stealth"], Cond(C::Within(V::SecondsSinceStealthBroken, 4), false)),
+        (&["_if_glory_skill_used_in_last_20_seconds"], Cond(C::Within(V::SecondsSinceGlorySkill, 20), false)),
+        (&["_against_low_life_monsters"], Cond(C::EnemyLowLife, false)),
         (&["_vs_blinded_enemies"], Cond(C::EnemyBlinded, false)),
         (&["_vs_hindered_enemies"], Cond(C::EnemyHindered, false)),
         (&["_vs_heavy_stunned_enemies"], Cond(C::EnemyHeavyStunned, false)),
@@ -216,6 +220,7 @@ fn try_condition_suffix(
                 "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+" => {
                     "base_critical_strike_multiplier_+"
                 }
+                "max_rage_+" | "maximum_rage_+" => "maximum_rage",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
                 _ => return None,
             })

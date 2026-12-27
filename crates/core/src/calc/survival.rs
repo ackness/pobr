@@ -43,7 +43,6 @@ pub(crate) struct Survival {
     pub es_regen: f64,
     pub freeze_threshold: f64,
     pub curse_effect_on_self: f64,
-    pub blind_effect: f64,
     pub remnant_effect_mult: f64,
     pub mana_remnant_gain: f64,
 }
@@ -171,6 +170,7 @@ pub(super) fn evaluate_survival(
     if ci_flag {
         snap.conditions.insert(ConditionKey::OnFullLife);
     }
+    settle_enemy(&mut snap, mods);
     let v0 = mods.view(TargetSel::Player, &snap);
     let [
         has_ci,
@@ -343,11 +343,6 @@ pub(super) fn evaluate_survival(
     let armour = armour_raw * (defend.max(0.) / 100.) * if double == 1. { 2. } else { 1. };
     (snap.armour, snap.evasion) = (armour, evasion);
 
-    // Intimidate is one enemy state even if several sources overlap.
-    let p = mods.view(TargetSel::Player, &snap);
-    if snap.has_cond(ConditionKey::EnemyIntimidated) || p.flag(F::Intimidate, none) {
-        snap.intimidate_pct = 10. * p.mult(K::IntimidateEffect, none);
-    }
     // Upfront costs depend on settled pools and feed both flasks and hit damage.
     if let Some(costs) = &build.skill_costs {
         let ctx = super::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
@@ -619,15 +614,7 @@ pub(super) fn evaluate_survival(
             0.
         };
 
-    let blind_effect = (100.0 + v.inc(K::BlindEffect, TM::BLIND)).max(0.0);
-    let enemy_blinded = snap.has_cond(ConditionKey::EnemyBlinded) || v.flag(F::BlindOnHit, none);
-    let eff_enemy_acc = build.scenario.enemy_accuracy.map(|a| {
-        if enemy_blinded {
-            a * (1.0 - (0.20 * blind_effect / 100.0).clamp(0.0, 0.80))
-        } else {
-            a
-        }
-    });
+    let eff_enemy_acc = snap.enemy_rating(build.scenario.enemy_accuracy);
     let evade_chance = if has_us {
         Some(0.0)
     } else {
@@ -792,11 +779,79 @@ pub(super) fn evaluate_survival(
             es_regen,
             freeze_threshold,
             curse_effect_on_self,
-            blind_effect,
             remnant_effect_mult,
             mana_remnant_gain,
         },
         snap,
         uses.reports,
     )
+}
+
+// A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
+fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
+    use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
+    let p = mods.view(TargetSel::Player, snap);
+    let radius = super::area_radius(40., p.presence_area());
+    let wasting = p.flag(F::WastingOnHit, T::NONE);
+    let penalty = 50. * p.mult(K::BuffEffect, T::WASTING).max(0.);
+    let active = wasting && snap.within(V::SecondsSinceHitOnTarget, 6.);
+    // Undistanced encounters use the in-Presence target. Distance overrides that assumption.
+    if snap.enemy_distance.is_none_or(|d| d <= radius * 10.) {
+        snap.conditions.insert(C::EnemyInPresence);
+    }
+    if active {
+        snap.conditions.insert(C::EnemyWasting);
+    }
+    let p = mods.view(TargetSel::Player, snap);
+    let blind = 4. * p.mult(K::BuffDuration, T::BLIND).max(0.);
+    for (state, granted) in [
+        (
+            C::EnemyBlinded,
+            p.flag(F::BlindOnHit, T::NONE) || snap.within(V::SecondsSinceBlindingTarget, blind),
+        ),
+        (C::EnemyHindered, p.flag(F::EnemyHindered, T::NONE)),
+        (C::EnemyIntimidated, p.flag(F::Intimidate, T::NONE)),
+    ] {
+        if granted {
+            snap.conditions.insert(state);
+        }
+    }
+    let p = mods.view(TargetSel::Player, snap);
+    let regen = p.mult_with_inc(
+        K::EnemyLifeRegen,
+        T::NONE,
+        if active { -penalty } else { 0. },
+    );
+    let crit = p.mult(K::EnemyCritChance, T::NONE);
+    let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
+    let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
+    let reduction = 0.20 * p.mult(K::BlindEffect, T::BLIND);
+    if snap.has_cond(C::EnemyBlinded) {
+        snap.blind_penalty = reduction.clamp(0., 0.80);
+    }
+    if snap.has_cond(C::EnemyIntimidated) {
+        snap.intimidate_pct = intimidate;
+    }
+    let row = &mut snap.skill_use;
+    if snap.enemy_distance.is_some() || radius != 4. {
+        row.insert("presence_radius_m".into(), radius);
+    }
+    if wasting {
+        row.insert("abyssal_wasting_seconds".into(), 6.);
+        row.insert("abyssal_wasting_regen_reduction_pct".into(), penalty);
+    }
+    if cannot_inflict {
+        row.insert("enemy_cannot_inflict_elemental_ailments".into(), 1.);
+    }
+    if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
+        row.insert("blind_duration_seconds".into(), blind);
+    }
+    for (name, multiplier) in [
+        ("enemy_life_regen_mult", regen),
+        ("enemy_crit_chance_mult", crit),
+    ] {
+        if multiplier != 1. {
+            row.insert(name.into(), 100. * multiplier.max(0.));
+        }
+    }
 }

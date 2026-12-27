@@ -1,4 +1,4 @@
-//! PoB2-inspired orthogonal `ModStore` with `TagMask(u64)` filtering and composable `ModTag`
+//! PoB2-inspired orthogonal `ModStore` with `TagMask(u128)` filtering and composable `ModTag`
 //! evaluation against an immutable `StatSnapshot`. Zero string lookups; zero per-stat branches.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,6 +56,7 @@ pub(crate) struct StatSnapshot {
     pub elemental_archon: bool,
     pub archon_effect: f64,
     pub intimidate_pct: f64,
+    pub blind_penalty: f64,
     pub gain_all_as: [f64; 5],
     pub charged_repeats: f64,
 }
@@ -83,6 +84,15 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
 impl StatSnapshot {
     pub(crate) fn from_build(build: &BuildSpec) -> Self {
         let mut conditions = build.scenario.conditions.clone();
+        if build.scenario.explicit_enemy_poisoned.unwrap_or_else(|| {
+            build
+                .scenario
+                .vars
+                .get(&ScenarioVar::PoisonStacksOnEnemy)
+                .is_some_and(|&n| n >= 1.)
+        }) {
+            conditions.insert(ConditionKey::EnemyPoisoned);
+        }
         if conditions.contains(&ConditionKey::MeleeHitEnemyRecently) {
             conditions.insert(ConditionKey::MeleeHitRecently);
         }
@@ -183,6 +193,10 @@ impl StatSnapshot {
         self.vars
             .get(&clock)
             .is_some_and(|t| (0.0..seconds).contains(t))
+    }
+
+    pub(super) fn enemy_rating(&self, rating: Option<f64>) -> Option<f64> {
+        rating.map(|v| v * (1. - self.blind_penalty))
     }
 
     pub(super) fn check_requirements(&mut self, mods: &ModStore) -> Option<f64> {
@@ -515,6 +529,11 @@ impl<'a> ModView<'a> {
             chance(ModKey::ChargeDoubleEffect),
             charges * chance(ModKey::ChargeRetention),
         )
+    }
+
+    pub(crate) fn presence_area(self) -> f64 {
+        let doubled = self.flag(FlagId::DoublePresenceRadius, TagMask::NONE);
+        self.mult(ModKey::PresenceArea, TagMask::NONE).max(0.) * if doubled { 4. } else { 1. }
     }
 
     pub(crate) fn chance_on_hit(self, ctx: TagMask, effect: TagMask) -> f64 {

@@ -26,6 +26,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     #[rustfmt::skip]
     let windows = [
         ("support_mothers_declaration_intimidate_enemies_when_they_enter_your_presence_base_duration_ms", T::BuffOwner, F::Intimidate, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyEnteredPresence),
+        ("enemies_intimidated_x_seconds_when_immobilised", T::Player, F::Intimidate, U::Flat, TM::NONE, V::SecondsSinceImmobilisingTarget),
+        ("enemies_you_blind_have_no_crit_bonus_for_x_seconds", T::Player, F::NoExtraCritDamageTaken, U::Flat, TM::NONE, V::SecondsSinceBlindingTarget),
         ("intimidate_enemies_for_X_seconds_when_they_hit_you", T::Player, F::Intimidate, U::Flat, TM::NONE, V::SecondsSinceEnemyHitYou),
         ("support_atmospheric_mana_spells_usable_without_mana_cost_for_X_ms_on_reaching_low_mana", T::BuffOwner, F::IgnoreInsufficientMana, U::Milliseconds, TM::SPELL, V::SecondsSinceReachingLowMana),
     ];
