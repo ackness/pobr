@@ -8,12 +8,12 @@ use ScenarioVar::{Rage, TailwindStacks};
 use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
     approx_strict as approx, assert_complete, assert_reason, assert_rejected, assert_rejected_stat,
-    eval_build, eval_pack, item_pkt, level_20, load_pack, passive_pkt,
+    complete_metrics, eval_build, eval_pack, item_pkt, jewellery, level_20, load_pack, main_hand,
+    passive_build, passive_pkt, physical, spell,
 };
 use pobr_core::{
     ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport, GamePack,
-    MetricId, ScenarioInput, ScenarioVar, SlotKind, SourceDomain, SourcePacket, SpellSpec,
-    WeaponSpec,
+    MetricId, ScenarioVar, SlotKind, SourceDomain, SourcePacket, SpellSpec, WeaponSpec,
 };
 
 const PHYS_LEECH: &str = "base_life_leech_from_physical_attack_damage_permyriad";
@@ -27,25 +27,8 @@ const BASIC_SHIELD: &str = "Metadata/Items/Armours/Shields/FourShieldStr1";
 fn weapon(slot: SlotKind, min: f64, max: f64) -> WeaponSpec {
     WeaponSpec {
         slot,
-        base_phys_min: min,
         base_phys_max: max,
-        base_aps: 1.0,
-        base_crit_pct: 0.0,
-        ..Default::default()
-    }
-}
-
-fn physical(damage: f64) -> BuildSpec {
-    BuildSpec {
-        weapons: vec![weapon(WeaponMain, damage, damage)],
-        ..Default::default()
-    }
-}
-
-fn passive_build(id: &str, stats: &[(&str, f64)]) -> BuildSpec {
-    BuildSpec {
-        packets: vec![passive_pkt(id, stats)],
-        ..Default::default()
+        ..main_hand(min, 1., 0.)
     }
 }
 
@@ -62,11 +45,7 @@ fn add_stat(build: &mut BuildSpec, id: &str, stat: &str, value: f64) {
 
 fn fire_spell() -> BuildSpec {
     BuildSpec {
-        spell_base: Some(SpellSpec {
-            base_fire: 100.0,
-            base_cast_rate: 1.0,
-            ..Default::default()
-        }),
+        spell_base: Some(spell(&[DamageType::Fire], 100.)),
         ..Default::default()
     }
 }
@@ -145,9 +124,9 @@ fn assert_metrics<const N: usize>(build: BuildSpec, expected: [(MetricId, f64); 
 
 #[track_caller]
 fn complete_pair(id: MetricId, before: EvalReport, after: EvalReport) -> (f64, f64) {
-    assert_complete(&before);
-    assert_complete(&after);
-    (before.metrics[&id], after.metrics[&id])
+    let before = complete_metrics(before);
+    let after = complete_metrics(after);
+    (before[&id], after[&id])
 }
 
 #[track_caller]
@@ -181,11 +160,7 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
             ("spell_bow_damage_+%", 30.),
         ],
     ));
-    let hit = |b| {
-        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
-        assert_complete(&r);
-        r.metrics[&MainHandAvgHit]
-    };
+    let hit = |b| complete_metrics(eval_pack(&pack, b, &[MainHandAvgHit]))[&MainHandAvgHit];
     approx(hit(b.clone()), 7.5 * 1.2);
     let id = "local_mana_leech_from_physical_damage_permyriad";
     b.packets
@@ -488,12 +463,8 @@ fn penetration_floors_at_zero_and_skips_non_positive_resist() {
         (120.0, 20.0, 30.0),
     ] {
         let mut build = passive_build("pen", &[("base_reduce_enemy_lightning_resistance_%", pen)]);
-        build.spell_base = Some(SpellSpec {
-            base_lightning: 100.0,
-            base_cast_rate: 1.0,
-            ..Default::default()
-        });
-        build.scenario.enemy_resists = [0.0, 0.0, 0.0, enemy_res, 0.0];
+        build.spell_base = Some(spell(&[DamageType::Lightning], 100.));
+        build.scenario.enemy_resists[DamageType::Lightning.idx()] = enemy_res;
         assert_hit(build, expected);
     }
 }
@@ -504,12 +475,11 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         let build = BuildSpec {
             packets: vec![
                 item_pkt("mh", WeaponMain, local),
-                item_pkt(
+                jewellery(
                     "ring",
-                    SlotKind::Jewellery,
                     &[
-                        ("attack_minimum_added_physical_damage", 10.0, false),
-                        ("attack_maximum_added_physical_damage", 10.0, false),
+                        ("attack_minimum_added_physical_damage", 10.0),
+                        ("attack_maximum_added_physical_damage", 10.0),
                     ],
                 ),
                 passive_pkt("rally", &[(RALLY, 10.0)]),
@@ -605,8 +575,7 @@ fn m2_monster_level_armour_reduces_physical_dps() {
     let r1 = at_level(1, None, None);
     let r80 = at_level(80, None, None);
     let bare = at_level(80, Some(0.0), Some(0.0));
-    assert_complete(&bare);
-    approx(bare.metrics[&MainHandAvgHit], 150.0);
+    approx(complete_metrics(bare)[&MainHandAvgHit], 150.0);
     assert!(at_level(80, None, Some(0.0)).metrics[&MainHandAvgHit] < 150.0);
 
     let (dps1, dps80) = complete_pair(CombinedDps, r1, r80);
@@ -662,9 +631,7 @@ fn m2_armour_does_not_mitigate_gain_as_extra_elemental() {
         &[("non_skill_base_physical_damage_%_to_gain_as_fire", 12.0)],
     );
     build.scenario.enemy_armour = Some(1500.0);
-    let rep = eval_build(build, &[CombinedDps]);
-    assert_complete(&rep);
-    let dps = rep.metrics[&CombinedDps];
+    let dps = complete_metrics(eval_build(build, &[CombinedDps]))[&CombinedDps];
     assert!(
         (dps - 139.5).abs() < 1e-6,
         "expected 139.5 DPS (93.0 hit * 1.5 APS), got {dps}"
@@ -674,15 +641,12 @@ fn m2_armour_does_not_mitigate_gain_as_extra_elemental() {
 #[test]
 fn m2_unknown_packless_and_invalid_inputs_fail_closed() {
     let Some(pack) = load_pack() else { return };
-    let build = BuildSpec {
+    let mut build = BuildSpec {
         allocated_passives: vec![999_999_999],
         equipped_bases: vec![(WeaponMain, "Metadata/Items/DoesNotExist".into())],
-        scenario: ScenarioInput {
-            enemy_level: Some(999),
-            ..Default::default()
-        },
         ..skill("NonExistentSkill", 1)
     };
+    build.scenario.enemy_level = Some(999);
 
     // With pack: all 4 unknown refs fail closed.
     let rep = eval_pack(&pack, build.clone(), &[CombinedDps]);
@@ -1324,15 +1288,13 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
         base_mana: 1000.0,
         base_armour: 10_000.0,
         base_evasion: 5_000.0,
-        scenario: ScenarioInput {
-            base_resistance_penalty: 0.0,
-            enemy_accuracy: Some(1000.0),
-            enemy_hit_damage: Some([500.0; 5]),
-            ..Default::default()
-        },
         ..Default::default()
     };
-    let s0 = eval_build(survival.clone(), &[FireMaxHit, Ehp]);
+    survival.scenario.base_resistance_penalty = 0.0;
+    survival.scenario.enemy_accuracy = Some(1000.0);
+    survival.scenario.enemy_hit_damage = Some([500.0; 5]);
+    let metrics = [FireMaxHit, Ehp];
+    let s0 = eval_build(survival.clone(), &metrics);
     survival.packets.push(passive_pkt(
         "def",
         &[
@@ -1341,7 +1303,7 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
             ("base_deflection_rating_%_of_evasion_rating", 100.0),
         ],
     ));
-    let s1 = eval_build(survival, &[FireMaxHit, Ehp]);
+    let s1 = eval_build(survival, &metrics);
     assert_complete(&s1);
     assert!(s1.metrics[&FireMaxHit] > s0.metrics[&FireMaxHit] * 1.5);
     assert!(s1.metrics[&Ehp] > s0.metrics[&Ehp] * 1.5);
@@ -1617,11 +1579,7 @@ fn codex_audit_regressions() {
         "eg",
         &[("non_skill_base_elemental_damage_%_to_gain_as_fire", 20.0)],
     );
-    elem_gain.spell_base = Some(SpellSpec {
-        base_cold: 100.0,
-        base_cast_rate: 1.0,
-        ..Default::default()
-    });
+    elem_gain.spell_base = Some(spell(&[DamageType::Cold], 100.));
     assert_metrics(elem_gain, [(CombinedDps, 120.0)]);
 
     // #5 Melee physical support requires PHYS (must NOT scale 100% phys->fire converted hit);
@@ -1896,15 +1854,13 @@ fn codex_recheck_regressions() {
         allocated_passives: vec![7936],
         ..weapon_without_implicits(&staff.id)
     });
-    assert_complete(&r_staff);
-    approx(r_staff.metrics[&CombinedDps], 392.0);
+    approx(complete_metrics(r_staff)[&CombinedDps], 392.0);
 
     let mut gas = skill("GasArrowPlayer", 20);
     gas.allocated_passives.push(1995);
     add_stat(&mut gas, "p25", POISON_CHANCE, 25.0);
     let r_ga_psn = eval_pack(&pack, gas, &[PoisonChance]);
-    assert_complete(&r_ga_psn);
-    approx(r_ga_psn.metrics[&PoisonChance], 0.30);
+    approx(complete_metrics(r_ga_psn)[&PoisonChance], 0.30);
 
     // #8 Curse target level cap: ElementalWeaknessPlayer Lv1 (max level 20) does NOT apply vs enemy_level 82.
     let mut cursed = skill(bolt, 20);
@@ -1912,9 +1868,7 @@ fn codex_recheck_regressions() {
         .active_buffs
         .push(("ElementalWeaknessPlayer".into(), 1));
     cursed.scenario.enemy_level = Some(82);
-    let ew_lv1 = dps(cursed);
-    assert_complete(&ew_lv1);
-    approx(ew_lv1.metrics[&CombinedDps], bolt_dps);
+    approx(complete_metrics(dps(cursed))[&CombinedDps], bolt_dps);
 
     // #10 War Banner Lv20 applies accuracy buff (+50%) as well as +25% More attack dmg;
     let mut wb = physical(1000.0);
@@ -1939,12 +1893,12 @@ fn codex_recheck_regressions() {
         ..passive_build("boots", &[("base_movement_velocity_+%", 20.)])
     };
     let check = |b: &BuildSpec, bonus| {
-        let r = eval_pack(&pack, b.clone(), &[Armour, Evasion, MovementSpeed]);
-        assert_complete(&r);
+        let metrics = [Armour, Evasion, MovementSpeed];
+        let values = complete_metrics(eval_pack(&pack, b.clone(), &metrics));
         let multiplier = 1. + bonus / 100.;
-        approx(r.metrics[&Armour], 1000. * multiplier);
-        approx(r.metrics[&Evasion], 2000. * multiplier);
-        approx(r.metrics[&MovementSpeed], 120. + bonus);
+        approx(values[&Armour], 1000. * multiplier);
+        approx(values[&Evasion], 2000. * multiplier);
+        approx(values[&MovementSpeed], 120. + bonus);
     };
     check(&db, 0.);
     db.scenario.conditions.insert(BannerPlanted);
@@ -1976,8 +1930,7 @@ fn codex_recheck_regressions() {
     };
     let transience = "TransiencePlayer";
     let r_trans = damage_and_speed(buffed_bolt(transience));
-    assert_complete(&r_trans);
-    approx(r_trans.metrics[&CombinedDps], bolt_dps * 1.08);
+    approx(complete_metrics(r_trans)[&CombinedDps], bolt_dps * 1.08);
 
     let r_fulm = dps(buffed_bolt("FulminationPlayer"));
     assert_reason(&r_fulm, "unmodeled_buff_stat");
@@ -2087,10 +2040,8 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         ],
     ));
     let deadly = hit_and_poison(poison);
-    assert_complete(&base);
-    assert_complete(&deadly);
-    let before = base.metrics;
-    let after = deadly.metrics;
+    let before = complete_metrics(base);
+    let after = complete_metrics(deadly);
     approx(after[&MainHandAvgHit], before[&MainHandAvgHit] * 0.70);
     // Pre-HitDamage poison base unchanged, scaled +20% faster from 20 Rage (Tacati's Ire).
     approx(after[&PoisonDps], before[&PoisonDps] * 1.20);
@@ -2119,11 +2070,10 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     crit_ign.weapons[0].base_crit_pct = 5.0;
     crit_ign.scenario.apply_crit_average = true;
     crit_ign.scenario.enemy_resists = [0.0, 50.0, 50.0, 50.0, 0.0];
-    let r_crit_ign = eval_build(crit_ign, &[MainHandAvgHit, CritChance]);
-    assert_complete(&r_crit_ign);
-    approx(r_crit_ign.metrics[&CritChance], 0.50);
+    let crit = complete_metrics(eval_build(crit_ign, &[MainHandAvgHit, CritChance]));
+    approx(crit[&CritChance], 0.50);
     // 50% non-crit at 50% res (100 * 0.5 = 50) + 50% crit ignoring positive res (100 * 2.0 = 200) -> 125.
-    approx(r_crit_ign.metrics[&MainHandAvgHit], 125.0);
+    approx(crit[&MainHandAvgHit], 125.0);
 
     // 3. Pack-backed checks: BarragePlayer on Barrageable vs non-Barrageable + Point Blank on projectile +
     //    auto-derived SkillLifeCost feeding SupportAtaluiBloodlettingPlayer.
@@ -2355,10 +2305,8 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
     stone.scenario.conditions.insert(ConditionKey::HasStoneSkin);
     stone.scenario.vars.insert(TailwindStacks, 15.0);
     let s1 = run(stone); // Tailwind clamps at 10 stacks (+20% atk speed, +100% eva)
-    assert_complete(&s0);
-    assert_complete(&s1);
-    let before = s0.metrics;
-    let after = s1.metrics;
+    let before = complete_metrics(s0);
+    let after = complete_metrics(s1);
     approx(after[&MainHandAvgHit], before[&MainHandAvgHit] * 1.15);
     approx(after[&CombinedAps], before[&CombinedAps] * 1.20);
     approx(after[&Evasion], 2000.0);
@@ -2480,9 +2428,7 @@ fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
         if sword_equipped {
             b.equipped_bases.push((WeaponMain, sword.id.clone()));
         }
-        let r = eval_pack(&pack, b, &metrics);
-        assert_complete(&r);
-        r.metrics
+        complete_metrics(eval_pack(&pack, b, &metrics))
     };
     let plain = eval(false, 0.0, 0.0, 0.0);
     approx(plain[&MainHandAvgHit], 150.0);
@@ -3306,10 +3252,9 @@ fn stolen_mods_require_observed_player_rolls_and_expire_per_kill() {
     let Some(pack) = load_pack() else { return };
     let fire = "PlayerMonsterDamageGainedAsFire1".to_string();
     let mut b = physical(100.);
-    b.packets.push(item_pkt(
+    b.packets.push(jewellery(
         "belt",
-        SlotKind::Jewellery,
-        &[("gain_rare_monster_mods_on_kill_ms", 1., false)],
+        &[("gain_rare_monster_mods_on_kill_ms", 1.)],
     ));
     let eval = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
     assert!(!eval(b.clone()).complete);
