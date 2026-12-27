@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 15;
+pub const PACK_SCHEMA_VERSION: u32 = 16;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -280,6 +280,8 @@ pub struct GamePack {
     pub gem_effects: BTreeMap<String, String>,
     /// Native SkillGemsForUniqueStat.Index -> gem BaseItemTypes.Id.
     pub specific_gems: BTreeMap<u16, String>,
+    /// Tree effect ID -> native grant and optional generic effect for the same ActiveSkill.
+    pub passive_skills: BTreeMap<u32, (String, Option<String>)>,
 }
 
 pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {

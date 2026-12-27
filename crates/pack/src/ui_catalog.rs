@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pobr_core::GamePack;
 use serde::{Deserialize, Serialize};
 
-use crate::{ActiveSkillRow, GemGrant, GrantedEffectRow, StatSetRow, TableDoc, parse_member};
+use crate::{ActiveSkillRow, GemGrant, StatSetRow, TableDoc, parse_member};
 
 pub const UI_CATALOG_SCHEMA_VERSION: u32 = 1;
 
@@ -200,8 +200,7 @@ fn base_slot_group(id: &str, has_weapon: bool) -> Option<&'static str> {
 pub(super) fn compile(
     pack: &GamePack,
     members: &BTreeMap<&str, Vec<u8>>,
-    ge_by_row: &BTreeMap<usize, GrantedEffectRow>,
-    as_by_row: &BTreeMap<usize, ActiveSkillRow>,
+    active_by_effect: &BTreeMap<&str, &ActiveSkillRow>,
     stat_sets: &BTreeMap<usize, StatSetRow>,
     gems: &BTreeMap<String, GemGrant>,
     passives: &BTreeMap<usize, crate::domains::PassiveSkillRow>,
@@ -346,16 +345,6 @@ pub(super) fn compile(
         .collect::<Result<Vec<_>, String>>()?;
 
     // 2. Player-usable skills & supports joined with SkillGems/GemEffects/ActiveSkills
-    let mut active_by_effect: BTreeMap<String, (String, String)> = BTreeMap::new();
-    for ge in ge_by_row.values() {
-        if let Some(ar) = ge.active_skill
-            && let Some(act) = as_by_row.get(&ar)
-            && !act.displayed_name.is_empty()
-        {
-            active_by_effect.insert(ge.id.clone(), (act.id.clone(), act.displayed_name.clone()));
-        }
-    }
-
     let labels: TableDoc<EffectLabel> =
         parse_member(members, "facts/tables/GrantedEffectLabels.json")?;
     let labels = labels.index(|v| v);
@@ -375,10 +364,12 @@ pub(super) fn compile(
             continue;
         };
         let gm = gems.get(&ss.effect_id);
-        let am = active_by_effect.get(&ss.effect_id);
+        let am = active_by_effect
+            .get(ss.effect_id.as_str())
+            .filter(|a| !a.displayed_name.is_empty());
         // Include only player-facing skills/supports (those backed by a SkillGem or ActiveSkill with a display name).
         let Some(name) = am
-            .map(|(_, n)| n.clone())
+            .map(|a| a.displayed_name.clone())
             .or_else(|| gm.map(|g| g.name.clone()))
             .filter(|n| !n.is_empty() && !n.starts_with("[DNT"))
         else {
@@ -406,7 +397,7 @@ pub(super) fn compile(
         skills.push(UiSkillEntry {
             id: ss.effect_id.clone(),
             base_id: gm.and_then(|g| g.base_id.clone()),
-            active_id: am.map(|(a, _)| a.clone()),
+            active_id: am.map(|a| a.id.clone()),
             name,
             stat_sets,
             is_support: ss.is_support,

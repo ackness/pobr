@@ -74,6 +74,7 @@ fn sample_pack() -> Arc<GamePack> {
         constants: Default::default(),
         gem_effects: Default::default(),
         specific_gems: Default::default(),
+        passive_skills: Default::default(),
     })
 }
 

@@ -536,6 +536,32 @@ pub fn compile_facts_bundle(
         }
     }
 
+    let active_by_effect: BTreeMap<_, _> = effects
+        .values()
+        .filter_map(|ge| Some((ge.id.as_str(), active_skills.get(&ge.active_skill?)?)))
+        .collect();
+    let mut passive_skills = BTreeMap::new();
+    for row in compiled_domains.passive_rows.values() {
+        let Some(gem) = row.granted_skill else {
+            continue;
+        };
+        let node = row.graph_id.ok_or("missing passive grant node")?;
+        let grant = gem_bases
+            .get(&gem)
+            .and_then(|id| gem_effects.get(*id))
+            .ok_or_else(|| format!("unknown granted gem {gem} on passive {node}"))?;
+        let alias = active_by_effect
+            .get(grant.as_str())
+            .and_then(|a| gem_effects.get(&a.id))
+            .filter(|&id| id != grant);
+        if passive_skills
+            .insert(node, (grant.clone(), alias.cloned()))
+            .is_some()
+        {
+            return Err(format!("duplicate grant for passive {node}"));
+        }
+    }
+
     let mut pack = GamePack {
         meta: PackMeta {
             schema_version: PACK_SCHEMA_VERSION,
@@ -562,6 +588,7 @@ pub fn compile_facts_bundle(
         constants: compile_constants(zip, root_manifest)?,
         gem_effects,
         specific_gems,
+        passive_skills,
     };
     compile_jewels(
         &mut pack,
@@ -587,8 +614,7 @@ pub fn compile_facts_bundle(
             ui_catalog::compile(
                 &pack,
                 &member_bytes,
-                &effects,
-                &active_skills,
+                &active_by_effect,
                 &gss_by_row,
                 &grants,
                 &compiled_domains.passive_rows,

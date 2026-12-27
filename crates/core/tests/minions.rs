@@ -347,6 +347,7 @@ fn codex_minion_and_pack_validation_regressions() {
         constants: Default::default(),
         gem_effects: Default::default(),
         specific_gems: Default::default(),
+        passive_skills: Default::default(),
     };
     let bad_json = serde_json::to_vec(&bad_pack).unwrap();
     assert!(
