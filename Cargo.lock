@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "pobr"
-version = "0.2.0-dev.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "pobr-core",
  "pobr-planner",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-core"
-version = "0.2.0-dev.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "flate2",
  "serde",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-pack"
-version = "0.2.0-dev.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-planner"
-version = "0.2.0-dev.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "pobr-core",
  "serde",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "pobr-wasm"
-version = "0.2.0-dev.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "pobr-core",
  "pobr-planner",
