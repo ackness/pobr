@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Button as Action } from "@ui-sdk/react/button";
 import {
   ArrowRightIcon,
   CopyIcon,
@@ -10,11 +11,26 @@ import {
 } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { Input, Textarea } from "../../components/ui/Field";
+import { boundedNumberProps, Input, NativeSelect, Textarea } from "../../components/ui/Field";
+import { PanelHeader } from "../../components/ui/Panel";
+import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import { downloadJson, MAX_WORKSPACE_BYTES, readWorkspaceBackup } from "../../engine/workspaceStore";
 import { BuildImport } from "./BuildImport";
 import { useI18n } from "../../i18n";
+
+const characterSteps = [
+  ["skills", "overview.guideStepSkill"],
+  ["items", "overview.guideStepGear"],
+  ["tree", "overview.guideStepTree"],
+] as const;
+
+interface Rename {
+  buildId: string;
+  stageId?: string;
+  name: string;
+  trigger: HTMLElement;
+}
 
 export function BuildPage() {
   const { t } = useI18n();
@@ -54,14 +70,17 @@ export function BuildPage() {
     notify,
   } = useBuild();
 
-  const [rename, setRename] = useState<{ buildId: string; stageId?: string; name: string } | null>(null);
+  const [rename, setRename] = useState<Rename | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [restoring, setRestoring] = useState(false);
 
   const displayStageName = (name: string) =>
     name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
   const classes = catalog?.raw.classes ?? [];
-  const activeClassObj = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase());
+  const activeClass = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase());
+  const classOption = ({ name, id = name }: { name: string; id?: string }) => (
+    <option key={id} value={name}>{localizeAscendancy(id, name)}</option>
+  );
 
   const filename = activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "pobr-build";
 
@@ -96,19 +115,68 @@ export function BuildPage() {
     }
   };
 
+  function entryActions({ id, name }: { id: string; name: string }, kind: "stage" | "build") {
+    const stage = kind === "stage";
+    const edit = (trigger: HTMLElement) => setRename({
+      buildId: stage ? activeBuildId : id,
+      stageId: stage ? id : undefined,
+      name,
+      trigger,
+    });
+    const remove = () => {
+      const message = stage
+        ? t("workspace.deleteStage", { name: displayStageName(name) })
+        : t("workspace.deleteBuild", { name: translateName(name) });
+      if (!window.confirm(message)) return;
+      if (stage) return deleteStage(id);
+      if (rename?.buildId === id) setRename(null);
+      deleteBuild(id);
+    };
+    const regular = stage ? "ml-1 hover:text-fg" : "hover:text-fg hover:bg-surface-raised";
+    const destructive = stage ? "ml-0.5 hover:text-negative" : "hover:text-negative hover:bg-negative-bg";
+    const actions = [
+      [stage ? "renameStage" : "rename", PencilIcon, edit, !stage || id === activeStageId],
+      ["duplicate", CopyIcon, () => duplicateBuild(id), !stage],
+      ["delete", Trash2Icon, remove, !stage || stages.length > 1],
+    ] as const;
+    return actions.map(([action, Icon, run, visible]) => visible && (
+      <Action
+        key={action}
+        onClick={(event) => run(event.currentTarget)}
+        title={t(`library.${action}`)}
+        aria-label={t(`library.${action}`)}
+        className={cn(
+          "cursor-pointer text-muted",
+          !stage && "size-7 inline-flex items-center justify-center rounded-app-sm",
+          action === "delete" ? destructive : regular,
+        )}
+      >
+        <Icon className={stage ? "size-3" : "size-3.5"} aria-hidden="true" />
+      </Action>
+    ));
+  }
+
+  function closeEditor() {
+    rename?.trigger.focus();
+    setRename(null);
+  }
+
   const nameEditor = rename && (
     <form className="flex items-center gap-2 max-w-sm" onSubmit={(event) => {
       event.preventDefault();
       if (rename.stageId) renameStage(rename.stageId, rename.name);
       else renameBuild(rename.buildId, rename.name);
-      setRename(null);
+      closeEditor();
     }}>
       <Input
+        autoFocus
         aria-label={t(rename.stageId ? "library.renameStage" : "library.rename")}
         value={rename.name}
         onValueChange={(name) => setRename({ ...rename, name })}
         placeholder={t("library.namePlaceholder")}
-        onKeyDown={(event) => { if (event.key === "Escape") setRename(null); }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) closeEditor();
+        }}
       />
       <Button type="submit" size="sm" variant="primary">{t("items.saveChanges")}</Button>
     </form>
@@ -116,23 +184,17 @@ export function BuildPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <h1 className="text-xl font-semibold text-fg tracking-tight">
-            {t("library.title")}
-          </h1>
-          <p className="text-xs text-muted mt-1">{t("library.desc")}</p>
-        </div>
+      <PanelHeader title={t("library.title")} description={t("library.desc")}>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => void handleExport("pob")}>
+          <Button size="sm" onClick={() => void handleExport("pob")}>
             <CopyIcon className="size-3.5" aria-hidden="true" />
             {t("library.copyPob")}
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => void handleExport("planner")}>
+          <Button size="sm" onClick={() => void handleExport("planner")}>
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportPlanner")}
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => downloadJson(JSON.stringify(build, null, 2), `${filename}.json`)}>
+          <Button size="sm" onClick={() => downloadJson(JSON.stringify(build, null, 2), `${filename}.json`)}>
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportJson")}
           </Button>
@@ -148,14 +210,12 @@ export function BuildPage() {
             {t("library.newBuild")}
           </Button>
         </div>
-      </div>
+      </PanelHeader>
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(22rem,0.9fr)] gap-6 items-start">
-        {/* Left: Import + Stages + Character Setup + Notes */}
         <div className="flex flex-col gap-6 min-w-0">
           <BuildImport stage={displayStageName(activeStageName)} />
 
-          {/* Stages for current BD */}
           <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -179,7 +239,6 @@ export function BuildPage() {
                   {t("library.newStage")}
                 </Button>
                 <Button
-                  variant="secondary"
                   size="sm"
                   onClick={() => duplicateStage()}
                 >
@@ -195,43 +254,21 @@ export function BuildPage() {
                 return (
                   <div
                     key={st.id}
-                    className={
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-app-sm border px-2.5 py-1 text-xs",
                       active
-                        ? "inline-flex items-center gap-1 rounded-app-sm border border-primary/50 bg-accent px-2.5 py-1 text-xs font-semibold text-accent-fg"
-                        : "inline-flex items-center gap-1 rounded-app-sm border border-border bg-surface-raised px-2.5 py-1 text-xs text-fg-subtle hover:border-border-strong"
-                    }
+                        ? "border-primary/50 bg-accent font-semibold text-accent-fg"
+                        : "border-border bg-surface-raised text-fg-subtle hover:border-border-strong",
+                    )}
                   >
-                    <button
-                      type="button"
+                    <Action
+                      aria-pressed={active}
                       onClick={() => selectStage(st.id)}
                       className="cursor-pointer"
                     >
                       {displayStageName(st.name)}
-                    </button>
-                    {active ? (
-                      <button
-                        type="button"
-                        onClick={() => setRename({ buildId: activeBuildId, stageId: st.id, name: st.name })}
-                        aria-label={t("library.renameStage")}
-                        className="text-muted hover:text-fg ml-1 cursor-pointer"
-                      >
-                        <PencilIcon className="size-3" />
-                      </button>
-                    ) : null}
-                    {stages.length > 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(t("workspace.deleteStage", { name: displayStageName(st.name) }))) {
-                            deleteStage(st.id);
-                          }
-                        }}
-                        aria-label={t("library.delete")}
-                        className="text-muted hover:text-negative ml-0.5 cursor-pointer"
-                      >
-                        <Trash2Icon className="size-3" />
-                      </button>
-                    ) : null}
+                    </Action>
+                    {entryActions(st, "stage")}
                   </div>
                 );
               })}
@@ -240,7 +277,6 @@ export function BuildPage() {
             {rename?.buildId === activeBuildId && rename.stageId === activeStageId && nameEditor}
           </section>
 
-          {/* Character setup (for building from scratch or editing class/asc/level) */}
           <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-4">
             <h2 className="text-sm font-semibold text-fg">
               {t("library.characterHeading")}
@@ -249,84 +285,36 @@ export function BuildPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="flex flex-col gap-1.5 text-xs text-fg-subtle">
                 <span>{t("import.classLabel")}</span>
-                <select
-                  value={build.class_name ?? ""}
-                  onChange={(e) => {
-                    setClassName(e.target.value);
-                    setAscendancyName("");
-                  }}
-                  className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5 text-xs text-fg outline-none focus:border-primary"
-                >
+                <NativeSelect value={build.class_name ?? ""} onValueChange={setClassName}>
                   <option value="" disabled>{t("library.selectClass")}</option>
-                  {classes.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {localizeAscendancy(c.name, c.name)}
-                    </option>
-                  ))}
-                </select>
+                  {classes.map(classOption)}
+                </NativeSelect>
               </label>
 
               <label className="flex flex-col gap-1.5 text-xs text-fg-subtle">
                 <span>{t("library.ascendancy")}</span>
-                <select
-                  value={ascendancyName}
-                  onChange={(e) => setAscendancyName(e.target.value)}
-                  className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5 text-xs text-fg outline-none focus:border-primary"
-                >
+                <NativeSelect value={ascendancyName} onValueChange={setAscendancyName}>
                   <option value="">{t("library.ascendancyNone")}</option>
-                  {(activeClassObj?.ascendancies ?? []).map((asc) => (
-                    <option key={asc.id} value={asc.name}>
-                      {localizeAscendancy(asc.id, asc.name)}
-                    </option>
-                  ))}
-                </select>
+                  {activeClass?.ascendancies.map(classOption)}
+                </NativeSelect>
               </label>
 
               <label className="flex flex-col gap-1.5 text-xs text-fg-subtle">
                 <span>{t("import.levelLabel")}</span>
-                <Input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={String(build.level)}
-                  onValueChange={(v) => {
-                    const n = Math.max(1, Math.min(100, Number(v) || 1));
-                    setLevel(n);
-                  }}
-                />
+                <Input {...boundedNumberProps([1, 100], build.level, setLevel)} />
               </label>
             </div>
 
-            {/* Direct workflow launchpad for building a new BD from scratch */}
             <div className="pt-2 border-t border-border flex flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setActiveRoute("skills")}
-              >
-                {t("overview.guideStepSkill")}
-                <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setActiveRoute("items")}
-              >
-                {t("overview.guideStepGear")}
-                <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setActiveRoute("tree")}
-              >
-                {t("overview.guideStepTree")}
-                <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-              </Button>
+              {characterSteps.map(([route, label]) => (
+                <Button key={route} size="sm" onClick={() => setActiveRoute(route)}>
+                  {t(label)}
+                  <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+                </Button>
+              ))}
             </div>
           </section>
 
-          {/* Notes */}
           <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3">
             <h2 className="text-sm font-semibold text-fg">
               {t("library.notesHeading")}
@@ -341,7 +329,6 @@ export function BuildPage() {
           </section>
         </div>
 
-        {/* Right: Saved Builds List */}
         <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-fg">
@@ -375,17 +362,18 @@ export function BuildPage() {
               return (
                 <div
                   key={entry.id}
-                  className={
+                  className={cn(
+                    "py-3 px-2.5 -mx-2.5 rounded-app-sm space-y-2",
                     isActive
-                      ? "py-3 px-2.5 -mx-2.5 rounded-app-sm bg-accent/55 space-y-2"
-                      : "py-3 px-2.5 -mx-2.5 rounded-app-sm hover:bg-surface-raised/60 space-y-2 transition-colors"
-                  }
+                      ? "bg-accent/55"
+                      : "hover:bg-surface-raised/60 transition-colors",
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       {isRenaming ? nameEditor : (
-                        <button
-                          type="button"
+                        <Action
+                          aria-pressed={isActive}
                           onClick={() => selectBuild(entry.id)}
                           className="text-left w-full cursor-pointer"
                         >
@@ -405,43 +393,12 @@ export function BuildPage() {
                             {skillId ? ` · ${localizeSkill(skillId)}` : ""}
                             {` · ${t("library.stagesCount", { count: entry.stages.length })}`}
                           </div>
-                        </button>
+                        </Action>
                       )}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setRename({ buildId: entry.id, name: entry.name })}
-                        title={t("library.rename")}
-                        aria-label={t("library.rename")}
-                        className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-                      >
-                        <PencilIcon className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => duplicateBuild(entry.id)}
-                        title={t("library.duplicate")}
-                        aria-label={t("library.duplicate")}
-                        className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
-                      >
-                        <CopyIcon className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (window.confirm(t("workspace.deleteBuild", { name: translateName(entry.name) }))) {
-                            if (rename?.buildId === entry.id) setRename(null);
-                            deleteBuild(entry.id);
-                          }
-                        }}
-                        title={t("library.delete")}
-                        aria-label={t("library.delete")}
-                        className="size-7 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-negative hover:bg-negative-bg cursor-pointer"
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </button>
+                      {entryActions(entry, "build")}
                     </div>
                   </div>
                 </div>

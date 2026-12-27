@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { LoaderCircleIcon, SparklesIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Field";
+import { boundedNumberProps, Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { ModLines } from "./ModLines";
 import { AffixPicker } from "./AffixPicker";
@@ -192,39 +192,24 @@ export function ItemEditor({
         <div className="flex flex-wrap items-end gap-2.5">
           <label className="flex flex-col gap-1 text-xs text-muted flex-1 min-w-[5rem]">
             <span className="whitespace-nowrap">{t("items.ilvl")}</span>
-            <Input
-              type="number"
-              min={1}
-              max={100}
-              value={String(itemLevel)}
-              onValueChange={(v) => setItemLevel(Math.min(100, Math.max(1, Number(v) || 1)))}
-            />
+            <Input {...boundedNumberProps([1, 100], itemLevel, setItemLevel)} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted flex-1 min-w-[5rem]">
             <span className="whitespace-nowrap">{t("items.quality")} %</span>
-            <Input
-              type="number"
-              min={0}
-              max={30}
-              value={String(quality)}
-              onValueChange={(v) =>
-                setQuality(Math.min(30, Math.max(0, Math.trunc(Number(v)) || 0)))
-              }
-            />
+            <Input {...boundedNumberProps([0, 30], quality, (value) => setQuality(Math.trunc(value)))} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted flex-1 min-w-[5rem]">
             <span className="whitespace-nowrap">{t("items.socketsLabel")}</span>
-            <select
+            <NativeSelect
               value={socketCount}
-              onChange={(e) => setSocketCount(Number(e.target.value) || 0)}
-              className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2 text-xs text-fg outline-none focus:border-primary"
+              onValueChange={(value) => setSocketCount(Number(value) || 0)}
             >
               {[0, 1, 2, 3].map((n) => (
                 <option key={n} value={n} disabled={n < runes.length}>
                   {n}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label className="inline-flex items-center gap-2 h-[var(--control-h)] px-3 rounded-app-sm border border-border bg-bg/60 text-xs text-fg cursor-pointer whitespace-nowrap shrink-0">
             <input

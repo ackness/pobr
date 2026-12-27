@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { Input, Textarea } from "../../components/ui/Field";
+import { Input, NativeSelect, Textarea } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { Switch } from "../../components/ui/Switch";
 import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
@@ -26,6 +26,14 @@ import { QuestRewards } from "./QuestRewards";
 const stackLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
   khatal_stacks: 8, purple_flames: 10, sacrificial_flames: 3, withered_stacks: 10,
 };
+
+const conditionGroups = [
+  ["scenario.condGroupPlayer", PLAYER_CONDS],
+  ["scenario.condGroupCombat", COMBAT_CONDS],
+  ["scenario.condGroupEnemy", ENEMY_CONDS],
+] as const;
+
+const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deallocate_passive"] as const;
 
 export function ScenarioPanel() {
   const { t, locale } = useI18n();
@@ -79,6 +87,7 @@ export function ScenarioPanel() {
     input.scrollIntoView({ block: "center" });
     setFocusField(null);
   }
+  const focus = (field: string) => focusField === field ? focusInput : undefined;
 
   const [customDraft, setCustomDraft] = useState(customModsText);
   const custom = useManualAnalysis(useCallback(
@@ -88,12 +97,31 @@ export function ScenarioPanel() {
   useEffect(custom.clear, [activeBuildId, activeStageId, custom.clear]);
   useEffect(() => setCustomDraft(customModsText), [activeBuildId, activeStageId, customModsText]);
 
-  // What-If patch builder
-  const [patchOp, setPatchOp] =
-    useState<ScenarioPatch["op"]>("set_condition");
-  const [patchKey, setPatchKey] = useState<string>("on_full_life");
+  const [patchOp, setPatchOp] = useState<ScenarioPatch["op"]>("set_condition");
+  const [patchKey, setPatchKey] = useState<string>(CONDITION_KEYS[0]);
   const [patchNum, setPatchNum] = useState("1");
   const [patchBool, setPatchBool] = useState(true);
+  const isCondition = patchOp === "set_condition";
+  const isVariable = patchOp === "set_scenario_var";
+
+  function currentPatch(): ScenarioPatch | null {
+    if (isCondition) return { op: patchOp, condition: patchKey as ConditionKey, active: patchBool };
+    if (isVariable) return { op: patchOp, var: patchKey, value: Number(patchNum) || 0 };
+    const id = Number(patchKey);
+    if (!Number.isInteger(id) || id <= 0 || id > 0xffff_ffff) return null;
+    return { op: patchOp, graph_id: id };
+  }
+  const patch = currentPatch();
+
+  function changeOperation(value: string) {
+    const op = value as ScenarioPatch["op"];
+    setPatchOp(op);
+    setPatchKey(op === "set_condition" ? CONDITION_KEYS[0] : op === "set_scenario_var" ? SCENARIO_VARS[0] : "");
+  }
+
+  const option = (value: string, label: TranslationKey) => (
+    <option key={value} value={value}>{t(label)}</option>
+  );
 
   const sc = build.scenario ?? {};
   const activeConds = useMemo(
@@ -118,27 +146,6 @@ export function ScenarioPanel() {
     if (!result.count) return notify(t("scenario.customModsUnmatched"), "negative");
     if (result.skipped) return notify(t("scenario.customModsPartial", result), "warning");
     notify(t("scenario.customModsApplied", result), "positive");
-  };
-
-  const handleStagePatch = () => {
-    if (patchOp === "set_condition") {
-      addWhatIfPatch({
-        op: "set_condition",
-        condition: patchKey as ConditionKey,
-        active: patchBool,
-      });
-    } else if (patchOp === "set_scenario_var") {
-      addWhatIfPatch({
-        op: "set_scenario_var",
-        var: patchKey,
-        value: Number(patchNum) || 0,
-      });
-    } else {
-      const id = Number(patchKey);
-      if (Number.isInteger(id) && id > 0 && id <= 0xffff_ffff) {
-        addWhatIfPatch({ op: patchOp, graph_id: id });
-      }
-    }
   };
 
   return (
@@ -179,7 +186,7 @@ export function ScenarioPanel() {
                 <label key={field} className="flex flex-col gap-1 text-xs text-muted">
                   <span>{t(label)}</span>
                   <Input
-                    ref={focusField === field ? focusInput : undefined}
+                    ref={focus(field)}
                     type="number"
                     step={1 / scale}
                     value={sc[field] == null ? "" : String(sc[field] / scale)}
@@ -201,7 +208,8 @@ export function ScenarioPanel() {
                       <label key={element} className="flex flex-col gap-1 text-[11px] text-muted">
                         <span>{t(`damage.${element}`)}</span>
                         <Input
-                          ref={focusField === field && i === 0 ? focusInput : undefined}
+                          ref={i === 0 ? focus(field) : undefined}
+                          aria-label={`${t(`damage.${element}`)} · ${t(label)}`}
                           type="number"
                           min={field === "enemy_hit_damage" ? 0 : undefined}
                           value={String(sc[field]?.[i] ?? 0)}
@@ -219,30 +227,21 @@ export function ScenarioPanel() {
             </div>
 
             <div className="flex flex-wrap items-center gap-6 pt-1">
-              <label className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer">
-                <Switch
-                  checked={sc.apply_crit_average !== false}
-                  onCheckedChange={(checked) =>
-                    updateScenario({ apply_crit_average: checked })
-                  }
-                />
-                <span>{t("scenario.applyCritAverage")}</span>
-              </label>
-              <label className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer">
-                <Switch
-                  checked={Boolean(sc.armour_applies_to_elem)}
-                  onCheckedChange={(checked) =>
-                    updateScenario({ armour_applies_to_elem: checked })
-                  }
-                />
-                <span>{t("scenario.armourElem")}</span>
-              </label>
+              {([
+                ["apply_crit_average", "scenario.applyCritAverage", sc.apply_crit_average !== false],
+                ["armour_applies_to_elem", "scenario.armourElem", !!sc.armour_applies_to_elem],
+              ] as const).map(([field, label, checked]) => (
+                <label key={field} className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer">
+                  <Switch checked={checked} onCheckedChange={(value) => updateScenario({ [field]: value })} />
+                  <span>{t(label)}</span>
+                </label>
+              ))}
             </div>
           </div>
         ) : null}
       </section>
 
-      {tab === "options" && <EncounterEvents focus={(field) => focusField === field ? focusInput : undefined} />}
+      {tab === "options" && <EncounterEvents focus={focus} />}
 
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
         <PanelChoices options={tabs} value={tab} onValueChange={setTab} />
@@ -273,7 +272,6 @@ export function ScenarioPanel() {
             </div>
           </div>
 
-          {/* Numeric Stacks & Charges */}
           <section className="rounded-app border border-border bg-surface p-4 space-y-3">
             <h2 className="text-sm font-semibold text-fg">
               {t("scenario.varsTitle")}
@@ -282,15 +280,16 @@ export function ScenarioPanel() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
               {visibleVars.map((key) => {
                 const optional = hasExplicitZero(key);
-                const max = key.endsWith("_pct") ? 100 : stackLimits[key];
+                const percent = key.endsWith("_pct");
+                const max = percent ? 100 : stackLimits[key];
                 return (
                   <label key={key} className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
                     isSet(key) ? "border-primary/45 bg-accent/40" : "border-border bg-bg/50"
                   }`}>
                     <span className="text-fg wrap-anywhere">{t(`var.${key}`)}</span>
                     <Input
-                      ref={focusField === key ? focusInput : undefined}
-                      type="number" min={0} max={max} step={optional || key.endsWith("_pct") ? "any" : 1}
+                      ref={focus(key)}
+                      type="number" min={0} max={max} step={optional || percent ? "any" : 1}
                       placeholder={optional ? "—" : "0"}
                       value={String(vars[key] ?? "")}
                       onValueChange={(value) => {
@@ -305,15 +304,8 @@ export function ScenarioPanel() {
             </div>
           </section>
 
-          {/* Condition Groups */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            {(
-              [
-                ["scenario.condGroupPlayer", PLAYER_CONDS],
-                ["scenario.condGroupCombat", COMBAT_CONDS],
-                ["scenario.condGroupEnemy", ENEMY_CONDS],
-              ] as const
-            ).map(([headingKey, list]) => {
+            {conditionGroups.map(([headingKey, list]) => {
               const visible = list.filter((key) => matches(key, `cond.${key}`, activeConds.has(key)));
               if (visible.length === 0) return null;
               return (
@@ -325,25 +317,15 @@ export function ScenarioPanel() {
                     {t(headingKey)}
                   </h2>
                   <div className="divide-y divide-border/60">
-                    {visible.map((cKey) => {
-                      const on = activeConds.has(cKey);
-                      return (
-                        <label
-                          key={cKey}
-                          className="flex items-center justify-between gap-2 py-2 text-xs cursor-pointer"
-                        >
-                          <span className={on ? "text-fg font-medium" : "text-fg-subtle"}>
-                            {t(`cond.${cKey}`)}
-                          </span>
-                          <Switch
-                            checked={on}
-                            onCheckedChange={(checked) =>
-                              setCondition(cKey, checked)
-                            }
-                          />
-                        </label>
-                      );
-                    })}
+                    {visible.map((key) => (
+                      <label
+                        key={key}
+                        className="flex items-center justify-between gap-2 py-2 text-xs cursor-pointer text-fg-subtle has-aria-checked:text-fg has-aria-checked:font-medium"
+                      >
+                        {t(`cond.${key}`)}
+                        <Switch checked={activeConds.has(key)} onCheckedChange={(checked) => setCondition(key, checked)} />
+                      </label>
+                    ))}
                   </div>
                 </section>
               );
@@ -373,11 +355,10 @@ export function ScenarioPanel() {
             variant="primary"
             size="sm"
             disabled={custom.pending}
+            aria-busy={custom.pending}
             onClick={() => void handleApplyCustom()}
           >
-            {custom.pending ? (
-              <LoaderCircleIcon className="size-3.5 animate-spin" />
-            ) : null}
+            {custom.pending && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
             {t("scenario.customModsApply")}
           </Button>
         </section>
@@ -394,98 +375,75 @@ export function ScenarioPanel() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-end gap-2">
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (patch) addWhatIfPatch(patch);
+            }}
+          >
             <label className="flex flex-col gap-1 text-xs text-muted">
               <span>{t("scenario.patchOp")}</span>
-              <select
-                value={patchOp}
-                onChange={(e) => {
-                  const op = e.target.value as ScenarioPatch["op"];
-                  setPatchOp(op);
-                  if (op === "set_condition") setPatchKey("on_full_life");
-                  else if (op === "set_scenario_var") setPatchKey("power_charges");
-                  else setPatchKey("");
-                }}
-                className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5 text-xs text-fg"
-              >
-                <option value="set_condition">
-                  {t("scenario.op.set_condition")}
-                </option>
-                <option value="set_scenario_var">
-                  {t("scenario.op.set_scenario_var")}
-                </option>
-                <option value="allocate_passive">
-                  {t("scenario.op.allocate_passive")}
-                </option>
-                <option value="deallocate_passive">
-                  {t("scenario.op.deallocate_passive")}
-                </option>
-              </select>
+              <NativeSelect value={patchOp} onValueChange={changeOperation}>
+                {patchOps.map((op) => option(op, `scenario.op.${op}`))}
+              </NativeSelect>
             </label>
 
-            {patchOp === "set_condition" ? (
-              <select
-                value={patchKey}
-                onChange={(e) => setPatchKey(e.target.value)}
-                className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5 text-xs text-fg"
-              >
-                {CONDITION_KEYS.map((ck) => (
-                  <option key={ck} value={ck}>
-                    {t(`cond.${ck}`)}
-                  </option>
-                ))}
-              </select>
-            ) : patchOp === "set_scenario_var" ? (
-              <>
-                <select
-                  value={patchKey}
-                  onChange={(e) => setPatchKey(e.target.value)}
-                  className="h-[var(--control-h)] rounded-app-sm border border-border-strong bg-surface-raised px-2.5 text-xs text-fg"
-                >
-                  {SCENARIO_VARS.map((vk) => (
-                    <option key={vk} value={vk}>
-                      {t(`var.${vk}`)}
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  type="number"
-                  value={patchNum}
-                  onValueChange={setPatchNum}
-                  className="w-20"
-                />
-              </>
-            ) : (
-              <Input
+            {isCondition || isVariable ? (
+              <NativeSelect
+                aria-label={t(isCondition ? "scenario.conditions" : "scenario.varsTitle")}
                 value={patchKey}
                 onValueChange={setPatchKey}
+              >
+                {isCondition
+                  ? CONDITION_KEYS.map((key) => option(key, `cond.${key}`))
+                  : SCENARIO_VARS.map((key) => option(key, `var.${key}`))}
+              </NativeSelect>
+            ) : (
+              <Input
+                aria-label="Graph ID"
                 placeholder="Graph ID"
-                className="w-32"
+                inputMode="numeric"
+                aria-invalid={!!patchKey && !patch}
+                value={patchKey}
+                onValueChange={setPatchKey}
+                className="max-w-32"
               />
             )}
 
-            {patchOp === "set_condition" ? (
+            {isCondition && (
               <label className="inline-flex items-center gap-2 h-[var(--control-h)] px-2 text-xs text-fg">
                 <Switch checked={patchBool} onCheckedChange={setPatchBool} />
                 <span>{t("scenario.patchActive")}</span>
               </label>
-            ) : null}
+            )}
+            {isVariable && (
+              <Input
+                type="number"
+                step="any"
+                aria-label={t(`var.${patchKey}` as TranslationKey)}
+                value={patchNum}
+                onValueChange={setPatchNum}
+                className="max-w-20"
+              />
+            )}
 
-            <Button size="sm" variant="secondary" onClick={handleStagePatch}>
+            <Button size="sm" type="submit" disabled={!patch}>
               {t("scenario.stagePatch")}
             </Button>
-          </div>
+          </form>
 
           {whatIfPatches.length > 0 ? (
             <div className="space-y-3">
               <div className="flex flex-wrap gap-1.5">
                 {whatIfPatches.map((p, i) => (
-                  <Badge key={i} variant="outline" className="gap-1.5">
-                    <span className="font-mono text-[11px]">
+                  <Badge key={i} variant="outline" className="max-w-full">
+                    <span className="font-mono whitespace-normal wrap-anywhere">
                       {JSON.stringify(p)}
                     </span>
                     <button
                       type="button"
+                      aria-label={`${t("skills.remove")} · ${i + 1}`}
                       onClick={() => removeWhatIfPatch(i)}
                       className="text-muted hover:text-negative cursor-pointer"
                     >
@@ -494,11 +452,12 @@ export function ScenarioPanel() {
                   </Badge>
                 ))}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="primary"
                   disabled={whatIfLoading}
+                  aria-busy={whatIfLoading}
                   onClick={() => void runWhatIf()}
                 >
                   {whatIfLoading
@@ -522,7 +481,7 @@ export function ScenarioPanel() {
           )}
 
           {whatIfError ? (
-            <p className="text-xs text-negative">{whatIfError}</p>
+            <p role="alert" className="text-xs text-negative wrap-anywhere">{whatIfError}</p>
           ) : null}
 
           {whatIfReport ? (
@@ -534,18 +493,9 @@ export function ScenarioPanel() {
                 <thead className="bg-surface-raised text-muted">
                   <tr className="border-b border-border text-left">
                     <th className="py-2 px-3">{t("scenario.colMetric")}</th>
-                    <th className="py-2 px-3 text-right">
-                      {t("scenario.colBefore")}
-                    </th>
-                    <th className="py-2 px-3 text-right">
-                      {t("scenario.colAfter")}
-                    </th>
-                    <th className="py-2 px-3 text-right">
-                      {t("scenario.colDelta")}
-                    </th>
-                    <th className="py-2 px-3 text-right">
-                      {t("scenario.colPct")}
-                    </th>
+                    {(["colBefore", "colAfter", "colDelta", "colPct"] as const).map((column) => (
+                      <th key={column} className="py-2 px-3 text-right">{t(`scenario.${column}`)}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border bg-surface tabular-nums">
