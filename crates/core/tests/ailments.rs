@@ -304,6 +304,39 @@ fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
 }
 
 #[test]
+fn critical_magnitude_adds_to_the_same_ailment_only_on_critical_hits() {
+    for (crit, inc, ignite, shock) in [
+        (0., 0., 200., 0.2),
+        (50., 0., 500., 0.3),
+        (100., 100., 1200., 0.6),
+    ] {
+        let mut b = spell_build(
+            &[Fire, Lightning],
+            1000.,
+            &[
+                ("base_chance_to_ignite_%", 100.),
+                ("base_chance_to_shock_%", 100.),
+                ("ailment_effect_+%", inc),
+                ("critical_hit_damaging_ailment_effect_+%", 100.),
+                ("shock_effect_+%_with_critical_strikes", 50.),
+                ("non_damaging_ailment_effect_+%_with_critical_strikes", 50.),
+            ],
+        );
+        let spell = b.spell_base.as_mut().unwrap();
+        spell.base_crit_pct = crit;
+        spell.base_cast_rate = 0.2;
+        b.scenario.apply_crit_average = true;
+        for threshold in [Some(1000.), None] {
+            b.scenario.enemy_ailment_threshold = threshold;
+            let r = eval_all(b.clone());
+            approx(r.metrics[&IgniteDps], ignite);
+            approx(r.metrics[&ShockEffect], shock);
+            approx(r.skill_use["critical_chill_effect_mult"], 150. + inc);
+        }
+    }
+}
+
+#[test]
 fn ignite_scales_with_base_chance_effect_faster_burn_and_enemy_res() {
     let mut b = spell_build(
         &[Fire],

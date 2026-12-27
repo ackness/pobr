@@ -135,6 +135,7 @@ impl TagMask {
     pub const CASCADABLE: Self = Self(1 << 106);
     pub const ECHO: Self = Self(1 << 107);
     pub const INVOCATION: Self = Self(1 << 108);
+    pub const CRITICAL: Self = Self(1 << 109);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -1073,7 +1074,6 @@ pub enum ModKey {
     AilmentEffect,
     AilmentDuration,
     AilmentFaster,
-    CritAilmentEffect,
     PoisonStackLimit,
     Decay,
     DecayConsumption,

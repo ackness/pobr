@@ -767,7 +767,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("cold_and_lightning_damage_resistance_%", K::Resist, M::Base, [TM::COLD, TM::LIGHTNING]),
         ("additional_maximum_all_resistances_%", K::MaxResist, M::Base, [TM::ELEM, TM::CHAOS]),
         ("non_damaging_ailment_effect_+%", K::AilmentEffect, M::Inc, [TM::CHILL, TM::SHOCK]),
-        ("non_damaging_ailment_effect_+%_with_critical_strikes", K::CritAilmentEffect, M::Inc, [TM::CHILL, TM::SHOCK]),
+        ("non_damaging_ailment_effect_+%_with_critical_strikes", K::AilmentEffect, M::Inc, [TM::CHILL | TM::CRITICAL, TM::SHOCK | TM::CRITICAL]),
     ];
     for (id, key, mode, pair) in pairs {
         reg.register_single(

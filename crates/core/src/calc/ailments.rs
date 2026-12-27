@@ -118,6 +118,17 @@ impl super::ModView<'_> {
         if stun != 1. {
             row.insert("stun_duration_mult".into(), 100. * stun);
         }
+        let chill = ctx | T::CHILL | T::NON_DAMAGING_AILMENT | T::AILMENT;
+        let mult = |tags| 100. * self.mult(ModKey::AilmentEffect, tags);
+        let normal = mult(chill);
+        let critical = mult(chill | T::CRITICAL);
+        if normal != 100. || critical != normal {
+            let allowed = f64::from(allow_elemental);
+            row.insert("chill_effect_mult".into(), normal * allowed);
+            if critical != normal {
+                row.insert("critical_chill_effect_mult".into(), critical * allowed);
+            }
+        }
         let mut sources = T::NONE;
         for (kind, base, label) in [
             (T::PIN, c.pin_duration, "pin"),
@@ -194,10 +205,10 @@ pub(super) fn compute_ailments_dot(
         let (b, i, m, _) = p.agg(ModKey::AilmentChance, c);
         (b, i, m)
     };
-    let [ign_m, bld_m, psn_m, shk_m] =
-        [ign_ctx, bld_ctx, psn_ctx, shk_ctx].map(|c| p.mult(ModKey::AilmentEffect, c));
+    let [ignite, bleed, poison, shock] = [ign_ctx, bld_ctx, psn_ctx, shk_ctx]
+        .map(|ctx| [ctx, ctx | TagMask::CRITICAL].map(|tags| p.mult(ModKey::AilmentEffect, tags)));
+    let ign_m = ignite[0];
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
-    let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, skill_ctx);
     let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
     let (bleed_base, bleed_inc, bleed_more) =
         ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
@@ -305,7 +316,16 @@ pub(super) fn compute_ailments_dot(
         } else {
             0.0
         };
-        let crit_ail = (1.0 + crit_on_hit * (crit_ailment_eff / 100.0)).max(0.0);
+        // Combine each roll's damage with its own additive magnitude before averaging.
+        let q = if build.scenario.apply_crit_average {
+            crit_on_hit
+        } else {
+            0.
+        };
+        let magnitude = |[normal, critical]: [f64; 2], chance: f64| {
+            (1. - chance) * normal + chance * h.hit.crit_mult * critical
+        };
+        let factor = magnitude([1., 1.], q);
         let ignite_base = contribution(TagMask::IGNITE, h.hit.damaging_hit);
         if !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
             if build.scenario.apply_crit_average && threshold.is_some() {
@@ -331,24 +351,14 @@ pub(super) fn compute_ailments_dot(
                 let ign_stacks = hit_rate * ch * ignite_duration;
                 let (roll_frac, ign_crit) = strongest(ign_stacks, 1., crit_on_hit);
                 let hit_roll = ign_min + (ign_max - ign_min) * roll_frac;
-                let crit_roll = hit_roll * h.hit.crit_mult;
                 let w_nc = ch_nc * (1.0 - ign_crit);
                 let w_cr = ch_cr * ign_crit;
                 let w_sum = w_nc + w_cr;
                 if w_sum > 0.0 {
-                    let base_val = (hit_roll * w_nc + crit_roll * w_cr) / w_sum;
-                    let crit_ail_eff = (1.0 + (w_cr / w_sum) * (crit_ailment_eff / 100.0)).max(0.0);
+                    let base_val = hit_roll * magnitude(ignite, w_cr / w_sum);
                     let active_ign = ign_stacks.min(1.0);
-                    hit_ign = hit_ign.max(
-                        base_val
-                            * ignite_rate
-                            * ign_m
-                            * crit_ail_eff
-                            * ign_f
-                            * fire_res
-                            * dt_m
-                            * active_ign,
-                    );
+                    hit_ign =
+                        hit_ign.max(base_val * ignite_rate * ign_f * fire_res * dt_m * active_ign);
                 }
             } else {
                 let ch = chance(buildup(
@@ -359,7 +369,13 @@ pub(super) fn compute_ailments_dot(
                 ));
                 ign_ch = ign_ch.max(ch);
                 hit_ign = hit_ign.max(
-                    ignite_base * ignite_rate * ign_m * crit_ail * ign_f * fire_res * dt_m * ch,
+                    ignite_base / factor
+                        * ignite_rate
+                        * magnitude(ignite, q)
+                        * ign_f
+                        * fire_res
+                        * dt_m
+                        * ch,
                 );
             }
         }
@@ -367,7 +383,7 @@ pub(super) fn compute_ailments_dot(
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
         let bld_hit = h.hit.damaging_hit[0];
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
-            let dps = bld_hit * bleed_rate * bld_m * crit_ail * bld_f * phys_res * dt_m;
+            let dps = bld_hit / factor * bleed_rate * magnitude(bleed, q) * bld_f * phys_res * dt_m;
             hit_bld = hit_bld.max(dps * hb_ch);
         }
         let psn_hit = contribution(TagMask::POISON, h.hit.damaging_hit);
@@ -382,24 +398,20 @@ pub(super) fn compute_ailments_dot(
         } else if h.base_poison_dps > 0.0 {
             h.base_poison_dps
         } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let scale = poison_rate * psn_m * psn_f;
-            poison_per_application = poison_per_application.max(psn_hit * scale * crit_ail);
+            let scale = poison_rate * psn_f;
+            let poison_crit = if psn_crit { q / hp_ch } else { q };
+            let mean = psn_hit / factor;
+            poison_per_application =
+                poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
             let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
             let source = if build.scenario.apply_crit_average {
-                let poison_crit = if psn_crit {
-                    crit_on_hit / hp_ch
-                } else {
-                    crit_on_hit
-                };
                 let (roll, crit) = strongest(applications, poison_cap, poison_crit);
                 let lo = contribution(TagMask::POISON, h.hit.damaging_min);
                 let hi = contribution(TagMask::POISON, h.hit.damaging_max);
-                let mean = psn_hit / (1. + crit_on_hit * (h.hit.crit_mult - 1.));
                 let base = mean + (hi - mean).max(0.) * (2. * roll - 1.);
-                let critical = h.hit.crit_mult * (1. + crit_ailment_eff / 100.).max(0.);
-                base.clamp(lo, hi) * (1. + crit * (critical - 1.))
+                base.clamp(lo, hi) * magnitude(poison, crit)
             } else {
-                psn_hit
+                psn_hit * poison[0]
             };
             let per_stack = source * scale * chaos_res * dt_m;
             let active = applications.min(poison_cap);
@@ -421,15 +433,21 @@ pub(super) fn compute_ailments_dot(
         }
         let shk_base = contribution(TagMask::SHOCK, h.hit.damaging_hit);
         if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
-            let ch = chance(buildup(
-                shk_base,
-                threshold,
-                c.shock_chance_multiplier,
-                shock_terms,
-            ));
+            let shock_chance = |mult| {
+                chance(buildup(
+                    shk_base / factor * mult,
+                    threshold,
+                    c.shock_chance_multiplier,
+                    shock_terms,
+                ))
+            };
+            let normal = (1. - q) * shock_chance(1.);
+            let critical = q * shock_chance(h.hit.crit_mult);
+            let ch = normal + critical;
             shk_ch = shk_ch.max(ch);
-            if ch > 0.0 {
-                shk_eff = shk_eff.max((c.base_shock_magnitude / 100. * shk_m).clamp(0.0, 1.0));
+            if ch > 0. {
+                let effect = (normal * shock[0] + critical * shock[1]) / ch;
+                shk_eff = shk_eff.max((c.base_shock_magnitude / 100. * effect).clamp(0., 1.));
             }
         }
     }

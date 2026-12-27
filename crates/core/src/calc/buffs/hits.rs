@@ -204,12 +204,6 @@ impl BuffInput {
                         allowed * p.buildup(tags, T::FREEZE),
                     );
                 }
-                if affects(K::AilmentEffect, T::CHILL) {
-                    row.insert(
-                        "chill_effect_mult".into(),
-                        allowed * 100. * p.mult(K::AilmentEffect, tags | T::CHILL),
-                    );
-                }
             }
         }
         if applied {
