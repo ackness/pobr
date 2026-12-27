@@ -7,7 +7,9 @@ use flate2::{Compression, write::ZlibEncoder};
 use serde_json::Value;
 
 use crate::build_code::{
-    CONDS, ENEMY_KEYS, MAX_DECODED_BYTES, MAX_ENCODED_BYTES, VARS, import_build_xml,
+    MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
+    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, MANA, VARS},
+    import_build_xml,
 };
 use crate::{
     BuildDocument, BuildMeta, BuildSpec, ClipboardDecoder, ConditionKey as C, GamePack, LocalePack,
@@ -87,33 +89,35 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         flag(k, s.conditions.contains(&c))
     }
     flag(
-        "conditionEnemyIgnited",
-        s.conditions.contains(&C::EnemyIgnited),
-    );
-    flag(
-        "conditionEnemyFrozen",
-        s.conditions.contains(&C::EnemyFrozen),
-    );
-    flag(
         "conditionEnemyCriticalWeakness",
         s.vars.contains_key(&V::CriticalWeaknessStacks),
     );
-    for (i, key) in ["Fire", "Cold", "Lightning"].iter().enumerate() {
+    for (i, key) in EXPOSURES.into_iter().enumerate() {
+        flag(key, s.enemy_exposures[i + 1] < 0.);
+    }
+    for (i, (key, _)) in CHARGES.into_iter().enumerate() {
         flag(
-            &format!("conditionEnemy{key}Exposure"),
-            s.enemy_exposures[i + 1] < 0.0,
+            key,
+            b.use_max_charges[i] || s.vars.contains_key(&V::CHARGES[i]),
         );
     }
-    for (key, v) in [
-        ("usePowerCharges", V::PowerCharges),
-        ("useFrenzyCharges", V::FrenzyCharges),
-        ("useEnduranceCharges", V::EnduranceCharges),
-    ] {
-        flag(key, s.vars.get(&v).is_some_and(|v| *v > 0.0));
-    }
+    flag(
+        "conditionFullMana",
+        s.vars.get(&V::MissingManaPct) == Some(&0.),
+    );
     let mut num =
         |name: &str, v: f64| write!(xml, r#"<Input name="{name}" number="{v}"/>"#).unwrap();
     num("resistancePenalty", s.base_resistance_penalty);
+    if let Some(v) = s.vars.get(&V::MissingManaPct) {
+        num(MANA, 100. - v);
+    }
+    for (i, (_, key)) in CHARGES.into_iter().enumerate() {
+        if !b.use_max_charges[i]
+            && let Some(n) = s.vars.get(&V::CHARGES[i])
+        {
+            num(key, *n);
+        }
+    }
     if s.conditions.contains(&C::EnemyRareOrUnique) {
         num("multiplierNearbyRareOrUniqueEnemies", 1.0)
     }

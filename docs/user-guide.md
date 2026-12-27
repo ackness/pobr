@@ -86,7 +86,7 @@ For a banner that inflicts Exposure, also select **Enemy in banner radius**. For
 
 For Cadiro’s Gambit, select one observed arrow. In patch 1.0, Crescendo adds six chains and Diamond rolls critical hit chance twice, keeping the better roll. Neither the distribution of arrow types nor damage from possible return hits is assumed. The coverage ledger links directly to the missing selection.
 
-Charge counts in **Config** describe the current hit. **Calcs** shows gains per eligible trigger or per minute before storage limits. The chance of an extra charge of the same type is separate from the random roll. With Conduit, select **Ally in your Presence** to see gains per nearby ally. Charge Regulation predicts the next removal using current counts and retention chance.
+Charge counts in **Config** describe the current hit. PoB2 import and export preserve fixed counts (including zero), automatic maximum charges, and the current mana percentage. Conflicting or duplicate inputs appear under coverage. **Calcs** shows gains per eligible trigger or per minute before storage limits. The chance of an extra charge of the same type is separate from the random roll. With Conduit, select **Ally in your Presence** to see gains per nearby ally. Charge Regulation predicts the next removal using current counts and retention chance.
 
 Fissures and branches are separate counts per use. Creating extra walls or waves does not imply repeated hits on a single target. Impact and expansion delays describe events within a use and leave attack and cast speed unchanged.
 

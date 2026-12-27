@@ -1835,6 +1835,31 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
 }
 
 #[test]
+fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
+    let bad = r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
+        <Input name="conditionLowMana" boolean="true"/>
+        <Input name="multiplierCurrentManaPercentage" number="101"/>
+        <Input name="usePowerCharges" boolean="true"/>
+        <Input name="overridePowerCharges" number="1"/><Input name="overridePowerCharges" number="2"/>
+        <Input name="useFrenzyCharges" boolean="false"/><Input name="overrideFrenzyCharges" number="3"/>
+    </Config></PathOfBuilding2>"#;
+    let b = import_without_pack(bad).build;
+    assert!(
+        has_import_issue(&b, "invalid_config_input")
+            && has_import_issue(&b, "duplicate_config_input")
+    );
+    assert!(b.scenario.conditions.contains(&ConditionKey::OnLowMana));
+    assert_eq!(b.use_max_charges, [false; 3]);
+    for v in [
+        ScenarioVar::MissingManaPct,
+        ScenarioVar::PowerCharges,
+        ScenarioVar::FrenzyCharges,
+    ] {
+        assert!(!b.scenario.vars.contains_key(&v));
+    }
+}
+
+#[test]
 fn export_reimports_active_stage_and_evaluates_equivalently() {
     use pobr_core::{BuildDocument, BuildMeta, decode_build_code, export_build_code};
     let Some((pack, dec)) = load_pack() else {
@@ -1858,6 +1883,9 @@ Implicits: 0
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
     <Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="75"/>
+    <Input name="overridePowerCharges" number="2"/><Input name="usePowerCharges" boolean="true"/>
+    <Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="0"/>
+    <Input name="useEnduranceCharges" boolean="true"/><Input name="multiplierCurrentManaPercentage" number="63.5"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let import = |code: &str| import_build_code(code, Some(&pack), Some(&dec)).unwrap();
     let export =
@@ -1871,6 +1899,17 @@ Implicits: 0
     let sc = &reimported.build.scenario;
     assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
+    for b in [&build, &reimported.build] {
+        assert_eq!(b.use_max_charges, [false, false, true]);
+        for (k, v) in [
+            (ScenarioVar::MissingManaPct, 36.5),
+            (ScenarioVar::PowerCharges, 2.),
+            (ScenarioVar::FrenzyCharges, 0.),
+            (ScenarioVar::EnduranceCharges, 3.),
+        ] {
+            approx(b.scenario.vars[&k], v);
+        }
+    }
     assert_eq!(direct_meta.active_weapon_set, 2);
     assert_eq!(direct_meta.slot_item_ids.len(), 3);
     assert!(
