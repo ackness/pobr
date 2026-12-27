@@ -25,11 +25,10 @@ if (isMainThread) {
   const recovery = workerData === "storage recovery";
   const withBuild = workerData === "live stats and retry";
   const links = workerData === "scenario links";
-  const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]']
-    .map((field) => `missing_scenario_input:${field}`);
+  const missing = (field: string) => `missing_scenario_input:${field}`;
+  const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]'].map(missing);
   const unsupported = links ? [
-    "missing_scenario_input:stolen_mods", "missing_scenario_input:missing_life_pct", ...invalid,
-    "in_game_random_effect",
+    missing("stolen_mods"), missing("missing_life_pct"), ...invalid, "in_game_random_effect",
   ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
   let failure = false;
   localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
@@ -90,8 +89,9 @@ if (isMainThread) {
   const desktop = () => act(async () => happyDOM.setViewport({ width: 1280, height: 800 }));
   const trigger = find('[data-slot="dialog-trigger"][aria-keyshortcuts]');
   const modifier = trigger.getAttribute("aria-keyshortcuts")!.includes("Meta") ? "metaKey" : "ctrlKey";
+  const focused = () => document.activeElement!;
   const key = (key: string, mod = false, isComposing = false) => act(async () => {
-    document.activeElement!.dispatchEvent(new window.KeyboardEvent("keydown", {
+    focused().dispatchEvent(new window.KeyboardEvent("keydown", {
       key, [modifier]: mod, isComposing, bubbles: true, cancelable: true, composed: true,
     }));
   });
@@ -103,14 +103,12 @@ if (isMainThread) {
     expect((await task!).error).toBeUndefined();
   };
   const enemyTier = () => find<HTMLSelectElement>("aside select");
-  const selectMapping = async () => {
+  const selectMapping = () => act(async () => {
     const tier = enemyTier();
-    await act(async () => {
-      tier.value = "mapping";
-      tier.dispatchEvent(new window.Event("change", { bubbles: true }));
-    });
+    tier.value = "mapping";
+    tier.dispatchEvent(new window.Event("change", { bubbles: true }));
     return tier;
-  };
+  });
 
   const rail = find("aside");
   const toggle = find('aside > [data-slot="collapsible-trigger"]');
@@ -161,7 +159,7 @@ if (isMainThread) {
       window.location.hash = hash;
       await happyDOM.waitUntilComplete();
     });
-    const focusedLabel = () => document.activeElement!.closest("label")?.textContent;
+    const focusedLabel = () => focused().closest("label")?.textContent;
     const before = stored();
     for (const [tab, field] of [["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"]] as const) {
       await navigate("#/calcs");
@@ -239,10 +237,10 @@ if (isMainThread) {
     await key("z", true);
     expect(tier.value).toBe("mapping");
     field.blur();
-    await key("z", true);
-    expect(tier.value).toBe("boss");
-    await key("y", true);
-    expect(tier.value).toBe("mapping");
+    for (const [shortcut, expected] of [["z", "boss"], ["y", "mapping"]]) {
+      await key(shortcut, true);
+      expect(tier.value).toBe(expected);
+    }
     await settle();
     await desktop();
     const calcs = [...rail.querySelectorAll("button")].find((b) => b.textContent.includes(en["nav.calcs"]))!;
@@ -297,7 +295,7 @@ if (isMainThread) {
     await key("k", true);
     await act(async () => { await import("./features/header/CommandPalette"); });
     const input = find('[role="combobox"]');
-    expect(document.activeElement === input).toBe(true);
+    expect(focused() === input).toBe(true);
     const commands = document.querySelectorAll('[data-slot="command-item"]');
     const labels = Array.from(commands, (row) => row.querySelector('[data-slot="command-item-text"]')?.textContent);
     expect(labels.slice(0, WORKBENCH_ROUTES.length)).toEqual(WORKBENCH_ROUTES.map((id) => en[`nav.${id}`]));
@@ -306,19 +304,19 @@ if (isMainThread) {
     expect(input.getAttribute("aria-activedescendant")).toBe(commands[0].id);
     await key("ArrowDown");
     await key("Enter", false, true);
-    expect(document.activeElement === input).toBe(true);
+    expect(focused() === input).toBe(true);
     await key("Enter");
     expect(window.location.hash).toBe("#/skills");
-    expect(document.activeElement!.tagName).toBe("MAIN");
+    expect(focused().tagName).toBe("MAIN");
     const skip = find('a[href="#workspace-main"]');
     skip.focus();
     await click(skip);
     expect(window.location.hash).toBe("#/skills");
-    expect(document.activeElement!.tagName).toBe("MAIN");
+    expect(focused().tagName).toBe("MAIN");
     trigger.focus();
     await click(trigger);
     await key("Escape");
-    expect(document.activeElement === trigger).toBe(true);
+    expect(focused() === trigger).toBe(true);
     await key("k", true);
     const search = find('[role="combobox"]');
     await act(async () => {
