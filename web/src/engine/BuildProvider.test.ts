@@ -12,6 +12,8 @@ import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
+import { syncSkillGroups } from "./skillGroups";
+import { buildCatalogIndex } from "./catalog";
 import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
@@ -319,6 +321,26 @@ const pobGroups: ParsedSkillGroup[] = [
   { id: "grp_2", ...groupDefaults,
     gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
 ];
+test("a socketed curse keeps its own links until the aura leaves the weapon set", () => {
+  const curse = gem("Curse", 20);
+  const hand = { ...pobGroups[0], gems: [curse, gem("Direct", 1, 0, true)] };
+  const host: ParsedSkillGroup = { ...pobGroups[1], sets: [true, false, false],
+    gems: [gem("Aura", 19), curse, gem("Linked", 1, 0, true)] };
+  const index = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "Curse", name: "Curse", color: 3, is_curse: true },
+      { id: "Aura", name: "Aura", color: 3, types: ["IsBlasphemy"] },
+    ],
+  });
+  const groups = [hand, host];
+  const b = syncSkillGroups(createBlankBuild(), groups, groups, index);
+  expect(b.meta_links).toEqual({ Curse: ["Aura", 19] });
+  expect(b.active_buff_supports).toEqual([["Curse", "Linked"]]);
+  const next = syncSkillGroups(b, groups, [host], index, 2);
+  expect(next.meta_links).toEqual({});
+  expect(next.active_buff_supports).toEqual([["Curse", "Direct"]]);
+});
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
     mainSocketGroup: 1,

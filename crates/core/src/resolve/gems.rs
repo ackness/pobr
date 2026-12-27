@@ -236,6 +236,27 @@ pub(super) struct Bonuses<'a> {
 }
 
 impl Bonuses<'_> {
+    pub(super) fn meta_support<'a>(
+        &self,
+        pack: &'a GamePack,
+        (host, level): &(String, u16),
+        target: &Skill,
+    ) -> Option<(&'a Skill, &'a SkillLevelRecord)> {
+        let owner = pack.primary_skill_set(host)?;
+        let [id] = owner.additional_granted_effects.as_slice() else {
+            return None;
+        };
+        let support = pack.primary_skill_set(id)?;
+        if !has_ci(&owner.skill_types, "Meta")
+            || !support.is_support
+            || !eval_actor_rpn(&target.skill_types, &[support], false).0[0]
+        {
+            return None;
+        }
+        let level = self.for_group(host).record(pack, host, 0, *level)?.level;
+        Some((support, pack.find_skill_level(id, 0, level)?))
+    }
+
     pub fn for_group(&self, id: &str) -> Bonus {
         self.other.get(id).map(|p| p.1).unwrap_or_default()
     }
@@ -282,6 +303,7 @@ impl<'a> ResolveCtx<'a> {
             .iter()
             .map(|g| &g.0)
             .chain(b.life_reserved_groups.iter().map(|g| &g.0))
+            .chain(b.meta_links.values().map(|g| &g.0))
             .filter_map(|id| pack.primary_skill_set(id))
             .map(|set| (set.effect_id.as_str(), (set, Bonus::default())))
             .collect();

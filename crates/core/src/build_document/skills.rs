@@ -78,6 +78,7 @@ impl BuildSpec {
     }
 
     pub(crate) fn remove_buff(&mut self, id: &str) {
+        self.meta_links.remove(id);
         self.active_buffs.retain(|(s, _)| s != id);
         self.active_buff_qualities.retain(|(s, _)| s != id);
         self.active_buff_supports.retain(|(s, _)| s != id);
@@ -152,9 +153,24 @@ impl BuildMeta {
         if let Some(&key) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(ws) {
             b.scenario.conditions.insert(key);
         }
-        let mut seen = BTreeMap::new();
+        // A curse sustained by a meta gem owns its links even if a manual copy appears first.
+        let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
+        for (_, group) in enabled() {
+            let mut active = group.enabled(false);
+            if let Some(host) = active.next()
+                && pack
+                    .and_then(|p| p.primary_skill_set(&host.skill_id))
+                    .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "IsBlasphemy"))
+            {
+                for gem in active {
+                    b.meta_links
+                        .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
+                }
+            }
+        }
+        let mut seen = BTreeMap::<_, (_, &SkillGroup)>::new();
         let mut main_name = String::new();
-        for (i, group) in groups.iter().enumerate().filter(|(_, g)| g.active_on(ws)) {
+        for (i, group) in enabled() {
             b.socketed_supports
                 .extend(group.enabled(true).map(|g| g.skill_id.clone()));
             let mut skip = None;
@@ -243,10 +259,14 @@ impl BuildMeta {
                 };
                 let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
                 if set.is_buff(level, in_demon_form) {
-                    buffs.push(id);
+                    if let Some((host, _)) = b.meta_links.get(id)
+                        && active().next().is_none_or(|g| g.skill_id != *host)
+                    {
+                        continue;
+                    }
                     let props = (gem.level, gem.quality, gem.corrupted);
-                    if let Some(&prev) = seen.get(id) {
-                        if prev != props {
+                    if let Some(&(prev, other)) = seen.get(id) {
+                        if prev != props || group.enabled(true).ne(other.enabled(true)) {
                             issues.log(
                                 format!("duplicate_buff:{i}:{id}"),
                                 id,
@@ -256,7 +276,8 @@ impl BuildMeta {
                         }
                         continue;
                     }
-                    seen.insert(id, props);
+                    buffs.push(id);
+                    seen.insert(id, (props, group));
                     b.active_buffs.push((id.clone(), gem.level));
                 } else if owner.is_none_or(|g| g.skill_id != *id) {
                     continue;

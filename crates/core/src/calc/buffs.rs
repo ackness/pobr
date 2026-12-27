@@ -40,9 +40,21 @@ pub(crate) struct LocalBonuses {
     share: f64,
     recoup: f64,
     pub curse_inc: f64,
+    pub aura_curse: Option<f64>,
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
     shared: bool,
+}
+
+impl LocalBonuses {
+    pub(crate) fn curse_mult(
+        &self,
+        conditions: &std::collections::BTreeSet<crate::ConditionKey>,
+    ) -> f64 {
+        (1. + self.curse_inc / 100.).max(0.)
+            * self.aura_curse.unwrap_or(1.)
+            * super::enemy_debuff_mult(conditions)
+    }
 }
 
 mod hits;
@@ -113,7 +125,8 @@ impl BuffInput {
             && stats
                 .remove("demon_transformation_cooldown_does_not_tick")
                 .is_some();
-        let costs = level.has_cost().then(|| {
+        let manual = local.aura_curse.is_none();
+        let costs = (manual && level.has_cost()).then(|| {
             let mut costs = level.costs();
             stats.retain(|id, v| !costs.bind(id, *v));
             costs
@@ -143,8 +156,8 @@ impl BuffInput {
             .copied()
             .unwrap_or_default();
         let delay = stat("curse_delay_duration_ms");
-        let cast_ms =
-            (can_cast(set) && level.cast_time_ms > 0).then_some(f64::from(level.cast_time_ms));
+        let cast_ms = (manual && can_cast(set) && level.cast_time_ms > 0)
+            .then_some(f64::from(level.cast_time_ms));
         if companions.is_none()
             && demon_loss_per_minute.is_none()
             && barrage_per_charge.is_none()
@@ -187,7 +200,7 @@ impl BuffInput {
             delay,
             remnants,
             cast_ms,
-            movement: has_ci(&set.skill_types, "UsableWhileMoving").then(|| {
+            movement: (manual && has_ci(&set.skill_types, "UsableWhileMoving")).then(|| {
                 stats
                     .get(super::ACTION_MOVEMENT)
                     .copied()
@@ -381,7 +394,8 @@ impl BuffInput {
         if let Some(base) = self.slow {
             // Temporal Chains is both a curse and a slow. Rarity affects each separately.
             let rarity = super::enemy_debuff_mult(&snap.conditions);
-            let mult = p.mult_with_inc(K::SlowPotency, tags, l.curse_inc);
+            let mult =
+                p.mult_with_inc(K::SlowPotency, tags, l.curse_inc) * l.aura_curse.unwrap_or(1.);
             put(
                 "slow_magnitude_pct",
                 (base * mult * rarity).floor() * rarity,
@@ -390,7 +404,7 @@ impl BuffInput {
         if let Some(base) = self.slower_expiry {
             put(
                 "slower_expiry_pct",
-                (base * (1. + l.curse_inc / 100.) * super::enemy_debuff_mult(&snap.conditions))
+                (base * l.curse_mult(&snap.conditions))
                     .round()
                     .clamp(0., 75.),
             );

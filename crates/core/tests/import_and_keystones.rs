@@ -3221,6 +3221,33 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
 }
 
 #[test]
+fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let weak = "ElementalWeaknessPlayer";
+    let bolt = gem_xml("LightningBoltPlayer", 20);
+    let quality = format!(r#"<Gem skillId="{weak}" level="20" quality="20"/>"#);
+    let manual = supported_gems(weak, None, "SupportCurseEffectPlayer");
+    let aura = gem_xml("BlasphemyPlayer", 19) + &quality;
+    for (groups, res, radius) in [
+        (&[bolt.as_str(), &quality][..], 65., 3.1),
+        (&[bolt.as_str(), &aura, &manual][..], 38., 4.1),
+        (&[bolt.as_str(), &manual, &aura][..], 38., 4.1),
+    ] {
+        let xml = build_xml(90, "Witch", &[&skill_set_xml(1, groups)]);
+        let mut b = import_xml(&xml, &pack, &dec).build;
+        b.scenario.apply_crit_average = false;
+        assert!(b.active_buff_supports.is_empty());
+        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], 297.5 * (1. + res / 100.));
+        approx(r.buff_stats[weak]["radius_m"], radius);
+        assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
+    }
+}
+
+#[test]
 fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
     let Some(pack) = common::load_pack() else {
         return;

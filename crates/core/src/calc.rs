@@ -247,6 +247,9 @@ pub struct BuildSpec {
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub linked_support_levels: Vec<(String, u16)>,
+    /// Socketed child effect -> owning meta gem and its level.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta_links: BTreeMap<String, (String, u16)>,
     pub active_buffs: Vec<(String, u16)>,
     pub active_buff_qualities: Vec<(String, u16)>,
     /// Secondary supports linked to active persistent buffs / auras / curses `(buff_effect_id, support_effect_id)`.
@@ -376,6 +379,7 @@ impl Default for BuildSpec {
             skill_set_index: 0,
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
+            meta_links: BTreeMap::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),

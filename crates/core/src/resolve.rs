@@ -246,6 +246,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || build.skill_set_index > 0
         || !build.linked_supports.is_empty()
         || !build.linked_support_levels.is_empty()
+        || !build.meta_links.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
@@ -289,15 +290,8 @@ fn stat_of(
     s: Option<&crate::pack::SkillStatSetRecord>,
     id: &str,
 ) -> f64 {
-    r.level_stats
-        .iter()
-        .find_map(|(k, v)| (k == id).then(|| f64::from(*v)))
-        .or_else(|| {
-            s?.constant_stats
-                .iter()
-                .find_map(|(k, v)| (k == id).then_some(*v))
-        })
-        .unwrap_or(0.0)
+    r.stat(id)
+        .unwrap_or_else(|| s.map_or(0., |s| s.constant(id)))
 }
 
 pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
@@ -2102,7 +2096,13 @@ impl<'a> ResolveCtx<'a> {
                             player.push(slot);
                         }
                         "curse_effect_+%" if has("AppliesCurse") => bonus.curse += v,
-                        "aura_effect_+%" if has("Aura") || has("Banner") => bonus.aura += v,
+                        "aura_effect_+%"
+                            if has("Aura")
+                                || has("Banner")
+                                || self.out.meta_links.contains_key(bf) =>
+                        {
+                            bonus.aura += v
+                        }
                         "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
                             bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
                         }
@@ -2182,7 +2182,7 @@ impl<'a> ResolveCtx<'a> {
                     .is_some_and(|s| has_ci(&s.skill_types, t))
             })
         };
-        let aura_eff = if has_any("Aura") || has_any("Banner") {
+        let aura_eff = if has_any("Aura") || has_any("Banner") || !self.out.meta_links.is_empty() {
             strip_stat_sum(&mut self.out.packets, "aura_effect_+%")
         } else {
             0.0
@@ -2381,7 +2381,28 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            local.curse_inc = curse_effect + bonus.curse;
+            if is_curse {
+                local.curse_inc = curse_effect
+                    + bonus.curse
+                    + all_stats.remove("curse_effect_+%").unwrap_or_default();
+                if let Some(link) = self.out.meta_links.get(&eff) {
+                    let radius = "active_skill_base_area_of_effect_radius";
+                    let aura = gems.meta_support(pack, link, ss).and_then(|(_, level)| {
+                        Some((
+                            level.stat("support_blasphemy_curse_effect_+%_final")?,
+                            level.stat(radius)?,
+                        ))
+                    });
+                    let Some((penalty, extra)) = aura else {
+                        self.unsup.log0(&inst, &link.0, "invalid_meta_link");
+                        continue;
+                    };
+                    *all_stats.entry(radius).or_default() += extra;
+                    local.curse_inc += eff_aura;
+                    local.aura_curse = Some((1. + penalty / 100.).max(0.));
+                }
+            }
+            let curse_mult = local.curse_mult(&self.out.scenario.conditions);
             let ground = local.ground.is_some();
             if let Some(mut input) =
                 BuffInput::new(ss, lv_rec, q, &mut all_stats, local, pack, self.registry)
@@ -2408,8 +2429,6 @@ impl<'a> ResolveCtx<'a> {
                 let count = target.vars.entry(V::CursesOnEnemy).or_default();
                 *count = count.max(curse_count as f64);
             }
-            let curse_mult = (1. + (curse_effect + bonus.curse) / 100.).max(0.)
-                * crate::calc::enemy_debuff_mult(&target.conditions);
             let damage_known = target.enemy_hit().is_some();
             let u = &mut *self.unsup;
             for (sid, val) in all_stats.into_iter().filter(|(_, v)| *v != 0.0) {
@@ -2443,7 +2462,6 @@ impl<'a> ResolveCtx<'a> {
                             "curse_delay_duration_ms"
                                 | "base_skill_effect_duration"
                                 | "active_skill_base_area_of_effect_radius"
-                                | "curse_effect_+%"
                                 | "base_skill_debuff_action_speed_+%_final_to_inflict"
                                 | "curse_repulsion_applies_X_fragility"
                                 | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"

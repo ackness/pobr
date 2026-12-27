@@ -8,7 +8,7 @@ import {
   matchesSlotPacket,
   replaceSlotItem,
 } from "./presets";
-import { socketedSkills } from "./skillGroups";
+import { syncSkillGroups } from "./skillGroups";
 import type { EngineAdapter } from "./types";
 import type { UpdateStage } from "./useWorkspace";
 import type { BuildStageEntry } from "./workspaceStore";
@@ -135,7 +135,10 @@ export async function switchWeapons(
       ];
     }
 
-    if (stage.skillGroups?.length) Object.assign(build, socketedSkills(stage.skillGroups, targetSet));
+    if (stage.skillGroups?.length) {
+      const changed = stage.skillGroups.filter((g) => g.sets?.[previousSet - 1] !== g.sets?.[targetSet - 1]);
+      build = syncSkillGroups(build, stage.skillGroups, changed, catalog, targetSet);
+    }
     const scenario = (build.scenario ??= {});
     scenario.conditions = (scenario.conditions ?? []).filter(
       (c) => c !== "weapon_set_one" && c !== "weapon_set_two",

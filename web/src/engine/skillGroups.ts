@@ -24,75 +24,55 @@ function groupEffects(group: Group, catalog: CatalogIndex | null) {
   const reservation: Reservation | undefined = owner && links.some((id) => catalog?.skillById.get(id)?.reserves_life)
     ? [owner.skillId, owner.level, [...links, ...active.slice(1).map((g) => g.skillId)]]
     : undefined;
-  return { buffs, links, owner, reservation };
+  return { buffs, links, owner, gems: active, reservation };
 }
 
-export function socketedSkills(groups: readonly ParsedSkillGroup[], set = 1) {
-  const socketed_skills: string[] = [], socketed_supports: string[] = [];
-  for (const group of groups) {
-    if (!group.enabled || group.sets?.[set - 1] === false) continue;
-    for (const gem of group.gems) {
-      if (!gem.enabled || !gem.skillId) continue;
-      if (gem.isSupport) socketed_supports.push(gem.skillId);
-      else if (!group.source) socketed_skills.push(gem.skillId);
-    }
-  }
-  return { socketed_skills, socketed_supports };
-}
-
-// Only replace group-owned entries, preserving manual buffs and untouched group order.
-function syncGroupBuffsToBuild(
-  prev: BuildSpec, before: Group, after: Group, groups: readonly ParsedSkillGroup[], catalog: CatalogIndex | null, set = 1,
+// Refresh only group-owned entries. Unrelated manual buffs and their ordering survive an edit.
+export function syncSkillGroups(
+  prev: BuildSpec, groups: readonly ParsedSkillGroup[], changed: readonly Group[],
+  catalog: CatalogIndex | null, set = 1,
 ): BuildSpec {
-  const old = groupEffects(before, catalog);
-  const next = groupEffects(after, catalog);
-  const ids = new Set([...old.buffs, ...next.buffs].map((g) => g.skillId));
-  const build = { ...prev, ...socketedSkills(groups, set) };
-  if (!ids.size && !old.reservation && !next.reservation) return build;
-
+  const active = groups.filter((g) => g.enabled && g.sets?.[set - 1] !== false);
+  const projected = active.map((group) => groupEffects(group, catalog));
+  const meta_links: NonNullable<BuildSpec["meta_links"]> = {};
+  const socketed_skills: string[] = [], socketed_supports: string[] = [];
+  for (const [i, { owner, gems, links }] of projected.entries()) {
+    if (!active[i].source) socketed_skills.push(...gems.map((g) => g.skillId));
+    socketed_supports.push(...links);
+    if (owner && catalog?.skillById.get(owner.skillId)?.types?.includes("IsBlasphemy")) {
+      for (const gem of gems.slice(1)) meta_links[gem.skillId] = [owner.skillId, owner.level];
+    }
+  }
+  const build: BuildSpec = { ...prev, socketed_skills, socketed_supports };
+  if (catalog) build.meta_links = meta_links;
+  const ids = new Set(changed.flatMap((g) => groupEffects(g, catalog).gems.map((gem) => gem.skillId)));
+  if (!ids.size || !catalog) return build;
+  const keep = ([id]: [string, ...unknown[]]) => !ids.has(id);
+  const corrupted = new Set(prev.corrupted_buffs?.filter((id) => !ids.has(id)));
   const quality = new Map<string, number>();
-  const corrupted = new Set(prev.corrupted_buffs);
-  function update(id: string, gem?: ParsedGemMeta) {
-    if (gem?.quality) quality.set(id, gem.quality);
-    else quality.delete(id);
-    if (gem?.corrupted) corrupted.add(id);
-    else corrupted.delete(id);
-  }
-  if (old.reservation || next.reservation) {
-    const list = build.life_reserved_groups = [...(prev.life_reserved_groups ?? [])];
-    if (old.reservation) {
-      const [id, level, others] = old.reservation;
-      const i = list.findIndex(([k, lv, links]) => id === k && level === lv &&
-        links.length === others.length && links.every((key, j) => key === others[j]));
-      if (i >= 0) list.splice(i, 1);
-      update(id);
+  const seen = new Set<string>();
+  const record = (gem: ParsedGemMeta) => {
+    if (gem.quality) quality.set(gem.skillId, gem.quality);
+    if (gem.corrupted) corrupted.add(gem.skillId);
+  };
+  build.life_reserved_groups = prev.life_reserved_groups?.filter(keep) ?? [];
+  build.active_buffs = prev.active_buffs?.filter(keep) ?? [];
+  build.active_buff_supports = prev.active_buff_supports?.filter(keep) ?? [];
+  for (const { owner, reservation, buffs, links } of projected) {
+    if (reservation && ids.has(owner.skillId)) {
+      build.life_reserved_groups.push(reservation);
+      record(owner);
     }
-    if (next.reservation) {
-      list.push(next.reservation);
-      update(next.reservation[0], next.owner);
+    for (const gem of buffs) {
+      const id = gem.skillId;
+      if (!ids.has(id) || seen.has(id) || (meta_links[id] && meta_links[id][0] !== owner.skillId)) continue;
+      seen.add(id);
+      build.active_buffs.push([id, gem.level]);
+      for (const link of links) build.active_buff_supports.push([id, link]);
+      record(gem);
     }
   }
-
-  if (ids.size) {
-    const buffs = new Map<string, ParsedGemMeta>();
-    const supports = new Map<string, [string, string]>();
-    for (const group of groups) {
-      const current = groupEffects(group, catalog);
-      for (const gem of current.buffs) {
-        const id = gem.skillId;
-        if (!ids.has(id)) continue;
-        if ((buffs.get(id)?.level ?? -1) < gem.level) buffs.set(id, gem);
-        for (const link of current.links) supports.set(`${id}:${link}`, [id, link]);
-      }
-    }
-    for (const id of ids) update(id, buffs.get(id));
-    build.active_buffs = (prev.active_buffs ?? []).filter(([id]) => !ids.has(id));
-    for (const [id, gem] of buffs) build.active_buffs.push([id, gem.level]);
-    build.active_buff_supports = (prev.active_buff_supports ?? []).filter(([id]) => !ids.has(id));
-    build.active_buff_supports.push(...supports.values());
-  }
-  build.active_buff_qualities = (prev.active_buff_qualities ?? []).filter(([id]) =>
-    !ids.has(id) && id !== old.reservation?.[0] && id !== next.reservation?.[0]);
+  build.active_buff_qualities = prev.active_buff_qualities?.filter(keep) ?? [];
   build.active_buff_qualities.push(...quality);
   if (corrupted.size) build.corrupted_buffs = [...corrupted];
   else delete build.corrupted_buffs;
@@ -206,7 +186,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
       updateStage((stage) => {
         const nextGroups = [...(stage.skillGroups ?? []), grp];
         const shouldActivate = !stage.activeSkillGroupId || !stage.build.skill_level;
-        const build = syncGroupBuffsToBuild(stage.build, null, grp, nextGroups, catalog, stage.activeWeaponSet);
+        const build = syncSkillGroups(stage.build, nextGroups, [grp], catalog, stage.activeWeaponSet);
         return {
           ...stage,
           skillGroups: nextGroups,
@@ -228,7 +208,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         const skillGroups = next
           ? groups.map((g) => g === old ? next : g)
           : groups.filter((g) => g !== old);
-        let build = syncGroupBuffsToBuild(stage.build, old, next, skillGroups, catalog, stage.activeWeaponSet);
+        let build = syncSkillGroups(stage.build, skillGroups, [old, next], catalog, stage.activeWeaponSet);
         const hasSquire = (g: ParsedSkillGroup) => g.enabled &&
           g.gems.some((gem) => gem.enabled && gem.skillId === "SquireCompanionPlayer");
         if (hasSquire(old) && !skillGroups.some(hasSquire) && !build.squire_weapons?.length) {

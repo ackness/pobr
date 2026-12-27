@@ -112,6 +112,8 @@ PoB2 imports use the format’s default Pinnacle boss when a versioned configura
 
 The active weapon set determines which support gems count toward colour bonuses. Gem Studded includes ties. Crystallised Immunities requires one leading colour. Integrated Efficiency counts only supports connected to the skill, including other gems in its meta skill.
 
+A curse socketed in Blasphemy uses its own quality and support links. The aura uses Blasphemy’s effective level for the magnitude penalty. Keep the aura enabled for a nearby target. Disable the group to evaluate a separate hand-cast copy.
+
 For Trinity, enter total Affinity in **Trinity Resonance**. Each full 30 grants one damage step, up to 300. The quality speed bonus starts at 250.
 
 For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.

@@ -28,6 +28,8 @@ Rebuild game pack **18**, locale packs **2** and the UI catalog together. Combat
 
 The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
 
+For socketed curses, `meta_links` maps the child effect ID to a pair of the meta gem effect ID and level. The engine validates the granted support against the child and reads its level row from the pack.
+
 For colour thresholds, `socketed_supports` lists each enabled support in the active set once per socket. The pack provides each support’s `SkillGems.GemColour`. Without a full layout the engine counts the main links. Explicit scenario counts override the corresponding totals.
 
 Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.

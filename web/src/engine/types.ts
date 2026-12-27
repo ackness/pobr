@@ -328,6 +328,7 @@ export interface BuildSpec {
   skill_level?: [string, number] | null;
   socketed_skills?: string[];
   socketed_supports?: string[];
+  meta_links?: Record<string, [string, number]>;
   skill_nodes?: Record<string, number>;
   skill_parent?: string;
   skill_quality?: number;

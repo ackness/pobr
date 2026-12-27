@@ -129,6 +129,12 @@ pub struct SkillStatSetRecord {
 }
 
 impl SkillLevelRecord {
+    pub(crate) fn stat(&self, id: &str) -> Option<f64> {
+        self.level_stats
+            .iter()
+            .find_map(|(k, v)| (k == id).then_some(f64::from(*v)))
+    }
+
     pub(crate) fn attack_multiplier(&self) -> Option<f64> {
         self.base_multiplier
             .map(|v| (1. + f64::from(v) / 10_000.).max(0.))
