@@ -652,8 +652,7 @@ impl<'a> ItemDecodeSink<'a> {
         let grant_start = radius_grants.len();
         let mut lines: Vec<_> = runes.iter().map(String::as_str).collect();
         if let Some(pack) = self.pack {
-            let (mut legacy_pct, mut legacies, mut uniq) =
-                (0.0_f64, Vec::<&[(String, i32)]>::new(), BTreeSet::new());
+            let (mut legacy_pct, mut duplicates, mut legacies) = (0., 0, BTreeMap::new());
             let decoder = self.decoder;
             for line in &clean_mods {
                 let t = line.text.trim();
@@ -667,8 +666,7 @@ impl<'a> ItemDecodeSink<'a> {
                 {
                     legacy_pct = pct;
                 } else if let Some(stats) = pack.legacies.get(t) {
-                    legacies.push(stats);
-                    uniq.insert(t);
+                    duplicates += u32::from(legacies.insert(t, stats).is_some());
                 } else if matches!(
                     t,
                     "Greater Forgemark"
@@ -700,11 +698,10 @@ impl<'a> ItemDecodeSink<'a> {
                 }
             }
             if !legacies.is_empty() {
-                let mult =
-                    (1.0 + (legacies.len() - uniq.len()) as f64 * legacy_pct / 100.0).max(0.0);
+                let mult = (1. + f64::from(duplicates) * legacy_pct / 100.).max(0.);
                 let sl = legacies
-                    .iter()
-                    .flat_map(|s| s.iter())
+                    .into_values()
+                    .flatten()
                     .map(|(s, v)| {
                         let sc = f64::from(*v) * mult;
                         global_slot(s, (sc + sc.signum() * 1e-9).trunc())

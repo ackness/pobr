@@ -476,11 +476,27 @@ Allocates Cooked</Item>
     let xml = build_xml(1, "Witch", &[&tree, items, NO_PENALTY, &skills]);
     let imp = import_xml(&xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, Arc::clone(&pack)).unwrap();
-    let r1 = sess.eval(&[CritChance, CritMult, FireRes, CombinedDps, AilmentThreshold]);
+    let r1 = sess.eval(&[
+        CritChance,
+        CritMult,
+        FireRes,
+        CombinedDps,
+        AilmentThreshold,
+        MovementSpeed,
+    ]);
     // Spark starts at 9% critical chance. The belt has no resistance modifiers.
     approx(r1.metrics[&CritChance], 0.09 * 2.08);
     approx(r1.metrics[&FireRes], 0.);
     approx(r1.metrics[&CritMult], 2.50);
+    approx(r1.metrics[&MovementSpeed], 143.);
+    let twice = xml.replace("Legacy of Diamond", "Legacy of Diamond\nLegacy of Diamond");
+    let r = eval_pack(
+        &pack,
+        import_xml(&twice, &pack, &dec).build,
+        &[MovementSpeed, CritChance],
+    );
+    approx(r.metrics[&MovementSpeed], 157.);
+    approx(r.metrics[&CritChance], 0.09 * 2.42);
 
     // Each ring has two matching lines. The second ring unlocks only the second tier.
     let ring = item_roll(
@@ -3087,6 +3103,40 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     let invalid = eval(&b);
     assert_rejected(&invalid, |u| u.stat_id == "base_skill_area_of_effect_+%");
     assert!(!invalid.buff_stats[ghost].contains_key("area_mult"));
+}
+
+#[test]
+fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let mut b = lightning_bolt(["TrinityPlayer"]);
+    b.active_buff_qualities.push(("TrinityPlayer".into(), 20));
+    for (affinity, steps) in [
+        (0, 0),
+        (29, 0),
+        (30, 1),
+        (49, 1),
+        (50, 1),
+        (249, 8),
+        (250, 8),
+        (300, 10),
+        (310, 10),
+    ] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::TrinityResonance, f64::from(affinity));
+        let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, CombinedAps]);
+        assert_complete(&r);
+        approx(
+            r.metrics[&MainHandAvgHit],
+            297.5 * (1. + 0.06 * f64::from(steps)),
+        );
+        approx(
+            r.metrics[&CombinedAps],
+            if affinity >= 250 { 1.15 } else { 1. } / 0.85,
+        );
+    }
 }
 
 #[test]

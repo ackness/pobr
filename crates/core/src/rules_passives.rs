@@ -583,7 +583,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("gain_frenzy_charge_every_x_ms_at_maximum_sacrificial_flame", K::Charge(crate::rules::Charge::Interval), MILLISECONDS, TM::FRENZY, Tag::VarThresh { var: V::SacrificialFlames, op: CmpOp::Ge, val: 3. }),
         ("wind_dancer_evasion_rating_+%_final_per_stage", K::Evasion, MORE, TM::NONE, Tag::per_var(V::WindDancerStacks, 1.0)),
         ("scavenged_plating_armour_+%_final_per_stack", K::Armour, MORE, TM::NONE, Tag::per_var(V::ScavengedPlatingStacks, 1.0)),
-        ("trinity_damage_+%_final_to_grant_per_50_resonance", K::Damage, MORE, TM::ELEM, Tag::per_var(V::TrinityResonance, 50.0)),
+        // The native ID retains the old step. The client description uses 30 total Affinity.
+        ("trinity_damage_+%_final_to_grant_per_50_resonance", K::Damage, MORE, TM::ELEM, Tag::per_var(V::TrinityResonance, 30.0)),
         ("lose_permilliage_of_life_per_rage_over_4_seconds_instead", K::DelayedLifeLoss, (M::Base, U::Permille), TM::NONE, Tag::PerVar { var: V::Rage, div: 1., cap: Some(50.) }),
         ("gain_%_life_from_body_es", K::Life, PERCENT, TM::NONE, percent(SR::BodyEs)),
         ("unique_body_armour_maximum_energy_shield_override_is_%_of_strength", K::EnergyShield, (M::Override, U::PercentPoints), TM::NONE, percent(SR::Strength)),
