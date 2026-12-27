@@ -9,6 +9,17 @@ use crate::{
     SkillStatSetRecord, StatSlot, TagMask, TargetSel as T, ValueExpr,
 };
 
+const GROUND: &str = "curse_apply_as_curse_zone";
+const ZONES: &str = "maximum_curse_zones_allowed";
+
+impl SkillStatSetRecord {
+    pub(crate) fn curse_zones(&self) -> Option<f64> {
+        let n = self.constant(ZONES);
+        (n > 0. && n.fract() == 0. && self.implicit_stats.iter().any(|id| id == GROUND))
+            .then_some(n)
+    }
+}
+
 impl LocalBonuses {
     pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
         let active = sets
@@ -35,8 +46,24 @@ impl LocalBonuses {
         self.count == 0 && self.hit_links.is_empty()
     }
 
-    pub fn bind_share(&mut self, support: &SkillStatSetRecord, slots: &mut Vec<StatSlot>) {
+    pub fn bind_pairs(
+        &mut self,
+        owner: &SkillStatSetRecord,
+        support: &SkillStatSetRecord,
+        slots: &mut Vec<StatSlot>,
+    ) {
         use super::{RECOUP, SHARE};
+        if has_ci(&owner.skill_types, "AppliesCurse")
+            && self.curse_zones.is_none()
+            && let Some(n) = support.curse_zones()
+        {
+            self.curse_zones = Some(n);
+            slots.retain(|s| !matches!(s.stat_id.as_str(), GROUND | ZONES));
+            self.count += 2;
+        }
+        if owner.pack_member.is_none() {
+            return;
+        }
         let fraction = support.constant(SHARE);
         let recoup = support.constant(RECOUP);
         if self.share == 0. && fraction > 0. && fraction < 100. && recoup >= 0. {

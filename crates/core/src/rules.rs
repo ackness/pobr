@@ -117,6 +117,7 @@ impl TagMask {
     pub const NO_CHAIN: Self = Self(1 << 90);
     pub const NO_TERRAIN_CHAIN: Self = Self(1 << 91);
     pub const WASTING: Self = Self(1 << 92);
+    pub const HINDER: Self = Self(1 << 93);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -220,6 +221,9 @@ pub enum ConditionKey {
     EnemyRare,
     EnemyRareOrUnique,
     EnemyCursed,
+    #[serde(skip)]
+    EnemyCursedByYou,
+    EnemyOutsideCursedGround,
     WhileFrozen,
     WhileShocked,
     WhilePoisoned,
@@ -906,6 +910,7 @@ pub enum ModKey {
     FreezeBuildup,
     ArmourBreakAmount,
     SlowPotency,
+    HinderMagnitude,
     OnHitChance,
     KnockbackDistance,
     WallLength,

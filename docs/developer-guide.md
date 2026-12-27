@@ -4,7 +4,7 @@
 
 Run commands from the repository root with mise and rustup. [`rust-toolchain.toml`](../rust-toolchain.toml) pins Rust, rustfmt, Clippy and the WASM target. Build `./target/debug/pobr` with `mise exec -- cargo build --locked -p pobr` or [try a session](#try-a-session) without game data.
 
-For native IDs, use a local ZIP from a RePoE `facts/*` release and its pinned SHA-256. The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. Rebuild the pack and engine together when the schema changes. Game-pack v6 requires `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. The CLI session reads one JSON request per line.
+For native IDs, use a local ZIP from a RePoE `facts/*` release and its pinned SHA-256. The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. Rebuild the pack and engine together when the schema changes. The compiler uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. The CLI session reads one JSON request per line.
 
 ```sh
 mise exec -- cargo run --locked -p pobr-pack -- \
@@ -24,7 +24,7 @@ mise exec node@26.15.1 -- node web/scripts/prepare-assets.mjs \
 
 Add `--skip-wasm` for data alone or `--art "$ART_ARCHIVE"` for the [locked atlas](../web/art.lock.json). Rebuild just the bindings with `mise exec -- scripts/build-wasm.sh web "$PWD/web/public/wasm"`.
 
-Rebuild game pack **4** and locale packs **2** together. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
+Rebuild game pack **6** and locale packs **2** together. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
 
 The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
 

@@ -814,14 +814,19 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
         snap.conditions.insert(C::EnemyWasting);
     }
     let p = mods.view(TargetSel::Player, snap);
-    let blind = 4. * p.mult(K::BuffDuration, T::BLIND).max(0.);
+    let blind = 4. * p.mult(K::BuffDuration, T::BLIND);
+    let hinder = if snap.has_cond(C::EnemyHindered) || p.flag(F::EnemyHindered, T::NONE) {
+        30.
+    } else {
+        p.base(K::HinderMagnitude, T::NONE)
+    } * p.mult(K::SlowPotency, T::HINDER);
     for (state, granted) in [
         (
             C::EnemyBlinded,
             p.flag(F::BlindOnHit, T::NONE) || snap.within(V::SecondsSinceBlindingTarget, blind),
         ),
         (C::EnemyLowLife, p.flag(F::EnemyCountsAsLowLife, T::NONE)),
-        (C::EnemyHindered, p.flag(F::EnemyHindered, T::NONE)),
+        (C::EnemyHindered, hinder > 0.),
         (C::EnemyIntimidated, p.flag(F::Intimidate, T::NONE)),
     ] {
         if granted {
@@ -847,6 +852,9 @@ fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore) {
     let row = &mut snap.skill_use;
     if snap.enemy_distance.is_some() || radius != 4. {
         row.insert("presence_radius_m".into(), radius);
+    }
+    if hinder > 0. {
+        row.insert("hinder_slow_pct".into(), hinder);
     }
     if wasting {
         row.insert("abyssal_wasting_seconds".into(), 6.);

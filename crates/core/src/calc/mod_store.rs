@@ -250,6 +250,9 @@ impl StatSnapshot {
                     || has(C::HeavyStunnedEnemyRecently)
                     || has(C::StunnedWithTwoHandedMeleeRecently)
             }
+            C::EnemyCursed => {
+                has(cond) || has(C::EnemyCursedByYou) || self.var(V::CursesOnEnemy) >= 1.
+            }
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
             C::EnemyImmobilised => {
                 has(cond)

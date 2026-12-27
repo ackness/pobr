@@ -39,6 +39,7 @@ pub(crate) struct LocalBonuses {
     remnant_effect: f64,
     pickup: f64,
     pub curse_inc: f64,
+    pub curse_zones: Option<f64>,
     remnant_delay: f64,
     shared: bool,
 }
@@ -488,6 +489,9 @@ impl BuffInput {
                 "interval_seconds"
             };
             put(key, seconds);
+        }
+        if let Some(limit) = l.curse_zones {
+            put("curse_zone_limit", limit);
         }
         if self.delay.is_some() || l.mods.contains(K::CurseDelay) {
             let delay = p.mult(K::CurseDelay, tags);

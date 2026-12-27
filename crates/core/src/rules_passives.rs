@@ -356,7 +356,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_mana_cost_efficiency_+%_of_channelling_skills", K::CostEfficiency, INC, TM::MANA | TM::CHANNEL),
         ("base_thorns_critical_strike_chance", K::BaseCritChance, PERCENT, TM::THORNS),
         ("base_thorns_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::THORNS),
-        ("hinder_duration_+%", K::SlowPotency, INC, TM::NONE),
+        ("hinder_duration_+%", K::BuffDuration, INC, TM::HINDER),
+        ("spells_chance_to_hinder_on_hit_%", K::OnHitChance, PERCENT, TM::SPELL | TM::HINDER),
         ("maximum_block_chance_override", K::MaxBlock, (M::Override, U::PercentPoints), TM::NONE),
         ("base_block_chance_luck", K::BlockChanceLuck, FLAT, TM::NONE),
         ("elemental_penetration_can_go_down_to_override", K::Flag(F::ElemPenBelowZero), FLAG, TM::ELEM),
@@ -980,7 +981,7 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::DamageTaken, M::More, -10., C::HasEmeraldSapphire),
         ("warcries_debilitate_enemies_for_1_second", K::DamageTaken, M::More, -10., C::UsedWarcryRecently),
         ("blind_reflected_to_self", K::Accuracy, M::More, -20., C::EnemyBlinded),
-        ("enemies_you_curse_have_15%_hinder", K::SlowPotency, M::Base, 15., C::EnemyCursed),
+        ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, M::Base, 15., C::EnemyCursedByYou),
     ];
     for (id, key, mode, value, cond) in grants {
         reg.register_single(

@@ -209,6 +209,7 @@ export const ENEMY_CONDS = [
   "enemy_rare_or_unique",
   "enemy_in_banner",
   "enemy_cursed",
+  "enemy_outside_cursed_ground",
   "enemy_marked",
   "enemy_bleeding",
   "enemy_ignited",

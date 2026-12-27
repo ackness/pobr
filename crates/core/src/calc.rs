@@ -524,7 +524,11 @@ pub(crate) fn evaluate_pipeline(
         }
     }
     let player = actors.mods.view(TargetSel::Player, &snap);
-    player.event_rewards(ctx, &mut skill_use);
+    player.event_rewards(
+        ctx,
+        !build.deals_no_hit_damage && !build.deals_no_damage,
+        &mut skill_use,
+    );
     snap.impact = player.impact(
         ctx,
         &build.scenario,

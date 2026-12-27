@@ -207,7 +207,7 @@ impl ModView<'_> {
     }
 
     /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
-    pub(super) fn event_rewards(self, ctx: T, row: &mut BTreeMap<String, f64>) {
+    pub(super) fn event_rewards(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
         use crate::ScenarioVar as V;
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
         for (tag, reward) in [(T::ES, "recharge"), (T::ONSLAUGHT, "onslaught")] {
@@ -222,12 +222,22 @@ impl ModView<'_> {
                 }
             }
         }
+        let hinder = if can_hit {
+            self.chance_on_hit(ctx, T::HINDER)
+        } else {
+            0.
+        };
+        let duration = self.mult(K::BuffDuration, T::HINDER);
+        if hinder > 0. || duration != 1. {
+            row.insert("hinder_duration_seconds".into(), 4. * duration);
+        }
         let gain = self.eval(K::RageOnHit, ctx, 0.);
         for (name, value) in [
             (
                 "rage_on_ignite",
                 self.eval(K::RageOnHit, ctx | T::IGNITE, 0.) - gain,
             ),
+            ("hinder_on_hit_pct", 100. * hinder),
             ("rage_when_hit", self.base(K::RageWhenHit, ctx)),
             ("rage_per_second", self.base(K::RageRegen, ctx)),
         ] {

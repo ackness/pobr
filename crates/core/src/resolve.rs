@@ -1502,17 +1502,11 @@ impl<'a> ResolveCtx<'a> {
             if has_ci(&out.active_skill_types, "SkillGrantedBySupport") {
                 for sup_id in &out.linked_supports {
                     if let Some(sup_ss) = pack.primary_skill_set(sup_id)
-                        && let Some(&(_, interval_ms)) = sup_ss
-                            .constant_stats
-                            .iter()
-                            .find(|(k, _)| k == "doedre_cursed_ground_toad_spawn_interval_ms")
-                        && interval_ms > 0.0
+                        && let Some(zones) = sup_ss.curse_zones()
+                        && let interval_ms =
+                            sup_ss.constant("doedre_cursed_ground_toad_spawn_interval_ms")
+                        && interval_ms > 0.
                     {
-                        let zones = sup_ss
-                            .constant_stats
-                            .iter()
-                            .find(|(k, _)| k == "maximum_curse_zones_allowed")
-                            .map_or(1.0, |&(_, v)| v.max(1.0));
                         out.fixed_trigger_rate = Some(zones * 1000.0 / interval_ms);
                         break;
                     }
@@ -2077,8 +2071,8 @@ impl<'a> ResolveCtx<'a> {
                     self.unsup.log0(instance, sup, "empty_support_effect");
                     continue;
                 }
-                if eligible && buff.pack_member.is_some() {
-                    bonus.local.bind_share(set, &mut slots);
+                if eligible {
+                    bonus.local.bind_pairs(buff, set, &mut slots);
                 }
                 let mut player = Vec::new();
                 for slot in slots {
@@ -2170,13 +2164,10 @@ impl<'a> ResolveCtx<'a> {
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut bonuses = self.buff_bonuses();
         let mut global_supports = BTreeSet::new();
-        type CurseEffect = ([f64; 5], f64, Vec<(String, String, f64)>);
-        let (mut seen, mut active_curses, mut max_banner_mult, mut qual_map) = (
-            BTreeMap::new(),
-            Vec::<CurseEffect>::new(),
-            None::<f64>,
-            BTreeMap::<String, u16>::new(),
-        );
+        let mut seen = BTreeMap::new();
+        let mut curse_count = 0;
+        let mut max_banner_mult = None::<f64>;
+        let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
             if qual_map.insert(id.clone(), *q).is_some_and(|p| p != *q) {
                 let k = format!("active_buff_q:{id}");
@@ -2338,8 +2329,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
 
-            let (mut slots, mut c_res, mut c_arm, mut c_max, mut c_unmod) =
-                (Vec::new(), [0.0_f64; 5], 0.0_f64, 0.0_f64, Vec::new());
+            let mut slots = Vec::new();
             let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
             // Only a valid, active parent can grant character-wide modifiers.
             for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
@@ -2406,6 +2396,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             local.curse_inc = curse_effect + bonus.curse;
+            let ground = local.curse_zones.is_some();
             if let Some(input) =
                 BuffInput::new(ss, lv_rec, &mut all_stats, local, pack, self.registry)
             {
@@ -2414,6 +2405,23 @@ impl<'a> ResolveCtx<'a> {
             if inactive_banner {
                 continue;
             }
+            let target = &mut self.out.scenario;
+            if is_curse {
+                let max = all_stats
+                    .remove("skill_curses_cannot_apply_to_targets_above_level")
+                    .unwrap_or_default();
+                if curse_count >= curse_limit
+                    || ground && target.conditions.contains(&C::EnemyOutsideCursedGround)
+                    || max > 0. && target.enemy_level.is_some_and(|l| f64::from(l) > max)
+                {
+                    continue;
+                }
+                curse_count += 1;
+                target.conditions.insert(C::EnemyCursedByYou);
+                let count = target.vars.entry(V::CursesOnEnemy).or_default();
+                *count = count.max(curse_count as f64);
+            }
+            let damage_known = target.enemy_hit().is_some();
             let u = &mut *self.unsup;
             for (sid, val) in all_stats.into_iter().filter(|(_, v)| *v != 0.0) {
                 let body = sid
@@ -2422,24 +2430,21 @@ impl<'a> ResolveCtx<'a> {
                     .and_then(|s| s.strip_suffix("_to_apply"));
                 if is_curse {
                     let sc = val.signum() * (val.abs() * curse_mult).floor();
+                    let res = &mut target.enemy_resists;
                     match body {
                         Some("all_elements_resistance_%") => {
-                            c_res[1..=3].iter_mut().for_each(|r| *r += sc)
+                            res[1..=3].iter_mut().for_each(|r| *r += sc)
                         }
-                        Some("damage_+%_final") if self.out.scenario.enemy_hit().is_some() => {
-                            if active_curses.len() < curse_limit {
-                                slots.push(global_slot("enemy_damage_+%_final_from_curse", sc));
-                            }
+                        Some("damage_+%_final") if damage_known => {
+                            slots.push(global_slot("enemy_damage_+%_final_from_curse", sc));
                         }
-                        Some("fire_damage_resistance_%") => c_res[1] += sc,
-                        Some("cold_damage_resistance_%") => c_res[2] += sc,
-                        Some("lightning_damage_resistance_%") => c_res[3] += sc,
-                        Some("chaos_damage_resistance_%") => c_res[4] += sc,
-                        _ if sid == "skill_curses_cannot_apply_to_targets_above_level" => {
-                            c_max = val
-                        }
+                        Some("fire_damage_resistance_%") => res[1] += sc,
+                        Some("cold_damage_resistance_%") => res[2] += sc,
+                        Some("lightning_damage_resistance_%") => res[3] += sc,
+                        Some("chaos_damage_resistance_%") => res[4] += sc,
                         _ if sid == "base_skill_buff_total_armour_-_to_grant" => {
-                            c_arm += sc.max(0.0)
+                            target.enemy_armour =
+                                target.enemy_armour.map(|a| (a - sc.max(0.)).max(0.));
                         }
                         _ if matches!(
                             sid,
@@ -2452,7 +2457,7 @@ impl<'a> ResolveCtx<'a> {
                                 | "curse_repulsion_applies_X_fragility"
                                 | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
                         ) || sid.starts_with("movement_speed_") => {}
-                        _ => c_unmod.push((inst.clone(), sid.to_owned(), val)),
+                        _ => u.log(inst.clone(), sid, val, "unmodeled_curse_stat"),
                     }
                 } else if let Some(body) = body {
                     let sc = if (buff_scale - 1.0).abs() > 1e-9 {
@@ -2473,7 +2478,7 @@ impl<'a> ResolveCtx<'a> {
                     ));
                 } else if DIRECT_BUFF_STATS.split('|').any(|k| k == sid) {
                     if sid == "trinity_damage_+%_final_to_grant_per_50_resonance"
-                        && let Some(v) = self.out.scenario.vars.get_mut(&V::TrinityResonance)
+                        && let Some(v) = target.vars.get_mut(&V::TrinityResonance)
                     {
                         *v = v.clamp(0.0, 300.0);
                     }
@@ -2490,13 +2495,6 @@ impl<'a> ResolveCtx<'a> {
                     u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
             }
-            let el = self.out.scenario.enemy_level;
-            if is_curse {
-                if c_max > 0.0 && el.is_some_and(|l| f64::from(l) > c_max) {
-                    continue;
-                }
-                active_curses.push((c_res, c_arm, c_unmod));
-            }
             self.emit_skill(inst, ss, slots, Some(PKT_PLAYER));
         }
 
@@ -2512,17 +2510,6 @@ impl<'a> ResolveCtx<'a> {
                 self.unsup
                     .log(format!("active_buff_q:{id}"), &id, f64::from(q), r);
             }
-        }
-        let (sc, u) = (&mut self.out.scenario, &mut *self.unsup);
-        for (res, arm_red, unmod) in active_curses.into_iter().take(curse_limit) {
-            sc.enemy_resists
-                .iter_mut()
-                .zip(res)
-                .for_each(|(d, r)| *d += r);
-            sc.enemy_armour = sc.enemy_armour.map(|a| (a - arm_red).max(0.0));
-            unmod
-                .into_iter()
-                .for_each(|(i, s, v)| u.log(i, s, v, "unmodeled_curse_stat"));
         }
         if let Some(m) = max_banner_mult.filter(|_| banner_res_all > 0.0) {
             let dom = SourceDomain::Skill {

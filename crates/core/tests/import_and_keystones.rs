@@ -3031,6 +3031,55 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
 }
 
 #[test]
+fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let weak = "ElementalWeaknessPlayer";
+    let mut b = BuildSpec {
+        skill_level: Some(level_20("LightningBoltPlayer")),
+        active_buffs: vec![level_20(weak)],
+        active_buff_supports: buff_links(&[(weak, "SupportCursedGroundPlayer")]),
+        packets: vec![passive_pkt(
+            "curses",
+            &[
+                ("damage_vs_cursed_enemies_per_enemy_curse_+%", 10.),
+                ("enemies_damage_taken_+%_while_cursed", 20.),
+                ("enemies_you_curse_have_15%_hinder", 1.),
+                ("base_debuff_slow_magnitude_+%", 20.),
+                ("hinder_duration_+%", 50.),
+                ("spells_chance_to_hinder_on_hit_%", 25.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let check = |b: &BuildSpec, mult, hinder| {
+        let r = eval_pack(&pack, b.clone(), &[CombinedDps, SlowPotency]);
+        assert_complete(&r);
+        approx(r.metrics[&SlowPotency], 120.);
+        approx(r.skill_use["hinder_duration_seconds"], 6.);
+        approx(r.skill_use["hinder_on_hit_pct"], 25.);
+        assert_eq!(r.skill_use.get("hinder_slow_pct").copied(), hinder);
+        approx(r.buff_stats[weak]["curse_zone_limit"], 2.);
+        approx(r.metrics[&CombinedDps], (30. + 565.) / 2. / 0.85 * mult);
+    };
+    check(&b, 1.59 * 1.1 * 1.2, Some(18.));
+    b.scenario
+        .conditions
+        .insert(ConditionKey::EnemyOutsideCursedGround);
+    check(&b, 1., None);
+    b.active_buffs.push(level_20("TemporalChainsPlayer"));
+    check(&b, 1.1 * 1.2, Some(18.));
+    b.scenario.conditions.clear();
+    check(&b, 1.59 * 1.1 * 1.2, Some(18.));
+    b.packets.push(passive_pkt(
+        "second",
+        &[("number_of_additional_curses_allowed", 1.)],
+    ));
+    check(&b, 1.59 * 1.2 * 1.2, Some(18.));
+}
+
+#[test]
 fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
     let Some(pack) = common::load_pack() else {
         return;
