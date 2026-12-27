@@ -187,7 +187,8 @@ impl SkillStatSetRecord {
             return false;
         }
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
-        has("CreatesPackCompanion")
+        self.empowering_cry()
+            || has("CreatesPackCompanion")
             || has("Herald")
             || has("AppliesCurse")
             || has("Banner") && has("Buff")
@@ -225,6 +226,7 @@ impl SkillStatSetRecord {
     pub(crate) fn projects_buff(&self) -> bool {
         let has = |tag| crate::resolve::has_ci(&self.skill_types, tag);
         self.pack_member.is_some()
+            || self.empowering_cry()
             || has("Buff") && has("Banner") && !has("Hit")
             || has("Herald")
             || self.persistent_buff()

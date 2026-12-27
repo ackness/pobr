@@ -11,7 +11,7 @@ const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
-    has_ci(&set.skill_types, "Spell")
+    (has_ci(&set.skill_types, "Spell") || set.empowering_cry())
         && ![
             "Instant",
             "FixedCastTime",
@@ -44,6 +44,9 @@ pub(crate) struct LocalBonuses {
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
     shared: bool,
+    retain: f64,
+    rage: f64,
+    details: Vec<(&'static str, f64)>,
 }
 
 impl LocalBonuses {
@@ -62,6 +65,7 @@ mod links;
 mod remnants;
 
 mod stages;
+pub(super) mod warcry;
 use stages::Cycle;
 
 pub(crate) struct BuffInput {
@@ -85,6 +89,7 @@ pub(crate) struct BuffInput {
     duration: Option<f64>,
     interval: Option<f64>,
     cycle: Option<Cycle>,
+    cry: Option<warcry::Warcry>,
     delay: Option<f64>,
     remnants: Option<remnants::Remnants>,
     cast_ms: Option<f64>,
@@ -133,7 +138,9 @@ impl BuffInput {
         });
         let hit = hits::Hit::new(set, level, quality, stats, &mut local, pack, registry);
         let n = stats.len();
+        stats.retain(|id, v| !local.detail(id, *v, set));
         let cycle = Cycle::take(stats);
+        let cry = warcry::Warcry::take(stats);
         local.count += n - stats.len();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
@@ -200,6 +207,7 @@ impl BuffInput {
             duration,
             interval,
             cycle,
+            cry,
             delay,
             remnants,
             cast_ms,
@@ -284,7 +292,11 @@ impl BuffInput {
     ) -> BTreeMap<String, f64> {
         let tags = self.tags;
         let l = &self.local;
-        let mut row = BTreeMap::new();
+        let mut row: BTreeMap<_, _> = l
+            .details
+            .iter()
+            .map(|&(id, v)| (id.to_owned(), v))
+            .collect();
         let mut put = |name: &str, value| {
             row.insert(name.to_owned(), value);
         };
@@ -388,7 +400,7 @@ impl BuffInput {
             );
         }
         if let Some(ms) = self.cast_ms {
-            let speed = p.action_speed(tags, true);
+            let speed = p.action_speed(tags, self.cry.is_none());
             put("cast_speed_mult", 100. * speed);
             if speed > 0. {
                 put("cast_time_seconds", ms / 1000. / speed);

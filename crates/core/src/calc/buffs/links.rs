@@ -149,6 +149,19 @@ impl LocalBonuses {
         true
     }
 
+    pub(super) fn detail(&mut self, id: &str, value: f64, set: &SkillStatSetRecord) -> bool {
+        let Some((name, unit)) = crate::plugins::detail(id) else {
+            return false;
+        };
+        if name == "cooldown_bypass_rage"
+            && !has_ci(&set.skill_types, "SkillConsumesEnduranceChargesOnUse")
+        {
+            return false;
+        }
+        self.details.push((name, unit.normalize(value)));
+        true
+    }
+
     pub fn bind(
         &mut self,
         slot: &StatSlot,
@@ -161,6 +174,13 @@ impl LocalBonuses {
         let id = slot.stat_id.as_str();
         let v = slot.value;
         match id {
+            "chance_for_exerted_attacks_to_not_reduce_count_%"
+                if set.empowering_cry() && v > 0. && self.retain + v / 100. < 1. =>
+            {
+                self.retain += v / 100.
+            }
+            "warcry_grant_X_rage_per_5_power" if set.empowering_cry() => self.rage += v,
+            _ if self.detail(id, v, set) => {}
             "support_mothers_ward_base_duration_ms"
                 if has("Persistent") && has("Buff") && v > 0. =>
             {
@@ -314,6 +334,7 @@ fn local_mod(
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost),
             (K::BannerExposure, M::Base) => has("Banner"),
+            (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
             (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
             (
                 K::Charge(crate::rules::Charge::Extra | crate::rules::Charge::ExtraRandom),

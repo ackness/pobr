@@ -191,6 +191,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("inflict_exposure_for_x_ms_on_shock", K::ExposureDuration, MILLISECONDS, TM::SHOCK),
         ("support_apply_exposure_for_X_ms_on_freeze", K::ExposureDuration, MILLISECONDS, TM::FREEZE),
         ("all_exposure_on_hit_for_duration_ms", K::ExposureDuration, MILLISECONDS, TM::WARCRY),
+        ("support_echoing_cry_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::WARCRY),
+        ("support_echoing_cry_warcry_monster_power_+%_final", K::WarcryPower, MORE, TM::WARCRY),
         ("support_melee_physical_damage_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_mobility_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("support_deliberation_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),

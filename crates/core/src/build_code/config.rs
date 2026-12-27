@@ -91,6 +91,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("configResonanceCount", V::TrinityResonance),
     ("elementalConfluxElement", V::ConfluxElement),
     ("multiplierRage", V::Rage),
+    ("multiplierWarcryPower", V::WarcryPower),
     ("decayInflictedPerSecond", V::ExternalDecayPerSecond),
     ("windDancerStacks", V::WindDancerStacks),
     ("multiplierNearbyEnemies", V::NearbyEnemies),

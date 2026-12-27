@@ -647,11 +647,23 @@ pub(crate) fn evaluate_pipeline(
     );
     let mut controls = TagMask::NONE;
     // All debuffs are settled. Evaluate secondary hits before the main projectile path.
-    for buff in buffs {
+    for buff in &mut buffs {
         if let Some(row) = buff_stats.get_mut(&buff.id) {
             controls |= buff.settle_hits(build, &actors, &snap, row, &mut resolved.coverage_gate);
         }
     }
+    buffs::warcry::empower(
+        &buffs,
+        &mut buff_stats,
+        &actors.mods,
+        &mut snap,
+        if build.trigger_group.is_some() {
+            ctx | TagMask::TRIGGERED
+        } else {
+            ctx
+        },
+        &mut resolved.coverage_gate,
+    );
     if let Some(Action::Flame(_)) = resolved.action {
         let n = snap.var(ScenarioVar::SacrificialFlames);
         snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);

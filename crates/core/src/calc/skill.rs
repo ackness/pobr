@@ -590,9 +590,14 @@ impl ModView<'_> {
         stored: u16,
         extra_recovery: f64,
     ) -> Cooldown {
-        let seconds = base_ms.unwrap_or_default() / 1000.;
+        let bypass = ctx.matches(T::WARCRY, T::NONE) && self.flag(F::FreeWarcry, ctx);
+        let seconds = if bypass {
+            0.
+        } else {
+            base_ms.unwrap_or_default() / 1000.
+        };
         let recovery = self.mult_with_inc(K::CooldownRecovery, ctx, extra_recovery);
-        let uses = if stored == 0 {
+        let uses = if bypass || stored == 0 {
             0.
         } else if ctx.matches(T::INSTANT, T::NONE) {
             f64::from(stored.max(1))

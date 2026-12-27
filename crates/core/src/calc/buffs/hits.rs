@@ -110,7 +110,7 @@ impl Hit {
 
 impl BuffInput {
     pub(in crate::calc) fn settle_hits(
-        self,
+        &mut self,
         build: &BuildSpec,
         actors: &ActorInputs,
         snap: &StatSnapshot,
@@ -121,7 +121,7 @@ impl BuffInput {
         let local = &self.local.mods;
         let mut applied = false;
         let mut reason = None;
-        if let Some(Hit { tags, source }) = self.hit {
+        if let Some(Hit { tags, source }) = self.hit.take() {
             let mut eligible = [0.; 5];
             let view = |actor| actors.mods.view(actor, snap).for_skill(local);
             let p = view(TargetSel::Player);
@@ -215,7 +215,7 @@ impl BuffInput {
         if applied {
             gate.modeled_slots += self.local.hit_links.len();
         } else {
-            for (id, slot) in self.local.hit_links {
+            for (id, slot) in &self.local.hit_links {
                 gate.unsupported.log(
                     id,
                     &slot.stat_id,

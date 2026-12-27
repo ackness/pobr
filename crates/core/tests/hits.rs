@@ -2641,6 +2641,63 @@ fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
 }
 
 #[test]
+fn warcry_power_budgets_uses_but_does_not_activate_them() {
+    use ConditionKey::{
+        InfernalCryEmpowered as Fire, UsedWarcryRecently, WhispersEmpowered as Chaos,
+    };
+    use ScenarioVar::{LinkedTargets, WarcryPower};
+    let Some(pack) = load_pack() else { return };
+    let (cry, whispers) = ("InfernalCryPlayer", "WhispersOfTheDamnedPlayer");
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
+    let mut b = physical(100.);
+    b.scenario.conditions.insert(Fire);
+    assert_reason(&run(b.clone()), "missing_warcry_source");
+    b.active_buffs = [cry, whispers].map(level_20).into();
+    b.active_buff_qualities.push(level_20(cry));
+    b.active_buff_supports = [
+        "SupportRagingCryPlayer",
+        "SupportTirelessPlayer",
+        "SupportCooldownRecoveryPlayerTwo",
+    ]
+    .map(|s| (cry.into(), s.into()))
+    .into();
+    b.scenario.conditions = [UsedWarcryRecently].into();
+    for (n, uses, loss) in [
+        (0., 0., 0.),
+        (2., 1., 20.),
+        (20., 2., 12.5),
+        (70., 5., 12.5),
+    ] {
+        b.scenario
+            .vars
+            .extend([(WarcryPower, n), (LinkedTargets, n)]);
+        let r = run(b.clone());
+        assert_complete(&r);
+        let row = &r.buff_stats[cry];
+        approx(row["empowered_attacks"], uses / 0.75);
+        approx(row["rage_per_warcry"], 4. * (n / 5.).floor());
+        approx(row["cast_time_seconds"], 0.8);
+        approx(row["interval_seconds"], 8. / 1.4);
+        approx(r.buff_stats[whispers]["linked_loss_pct"], loss);
+        approx(r.metrics[&MainHandAvgHit], 100.);
+    }
+    b.scenario.vars.insert(WarcryPower, 0.);
+    b.allocated_passives.extend([28613, 46683]);
+    add_stat(&mut b, "free", "warcries_bypass_cooldown", 1.);
+    let r = run(b.clone());
+    let row = &r.buff_stats[cry];
+    approx(row["warcry_power"], 10.);
+    approx(row["empowered_attacks"], (1. + 3. * 0.15) / 0.75);
+    assert!(!row.contains_key("interval_seconds"));
+    b.scenario.conditions.extend([Fire, Chaos]);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 159. + 49.);
+    b.skill_tags = pobr_core::TagMask::TRIGGERED;
+    let r = run(b);
+    assert_reason(&r, "invalid_empowerment");
+    approx(r.metrics[&MainHandAvgHit], 149.);
+}
+
+#[test]
 fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
     let metrics = [
         FlaskRecoveryMult,

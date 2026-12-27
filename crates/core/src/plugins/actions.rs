@@ -10,8 +10,18 @@ use crate::rules::{
 
 // These native offsets describe events within a use. They do not set repeat speed.
 pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
-    use crate::UnitKind::{Decimetres, Milliseconds};
+    use crate::UnitKind::{Decimetres, Flat, Milliseconds, PercentPoints};
     Some(match id {
+        "infernal_cry_explosion_delay_ms" => ("combust_delay_seconds", Milliseconds),
+        "base_warcry_echo_X_times" => ("warcry_echoes", Flat),
+        "warcry_echo_delay_ms_from_support" => ("warcry_echo_delay_seconds", Milliseconds),
+        "warcry_echo_area_of_effect_+%_final_per_repeat" => {
+            ("echo_area_per_repeat_pct", PercentPoints)
+        }
+        "skill_unusable_until_moved_X_distance" => ("reuse_distance_m", Decimetres),
+        "warcry_bypass_cooldown_spending_X_rage_instead_of_endurance_charge" => {
+            ("cooldown_bypass_rage", Flat)
+        }
         "wall_expand_delay_ms" => ("wall_step_seconds", Milliseconds),
         "slice_delay_ms" => ("slice_delay_seconds", Milliseconds),
         "comet_fall_time_ms" => ("impact_delay_seconds", Milliseconds),

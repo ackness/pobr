@@ -82,6 +82,8 @@ export const SCENARIO_VARS = [
   "seconds_since_supported_electrocute",
   "seconds_since_supported_freeze",
   "seconds_since_warcry_hit",
+  "warcry_power",
+  "linked_targets",
   "seconds_since_remnant_pickup",
   "seconds_since_fire_infusion",
   "seconds_since_cold_infusion",

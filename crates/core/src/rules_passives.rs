@@ -225,7 +225,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance", K::LifeToArmourPerChaosRes, PERCENT, TM::NONE),
         ("shade_maximum_life_+%", K::Life, INC, TM::MINION),
         ("shade_duration_+%", K::SkillDuration, INC, TM::MINION),
-        ("warcries_have_minimum_10_power", K::WarcryPower, FLAT, TM::WARCRY),
+        ("warcries_have_minimum_10_power", K::Flag(F::WarcryMinimum), FLAG, TM::WARCRY),
+        ("warcries_bypass_cooldown", K::Flag(F::FreeWarcry), FLAG, TM::WARCRY),
         ("withered_effect_on_self_+%", K::SelfAilmentEffect, INC, TM::WITHER),
         ("wither_inflicted_also_does_fire_hits", K::Flag(F::WitheredHits), FLAG, TM::FIRE),
         ("deal_no_damage_over_time", K::Flag(F::DealNoDot), FLAG, TM::NONE),
@@ -233,7 +234,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("archmage_affects_attacks", K::Flag(F::ArchmageAttacks), FLAG, TM::NONE),
         ("ignore_armour_movement_penalties", K::Flag(F::IgnoreArmourMovementPenalties), FLAG, TM::NONE),
         ("buff_time_passed_+%_only_buff_category", K::SkillDuration, INC, TM::NONE),
-        ("chance_to_gain_3_additional_exerted_attacks_%", K::ExertedAttacks, INC, TM::WARCRY),
         ("recover_%_maximum_life_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::LIFE),
         ("recover_%_maximum_mana_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::MANA),
         ("remove_all_damaging_ailments_when_you_place_a_banner", K::SelfImmunity, FLAT, TM::NONE),
@@ -592,6 +592,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
+        ("chance_to_gain_3_additional_exerted_attacks_%", K::ExertedAttacks, FLAT, TM::WARCRY, Tag::Scale(0.03)),
         ("archon_grants_movement_speed_+%", K::MovementSpeed, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_all_elemental_resistance_+%", K::Resist, PERCENT, TM::ELEM, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
