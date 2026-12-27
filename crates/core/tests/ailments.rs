@@ -3,10 +3,15 @@
 //! intrinsic Bleed/Poison chance gating, and enemy resistances.
 
 pub mod common;
-use common::{approx, assert_complete, eval_build, main_hand};
+use common::{
+    approx, assert_complete, eval_build, eval_pack, jewellery, level_20, load_pack, main_hand,
+    physical, spell,
+};
 use pobr_core::{
-    BuildSpec, MetricId, MetricId::*, ScenarioInput, SlotKind, SourceDomain, SourcePacket,
-    SpellSpec,
+    BuildSpec, DamageType,
+    DamageType::{Chaos, Fire, Lightning, Physical},
+    EvalReport, MetricId,
+    MetricId::*,
 };
 
 const ALL_METRICS: &[MetricId] = &[
@@ -22,68 +27,37 @@ const ALL_METRICS: &[MetricId] = &[
     ShockChance,
 ];
 
-fn eval_all(build: BuildSpec) -> std::collections::BTreeMap<MetricId, f64> {
-    let rep = eval_build(build, ALL_METRICS);
-    assert_complete(&rep);
-    rep.metrics
+#[track_caller]
+fn eval_all(build: BuildSpec) -> EvalReport {
+    let report = eval_build(build, ALL_METRICS);
+    assert_complete(&report);
+    report
 }
 
-fn item_packet(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
-    common::nonlocal_pkt(
-        id,
-        SourceDomain::Item {
-            slot: SlotKind::Jewellery,
-            is_local_section: false,
-        },
-        stats,
-    )
-}
-
-fn spell_build(
-    fire: f64,
-    phys: f64,
-    lightning: f64,
-    chaos: f64,
-    stats: &[(&str, f64)],
-) -> BuildSpec {
-    let mut b = BuildSpec {
-        spell_base: Some(SpellSpec {
-            base_phys: phys,
-            base_fire: fire,
-            base_cold: 0.0,
-            base_lightning: lightning,
-            base_chaos: chaos,
-            base_cast_rate: 1.0,
-            base_crit_pct: 0.0,
-            ..Default::default()
-        }),
-        ..BuildSpec::default()
-    };
+fn with_mods(mut b: BuildSpec, id: &str, stats: &[(&str, f64)]) -> BuildSpec {
     if !stats.is_empty() {
-        b.packets.push(item_packet("ailment-mods", stats));
+        b.packets.push(jewellery(id, stats));
     }
     b
+}
+
+fn spell_build(types: &[DamageType], damage_each: f64, stats: &[(&str, f64)]) -> BuildSpec {
+    BuildSpec {
+        spell_base: Some(spell(types, damage_each)),
+        ..with_mods(BuildSpec::default(), "ailment-mods", stats)
+    }
 }
 
 fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
-    let mut b = BuildSpec {
-        weapons: vec![main_hand(phys, 1.0, 0.0)],
-        ..BuildSpec::default()
-    };
-    if !stats.is_empty() {
-        b.packets.push(item_packet("weapon-mods", stats));
-    }
-    b
+    with_mods(physical(phys), "weapon-mods", stats)
 }
 
 #[test]
 fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     use pobr_core::ConditionKey::*;
     let mut b = spell_build(
-        0.,
+        &[Physical, Lightning],
         100.,
-        100.,
-        0.,
         &[
             ("hit_damage_immobilisation_multiplier_+%", 20.),
             ("hit_damage_stun_multiplier_+%", 30.),
@@ -111,7 +85,7 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     approx(off.metrics[&SkillDuration], 100.);
     approx(off.metrics[&MainHandAvgHit], 200.);
     assert!(!off.skill_use.contains_key("pin_buildup_hit"));
-    b.packets.push(item_packet(
+    b.packets.push(jewellery(
         "eligible",
         &[
             ("support_pin_physical_damage_can_pin", 1.),
@@ -133,20 +107,15 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     let r = run(b);
     approx(r.skill_use["electrocute_buildup_hit"], 170.);
     approx(r.metrics[&MainHandAvgHit], 280.);
-    let Some(pack) = common::load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let mut b = spell_build(
+        &[Fire, Lightning],
         100.,
-        0.,
-        100.,
-        0.,
         &[("all_damage_can_shock", 1.), ("fire_damage_can_shock", 1.)],
     );
-    b.active_buffs
-        .push(common::level_20("OverwhelmingPresencePlayer"));
+    b.active_buffs.push(level_20("OverwhelmingPresencePlayer"));
     b.scenario.enemy_ailment_threshold = Some(1000.);
-    let r = common::eval_pack(&pack, b, &[StunBuildup, ShockChance, IgniteMult]);
+    let r = eval_pack(&pack, b, &[StunBuildup, ShockChance, IgniteMult]);
     assert_complete(&r);
     approx(r.metrics[&StunBuildup], 100. / 0.75);
     approx(r.metrics[&ShockChance], 0.05 / 0.76);
@@ -190,10 +159,8 @@ fn rage_uses_one_cap_and_culling_uses_the_actual_enemy_rarity() {
 #[test]
 fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     use pobr_core::ScenarioVar::*;
-    let Some(pack) = common::load_pack() else {
-        return;
-    };
-    let mut b = spell_build(100., 100., 100., 100., &[]);
+    let Some(pack) = load_pack() else { return };
+    let mut b = spell_build(&[Physical, Fire, Lightning, Chaos], 100., &[]);
     b.allocated_passives = vec![27434, 59070, 31773, 41394, 15991];
     b.scenario.enemy_ailment_threshold = Some(100.);
     let keys = [
@@ -204,7 +171,7 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
         FireRes,
         SelfImmunityCount,
     ];
-    let run = |b| common::eval_pack(&pack, b, &keys);
+    let run = |b| eval_pack(&pack, b, &keys);
     let off = run(b.clone());
     approx(off.metrics[&MainHandAvgHit], 400.);
     approx(off.metrics[&FireRes], 0.);
@@ -226,10 +193,10 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 13.);
     approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
     b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 0.);
-    b.scenario.vars.insert(SecondsSinceArchonLost, 15.99);
-    approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
-    b.scenario.vars.insert(SecondsSinceArchonLost, 16.);
-    approx(run(b.clone()).metrics[&MainHandAvgHit], 250.);
+    for (age, hit) in [(15.99, 400.), (16., 250.)] {
+        b.scenario.vars.insert(SecondsSinceArchonLost, age);
+        approx(run(b.clone()).metrics[&MainHandAvgHit], hit);
+    }
     b.base_mana = 0.;
     approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
     b.allocated_passives.extend([42045, 26214]);
@@ -240,17 +207,15 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     approx(r.metrics[&FreezeBuildup], 134.);
     approx(r.metrics[&FireRes], 6.);
     b.spell_base = None;
-    b.weapons = weapon_build(100., &[]).weapons;
+    b.weapons = vec![main_hand(100., 1., 0.)];
     approx(run(b).metrics[&FireRes], 0.);
 }
 
 #[test]
 fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
     let mut b = spell_build(
+        &[Fire],
         100.,
-        0.,
-        0.,
-        0.,
         &[
             ("ignite_shock_chill_duration_+%", -40.),
             (
@@ -279,21 +244,17 @@ fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
 #[test]
 fn counterexample_absent_threshold_and_zero_base_never_assumes_procs() {
     // Without threshold or explicit base chance, even huge hits with +% inc chance do not proc.
-    let m = eval_all(spell_build(
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
+    let b = spell_build(
+        &[Physical, Fire, Lightning, Chaos],
+        1000.,
         &[("ignite_chance_+%", 50.0), ("shock_chance_+%", 50.0)],
-    ));
-    approx(m[&IgniteChance], 0.0);
-    approx(m[&BleedChance], 0.0);
-    approx(m[&PoisonChance], 0.0);
-    approx(m[&ShockChance], 0.0);
-    approx(m[&IgniteDps], 0.0);
-    approx(m[&BleedDps], 0.0);
-    approx(m[&PoisonDps], 0.0);
-    approx(m[&ShockEffect], 0.0);
+    );
+    let chances = [IgniteChance, BleedChance, PoisonChance, ShockChance];
+    let effects = [IgniteDps, BleedDps, PoisonDps, ShockEffect];
+    let r = eval_all(b);
+    for metric in chances.into_iter().chain(effects) {
+        approx(r.metrics[&metric], 0.);
+    }
 }
 
 #[test]
@@ -301,31 +262,23 @@ fn poe2_threshold_derived_ignite_and_shock_chance_without_explicit_base() {
     // PoE2 threshold formula:
     // Ignite: hit 1000 / threshold 1000 * 20 = 20%; with +50% ignite_chance_+% -> 30%.
     // Shock:  hit 1000 / threshold 1000 * 25 = 25%; with +100% shock_chance_+% -> 50%.
-    let mut b = spell_build(1000.0, 0.0, 1000.0, 0.0, &[]);
-    b.scenario.enemy_ailment_threshold = Some(1000.0);
-    let base = eval_all(b);
-    approx(base[&IgniteChance], 0.20);
-    approx(base[&IgniteDps], 1000.0 * 0.20 * 0.20);
-    approx(base[&ShockChance], 0.25);
-    approx(base[&ShockEffect], 0.20);
-
-    let mut scaled = spell_build(
-        1000.0,
-        0.0,
-        1000.0,
-        0.0,
-        &[
-            ("ignite_chance_+%", 50.0),
-            ("shock_chance_+%", 100.0),
-            ("ailment_effect_+%", 50.0),
-        ],
-    );
-    scaled.scenario.enemy_ailment_threshold = Some(1000.0);
-    let m = eval_all(scaled);
-    approx(m[&IgniteChance], 0.30);
-    approx(m[&IgniteDps], 1000.0 * 0.20 * 1.50 * 0.30);
-    approx(m[&ShockChance], 0.50);
-    approx(m[&ShockEffect], 0.30);
+    let scaled = [
+        ("ignite_chance_+%", 50.0),
+        ("shock_chance_+%", 100.0),
+        ("ailment_effect_+%", 50.0),
+    ];
+    for (stats, ignite, dps, shock, effect) in [
+        (&[][..], 0.20, 1000.0 * 0.20 * 0.20, 0.25, 0.20),
+        (&scaled, 0.30, 1000.0 * 0.20 * 1.50 * 0.30, 0.50, 0.30),
+    ] {
+        let mut b = spell_build(&[Fire, Lightning], 1000., stats);
+        b.scenario.enemy_ailment_threshold = Some(1000.0);
+        let m = eval_all(b).metrics;
+        approx(m[&IgniteChance], ignite);
+        approx(m[&IgniteDps], dps);
+        approx(m[&ShockChance], shock);
+        approx(m[&ShockEffect], effect);
+    }
 }
 
 #[test]
@@ -345,7 +298,7 @@ fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
             ("base_chance_to_poison_on_hit_%", 100.),
         ];
         mods.extend(extra);
-        let hit = eval_all(weapon_build(1000., &mods));
+        let hit = eval_all(weapon_build(1000., &mods)).metrics;
         approx(hit[&BleedDps], bleed);
         approx(hit[&BleedDuration], duration);
         approx(hit[&PoisonDps], poison);
@@ -354,39 +307,31 @@ fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
 
 #[test]
 fn ignite_scales_with_base_chance_effect_faster_burn_and_enemy_res() {
-    let mut resisted_build = spell_build(
-        1000.0,
-        0.0,
-        0.0,
-        0.0,
+    let mut b = spell_build(
+        &[Fire],
+        1000.,
         &[
             ("base_chance_to_ignite_%", 50.0),
             ("base_ignite_effect_+%", 100.0),
             ("faster_burn_%", 50.0),
         ],
     );
-    let boosted = eval_all(resisted_build.clone());
     // 1000 * 0.20 * 2.0 (effect) * 1.5 (faster burn) * 0.5 (chance) = 300.0
+    let boosted = eval_all(b.clone()).metrics;
     approx(boosted[&IgniteChance], 0.50);
     approx(boosted[&IgniteDps], 300.0);
-
-    resisted_build.scenario = ScenarioInput {
-        enemy_resists: [0.0, 50.0, 0.0, 0.0, 0.0],
-        ..ScenarioInput::default()
-    };
-    let resisted = eval_all(resisted_build);
-    approx(resisted[&IgniteDps], 150.0);
+    b.scenario.enemy_resists[Fire.idx()] = 50.0;
+    approx(eval_all(b).metrics[&IgniteDps], 150.0);
 }
 
 #[test]
 fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
-    let mut b_lit = spell_build(0.0, 0.0, 1000.0, 0.0, &[("base_chance_to_ignite_%", 100.0)]);
-    approx(eval_all(b_lit.clone())[&IgniteDps], 0.0);
-
+    let mut b_lit = spell_build(&[Lightning], 1000., &[("base_chance_to_ignite_%", 100.0)]);
+    approx(eval_all(b_lit.clone()).metrics[&IgniteDps], 0.0);
     b_lit
         .packets
-        .push(item_packet("lci", &[("lightning_damage_can_ignite", 1.0)]));
-    approx(eval_all(b_lit)[&IgniteDps], 200.0);
+        .push(jewellery("lci", &[("lightning_damage_can_ignite", 1.0)]));
+    approx(eval_all(b_lit).metrics[&IgniteDps], 200.0);
 
     // An on-hit roll can aggravate an existing bleed, not the new one.
     use pobr_core::ConditionKey::{BleedAggravated, EnemyMoving};
@@ -404,8 +349,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         (&[EnemyMoving, BleedAggravated], 600.),
     ] {
         bleed.scenario.conditions = conditions.iter().copied().collect();
-        let r = eval_build(bleed.clone(), ALL_METRICS);
-        assert_complete(&r);
+        let r = eval_all(bleed.clone());
         approx(r.metrics[&BleedDps], dps);
         approx(r.metrics[&BleedDuration], 8.);
         approx(r.skill_use["aggravate_on_hit_pct"], 100.);
@@ -422,8 +366,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         aged.scenario
             .vars
             .insert(pobr_core::ScenarioVar::EnemyBleedAge, age);
-        let r = eval_build(aged.clone(), ALL_METRICS);
-        assert_complete(&r);
+        let r = eval_all(aged.clone());
         approx(r.metrics[&BleedDps], 450.);
         assert_eq!(r.skill_use.get("aggravate_on_hit_pct"), chance);
     }
@@ -436,14 +379,14 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         ],
     );
     // At 1.0 APS over 4s duration, 60% chance sustains min(2.4, 1.0) = 1.0 stack (200 DPS).
-    let b2p_fast = eval_all(b2p_slow.clone());
+    let b2p_fast = eval_all(b2p_slow.clone()).metrics;
     approx(b2p_fast[&BleedChance], 0.0);
     approx(b2p_fast[&BleedDps], 0.0);
     approx(b2p_fast[&PoisonChance], 0.60);
     approx(b2p_fast[&PoisonDps], 200.0);
     // At 0.25 APS (1 hit per 4s poison duration), 60% chance sustains 0.60 stacks (120 DPS).
     b2p_slow.weapons[0].base_aps = 0.25;
-    approx(eval_all(b2p_slow)[&PoisonDps], 120.0);
+    approx(eval_all(b2p_slow).metrics[&PoisonDps], 120.0);
 }
 
 #[test]
@@ -460,7 +403,7 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
             ("self_poison_duration_+%", -25.),
         ],
     );
-    b.scenario.enemy_resists[4] = 50.;
+    b.scenario.enemy_resists[Chaos.idx()] = 50.;
     b.scenario.vars.insert(PoisonStacksOnEnemy, 9.);
     for (count, hit, speed, taken) in [(0., 100., 100., 20.), (3., 175., 150., 24.5)] {
         b.scenario.vars.insert(PoisonStacksOnSelf, count);
@@ -514,7 +457,6 @@ fn self_curses_respect_magnitude_and_immunity() {
 
 #[test]
 fn curse_time_only_changes_slowed_recipients() {
-    use common::{eval_pack, level_20, load_pack};
     let Some(pack) = load_pack() else { return };
     let chains = "TemporalChainsPlayer";
     let overrides = [
@@ -538,12 +480,9 @@ fn curse_time_only_changes_slowed_recipients() {
             ],
         );
         b.active_buffs = [level_20("ElementalWeaknessPlayer"), level_20(chains)].into();
-        if !stats.is_empty() {
-            b.packets.push(item_packet("curse", stats));
-        }
         let r = eval_pack(
             &pack,
-            b,
+            with_mods(b, "curse", stats),
             &[CurseDelayMult, BleedDuration, ShockDuration, PoisonDps],
         );
         assert_complete(&r);
@@ -569,7 +508,7 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
         ("all_damage_can_poison", 1.),
         ("number_of_additional_poison_stacks", 2.),
     ];
-    let fire = |mods: &[(&str, f64)]| eval_all(spell_build(1000., 0., 0., 0., mods));
+    let fire = |mods: &[(&str, f64)]| eval_all(spell_build(&[Fire], 1000., mods)).metrics;
     let psn = fire(&mods);
     approx(psn[&PoisonChance], 1.0);
     approx(psn[&PoisonDps], 600.0);
@@ -577,18 +516,17 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     // +100% faster_poison_% doubles per-stack DPS (400) and halves duration (2s -> 2 stacks at 1 APS)
     // => 400 * 2 = 800 DPS.
     mods.push(("faster_poison_%", 100.));
-    let fast = fire(&mods);
-    approx(fast[&PoisonDps], 800.0);
+    approx(fire(&mods)[&PoisonDps], 800.0);
 
     // Four overlapping uniform rolls from 100 to 200. The best roll averages 180,
     // the best two 180 + 160. Each has 20% per second as its base magnitude.
     let mut rolled = weapon_build(100., &mods[..1]);
     rolled.weapons[0].base_phys_max = 200.;
     rolled.scenario.apply_crit_average = true;
-    approx(eval_all(rolled.clone())[&PoisonDps], 36.);
-    rolled.packets.push(item_packet(
+    approx(eval_all(rolled.clone()).metrics[&PoisonDps], 36.);
+    rolled.packets.push(jewellery(
         "second",
         &[("number_of_additional_poison_stacks", 1.)],
     ));
-    approx(eval_all(rolled)[&PoisonDps], 68.);
+    approx(eval_all(rolled).metrics[&PoisonDps], 68.);
 }

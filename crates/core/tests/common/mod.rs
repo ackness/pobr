@@ -1,8 +1,9 @@
 //! Shared fixtures and one-shot evaluation for integration tests.
 use pobr_core::{
-    BuildSpec, EvalReport, GamePack, MetricId, Session, SlotKind, SourceDomain, SourceInstanceId,
-    SourcePacket, StatSlot, WeaponSpec,
+    BuildSpec, DamageType, EvalReport, GamePack, MetricId, Session, SlotKind, SourceDomain,
+    SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
 };
+use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
 pub fn main_hand(phys: f64, aps: f64, crit_pct: f64) -> WeaponSpec {
@@ -12,6 +13,39 @@ pub fn main_hand(phys: f64, aps: f64, crit_pct: f64) -> WeaponSpec {
         base_phys_max: phys,
         base_aps: aps,
         base_crit_pct: crit_pct,
+        ..Default::default()
+    }
+}
+
+pub fn physical(damage: f64) -> BuildSpec {
+    BuildSpec {
+        weapons: vec![main_hand(damage, 1., 0.)],
+        ..Default::default()
+    }
+}
+
+pub fn passive_build(id: &str, stats: &[(&str, f64)]) -> BuildSpec {
+    BuildSpec {
+        packets: vec![passive_pkt(id, stats)],
+        ..Default::default()
+    }
+}
+
+pub fn spell(types: &[DamageType], damage_each: f64) -> SpellSpec {
+    let base = |kind| {
+        if types.contains(&kind) {
+            damage_each
+        } else {
+            0.
+        }
+    };
+    SpellSpec {
+        base_phys: base(DamageType::Physical),
+        base_fire: base(DamageType::Fire),
+        base_cold: base(DamageType::Cold),
+        base_lightning: base(DamageType::Lightning),
+        base_chaos: base(DamageType::Chaos),
+        base_cast_rate: 1.,
         ..Default::default()
     }
 }
@@ -26,16 +60,21 @@ pub fn assert_complete(report: &EvalReport) {
 }
 
 #[track_caller]
+pub fn complete_metrics(report: EvalReport) -> BTreeMap<MetricId, f64> {
+    assert_complete(&report);
+    report.metrics
+}
+
+#[track_caller]
 pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
     assert_rejected(report, |u| u.reason == reason && u.stat_id == stat_id);
 }
 
 #[track_caller]
 pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64, f64); N]) {
-    let report = eval_build(build, &cases.map(|(metric, ..)| metric));
-    assert_complete(&report);
+    let metrics = complete_metrics(eval_build(build, &cases.map(|(metric, ..)| metric)));
     for (metric, expected, tolerance) in cases {
-        approx_eps(report.metrics[&metric], expected, tolerance);
+        approx_eps(metrics[&metric], expected, tolerance);
     }
 }
 
@@ -75,6 +114,17 @@ pub fn assert_reason(report: &EvalReport, reason: &str) {
 
 pub fn passive_pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
     nonlocal_pkt(id, SourceDomain::Passive, stats)
+}
+
+pub fn jewellery(id: &str, stats: &[(&str, f64)]) -> SourcePacket {
+    nonlocal_pkt(
+        id,
+        SourceDomain::Item {
+            slot: SlotKind::Jewellery,
+            is_local_section: false,
+        },
+        stats,
+    )
 }
 
 pub fn nonlocal_pkt(id: &str, domain: SourceDomain, stats: &[(&str, f64)]) -> SourcePacket {
