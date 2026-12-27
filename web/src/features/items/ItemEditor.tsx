@@ -58,14 +58,11 @@ export function ItemEditor({
   const [rarity, setRarity] = useState<ItemRarity>(initialMeta.rarity);
   const [title, setTitle] = useState(initialMeta.title);
   const [baseName, setBaseName] = useState(initialMeta.baseName);
-  const editedBase = useMemo(
-    () => findItemBase({ ...initialMeta, baseName }, catalog, engine.localeNames),
-    [initialMeta, baseName, catalog, engine.localeNames],
-  );
-  const baseId = baseName === initialMeta.baseName ? originalBase : editedBase?.id;
-  const invalidBase =
-    baseName !== initialMeta.baseName &&
-    (!editedBase || !fitsSlot(slotId, editedBase));
+  const { baseId, invalidBase } = useMemo(() => {
+    if (baseName === initialMeta.baseName) return { baseId: originalBase, invalidBase: false };
+    const base = findItemBase({ ...initialMeta, baseName }, catalog, engine.localeNames);
+    return { baseId: base?.id, invalidBase: !base || !fitsSlot(slotId, base) };
+  }, [baseName, initialMeta, originalBase, catalog, engine.localeNames, slotId]);
   const [itemLevel, setItemLevel] = useState(initialMeta.itemLevel ?? 82);
   const [quality, setQuality] = useState(initialMeta.quality ?? 0);
   const [corrupted, setCorrupted] = useState(initialMeta.corrupted);
@@ -304,7 +301,6 @@ export function ItemEditor({
           item={draftMeta}
           baseId={baseId}
           engineSlot={PAPER_SLOT_MAP.get(slotId)?.engineSlot ?? "armour"}
-          localizedBaseName={baseId ? localizeBase(baseId) : undefined}
         />
       </div>
     </div>

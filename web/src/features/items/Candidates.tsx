@@ -11,7 +11,7 @@ import {
   findItemBase,
   fitsSlot,
 } from "../../engine/equipment";
-import { PAPER_SLOT_MAP, engineSlotForBase, type PaperSlotId } from "../../engine/presets";
+import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import type { Candidate } from "../../engine/trade";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { useAnalysis } from "../../engine/useAnalysis";
@@ -170,15 +170,7 @@ export function Candidates({
                 </span>
               </summary>
               <div className="mt-2">
-                <Poe2ItemFrame
-                  compact
-                  item={item}
-                  baseId={base.id}
-                  localizedBaseName={localizeBase(base.id)}
-                  engineSlot={
-                    jewels ? "jewel" : engineSlotForBase(slot, base.id, catalog?.baseById)
-                  }
-                />
+                <Poe2ItemFrame compact item={item} baseId={base.id} />
               </div>
             </details>
             {result && (

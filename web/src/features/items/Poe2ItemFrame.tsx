@@ -176,7 +176,6 @@ interface Poe2ItemFrameProps {
   item: ParsedItemMeta;
   baseId?: string;
   engineSlot?: SlotKind;
-  localizedBaseName?: string;
   compact?: boolean;
 }
 
@@ -184,12 +183,11 @@ export function Poe2ItemFrame({
   item,
   baseId,
   engineSlot = "armour",
-  localizedBaseName,
   compact = false,
 }: Poe2ItemFrameProps) {
   const { t, locale } = useI18n();
   const manifest = useArtManifest();
-  const { craftMods, decodeItemText, translateName, translateMod } = useBuild();
+  const { craftMods, decodeItemText, translateName, translateMod, localizeBase } = useBuild();
   const [showOriginal, setShowOriginal] = useState(false);
   const { itemLevel, rarity, runes = [], properties = [] } = item;
   const groups = useMemo(() => groupMods(item), [item]);
@@ -213,7 +211,9 @@ export function Poe2ItemFrame({
   const displayName = (text: string) => (translated ? translateName(text) : text);
   const title = displayName(item.title);
   const distinctBase = item.baseName && item.baseName !== item.title;
-  const base = showOriginal && distinctBase ? item.baseName : localizedBaseName || displayName(item.baseName);
+  const base = showOriginal
+    ? item.baseName
+    : (baseId && localizeBase(baseId)) || displayName(item.baseName);
   const subtitle = base && base !== title ? base : distinctBase ? item.baseName : null;
   const toggleLabel = t(showOriginal ? "items.showTranslated" : "items.showOriginal");
   const column = LOCALES.indexOf(locale);
@@ -223,7 +223,7 @@ export function Poe2ItemFrame({
   const left = ui?.[`header_${rarityKey}_left`];
   const middle = ui?.[`header_${rarityKey}_middle`];
   const right = ui?.[`header_${rarityKey}_right`];
-  const twoLines = rarity === "RARE" || rarity === "UNIQUE" || (item.title && distinctBase);
+  const twoLines = rarity === "RARE" || rarity === "UNIQUE" || !!subtitle;
   const height = twoLines ? 56 : 42;
   const capWidth = left && Math.round((left.w / left.h) * height);
   const emblem = item.desecrated

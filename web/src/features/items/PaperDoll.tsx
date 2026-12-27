@@ -3,20 +3,18 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { SlotSymbol } from "../../components/shared/SlotSymbol";
 import { useBuild } from "../../engine/BuildProvider";
+import type { ItemRarity, ParsedItemMeta } from "../../engine/pobXmlMeta";
 import {
-  parseRawItemText,
-  type ItemRarity,
-  type ParsedItemMeta,
-} from "../../engine/pobXmlMeta";
-import {
+  PAPER_SLOT_MAP,
   PAPER_SLOTS,
-  assignBasesToPaperSlots,
   isSquireSlot,
+  type PaperSlotBinding,
   type PaperSlotId,
   type PaperSlotMeta,
 } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
+import { ItemPreview, RARITY_TEXT } from "./ItemPreview";
 
 const RARITY_BORDER: Record<ItemRarity, string> = {
   NORMAL: "border-[var(--rarity-normal)]/45",
@@ -25,35 +23,30 @@ const RARITY_BORDER: Record<ItemRarity, string> = {
   UNIQUE: "border-[var(--rarity-unique)]/70",
 };
 
-const RARITY_TEXT: Record<ItemRarity, string> = {
-  NORMAL: "text-[var(--rarity-normal)]",
-  MAGIC: "text-[var(--rarity-magic)]",
-  RARE: "text-[var(--rarity-rare)]",
-  UNIQUE: "text-[var(--rarity-unique)]",
-};
-
-interface PaperDollProps {
-  selectedSlot: PaperSlotId;
-  onSelectSlot: (slot: PaperSlotId) => void;
-  onHoverSlot?: (slot: PaperSlotId | null, rect?: DOMRect) => void;
+export interface SlotItem {
+  item?: ParsedItemMeta;
+  baseId?: string;
+  bound?: PaperSlotBinding;
 }
 
 export function PaperDoll({
+  slots,
   selectedSlot,
-  onSelectSlot,
-  onHoverSlot,
-}: PaperDollProps) {
+  select,
+  preview,
+}: {
+  slots: ReadonlyMap<PaperSlotId, SlotItem>;
+  selectedSlot: PaperSlotId;
+  select: (slot: PaperSlotId) => void;
+  preview: boolean;
+}) {
   const { t } = useI18n();
   const manifest = useArtManifest();
   const {
     build,
-    catalog,
     localizeBase,
     translateName,
     skillGroups,
-    vaultItems,
-    slotItemIds,
-    slotItemTexts,
     weaponSetSlotIds,
     weaponSetNodes,
     activeWeaponSet,
@@ -62,24 +55,13 @@ export function PaperDoll({
   const [showLimbs, setShowLimbs] = useState(false);
   const [showSquire, setShowSquire] = useState(false);
 
-  const bindings = assignBasesToPaperSlots(
-    build.equipped_bases,
-    catalog?.baseById,
-    {slotItemIds,slotItemTexts},
-  );
-  const vaultById = new Map<string, ParsedItemMeta>(
-    vaultItems.map((i) => [i.id, i]),
-  );
-
-  const occupied = (id: PaperSlotId) => Boolean(bindings.has(id) || slotItemIds[id] || slotItemTexts[id]);
   const bodySlots = PAPER_SLOTS.filter((s) => s.section === "body");
-  const ring3Meta = PAPER_SLOTS.find((s) => s.id === "ring3")!;
-  const hasRing3 = occupied("ring3");
-  const baseUtilitySlots = PAPER_SLOTS.filter(({ section, id, engineSlot }) =>
-    section === "utility" || (section === "extra" && engineSlot === "charm" && occupied(id)),
+  const baseUtilitySlots = PAPER_SLOTS.filter(
+    ({ section, id, engineSlot }) =>
+      section === "utility" || (section === "extra" && engineSlot === "charm" && slots.has(id)),
   );
   const limbSlots = PAPER_SLOTS.filter((s) => s.section === "limb");
-  const hasAnyLimb = limbSlots.some((s) => occupied(s.id));
+  const hasAnyLimb = limbSlots.some((s) => slots.has(s.id));
 
   const squireSlots = PAPER_SLOTS.filter((s) => s.section === "squire");
   const hasSquireSkill =
@@ -89,49 +71,25 @@ export function PaperDoll({
     skillGroups.some((g) =>
       g.gems.some((gem) => gem.skillId === "SquireCompanionPlayer"),
     );
-  const hasAnySquireItem = squireSlots.some(
-    (s) => slotItemIds[s.id] || slotItemTexts[s.id],
-  );
+  const squireCount = squireSlots.filter((s) => slots.has(s.id)).length;
   const squireExpanded =
-    showSquire || hasSquireSkill || hasAnySquireItem || isSquireSlot(selectedSlot);
+    showSquire || hasSquireSkill || squireCount > 0 || isSquireSlot(selectedSlot);
 
   const renderSlotCell = (meta: PaperSlotMeta, compact = false) => {
-    const bound = bindings.get(meta.id);
-    const vaultId = slotItemIds[meta.id];
-    const rawSlotText = slotItemTexts[meta.id];
-    const itemMeta = vaultId
-      ? vaultById.get(vaultId)
-      : rawSlotText
-        ? parseRawItemText(`slot:${meta.id}`, rawSlotText)
-        : undefined;
+    const { item, baseId } = slots.get(meta.id) ?? {};
     const isSelected = selectedSlot === meta.id;
     const label = t(meta.labelKey);
-    const inferredBaseId =
-      bound?.baseId ??
-      (itemMeta?.baseName && catalog
-        ? catalog.raw.bases.find(
-            (b) =>
-              !b.id.includes("Gamble") &&
-              b.name.toLowerCase() === itemMeta.baseName.toLowerCase(),
-          )?.id
-        : undefined);
-
+    const rarity = item?.rarity;
     const sprite = resolveItemSprite(
       manifest,
-      inferredBaseId,
-      itemMeta?.rarity === "UNIQUE" ? itemMeta.title : itemMeta?.baseName,
-      itemMeta?.baseName,
+      baseId,
+      item?.rarity === "UNIQUE" ? item.title : item?.baseName,
+      item?.baseName,
     );
-    const rarity = itemMeta?.rarity;
-    const displayName = itemMeta
-      ? itemMeta.rarity === "UNIQUE" || itemMeta.rarity === "RARE"
-        ? translateName(itemMeta.title)
-        : inferredBaseId
-          ? localizeBase(inferredBaseId)
-          : translateName(itemMeta.title)
-      : bound
-        ? localizeBase(bound.baseId)
-        : null;
+    const displayName =
+      baseId && rarity !== "UNIQUE" && rarity !== "RARE"
+        ? localizeBase(baseId)
+        : item && translateName(item.title);
 
     const artSize = compact
       ? 32
@@ -142,21 +100,24 @@ export function PaperDoll({
           : 46;
 
     return (
-      <button
+      <ItemPreview
         key={meta.id}
-        type="button"
-        data-slot={meta.id}
-        aria-pressed={isSelected}
-        aria-label={displayName ? `${label} · ${displayName}` : label}
-        onClick={() => onSelectSlot(meta.id)}
-        onMouseEnter={(e) =>
-          onHoverSlot?.(meta.id, e.currentTarget.getBoundingClientRect())
+        item={item}
+        baseId={baseId}
+        disabled={!preview || isSelected}
+        render={
+          <button
+            type="button"
+            data-slot={meta.id}
+            aria-pressed={isSelected}
+            aria-label={displayName ? `${label} · ${displayName}` : label}
+          />
         }
-        onMouseLeave={() => onHoverSlot?.(null)}
+        onClick={() => select(meta.id)}
         className={`group relative rounded-app-sm border flex flex-col items-center justify-center p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
           isSelected
             ? "border-primary bg-accent/55 ring-1 ring-primary/50"
-            : bound || itemMeta
+            : baseId || item
               ? `${rarity ? RARITY_BORDER[rarity] : "border-border-strong"} bg-[#101114] hover:border-primary/70`
               : "border-dashed border-border/80 bg-bg/50 hover:border-border-strong hover:bg-surface-raised/40"
         }`}
@@ -175,10 +136,9 @@ export function PaperDoll({
           />
         )}
 
-        {/* Rune sockets pips */}
-        {itemMeta && itemMeta.runeCount > 0 ? (
+        {item && item.runeCount > 0 ? (
           <div className="absolute top-1 right-1 flex items-center gap-0.5">
-            {Array.from({ length: Math.min(itemMeta.runeCount, 3) }).map((_, i) => (
+            {Array.from({ length: Math.min(item.runeCount, 3) }).map((_, i) => (
               <span
                 key={i}
                 className="size-1.5 rounded-full bg-primary/90 shadow-[0_0_4px_rgba(216,182,111,0.8)]"
@@ -193,7 +153,7 @@ export function PaperDoll({
               className={`text-[10px] font-medium leading-tight truncate ${
                 rarity ? RARITY_TEXT[rarity] : "text-fg"
               }`}
-              title={displayName}
+              title={preview && !isSelected ? undefined : displayName}
             >
               {displayName}
             </div>
@@ -203,7 +163,7 @@ export function PaperDoll({
             </div>
           )}
         </div>
-      </button>
+      </ItemPreview>
     );
   };
 
@@ -216,7 +176,6 @@ export function PaperDoll({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Weapon Set I / II / III Switcher (syncs Weapon 1/2 Swap & Set 3 live!) */}
       <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-muted">
           {t("items.weaponSet")}
@@ -256,19 +215,17 @@ export function PaperDoll({
         </div>
       </div>
 
-      {/* Main PoE2 8×7 PaperDoll */}
       <div className="poe-paper-doll rounded-app border border-border bg-surface p-2.5">
         {bodySlots.map((meta) => renderSlotCell(meta))}
       </div>
 
-      {/* Extra Ring 3 (Ritualist / Unset Ring) when equipped */}
-      {hasRing3 ? (
+      {slots.has("ring3") ? (
         <div className="rounded-app border border-border bg-surface p-2.5 flex flex-col gap-1.5">
           <div className="text-[11px] font-medium text-muted">
             {t("paper.ring3")}
           </div>
           <div className="grid grid-cols-1 min-h-[3.75rem]">
-            {renderSlotCell(ring3Meta, true)}
+            {renderSlotCell(PAPER_SLOT_MAP.get("ring3")!, true)}
           </div>
         </div>
       ) : null}
@@ -285,7 +242,6 @@ export function PaperDoll({
         </div>
       </div>
 
-      {/* Companion / Summon Squire 6-Slot Equipment Grid */}
       <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex flex-col gap-2">
         <button
           type="button"
@@ -294,9 +250,9 @@ export function PaperDoll({
         >
           <span className="flex items-center gap-1.5">
             <span>{t("paper.squire")}</span>
-            {hasAnySquireItem ? (
+            {squireCount > 0 ? (
               <span className="text-[10px] text-primary font-mono">
-                ({squireSlots.filter((s) => slotItemIds[s.id] || slotItemTexts[s.id]).length}/6)
+                ({squireCount}/{squireSlots.length})
               </span>
             ) : null}
           </span>
@@ -313,7 +269,6 @@ export function PaperDoll({
         ) : null}
       </div>
 
-      {/* Collapsible Ascendancy Limb Slots */}
       <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex flex-col gap-2">
         <button
           type="button"
