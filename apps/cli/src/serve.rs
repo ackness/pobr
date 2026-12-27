@@ -1,7 +1,6 @@
 //! Persistent NDJSON `pobr serve --stdio` server isomorphic to `pobr-wasm`.
 
 use std::io::{self, BufRead, Read, Write};
-use std::path::Path;
 
 use pobr_core::{
     BuildDocument, BuildPatch, BuildSpec, LocaleCode, MetricId, SessionStore, SlotKind,
@@ -47,22 +46,12 @@ enum StdioReq {
         patches: Vec<BuildPatch>,
         metrics: Vec<MetricId>,
     },
-    PlanSupports {
-        session_id: u32,
-        candidates: Vec<SupportCandidate>,
-        metric: MetricId,
-        top_k: usize,
-    },
+    PlanSupports(PlanRequest<SupportCandidate>),
     PlanTree {
         session_id: u32,
         request: Box<TreeRequest>,
     },
-    PlanPassives {
-        session_id: u32,
-        candidates: Vec<u32>,
-        metric: MetricId,
-        top_k: usize,
-    },
+    PlanPassives(PlanRequest<u32>),
     PlanBaseItems {
         session_id: u32,
         slot: SlotKind,
@@ -92,6 +81,14 @@ enum StdioReq {
     CloseSession {
         session_id: u32,
     },
+}
+
+#[derive(Deserialize)]
+struct PlanRequest<T> {
+    session_id: u32,
+    candidates: Vec<T>,
+    metric: MetricId,
+    top_k: usize,
 }
 
 fn value(result: impl Serialize) -> Result<Value, String> {
@@ -137,8 +134,8 @@ fn handle_stdio_line(line: &[u8], state: &mut SessionStore) -> Result<Value, Str
 
     let req = serde_json::from_slice(line).map_err(|e| format!("bad request json: {e}"))?;
     match req {
-        LoadPack { path } => value(state.load_pack(&read_data(Path::new(&path))?)?),
-        LoadLocalePack { path } => value(state.load_locale(&read_data(Path::new(&path))?)?),
+        LoadPack { path } => value(state.load_pack(&read_data(path)?)?),
+        LoadLocalePack { path } => value(state.load_locale(&read_data(path)?)?),
         OpenSession { build } => Ok(json!({"session_id": state.open(*build)?})),
         ApplyPatch { session_id, patch } => {
             state.apply(session_id, &patch)?;
@@ -159,31 +156,21 @@ fn handle_stdio_line(line: &[u8], state: &mut SessionStore) -> Result<Value, Str
             patches,
             metrics,
         } => value(what_if(state.get(session_id)?, &patches, &metrics)),
-        PlanSupports {
-            session_id,
-            candidates,
-            metric,
-            top_k,
-        } => value(rank_supports(
-            state.get(session_id)?,
-            &candidates,
-            metric,
-            top_k,
+        PlanSupports(plan) => value(rank_supports(
+            state.get(plan.session_id)?,
+            &plan.candidates,
+            plan.metric,
+            plan.top_k,
         )),
         PlanTree {
             session_id,
             request,
         } => value(plan_tree(state.get(session_id)?, *request)?),
-        PlanPassives {
-            session_id,
-            candidates,
-            metric,
-            top_k,
-        } => value(rank_passives(
-            state.get(session_id)?,
-            &candidates,
-            metric,
-            top_k,
+        PlanPassives(plan) => value(rank_passives(
+            state.get(plan.session_id)?,
+            &plan.candidates,
+            plan.metric,
+            plan.top_k,
         )),
         PlanBaseItems {
             session_id,

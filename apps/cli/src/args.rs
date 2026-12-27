@@ -1,14 +1,14 @@
 //! Parse the entire invocation before opening a file, reading stdin or running a command.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use pobr_core::{LocaleCode, MetricId, SlotKind};
 use pobr_planner::ExpectDirection;
-use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde::de::{DeserializeOwned, IntoDeserializer, value::Error};
 
-use crate::{CliErr, EXIT_BAD_REQUEST, format::OutputFormat};
+use crate::{CliErr, bad_request, format::OutputFormat};
 
 #[derive(Default)]
 pub(super) struct Options<'a> {
@@ -22,7 +22,7 @@ pub(super) struct Options<'a> {
     pub pack: Option<PathBuf>,
     pub lang: Option<LocaleCode>,
     pub metrics: Option<Vec<MetricId>>,
-    pub metric: Option<MetricId>,
+    metric: Option<MetricId>,
     pub patch: Option<&'a str>,
     pub expect: Option<ExpectDirection>,
     pub fail_on_mismatch: bool,
@@ -33,8 +33,10 @@ pub(super) struct Options<'a> {
     pub locale_packs: Vec<PathBuf>,
 }
 
-pub(super) fn bad_request(message: impl Into<String>) -> CliErr {
-    CliErr::new(EXIT_BAD_REQUEST, "bad_request", message)
+impl Options<'_> {
+    pub fn metric(&self) -> MetricId {
+        self.metric.unwrap_or(MetricId::CombinedDps)
+    }
 }
 
 // A bad option can precede the output flags, so this must also work before parsing.
@@ -47,22 +49,20 @@ pub(super) fn json_errors(args: &[String]) -> bool {
 }
 
 fn parse_id<T: DeserializeOwned>(flag: &str, value: &str) -> Result<T, CliErr> {
-    serde_json::from_value(Value::String(value.to_owned()))
-        .map_err(|_| bad_request(format!("invalid {flag} value `{value}`")))
+    T::deserialize(value.into_deserializer())
+        .map_err(|_: Error| bad_request(format!("invalid {flag} value `{value}`")))
 }
 
 fn positive_number(flag: &str, value: &str) -> Result<usize, CliErr> {
     value
-        .parse()
-        .ok()
-        .filter(|&n| n > 0)
-        .ok_or_else(|| bad_request(format!("{flag} requires a positive integer")))
+        .parse::<NonZeroUsize>()
+        .map(NonZeroUsize::get)
+        .map_err(|_| bad_request(format!("{flag} requires a positive integer")))
 }
 
 fn is_option(arg: &str) -> bool {
     // A clipboard line may start with a negative modifier, and "-" means stdin.
-    arg.strip_prefix('-')
-        .is_some_and(|tail| !tail.is_empty() && !tail.starts_with(|c: char| c.is_ascii_digit()))
+    matches!(arg.as_bytes(), [b'-', next, ..] if !next.is_ascii_digit())
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
@@ -101,14 +101,14 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 .filter(|v| !is_option(v) && !v.is_empty())
                 .ok_or_else(|| bad_request(format!("missing value for {flag}")))
         };
-        match flag {
-            "--help" => {}
-            "--offline" => opts.offline = true,
-            "--build" => opts.build = Some(value()?),
-            "--pack" => opts.pack = Some(value()?.into()),
-            "--lang" => opts.lang = Some(parse_id(flag, value()?)?),
-            "--text" if cmd == "decode-item" => opts.text = Some(value()?),
-            "--format" | "--json" | "--compact" | "--csv" | "--text" => {
+        match (flag, cmd, opts.operand) {
+            ("--help", ..) | ("--stdio", "serve", _) => {}
+            ("--offline", ..) => opts.offline = true,
+            ("--build", ..) => opts.build = Some(value()?),
+            ("--pack", ..) => opts.pack = Some(value()?.into()),
+            ("--lang", ..) => opts.lang = Some(parse_id(flag, value()?)?),
+            ("--text", "decode-item", _) => opts.text = Some(value()?),
+            ("--format" | "--json" | "--compact" | "--csv" | "--text", ..) => {
                 let name = if flag == "--format" {
                     value()?
                 } else {
@@ -116,39 +116,34 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 };
                 opts.format = opts.format.merge(parse_id("--format", name)?)?;
             }
-            "--fields" => {
+            ("--fields", ..) => {
                 opts.format = opts.format.merge(OutputFormat::Json)?;
                 opts.fields = value()?.split(',').map(str::trim).collect();
                 if opts.fields.iter().any(|p| p.split('.').any(str::is_empty)) {
                     return Err(bad_request("empty --fields path segment"));
                 }
             }
-            "--max-output-bytes" => opts.max_output_bytes = Some(positive_number(flag, value()?)?),
-            "--metrics" if matches!(cmd, "calc" | "what-if") => {
-                opts.metrics = Some(
-                    value()?
-                        .split(',')
-                        .map(|s| parse_id(flag, s.trim()))
-                        .collect::<Result<_, _>>()?,
-                );
+            ("--max-output-bytes", ..) => {
+                opts.max_output_bytes = Some(positive_number(flag, value()?)?)
             }
-            "--metric" if matches!(cmd, "verify" | "ablate" | "plan") => {
+            ("--metrics", "calc" | "what-if", _) => {
+                let metrics = value()?.split(',').map(|s| parse_id(flag, s.trim()));
+                opts.metrics = Some(metrics.collect::<Result<_, _>>()?);
+            }
+            ("--metric", "verify" | "ablate" | "plan", _) => {
                 opts.metric = Some(parse_id(flag, value()?.trim())?);
             }
-            "--patch" if matches!(cmd, "verify" | "what-if") => opts.patch = Some(value()?),
-            "--expect" if cmd == "verify" => opts.expect = Some(parse_id(flag, value()?)?),
-            "--fail-on-mismatch" if cmd == "verify" => opts.fail_on_mismatch = true,
-            "--candidates" if cmd == "plan" => opts.candidates = Some(value()?),
-            "--top" if cmd == "plan" => opts.top = Some(positive_number(flag, value()?)?),
-            "--slot"
-                if cmd == "decode-item" || (cmd == "plan" && opts.operand == Some("bases")) =>
-            {
+            ("--patch", "verify" | "what-if", _) => opts.patch = Some(value()?),
+            ("--expect", "verify", _) => opts.expect = Some(parse_id(flag, value()?)?),
+            ("--fail-on-mismatch", "verify", _) => opts.fail_on_mismatch = true,
+            ("--candidates", "plan", _) => opts.candidates = Some(value()?),
+            ("--top", "plan", _) => opts.top = Some(positive_number(flag, value()?)?),
+            ("--slot", "decode-item", _) | ("--slot", "plan", Some("bases")) => {
                 opts.slot = Some(parse_id(flag, value()?)?);
             }
-            "--locale-pack" if matches!(cmd, "decode-item" | "import-code") => {
+            ("--locale-pack", "decode-item" | "import-code", _) => {
                 opts.locale_packs.push(value()?.into())
             }
-            "--stdio" if cmd == "serve" => {}
             _ => return Err(bad_request(format!("unknown option `{arg}`"))),
         }
     }

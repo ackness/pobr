@@ -10,7 +10,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::{env, fs};
 
-use args::{Options, bad_request};
+use args::Options;
 use format::{OutputFormat, render_csv};
 use pobr_core::{
     BuildPatch, BuildSpec, EvalReport, GamePack, LocaleCode, MetricId, Session, SessionStore,
@@ -53,12 +53,16 @@ impl From<io::Error> for CliErr {
     }
 }
 
-fn data_error(message: impl Into<String>) -> CliErr {
-    CliErr::new(EXIT_DATA, "data", message)
+fn bad_request(message: impl Into<String>) -> CliErr {
+    CliErr::new(EXIT_BAD_REQUEST, "bad_request", message)
 }
 
 fn decode_error(message: impl Into<String>) -> CliErr {
     CliErr::new(EXIT_DECODE, "decode", message)
+}
+
+fn data_error(message: impl Into<String>) -> CliErr {
+    CliErr::new(EXIT_DATA, "data", message)
 }
 
 fn main() -> std::process::ExitCode {
@@ -129,7 +133,8 @@ fn load_payload(spec: &str) -> Result<String, CliErr> {
     Ok(raw)
 }
 
-fn read_data(path: &Path) -> Result<Vec<u8>, String> {
+fn read_data(path: impl AsRef<Path>) -> Result<Vec<u8>, String> {
+    let path = path.as_ref();
     fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))
 }
 
@@ -201,14 +206,17 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
         .any(|field| field.eq_ignore_ascii_case("source_stats"));
     let rep = eval(&load_session(g)?, metrics, sources);
     g.emit(&rep, || {
+        let gate = &rep.coverage_gate;
+        let unsupported = gate.unsupported.len();
+        let ambiguous = gate.ambiguous.len();
         if g.format == OutputFormat::Csv {
             let rows = rep.metrics.iter().map(|(&metric, value)| {
                 [
                     metric_name(metric),
                     value.to_string(),
                     rep.complete.to_string(),
-                    rep.coverage_gate.unsupported.len().to_string(),
-                    rep.coverage_gate.ambiguous.len().to_string(),
+                    unsupported.to_string(),
+                    ambiguous.to_string(),
                 ]
             });
             return render_csv(
@@ -216,14 +224,9 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                 rows,
             );
         }
-        let mut out = format!(
-            "complete: {}\nunsupported: {}\n",
-            rep.complete,
-            rep.coverage_gate.unsupported.len()
-        );
+        let mut out = format!("complete: {}\nunsupported: {unsupported}\n", rep.complete);
         for reason in ["missing_scenario_input", "in_game_random_effect"] {
-            let count = rep
-                .coverage_gate
+            let count = gate
                 .unsupported
                 .iter()
                 .filter(|u| u.reason.split(':').next() == Some(reason))
@@ -232,8 +235,8 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                 writeln!(out, "{reason}: {count}").unwrap();
             }
         }
-        if !rep.coverage_gate.ambiguous.is_empty() {
-            writeln!(out, "ambiguous: {}", rep.coverage_gate.ambiguous.len()).unwrap();
+        if ambiguous > 0 {
+            writeln!(out, "ambiguous: {ambiguous}").unwrap();
         }
         for (&metric, value) in &rep.metrics {
             writeln!(out, "{}: {value:.4}", metric_name(metric)).unwrap();
@@ -282,9 +285,8 @@ fn cmd_what_if(g: &Options) -> Result<(), CliErr> {
 
 fn cmd_verify(g: &Options) -> Result<(), CliErr> {
     let patches = load_patches(g)?;
-    let metric = g.metric.unwrap_or(MetricId::CombinedDps);
     let expect = g.expect.unwrap_or(ExpectDirection::Up);
-    let rep = verify_hypothesis(&load_session(g)?, &patches, metric, expect);
+    let rep = verify_hypothesis(&load_session(g)?, &patches, g.metric(), expect);
     g.emit(&rep, || {
         format!(
             "passed: {}\ncomplete: {}\nbefore: {:.4}\nafter: {:.4}\ndelta: {:+.4}\n",
@@ -302,8 +304,7 @@ fn cmd_verify(g: &Options) -> Result<(), CliErr> {
 }
 
 fn cmd_ablate(g: &Options) -> Result<(), CliErr> {
-    let metric = g.metric.unwrap_or(MetricId::CombinedDps);
-    let report = ablate(&load_session(g)?, metric);
+    let report = ablate(&load_session(g)?, g.metric());
     g.emit(&report, || {
         let rows = report.iter().map(|r| {
             [
@@ -345,7 +346,7 @@ fn cmd_plan(g: &Options) -> Result<(), CliErr> {
     if kind == "bases" && g.slot.is_none() {
         return Err(bad_request("plan bases requires --slot <SlotKind>"));
     }
-    let metric = g.metric.unwrap_or(MetricId::CombinedDps);
+    let metric = g.metric();
     let top_k = g.top.unwrap_or(10);
     let raw = load_payload(
         g.candidates
