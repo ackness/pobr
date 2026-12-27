@@ -1163,6 +1163,8 @@ pub enum EffectOp {
         id: PluginId,
         stage: StageId,
     },
+    /// Resolved against the socket group before selecting level and quality rows.
+    GemBonus(String),
     /// Explicitly audited non-combat / display-only stat (S0).
     NoCombatEffect,
 }

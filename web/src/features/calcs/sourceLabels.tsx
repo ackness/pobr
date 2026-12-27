@@ -8,6 +8,7 @@ import { inspectSources, type Source } from "./attribution";
 const REASON_LABELS: Record<string, [string, string, string]> = {
   in_game_random_effect: ["Random in-game effect not simulated", "暂不支持模拟游戏内随机效果", "暫不支援模擬遊戲內隨機效果"],
   unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
+  missing_skill_target: ["No skill to modify", "缺少可应用的技能", "缺少可套用的技能"],
   unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
   unmodeled_buff_support: ["Buff support", "常驻增益辅助", "常駐增益輔助"],
   unmodeled_buff_stat: ["Buff mechanic", "常驻增益机制", "常駐增益機制"],

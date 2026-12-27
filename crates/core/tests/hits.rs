@@ -624,6 +624,10 @@ fn glory_tracks_each_skill_without_boosting_auras_from_obsolete_valour() {
 fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
     let Some(pack) = load_pack() else { return };
     let mut b = physical_with(100., "level", &[("all_skill_gem_level_+", 1.)]);
+    assert_reason(
+        &eval_pack(&pack, b.clone(), &[MainHandAvgHit]),
+        "missing_skill_target",
+    );
     b.active_buffs.push(("HeraldOfAshPlayer".into(), 19));
     b.active_buff_supports
         .push(("HeraldOfAshPlayer".into(), "SupportCombustionPlayer".into()));

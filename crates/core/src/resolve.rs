@@ -4,7 +4,7 @@
 //! as an `UnsupportedEntry` (fail-closed).
 
 pub(crate) mod equipment;
-mod gems;
+pub(crate) mod gems;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -544,7 +544,9 @@ pub(crate) fn resolve_build_with_pack(
         let b = &mut ctx.out;
         b.life_reservations.clear();
         for (id, level, links) in &b.life_reserved_groups {
-            if let Some(pct) = life_reservation(b, pack, id, *level, links, gems.for_group(id)) {
+            if let Some(pct) =
+                life_reservation(b, registry, pack, id, *level, links, gems.for_group(id))
+            {
                 b.life_reservations.push(pct);
             } else {
                 ctx.unsup.log(
@@ -687,6 +689,7 @@ fn other_supports_required(id: &str) -> Option<usize> {
 // A reservation belongs to its gem group. Its quality cannot raise the efficiency of another group.
 fn life_reservation(
     build: &BuildSpec,
+    registry: &crate::BindingRegistry,
     pack: &GamePack,
     id: &str,
     level: u16,
@@ -722,7 +725,7 @@ fn life_reservation(
             mult *= f64::from(lv.reservation_multiplier) / 100.;
         }
         for (k, v) in &s.constant_stats {
-            if let Some(kind) = gems::selector(pack, k) {
+            if let Some(kind) = registry.gem_selector(k) {
                 bonus.add(kind, *v as i32, set, false);
             }
         }
@@ -2158,7 +2161,7 @@ impl<'a> ResolveCtx<'a> {
                                         && others.iter().any(|id| id == sup)
                                 },
                             ) => {}
-                        _ if eligible && let Some(kind) = gems::selector(pack, id) => {
+                        _ if eligible && let Some(kind) = self.registry.gem_selector(id) => {
                             bonus.gem.add(kind, v as i32, owner, false)
                         }
                         _ if eligible && bind(&mut bonus.local, buff) => {}

@@ -58,6 +58,7 @@ pub(crate) fn reg_all(
 pub fn build_default_registry() -> Result<BindingRegistry, String> {
     let mut reg = BindingRegistry::new();
     crate::rules_damage::register(&mut reg)?;
+    crate::resolve::gems::register(&mut reg)?;
     register_attribute_pool_and_defence(&mut reg)?;
     register_local_item_stats(&mut reg)?;
     crate::resolve::equipment::register(&mut reg)?;
@@ -311,14 +312,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("local_elemental_penetration_%", K::Penetration, PERCENT, TM::ELEM),
         ("reduce_enemy_chaos_resistance_with_weapons_%", K::Penetration, PERCENT, TM::CHAOS),
         ("projectile_speed_additive_modifiers_also_apply_to_projectile_damage", K::Flag(F::ProjSpeedToDamage), FLAG, TM::NONE),
-        ("spell_skill_gem_level_+", K::Unmodeled, FLAT, TM::SPELL),
-        ("attack_skill_gem_level_+", K::Unmodeled, FLAT, TM::ATTACK),
-        ("melee_skill_gem_level_+", K::Unmodeled, FLAT, TM::MELEE),
-        ("projectile_skill_gem_level_+", K::Unmodeled, FLAT, TM::PROJECTILE),
-        ("minion_skill_gem_level_+", K::Unmodeled, FLAT, TM::MINION),
-        ("trap_skill_gem_level_+", K::Unmodeled, FLAT, TM::TRAP),
-        ("mark_skill_gem_level_+", K::Unmodeled, FLAT, TM::MARK),
-        ("all_skill_gem_quality_+", K::Unmodeled, FLAT, TM::NONE),
         ("ignite_chance_+%", K::AilmentChance, INC, TM::IGNITE),
         ("base_chance_to_ignite_%", K::AilmentChance, PERCENT, TM::IGNITE),
         ("shock_chance_+%", K::AilmentChance, INC, TM::SHOCK),

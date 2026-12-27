@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci};
 use crate::calc::{PKT_MINION, PKT_PLAYER};
 use crate::{
-    BuildSpec, GamePack, SkillLevelRecord, SkillStatSetRecord as Skill, SourcePacket,
-    UnsupportedEntry,
+    BindingRegistry, BuildSpec, EffectOp, GamePack, SkillLevelRecord, SkillStatSetRecord as Skill,
+    SourcePacket, UnsupportedEntry,
 };
 
 /// A support can apply to the gem that owns the sockets, its granted hit, or both.
@@ -126,28 +126,44 @@ fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
     }
 }
 
-// Native gem stats only. Local sockets need an item binding, not a global bonus.
-pub(super) fn selector<'a>(pack: &GamePack, stat: &'a str) -> Option<&'a str> {
-    if matches!(
-        stat,
-        "all_skill_gem_quality_+" | "supported_active_skill_gem_quality_%"
-    ) {
-        return Some("quality");
+// These are native gem tags. Skill type expressions and item-local sockets are separate.
+pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
+    let mut add = |id, kind: &str| reg.register_single(id, vec![EffectOp::GemBonus(kind.into())]);
+    for id in [
+        "all_skill_gem_quality_+",
+        "supported_active_skill_gem_quality_%",
+    ] {
+        add(id.into(), "quality")?;
     }
-    let kind = stat.strip_suffix("_skill_gem_level_+")?;
-    let kind = kind.trim_start_matches("supported_");
-    // Only damage types compose with Spell. An arbitrary compound is not a gem tag.
-    if kind.contains('_')
-        && !kind
-            .strip_suffix("_spell")
-            .is_some_and(|t| crate::DamageType::NAMES.contains(&t))
+    const TAGS: &str = "all attack aura bow corrupted crossbow curse dexterity elemental \
+        grenade hazard herald intelligence link mark melee minion nova plant projectile \
+        slam spell storm strength strike sword totem trap vaal warcry wind";
+    for kind in TAGS.split_whitespace().chain(crate::DamageType::NAMES) {
+        add(format!("{kind}_skill_gem_level_+"), kind)?;
+    }
+    for element in crate::DamageType::NAMES {
+        let kind = format!("{element}_spell");
+        add(format!("{kind}_skill_gem_level_+"), &kind)?;
+    }
+    for kind in ["active", "aura", "curse", "elemental", "minion", "strike"]
+        .into_iter()
+        .chain(crate::DamageType::NAMES)
     {
-        return None;
+        add(format!("supported_{kind}_skill_gem_level_+"), kind)?;
     }
-    pack.stats
-        .binary_search_by(|s| s.id.as_str().cmp(stat))
-        .ok()?;
-    Some(kind)
+    Ok(())
+}
+
+impl BindingRegistry {
+    pub(super) fn gem_selector(&self, stat: &str) -> Option<&str> {
+        if stat.contains("_skill_gem_")
+            && let [EffectOp::GemBonus(kind)] = self.single_ops(stat)?
+        {
+            Some(kind)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Default)]
@@ -194,7 +210,7 @@ impl<'a> ResolveCtx<'a> {
             let target = b.packet_targets.get(id).copied().unwrap_or_default();
             let empty = packet.slots.is_empty();
             packet.slots.retain(|slot| {
-                let Some(kind) = selector(pack, &slot.stat_id) else {
+                let Some(kind) = self.registry.gem_selector(&slot.stat_id) else {
                     return true;
                 };
                 let global = !link && target == 0 && !slot.stat_id.starts_with("supported_");

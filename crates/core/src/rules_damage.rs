@@ -18,16 +18,6 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_conversions(reg)?;
     for (name, dt) in types() {
         let req = TM::element_req(dt);
-        reg.register_single(
-            format!("{name}_spell_skill_gem_level_+"),
-            vec![m(
-                T::Player,
-                K::Unmodeled,
-                M::Base,
-                U::Flat,
-                TM::SPELL | req,
-            )],
-        )?;
         if dt != D::Lightning {
             reg.register_single(
                 format!("{name}_dot_multiplier_+"),

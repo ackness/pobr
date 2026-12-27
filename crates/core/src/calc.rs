@@ -1219,6 +1219,7 @@ fn stage2_actor_inputs(
                 };
                 mods.add_conversion(actor, &bound.op, slot_v(*pct_slot), is_src);
             }
+            EffectOp::GemBonus(_) => reject("missing_skill_target"),
             EffectOp::CrossActorSnapshot { .. }
             | EffectOp::Plugin { .. }
             | EffectOp::NoCombatEffect => {}
