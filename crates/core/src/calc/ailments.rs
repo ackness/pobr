@@ -210,7 +210,8 @@ pub(super) fn compute_ailments_dot(
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
     let crit_ailment_eff = p.inc(ModKey::CritAilmentEffect, skill_ctx);
     let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
-    let (bleed_base, bleed_inc, bleed_more) = ch3(bld_ctx);
+    let (bleed_base, bleed_inc, bleed_more) =
+        ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
     let chance = |v: f64| v.min(100.) / 100.;
     let raw_poison = chance(buildup(0., None, 0., ch3(psn_ctx)));
     let flag = |f| p.flag(f, skill_ctx);
@@ -241,12 +242,36 @@ pub(super) fn compute_ailments_dot(
         flag(FlagId::CannotBleed),
         flag(FlagId::CannotShock) || no_elem,
     );
-    let aggravate_mult =
-        1.0 + (p.eval(ModKey::AggravateBleedChance, bld_ctx, 0.0) / 100.0).clamp(0.0, 1.0);
+    // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
+    if build.can_hit() {
+        let age = snap.var(ScenarioVar::EnemyBleedAge);
+        let mut chance = p.chance_on_hit(skill_ctx, TagMask::BLEED);
+        if let Some(delay) = p
+            .entries(ModKey::AggravateDelay, skill_ctx)
+            .map(|m| m.val)
+            .reduce(f64::min)
+        {
+            report.insert("aggravate_after_seconds".into(), delay);
+            if age > delay {
+                chance = 1.;
+            }
+        }
+        if chance > 0. {
+            report.insert("aggravate_on_hit_pct".into(), 100. * chance);
+        }
+    }
+    let aggravated = if snap.has_cond(crate::ConditionKey::EnemyMoving)
+        || snap.has_cond(crate::ConditionKey::BleedAggravated)
+    {
+        1.
+    } else {
+        (p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
+    };
+    let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
     let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
     let duration = |base: f64, tags| (base * p.mult(ModKey::AilmentDuration, tags)).max(0.);
     let poison_dur = duration(c.base_poison_duration, psn_ctx) / psn_f;
-    let bleed_duration = duration(5., bld_ctx) / bld_f;
+    let bleed_duration = duration(c.base_bleeding_duration, bld_ctx) / bld_f;
     let ignite_duration = duration(c.base_ignite_duration, ign_ctx) / ign_f;
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
     let control = |tag| skill_ctx | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT | tag;
@@ -358,7 +383,7 @@ pub(super) fn compute_ailments_dot(
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
         let bld_hit = h.hit.damaging_hit[0];
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
-            let dps = bld_hit * 0.15 * bld_m * crit_ail * bld_f * aggravate_mult * phys_res * dt_m;
+            let dps = bld_hit * bleed_rate * bld_m * crit_ail * bld_f * phys_res * dt_m;
             hit_bld = hit_bld.max(dps * hb_ch);
         }
         let psn_hit = contribution(TagMask::POISON, h.hit.damaging_hit);

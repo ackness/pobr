@@ -53,6 +53,8 @@ game_constants! {
     base_chill_duration = 8.,
     poison_hit_damage_percent_per_minute = 1200.,
     base_poison_duration = 4.,
+    bleeding_hit_damage_percent_per_minute = 1800.,
+    base_bleeding_duration = 8.,
 }
 
 /// Passive skill tree node compiled from `facts/passives.json` + `PassiveSkills.json`.

@@ -102,6 +102,8 @@ For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chain
 
 For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
 
+Bleeding on monsters lasts eight seconds by default and deals 30% of the physical hit per second before mitigation. Check **Enemy moving** or **Bleed aggravated** to double it. The two conditions do not stack. An on-hit chance to aggravate an older bleed is separate from the chance to aggravate a new bleed on application.
+
 Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. A Pin or Electrocution bonus needs a hit with eligible damage. The breakdown shows the damage used for buildup, not an automatic control effect. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
 
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.

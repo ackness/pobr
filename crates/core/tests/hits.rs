@@ -1821,8 +1821,8 @@ fn codex_recheck_regressions() {
     dual.dual_wield_mode = pobr_core::DualWieldMode::Simultaneous;
     dual.weapons.push(off_hand);
     dual.packets.push(local_off_hand("oh_bleed", bleed, 25.0));
-    // Only off-hand (100 phys) has local 25% bleed -> 100 * 0.15 * 0.25 = 3.75 (NOT 37.5 from main hand!).
-    assert_metrics(dual, [(BleedDps, 3.75)]);
+    // Only the off hand has local 25% bleed chance: 100 physical * 30% per second * 25%.
+    assert_metrics(dual, [(BleedDps, 7.5), (BleedDuration, 8.)]);
 }
 
 #[test]

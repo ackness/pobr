@@ -287,7 +287,9 @@ impl StatSnapshot {
                 .any(|&v| self.has_cond(C::Within(v, t))),
             C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
             C::BeenHitRecently => has(cond) || has(C::LostGhostShroudRecently),
-            C::HitEnemyRecently => has(cond) || has(C::MeleeHitRecently),
+            C::HitEnemyRecently => {
+                has(cond) || has(C::MeleeHitRecently) || self.var(V::HitsDealtRecently) >= 1.
+            }
             C::StunnedEnemyRecently => {
                 has(cond)
                     || has(C::HeavyStunnedEnemyRecently)
@@ -297,6 +299,9 @@ impl StatSnapshot {
             C::Boosted => has(cond) || has(C::AncestrallyBoosted),
             C::EnemyCursed => {
                 has(cond) || has(C::EnemyCursedByYou) || self.var(V::CursesOnEnemy) >= 1.
+            }
+            C::EnemyBleeding => {
+                has(cond) || has(C::BleedAggravated) || self.var(V::EnemyBleedAge) > 0.
             }
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
             C::EnemyElectrocuted => has(cond) || has(C::EnemyElectrocutedByYou),

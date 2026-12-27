@@ -14,6 +14,7 @@ const ALL_METRICS: &[MetricId] = &[
     IgniteDps,
     IgniteChance,
     BleedDps,
+    BleedDuration,
     BleedChance,
     PoisonDps,
     PoisonChance,
@@ -329,12 +330,13 @@ fn poe2_threshold_derived_ignite_and_shock_chance_without_explicit_base() {
 
 #[test]
 fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
-    for (extra, bleed, poison) in [
-        (None, 150., 200.),
-        (Some(("faster_burn_%", 100.)), 150., 200.),
+    for (extra, bleed, duration, poison) in [
+        (None, 300., 8., 200.),
+        (Some(("faster_burn_%", 100.)), 300., 8., 200.),
         (
             Some(("damaging_ailments_deal_damage_+%_faster", 50.)),
-            225.,
+            450.,
+            8. / 1.5,
             300.,
         ),
     ] {
@@ -345,6 +347,7 @@ fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
         mods.extend(extra);
         let hit = eval_all(weapon_build(1000., &mods));
         approx(hit[&BleedDps], bleed);
+        approx(hit[&BleedDuration], duration);
         approx(hit[&PoisonDps], poison);
     }
 }
@@ -385,15 +388,45 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         .push(item_packet("lci", &[("lightning_damage_can_ignite", 1.0)]));
     approx(eval_all(b_lit)[&IgniteDps], 200.0);
 
-    // Aggravate bleed doubles DPS; BleedBecomesPoison moves bleed chance into poison.
-    let agg = eval_all(weapon_build(
-        1000.0,
+    // An on-hit roll can aggravate an existing bleed, not the new one.
+    use pobr_core::ConditionKey::{BleedAggravated, EnemyMoving};
+    let mut bleed = weapon_build(
+        1000.,
         &[
-            ("bleed_on_hit_with_attacks_%", 100.0),
-            ("base_aggravate_bleeding_on_attack_hit_chance_%", 100.0),
+            ("bleed_on_hit_with_attacks_%", 100.),
+            ("base_aggravate_bleeding_on_attack_hit_chance_%", 100.),
         ],
-    ));
-    approx(agg[&BleedDps], 300.0);
+    );
+    for (conditions, dps) in [
+        (&[][..], 300.),
+        (&[EnemyMoving], 600.),
+        (&[BleedAggravated], 600.),
+        (&[EnemyMoving, BleedAggravated], 600.),
+    ] {
+        bleed.scenario.conditions = conditions.iter().copied().collect();
+        let r = eval_build(bleed.clone(), ALL_METRICS);
+        assert_complete(&r);
+        approx(r.metrics[&BleedDps], dps);
+        approx(r.metrics[&BleedDuration], 8.);
+        approx(r.skill_use["aggravate_on_hit_pct"], 100.);
+    }
+    let mut aged = weapon_build(
+        1000.,
+        &[
+            ("bleed_on_hit_with_attacks_%", 100.),
+            ("aggravate_bleeding_older_than_ms_on_hit", 1000.),
+            ("base_aggravate_bleeding_when_inflicted_chance_%", 50.),
+        ],
+    );
+    for (age, chance) in [(1., None), (1.01, Some(&100.))] {
+        aged.scenario
+            .vars
+            .insert(pobr_core::ScenarioVar::EnemyBleedAge, age);
+        let r = eval_build(aged.clone(), ALL_METRICS);
+        assert_complete(&r);
+        approx(r.metrics[&BleedDps], 450.);
+        assert_eq!(r.skill_use.get("aggravate_on_hit_pct"), chance);
+    }
 
     let mut b2p_slow = weapon_build(
         1000.0,

@@ -471,6 +471,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final", K::Damage, MORE, TM::NONE, C::EnemyRareOrUnique),
         ("hit_damage_electrocute_multiplier_+%_vs_shocked_enemies", K::Buildup, INC, TM::ELECTROCUTE, C::EnemyShocked),
         ("shock_chance_+%_vs_electrocuted_enemies", K::AilmentChance, INC, TM::SHOCK, C::EnemyElectrocuted),
+        ("immune_to_bleeding_while_shapeshifted", K::SelfImmunity, FLAT, TM::BLEED, C::Shapeshifted),
+        ("armour_+%_while_bleeding", K::Armour, INC, TM::NONE, C::WhileBleeding),
         ("damage_+%_vs_dazed_enemies", K::Damage, INC, TM::NONE, C::EnemyDazed),
         ("attack_speed_while_dual_wielding_+%", K::Speed, INC, TM::ATTACK, C::DualWielding),
         ("accuracy_rating_while_dual_wielding_+%", K::Accuracy, INC, TM::ATTACK, C::DualWielding),
@@ -739,6 +741,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_+%_per_different_warcry_used_recently", K::Damage, TM::NONE, V::DifferentWarcriesUsedRecently, 1.0, None),
         ("damage_+%_per_warcry_used_recently", K::Damage, TM::NONE, V::WarcriesUsedRecently, 1.0, None),
         ("attack_speed_+%_per_attack_used_recently_up_to_12%", K::Speed, TM::ATTACK, V::AttacksUsedRecently, 1.0, Some(12.0)),
+        ("bleeding_magnitude_+%_for_each_time_you_have_hit_recently_up_to_50%", K::AilmentEffect, TM::BLEED, V::HitsDealtRecently, 1., Some(50.)),
         ("stun_threshold_+%_for_each_time_hit_recently_up_to_100%", K::StunThreshold, TM::NONE, V::EnemyHitsTakenRecently, 1.0, Some(100.0)),
         ("physical_damage_+%_per_blind_enemy_in_your_presence", K::Damage, TM::PHYS, V::BlindedEnemiesInPresence, 1.0, None),
         ("attack_area_of_effect_+%_per_enemy_ignited_last_8_seconds", K::AreaOfEffect, TM::ATTACK, V::EnemiesIgnitedLastEightSeconds, 1.0, Some(40.0)),
@@ -953,21 +956,24 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
-    for (id, tag, cond) in [
-        ("global_knockback", TM::KNOCKBACK, None),
-        (
-            "blind_on_hit_vs_enemies_on_full_life",
-            TM::BLIND,
-            Some(C::EnemyFullLife),
-        ),
-    ] {
+    #[rustfmt::skip]
+    let guaranteed = [
+        ("global_knockback", K::OnHitChance, TM::KNOCKBACK, None),
+        ("blind_on_hit_vs_enemies_on_full_life", K::OnHitChance, TM::BLIND, Some(C::EnemyFullLife)),
+        ("physical_spells_inflict_bleed", K::AilmentChance, TM::BLEED | TM::SPELL | TM::PHYS, None),
+        ("support_rupture_aggravate_bleeding_on_hitting_heavy_stunned_enemy", K::OnHitChance, TM::BLEED, Some(C::EnemyHeavyStunned)),
+        ("aggravate_bleeding_when_inflicted_vs_pinned_enemy", K::AggravateBleedChance, TM::BLEED, Some(C::EnemyPinned)),
+        ("aggravate_bleeding_when_inflicted_vs_cursed_enemy", K::AggravateBleedChance, TM::BLEED, Some(C::EnemyCursed)),
+        ("aggravate_bleeding_inflicted_vs_shocked_enemy", K::AggravateBleedChance, TM::BLEED, Some(C::EnemyShocked)),
+    ];
+    for (id, key, tag, cond) in guaranteed {
         let mut tags = vec![Tag::Scale(100.)];
         if let Some(c) = cond {
             tags.push(Tag::Cond(c, false));
         }
         reg.register_single(
             id,
-            vec![mt(T::Player, K::OnHitChance, M::Base, U::Flat, tag, tags)],
+            vec![mt(T::Player, key, M::Base, U::PercentPoints, tag, tags)],
         )?;
     }
     let gain = |to, tags| crate::rules_damage::gain(T::Player, TM::NONE, None, to, tags);

@@ -43,6 +43,8 @@ export const SCENARIO_VARS = [
   "enemies_killed_recently",
   "enemy_armour_removed",
   "enemy_hits_taken_recently",
+  "hits_dealt_recently",
+  "enemy_bleed_age",
   "blocks_last_ten_seconds",
   "seconds_since_enemy_entered_presence",
   "seconds_since_enemy_hit_you",
