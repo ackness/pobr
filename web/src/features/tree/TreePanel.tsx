@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -6,8 +6,6 @@ import {
   CrosshairIcon,
   FlameIcon,
   GemIcon,
-  LoaderCircleIcon,
-  type LucideIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
   RotateCcwIcon,
@@ -18,7 +16,8 @@ import {
 } from "lucide-react";
 import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
-import { Button, type ButtonProps } from "../../components/ui/Button";
+import { Button } from "../../components/ui/Button";
+import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
@@ -30,9 +29,10 @@ import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
 import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
-import { TreeOptimizer, TreePaths, type TreePreview } from "./TreeOptimizer";
+import { TreeButton, TreeOptimizer, TreePaths, type TreePreview } from "./TreeOptimizer";
 import { JewelEditor } from "./JewelEditor";
 import {
+  observeSize,
   TreeCanvas,
   WEAPON_SETS,
   type TreeCameraCommand,
@@ -54,31 +54,10 @@ const cameraActions = [
 ] as const;
 const emptyPath: number[] = [];
 
-const toolbar = "absolute left-3 right-3 pointer-events-none flex flex-wrap items-center justify-between gap-2 z-10";
+const toolbar = "absolute inset-x-2 pointer-events-none flex flex-wrap items-center justify-between gap-1 z-10";
 const controls = "pointer-events-auto flex items-center bg-surface/92 backdrop-blur border border-border rounded-app shadow-[var(--shadow-md)]";
-const selectStyle = "h-7 min-w-0 max-w-full rounded-app-sm border border-border bg-bg px-2 text-xs text-fg cursor-pointer";
+const selectStyle = "cursor-pointer [--control-h:1.75rem]";
 const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:border aria-pressed:border-primary/40 aria-pressed:font-semibold";
-
-function TreeButton({ title, icon: Icon, busy, disabled, children, ...props }: ButtonProps & {
-  icon: LucideIcon;
-  children?: string;
-  busy?: boolean;
-}) {
-  return (
-    <Button
-      size="sm"
-      title={title}
-      disabled={busy || disabled}
-      focusableWhenDisabled={busy}
-      aria-busy={busy}
-      className="aria-busy:opacity-50 aria-busy:cursor-wait"
-      {...props}
-    >
-      {busy ? <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" /> : <Icon className="size-3.5" />}
-      {children ?? <span className="@max-xl:sr-only">{title}</span>}
-    </Button>
-  );
-}
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_DEFAULT = 396;
@@ -86,15 +65,13 @@ const TREE_SIDE_MIN = 280;
 const TREE_SIDE_MAX = 640;
 
 function readStoredTreeSideWidth(): number {
-  if (typeof window === "undefined") return TREE_SIDE_DEFAULT;
   try {
     const raw = Number(window.localStorage.getItem(TREE_SIDE_STORAGE_KEY));
-    return Number.isFinite(raw) && raw > 0
-      ? clampWidth(raw, TREE_SIDE_MIN, TREE_SIDE_MAX)
-      : TREE_SIDE_DEFAULT;
+    if (Number.isFinite(raw) && raw > 0) return clampWidth(raw, TREE_SIDE_MIN, TREE_SIDE_MAX);
   } catch {
-    return TREE_SIDE_DEFAULT;
+    // Storage may be disabled.
   }
+  return TREE_SIDE_DEFAULT;
 }
 
 export function TreePanel() {
@@ -108,11 +85,16 @@ export function TreePanel() {
 
   const [search, setSearch] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia?.("(min-width: 64rem)").matches ?? true);
-  const [sideWidth, setSideWidth] = useState(readStoredTreeSideWidth);
+  const [preferredWidth, setPreferredWidth] = useState(readStoredTreeSideWidth);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
+  const [sideLimit, setSideLimit] = useState(TREE_SIDE_MAX);
+  const sideWidth = Math.min(preferredWidth, sideLimit);
+  const measurePanel = useCallback((panel: HTMLDivElement | null) => observeSize(panel, ({ width }) => {
+    setSideLimit(clampWidth(width - 320, TREE_SIDE_MIN, TREE_SIDE_MAX));
+  }), []);
 
   const handleSideWidth = (next: number) => {
-    setSideWidth(next);
+    setPreferredWidth(next);
     try {
       window.localStorage.setItem(TREE_SIDE_STORAGE_KEY, String(next));
     } catch {
@@ -135,10 +117,12 @@ export function TreePanel() {
   const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
   const [preview, setPreview] = useState<TreePreview | null>(null);
-  const focusNode = (nodeId: number, radius?: number) => setCameraCmd({ kind: "focusNode", nodeId, radius });
+  const focusNode = useCallback((nodeId: number, radius?: number) => {
+    setCameraCmd({ kind: "focusNode", nodeId, radius });
+  }, []);
 
   const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
-  const { rewards, attrNodes, attributes, attributeFor, sockets } = useMemo(() => {
+  const selection = useMemo(() => {
     const attributes = ([
       ["str", "#ef7a68"],
       ["dex", "#6bc482"],
@@ -166,6 +150,7 @@ export function TreePanel() {
     }
     return { rewards, attrNodes, attributes, attributeFor, sockets };
   }, [allocated, catalog, build.passive_attribute_choices, t]);
+  const { rewards, attrNodes, attributes, attributeFor, sockets } = selection;
   const treeCount = allocated.size - rewards.length;
 
   const classes = catalog?.raw.classes ?? [];
@@ -183,6 +168,7 @@ export function TreePanel() {
     () => catalog?.raw.passives.filter((node) => isVisibleTreeNode(node, activeAscId)) ?? [],
     [catalog, activeAscId],
   );
+  const searchLabel = t("tree.searchPlaceholder");
   const searchMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
     const set = new Set<number>();
@@ -194,6 +180,12 @@ export function TreePanel() {
     return set;
   }, [search, visibleNodes, localizePassive]);
   const focusedId = cameraCmd.kind === "focusNode" ? cameraCmd.nodeId : undefined;
+  const focusMatch = (backwards: boolean) => {
+    const ids = [...searchMatches];
+    const index = focusedId == null ? -1 : ids.indexOf(focusedId);
+    const next = backwards ? (index <= 0 ? ids.length - 1 : index - 1) : (index + 1) % ids.length;
+    focusNode(ids[next]);
+  };
 
   const scope = useMemo<TreeScope>(() => ({
     class_starts: visibleNodes.filter((n) => n.kind === "class_start").map((n) => n.id),
@@ -278,18 +270,23 @@ export function TreePanel() {
     return areas;
   }, [sockets, filledSockets, catalog, displayPacks]);
 
-  const [socketChoice, selectSocket] = useState<number>();
+  const [socketChoice, selectSocket] = useState(sockets[0]?.id);
   const socketId = (sockets.find((socket) => socket.id === socketChoice) ?? sockets[0])?.id;
+  if (socketId !== socketChoice) selectSocket(socketId);
   const selectedCircle = socketId == null ? undefined : circles.get(socketId);
   const jewel = socketId == null ? undefined : filledSockets.get(socketId);
-  const [comparison, setComparison] = useState<JewelCircle | null>(null);
-  const [jewelDraft, setJewelDraft] = useState("");
   const rawJewel = jewel ? jewel.rawText || [...jewel.implicits, ...jewel.explicits].join("\n") : "";
-  useEffect(() => {
-    selectSocket(socketId);
-    setJewelDraft(rawJewel);
-  }, [socketId, rawJewel]);
-  useEffect(() => setComparison(null), [selectedCircle, sidebarTab]);
+  const [draft, setDraft] = useState<{ socketId: number; rawJewel: string; text: string }>();
+  if (draft && (draft.socketId !== socketId || draft.rawJewel !== rawJewel)) setDraft(undefined);
+  const [compared, setComparison] = useState<{ source: JewelCircle; area: JewelCircle } | null>(null);
+  if (compared && (compared.source !== selectedCircle || sidebarTab !== "attr")) setComparison(null);
+  const comparison = compared?.area ?? null;
+  const focusSocket = (id: number, area = circles.get(id)) => {
+    selectSocket(id);
+    const source = circles.get(id);
+    setComparison(source && area && area !== source ? { source, area } : null);
+    focusNode(area?.center.id ?? id, area?.radius);
+  };
 
   const applyNodes = ({ added = [], removed = [] }: Partial<TreePreview>) => {
     const keep = new Set(allocated);
@@ -320,7 +317,7 @@ export function TreePanel() {
   const weaponViewMode = !hasWeapons || (weaponView === 3 && !hasThird) ? "all" : weaponView;
 
   return (
-    <div className="h-full w-full flex flex-col lg:flex-row relative overflow-hidden">
+    <div ref={measurePanel} className="h-full w-full flex flex-col min-[35rem]:flex-row overflow-hidden">
       <div className="@container flex-1 min-w-0 min-h-0 relative h-full">
         {catalog ? (
           <TreeCanvas
@@ -350,40 +347,42 @@ export function TreePanel() {
 
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
 
-        <div className={cn(toolbar, "top-3")}>
-          <div className={cn(controls, "gap-2 px-2.5 py-2 min-w-0 @max-xl:flex-1")}>
-            <SearchIcon className="size-3.5 text-muted shrink-0" />
+        <div className={cn(toolbar, "top-2")}>
+          <div className={cn(controls, "gap-1 pl-2.5 p-1 min-w-0 @max-xl:flex-1 @xl:w-72")}>
             <Input
               type="search"
+              enterKeyHint="search"
               value={search}
               onValueChange={setSearch}
-              aria-label={t("tree.searchPlaceholder")}
+              aria-label={searchLabel}
               aria-keyshortcuts="Enter Shift+Enter"
               onKeyDown={(e) => {
                 if (e.key !== "Enter" || e.nativeEvent.isComposing || !searchMatches.size) return;
                 e.preventDefault();
-                const ids = [...searchMatches];
-                const index = focusedId == null ? -1 : ids.indexOf(focusedId);
-                const next = e.shiftKey ? (index <= 0 ? ids.length - 1 : index - 1) : (index + 1) % ids.length;
-                focusNode(ids[next]);
+                focusMatch(e.shiftKey);
               }}
-              placeholder={t("tree.searchPlaceholder")}
-              className="min-w-0 w-48 @xl:w-64 bg-transparent text-xs text-fg placeholder:text-muted"
+              placeholder={searchLabel}
+              className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-muted"
             />
-            {searchMatches.size > 0 ? (
-              <Badge variant="primary" aria-live="polite">
-                {searchMatches.size}
+            <TreeButton
+              icon={SearchIcon}
+              variant="ghost"
+              disabled={!searchMatches.size}
+              onClick={(event) => focusMatch(event.shiftKey)}
+            >
+              <span className="sr-only">{searchLabel}</span>
+              <span aria-live="polite">
+                {searchMatches.size || null}
                 {focusedId != null && searchMatches.has(focusedId) ? (
                   <span className="sr-only">{localizePassive(focusedId)}</span>
                 ) : null}
-              </Badge>
-            ) : null}
+              </span>
+            </TreeButton>
           </div>
 
-          <div
-            role="group"
+          <fieldset
             aria-label={t("tree.weaponView")}
-            className={cn(controls, "flex-wrap gap-1 p-1 text-xs @max-xl:order-last", !hasWeapons && "hidden")}
+            className={cn(controls, "min-w-0 overflow-x-auto whitespace-nowrap gap-1 p-1 text-xs @max-xl:order-last [@media(height>=48rem)]:flex-wrap", !hasWeapons && "hidden")}
           >
             {(["all", "shared", ...WEAPON_SETS] as const).map((view) => {
               const isSet = typeof view !== "string";
@@ -425,7 +424,7 @@ export function TreePanel() {
             >
               {t("tree.viewExclusiveOnly")}
             </PlainButton>
-          </div>
+          </fieldset>
 
           <div className={cn(controls, "gap-1 p-1")}>
             <TreeButton
@@ -467,18 +466,18 @@ export function TreePanel() {
             </div>
             {hover.node.stats?.length ? (
               <ul className="p-0 list-none space-y-0.5 text-[11px] text-fg-subtle">
-                {hover.node.stats.slice(0, 6).map((s, i) => (
-                  <li key={i}>{translateMod(s)}</li>
+                {hover.node.stats.slice(0, 6).map((stat) => (
+                  <li key={stat}>{translateMod(stat)}</li>
                 ))}
               </ul>
             ) : null}
             {hoverDelta ? (
               <div className="pt-1.5 border-t border-border flex flex-wrap gap-2.5 text-[11px] tabular-nums">
                 {!hoverDelta.complete ? <span className="text-warning">{t("plan.incomplete")}</span> : null}
-                {hoverDelta.deltas.map(({ metric, delta }) => (
-                  Math.abs(delta) > (metric.endsWith("_dps") ? 0.1 : 0.5) ? (
-                    <span key={metric} className={delta > 0 ? "text-positive" : "text-negative"}>
-                      {t(`metric.${metric}` as TranslationKey)} {formatDelta(delta, metric)}
+                {hoverDelta.deltas.map(({ metric: id, delta }) => (
+                  Math.abs(delta) > (id.endsWith("_dps") ? 0.1 : 0.5) ? (
+                    <span key={id} className={delta > 0 ? "text-positive" : "text-negative"}>
+                      {t(`metric.${id}` as TranslationKey)} {formatDelta(delta, id)}
                     </span>
                   ) : null
                 ))}
@@ -487,35 +486,35 @@ export function TreePanel() {
           </div>
         ) : null}
 
-        <div className={cn(toolbar, "bottom-3")}>
-          <div className={cn(controls, "flex-wrap gap-2 p-1 text-xs max-w-full")}>
+        <div className={cn(toolbar, "bottom-2")}>
+          <div className={cn(controls, "gap-2 p-1 text-xs max-w-full")}>
             <Badge variant="primary">
               {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
 
-            <select
+            <NativeSelect
               aria-label={t("tree.classLabel")}
               className={selectStyle}
               value={activeClass?.name ?? "Warrior"}
-              onChange={(e) => {
-                setClassName(e.target.value);
+              onValueChange={(name) => {
+                setClassName(name);
                 setCameraCmd({ kind: "fitBuild" });
               }}
             >
               {classes.map(classOption)}
-            </select>
-            <select
+            </NativeSelect>
+            <NativeSelect
               aria-label={t("tree.ascLabel")}
               className={selectStyle}
               value={activeAsc?.name ?? ""}
-              onChange={(e) => {
-                setAscendancyName(e.target.value);
-                setCameraCmd({ kind: e.target.value ? "focusAsc" : "fitBuild" });
+              onValueChange={(name) => {
+                setAscendancyName(name);
+                setCameraCmd({ kind: name ? "focusAsc" : "fitBuild" });
               }}
             >
               <option value="">{t("library.ascendancyNone")}</option>
               {activeClass?.ascendancies.map(classOption)}
-            </select>
+            </NativeSelect>
           </div>
 
           <div className={cn(controls, "gap-1 p-1")}>
@@ -543,24 +542,25 @@ export function TreePanel() {
             side="right"
             width={sideWidth}
             min={TREE_SIDE_MIN}
-            max={TREE_SIDE_MAX}
-            defaultWidth={TREE_SIDE_DEFAULT}
+            max={sideLimit}
+            defaultWidth={Math.min(TREE_SIDE_DEFAULT, sideLimit)}
             label={t("layout.resizeRightSidebar")}
             onChange={handleSideWidth}
           />
           <aside
             style={{ "--tree-side-w": `${sideWidth}px` } as React.CSSProperties}
-            className="w-full lg:w-[var(--tree-side-w)] shrink-0 border-t lg:border-t-0 lg:border-l border-border bg-surface flex flex-col max-h-[52dvh] lg:max-h-full lg:h-full overflow-hidden z-10"
+            className="@container max-[35rem]:max-h-[45%] max-[35rem]:border-t min-[35rem]:w-[var(--tree-side-w)] min-[35rem]:border-l shrink-0 border-border bg-surface flex flex-col overflow-hidden z-10"
           >
             <div className="shrink-0 flex items-center gap-1 p-2 border-b border-border bg-bg/40">
               {tabs.map(([tab, key, Icon]) => (
                 <PlainButton
                   key={tab}
                   aria-pressed={sidebarTab === tab}
+                  title={t(key)}
                   onClick={() => setSidebarTab(tab)}
                   className={cn(toggleStyle, "min-w-0 flex-1 justify-center h-8 text-xs")}
                 >
-                  <Icon className="size-3.5 shrink-0" />
+                  <Icon className="size-3.5 shrink-0 @max-xs:hidden" />
                   <span className="truncate">{t(key)}</span>
                 </PlainButton>
               ))}
@@ -570,16 +570,16 @@ export function TreePanel() {
               {sidebarTab !== "attr" ? (
                 <label className="flex items-center justify-between gap-2 text-xs text-muted">
                   {t("items.targetMetric")}
-                  <select
+                  <NativeSelect
                     aria-label={t("items.targetMetric")}
                     className={selectStyle}
                     value={metric}
-                    onChange={(e) => setMetric(e.target.value as MetricId)}
+                    onValueChange={(value) => setMetric(value as MetricId)}
                   >
                     {(["combined_dps", "minion_dps", "ehp", "max_life", "max_es"] as const).map((id) => (
                       <option key={id} value={id}>{t(`metric.${id}`)}</option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </label>
               ) : null}
 
@@ -603,7 +603,7 @@ export function TreePanel() {
 
               {sidebarTab === "power" ? (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
                       <input
                         type="checkbox"
@@ -645,22 +645,23 @@ export function TreePanel() {
                     <div className="text-xs font-semibold text-fg">
                       {t("tree.attrSummary", { count: attrNodes.size })}
                     </div>
-                    <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="grid grid-cols-3 gap-1 text-center">
                       {attributes.map(({ code, label, color, count }) => (
-                        <div key={code} className="rounded-app-sm border border-border bg-bg/60 p-2 space-y-1">
+                        <div key={code} className="flex flex-col gap-1 rounded-app-sm border border-border bg-bg/60 py-2 px-1">
                           <div className="text-[11px] font-bold" style={{ color }}>{label}</div>
                           <div className="text-sm font-bold text-fg tabular-nums">{count} (+{count * 5})</div>
-                          <PlainButton
+                          <Button
+                            size="sm"
+                            className="mt-auto px-1! text-[10px]! whitespace-normal!"
                             disabled={!attrNodes.size}
                             onClick={() => {
                               const choices = new Map(build.passive_attribute_choices);
                               for (const id of attrNodes.keys()) choices.set(id, code);
                               setPassiveNodes([...allocated], [...choices]);
                             }}
-                            className="w-full py-0.5 rounded bg-surface-raised hover:bg-accent text-[10px] text-fg-subtle hover:text-accent-fg cursor-pointer disabled:opacity-40"
                           >
                             {t("tree.attrSetAll", { attr: label })}
-                          </PlainButton>
+                          </Button>
                         </div>
                       ))}
                     </div>
@@ -674,15 +675,16 @@ export function TreePanel() {
                             </PlainButton>
                             <div className="flex items-center gap-1 shrink-0">
                               {attributes.map(({ code, short, label }) => (
-                                <PlainButton
+                                <Button
                                   key={code}
+                                  size="icon"
+                                  variant={selected === code ? "primary" : "outline"}
                                   aria-label={`${label} #${id}`}
                                   aria-pressed={selected === code}
                                   onClick={() => setAttributeChoice(id, code)}
-                                  className="px-1.5 py-0.5 rounded text-[10px] cursor-pointer text-muted hover:text-fg aria-pressed:bg-primary aria-pressed:text-primary-fg aria-pressed:font-bold aria-[pressed=false]:border aria-[pressed=false]:border-border"
                                 >
                                   {short}
-                                </PlainButton>
+                                </Button>
                               ))}
                             </div>
                           </div>
@@ -706,13 +708,8 @@ export function TreePanel() {
                               <PlainButton
                                 key={id}
                                 aria-pressed={socketId === id}
-                                onClick={() => {
-                                  selectSocket(id);
-                                  setComparison(null);
-                                  const area = circles.get(id);
-                                  focusNode(area?.center.id ?? id, area?.radius);
-                                }}
-                                className="px-2.5 py-1 rounded-app-sm border border-border bg-bg text-xs text-muted hover:text-fg cursor-pointer max-w-full truncate aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:font-medium"
+                                onClick={() => focusSocket(id)}
+                                className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
                               >
                                 {item ? translateName(item.title) : `#${id}`}
                               </PlainButton>
@@ -727,18 +724,15 @@ export function TreePanel() {
                             circle={selectedCircle}
                             allocated={allocated}
                             comparison={comparison}
-                            onFocus={(area) => {
-                              setComparison(area === selectedCircle ? null : area);
-                              focusNode(area.center.id, area.radius);
-                            }}
+                            onFocus={(area) => focusSocket(socketId, area)}
                           />
                         ) : null}
                         <JewelEditor
                           key={socketId}
                           socketId={socketId}
                           jewel={jewel}
-                          draft={jewelDraft}
-                          setDraft={setJewelDraft}
+                          draft={draft?.text ?? rawJewel}
+                          setDraft={(text) => setDraft({ socketId, rawJewel, text })}
                         />
                       </>
                     )}

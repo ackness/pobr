@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
-import { LoaderCircleIcon, RouteIcon } from "lucide-react";
+import { LoaderCircleIcon, RouteIcon, type LucideIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
+import { Button, type ButtonProps } from "../../components/ui/Button";
+import { cn } from "../../components/ui/cn";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
@@ -11,6 +12,27 @@ import type { MetricId, TreeResult, TreeRow, TreeScope } from "../../engine/type
 import { useI18n } from "../../i18n";
 
 export type TreePreview = Pick<Extract<TreeResult, { mode: "route" }>, "added" | "removed" | "refund_delta">;
+
+export function TreeButton({ icon: Icon, busy, disabled, children, className, ...props }: ButtonProps & {
+  icon: LucideIcon;
+  children?: React.ReactNode;
+  className?: string;
+  busy?: boolean;
+}) {
+  return (
+    <Button
+      size="sm"
+      disabled={busy || disabled}
+      focusableWhenDisabled={busy}
+      aria-busy={busy}
+      className={cn("aria-busy:opacity-50 aria-busy:cursor-wait", className)}
+      {...props}
+    >
+      {busy ? <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" /> : <Icon className="size-3.5" />}
+      {children ?? <span className="@max-xl:sr-only">{props.title}</span>}
+    </Button>
+  );
+}
 
 interface Props {
   onApply: (preview: TreePreview) => void;
@@ -34,41 +56,38 @@ export function TreeOptimizer({
   const swap = mode === "swap";
   const request = useMemo(() => {
     if (!catalog || evalReport?.metrics[metric] == null) return null;
+    if ((refund || swap) && scope.start_node == null) return null;
     const options = { metric, scope: { ...scope, protected_ids: [...filledSockets.keys()] } };
     return (signal: AbortSignal) => planTree(
       refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
       signal,
     );
   }, [catalog, evalReport, metric, scope, filledSockets, planTree, refund, budget, swap]);
-  const { data, run: calculate, pending: busy, error, clear: reset } = useManualAnalysis(request);
+  const { data, run, pending: busy, error, clear } = useManualAnalysis(request);
   const plan = data?.mode === "route" ? data : null;
   const rows = data?.mode === "refund" ? data.rows : null;
-  const clear = () => {
-    reset();
-    setPreview(null);
-  };
-  useEffect(() => () => setPreview(null), [request, setPreview]);
 
-  const selectCut = ({ ids, delta }: TreeRow) => {
+  const selectCut = useCallback(({ ids, delta }: TreeRow) => {
     setPreview({ removed: ids, added: [], refund_delta: delta });
     focus(ids[0]);
-  };
+  }, [setPreview, focus]);
 
-  const run = async () => {
-    setPreview(null);
-    const result = await calculate();
-    if (result?.mode === "refund" && result.rows.length) {
-      selectCut(result.rows[0]);
-    } else if (result?.mode === "route" && result.added.length) {
-      setPreview(result);
-      focus(result.steps[0].ids.at(-1)!);
-    }
-  };
+  useLayoutEffect(() => {
+    if (rows?.length) selectCut(rows[0]);
+    else if (plan?.added.length) {
+      setPreview(plan);
+      focus(plan.steps[0].ids.at(-1)!);
+    } else return;
+    return () => setPreview(null);
+  }, [plan, rows, selectCut, setPreview, focus]);
 
   const applyKey = refund ? "tree.applyRefund" : swap ? "tree.applySwap" : "tree.routeApply";
   const runKey = refund ? "tree.scanRefund" : swap ? "tree.runSwap" : "tree.routeRun";
   return (
-    <div className="space-y-3 text-xs">
+    <form className="space-y-3 text-xs" onSubmit={(event) => {
+      event.preventDefault();
+      if (!busy) void run();
+    }}>
       <div className="flex gap-1">
         {(["add", "refund", "swap"] as const).map((id) => (
           <Button key={id} size="sm" className="flex-1" aria-pressed={mode === id}
@@ -87,25 +106,21 @@ export function TreeOptimizer({
                 {n}
               </PlainButton>
             ))}
-            <Input type="number" min={1} max={30} aria-label={t("tree.budgetLabel")}
+            <Input type="number" min={1} max={30} required enterKeyHint="go" aria-label={t("tree.budgetLabel")}
               value={budgetText} onValueChange={setBudgetText} onBlur={() => setBudgetText(String(budget))}
               className="w-12 h-7 rounded border border-border bg-bg text-center tabular-nums" />
           </div>
         </div>
       ) : null}
       {mode !== "add" ? <p className="text-muted leading-relaxed">{t("tree.refundHint")}</p> : null}
-      <Button variant="primary" className="w-full aria-busy:opacity-50 aria-busy:cursor-wait"
-        disabled={busy || !request || (mode !== "add" && scope.start_node == null)}
-        focusableWhenDisabled={busy}
-        aria-busy={busy}
-        onClick={() => void run()}>
-        {busy ? <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" /> : <RouteIcon className="size-3.5" />}
+      <TreeButton type="submit" icon={RouteIcon} variant="primary" size="md" className="w-full"
+        disabled={!request} busy={busy}>
         {busy ? t("tree.routeRunning") : t(runKey, { count: budget })}
-      </Button>
-      <div role="status" className="text-muted leading-relaxed">
+      </TreeButton>
+      <output className="block text-muted leading-relaxed">
         {error ? t("tree.planError") : rows?.length === 0 || plan?.added.length === 0 ? t("tree.noPlan") :
           !busy && !preview && mode === "add" ? t("tree.routeEmpty") : null}
-      </div>
+      </output>
       {preview && data ? (
         <div className="rounded-app-sm border border-primary/40 bg-accent/45 p-3 space-y-2">
           {plan ? (
@@ -168,7 +183,7 @@ export function TreeOptimizer({
         </div>
       ) : null}
       {plan ? <TreePaths rows={plan.steps} focus={focus} metric={metric} /> : null}
-    </div>
+    </form>
   );
 }
 

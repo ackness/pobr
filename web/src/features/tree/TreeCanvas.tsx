@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -49,16 +50,19 @@ export interface TreeHoverState {
   y: number;
 }
 
-function resolveAscBackgroundKey(
-  className: string | undefined,
-  ascId: string | null | undefined,
-): string | null {
-  if (!ascId) return null;
+export function observeSize(element: Element | null, update: (size: DOMRectReadOnly) => void) {
+  if (!element || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(([entry]) => update(entry.contentRect));
+  observer.observe(element);
+  return () => observer.disconnect();
+}
+
+function resolveAscBackgroundKey(className?: string, ascId?: string) {
+  if (!ascId) return;
   if (ascId === "Witch3b") return "classWitch:Class4";
   const m = /^([A-Za-z]+)(\d+)$/.exec(ascId);
   if (m) return `class${m[1]}:Class${m[2]}`;
   if (className) return `class${className}:Class1`;
-  return null;
 }
 
 interface TreeCanvasProps {
@@ -130,24 +134,15 @@ export function TreeCanvas({
   const manifest = useArtManifest();
   const sheetRev = useArtSheetRevision();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [size, setSize] = useState({ w: 960, h: 680 });
-  const cameraRef = useRef({ x: 0, y: 0, scale: 0.065 });
+  const [camera, setCamera] = useState({ x: 0, y: 0, scale: 0.065 });
   const manualView = useRef<TreeCameraCommand | null>(null);
-  const dragRef = useRef<{
-    pointerId: number;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    camX: number;
-    camY: number;
-  } | null>(null);
-  const [drawTick, setDrawTick] = useState(0);
+  const dragRef = useRef<{ start: PointerEvent; camera: typeof camera; moved: boolean } | null>(null);
+  const animation = useRef(0);
 
   const plannedSet = useMemo(() => new Set(preview?.added), [preview]);
   const refunded = useMemo(() => new Set(preview?.removed), [preview]);
-  const animation = useRef(0);
 
   const weaponView = useMemo(() => {
     const shared = weaponViewMode === "shared" || !exclusiveOnly;
@@ -186,49 +181,37 @@ export function TreeCanvas({
     };
   }, [visibleNodes, passiveById, activeAscId]);
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        setSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  // Sample the starting view once so animation frames cannot restart their own transition.
+  const moveCamera = useEffectEvent((x: number, y: number, scale = Math.max(camera.scale, 0.2)) => {
+    if (camera.x === x && camera.y === y && camera.scale === scale) return;
+    const animate = cameraCmd.kind === "focusNode" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = performance.now();
+    const move = (now: number) => {
+      const t = animate ? Math.min(1, Math.max(0, (now - start) / 300)) : 1;
+      const eased = 1 - (1 - t) ** 3;
+      setCamera({
+        x: camera.x + (x - camera.x) * eased,
+        y: camera.y + (y - camera.y) * eased,
+        scale: camera.scale + (scale - camera.scale) * eased,
+      });
+      if (t < 1) animation.current = requestAnimationFrame(move);
+      else onHoverChange(null);
+    };
+    animation.current = requestAnimationFrame(move);
+    return () => cancelAnimationFrame(animation.current);
+  });
 
   useEffect(() => {
+    onHoverChange(null);
     // Panning or zooming overrides the last command until the player requests another view.
     if (manualView.current === cameraCmd) return;
     const { w, h } = size;
     if (cameraCmd.kind === "focusNode") {
-      const node = passiveById.get(cameraCmd.nodeId);
-      if (node) {
-        const from = cameraRef.current;
-        const scale = cameraCmd.radius
-          ? Math.max(0.025, Math.min(0.35, (w - 48) / (2 * cameraCmd.radius), (h - 220) / (2 * cameraCmd.radius)))
-          : Math.max(from.scale, 0.2);
-        const start = performance.now();
-        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const move = (now: number) => {
-          const t = reduced ? 1 : Math.min(1, Math.max(0, (now - start) / 300));
-          const eased = 1 - (1 - t) ** 3;
-          cameraRef.current = {
-            x: from.x + (node.x - from.x) * eased,
-            y: from.y + (node.y - from.y) * eased,
-            scale: from.scale + (scale - from.scale) * eased,
-          };
-          setDrawTick((tick) => tick + 1);
-          if (t < 1) animation.current = requestAnimationFrame(move);
-        };
-        move(start);
-        return () => cancelAnimationFrame(animation.current);
-      }
-      return;
+      const { nodeId, radius } = cameraCmd;
+      const node = passiveById.get(nodeId);
+      const focusScale = radius ? Math.max(0.025, Math.min(0.35, Math.min(w - 48, h - 220) / (2 * radius))) : undefined;
+      return node && moveCamera(node.x, node.y, focusScale);
     }
-
     let { x, y, width, height } = graph.bounds;
     let scale = Math.min(w / (width + 2200), h / (height + 2200));
     if (cameraCmd.kind === "focusAsc" && graph.ascBounds) {
@@ -244,32 +227,38 @@ export function TreeCanvas({
         scale = Math.max(0.025, Math.min(w / (width + padding), h / (height + padding), 0.24));
       }
     }
-    cameraRef.current = { x, y, scale };
-    setDrawTick((t) => t + 1);
-  }, [cameraCmd, graph, visibleNodes, allocated, passiveById, startNode, size]);
+    return moveCamera(x, y, scale);
+  }, [cameraCmd, graph, visibleNodes, allocated, passiveById, startNode, size, onHoverChange]);
 
-  // Native non-passive wheel zoom around cursor
+  const zoom = useEffectEvent((event: WheelEvent) => {
+    if (!event.deltaY) return;
+    event.preventDefault();
+    manualView.current = cameraCmd;
+    cancelAnimationFrame(animation.current);
+    dragRef.current = null;
+    onHoverChange(null);
+    const dx = event.offsetX - size.w / 2;
+    const dy = event.offsetY - size.h / 2;
+    const factor = event.deltaY < 0 ? 1.18 : 1 / 1.18;
+    setCamera((from) => {
+      const scale = Math.max(0.025, Math.min(0.65, from.scale * factor));
+      const shift = 1 / from.scale - 1 / scale;
+      return { x: from.x + dx * shift, y: from.y + dy * shift, scale };
+    });
+  });
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      manualView.current = cameraCmd;
-      cancelAnimationFrame(animation.current);
-      const rect = canvas.getBoundingClientRect();
-      const cam = cameraRef.current;
-      const scale = Math.max(0.025, Math.min(0.65, cam.scale * (e.deltaY < 0 ? 1.18 : 1 / 1.18)));
-      const shift = 1 / cam.scale - 1 / scale;
-      cameraRef.current = {
-        scale,
-        x: cam.x + (e.clientX - rect.left - rect.width / 2) * shift,
-        y: cam.y + (e.clientY - rect.top - rect.height / 2) * shift,
-      };
-      setDrawTick((t) => t + 1);
+    const disconnect = observeSize(canvas, ({ width, height }) => {
+      if (width > 0 && height > 0) setSize({ w: Math.round(width), h: Math.round(height) });
+    });
+    canvas.addEventListener("wheel", zoom, { passive: false });
+    return () => {
+      disconnect?.();
+      canvas.removeEventListener("wheel", zoom);
     };
-    canvas.addEventListener("wheel", onWheel, { passive: false });
-    return () => canvas.removeEventListener("wheel", onWheel);
-  }, [cameraCmd]);
+  }, []);
 
   const hoverEdges = useMemo(() => {
     const edges = new Map<number, number | undefined>();
@@ -289,35 +278,37 @@ export function TreeCanvas({
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(size.w * dpr);
-    canvas.height = Math.round(size.h * dpr);
+    const pixelWidth = Math.round(size.w * dpr);
+    const pixelHeight = Math.round(size.h * dpr);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const bgGrad = ctx.createRadialGradient(
-      size.w * 0.5,
-      size.h * 0.5,
-      size.w * 0.08,
-      size.w * 0.5,
-      size.h * 0.5,
-      Math.max(size.w, size.h) * 0.72,
-    );
-    bgGrad.addColorStop(0, "#14161a");
-    bgGrad.addColorStop(1, "#0a0b0d");
-    ctx.fillStyle = bgGrad;
+    const gradient = (x: number, y: number, inner: number, outer: number, from: string, to: string) => {
+      const paint = ctx.createRadialGradient(x, y, inner, x, y, outer);
+      paint.addColorStop(0, from);
+      paint.addColorStop(1, to);
+      return paint;
+    };
+    const centerX = size.w / 2;
+    const centerY = size.h / 2;
+    ctx.fillStyle = gradient(centerX, centerY, size.w * 0.08, Math.max(size.w, size.h) * 0.72, "#14161a", "#0a0b0d");
     ctx.fillRect(0, 0, size.w, size.h);
 
-    const cam = cameraRef.current;
-    const halfW = size.w / 2 / cam.scale;
-    const halfH = size.h / 2 / cam.scale;
-    const visMinX = cam.x - halfW - 350;
-    const visMaxX = cam.x + halfW + 350;
-    const visMinY = cam.y - halfH - 350;
-    const visMaxY = cam.y + halfH + 350;
+    const { scale } = camera;
+    const minPixels = (units: number, pixels: number) => Math.max(units, pixels / scale);
+    const halfW = centerX / scale + 350;
+    const halfH = centerY / scale + 350;
+    const outside = (a: UiPassiveNode, b = a) =>
+      (a.x < camera.x - halfW && b.x < camera.x - halfW) ||
+      (a.x > camera.x + halfW && b.x > camera.x + halfW) ||
+      (a.y < camera.y - halfH && b.y < camera.y - halfH) ||
+      (a.y > camera.y + halfH && b.y > camera.y + halfH);
 
     ctx.save();
-    ctx.translate(size.w / 2, size.h / 2);
-    ctx.scale(cam.scale, cam.scale);
-    ctx.translate(-cam.x, -cam.y);
+    ctx.translate(centerX, centerY);
+    ctx.scale(scale, scale);
+    ctx.translate(-camera.x, -camera.y);
 
     const circle = (x: number, y: number, radius: number) => {
       ctx.beginPath();
@@ -328,11 +319,20 @@ export function TreeCanvas({
       circle(node.x, node.y, radius);
       ctx.fill();
     };
-    const ring = (node: UiPassiveNode, radius: number, color: string, width: number) => {
+    const stroke = (color: string, width: number, dash?: number[], cap: CanvasLineCap = "butt") => {
+      if (dash?.length) {
+        ctx.save();
+        ctx.setLineDash(dash);
+        ctx.lineCap = cap;
+      }
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
-      circle(node.x, node.y, radius);
       ctx.stroke();
+      if (dash?.length) ctx.restore();
+    };
+    const ring = (node: UiPassiveNode, radius: number, color: string, width: number, dash?: number[]) => {
+      circle(node.x, node.y, radius);
+      stroke(color, width, dash, "round");
     };
     const sprite = (
       frame: SpriteFrame | null | undefined,
@@ -369,20 +369,14 @@ export function TreeCanvas({
         const { x, y, width, height } = graph.ascBounds;
         const radius = Math.max(1550, Math.max(width, height) * 0.62 * 1.25);
         sprite(bgs[ascKey], x, y, radius * 2.12, radius, 0.85);
-        const vignette = ctx.createRadialGradient(x, y, radius * 0.35, x, y, radius);
-        vignette.addColorStop(0, "rgba(8, 10, 14, 0.14)");
-        vignette.addColorStop(1, "rgba(8, 10, 14, 0.58)");
-        ctx.fillStyle = vignette;
+        ctx.fillStyle = gradient(x, y, radius * 0.35, radius, "rgba(8, 10, 14, 0.14)", "rgba(8, 10, 14, 0.58)");
         circle(x, y, radius);
         ctx.fill();
-        ctx.strokeStyle = "rgba(216, 182, 111, 0.55)";
-        ctx.lineWidth = Math.max(24, 2 / cam.scale);
-        ctx.stroke();
+        stroke("rgba(216, 182, 111, 0.55)", minPixels(24, 2));
       }
     }
 
     const drawCircle = ({ center, radius, inner }: JewelCircle, hypothetical: boolean) => {
-      ctx.save();
       circle(center.x, center.y, radius);
       if (inner) {
         ctx.moveTo(center.x + inner, center.y);
@@ -390,83 +384,49 @@ export function TreeCanvas({
       }
       ctx.fillStyle = hypothetical ? "rgba(255, 213, 115, .08)" : "rgba(167, 139, 250, .09)";
       ctx.fill();
-      ctx.strokeStyle = hypothetical ? "#ffd573" : "#b9a2ff";
-      ctx.lineWidth = 1.7 / cam.scale;
-      if (hypothetical) ctx.setLineDash([8 / cam.scale, 5 / cam.scale]);
-      ctx.stroke();
-      ctx.restore();
+      stroke(hypothetical ? "#ffd573" : "#b9a2ff", 1.7 / scale, hypothetical ? [8 / scale, 5 / scale] : undefined);
     };
     for (const area of circles.values()) drawCircle(area, false);
     if (comparison) drawCircle(comparison, true);
 
     const maxPower = heatmap ? Math.max(0.0001, ...heatmap.scores.values()) : 1;
-    const invScale = 1 / Math.max(cam.scale, 0.01);
+    const invScale = 1 / Math.max(scale, 0.01);
+    const dashes = WEAPON_SETS.map(({ dash }) => dash.map(([length, min]) => Math.max(length, min * invScale)));
 
     ctx.lineCap = "round";
+    const { visibleAllocated, visibleOwner, dimShared } = weaponView;
     for (const [a, b] of graph.edges) {
-      if (
-        (a.x < visMinX && b.x < visMinX) ||
-        (a.x > visMaxX && b.x > visMaxX) ||
-        (a.y < visMinY && b.y < visMinY) ||
-        (a.y > visMaxY && b.y > visMaxY)
-      ) {
-        continue;
-      }
+      if (outside(a, b)) continue;
 
-      const bothVisAlloc =
-        weaponView.visibleAllocated.has(a.id) &&
-        weaponView.visibleAllocated.has(b.id);
-      const ownerA = weaponView.visibleOwner.get(a.id);
-      const ownerB = weaponView.visibleOwner.get(b.id);
+      const bothAllocated = visibleAllocated.has(a.id) && visibleAllocated.has(b.id);
+      const ownerA = visibleOwner.get(a.id);
+      const ownerB = visibleOwner.get(b.id);
       const crossSet = ownerA && ownerB && ownerA.id !== ownerB.id;
       const owner = crossSet ? undefined : ownerA ?? ownerB;
       const onHover = hoverEdges.get(a.id) === b.id || hoverEdges.get(b.id) === a.id;
-      const onRefund = bothVisAlloc && (refunded.has(a.id) || refunded.has(b.id));
-      const onPlan =
-        !refunded.has(a.id) && !refunded.has(b.id) &&
-        (plannedSet.has(a.id) || allocated.has(a.id)) &&
-        (plannedSet.has(b.id) || allocated.has(b.id)) &&
-        (plannedSet.has(a.id) || plannedSet.has(b.id));
-
-      ctx.setLineDash([]);
-      if (onHover) {
-        ctx.strokeStyle = "#22d3ee";
-        ctx.lineWidth = Math.max(17, 3.3 / cam.scale);
-        ctx.lineCap = "butt";
-        ctx.setLineDash([Math.max(30, 7 * invScale), Math.max(18, 4.5 * invScale)]);
-      } else if (onRefund) {
-        ctx.strokeStyle = "#ffb454";
-        ctx.lineWidth = Math.max(14, 3 * invScale);
-        ctx.setLineDash([6 * invScale, 5 * invScale]);
-      } else if (onPlan) {
-        ctx.strokeStyle = "#34d399";
-        ctx.lineWidth = Math.max(15, 3.0 / cam.scale);
-      } else if (bothVisAlloc && owner) {
-        ctx.strokeStyle = owner.color;
-        ctx.lineWidth = Math.max(16, 3.1 / cam.scale);
-        if (owner.dash.length) {
-          ctx.lineCap = "butt";
-          ctx.setLineDash(owner.dash.map(([length, min]) => Math.max(length, min * invScale)));
-        }
-      } else if (bothVisAlloc && !crossSet) {
-        ctx.strokeStyle = weaponView.dimShared
-          ? "rgba(216, 182, 111, 0.34)"
-          : "#d8b66f";
-        ctx.lineWidth = weaponView.dimShared
-          ? Math.max(9, 1.6 / cam.scale)
-          : Math.max(13, 2.5 / cam.scale);
-      } else {
-        ctx.strokeStyle = "rgba(126, 134, 152, 0.25)";
-        ctx.lineWidth = Math.max(6, 1.0 / cam.scale);
-      }
+      const removing = refunded.has(a.id) || refunded.has(b.id);
+      const addA = plannedSet.has(a.id);
+      const addB = plannedSet.has(b.id);
+      const adding = !removing && (addA || addB) && (addA || allocated.has(a.id)) && (addB || allocated.has(b.id));
 
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-      ctx.lineCap = "round";
+      if (onHover) {
+        stroke("#22d3ee", minPixels(17, 3.3), [Math.max(30, 7 * invScale), Math.max(18, 4.5 * invScale)]);
+      } else if (bothAllocated && removing) {
+        stroke("#ffb454", Math.max(14, 3 * invScale), [6 * invScale, 5 * invScale], "round");
+      } else if (adding) {
+        stroke("#34d399", minPixels(15, 3));
+      } else if (bothAllocated && owner) {
+        stroke(owner.color, minPixels(16, 3.1), dashes[owner.id - 1]);
+      } else if (bothAllocated && !crossSet) {
+        if (dimShared) stroke("rgba(216, 182, 111, 0.34)", minPixels(9, 1.6));
+        else stroke("#d8b66f", minPixels(13, 2.5));
+      } else {
+        stroke("rgba(126, 134, 152, 0.25)", minPixels(6, 1));
+      }
     }
-    ctx.setLineDash([]);
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -474,22 +434,18 @@ export function TreeCanvas({
       ctx.fillStyle = rank ? "#0b0d12" : "#0a0c10";
       circle(x, y, r);
       ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(5, (rank ? 1.5 : 1.4) / cam.scale);
-      ctx.stroke();
+      stroke(color, minPixels(5, rank ? 1.5 : 1.4));
       ctx.fillStyle = color;
       ctx.font = `bold ${Math.round(r * (rank ? 1.05 : 1.25))}px sans-serif`;
       ctx.fillText(String(value), x, y + r * 0.04);
     };
 
-    const showIcons = cam.scale >= 0.045;
+    const showIcons = scale >= 0.045;
     for (const n of visibleNodes) {
-      if (n.x < visMinX || n.x > visMaxX || n.y < visMinY || n.y > visMaxY) {
-        continue;
-      }
+      if (outside(n)) continue;
       const r = radii[n.kind];
-      const ws = weaponView.visibleOwner.get(n.id);
-      const isAlloc = weaponView.visibleAllocated.has(n.id);
+      const ws = visibleOwner.get(n.id);
+      const isAlloc = visibleAllocated.has(n.id);
       const isCan = paths?.[n.id]?.length === 1;
       const isHovered = hover?.node.id === n.id;
       const isOnHoverPath = hoverEdges.has(n.id);
@@ -504,36 +460,31 @@ export function TreeCanvas({
           norm >= 0.65
             ? `rgba(253, 224, 71, ${0.38 + norm * 0.45})`
             : `rgba(56, 189, 248, ${0.28 + norm * 0.45})`;
-        const grad = ctx.createRadialGradient(n.x, n.y, r * 0.35, n.x, n.y, hr);
-        grad.addColorStop(0, hiColor);
-        grad.addColorStop(1, "rgba(56, 189, 248, 0)");
-        fill(n, hr, grad);
+        fill(n, hr, gradient(n.x, n.y, r * 0.35, hr, hiColor, "rgba(56, 189, 248, 0)"));
         ring(n, r * (1.28 + norm * 0.25), norm >= 0.65 ? "#fde047" : "#38bdf8",
-          Math.max(11, (2.2 + norm * 1.4) / cam.scale));
+          minPixels(11, 2.2 + norm * 1.4));
       }
 
       if (ws) {
         fill(n, r * 1.72, ws.glow);
-        ring(n, r * 1.32, ws.color, Math.max(14, 2.8 / cam.scale));
+        ring(n, r * 1.32, ws.color, minPixels(14, 2.8));
       }
       if (n.kind === "jewel_socket" && filledSockets.has(n.id)) {
-        ring(n, r * 1.36, "#60a5fa", Math.max(12, 2.4 / cam.scale));
+        ring(n, r * 1.36, "#60a5fa", minPixels(12, 2.4));
       }
       const isRefund = refunded.has(n.id);
       const planColor = isRefund ? "#ffb454" : "#4cd6b5";
       if (isOnPlan || isRefund) {
-        if (isRefund) ctx.setLineDash([4 * invScale, 3 * invScale]);
-        ring(n, r * 1.48, planColor, Math.max(14, 2.8 / cam.scale));
-        if (isRefund) ctx.setLineDash([]);
+        ring(n, r * 1.48, planColor, minPixels(14, 2.8), isRefund ? [4 * invScale, 3 * invScale] : undefined);
       }
       if (searchMatches.has(n.id)) {
-        ring(n, r * 1.7, "#f2c86b", Math.max(16, 3.2 / cam.scale));
+        ring(n, r * 1.7, "#f2c86b", minPixels(16, 3.2));
       }
       if (isOnHoverPath) {
         fill(n, r * 1.68, "rgba(34, 211, 238, 0.24)");
-        ring(n, r * 1.4, isHovered ? "#67e8f9" : "#22d3ee", Math.max(14, 2.8 / cam.scale));
+        ring(n, r * 1.4, isHovered ? "#67e8f9" : "#22d3ee", minPixels(14, 2.8));
       } else if (isHovered) {
-        ring(n, r * 1.38, "#f8fafc", Math.max(12, 2.4 / cam.scale));
+        ring(n, r * 1.38, "#f8fafc", minPixels(12, 2.4));
       }
 
       const base = isAlloc ? "#2a2315"
@@ -555,7 +506,7 @@ export function TreeCanvas({
 
       if (!drewFrame) {
         const color = ws ? ws.color
-          : isAlloc ? (weaponView.dimShared ? "rgba(216, 182, 111, 0.45)" : "#d8b66f")
+          : isAlloc ? (dimShared ? "rgba(216, 182, 111, 0.45)" : "#d8b66f")
           : isOnPlan ? "#38bdf8"
           : allocated.has(n.id) ? "rgba(120, 128, 145, 0.35)"
           : isCan ? "#9ba3b4"
@@ -564,10 +515,10 @@ export function TreeCanvas({
       }
 
       if (ws) {
-        badge(n.x + r * 0.9, n.y - r * 0.9, Math.max(r * 0.55, 8.5 / cam.scale), ws.id, ws.color);
+        badge(n.x + r * 0.9, n.y - r * 0.9, minPixels(r * 0.55, 8.5), ws.id, ws.color);
       }
       if (powerRank !== undefined) {
-        badge(n.x - r * 0.95, n.y - r * 0.95, Math.max(r * 0.58, 9.5 / cam.scale),
+        badge(n.x - r * 0.95, n.y - r * 0.95, minPixels(r * 0.58, 9.5),
           powerRank, "#fde047", true);
       }
 
@@ -582,7 +533,7 @@ export function TreeCanvas({
         ctx.fillText(isRefund ? "−" : "+", x, y);
       }
 
-      if (n.is_attr && isAlloc && cam.scale >= 0.08) {
+      if (n.is_attr && isAlloc && scale >= 0.08) {
         const { color, short } = attributeFor(n.id);
         ctx.fillStyle = color;
         ctx.font = `bold ${Math.round(r * 0.92)}px sans-serif`;
@@ -612,16 +563,13 @@ export function TreeCanvas({
     filledSockets,
     className,
     activeAscId,
-    drawTick,
+    camera,
   ]);
 
   const hitTest = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const cam = cameraRef.current;
-    const wx = (x - rect.width / 2) / cam.scale + cam.x;
-    const wy = (y - rect.height / 2) / cam.scale + cam.y;
+    const { offsetX: x, offsetY: y } = e.nativeEvent;
+    const wx = (x - size.w / 2) / camera.scale + camera.x;
+    const wy = (y - size.h / 2) / camera.scale + camera.y;
     const cx = Math.floor(wx / CELL_SIZE);
     const cy = Math.floor(wy / CELL_SIZE);
 
@@ -632,7 +580,7 @@ export function TreeCanvas({
         const bucket = graph.grid.get(`${cx + dx},${cy + dy}`);
         if (!bucket) continue;
         for (const n of bucket) {
-          const r = Math.max(radii[n.kind] * 1.25, 16 / cam.scale);
+          const r = Math.max(radii[n.kind] * 1.25, 16 / camera.scale);
           const d = Math.hypot(n.x - wx, n.y - wy);
           if (d <= r && d < bestDist) {
             best = n;
@@ -645,65 +593,58 @@ export function TreeCanvas({
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0 || !e.isPrimary || dragRef.current) return;
+    if (!e.isPrimary) {
+      // A second touch cancels the tap even if the browser never starts pinch zoom.
+      if (e.pointerType === "touch") dragRef.current = null;
+      return;
+    }
+    if (e.button !== 0 || dragRef.current) return;
     cancelAnimationFrame(animation.current);
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = {
-      pointerId: e.pointerId,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      camX: cameraRef.current.x,
-      camY: cameraRef.current.y,
-    };
+    dragRef.current = { start: e.nativeEvent, camera, moved: false };
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
     if (!drag) {
+      if (!e.isPrimary || e.pointerType === "touch" || e.buttons) return;
       const hit = hitTest(e);
       if (hit?.node.id !== hover?.node.id) onHoverChange(hit);
       return;
     }
-    if (drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
+    if (drag.start.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.start.clientX;
+    const dy = e.clientY - drag.start.clientY;
     if (!drag.moved) {
+      if (Math.hypot(dx, dy) <= 4) return;
+      drag.moved = true;
       manualView.current = cameraCmd;
       onHoverChange(null);
     }
-    drag.moved = true;
-    const { scale } = cameraRef.current;
-    cameraRef.current = { x: drag.camX - dx / scale, y: drag.camY - dy / scale, scale };
-    setDrawTick((t) => t + 1);
+    const { x, y, scale } = drag.camera;
+    setCamera({ x: x - dx / scale, y: y - dy / scale, scale });
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    if (drag?.pointerId !== e.pointerId) return;
+    if (drag?.start.pointerId !== e.pointerId) return;
     dragRef.current = null;
     if (e.type !== "pointerup" || drag.moved || e.button !== 0) return;
-    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4) return;
+    if (Math.hypot(e.clientX - drag.start.clientX, e.clientY - drag.start.clientY) > 4) return;
     const hit = hitTest(e);
     if (hit) onSelect(hit.node);
   };
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full h-full relative overflow-hidden select-none cursor-grab active:cursor-grabbing"
-    >
-      <canvas
-        ref={canvasRef}
-        className="block w-full h-full touch-pinch-zoom"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onLostPointerCapture={endDrag}
-        onPointerLeave={() => onHoverChange(null)}
-      />
-    </div>
+    <canvas
+      ref={canvasRef}
+      className="block w-full h-full select-none cursor-grab active:cursor-grabbing touch-pinch-zoom"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
+      onPointerLeave={() => onHoverChange(null)}
+    />
   );
 }
