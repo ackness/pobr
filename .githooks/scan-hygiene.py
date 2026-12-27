@@ -70,6 +70,48 @@ def changes(errors: list[str], parent: str = "", rev: str = "") -> None:
             check_text(f"{rev[:10]}:{path}", git("show", f"{rev}:{path}"), errors)
 
 
+def history(errors: list[str], revisions: str) -> None:
+    for oid in git("rev-list", revisions).splitlines():
+        rev = oid.decode()
+        parents, author, committer, body = git("show", "-s", "--format=%P%n%ae%n%ce%n%B", rev).split(b"\n", 3)
+        check_email(rev[:10] + ":author", author, errors)
+        check_email(rev[:10] + ":committer", committer, errors)
+        check_text(rev[:10] + ":commit-msg", body, errors)
+        changes(errors, parents.decode().split(" ")[0] or EMPTY_TREE, rev)
+
+
+def published_master(destination: str) -> str:
+    # Use the actual push destination. A local tracking ref may be stale or belong to a fork.
+    remote = subprocess.run(["git", "-C", ".", "ls-remote", "--refs", "--", destination, "refs/heads/master"],
+                            capture_output=True)
+    if remote.returncode:
+        raise SystemExit("Cannot verify the push destination's master branch")
+    oid = remote.stdout.partition(b"\t")[0].decode("ascii")
+    if oid and subprocess.run(["git", "-C", ".", "cat-file", "-e", oid + "^{commit}"],
+                              capture_output=True).returncode == 0:
+        return oid
+    return ""  # Empty remote or unknown commit. Scan all reachable history.
+
+
+def check_tip(errors: list[str], oid: str) -> str | None:
+    # rev-list peels tags without showing their messages or taggers.
+    while (kind := git("cat-file", "-t", oid).strip()) == b"tag":
+        raw = git("cat-file", "tag", oid)
+        check_text("tag " + oid[:10], raw, errors)
+        tagger = re.search(rb"^tagger .*<([^<>]+)> ", raw.partition(b"\n\n")[0], re.M)
+        check_email(oid[:10] + ":tagger", tagger[1] if tagger else b"", errors)
+        oid = raw.splitlines()[0].removeprefix(b"object ").decode("ascii")
+    if kind == b"commit":
+        return oid
+    if kind == b"tree":
+        changes(errors, EMPTY_TREE, oid)
+    elif kind == b"blob":
+        check_text("blob " + oid[:10], git("cat-file", "blob", oid), errors)
+    else:
+        raise SystemExit("Unexpected Git object type")
+    return None
+
+
 def main(args: list[str]) -> int:
     errors: list[str] = []
     match args:
@@ -84,13 +126,24 @@ def main(args: list[str]) -> int:
             lines = Path(file).read_bytes().splitlines()
             check_text("commit-msg", b"\n".join(s for s in lines if not s.startswith(b"#")), errors)
         case ["history", *refs] if len(refs) <= 1:
-            for oid in git("rev-list", *(refs or ["HEAD"])).splitlines():
-                rev = oid.decode()
-                parents, author, committer, body = git("show", "-s", "--format=%P%n%ae%n%ce%n%B", rev).split(b"\n", 3)
-                check_email(rev[:10] + ":author", author, errors)
-                check_email(rev[:10] + ":committer", committer, errors)
-                check_text(rev[:10] + ":commit-msg", body, errors)
-                changes(errors, parents.decode().split(" ")[0] or EMPTY_TREE, rev)
+            history(errors, refs[0] if refs else "HEAD")
+        case ["pre-push", destination]:
+            master = None
+            for line in sys.stdin:
+                _, tip, ref, old = line.removesuffix("\n").rsplit(" ", 3)
+                if not tip.strip("0"):
+                    continue
+                check_text("destination ref", os.fsencode(ref), errors)
+                tip = check_tip(errors, tip)
+                if tip is None:
+                    continue
+                if not old.strip("0"):
+                    # A published ancestor can still contribute a file to a new ref.
+                    changes(errors, EMPTY_TREE, tip)
+                    if master is None:
+                        master = published_master(destination)
+                    old = master
+                history(errors, f"{old}..{tip}" if old else tip)
         case ["files", *paths] if paths:
             for root in map(Path, paths):
                 if not root.exists() or root.is_symlink():
@@ -103,7 +156,7 @@ def main(args: list[str]) -> int:
                     elif file.is_file() and allowed(rel, errors):
                         check_text(rel, file.read_bytes(), errors)
         case _:
-            sys.stderr.write("usage: scan-hygiene.py pre-commit | commit-msg FILE | tree | history [RANGE] | files PATH...\n")
+            sys.stderr.write("usage: scan-hygiene.py pre-commit | pre-push REMOTE | commit-msg FILE | tree | history [RANGE] | files PATH...\n")
             return 2
     for error in errors:
         print(error, file=sys.stderr)
