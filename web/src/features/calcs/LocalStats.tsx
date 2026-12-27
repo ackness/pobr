@@ -1,0 +1,72 @@
+import { useBuild } from "../../engine/BuildProvider";
+import { formatMetricValue } from "../../engine/format";
+import type { EvalReport } from "../../engine/types";
+import { useI18n, type TranslationKey } from "../../i18n";
+
+export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
+  const { build, localizeSkill, localizeBase } = useBuild();
+  const { t, locale } = useI18n();
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+
+  function section(title: string, groups: [string, string, Record<string, number | string>][]) {
+    const rows = groups.flatMap(([id, name, stats]) => {
+      const entries = Object.entries(stats).flatMap(([key, value]) => {
+        const base = key.replace(/^(ally_|unresisted_)/, "");
+        const field = base === "off_hand_avg_hit" ? base : base.replace(/^off_hand_/, "");
+        const local = t(`local.${field}` as TranslationKey);
+        let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
+        if (field !== base) label = t("local.offHand", { stat: label });
+        if (base !== key) label = t(key.startsWith("ally_") ? "local.toAlly" : "local.unresisted", { stat: label });
+        const text = typeof value === "string" ? value : local
+          ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")
+          : formatMetricValue(field, value);
+        if (query && ![id, name, label, key, text].some((s) => s.toLowerCase().includes(query)))
+          return [];
+        return (
+          <div className="flex items-center justify-between gap-2 py-1" key={key}>
+            <dt className="text-fg-subtle" title={key}>{label}</dt>
+            <dd className="font-mono text-fg tabular-nums">{text}</dd>
+          </div>
+        );
+      });
+      return entries.length ? (
+        <div key={id} className="py-2">
+          <h3 className="text-primary font-semibold">{name}</h3>
+          <dl>{entries}</dl>
+        </div>
+      ) : [];
+    });
+    return rows.length ? (
+      <section className="rounded-app border border-border bg-surface p-4 space-y-2">
+        <h2 className="text-sm font-semibold text-fg">{title}</h2>
+        <div className="max-h-80 overflow-y-auto divide-y divide-border/60 text-xs">{rows}</div>
+      </section>
+    ) : null;
+  }
+
+  const selected = build.skill_level?.[0];
+  return <>
+    {report.skill_use && section(t("local.skill_use"), [
+      [selected ?? "player", selected ? localizeSkill(selected) : t("results.primaryMetrics"), report.skill_use],
+    ])}
+    {section(t("local.flasks"), (report.flasks ?? []).map(
+      ({ base_index, base_id, charm_slot, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [
+        `${base_index}:${base_id}`,
+        charm_slot ? `${t(`paper.charm${charm_slot}` as TranslationKey)} · ${localizeBase(base_id)}` : localizeBase(base_id), {
+          ...stats,
+          ...on_use,
+          ...(life ? { life } : {}),
+          ...(mana ? { mana } : {}),
+          ...(instant_pct ? { instant_pct } : {}),
+          ...(trigger ? { trigger: t(`charm.${trigger}`) + (triggered ? ` · ${t("local.triggered")}` : "") } : {}),
+        },
+      ],
+    ))}
+    {section(t("local.self_effects"), Object.entries(report.self_effects ?? {}).map(
+      ([id, stats]) => [id, t(`charm.${id}` as TranslationKey), stats],
+    ))}
+    {section(t("local.buffs"), Object.entries(report.buff_stats ?? {}).map(
+      ([id, stats]) => [id, localizeSkill(id), stats],
+    ))}
+  </>;
+}

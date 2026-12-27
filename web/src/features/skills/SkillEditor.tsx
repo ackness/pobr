@@ -1,0 +1,517 @@
+import { useMemo, useState } from "react";
+import { LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { Switch } from "../../components/ui/Switch";
+import { cn } from "../../components/ui/cn";
+import { useBuild } from "../../engine/BuildProvider";
+import {
+  isSupportCompatibleWithSkill,
+  type CatalogIndex,
+} from "../../engine/catalog";
+import { formatMetricValue } from "../../engine/format";
+import type { ParsedGemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
+import {
+  applySkillGroupToBuild,
+  enabledActiveGem,
+  isBuffLikeSkill,
+} from "../../engine/skillGroups";
+import type { BuildSpec, MetricId, UiSkillEntry } from "../../engine/types";
+import { useManualAnalysis } from "../../engine/useAnalysis";
+import { useI18n, type TranslationKey } from "../../i18n";
+import { PlanReportTable } from "../shared/PlanReportTable";
+import {
+  GemInput,
+  RemoveButton,
+  SkillPicker,
+  StatSetSelect,
+  skillTags,
+  useSkillIcon,
+} from "./SkillControls";
+
+const SUPPORT_RANK_METRICS = [
+  "combined_dps",
+  "minion_dps",
+  "ehp",
+  "max_life",
+  "max_es",
+  "life_regen",
+] as const satisfies readonly MetricId[];
+
+function gemRoleKey(entry: UiSkillEntry | undefined): TranslationKey {
+  const types = entry?.types ?? [];
+  if (types.includes("Banner")) return "skills.roleBanner";
+  if (types.includes("AppliesCurse") || types.includes("Curse"))
+    return "skills.roleCurse";
+  if (types.includes("Aura") || types.includes("Herald"))
+    return "skills.roleAura";
+  return "skills.roleActive";
+}
+
+function newGem(
+  skillId: string,
+  nameSpec: string,
+  isSupport: boolean,
+  level = isSupport ? 1 : 20,
+): ParsedGemMeta {
+  return {
+    skillId,
+    nameSpec,
+    isSupport,
+    level,
+    quality: 0,
+    enabled: true,
+    statSetIndex: 0,
+  };
+}
+
+function inspectGroup(
+  group: ParsedSkillGroup | undefined,
+  build: BuildSpec,
+  catalog: CatalogIndex | null,
+) {
+  const levels = new Map(build.linked_support_levels);
+  const selected = group && enabledActiveGem(group, catalog);
+  const gems = (
+    group?.gems ??
+    (build.linked_supports ?? []).map((id) =>
+      newGem(id, id, true, levels.get(id)),
+    )
+  ).map((gem, index) => ({ ...gem, index, selected: gem === selected }));
+  const active = gems.filter((gem) => !gem.isSupport);
+  // The editor shows the container even when another gem supplies the calculated skill.
+  const [primary, ...socketed] = active;
+  const supports = gems.filter((gem) => gem.isSupport && gem.skillId);
+  const displayed = primary ?? group?.gems[0];
+  const id = displayed?.skillId || build.skill_level?.[0];
+  const entry = id ? catalog?.skillById.get(id) : undefined;
+
+  // A disabled gem can still accept a link, but only enabled buffs are ranked.
+  const buffs = new Set<string>();
+  const targets: UiSkillEntry[] = [];
+  if (!group && entry) targets.push(entry);
+  for (const { skillId, enabled } of active) {
+    if (!skillId) continue;
+    const direct = catalog?.skillById.get(skillId);
+    if (direct) targets.push(direct);
+    for (const id of direct?.additional_granted_effects ?? []) {
+      const effect = catalog?.skillById.get(id);
+      if (effect) targets.push(effect);
+    }
+    if (enabled && isBuffLikeSkill(skillId, catalog)) buffs.add(skillId);
+  }
+  const compatible =
+    catalog?.supportSkills.filter(
+      (support) =>
+        !targets.length ||
+        targets.some((target) => isSupportCompatibleWithSkill(support, target)),
+    ) ?? [];
+  return {
+    id,
+    entry,
+    displayed,
+    primary,
+    socketed,
+    supports,
+    compatible,
+    buffs: [...buffs],
+    linked: new Set(supports.map((gem) => gem.skillId)),
+    socketedIds: new Set(gems.map((gem) => gem.skillId)),
+  };
+}
+
+export function SkillEditor({
+  group,
+  source,
+}: {
+  group?: ParsedSkillGroup;
+  source?: string;
+}) {
+  const { t, locale } = useI18n();
+  const icon = useSkillIcon();
+  const {
+    build,
+    catalog,
+    evalReport,
+    localizeSkill,
+    translateSupport,
+    activeSkillGroupId,
+    selectSkillGroup,
+    updateSkillGroup,
+    setMainSkill,
+    setSkillQuality,
+    setSkillSetIndex,
+    toggleLinkedSupport,
+    setLinkedSupportLevel,
+    runPlan,
+    notify,
+  } = useBuild();
+  const [onlyCompatible, setOnlyCompatible] = useState(true);
+  const [rankMetric, setRankMetric] = useState<MetricId | null>(null);
+  const view = useMemo(
+    () => inspectGroup(group, build, catalog),
+    [group, build, catalog],
+  );
+  const { id, entry, displayed, primary, socketed, supports } = view;
+  const main = !group || group.id === activeSkillGroupId;
+  const activeId = build.skill_level?.[0];
+  const metrics = evalReport?.metrics;
+  const dps =
+    (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0
+      ? "minion_dps"
+      : "combined_dps";
+  const metric = rankMetric ?? dps;
+  const targetBuffs = !main && view.buffs.length ? view.buffs : undefined;
+  const request = useMemo(() => {
+    if (!view.id || !catalog) return null;
+    return (signal: AbortSignal) => {
+      const target =
+        group && !main && !targetBuffs
+          ? applySkillGroupToBuild(build, group, catalog)
+          : build;
+      const candidates = view.compatible
+        .filter((s) => s.base_id && !view.linked.has(s.id))
+        .map((s) => ({ gem: s.id, buffs: targetBuffs }));
+      return runPlan(
+        { kind: "supports", candidates, metric, top_k: 15 },
+        signal,
+        target,
+      );
+    };
+  }, [catalog, group, main, targetBuffs, build, view, metric, runPlan]);
+  const ranking = useManualAnalysis(request);
+
+  function addGem(skillId: string, isSupport: boolean) {
+    const name = localizeSkill(skillId);
+    if (group) {
+      updateSkillGroup(group.id, (prev) => {
+        if (prev.gems.some((gem) => gem.skillId === skillId)) return prev;
+        return {
+          ...prev,
+          gems: [...prev.gems, newGem(skillId, name, isSupport)],
+        };
+      });
+    } else {
+      toggleLinkedSupport(skillId);
+    }
+    notify(
+      `${t(isSupport ? "skills.applySupport" : "skills.addAction")}: ${name}`,
+      "positive",
+    );
+  }
+  const linkSupport = (skillId: string) => addGem(skillId, true);
+
+  // Support levels and removal follow the support ID. Switches target individual sockets.
+  function editGem(key: number | string, patch: Partial<ParsedGemMeta> | null) {
+    if (!group) return;
+    updateSkillGroup(group.id, (prev) => ({
+      ...prev,
+      gems: prev.gems.flatMap((gem, index) => {
+        if ((typeof key === "string" ? gem.skillId : index) !== key) return gem;
+        return patch ? { ...gem, ...patch } : [];
+      }),
+    }));
+  }
+
+  const fields = [
+    [
+      "level",
+      build.skill_level?.[1] ?? 20,
+      (level: number) => activeId && setMainSkill(activeId, level),
+    ],
+    ["quality", build.skill_quality ?? 0, setSkillQuality],
+  ] as const;
+
+  function statSetInput(gem: typeof primary | undefined, skill?: UiSkillEntry) {
+    if (group && !gem?.selected) return null;
+    return (
+      <StatSetSelect
+        sets={skill?.stat_sets}
+        value={gem?.statSetIndex ?? build.skill_set_index ?? 0}
+        onChange={(statSetIndex) =>
+          gem ? editGem(gem.index, { statSetIndex }) : setSkillSetIndex(statSetIndex)
+        }
+      />
+    );
+  }
+
+  function gemRows(rows: typeof supports) {
+    return (
+      <div className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
+        {rows.map((gem) => {
+          const { skillId, index, isSupport } = gem;
+          const info = catalog?.skillById.get(skillId);
+          const name = skillId ? localizeSkill(skillId) : gem.nameSpec;
+          const key = isSupport ? skillId : index;
+          const detail = isSupport
+            ? info?.support_text && translateSupport(skillId, info.support_text)
+            : `Lv.${gem.level}${gem.quality > 0 ? ` · Q${gem.quality}%` : ""}`;
+          return (
+            <div
+              key={`${skillId}-${index}`}
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2 rounded-app-sm border px-2.5 py-2",
+                !gem.enabled
+                  ? "bg-bg/40 opacity-60"
+                  : isSupport
+                    ? "bg-bg/60"
+                    : "border-primary/35 bg-accent/25",
+              )}
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1 basis-32">
+                {icon(skillId, info?.base_id)}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="text-xs font-medium text-fg truncate"
+                      title={name}
+                    >
+                      {name}
+                    </span>
+                    {!isSupport && (
+                      <Badge
+                        variant={
+                          isBuffLikeSkill(skillId, catalog)
+                            ? "primary"
+                            : "neutral"
+                        }
+                      >
+                        {t(gemRoleKey(info))}
+                      </Badge>
+                    )}
+                  </div>
+                  <div
+                    className="text-[11px] text-muted truncate"
+                    title={detail}
+                  >
+                    {detail}
+                  </div>
+                </div>
+              </div>
+              <div className="flex max-w-full flex-wrap items-center gap-1.5 ml-auto">
+                {!isSupport && statSetInput(gem, info)}
+                <GemInput
+                  field="level"
+                  owner={name}
+                  value={gem.level}
+                  onChange={(level) =>
+                    group
+                      ? editGem(key, { level })
+                      : setLinkedSupportLevel(skillId, level)
+                  }
+                />
+                {!isSupport && (
+                  <GemInput
+                    field="quality"
+                    owner={name}
+                    value={gem.quality}
+                    onChange={(quality) => editGem(index, { quality })}
+                  />
+                )}
+                {group && !isSupport && (
+                  <Button size="sm" variant={gem.corrupted ? "danger" : "ghost"}
+                    aria-pressed={!!gem.corrupted} aria-label={`${name} · ${t("items.corrupted")}`}
+                    onClick={() => editGem(index, { corrupted: !gem.corrupted })}>
+                    {t("items.corrupted")}
+                  </Button>
+                )}
+                {group && (
+                  <Switch
+                    aria-label={name}
+                    checked={gem.enabled}
+                    onCheckedChange={(enabled) => editGem(index, { enabled })}
+                  />
+                )}
+                <RemoveButton
+                  name={name}
+                  onRemove={() =>
+                    group ? editGem(key, null) : toggleLinkedSupport(skillId)
+                  }
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 min-w-0">
+      <section className="rounded-app border border-border bg-surface p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {icon(id, entry?.base_id, 40)}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-fg truncate">
+                  {id ? localizeSkill(id) : t("overview.diagNoSkill")}
+                </h2>
+                {main ? (
+                  <Badge variant="primary">{t("skills.activeBadge")}</Badge>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!group.enabled}
+                    onClick={() => selectSkillGroup(group.id)}
+                  >
+                    <StarIcon className="size-3" />
+                    {t("skills.setAsMain")}
+                  </Button>
+                )}
+                {source && (
+                  <Badge className="max-w-full">
+                    <span className="truncate" title={source}>
+                      {source}
+                    </span>
+                  </Badge>
+                )}
+              </div>
+              {entry?.types && (
+                <div className="text-[11px] text-muted mt-0.5 truncate">
+                  {skillTags(entry.types, locale)}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="text-right min-w-0 tabular-nums">
+            <div className="text-[11px] text-muted truncate">
+              {activeId && !main && `${localizeSkill(activeId)} · `}
+              {t(`metric.${dps}`)}
+            </div>
+            <div className="text-xl font-bold text-primary leading-tight">
+              {formatMetricValue(dps, metrics?.[dps])}
+            </div>
+          </div>
+        </div>
+
+        {id && (
+          <div className="grid grid-cols-2 sm:grid-cols-[6rem_6rem_minmax(0,1fr)] gap-3 pt-2 border-t border-border max-w-md">
+            {fields.map(([field, fallback, setValue]) => (
+              <GemInput
+                key={field}
+                field={field}
+                value={displayed?.[field] ?? fallback}
+                onChange={(next) =>
+                  primary
+                    ? editGem(primary.index, { [field]: next })
+                    : setValue(next)
+                }
+              />
+            ))}
+            {statSetInput(primary, entry)}
+          </div>
+        )}
+
+        {group && (entry?.types?.includes("Meta") || socketed.length > 0) && (
+          <div className="pt-3 border-t border-border space-y-2.5">
+            <h3 className="text-xs font-semibold text-fg">
+              {t("skills.socketedSkillsTitle", { count: socketed.length })}
+            </h3>
+            {socketed.length > 0 && gemRows(socketed)}
+            <SkillPicker
+              kind="socket"
+              items={catalog?.activeSkills}
+              selected={view.socketedIds}
+              onPick={(skillId) => addGem(skillId, false)}
+            />
+          </div>
+        )}
+
+        <div className="pt-3 border-t border-border space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-fg">
+              {t("skills.supportsTitle", { count: supports.length })}
+            </h3>
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyCompatible}
+                onChange={(event) =>
+                  setOnlyCompatible(event.currentTarget.checked)
+                }
+                className="accent-primary"
+              />
+              {t("skills.onlyCompatible")}
+            </label>
+          </div>
+          {supports.length ? (
+            gemRows(supports)
+          ) : (
+            <p className="text-xs text-muted">{t("skills.supportsEmpty")}</p>
+          )}
+          <SkillPicker
+            kind="support"
+            items={onlyCompatible ? view.compatible : catalog?.supportSkills}
+            selected={view.linked}
+            onPick={linkSupport}
+          />
+        </div>
+      </section>
+
+      <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 basis-56">
+            <h2 className="text-sm font-semibold text-fg flex items-center gap-1.5">
+              <SparklesIcon
+                className="size-4 text-primary shrink-0"
+                aria-hidden="true"
+              />
+              {t("skills.plannerTitle")}
+            </h2>
+            <p className="text-xs text-muted mt-0.5">
+              {t(
+                targetBuffs
+                  ? "skills.plannerAuraHint"
+                  : "skills.plannerMainHint",
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <select
+              aria-label={t("items.targetMetric")}
+              value={metric}
+              onChange={(event) =>
+                setRankMetric(event.currentTarget.value as MetricId)
+              }
+              className="max-w-full h-[var(--control-h)] rounded-app-sm border border-border bg-bg px-2 text-xs text-fg"
+            >
+              {SUPPORT_RANK_METRICS.map((m) => (
+                <option key={m} value={m}>
+                  {t(`metric.${m}`)}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={ranking.pending || !request}
+              focusableWhenDisabled={ranking.pending}
+              aria-busy={ranking.pending}
+              onClick={() => void ranking.run()}
+            >
+              {ranking.pending && (
+                <LoaderCircleIcon className="size-3.5 animate-spin" />
+              )}
+              {t(ranking.pending ? "skills.ranking" : "skills.rankAction")}
+            </Button>
+          </div>
+        </div>
+        {ranking.error && (
+          <p role="alert" className="text-xs text-negative">
+            {ranking.error}
+          </p>
+        )}
+        {ranking.data && (
+          <PlanReportTable
+            report={ranking.data}
+            applyLabel={t("skills.applySupport")}
+            onApply={linkSupport}
+            formatCandidate={localizeSkill}
+          />
+        )}
+      </section>
+    </div>
+  );
+}

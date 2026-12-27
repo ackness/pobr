@@ -1,0 +1,595 @@
+//! Settle linked support modifiers in the context of their owning skill.
+use std::collections::BTreeMap;
+
+use super::{ModStore, StatSnapshot, skill_elem_mask, skill_types_to_mask, survival::Survival};
+use crate::StatSlot;
+use crate::plugins::companions::CompanionPack;
+use crate::resolve::{UnsupLog, has_ci};
+use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
+
+const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
+const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
+const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
+fn can_cast(set: &SkillStatSetRecord) -> bool {
+    (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
+        && ![
+            "Instant",
+            "FixedCastTime",
+            "NoAttackOrCastTime",
+            "Triggered",
+        ]
+        .iter()
+        .any(|t| has_ci(&set.skill_types, t))
+}
+
+const SHARE: &str = "support_loyalty_parent_damage_takes_%_from_companion_life";
+const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner";
+
+#[derive(Default)]
+pub(crate) struct LocalBonuses {
+    count: usize,
+    cosmetic: usize,
+    mods: ModStore,
+    hit_links: Vec<(String, StatSlot)>,
+    no_elemental_ailments: bool,
+    cooldown: f64,
+    added_cooldown: Option<(f64, u16)>,
+    cost_multiplier: Option<f64>,
+    death_delay: f64,
+    ally_guard: f64,
+    share: f64,
+    recoup: f64,
+    pub curse_inc: f64,
+    pub aura_curse: Option<f64>,
+    pub ground: Option<links::Ground>,
+    remnant_delay: f64,
+    shared: bool,
+    mark: marks::Mark,
+    charged_mark: Option<String>,
+    retain: f64,
+    rage: f64,
+    details: Vec<(&'static str, f64)>,
+}
+
+impl LocalBonuses {
+    pub(crate) fn curse_mult(
+        &self,
+        conditions: &std::collections::BTreeSet<crate::ConditionKey>,
+    ) -> f64 {
+        (1. + self.curse_inc / 100.).max(0.)
+            * self.aura_curse.unwrap_or(1.)
+            * super::enemy_debuff_mult(conditions)
+    }
+}
+
+pub(super) mod debuff;
+mod hits;
+mod links;
+pub(super) mod marks;
+mod remnants;
+
+pub(super) mod spell;
+mod stages;
+pub(super) mod warcry;
+use stages::Cycle;
+
+// Do not consume any member if a linked native stat is missing.
+fn take_stats<const N: usize>(
+    stats: &mut BTreeMap<&str, f64>,
+    keys: [&str; N],
+) -> Option<[f64; N]> {
+    keys.iter()
+        .all(|k| stats.contains_key(k))
+        .then(|| keys.map(|k| stats.remove(k).unwrap()))
+}
+
+pub(crate) struct BuffInput {
+    spell: Option<spell::Grant>,
+    pub(super) charge_kind: TagMask,
+    pub(super) id: String,
+    hit: Option<hits::Hit>,
+    debuff: Option<debuff::Debuff>,
+    pub(super) pack: Option<CompanionPack>,
+    tags: TagMask,
+    local: LocalBonuses,
+    barrage_per_charge: Option<f64>,
+    pub(super) charge_interval: Option<f64>,
+    grant: Option<TagMask>,
+    demon_loss_per_minute: Option<f64>,
+    demon_cap: Option<f64>,
+    cooldown_after_form: bool,
+    radius: Option<f64>,
+    area_per_stage: f64,
+    knockback_per_stage: f64,
+    innate_knockback: bool,
+    uses: u16,
+    costs: Option<super::skill::SkillCosts>,
+    duration: Option<f64>,
+    interval: Option<f64>,
+    cycle: Option<Cycle>,
+    cry: Option<warcry::Warcry>,
+    activation: Option<marks::Activation>,
+    delay: Option<f64>,
+    remnants: Option<remnants::Remnants>,
+    cast_ms: Option<f64>,
+    movement: Option<f64>,
+    reservation_inc: f64,
+    slow: Option<f64>,
+    slower_expiry: Option<f64>,
+}
+
+impl BuffInput {
+    pub fn new(
+        set: &SkillStatSetRecord,
+        level: &SkillLevelRecord,
+        quality: i64,
+        stats: &mut BTreeMap<&str, f64>,
+        mut local: LocalBonuses,
+        pack: &GamePack,
+        registry: &crate::BindingRegistry,
+    ) -> Option<Self> {
+        let companions = CompanionPack::from_grant(set, stats, level.level, pack);
+        let remnants = has_ci(&set.skill_types, "GeneratesRemnants")
+            .then(|| remnants::Remnants::new(stats, &mut local));
+        let reservation_inc = stats
+            .remove("base_reservation_efficiency_+%")
+            .unwrap_or_default();
+        let barrage_per_charge = stats.remove(BARRAGE_PER_CHARGE);
+        let charge_interval = stats.remove("consume_frenzy_power_and_endurance_charge_every_x_ms");
+        let grant = super::charges::grant_kind(set, pack);
+        if grant == Some(TagMask::ENDURANCE) {
+            stats.remove("igneous_shield_gain_endurance_charge_on_block");
+        }
+        let demon_loss_per_minute = stats
+            .contains_key(crate::resolve::DEMON_DAMAGE)
+            .then(|| stats.remove("demon_form_life_loss_per_minute_per_stack"))
+            .flatten();
+        let cooldown_after_form = demon_loss_per_minute.is_some()
+            && level.cooldown_ms > 0
+            && stats
+                .remove("demon_transformation_cooldown_does_not_tick")
+                .is_some();
+        let manual = local.aura_curse.is_none();
+        let costs = (manual && level.has_cost()).then(|| {
+            let mut costs = level.costs();
+            stats.retain(|id, v| !costs.bind(id, *v));
+            costs
+        });
+        let hit = hits::Hit::new(set, level, quality, stats, &mut local, pack, registry);
+        if local.charged_mark.is_some() {
+            stats.insert(marks::GROUND, 1.);
+        }
+        let n = stats.len();
+        let debuff = set.debuff(|id| stats.get(id).copied().unwrap_or_default());
+        if let Some(d) = debuff {
+            stats.retain(|id, _| !d.params().0.contains(id));
+        }
+        stats.retain(|id, v| !local.detail(id, *v, set));
+        let spell = spell::Grant::take(stats);
+        let cycle = Cycle::take(stats);
+        let cry = warcry::Warcry::take(stats);
+        let activation = marks::Activation::take(stats, &mut local, pack, level.level);
+        local.count += n - stats.len();
+        let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
+        let radius_id = "active_skill_base_area_of_effect_radius";
+        // Herald explosions store their base radius on the secondary stat set.
+        let radius = stat(radius_id).or_else(|| {
+            if !has_ci(&set.skill_types, "Herald") {
+                return None;
+            }
+            let explosion = pack.skill_set(&set.effect_id, 1)?;
+            let level = pack.find_skill_level(&set.effect_id, 1, level.level)?;
+            let radius = *crate::resolve::buff_stats(explosion, level, quality).get(radius_id)?;
+            (radius > 0.).then_some(radius)
+        });
+        let duration = stat("base_skill_effect_duration");
+        let interval = local
+            .added_cooldown
+            .map(|(ms, _)| ms)
+            .or_else(|| stat("base_cooldown_modifiable_repeat_interval_ms"))
+            .or_else(|| stat("skill_combat_frenzy_x_ms_cooldown"))
+            .or_else(|| (level.cooldown_ms > 0).then_some(f64::from(level.cooldown_ms)));
+        local.cooldown += stats
+            .get("base_cooldown_speed_+%")
+            .copied()
+            .unwrap_or_default();
+        let delay = stat("curse_delay_duration_ms");
+        let cast_ms = (manual && can_cast(set) && level.cast_time_ms > 0)
+            .then_some(f64::from(level.cast_time_ms));
+        if companions.is_none()
+            && demon_loss_per_minute.is_none()
+            && barrage_per_charge.is_none()
+            && charge_interval.is_none()
+            && grant.is_none()
+            && remnants.is_none()
+            && !level.has_cost()
+            && local.is_empty()
+            && hit.is_none()
+            && reservation_inc == 0.
+            && [radius, duration, interval, delay, cast_ms]
+                .iter()
+                .all(Option::is_none)
+        {
+            return None;
+        }
+        Some(Self {
+            id: set.effect_id.clone(),
+            hit,
+            debuff,
+            pack: companions,
+            tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
+            barrage_per_charge,
+            spell,
+            charge_kind: set.charge_kind(),
+            charge_interval,
+            grant,
+            demon_loss_per_minute,
+            demon_cap: None,
+            cooldown_after_form,
+            radius,
+            area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
+                .unwrap_or_default(),
+            knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
+                .unwrap_or_default(),
+            innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
+            uses: local.added_cooldown.map_or(level.stored_uses, |(_, n)| n),
+            local,
+            costs,
+            duration,
+            interval,
+            cycle,
+            cry,
+            activation,
+            delay,
+            remnants,
+            cast_ms,
+            movement: (manual && has_ci(&set.skill_types, "UsableWhileMoving")).then(|| {
+                stats
+                    .get(super::ACTION_MOVEMENT)
+                    .copied()
+                    .unwrap_or_default()
+            }),
+            reservation_inc,
+            slow: stats.get(SLOW).map(|v| -*v),
+            slower_expiry: stats
+                .get("base_temporal_chains_other_buff_time_passed_+%_to_apply")
+                .map(|v| -*v),
+        })
+    }
+
+    pub(super) fn bind_global(&mut self, slot: &StatSlot) -> bool {
+        if self.demon_loss_per_minute.is_some() {
+            match slot.stat_id.as_str() {
+                "max_demon_form_stacks" if slot.value > 0. => {
+                    *self.demon_cap.get_or_insert(0.) += slot.value;
+                    return true;
+                }
+                "demon_form_has_no_max_stacks" if slot.value == 1. => {
+                    self.demon_cap = Some(f64::INFINITY);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        self.remnants
+            .as_mut()
+            .is_some_and(|remnants| remnants.bind_colour(slot))
+    }
+
+    // One fraction is shared by the eligible pack. Never add fractions from multiple links.
+    pub(super) fn hit_share(
+        buffs: &[Self],
+        mods: &ModStore,
+        snap: &StatSnapshot,
+        gate: &mut crate::CoverageGate,
+    ) -> (f64, f64) {
+        let eligible = || buffs.iter().filter(|b| b.local.share > 0.);
+        let Some(buff) = eligible().next() else {
+            return (0., 0.);
+        };
+        if let Some(group) = &buff.pack
+            && eligible().nth(1).is_none()
+        {
+            let view = mods
+                .view(TargetSel::Minion, snap)
+                .for_skill(&buff.local.mods);
+            let missing = snap
+                .var(crate::ScenarioVar::MissingCompanionLifePct)
+                .clamp(0., 100.);
+            let capacity = group.member.max_life(view, CompanionPack::ATTACK)
+                * group.size
+                * (1. - missing / 100.);
+            gate.modeled_slots += 1;
+            return (buff.local.share, capacity);
+        }
+        for b in eligible() {
+            gate.unsupported.log(
+                &b.id,
+                SHARE,
+                b.local.share * 100.,
+                "ambiguous_companion_redirect",
+            );
+        }
+        (0., 0.)
+    }
+
+    pub(super) fn settle(
+        &self,
+        mods: &ModStore,
+        snap: &mut StatSnapshot,
+        survival: &mut Survival,
+        gate: &mut crate::CoverageGate,
+        order: Option<crate::plugins::companions::PackOrder>,
+        build: &crate::BuildSpec,
+    ) -> BTreeMap<String, f64> {
+        let tags = self.tags;
+        let l = &self.local;
+        let mut row: BTreeMap<_, _> = l
+            .details
+            .iter()
+            .map(|&(id, v)| (id.to_owned(), v))
+            .collect();
+        let mut put = |name: &str, value| {
+            row.insert(name.to_owned(), value);
+        };
+        if let Some(group) = &self.pack {
+            let view = mods.view(TargetSel::Minion, snap);
+            let mv = if build.active_minion.is_some()
+                && build
+                    .skill_level
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &self.id)
+            {
+                view
+            } else {
+                view.for_skill(&l.mods)
+            };
+            let ctx = CompanionPack::ATTACK;
+            let attacking = order.is_none_or(|o| o.attacks);
+            let bonus = order.map_or(1., |o| o.damage);
+            put("pack_size", group.size);
+            put("pack_summon_span", group.span);
+            put("pack_attackers", if attacking { group.size } else { 0. });
+            put("pack_damage_mult", 100. * bonus * mv.mult(K::Damage, ctx));
+            put(
+                "pack_damage_taken_mult",
+                100. * mv.mult(K::DamageTaken, ctx),
+            );
+            put("minion_max_life", group.member.max_life(mv, ctx));
+            put(
+                "minion_elem_resist",
+                group.member.elemental_resistance(mv, ctx),
+            );
+            put(
+                "minion_aps",
+                if attacking {
+                    group.member.base_aps * mv.mult(K::Speed, ctx)
+                } else {
+                    0.
+                },
+            );
+            if group.revival_speed > -100. {
+                // One death with an idle revival timer. Subsequent deaths share that timer.
+                put(
+                    "pack_first_revive",
+                    l.death_delay + 8. / (1. + group.revival_speed / 100.),
+                );
+            }
+            if l.share > 0.
+                && let Some(n) = survival.companion_hit_taken
+            {
+                put("companion_hit_taken", n);
+                if l.recoup > 0. {
+                    put("companion_life_recoup", n * l.recoup);
+                    gate.modeled_slots += 1;
+                }
+            } else if l.recoup > 0. {
+                gate.unsupported
+                    .log(&self.id, RECOUP, 100. * l.recoup, "missing_companion_hit");
+            }
+            gate.modeled_slots += 3;
+        }
+        if let Some(per_minute) = self.demon_loss_per_minute {
+            let stacks = snap
+                .vars
+                .entry(crate::ScenarioVar::DemonFlameStacks)
+                .or_insert(10.);
+            *stacks = stacks.floor().clamp(0., self.demon_cap.unwrap_or(10.));
+            let loss = per_minute * *stacks / 60.;
+            put("life_loss_per_second", loss);
+            survival.net_life_per_second -= loss;
+            put("net_life_per_second", survival.net_life_per_second);
+            gate.modeled_slots += 1;
+        }
+        let p = mods
+            .view(TargetSel::Player, snap)
+            .for_skill(&self.local.mods);
+        if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
+            let hit = l.mods.view(TargetSel::Player, snap);
+            put(
+                "supported_elemental_hit_mult",
+                100.0 * hit.mult(K::Damage, tags),
+            );
+        }
+        if let Some(costs) = &self.costs {
+            let cost = p.costs(
+                tags,
+                costs,
+                l.cost_multiplier.unwrap_or(1.),
+                None,
+                &self.id,
+                gate,
+            );
+            for (key, value) in cost {
+                put(&key, value);
+            }
+        }
+        if self.reservation_inc != 0. {
+            put(
+                "reservation_efficiency_mult",
+                100. * p.mult_with_inc(K::ReservationEfficiency, tags, self.reservation_inc),
+            );
+        }
+        if let Some(change) = self.movement {
+            put(
+                "opening_movement_speed_pct",
+                p.opening_speed(tags, survival.movement_speed, change),
+            );
+        }
+        if let Some(ms) = self.cast_ms {
+            let speed = p.action_speed(tags, tags.matches(TagMask::SPELL, TagMask::NONE));
+            put("cast_speed_mult", 100. * speed);
+            if speed > 0. {
+                put("cast_time_seconds", ms / 1000. / speed);
+            }
+        }
+        if let Some(base) = self.slow {
+            // Temporal Chains is both a curse and a slow. Rarity affects each separately.
+            let rarity = super::enemy_debuff_mult(&snap.conditions);
+            let mult =
+                p.mult_with_inc(K::SlowPotency, tags, l.curse_inc) * l.aura_curse.unwrap_or(1.);
+            put(
+                "slow_magnitude_pct",
+                (base * mult * rarity).floor() * rarity,
+            );
+        }
+        if let Some(base) = self.slower_expiry {
+            put(
+                "slower_expiry_pct",
+                (base * l.curse_mult(&snap.conditions))
+                    .round()
+                    .clamp(0., 75.),
+            );
+        }
+        if l.no_elemental_ailments {
+            put("prevent_elemental_ailments", 1.0);
+        }
+        if let Some(tag) = self.grant {
+            p.grant_charges(tag, 1., "per_trigger", &mut put);
+            gate.modeled_slots += 1;
+        }
+        if let Some(ms) = self.charge_interval {
+            put("charge_drain_seconds", ms / 1000.);
+            put("expected_charge_drain", p.charge_drain());
+            gate.modeled_slots += 1;
+        }
+        p.glory(tags, &mut put);
+        p.echoes(tags, &mut put);
+        let exposures = (l.mods.contains(K::ExposureDuration)
+            || l.mods.contains(K::BannerExposure))
+        .then(|| p.exposures(tags, [0.; 5], &mut put));
+        let stages = snap
+            .var(crate::ScenarioVar::WindDancerStacks)
+            .floor()
+            .max(0.0);
+        if l.mods.contains(K::OnHitChance) {
+            for (name, kind) in [
+                ("maim_chance", TagMask::MAIM),
+                ("blind_chance", TagMask::BLIND),
+                ("knockback_chance", TagMask::KNOCKBACK),
+            ] {
+                put(name, p.chance_on_hit(tags, kind));
+            }
+        }
+        if l.mods.contains(K::BlindEffect) {
+            put(
+                "blind_effect_mult",
+                100. * p.mult(K::BlindEffect, tags | TagMask::BLIND),
+            );
+        }
+        if self.innate_knockback || l.mods.contains(K::KnockbackDistance) {
+            if self.innate_knockback {
+                put("knockback_chance", 1.);
+            }
+            put(
+                "knockback_distance_mult",
+                p.mult(K::KnockbackDistance, tags) * (100. + stages * self.knockback_per_stage),
+            );
+        }
+        if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
+            let area = if matches!(self.spell, Some(spell::Grant::Tempest(_))) {
+                1.
+            } else {
+                p.mult(K::AreaOfEffect, tags) * (1.0 + stages * self.area_per_stage / 100.0)
+            };
+            put("area_mult", 100.0 * area);
+            if let Some(base) = self.radius {
+                put("radius_m", super::area_radius(base, area));
+            }
+        }
+        let duration = p.duration_mult(tags);
+        if l.ally_guard > 0. {
+            let ally = snap.has_cond(crate::ConditionKey::HasAllyInPresence);
+            put("ally_guard", if ally { snap.max_life / 10. } else { 0. });
+            put("ally_guard_seconds", l.ally_guard * duration);
+            put("ally_guard_interval_seconds", 6.);
+        }
+        if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
+            put("duration_mult", 100.0 * duration);
+            if let Some(ms) = self.duration {
+                put("duration_seconds", ms * duration / 1000.0);
+            }
+        }
+        let cooldown = p.cooldown(tags, self.interval, self.uses, l.cooldown);
+        if cooldown.uses > 0. {
+            put("cooldown_uses", cooldown.uses);
+        }
+        if self.interval.is_some()
+            || cooldown.uses > 0.
+            || l.cooldown != 0.
+            || l.mods.contains(K::CooldownRecovery)
+        {
+            put("cooldown_recovery_mult", 100. * cooldown.recovery);
+        }
+        let timer = if self.cooldown_after_form {
+            "cooldown_after_form_seconds"
+        } else {
+            "interval_seconds"
+        };
+        cooldown.report(timer, &mut put);
+        if let Some(cycle) = &self.cycle {
+            cycle.project(
+                cooldown.seconds,
+                self.duration.unwrap_or_default() * duration,
+                &mut put,
+            );
+        }
+        if let Some(ground) = &l.ground {
+            put("curse_zone_limit", ground.limit);
+            if let Some((max, seconds)) = ground.spawns {
+                put("spawn_limit", max * ground.limit);
+                put("spawn_interval_seconds", seconds);
+            }
+        }
+        if self.delay.is_some() || l.mods.contains(K::CurseDelay) {
+            let delay = p.mult(K::CurseDelay, tags);
+            put("curse_delay_mult", 100.0 * delay);
+            if let Some(ms) = self.delay {
+                put("curse_delay_seconds", ms * delay / 1000.0);
+            }
+        }
+        let mut barrage_repeats = 0.;
+        if let Some(per) = self.barrage_per_charge {
+            let (charges, double, left) = p.charge_use(TagMask::FRENZY);
+            barrage_repeats = charges * per * (1. + double);
+            put("expected_charges_left", left);
+        }
+        if let Some(remnants) = &self.remnants {
+            snap.gain_all_as[crate::DamageType::Chaos.idx()] +=
+                remnants.settle(p, l, tags, survival, put);
+        }
+        if let Some(exposures) = exposures {
+            snap.exposures = exposures;
+        }
+        self.mark(
+            build.scenario.active_mark.as_ref() == Some(&self.id),
+            mods,
+            snap,
+            &mut row,
+        );
+        snap.barrage_repeats += barrage_repeats;
+        gate.modeled_slots += l.count;
+        gate.no_combat_slots += l.cosmetic;
+        row
+    }
+}

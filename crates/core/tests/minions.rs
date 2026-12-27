@@ -1,0 +1,714 @@
+//! Tests for independent Minion / Companion actor evaluation (`TargetSel::Minion`).
+
+pub mod common;
+use MetricId::*;
+use common::{
+    approx, assert_complete, assert_reason, assert_rejected_stat, assert_values, complete_metrics,
+    eval_build, eval_pack, level_20, load_pack, main_hand, passive_build, passive_pkt, physical,
+    skill_pkt,
+};
+use pobr_core::{BuildSpec, MetricId, MinionSpec, SupportSpec};
+
+const GORE_CHARGER: &str = "Metadata/Monsters/GoreCharger/GoreCharger";
+
+fn monster(id: &str, level: u16, skill: u8) -> BuildSpec {
+    BuildSpec {
+        active_minion: Some((id.into(), level, skill)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
+    let mut build = BuildSpec {
+        base_life: 1000.0,
+        minion: Some(MinionSpec {
+            base_damage: 100.0,
+            base_aps: 1.5,
+            base_life: 2000.0,
+            base_crit_pct: 10.0,
+            base_elem_resist: 20.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    build.scenario.apply_crit_average = true;
+    let metrics = &[
+        CombinedDps,
+        MaxLife,
+        MinionDps,
+        MinionMaxLife,
+        MinionAps,
+        MinionElemResist,
+    ];
+    let base = complete_metrics(eval_build(build.clone(), metrics));
+    // Base minion: 100 * (1 + 0.10 * 1.0) * 1.5 = 165.0 DPS; Life = 2000; Res = 20.
+    approx(base[&MinionDps], 165.0);
+    approx(base[&MinionMaxLife], 2000.0);
+    approx(base[&MinionAps], 1.5);
+    approx(base[&MinionElemResist], 20.0);
+
+    build.packets.push(passive_pkt(
+        "minion-companion",
+        &[
+            ("minion_damage_+%", 50.0),
+            ("companion_damage_+%", 50.0),
+            ("companion_maximum_life_+%", 40.0),
+            ("minion_attack_and_cast_speed_+%", 20.0),
+            ("minion_elemental_resistance_%", 80.0),
+            ("minion_hit_damage_immobilisation_multiplier_+%", 20.),
+        ],
+    ));
+    let report = eval_build(build.clone(), metrics);
+    assert_complete(&report);
+    for kind in ["stun", "pin", "freeze", "electrocute"] {
+        approx(
+            report.skill_use[&format!("minion_{kind}_buildup_mult")],
+            120.,
+        );
+    }
+    // Player DPS and Life must remain completely unchanged.
+    let scaled = report.metrics;
+    approx(scaled[&CombinedDps], base[&CombinedDps]);
+    approx(scaled[&MaxLife], 1000.0);
+
+    // Minion: dmg = 100 * (1 + 1.0) = 200; crit avg = 200 * 1.1 = 220; aps = 1.5 * 1.2 = 1.8 -> 396.0 DPS.
+    // Life = 2000 * 1.4 = 2800; ElemResist capped at 75.
+    approx(scaled[&MinionDps], 396.0);
+    approx(scaled[&MinionMaxLife], 2800.0);
+    approx(scaled[&MinionAps], 1.8);
+    approx(scaled[&MinionElemResist], 75.0);
+
+    use pobr_core::ConditionKey::{CompanionInPresence, HasAllyInPresence};
+    build.minion.as_mut().unwrap().skill_types = vec!["Attack".into()];
+    build.weapons = vec![main_hand(100., 1., 0.)];
+    build.packets.push(passive_pkt(
+        "presence",
+        &[
+            ("damage_+%_while_in_presence_of_companion", 10.),
+            ("attack_damage_+%_while_ally_in_presence", 20.),
+            (
+                "companion_damage_increases_and_reductions_also_affects_you",
+                1.,
+            ),
+            ("allies_in_presence_life_regeneration_rate_per_minute", 600.),
+            (
+                "allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%",
+                60.,
+            ),
+        ],
+    ));
+    let mut solo = build.clone();
+    solo.minion = None;
+    solo.base_mana = 500.;
+    solo.packets.push(passive_pkt("share", &[
+        ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", 3.),
+        ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", 2.),
+        ("allies_in_presence_mana_regeneration_rate_+%", 50.),
+        ("you_and_allies_in_presence_cast_speed_+%", 15.),
+        ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
+        ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
+    ]));
+    let r = eval_build(solo, &[LifeRegen]);
+    assert_complete(&r);
+    approx(r.metrics[&LifeRegen], 0.);
+    for (k, v) in [
+        ("ally_life_regen", 50.),
+        ("ally_mana_regen", 10.),
+        ("ally_mana_regen_mult", 150.),
+        ("ally_cast_speed_mult", 115.),
+        ("ally_stun_threshold_mult", 150.),
+        ("ally_ailment_threshold_mult", 150.),
+        ("ally_self_ailment_duration_mult", 50.),
+    ] {
+        approx(r.skill_use[k], v);
+    }
+    build.packets.push(passive_pkt(
+        "cap",
+        &[(
+            "allies_in_presence_additional_maximum_all_elemental_resistances_%",
+            2.,
+        )],
+    ));
+    for (cond, hit, regen) in [
+        (None, 150., 0.),
+        (Some(HasAllyInPresence), 170., 20.),
+        (Some(CompanionInPresence), 180., 20.),
+    ] {
+        build.scenario.conditions = cond.into_iter().collect();
+        let r = eval_build(
+            build.clone(),
+            &[MainHandAvgHit, MinionDps, MinionLifeRegen, MinionElemResist],
+        );
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&MinionDps], 297.);
+        approx(r.metrics[&MinionLifeRegen], regen);
+        approx(r.metrics[&MinionElemResist], 77.);
+    }
+}
+
+#[test]
+fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
+    let Some(pack) = load_pack() else { return };
+    let mut build = monster(GORE_CHARGER, 12, 1);
+    build.skill_level = Some(("SummonBeastPlayer".into(), 12));
+    build.scenario.enemy_level = Some(82);
+    let base = eval_pack(&pack, build.clone(), &[MinionMaxLife, MinionDps, MinionAps]).metrics;
+    // Lv12 -> minion_lvl 24 -> ally_life 1135 * 1.70 = 1929.5
+    approx(base[&MinionMaxLife], 1929.5);
+    assert!(base[&MinionDps] > 0.0);
+    assert!(base[&MinionAps] > 0.9);
+
+    // Allies-in-presence attack speed must boost the resolved minion actor.
+    build.packets.push(passive_pkt(
+        "sceptre",
+        &[("allies_in_presence_attack_speed_+%", 50.0)],
+    ));
+    let boosted = eval_pack(&pack, build, &[MinionDps, MinionAps]).metrics;
+    approx(boosted[&MinionAps], base[&MinionAps] * 1.5);
+    assert!(boosted[&MinionDps] > base[&MinionDps] * 1.4);
+}
+
+#[test]
+fn companion_groups_keep_links_and_melee_windows_separate() {
+    use pobr_core::{ConditionKey::PackCommanded, ScenarioVar as V, SlotKind};
+    let Some(pack) = load_pack() else { return };
+    let wolf = "WerewolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(wolf), level_20("WolfPackPlayer")],
+        active_buff_qualities: vec![(wolf.into(), 20)],
+        active_buff_supports: vec![(wolf.into(), "SupportElementalArmyPlayer".into())],
+        packets: vec![
+            common::item_pkt(
+                "helm",
+                SlotKind::Armour,
+                &[("you_have_packleader_buff", 1., false)],
+            ),
+            passive_pkt(
+                "res",
+                &[
+                    ("minion_elemental_resistance_%", 30.),
+                    ("minion_resummon_speed_+%", 25.),
+                ],
+            ),
+        ],
+        ..Default::default()
+    };
+    for (recent, prior, command, n, mult) in [
+        (0., 0., false, 0., 100.),
+        (0., 1., false, 0., 106.),
+        (0., 1., true, 5., 106.),
+        (1., 4., false, 5., 130.),
+        (6., 0., false, 5., 130.),
+    ] {
+        b.scenario.conditions = command.then_some(PackCommanded).into_iter().collect();
+        b.scenario.vars = [
+            (V::MeleeAttacksUsedRecently, recent),
+            (V::PriorMeleeAttacks, prior),
+        ]
+        .into();
+        let r = eval_pack(&pack, b.clone(), &[MinionDps]);
+        assert_complete(&r);
+        let row = &r.buff_stats[wolf];
+        approx(row["pack_attackers"], n);
+        approx(row["pack_damage_mult"], mult);
+        approx(row["pack_summon_span"], 0.4);
+        approx(row["pack_first_revive"], 6.4);
+        // Two resistance rows. Cap each element before averaging.
+        approx(row["minion_elem_resist"], (30. + 75. + 60.) / 3.);
+        approx(r.buff_stats["WolfPackPlayer"]["minion_elem_resist"], 30.);
+    }
+    b.skill_level = Some(level_20(wolf));
+    b.linked_supports = vec!["SupportRomirasRequitalPlayer".into()];
+    b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    let share = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[PhysMaxHit, LifeRegen]);
+    let protected = share(&b);
+    assert_complete(&protected);
+    let row = &protected.buff_stats[wolf];
+    approx(row["companion_hit_taken"], 100.);
+    approx(row["companion_life_recoup"], 200.);
+    for missing in [99.99, 100.] {
+        b.scenario.vars.insert(V::MissingCompanionLifePct, missing);
+        let hurt = share(&b);
+        let cap = row["minion_max_life"] * row["pack_size"] * (1. - missing / 100.);
+        approx(hurt.buff_stats[wolf]["companion_hit_taken"], cap);
+        approx(
+            hurt.metrics[&PhysMaxHit],
+            protected.metrics[&PhysMaxHit] * 0.9 + cap,
+        );
+        approx(hurt.metrics[&LifeRegen], protected.metrics[&LifeRegen]);
+    }
+    b.active_buff_supports
+        .push(("WolfPackPlayer".into(), "SupportLoyaltyPlayer".into()));
+    assert!(!share(&b).complete);
+    b.active_buff_supports.pop();
+    b.active_minion = Some(("SkeletonArcherPlayerSummoned".into(), 20, 1));
+    let r = eval_pack(&pack, b, &[MinionDps]);
+    assert!(!r.complete);
+    approx(r.metrics[&MinionDps], 0.);
+}
+
+#[test]
+fn codex_minion_and_pack_validation_regressions() {
+    use pobr_core::pack::{
+        GamePack, MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta,
+    };
+
+    const SKELETON_ARCHER: &str =
+        "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned";
+    const GOBLIN_GIANT: &str = "Metadata/Monsters/Goblins/GoblinGiantBoss/GoblinGiantBoss";
+    const FORSAKEN_SON: &str = "Metadata/Monsters/Act2/ForsakenSon";
+    const ANCHORITE_MOTHER: &str = "Metadata/Monsters/Anchorite/AnchoriteMother";
+
+    // minion_attack_speed_+% requires ATTACK and must NOT boost a spell minion.
+    let spell_minion = BuildSpec {
+        minion: Some(MinionSpec {
+            base_damage: 100.0,
+            base_aps: 1.0,
+            base_life: 1000.0,
+            base_crit_pct: 0.0,
+            damage_type: Some(pobr_core::DamageType::Fire),
+            is_spell: true,
+            ..Default::default()
+        }),
+        ..passive_build("mas", &[("minion_attack_speed_+%", 50.0)])
+    };
+    assert_values(spell_minion, [(MinionAps, 1.0, 1e-6)]);
+
+    // Packless active_minion fails closed.
+    let packless = monster("NonExistentMinion", 20, 1);
+    assert_reason(&eval_build(packless, &[MinionDps]), "missing_game_pack");
+
+    // Unknown variety & out-of-bounds skill_idx fail closed;
+    // Overflowing resists [i32::MAX, 1, 1, 0] rejected on JSON load AND never panics in-memory.
+    const OVERFLOW: &str = "Metadata/Monsters/TestOverflow";
+    let bad_pack = GamePack {
+        meta: PackMeta {
+            schema_version: PACK_SCHEMA_VERSION,
+            game_patch: "1.0.1.2.2".into(),
+            realm: "international".into(),
+            facts_sha256: "0".repeat(64),
+        },
+        stats: vec![],
+        mods: vec![],
+        csd: vec![],
+        skill_sets: vec![],
+        passives: vec![],
+        base_items: vec![],
+        skill_levels: vec![],
+        monster_levels: vec![MonsterLevelRecord {
+            level: 20,
+            life: 1000,
+            armour: 100,
+            accuracy: 100,
+            evasion: 100,
+            damage: 10.0,
+            ailment_threshold: 100,
+            ally_life: 1000,
+            minion_damage: 50.0,
+            leech_resistance: [0; 2],
+        }],
+        monster_varieties: vec![MonsterVarietyRecord {
+            id: OVERFLOW.into(),
+            name: "Test".into(),
+            life_mult: 100,
+            damage_mult: 100,
+            attack_speed_ms: 1500,
+            base_damage_ignores_attack_speed: false,
+            attack_crit_bp: 500,
+            resists: [i32::MAX, 1, 1, 0],
+            granted_effects: vec![],
+        }],
+        minion_level_scaling: vec![(20, 20)],
+        class_overrides: Default::default(),
+        socket_grants: Default::default(),
+        buff_templates: Default::default(),
+        legacies: Default::default(),
+        affinities: Default::default(),
+        jewel_slots: vec![],
+        jewel_radii: Default::default(),
+        constants: Default::default(),
+        gem_effects: Default::default(),
+        specific_gems: Default::default(),
+        passive_skills: Default::default(),
+    };
+    let bad_json = serde_json::to_vec(&bad_pack).unwrap();
+    assert!(
+        GamePack::from_json_slice(&bad_json).is_err(),
+        "corrupt resists must be rejected at pack load time"
+    );
+
+    let arc_bad = std::sync::Arc::new(bad_pack);
+    let overflow = complete_metrics(eval_pack(
+        &arc_bad,
+        monster(OVERFLOW, 20, 1),
+        &[MinionElemResist, MinionAvgHit, MinionDps],
+    ));
+    approx(overflow[&MinionAvgHit], 75.);
+    approx(overflow[&MinionDps], 50.);
+    assert!(overflow[&MinionElemResist].is_finite());
+
+    for (m_id, sk_idx, want_reason) in [
+        ("UnknownMonsterXYZ", 1, "unknown_minion_variety"),
+        (OVERFLOW, 0, "unknown_minion_skill_index"),
+        (OVERFLOW, 2, "unknown_minion_skill_index"),
+    ] {
+        let r = eval_pack(&arc_bad, monster(m_id, 20, sk_idx), &[MinionDps]);
+        assert_reason(&r, want_reason);
+    }
+
+    // Real pack: RaiseZombiePlayer accepts SupportMeleePhysicalDamagePlayer & SupportBrutalityPlayerThree
+    //    via MinionActiveSkillTypes (`Melee`, `Hit`).
+    let Some(pack) = load_pack() else { return };
+    let eval_minion = |build| eval_pack(&pack, build, &[MinionDps]);
+    let eval_with_speed = |build| eval_pack(&pack, build, &[MinionDps, MinionAps]);
+    let z_id = pack
+        .monster_varieties
+        .iter()
+        .find(|v| v.id.contains("RaisedZombie"))
+        .map_or(GORE_CHARGER, |v| v.id.as_str());
+    let mut zombie = monster(z_id, 20, 1);
+    zombie.skill_level = Some(level_20("RaiseZombiePlayer"));
+    let base = eval_with_speed(zombie.clone()).metrics;
+    zombie.linked_supports = vec!["SupportMeleePhysicalDamagePlayer".into()];
+    let boosted = eval_with_speed(zombie.clone()).metrics;
+    approx(boosted[&MinionAps], base[&MinionAps] * 0.90);
+    assert!(boosted[&MinionDps] > base[&MinionDps] * 1.15);
+
+    zombie.linked_supports = vec!["SupportBrutalityPlayerThree".into()];
+    let brutality = eval_minion(zombie);
+    approx(brutality.metrics[&MinionDps], base[&MinionDps] * 1.30);
+
+    let spectre = |id: &str, skill| BuildSpec {
+        skill_level: Some(level_20("SummonSpectrePlayer")),
+        ..monster(id, 20, skill)
+    };
+
+    // Empty minion ID -> unknown_minion_variety; ambiguous prefix "Raised" -> ambiguous_minion_variety.
+    for (mid, want) in [
+        ("", "unknown_minion_variety"),
+        ("Raised", "ambiguous_minion_variety"),
+    ] {
+        assert_reason(&eval_minion(spectre(mid, 1)), want);
+    }
+
+    // ForsakenSon skill 5 (MPWForsakenSonRubbleToss) has base_deal_no_damage -> 0 MinionDps.
+    let rubble = eval_minion(spectre(FORSAKEN_SON, 5));
+    approx(rubble.metrics[&MinionDps], 0.0);
+
+    // ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed with exact
+    //     unexecuted conversion stat AND never pollutes player DPS.
+    let summoned = eval_minion(spectre(FORSAKEN_SON, 1));
+    let mut player = physical(1000.);
+    player.active_minion = Some((FORSAKEN_SON.into(), 20, 1));
+    player.scenario.enemy_resists = [0.0, 75.0, 0.0, 0.0, 0.0];
+    let with_player = eval_pack(&pack, player, &[CombinedDps, MinionDps]);
+    for report in [&summoned, &with_player] {
+        assert_rejected_stat(
+            report,
+            "unexecuted_mod_key",
+            "active_skill_base_physical_damage_%_to_convert_to_fire",
+        );
+    }
+    approx(with_player.metrics[&CombinedDps], 1000.0);
+    assert!(with_player.metrics[&MinionDps] > 0.0);
+
+    // Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
+    for mid in ["Missing", "", "Raised"] {
+        let mut build = monster(mid, 20, 1);
+        build.minion = Some(MinionSpec {
+            base_damage: 100.0,
+            base_aps: 2.0,
+            ..Default::default()
+        });
+        assert_reason(&eval_minion(build), "conflicting_minion_spec");
+    }
+
+    // Unexecuted AlliesInPresence stats fail closed on minion builds.
+    for stat in [
+        "allies_in_presence_accuracy_rating",
+        "allies_in_presence_life_regeneration_rate_per_minute",
+    ] {
+        let mut build = monster(SKELETON_ARCHER, 20, 1);
+        build
+            .packets
+            .push(passive_pkt("ally_unexec", &[(stat, 600.0)]));
+        assert_rejected_stat(&eval_minion(build), "unexecuted_mod_key", stat);
+    }
+
+    // AnchoriteMother skill 4 + SupportControlledDestructionPlayer honors global_cannot_crit.
+    let anchorite = |crit_avg| {
+        let mut build = spectre(ANCHORITE_MOTHER, 4);
+        build.linked_supports = vec!["SupportControlledDestructionPlayer".into()];
+        build.scenario.apply_crit_average = crit_avg;
+        build
+    };
+    let no_crit = eval_minion(anchorite(false)).metrics[&MinionDps];
+    let with_crit = eval_minion(anchorite(true)).metrics[&MinionDps];
+    assert!(no_crit > 0.0);
+    approx(with_crit, no_crit);
+
+    // SkeletonArcherPlayerSummoned skill 1 + SupportProjectileDecelerationPlayer applies +10% projectile More
+    //     while honestly flagging unexecuted projectile speed More.
+    let with_archer = |skill| BuildSpec {
+        skill_level: Some(level_20(skill)),
+        ..monster(SKELETON_ARCHER, 20, 1)
+    };
+    let mut archer = with_archer("SummonSpectrePlayer");
+    let base_dps = eval_minion(archer.clone()).metrics[&MinionDps];
+    archer.linked_supports = vec!["SupportProjectileDecelerationPlayer".into()];
+    let slower = eval_minion(archer);
+    approx(slower.metrics[&MinionDps], base_dps * 1.10);
+    assert_reason(&slower, "unexecuted_mod_key");
+
+    // deals_no_damage skill + minion + SupportAddedChaosDamagePlayer
+    // must fail closed with unexecuted_mod_key (both Verisium & Spectre).
+    for sk in ["VerisiumManifestationPlayer", "SummonSpectrePlayer"] {
+        let mut build = with_archer(sk);
+        build.linked_supports = vec!["SupportAddedChaosDamagePlayer".into()];
+        assert_rejected_stat(
+            &eval_minion(build),
+            "unexecuted_mod_key",
+            "non_skill_base_all_damage_%_to_gain_as_chaos",
+        );
+    }
+
+    // Support matching ONLY minion (AnchoriteMother Spell) must NOT leak
+    // global_cannot_crit onto non-Spell player skill (MeleePlayer).
+    let mut melee = anchorite(true);
+    melee.weapons = vec![main_hand(1000., 1., 100.0)];
+    melee.skill_level = Some(level_20("MeleePlayer"));
+    let player = complete_metrics(eval_pack(
+        &pack,
+        melee,
+        &[CritChance, CombinedDps, MinionDps],
+    ));
+    approx(player[&CritChance], 1.0);
+    approx(player[&CombinedDps], 6240.0);
+
+    // Multi-element minion spell (GoblinGiantBoss skill 8: Phys + Lightning,
+    // 12500ms cooldown) responds to BOTH resists AND honors cooldown APS.
+    let goblin = |res| {
+        let mut build = monster(GOBLIN_GIANT, 20, 8);
+        build.scenario.enemy_resists = res;
+        build
+    };
+    let g0 = eval_with_speed(goblin([0.0; 5]));
+    assert_complete(&g0);
+    approx(
+        g0.active_skill_stats["minion:spell_maximum_action_distance_+%"].0,
+        -50.0,
+    );
+    // 12500ms cooldown -> tick-quantized to ceil(12.5/0.033)*0.033 = 12.507s -> ~0.079955 APS.
+    approx(g0.metrics[&MinionAps], 1.0 / 12.507);
+    for res in [[0.0, 0.0, 0.0, 90.0, 0.0], [90.0, 0.0, 0.0, 0.0, 0.0]] {
+        let resisted = complete_metrics(eval_with_speed(goblin(res)));
+        assert!(
+            resisted[&MinionDps] < g0.metrics[&MinionDps] * 0.65,
+            "DPS at 90% resistance: {} vs {}",
+            resisted[&MinionDps],
+            g0.metrics[&MinionDps]
+        );
+    }
+
+    // Out-of-range raw minion levels (0 and 999) must fail closed, never clamp.
+    for bad_lvl in [0u16, 999] {
+        let r_bad = eval_minion(monster(SKELETON_ARCHER, bad_lvl, 1));
+        assert_reason(&r_bad, "unknown_minion_level_scaling");
+    }
+
+    // Dual-matching support (MeleePlayer + SkeletonArcher both have Hit)
+    // must fail closed when minion side does not execute ConvertOrGain / DamageMax.
+    for (sup_id, want_stat) in [
+        (
+            "SupportAddedChaosDamagePlayer",
+            "non_skill_base_all_damage_%_to_gain_as_chaos",
+        ),
+        (
+            "SupportHeftPlayer",
+            "support_heft_maximum_physical_damage_+%_final",
+        ),
+    ] {
+        let mut build = with_archer("MeleePlayer");
+        build.linked_supports = vec![sup_id.into()];
+        let r_dual = eval_pack(&pack, build, &[CombinedDps, MinionDps]);
+        assert_rejected_stat(&r_dual, "unexecuted_mod_key", want_stat);
+    }
+
+    // Minion elemental damage respects enemy_exposures identically to enemy_resists.
+    let eval_exp = |res, exp| {
+        let mut build = goblin(res);
+        build.skill_level = Some(level_20("LightningBoltPlayer"));
+        build.scenario.enemy_exposures = exp;
+        complete_metrics(eval_pack(&pack, build, &[CombinedDps, MinionDps]))
+    };
+    let e_base = eval_exp([0.0; 5], [0.0; 5]);
+    let e_res = eval_exp([0.0, 0.0, 0.0, -20.0, 0.0], [0.0; 5]);
+    let e_exp = eval_exp([0.0; 5], [0.0, 0.0, 0.0, -20.0, 0.0]);
+    approx(e_exp[&CombinedDps], e_res[&CombinedDps]);
+    approx(e_exp[&MinionDps], e_res[&MinionDps]);
+    assert!(e_exp[&MinionDps] > e_base[&MinionDps] * 1.05);
+
+    let eval_mastery =
+        |base: BuildSpec, id: &str, instance: &str, stat: &str, metrics: &[MetricId]| {
+            let linked = BuildSpec {
+                linked_supports: vec![id.into()],
+                ..base.clone()
+            };
+            let explicit = BuildSpec {
+                supports: vec![SupportSpec {
+                    id: id.into(),
+                    packet: skill_pkt(instance, id, &[(stat, 1.0)]),
+                }],
+                ..base
+            };
+            [linked, explicit].map(|build| complete_metrics(eval_pack(&pack, build, metrics)))
+        };
+
+    // Lightning Mastery only affects the bolt. The archer's base damage is per hit.
+    let [linked, explicit] = eval_mastery(
+        with_archer("LightningBoltPlayer"),
+        "SupportLightningMasteryPlayer",
+        "sup:lm",
+        "supported_lightning_skill_gem_level_+",
+        &[CombinedDps, MinionAvgHit, MinionAps, MinionDps],
+    );
+    approx(linked[&CombinedDps], explicit[&CombinedDps]);
+    assert!((linked[&CombinedDps] - 397.647_058_8).abs() < 1e-4);
+    for values in [linked, explicit] {
+        approx(values[&MinionAvgHit], 234.6);
+        approx(1. / values[&MinionAps], 1.5);
+        approx(values[&MinionDps], 156.4);
+    }
+
+    // Minion Mastery on the summoning gem raises the archer to level 21.
+    let mut witch = with_archer("VerisiumManifestationPlayer");
+    witch.level = 50;
+    witch.class_name = "Witch".into();
+    witch.scenario.apply_crit_average = true;
+    for values in eval_mastery(
+        witch,
+        "SupportMinionMasteryPlayer",
+        "sup:mm",
+        "supported_minion_skill_gem_level_+",
+        &[MinionAvgHit, MinionAps, MinionDps, MinionMaxLife],
+    ) {
+        approx(values[&MinionAvgHit], 277.725);
+        approx(1. / values[&MinionAps], 1.5);
+        approx(values[&MinionDps], 185.15);
+        approx(values[&MinionMaxLife], 1489.4);
+    }
+}
+
+#[test]
+fn squire_companion_xml_import_and_equipment_calculation() {
+    let Some(pack) = load_pack() else { return };
+    let decoder = pobr_core::ClipboardDecoder::from_pack(&pack);
+
+    // 1. Real PoB2-style XML with Knight `SquireCompanionPlayer`, `Squire Weapon 1` (Holy Longsword),
+    //    and `Squire Body Armour` (+100 Life, +40 Strength, +30% Fire Res) must calculate Squire DPS/Life/Res
+    //    without polluting Player DPS!
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" className="Duelist" ascendClassName="Knight" mainSocketGroup="1"/>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1">
+      <Skill enabled="true" mainActiveSkill="1">
+        <Gem skillId="MeleePlayer" level="20" enabled="true"/>
+      </Skill>
+      <Skill enabled="true" mainActiveSkill="1">
+        <Gem skillId="SquireCompanionPlayer" level="20" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: RARE
+Player Blade
+Holy Longsword
+Quality: 20
+Implicits: 0
+100% increased Physical Damage
+    </Item>
+    <Item id="2">
+Rarity: RARE
+Squire Greatsword
+Holy Longsword
+Quality: 20
+Implicits: 0
+150% increased Physical Damage
+20% increased Attack Speed
+Adds 20 to 40 Physical Damage
+    </Item>
+    <Item id="3">
+Rarity: RARE
+Squire Plate
+Vaal Cuirass
+Armour: 800
+Implicits: 0
++100 to maximum Life
++40 to Strength
++30% to all Elemental Resistances
+    </Item>
+    <ItemSet id="1" weaponSet="1">
+      <Slot name="Weapon 1" itemId="1"/>
+      <Slot name="Squire Weapon 1" itemId="2"/>
+      <Slot name="Squire Body Armour" itemId="3"/>
+    </ItemSet>
+  </Items>
+</PathOfBuilding2>"#;
+
+    let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
+    let imp = pobr_core::import_build_code(&code, Some(&pack), Some(&decoder)).unwrap();
+    assert!(
+        imp.build.has_squire,
+        "SquireCompanionPlayer + Squire slots must set has_squire"
+    );
+    assert_eq!(
+        imp.build.squire_weapons.len(),
+        1,
+        "Squire Weapon 1 must populate squire_weapons"
+    );
+
+    let metrics = [
+        CombinedDps,
+        MinionDps,
+        MinionMaxLife,
+        MinionAps,
+        MinionElemResist,
+    ];
+    let full = eval_pack(&pack, imp.build.clone(), &metrics).metrics;
+
+    // Baseline without Squire gear: player DPS MUST stay identical; Squire DPS, Life, APS, Resist MUST all increase with gear!
+    let mut no_gear = imp.build.clone();
+    no_gear.squire_weapons.clear();
+    no_gear
+        .packets
+        .retain(|p| !p.instance_id.0.starts_with("import_squire_"));
+    let bare = eval_pack(&pack, no_gear, &metrics).metrics;
+
+    approx(full[&CombinedDps], bare[&CombinedDps]);
+    assert!(
+        full[&MinionDps] > bare[&MinionDps] * 3.0,
+        "Squire rare weapon must strongly boost Squire DPS: bare={} full={}",
+        bare[&MinionDps],
+        full[&MinionDps]
+    );
+    approx(bare[&MinionAps], 1.2);
+    approx(full[&MinionAps], 1.5);
+    // +100 Life + 40*2 Str = +180 flat Life on Squire!
+    approx(full[&MinionMaxLife] - bare[&MinionMaxLife], 180.0);
+    // Base 30% + 30% all elem res = 60% Squire elemental resist!
+    approx(bare[&MinionElemResist], 30.0);
+    approx(full[&MinionElemResist], 60.0);
+
+    // Selecting `SquireCompanionPlayer` as main active skill must NOT leak its
+    // `additional_all_attributes` (120 Str/Dex/Int for Squire gear reqs) into Player Life/Mana!
+    let player_pools = |build| eval_pack(&pack, build, &[MaxLife, MaxMana]).metrics;
+    let before = player_pools(imp.build.clone());
+    let mut sq_main = imp.build;
+    sq_main.skill_level = Some(level_20("SquireCompanionPlayer"));
+    let after = player_pools(sq_main);
+    approx(before[&MaxLife], after[&MaxLife]);
+    approx(before[&MaxMana], after[&MaxMana]);
+}

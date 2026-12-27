@@ -1,5 +1,0 @@
-node_modules/
-dist/
-src/wasm/pkg/
-e2e/screenshots/
-test-results/

@@ -1,0 +1,246 @@
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+const UNMAPPED: &str = r#"{"packets":[{"instance_id":"probe","domain":{"kind":"passive"},"slots":[{"stat_id":"unmapped","value":2}]}]}"#;
+
+fn run(args: &[&str], input: &[u8], code: i32) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pobr"))
+        .env_remove("POBR_BUILD")
+        .env_remove("POBR_PACK")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
+    out
+}
+
+fn stdout(args: &[&str]) -> String {
+    String::from_utf8(run(args, &[], 0).stdout).unwrap()
+}
+
+fn rejected(args: &[&str], code: i32) -> Vec<u8> {
+    let out = run(args, &[], code);
+    assert!(out.stdout.is_empty(), "{args:?}");
+    out.stderr
+}
+
+fn parse(bytes: impl AsRef<[u8]>) -> Value {
+    serde_json::from_slice(bytes.as_ref()).unwrap()
+}
+
+fn session(input: &[u8]) -> Vec<Value> {
+    let out = run(&["serve", "--stdio"], input, 0);
+    let text = str::from_utf8(&out.stdout).unwrap();
+    text.lines().map(parse).collect()
+}
+
+#[test]
+fn rejects_bad_arguments_before_loading_inputs_or_running_commands() {
+    for args in [
+        ["calc", "-b", "@private-dir/missing"],
+        ["doctor", "--pack", "private-dir/missing"],
+    ] {
+        let err = rejected(&args, 4);
+        assert!(!str::from_utf8(&err).unwrap().contains("private-dir"));
+    }
+    for args in [
+        &["calc", "--buid", "missing.json"][..],
+        &["calc", "--build", "--metrics", "max_life"],
+        &["calc", "--metric", "max_life"],
+        &["calc", "--metrics", "max_life,"],
+        &["calc", "--build", "{}", "-b", "{}"],
+        &["calc", "--fields", "metrics..max_life"],
+        &["calc", "--format", "invalid"],
+        &["what-if", "--patch", "@absent", "--typo"],
+        &["what-if", "-b", "-", "--patch", "-"],
+        &["plan", "passives", "-b", "-", "--candidates", "-"],
+        &["verify", "--patch", "[]", "--fail-on-mismach"],
+        &["ablate", "extra"],
+        &["plan", "supports", "--candidates", "[]", "--top", "0"],
+        &["plan", "passives", "--slot", "shield", "--candidates", "[]"],
+        &["doctor", "--build", "{}"],
+        &["decode-item", "--text", "-", "--lang", "invalid"],
+        &["decode-code", "-", "extra"],
+        &["import-code"],
+        &["serve", "--stdio", "--typo"],
+        &["serve", "--stdio", "--fields", "metrics"],
+        &["--skill", "calc", "--typo"],
+    ] {
+        let err = parse(rejected(&[args, &["--compact"]].concat(), 2));
+        assert_eq!(err["error"]["kind"], "bad_request", "{args:?}");
+        if args.contains(&"--buid") {
+            assert!(err["error"]["message"].as_str().unwrap().contains("--buid"));
+        }
+    }
+}
+
+#[test]
+fn rejects_documents_and_typos_instead_of_calculating_default_values() {
+    for build in [
+        r#"{"base_lfie":1234}"#,
+        r#"{"name":"plan","passives":[]}"#,
+        "-3",
+    ] {
+        let err = parse(rejected(&["calc", "--compact", "--build", build], 3));
+        assert_eq!(err["error"]["kind"], "decode");
+    }
+}
+
+#[test]
+fn evaluates_partial_build_with_global_options_before_or_after_command() {
+    for args in [
+        ["--compact", "calc", "--build", r#"{"base_life":1234}"#],
+        ["-b", r#"{"base_life":1234}"#, "calc", "--json"],
+    ] {
+        let report = parse(stdout(&[&args[..], &["--metrics", "max_life"]].concat()));
+        assert_eq!(report["metrics"], json!({"max_life":1234.0}));
+        assert_eq!(report["complete"], true);
+    }
+}
+
+#[test]
+fn discovers_help_and_bounds_machine_output() {
+    let doctor = parse(stdout(&["doctor", "--json"]));
+    assert_eq!(doctor["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        stdout(&["--version"]).trim(),
+        format!("pobr {}", env!("CARGO_PKG_VERSION"))
+    );
+    let list = parse(stdout(&["--json", "--skill", "list", "--compact"]));
+    for topic in ["verify", "plan", "decode-item", "import-code", "serve"] {
+        assert!(list["topics"].as_array().unwrap().contains(&json!(topic)));
+        let help = parse(stdout(&[topic, "--help", "--json"]));
+        assert_eq!(help["topic"], topic);
+        let text = stdout(&["help", topic]);
+        assert_eq!(text, help["text"].as_str().unwrap());
+    }
+    let args = ["--skill", "--fields", "text", "--max-output-bytes", "1"];
+    assert_eq!(parse(rejected(&args, 2))["error"]["kind"], "output_limit");
+}
+
+#[test]
+fn import_code_pipes_build_and_diagnostics_into_calc() {
+    let code = pobr_core::build_export::encode_pob_xml(
+        r#"<PathOfBuilding><Build level="18" className="Witch"/>
+        <Items><Item id="1">Ring
+        --------
+        +50 to maximum Life</Item><Slot name="Ring 1" itemId="1"/></Items></PathOfBuilding>"#,
+    )
+    .unwrap();
+    let decoded = parse(stdout(&["decode-code", &code, "--json"]));
+    assert_eq!(decoded["raw_items"].as_array().unwrap().len(), 1);
+    let out = run(&["import-code", "-", "--compact"], code.as_bytes(), 0);
+    assert_eq!(
+        parse(&out.stderr),
+        json!({"unmatched_item_lines":1, "import_unsupported_count":1})
+    );
+    let build = parse(&out.stdout);
+    assert_eq!(build["level"], 18);
+    let projected = parse(stdout(&["import-code", &code, "--fields", "level"]));
+    assert_eq!(projected["import_unsupported"], build["import_unsupported"]);
+    let report = parse(run(&["calc", "-b", "-", "--json"], &out.stdout, 0).stdout);
+    assert_eq!(report["complete"], false);
+    assert_eq!(
+        report["coverage_gate"]["unsupported"],
+        build["import_unsupported"]
+    );
+}
+
+#[test]
+fn calc_csv_reports_coverage_per_metric() {
+    for (stat, reason) in [
+        ("randomly_possessed_every_x_ms", "in_game_random_effect"),
+        (
+            "missing_life_%_gained_as_life_before_hit",
+            "missing_scenario_input",
+        ),
+    ] {
+        let out = stdout(&["calc", "-b", &UNMAPPED.replace("unmapped", stat)]);
+        assert!(out.contains(&format!("{reason}: 1\n")));
+    }
+    for flags in [&["--csv"][..], &["--format", "csv"]] {
+        let out = stdout(&[flags, &["calc", "-b", UNMAPPED, "--metrics", "max_life"]].concat());
+        assert_eq!(
+            out,
+            "metric,value,complete,unsupported,ambiguous\nmax_life,1000,false,1,0\n"
+        );
+    }
+}
+
+#[test]
+fn rejects_unsupported_formats_and_projections_without_matches() {
+    for args in [
+        &["doctor", "--csv"][..],
+        &["serve", "--stdio", "--csv"],
+        &["ablate", "--format", "text"],
+        &["calc", "--csv", "--compact"],
+        &["calc", "--fields", "metrics", "--csv"],
+        &["calc", "--fields", "metrics.missing,typo"],
+        &["ablate", "-b", UNMAPPED, "--fields", "typo"],
+    ] {
+        rejected(args, 2);
+    }
+    assert_eq!(parse(stdout(&["ablate", "--fields", "id"])), json!([]));
+}
+
+#[test]
+fn projected_reports_keep_incomplete_verdicts_and_sources() {
+    let project = |args: &[&str], fields| {
+        let flags = ["-b", UNMAPPED, "--fields", fields, "--compact"];
+        parse(stdout(&[args, &flags].concat()))
+    };
+    let path = "source_stats.probe.0.stat_id";
+    let calc = project(&["calc"], path);
+    assert_eq!(calc[path], "unmapped");
+    let issue = &calc["coverage_gate"]["unsupported"][0];
+    assert_eq!(issue["instance_id"], "probe");
+    let nested = "coverage_gate.unsupported.0.instance_id";
+    assert_eq!(project(&["calc"], nested)[nested], issue["instance_id"]);
+    let args = ["verify", "--patch", "[]", "--expect", "same"];
+    let verify = project(&args, "delta.delta");
+    assert_eq!(verify["passed"], false);
+    assert_eq!(verify["complete"], false);
+    let rows = project(&["ablate"], "id");
+    assert_eq!(rows, json!([{"id":"probe","complete":false}]));
+    assert_eq!(project(&["ablate"], "id,typo"), rows);
+    let plan = project(&["plan", "passives", "--candidates", "[1]"], "ranked");
+    assert_eq!(plan["baseline_complete"], false);
+    assert_eq!(plan["baseline_unsupported_count"], 1);
+    assert_eq!(plan["ranked"], json!([]));
+}
+
+#[test]
+fn stdio_plans_accept_typed_candidates_in_flat_requests() {
+    let replies = session(
+        br#"{"op":"open_session","build":{}}
+{"op":"plan_supports","session_id":1,"candidates":[{"gem":"missing"}],"metric":"max_life","top_k":1}
+{"op":"plan_passives","session_id":1,"candidates":[9],"metric":"max_mana","top_k":1}"#,
+    );
+    assert_eq!(replies[1]["result"]["incomplete"][0]["id"], "missing");
+    assert_eq!(replies[2]["result"]["incomplete"][0]["id"], "9");
+}
+
+#[test]
+fn stdio_recovers_before_running_the_embedded_session() {
+    let mut input = b"\n{\"op\":\"open_session\",\"build\":{\"class_name\":\"\xff\"}}\n".to_vec();
+    for n in [1 << 20, (1 << 20) + 1] {
+        input.resize(input.len() + n, b'x');
+        input.push(b'\n');
+    }
+    input.extend(stdout(&["--skill", "session"]).bytes());
+    let replies = session(&input);
+    assert_eq!(replies.len(), 7);
+    for r in &replies[..3] {
+        assert!(r["ok"] == false && r["error"].is_string());
+    }
+    assert!(replies[3..].iter().all(|r| r["ok"] == true));
+    assert_eq!(replies[3]["result"]["session_id"], 1);
+    assert_eq!(replies[5]["result"]["metrics"]["max_mana"], 300.0);
+}

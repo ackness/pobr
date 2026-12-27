@@ -1,0 +1,135 @@
+import type { WorkerCall } from "./wasmWorker";
+import type { BuildDocument } from "./buildExchange";
+import type { EngineAdapter, HealthResponse, ImportedBuild, PlannerExport } from "./types";
+
+interface WorkerResp {
+  id: number;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+
+/**
+ * Zero-backend browser engine adapter running `pobr-wasm` in a dedicated Web Worker.
+ * Shares the exact `EngineAdapter` interface with `HttpEngineAdapter`.
+ */
+export class WasmEngineAdapter implements EngineAdapter {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private readonly pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (err: Error) => void }
+  >();
+
+  private ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    if (typeof Worker === "undefined") {
+      throw new Error("Web Workers are unavailable in this environment");
+    }
+    const w = new Worker(new URL("./wasmWorker.ts", import.meta.url), {
+      type: "module",
+    });
+    w.onmessage = (event: MessageEvent<WorkerResp>) => {
+      const msg = event.data;
+      const entry = this.pending.get(msg.id);
+      if (!entry) return;
+      this.pending.delete(msg.id);
+      if (msg.ok) {
+        entry.resolve(msg.result);
+      } else {
+        entry.reject(new Error(msg.error ?? "WASM worker error"));
+      }
+    };
+    w.onerror = (event) => {
+      if (w === this.worker) this.dispose(new Error(event.message || "WASM worker crashed"));
+    };
+    this.worker = w;
+    return w;
+  }
+
+  private call<T>(payload: WorkerCall, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
+    const w = this.ensureWorker();
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        this.pending.delete(id);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      this.pending.set(id, {
+        resolve: (value) => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(value as T);
+        },
+        reject: (err) => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      });
+      try {
+        w.postMessage({ id, ...payload });
+      } catch (error) {
+        this.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    });
+  }
+
+  health(signal?: AbortSignal): Promise<HealthResponse> {
+    return this.call<HealthResponse>({ op: "health" }, signal);
+  }
+
+  eval: EngineAdapter["eval"] = (build, metrics, signal) =>
+    this.call({ op: "eval", build, metrics }, signal);
+
+  evalBatch: NonNullable<EngineAdapter["evalBatch"]> = (build, patches, metrics, signal) =>
+    this.call({ op: "evalBatch", build, patches, metrics }, signal);
+
+  whatIf: EngineAdapter["whatIf"] = (build, patches, metrics, signal) =>
+    this.call({ op: "whatIf", build, patches, metrics }, signal);
+
+  planTree: EngineAdapter["planTree"] = (build, request, signal) =>
+    this.call({ op: "planTree", build, request }, signal);
+
+  plan: EngineAdapter["plan"] = (req, signal) =>
+    this.call({ op: "plan", req }, signal);
+
+  importBuildCode: EngineAdapter["importBuildCode"] = (code, signal) =>
+    this.call({ op: "importBuildCode", code }, signal);
+
+  decodeItemText: NonNullable<EngineAdapter["decodeItemText"]> = (text, locale, slot, signal) =>
+    this.call({ op: "decodeItemText", text, locale, slot }, signal);
+
+  exportBuildCode(doc: BuildDocument) {
+    return this.call<string>({ op: "exportBuildCode", doc });
+  }
+
+  exportPlannerFile(doc: BuildDocument) {
+    return this.call<PlannerExport>({ op: "exportPlannerFile", doc });
+  }
+
+  importPlannerFile(rawJson: string) {
+    return this.call<ImportedBuild>({ op: "importPlannerFile", rawJson });
+  }
+
+  importWeGameJson(rawJson: string, signal?: AbortSignal): Promise<ImportedBuild> {
+    return this.call<ImportedBuild>({ op: "importWeGameJson", rawJson }, signal);
+  }
+
+  async setLocale(locale: "en" | "zh-CN" | "zh-TW"): Promise<void> {
+    await this.call({ op: "setLocale", locale });
+  }
+
+  dispose(error: Error = new DOMException("Engine disposed", "AbortError")): void {
+    this.worker?.terminate();
+    this.worker = null;
+    for (const entry of this.pending.values()) entry.reject(error);
+    this.pending.clear();
+  }
+}

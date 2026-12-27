@@ -1,0 +1,84 @@
+import { useMemo } from "react";
+import { useBuild } from "../../engine/BuildProvider";
+import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
+import { useI18n } from "../../i18n";
+import { scenarioFieldLabel } from "../scenario/fields";
+import { inspectSources, type Source } from "./attribution";
+
+const REASON_LABELS: Record<string, [string, string, string]> = {
+  in_game_random_effect: ["Random in-game effect not simulated", "暂不支持模拟游戏内随机效果", "暫不支援模擬遊戲內隨機效果"],
+  unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
+  ambiguous_affinity_tags: ["Item tags cannot confirm the next Affinity tier", "装备标签不足以确认下一档亲和", "裝備標籤不足以確認下一階親和"],
+  missing_affinity_selection: ["Reimport to recover the Affinity selection", "请重新导入以恢复亲和选择", "請重新匯入以還原親和選擇"],
+  invalid_affinity_selection: ["Invalid or duplicate Affinity", "亲和选择无效或重复", "親和選擇無效或重複"],
+  missing_mote_limit: ["Missing Essence of Virtue", "缺少美德壁垒的升华来源", "缺少高尚禦盾的昇華來源"],
+  orphan_socket_grants: ["Augments have no equipped base", "增幅物缺少已装备的底材", "增幅物缺少已裝備的基底"],
+  unknown_socket_grants: ["Cannot verify socket bonuses", "无法确认插槽加成", "無法確認插槽加成"],
+  missing_flask_source: ["Required flask missing", "缺少对应药剂", "缺少對應藥劑"],
+  ambiguous_flask_base: ["Cannot identify a unique flask or charm", "无法确定对应药剂或咒符", "無法確定對應藥劑或護符"],
+  missing_control_source: ["No hit can build up this effect", "没有能累积此效果的击中", "沒有能累積此效果的擊中"],
+  missing_skill_target: ["No skill to modify", "缺少可应用的技能", "缺少可套用的技能"],
+  unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
+  unmodeled_buff_support: ["Buff support", "常驻增益辅助", "常駐增益輔助"],
+  unmodeled_buff_stat: ["Buff mechanic", "常驻增益机制", "常駐增益機制"],
+  unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
+  unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
+  ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],
+};
+
+export function useSourceLabels(active: boolean) {
+  const { t, locale } = useI18n();
+  const {
+    build,
+    catalog,
+    evalReport: report,
+    slotItemIds,
+    slotItemTexts,
+    jewelSocketItemIds,
+    vaultItems,
+    translateName,
+    localizeSkill,
+    localizePassive,
+  } = useBuild();
+  const index = useMemo(
+    () =>
+      active && report
+        ? inspectSources({ build, catalog, slotItemIds, slotItemTexts, jewelSocketItemIds }, report)
+        : null,
+    [active, report, build, catalog, slotItemIds, slotItemTexts, jewelSocketItemIds],
+  );
+  const vault = useMemo(() => new Map(vaultItems.map((item) => [item.id, item])), [vaultItems]);
+  function label({ category, id, itemId }: Source) {
+    const item = itemId ? vault.get(itemId) : undefined;
+    const title = item ? ` · ${translateName(item.title)}` : "";
+    if (category === "gear") return t(PAPER_SLOT_MAP.get(id as PaperSlotId)!.labelKey) + title;
+    if (category === "jewels" && /^\d+$/.test(id))
+      return t("tree.jewelSocketTitle", { id }) + title;
+    if (category === "tree") return t("calcs.tree");
+    if (category === "supports" || category === "buffs") return localizeSkill(id);
+    if (id.startsWith("active_skill:")) return localizeSkill(id.split(":")[1]);
+    return id;
+  }
+  function instanceLabel(id: string) {
+    const node = /^passive:(\d+)/.exec(id);
+    if (node) return localizePassive(Number(node[1]));
+    const s = index?.byInstance.get(id);
+    return s ? label(s) : id;
+  }
+  function reason(key: string) {
+    if (key === "impossible_projectile_path") return <a className="underline" href="#/config?field=projectile">{t("shot.invalid")}</a>;
+    const prefix = "missing_scenario_input:";
+    if (key.startsWith(prefix)) {
+      const field = key.slice(prefix.length);
+      const label = scenarioFieldLabel(field);
+      if (!label) return key;
+      return (
+        <a href={`#/config?field=${field}`} className="inline-block py-1 underline underline-offset-2 hover:text-primary">
+          {t("calcs.requiredInput", { field: t(label) })}
+        </a>
+      );
+    }
+    return REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
+  }
+  return { index, report, label, instanceLabel, reason };
+}

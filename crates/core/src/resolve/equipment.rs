@@ -1,0 +1,382 @@
+//! Resolve each item's local rolls once, before global modifiers and shield-based attacks.
+use super::{
+    BaseItemRecord, BuildSpec, GamePack, ResolveCtx, SlotKind as S, SourceDomain, SourcePacket,
+    UnsupLog,
+};
+use crate::{
+    AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, TagMask, TargetSel, UnitKind,
+};
+
+const KEYS: [K; 5] = [
+    K::Armour,
+    K::Evasion,
+    K::EnergyShield,
+    K::BlockChance,
+    K::Ward,
+];
+const LOCAL: &[(&str, &[usize])] = &[
+    ("local_base_physical_damage_reduction_rating", &[0]),
+    ("local_base_evasion_rating", &[1]),
+    ("local_energy_shield", &[2]),
+    ("local_additional_block_chance_%", &[3]),
+    ("local_ward", &[4]),
+    ("local_physical_damage_reduction_rating_+%", &[0]),
+    ("local_evasion_rating_+%", &[1]),
+    ("local_energy_shield_+%", &[2]),
+    ("local_block_chance_+%", &[3]),
+    ("local_ward_+%", &[4]),
+    ("local_armour_and_evasion_+%", &[0, 1]),
+    ("local_armour_and_energy_shield_+%", &[0, 2]),
+    ("local_evasion_and_energy_shield_+%", &[1, 2]),
+    ("local_armour_and_evasion_and_energy_shield_+%", &[0, 1, 2]),
+];
+
+pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
+    for &(id, channels) in LOCAL {
+        let mode = if id.ends_with("_+%") { M::Inc } else { M::Base };
+        let unit = if mode == M::Inc || id.ends_with('%') {
+            UnitKind::PercentPoints
+        } else {
+            UnitKind::Flat
+        };
+        let ops = channels
+            .iter()
+            .map(|&i| {
+                crate::rules_items::m(TargetSel::SelfItem, KEYS[i], mode, unit, TagMask::NONE)
+            })
+            .collect();
+        reg.register_single(id, ops)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn channels(id: &str) -> Option<&'static [usize]> {
+    if !id.starts_with("local_") {
+        return None;
+    }
+    LOCAL
+        .iter()
+        .find_map(|&(key, fields)| (key == id).then_some(fields))
+}
+
+impl BaseItemRecord {
+    pub(crate) fn record_defences(
+        &self,
+        out: &mut Vec<ArmourOverride>,
+        slot: S,
+        def: [f64; 4],
+        ward: f64,
+        quality: f64,
+    ) {
+        if ward > 0. || self.armour.is_some() && (quality > 0. || def.iter().any(|&v| v > 0.)) {
+            out.push(ArmourOverride(slot, self.id.clone(), def, ward, quality));
+        }
+    }
+
+    pub(crate) fn mod_slot(&self, slot: S) -> S {
+        if slot != S::WeaponOff {
+            return slot;
+        }
+        match self.id.rsplit('/').nth(1) {
+            Some("Quivers") => S::Quiver,
+            Some("Shields") => S::Shield,
+            Some("Foci" | "Focii") => S::Armour,
+            Some("Sceptres") => S::Jewellery,
+            _ => slot,
+        }
+    }
+}
+
+impl ResolveCtx<'_> {
+    pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        let out = &mut self.out;
+        let mut overrides = std::mem::take(&mut out.item_armour_overrides);
+        for &(slot, base) in gear {
+            let a = base.armour.unwrap_or_default();
+            let mut shown = [0.; 5];
+            let mut quality = 0.;
+            if let Some(i) = overrides.iter().position(|v| v.0 == slot && v.1 == base.id) {
+                let ArmourOverride(_, _, values, ward, q) = overrides.swap_remove(i);
+                shown[..4].copy_from_slice(&values);
+                shown[4] = ward;
+                quality = q;
+                if shown.iter().chain([&q]).any(|v| !v.is_finite() || *v < 0.)
+                    || base.armour.is_none() && values != [0.; 4]
+                {
+                    self.unsup
+                        .log0(&base.id, "defences", "invalid_armour_override");
+                    shown = [0.; 5];
+                    quality = 0.;
+                }
+            }
+            let mut flat = [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from);
+            let mut inc = [0.; 5];
+            let mut share = 0.;
+            let kind = base.mod_slot(slot);
+            let unique = gear.iter().filter(|(s, b)| b.mod_slot(*s) == kind).count() == 1;
+            out.packets.retain_mut(|p| {
+                let src = p.domain.slot();
+                let id = &p.provenance.entity_id;
+                if (src != kind && src != slot)
+                    || p.slots.is_empty()
+                    || !(id == &base.id || unique && id.is_empty())
+                    || p.instance_id.is_squire()
+                {
+                    return true;
+                }
+                p.slots.retain(|s| {
+                    if s.stat_id == "local_%_of_item_armour_granted_to_allies_in_presence"
+                        && base.armour.is_some()
+                        && s.value.is_finite()
+                    {
+                        share += s.value;
+                        out.resolved_slots += 1;
+                        return false;
+                    }
+                    let Some(fields) = channels(&s.stat_id) else {
+                        return true;
+                    };
+                    if !s.value.is_finite() || (base.armour.is_none() && fields != [4]) {
+                        return true;
+                    }
+                    let dst = if s.stat_id.ends_with("_+%") {
+                        &mut inc
+                    } else {
+                        &mut flat
+                    };
+                    for &i in fields {
+                        dst[i] += s.value;
+                    }
+                    out.resolved_slots += 1;
+                    false
+                });
+                !p.slots.is_empty()
+            });
+            for (i, d) in flat.iter_mut().enumerate() {
+                let more = if i == 3 || base.armour.is_none() {
+                    1.
+                } else {
+                    1. + quality / 100.
+                };
+                *d = if shown[i] > 0. {
+                    shown[i]
+                } else {
+                    (*d * (1. + inc[i] / 100.) * more).max(0.).round()
+                };
+            }
+            let [armour, evasion, es, block, ward] = flat;
+            if base.armour.is_none() && ward == 0. {
+                continue;
+            }
+            out.armour_movement_bp = out.armour_movement_bp.saturating_add(a.movement_speed_bp);
+            out.ally_armour += armour * share / 100.;
+            out.base_armour += armour;
+            out.base_evasion += evasion;
+            out.base_es += es;
+            out.base_ward += ward;
+            if kind == S::Shield {
+                let replace = super::strip_stat_sum(
+                    &mut out.packets,
+                    "block_chance_from_equipped_shield_is_%",
+                );
+                out.resolved_slots += usize::from(replace > 0.);
+                out.base_block_chance =
+                    out.base_block_chance
+                        .max(if replace > 0. { replace } else { block });
+            }
+            out.item_armour_overrides.push(ArmourOverride(
+                slot,
+                base.id.clone(),
+                [armour, evasion, es, block],
+                ward,
+                quality,
+            ));
+        }
+        for item in overrides {
+            self.unsup
+                .log0(item.1, "defences", "orphan_armour_override");
+        }
+    }
+}
+
+// Imported values are a preview. Remove those projections before resolving current equipment.
+pub(crate) fn restore_rolls(build: &mut BuildSpec, unsup: &mut Vec<crate::UnsupportedEntry>) {
+    build.packets.retain_mut(|p| {
+        let item = &p.provenance;
+        if let Some((owner, source)) = item.reflection.as_deref() {
+            if owner == source
+                || p.domain.slot() != S::Jewellery
+                || p.instance_id.0.strip_suffix("_reflected") != Some(source.0.as_str())
+            {
+                unsup.log0(&p.instance_id.0, REFLECT, "invalid_ring_source");
+            }
+            return false;
+        }
+        if item
+            .ring
+            .is_some_and(|n| !(1..=3).contains(&n) || p.domain.slot() != S::Jewellery)
+        {
+            unsup.log0(&p.instance_id.0, "ring", "invalid_ring_source");
+            return false;
+        }
+        let rolls = std::mem::take(&mut p.provenance.rolls);
+        if !rolls.is_empty() {
+            if p.domain.slot() == S::Unknown
+                || rolls.len() != p.slots.len()
+                || !rolls.iter().all(|v| v.is_finite())
+            {
+                unsup.log0(&p.instance_id.0, "rolls", "invalid_item_rolls");
+                return false;
+            }
+            for (s, v) in p.slots.iter_mut().zip(rolls) {
+                s.value = v;
+            }
+        }
+        true
+    });
+}
+
+const REFLECT: &str = "local_ring_duplicate_other_ring";
+
+// Only the two original rings can reflect one another. The third ring has no opposite.
+fn reflect_ring(build: &mut BuildSpec, preview: bool) {
+    let packets = &mut build.packets;
+    let mut markers = packets.iter().enumerate().filter_map(|(i, p)| {
+        let n @ (1 | 2) = p.provenance.ring? else {
+            return None;
+        };
+        matches!(&p.slots[..], [s] if s.stat_id == REFLECT && s.value == 1.).then_some((i, n, p))
+    });
+    let (Some((index, slot, owner)), None) = (markers.next(), markers.next()) else {
+        return;
+    };
+    let rings = build
+        .equipped_bases
+        .iter()
+        .filter(|(s, id)| *s == S::Jewellery && id.contains("/Rings/"));
+    let equipped = |p: &SourcePacket| rings.clone().any(|(_, id)| id == &p.provenance.entity_id);
+    if !equipped(owner) || rings.clone().count() < 2 {
+        return;
+    }
+    let mut copies = Vec::new();
+    for src in packets
+        .iter()
+        .filter(|p| p.provenance.ring == Some(3 - slot) && equipped(p))
+    {
+        let mut copy = src.clone();
+        copy.provenance.reflection = Some(Box::new((
+            owner.instance_id.clone(),
+            src.instance_id.clone(),
+        )));
+        copy.provenance.ring = Some(slot);
+        copy.provenance
+            .entity_id
+            .clone_from(&owner.provenance.entity_id);
+        copy.instance_id.0.push_str("_reflected");
+        copies.push(copy);
+    }
+    if !preview && !copies.is_empty() {
+        packets.remove(index);
+        build.resolved_slots += 1;
+    }
+    packets.extend(copies);
+}
+
+impl GamePack {
+    pub(crate) fn scalable(&self, id: &str) -> bool {
+        self.stats
+            .binary_search_by(|row| row.id.as_str().cmp(id))
+            .is_ok_and(|i| !self.stats[i].unscalable)
+    }
+
+    pub(crate) fn scale_item(&self, packet: &mut SourcePacket, pct: f64, preview: bool) {
+        if pct == 0. {
+            return;
+        }
+        if preview {
+            packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
+        }
+        for s in &mut packet.slots {
+            if self.scalable(&s.stat_id) {
+                let v = s.value * (100. + pct).max(0.) / 100.;
+                s.value = if s.value.fract() == 0. { v.trunc() } else { v };
+            }
+        }
+    }
+
+    pub(crate) fn item_bonuses(&self, build: &mut BuildSpec, preview: bool) {
+        reflect_ring(build, preview);
+        let (mut rings, mut amulet, mut quiver, mut archery) = ([0.; 3], 0., 0., false);
+        let mut effect = |stat: &str, v: f64| {
+            match stat {
+                "equipped_ring1_effect_of_bonuses_+%" => rings[0] += v,
+                "equipped_ring2_effect_of_bonuses_+%" => rings[1] += v,
+                "equipped_rings_effect_of_bonuses_+%" => rings[2] += v,
+                "equipped_amulet_effect_of_bonuses_+%" => amulet += v,
+                "equipped_jewellery_effect_of_bonuses_+%" => {
+                    rings[2] += v;
+                    amulet += v;
+                }
+                "keystone_arcane_archery" if v == 1. => archery = true,
+                "quiver_mod_effect_+%" => quiver += v,
+                _ => return false,
+            }
+            true
+        };
+        if preview {
+            for id in &build.allocated_passives {
+                if let Some(node) = self.passive(*id) {
+                    for (stat, v) in &node.stats {
+                        effect(stat, f64::from(*v));
+                    }
+                }
+            }
+        }
+        build.packets.retain_mut(|p| {
+            if p.slots.is_empty()
+                || p.instance_id.is_squire()
+                || matches!(p.domain, SourceDomain::Skill { .. })
+            {
+                return true;
+            }
+            p.slots.retain(|s| {
+                let applied = effect(&s.stat_id, s.value);
+                build.resolved_slots += usize::from(applied && !preview);
+                preview || !applied
+            });
+            !p.slots.is_empty()
+        });
+        if rings == [0.; 3] && amulet == 0. && quiver == 0. && !archery {
+            return;
+        }
+        let off_quiver = quiver != 0.
+            && build
+                .equipped_bases
+                .iter()
+                .any(|(s, id)| *s == S::WeaponOff && id.contains("/Quivers/"));
+        for p in &mut build.packets {
+            if p.instance_id.is_squire() {
+                continue;
+            }
+            let item = &p.provenance;
+            let pct = match p.domain.slot() {
+                S::Jewellery if item.ring.is_some() || item.entity_id.contains("/Rings/") => {
+                    rings[2]
+                        + match item.ring {
+                            Some(1) => rings[0],
+                            Some(2) => rings[1],
+                            _ => 0.,
+                        }
+                }
+                S::Jewellery if item.entity_id.contains("/Amulets/") => amulet,
+                S::Quiver => quiver,
+                S::WeaponOff if off_quiver => quiver,
+                S::WeaponMain | S::WeaponOff if archery && item.entity_id.contains("/Wands/") => {
+                    -50.
+                }
+                _ => continue,
+            };
+            self.scale_item(p, pct, preview);
+        }
+    }
+}

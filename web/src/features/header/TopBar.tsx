@@ -1,0 +1,229 @@
+import { lazy, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
+import { BookmarkIcon, FolderOpenIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
+import { BrandMark } from "../../components/shared/BrandMark";
+import { AsyncPanel } from "../../components/ui/AsyncPanel";
+import { Button as StyledButton } from "../../components/ui/Button";
+import {
+  Dialog, DialogBackdrop, DialogCloseIconButton, DialogContent,
+  DialogDescription, DialogShortcut, DialogTitle, DialogTrigger,
+} from "../../components/ui/Dialog";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "../../components/ui/SegmentedControl";
+import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
+import { useI18n } from "../../i18n";
+import { LOCALES, type Locale } from "../../i18n/types";
+
+const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
+const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
+
+const LOCALE_SHORT: Record<Locale, string> = { en: "EN", "zh-CN": "简", "zh-TW": "繁" };
+
+function useHistoryShortcut(keys: string, run: () => void, enabled: boolean) {
+  const { text, ariaKeyshortcuts } = useShortcutHint(keys);
+  useShortcut(enabled ? keys : null, run, { allowInInput: false });
+  return { run, disabled: !enabled, meta: text, ariaKeyshortcuts };
+}
+
+export function TopBar() {
+  const { locale, setLocale, t } = useI18n();
+  const {
+    activeRoute, setActiveRoute, translateName,
+    builds, activeBuildId, selectBuild, stages, activeStageId, selectStage,
+    baseline, pinBaseline, clearBaseline,
+    hasContent, evalReport,
+    canUndo, canRedo, undo, redo,
+  } = useBuild();
+  const nav = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const [palette, setPalette] = useState<"closed" | "open" | "navigated">("closed");
+  useShortcut(palette === "open" ? "mod+k" : null, () => setPalette("closed"), { layer: dialog });
+
+  useLayoutEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
+      block: "nearest", inline: "nearest",
+    });
+  }, [activeRoute, locale]);
+
+  const routes = WORKBENCH_ROUTES.map((id) => ({
+    id, label: t(`nav.${id}`), meta: `#/${id}`, run: () => setActiveRoute(id),
+  }));
+  const history = [
+    { id: "undo", label: t("cmd.actionUndo"), icon: Undo2Icon, ...useHistoryShortcut("mod+z", undo, canUndo) },
+    { id: "redo", label: t("cmd.actionRedo"), icon: Redo2Icon, ...useHistoryShortcut("mod+y mod+shift+z", redo, canRedo) },
+  ] as const;
+  const bookmark = {
+    id: "baseline",
+    label: t(baseline ? "cmd.actionClearBaseline" : "cmd.actionPinBaseline"),
+    icon: BookmarkIcon,
+    run: baseline ? clearBaseline : () => pinBaseline(),
+    disabled: !baseline && !evalReport,
+  };
+  const buildOptions = builds.map((b) => ({
+    id: b.id, label: translateName(b.name),
+    meta: b.id === activeBuildId ? t("library.activeBadge") : String(b.stages.length),
+    disabled: b.id === activeBuildId, run: () => selectBuild(b.id), icon: FolderOpenIcon,
+  }));
+  const stageOptions = stages.map(({ id, name }) => ({
+    id, label: name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index })),
+    run: () => selectStage(id), icon: FolderOpenIcon,
+  }));
+
+  return (
+    <header className="shrink-0 border-b border-border bg-surface px-3 sm:px-4 z-30 flex flex-wrap xl:flex-nowrap items-center justify-between gap-x-2 gap-y-1 xl:h-[3.25rem] pt-1.5 xl:pt-0">
+      <div className="flex items-center gap-2 min-w-0">
+        <Button
+          onClick={() => setActiveRoute("overview")}
+          className="flex items-center gap-2 pr-1 text-fg hover:text-primary transition-colors cursor-pointer shrink-0"
+          aria-label={`PoBR · ${t("nav.overview")}`}
+        >
+          <BrandMark className="size-6 shrink-0" />
+          <span className="hidden min-[26rem]:inline text-sm font-bold tracking-tight">PoBR</span>
+        </Button>
+
+        <div className="hidden sm:flex items-center gap-1 min-w-0">
+          <select
+            aria-label={t("library.savedHeading", { count: builds.length })}
+            value={activeBuildId}
+            onChange={(e) => selectBuild(e.target.value)}
+            className="h-8 min-w-0 max-w-[11rem] rounded-app-sm border border-border bg-bg/70 px-2 text-xs font-medium text-fg hover:border-border-strong focus:border-primary truncate cursor-pointer"
+          >
+            {buildOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          <select
+            aria-label={t("library.stagesHeading")}
+            value={activeStageId}
+            onChange={(e) => selectStage(e.target.value)}
+            className="h-8 min-w-0 max-w-[7.5rem] rounded-app-sm border border-border bg-bg/70 px-2 text-xs text-fg-subtle hover:border-border-strong focus:border-primary truncate cursor-pointer"
+          >
+            {stageOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </div>
+
+        <div className="hidden md:flex items-center gap-0.5">
+          {history.map(({ id, icon: Icon, run, disabled, meta, ariaKeyshortcuts }) => (
+            <Button
+              key={id}
+              disabled={disabled}
+              onClick={run}
+              title={`${t(`topbar.${id}`)} (${meta})`}
+              aria-label={t(`topbar.${id}`)}
+              aria-keyshortcuts={ariaKeyshortcuts}
+              className="size-8 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+            >
+              <Icon className="size-3.5" aria-hidden="true" />
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      <nav
+        ref={nav}
+        aria-label={t("nav.workspaceLabel")}
+        className="order-last xl:order-none w-full xl:w-auto flex sm:justify-center-safe h-10 xl:h-full border-t border-border/60 xl:border-t-0 overflow-x-auto"
+      >
+        {routes.map(({ id, label, run }) => id !== "build" && (
+          <Button
+            key={id}
+            aria-current={activeRoute === id ? "page" : undefined}
+            data-divider={id === "skills" || id === "compare" || undefined}
+            onClick={run}
+            className="workspace-link grow sm:grow-0 shrink-0 px-1 sm:px-3 text-xs sm:text-[0.8125rem] font-medium text-muted hover:text-fg aria-[current=page]:font-semibold aria-[current=page]:text-primary cursor-pointer transition-colors"
+          >
+            {label}
+          </Button>
+        ))}
+      </nav>
+
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <Dialog open={palette === "open"} onOpenChange={(open) => setPalette(open ? "open" : "closed")}>
+          <DialogTrigger
+            shortcut="mod+k"
+            title={t("cmd.title")}
+            aria-label={t("cmd.title")}
+            className="inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-app-sm border border-border bg-bg/70 text-muted hover:text-fg hover:border-border-strong cursor-pointer transition-colors"
+          >
+            <SearchIcon className="size-3.5" aria-hidden="true" />
+            <DialogShortcut className="hidden sm:inline font-mono text-[11px]" />
+          </DialogTrigger>
+          <DialogBackdrop />
+          <DialogContent
+            ref={dialog}
+            className="command-palette"
+            initialFocus="input"
+            finalFocus={palette === "navigated" ? "#workspace-main" : undefined}
+          >
+            <DialogTitle className="sr-only">{t("cmd.title")}</DialogTitle>
+            <AsyncPanel name={t("cmd.title")}>
+              <CommandPalette
+                groups={[
+                  { title: t("cmd.groupNav"), items: routes },
+                  { title: t("cmd.groupActions"), items: [bookmark, ...history].filter((item) => !item.disabled) },
+                  { title: t("cmd.groupBuilds"), items: buildOptions },
+                  { title: t("library.stagesHeading"), items: stageOptions.filter((s) => s.id !== activeStageId) },
+                ]}
+                onAction={(id) => setPalette(routes.some((route) => route.id === id) ? "navigated" : "closed")}
+              />
+            </AsyncPanel>
+            <DialogCloseIconButton label={t("import.close")} />
+          </DialogContent>
+        </Dialog>
+        <StyledButton
+          variant={activeRoute === "build" ? "primary" : "secondary"}
+          size="sm"
+          aria-label={t("nav.build")}
+          aria-current={activeRoute === "build" ? "page" : undefined}
+          onClick={() => setActiveRoute("build")}
+        >
+          <FolderOpenIcon className="size-3.5" aria-hidden="true" />
+          <span className="hidden min-[23rem]:inline">{t("nav.build")}</span>
+        </StyledButton>
+        {(hasContent || baseline) && (
+          <Button
+            onClick={bookmark.run}
+            disabled={bookmark.disabled}
+            title={bookmark.label}
+            aria-label={t(baseline ? "results.clearBaseline" : "results.pinBaseline")}
+            aria-pressed={!!baseline}
+            className="hidden sm:inline-flex items-center justify-center size-8 rounded-app-sm border border-border text-muted hover:text-fg hover:border-border-strong aria-pressed:border-primary/50 aria-pressed:bg-accent aria-pressed:text-primary disabled:opacity-40 disabled:cursor-default cursor-pointer transition-colors"
+          >
+            <BookmarkIcon className="size-3.5" fill={baseline ? "currentColor" : "none"} aria-hidden="true" />
+          </Button>
+        )}
+        <SegmentedControl
+          aria-label={t("topbar.localeLabel")}
+          data-size="sm"
+          value={locale}
+          onValueChange={(value) => value && setLocale(value as Locale)}
+        >
+          <SegmentedControlIndicator />
+          {LOCALES.map((loc) => (
+            <SegmentedControlItem key={loc} value={loc} lang={loc}>
+              {LOCALE_SHORT[loc]}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+        <Dialog>
+          <DialogTrigger render={<StyledButton variant="outline" size="icon" aria-label={t("topbar.settings")} />}>
+            <Settings2Icon className="size-4" aria-hidden="true" />
+          </DialogTrigger>
+          <DialogBackdrop />
+          <DialogContent className="space-y-4 theme-settings">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <DialogTitle>{t("settings.title")}</DialogTitle>
+                <DialogDescription>{t("settings.description")}</DialogDescription>
+              </div>
+              <DialogCloseIconButton label={t("settings.close")} />
+            </div>
+            <AsyncPanel name={t("settings.title")}><ThemeSettingsPanel /></AsyncPanel>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </header>
+  );
+}

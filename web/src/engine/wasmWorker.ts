@@ -1,0 +1,149 @@
+/// <reference lib="webworker" />
+/// <reference types="vite/client" />
+import { createWasmClient, type PobrWasmBindings } from "../../../packages/sdk/src/index";
+import type { Locale } from "../i18n/types";
+import type { BuildDocument } from "./buildExchange";
+import type {
+  SimulationPatch,
+  BuildSpec,
+  MetricId,
+  PlanRequest,
+  SlotKind,
+  TreeRequest,
+} from "./types";
+
+interface WasmExports extends PobrWasmBindings {
+  default: (options: { module_or_path: string }) => Promise<unknown>;
+}
+
+export type WorkerCall =
+  | { op: "health" }
+  | { op: "setLocale"; locale: Locale }
+  | { op: "eval"; build: BuildSpec; metrics: MetricId[] }
+  | {
+      op: "evalBatch";
+      build: BuildSpec;
+      patches: SimulationPatch[][];
+      metrics: MetricId[];
+    }
+  | {
+      op: "whatIf";
+      build: BuildSpec;
+      patches: SimulationPatch[];
+      metrics: MetricId[];
+    }
+  | { op: "planTree"; build: BuildSpec; request: TreeRequest }
+  | { op: "plan"; req: PlanRequest }
+  | { op: "importBuildCode"; code: string }
+  | { op: "importWeGameJson" | "importPlannerFile"; rawJson: string }
+  | { op: "exportBuildCode" | "exportPlannerFile"; doc: BuildDocument }
+  | {
+      op: "decodeItemText";
+      text: string;
+      locale: Locale;
+      slot: SlotKind;
+    };
+
+let wasmReady: ReturnType<typeof loadEngine> | undefined;
+let activeLocale: Locale = "en";
+
+async function fetchBytes(path: string) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`fetch ${path} failed (HTTP ${response.status})`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // Some static hosts already decode .gz files via Content-Encoding.
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function loadEngine() {
+  const js = new URL("/wasm/pobr_wasm.js", self.location.origin).href;
+  const [wasm, pack] = await Promise.all([
+    import(/* @vite-ignore */ js).then(async (mod: WasmExports) => {
+      await mod.default({ module_or_path: "/wasm/pobr_wasm_bg.wasm" });
+      return mod;
+    }),
+    fetchBytes(import.meta.env.PROD ? "/data/game-pack.gz" : "/data/game-pack.json"),
+  ]);
+  const client = createWasmClient(wasm);
+  const meta = client.loadPack(pack);
+
+  // English clipboard templates ship with the game pack. Names and other languages
+  // are only needed by particular codecs, never by the numerical evaluator.
+  const locales = new Map<Locale, Promise<void>>();
+  function loadLocale(lang: Locale) {
+    if (!locales.has(lang)) {
+      locales.set(lang, fetchBytes(`/data/locale-${lang}.json`).then((bytes) => {
+        client.loadLocalePack(bytes);
+      }).catch((error) => {
+        locales.delete(lang);
+        throw error;
+      }));
+    }
+    return locales.get(lang);
+  }
+  return { client, patch: meta.game_patch ?? "unknown", loadLocale };
+}
+
+async function dispatch(msg: WorkerCall, { client, patch, loadLocale }: Awaited<ReturnType<typeof loadEngine>>) {
+  switch (msg.op) {
+    case "health":
+      return { status: "ok", runtime: "pobr-wasm-worker", pack: patch, locale: activeLocale };
+    case "setLocale":
+      activeLocale = msg.locale;
+      return { ok: true };
+    case "importBuildCode":
+      return client.importBuildCode(msg.code);
+    case "exportBuildCode":
+    case "exportPlannerFile":
+      await loadLocale("en");
+      return client[msg.op](msg.doc);
+    case "importPlannerFile":
+    case "importWeGameJson":
+      await loadLocale(msg.op === "importPlannerFile" ? "en" : "zh-CN");
+      return client[msg.op](msg.rawJson);
+    case "decodeItemText":
+      if (msg.locale !== "en") await loadLocale(msg.locale);
+      return client.decodeItemText(msg.text, msg.locale, msg.slot);
+  }
+
+  const session = client.openSession(msg.op === "plan" ? msg.req.build : msg.build);
+  try {
+    switch (msg.op) {
+      case "eval": return session.eval(msg.metrics);
+      case "evalBatch": return session.evalBatch(msg.patches, msg.metrics);
+      case "whatIf": return session.whatIf(msg.patches, msg.metrics);
+      case "planTree": return session.planTree(msg.request);
+      case "plan": {
+        const { req } = msg;
+        const { metric, top_k } = req;
+        switch (req.kind) {
+          case "supports": return session.planSupports(req.candidates, metric, top_k);
+          case "passives": return session.planPassives(req.candidates, metric, top_k);
+          case "bases": return session.planBaseItems(req.slot, req.candidates, metric, top_k);
+        }
+      }
+    }
+  } finally {
+    session.close();
+  }
+}
+
+self.onmessage = async (event: MessageEvent<WorkerCall & { id: number }>) => {
+  const msg = event.data;
+  try {
+    wasmReady ??= loadEngine().catch((err) => {
+      wasmReady = undefined;
+      throw err;
+    });
+    const result = await dispatch(msg, await wasmReady);
+    self.postMessage({ id: msg.id, ok: true, result });
+  } catch (err) {
+    self.postMessage({
+      id: msg.id,
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+};

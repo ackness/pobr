@@ -1,0 +1,296 @@
+//! Bidirectional PoB config keys. Read flags and their overrides independently of XML order.
+use super::{BTreeMap, BTreeSet, BuildSpec, UnsupLog, UnsupportedEntry, XmlNode, quests};
+use crate::{ConditionKey as C, ScenarioVar as V};
+
+pub(crate) const CONDS: &[(&str, C)] = &[
+    ("conditionLeeching", C::WhileLeeching),
+    ("conditionLeechingLife", C::WhileLifeLeeching),
+    ("conditionLeechingMana", C::WhileManaLeeching),
+    ("conditionLeechingEnergyShield", C::WhileEsLeeching),
+    ("conditionHitRecently", C::HitEnemyRecently),
+    ("conditionStunnedRecently", C::StunnedRecently),
+    ("conditionStunnedEnemyRecently", C::StunnedEnemyRecently),
+    ("conditionChilledEnemyRecently", C::ChilledEnemyRecently),
+    ("conditionIgnitedEnemyRecently", C::IgnitedEnemyRecently),
+    ("conditionShockedEnemyRecently", C::ShockedEnemyRecently),
+    ("conditionEnemyStunned", C::EnemyStunned),
+    ("conditionEnemyHeavyStunned", C::EnemyHeavyStunned),
+    ("conditionCritRecently", C::CritRecently),
+    ("conditionTriggeredSkillRecently", C::TriggeredSkillRecently),
+    ("conditionBeenHitRecently", C::BeenHitRecently),
+    ("conditionMoving", C::WhileMoving),
+    ("conditionSprinting", C::Sprinting),
+    ("conditionInDodgeRoll", C::DodgeRolling),
+    ("conditionDodgeRolledRecently", C::DodgeRolledRecently),
+    ("conditionLowLife", C::OnLowLife),
+    ("conditionLowMana", C::OnLowMana),
+    ("conditionEnemyIgnited", C::EnemyIgnited),
+    ("conditionEnemyChilled", C::EnemyChilled),
+    ("conditionEnemyFrozen", C::EnemyFrozen),
+    ("conditionEnemyPinned", C::EnemyPinned),
+    ("conditionEnemyShocked", C::EnemyShocked),
+    ("conditionEnemyElectrocuted", C::EnemyElectrocuted),
+    ("conditionFullLife", C::OnFullLife),
+    ("onLeyline", C::OnLeyline),
+    ("bannerPlanted", C::BannerPlanted),
+    ("arcLightningInfused", C::LightningInfused),
+    (
+        "conditionInfusionConsumedRecently",
+        C::ConsumedInfusionRecently,
+    ),
+    ("buffArcaneSurge", C::ArcaneSurge),
+    ("buffOnslaught", C::Onslaught),
+    ("buffLifetap", C::BuffLifetap),
+    ("conditionUsedWarcryRecently", C::UsedWarcryRecently),
+    ("conditionEnemyArmourBroken", C::EnemyArmourBroken),
+    ("conditionEnemyDazed", C::EnemyDazed),
+    ("conditionEnemyCrushed", C::EnemyCrushed),
+    ("conditionEnemyAlwaysDecayed", C::EnemyAlwaysDecayed),
+    ("conditionEnemyIntimidated", C::EnemyIntimidated),
+    ("conditionEnemyLowLife", C::EnemyLowLife),
+    ("conditionEnemyIsolated", C::EnemyIsolated),
+    ("conditionHaveMomentum", C::HaveMomentum),
+    ("conditionHasIceBite", C::HasIceBite),
+    ("conditionEnemyBleeding", C::EnemyBleeding),
+    ("conditionBleeding", C::WhileBleeding),
+    ("conditionEnemyMoving", C::EnemyMoving),
+    ("conditionBleedAggravated", C::BleedAggravated),
+    ("conditionImpaledRecently", C::ImpaledRecently),
+    ("conditionEnemyBlinded", C::EnemyBlinded),
+    ("conditionEnemyHindered", C::EnemyHindered),
+    ("conditionKilledRecently", C::KilledRecently),
+    ("conditionUsedManaFlaskRecently", C::UsedManaFlaskRecently),
+    (
+        "conditionConsumedPowerChargeRecently",
+        C::ConsumedPowerChargeRecently,
+    ),
+    (
+        "conditionConsumedEnduranceChargeRecently",
+        C::ConsumedEnduranceChargeRecently,
+    ),
+    (
+        "conditionConsumedFrenzyChargeRecently",
+        C::ConsumedFrenzyChargeRecently,
+    ),
+    ("conditionRaisingShield", C::RaisingShield),
+    ("conditionHitRecentlyWithMelee", C::MeleeHitEnemyRecently),
+    ("conditionShapeshifted", C::Shapeshifted),
+    ("enableBondedMods", C::Bonded),
+    ("conditionShapeshiftToAnimal", C::ChangedToAnimalRecently),
+    ("conditionEnemyDebilitated", C::EnemyDebilitated),
+    ("conditionChannelling", C::Channelling),
+];
+pub(crate) const VARS: &[(&str, V)] = &[
+    ("nearbySecondaryEnemyCount", V::NearbySecondaryEnemies),
+    ("multiplierArmourBreak", V::EnemyArmourRemoved),
+    ("multiplierWitheredStackCount", V::WitheredStacks),
+    ("multiplierPoisonOnEnemy", V::PoisonStacksOnEnemy),
+    ("multiplierPoisonOnSelf", V::PoisonStacksOnSelf),
+    ("multiplierPoisonAppliedRecently", V::PoisonsAppliedRecently),
+    ("conditionShockEffect", V::EnemyShockEffect),
+    ("scavengedPlatingStacks", V::ScavengedPlatingStacks),
+    ("configResonanceCount", V::TrinityResonance),
+    ("elementalConfluxElement", V::ConfluxElement),
+    ("multiplierRage", V::Rage),
+    ("multiplierWarcryPower", V::WarcryPower),
+    ("decayInflictedPerSecond", V::ExternalDecayPerSecond),
+    ("windDancerStacks", V::WindDancerStacks),
+    ("multiplierNearbyEnemies", V::NearbyEnemies),
+    (
+        "multiplierNearbyRareOrUniqueEnemies",
+        V::NearbyRareOrUniqueEnemies,
+    ),
+    ("purpleFlameStacks", V::PurpleFlames),
+    ("multiplierSacrificialFlame", V::SacrificialFlames),
+    ("demonFormStacks", V::DemonFlameStacks),
+    ("multiplierTailwind", V::TailwindStacks),
+];
+pub(crate) const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
+
+pub(crate) const CHARGES: [(&str, &str); 3] = [
+    ("usePowerCharges", "overridePowerCharges"),
+    ("useFrenzyCharges", "overrideFrenzyCharges"),
+    ("useEnduranceCharges", "overrideEnduranceCharges"),
+];
+pub(crate) const EXPOSURES: [&str; 3] = [
+    "conditionEnemyFireExposure",
+    "conditionEnemyColdExposure",
+    "conditionEnemyLightningExposure",
+];
+pub(crate) const MANA: &str = "multiplierCurrentManaPercentage";
+
+struct Inputs<'a> {
+    nodes: BTreeMap<&'a str, Option<&'a XmlNode<'a>>>,
+    errors: &'a mut Vec<UnsupportedEntry>,
+}
+
+impl Inputs<'_> {
+    fn read<T: std::str::FromStr>(
+        &mut self,
+        key: &str,
+        attr: &str,
+        valid: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        let Some(node) = self.nodes.get(key)? else {
+            self.errors
+                .log0(format!("config_dup:{key}"), key, "duplicate_config_input");
+            return None;
+        };
+        node.attr(attr)
+            .and_then(|v| v.parse().ok())
+            .filter(valid)
+            .or_else(|| {
+                self.errors
+                    .log0(format!("config_{attr}:{key}"), key, "invalid_config_input");
+                None
+            })
+    }
+
+    fn enabled(&mut self, key: &str) -> bool {
+        self.read(key, "boolean", |_| true).unwrap_or_default()
+    }
+
+    fn number(&mut self, key: &str) -> Option<f64> {
+        self.read(key, "number", |&v: &f64| {
+            v.is_finite()
+                && match key {
+                    "enemyLevel" => (1.0..=100.0).contains(&v),
+                    "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
+                    MANA => (0.0..=100.0).contains(&v),
+                    _ if key == "multiplierNearbyRareOrUniqueEnemies"
+                        || CHARGES.iter().any(|&(_, name)| key == name) =>
+                    {
+                        v >= 0. && v.fract() == 0.
+                    }
+                    _ => true,
+                }
+        })
+    }
+}
+
+pub(super) fn read(
+    root: &XmlNode<'_>,
+    build: &mut BuildSpec,
+    native: bool,
+    errors: &mut Vec<UnsupportedEntry>,
+) -> Result<(Vec<String>, bool), String> {
+    let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"))? else {
+        return Ok((Vec::new(), true));
+    };
+    let index = |tag: &'static str| {
+        let mut nodes = BTreeMap::new();
+        for node in cfg.children(tag) {
+            if let Some(name) = node.attr("name") {
+                nodes
+                    .entry(name)
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(node));
+            }
+        }
+        nodes
+    };
+    let mut nodes = index("Input");
+    let mut duplicates = BTreeSet::new();
+    for (&name, node) in &nodes {
+        if node.is_none() && name.starts_with("quest") {
+            duplicates.insert(name.into());
+            errors.log0(format!("config_dup:{name}"), name, "duplicate_config_input");
+        }
+    }
+    // A malformed explicit input must never fall back to a placeholder.
+    for (name, value) in index("Placeholder") {
+        if ENEMY_KEYS.split('|').any(|k| k == name) {
+            if value.is_none() && matches!(nodes.get(name), Some(Some(_))) {
+                errors.log0(format!("config_dup:{name}"), name, "duplicate_config_input");
+            }
+            nodes.entry(name).or_insert(value);
+        }
+    }
+    let versioned = root
+        .unique_child("Build")?
+        .and_then(|b| b.non_nil("targetVersion"))
+        .is_some();
+    let lines = quests::import(cfg, build, versioned, native, &duplicates, errors);
+    let sc = &mut build.scenario;
+    let mut input = Inputs { nodes, errors };
+    for &(key, cond) in CONDS {
+        if input.enabled(key) {
+            sc.conditions.insert(cond);
+        }
+    }
+    for &(key, var) in VARS {
+        if let Some(value) = input.number(key) {
+            sc.vars.insert(var, value);
+        }
+    }
+    for (i, (enable, count)) in CHARGES.into_iter().enumerate() {
+        let active = input.enabled(enable);
+        let n = input.number(count);
+        if active && (n.is_some() || !input.nodes.contains_key(count)) {
+            build.use_max_charges[i] = n.is_none();
+            sc.vars.insert(V::CHARGES[i], n.unwrap_or(3.));
+        }
+    }
+    let full = input.enabled("conditionFullMana");
+    let low = sc.conditions.contains(&C::OnLowMana);
+    let mana = input
+        .number(MANA)
+        .or_else(|| (full && !input.nodes.contains_key(MANA)).then_some(100.));
+    if let Some(v) = mana {
+        if low && v > 35. || full && v != 100. {
+            input
+                .errors
+                .log0("config_mana", MANA, "invalid_config_input");
+        } else {
+            sc.vars.insert(V::MissingManaPct, 100. - v);
+        }
+    }
+    if let Some(v) = input.number("resistancePenalty") {
+        sc.base_resistance_penalty = v;
+    }
+    // Versioned PoB2 builds omit the default Pinnacle target. A nearby rare is independent.
+    let key = "enemyIsBoss";
+    let boss = input.read::<String>(key, "string", |v| {
+        matches!(v.as_str(), "None" | "Boss" | "Pinnacle" | "Uber")
+    });
+    let rare = input.enabled("conditionEnemyRareOrUnique");
+    if boss.as_ref().is_some_and(|v| v != "None")
+        || versioned && !native && !input.nodes.contains_key(key)
+    {
+        sc.conditions.insert(C::EnemyUnique);
+    } else if rare {
+        sc.conditions.insert(C::EnemyRare);
+    }
+    let weakness = "enemyCriticalWeaknessStacks";
+    let stacks = input.number(weakness);
+    if input.enabled("conditionEnemyCriticalWeakness")
+        && (stacks.is_some() || !input.nodes.contains_key(weakness))
+    {
+        sc.vars
+            .insert(V::CriticalWeaknessStacks, stacks.unwrap_or(10.));
+    }
+    for (i, k) in EXPOSURES.into_iter().enumerate() {
+        if input.enabled(k) {
+            sc.enemy_exposures[i + 1] = -crate::calc::EXPOSURE;
+        }
+    }
+    let mut dmg = [0.; 5];
+    for (i, key) in ENEMY_KEYS.split('|').enumerate() {
+        let Some(v) = input.number(key) else { continue };
+        match i {
+            0 => sc.enemy_armour = Some(v.max(0.)),
+            1..=4 => sc.enemy_resists[i] = v,
+            5..=9 => dmg[i - 5] = v.max(0.),
+            10 => sc.enemy_level = Some(v.round() as u16),
+            11 => sc.enemy_evasion = Some(v.max(0.)),
+            _ => sc.enemy_distance = Some(v.max(0.)),
+        }
+    }
+    if dmg.iter().sum::<f64>() > 0. {
+        sc.enemy_hit_damage = Some(dmg);
+    }
+    Ok((
+        lines,
+        !input.nodes.contains_key("inDemonForm") || input.enabled("inDemonForm"),
+    ))
+}

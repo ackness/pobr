@@ -1,0 +1,583 @@
+//! Pure hit-stage arithmetic: `[min, max]` weapon settlement, PoE2 two-phase damage conversion,
+//! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
+//! zero-floored resistance penetration.
+
+use super::{DamageType, FlagId as F, ModKey as K, TagMask as T};
+
+/// Keep separate damage vectors until armour and per-hit recovery caps have been applied.
+#[derive(Debug, Clone, Default)]
+struct Roll {
+    weight: f64,
+    critical: Option<f64>,
+    hit: [f64; 5],
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct DamageTaken {
+    first: [Roll; 2],
+    retries: Vec<Roll>,
+}
+
+impl DamageTaken {
+    pub(super) fn new(chance: f64, mult: f64, loss: f64, average: bool) -> (Self, f64, f64) {
+        let roll = |weight, critical| Roll {
+            weight,
+            critical,
+            hit: [0.; 5],
+        };
+        let mut result = Self {
+            first: [roll(1. - chance, None), roll(chance, Some(mult))],
+            retries: Vec::new(),
+        };
+        let mut stats = (chance, mult);
+        if chance > 0. && loss > 0. {
+            // Each failure removes another share of the original bonus. The remaining
+            // probability still counts as a critical hit after the bonus is exhausted.
+            let mut left = 1. - chance;
+            let mut bonus = chance * (mult - 1.);
+            let mut remaining = 100. - loss;
+            while remaining > 0. && left > 0. {
+                let extra = (mult - 1.) * remaining / 100.;
+                let weight = chance * left;
+                result.retries.push(roll(weight, Some(1. + extra)));
+                bonus += weight * extra;
+                left -= weight;
+                remaining -= loss;
+            }
+            result.first[0] = roll(left, Some(1.));
+            stats = (1., 1. + bonus);
+        }
+        if !average {
+            result.first = [roll(1., None), Roll::default()];
+            result.retries.clear();
+        }
+        (result, stats.0, stats.1)
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        dt: DamageType,
+        enemy: super::ModView<'_>,
+        ctx: T,
+        f: impl Fn(f64, bool) -> f64,
+    ) {
+        let crit = std::cell::LazyCell::new(|| enemy.mult(K::EnemyDamageTaken, ctx | T::CRITICAL));
+        let normal = enemy.mult(K::EnemyDamageTaken, ctx);
+        for roll in self.first.iter_mut().chain(&mut self.retries) {
+            if roll.weight > 0. {
+                let damage = match roll.critical {
+                    Some(m) => f(m, true) * *crit,
+                    None => f(1., false) * normal,
+                };
+                roll.hit[dt.idx()] = damage.max(0.);
+            }
+        }
+    }
+
+    fn rolls(&self) -> impl Iterator<Item = &Roll> {
+        self.first
+            .iter()
+            .chain(&self.retries)
+            .filter(|r| r.weight > 0.)
+    }
+
+    pub(super) fn expected(&self, f: impl Fn([f64; 5]) -> f64) -> f64 {
+        self.rolls().map(|r| r.weight * f(r.hit)).sum()
+    }
+
+    pub(super) fn chances(&self, f: impl Fn(f64) -> f64) -> [f64; 2] {
+        let mut chances = [0.; 2];
+        for roll in self.rolls() {
+            chances[usize::from(roll.critical.is_some())] +=
+                roll.weight * f(roll.critical.unwrap_or(1.));
+        }
+        chances
+    }
+}
+
+impl super::ModView<'_> {
+    pub(super) fn contribution(self, ctx: T, kind: T, hit: [f64; 5]) -> f64 {
+        let native = match kind {
+            T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
+                T::FIRE | T::COLD | T::LIGHTNING
+            }
+            T::LIFE | T::MANA | T::ES => T::PHYS,
+            T::FREEZE | T::IGNITE | T::SHOCK if self.snap.pinnacle > 0. => {
+                T::FIRE | T::COLD | T::LIGHTNING
+            }
+            T::FREEZE => T::COLD,
+            T::SHOCK => T::LIGHTNING,
+            T::ELECTROCUTE if self.snap.rod > 0. => T::LIGHTNING,
+            T::IGNITE => T::FIRE,
+            T::POISON => T::PHYS | T::CHAOS,
+            _ => T::NONE,
+        };
+        DamageType::ALL
+            .into_iter()
+            .zip(hit)
+            .filter_map(|(dt, amount)| {
+                let tag = T::element_req(dt);
+                (amount > 0.
+                    && (native.matches(tag, T::NONE)
+                        || self.flag(F::Contributes, ctx | kind | tag)))
+                .then_some(amount)
+            })
+            .sum()
+    }
+
+    pub(super) fn leech_pool(self, pool: T) -> T {
+        if pool == T::LIFE && self.flag(F::LeechToEs, T::NONE) {
+            T::ES
+        } else {
+            pool
+        }
+    }
+
+    pub(super) fn leech_mult(self, pool: T) -> f64 {
+        if self.flag(F::CannotLeech, pool) {
+            0.
+        } else {
+            self.mult(K::LeechAmount, pool)
+        }
+    }
+
+    pub(super) fn on_damage(
+        self,
+        ctx: T,
+        hand: &super::SettledWeapon,
+        dealt: &DamageTaken,
+        row: &mut std::collections::BTreeMap<String, f64>,
+    ) {
+        if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
+            return;
+        }
+        let off = if hand.slot == super::SlotKind::WeaponOff {
+            "off_hand_"
+        } else {
+            ""
+        };
+        let loss = self.base(K::BloodLossOnHit, ctx);
+        if loss > 0. {
+            row.insert(
+                format!("{off}blood_loss_on_hit"),
+                dealt.expected(|v| v[0]) * loss / 100.,
+            );
+        }
+        for ((src, local), siphon) in [T::LIFE, T::MANA]
+            .into_iter()
+            .zip(hand.lw.physical_leech)
+            .zip(self.snap.mark.leech)
+        {
+            let siphon = if ctx.matches(T::ATTACK, T::NONE) {
+                siphon
+            } else {
+                0.
+            };
+            let all = self.base(K::HitLeech, ctx | src);
+            let phys = self.base(K::PhysicalLeech, ctx | src) + local;
+            if all == 0. && phys == 0. && siphon == 0. {
+                continue;
+            }
+            let pool = self.leech_pool(src);
+            let key = match pool {
+                T::LIFE => "life",
+                T::MANA => "mana",
+                _ => "es",
+            };
+            let (prefix, effectiveness) = match self.snap.leech_resistance {
+                Some(r) => {
+                    let rare = self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique);
+                    ("", 1. - f64::from(r[usize::from(rare)]) / 10000.)
+                }
+                None => ("unresisted_", 1.),
+            };
+            let amount = dealt.expected(|hit| {
+                let total: f64 = hit.iter().sum();
+                let cap = self.snap.constants.effective_max_damage_for_leech;
+                let scale = cap / total.max(cap);
+                (total * all + self.contribution(ctx, pool, hit) * phys + hit[0] * siphon) * scale
+            }) * effectiveness
+                * self.leech_mult(pool)
+                / 100.;
+            row.insert(format!("{prefix}{off}{key}_leech"), amount);
+            let speed = self.mult(K::LeechRate, pool);
+            if speed > 0. && amount > 0. {
+                row.insert(format!("{key}_leech_seconds"), 1. / speed);
+                if self.flag(F::RetainLeech, pool) {
+                    row.insert(format!("{prefix}{off}retained_life_leech"), amount);
+                }
+                if self.flag(F::OverflowLeech, pool) {
+                    row.insert(
+                        format!("{prefix}{off}leech_overflow"),
+                        amount.min(self.snap.max_life * 0.5),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Split conversion and gain-as-extra tables collected for one hit context.
+///
+/// Phase 1 (`skill`) converts from the original hit base vector.
+/// Phase 2 (`global`) converts from the post-skill intermediate vector.
+/// Gains apply once from the post-conversion vector (never recursively).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ConversionTable {
+    pub skill: [[f64; 5]; 5],
+    pub global: [[f64; 5]; 5],
+    pub gains: [[f64; 5]; 5],
+    pub gain_all_as: [f64; 5],
+    pub gain_as_cold_instead: bool,
+}
+
+/// Output of resolving a single 5-element hit prior to action-rate multiplication.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedHit {
+    pub avg_hit: f64,
+    pub(super) dealt: DamageTaken,
+    /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
+    pub damaging_hit: [f64; 5],
+    /// Scaled pre-mitigation per-type `[min, max]` rolls indexed by `DamageType::idx()`.
+    pub damaging_min: [f64; 5],
+    pub damaging_max: [f64; 5],
+    pub hit_chance: f64,
+    pub crit_chance: f64,
+    pub crit_mult: f64,
+}
+
+/// A hidden split applies only to the base. Local physical rolls and quality come later.
+pub(super) fn settle_weapon_base(
+    w: &super::WeaponSpec,
+    local: &super::LocalWeaponMods,
+    quality: f64,
+) -> (f64, [f64; 5], [f64; 5]) {
+    let mult = (1. + local.phys_pct / 100.).max(0.) * (1. + quality.max(0.) / 100.);
+    let mut split = local.base_split;
+    split[0] = 100. - split.iter().sum::<f64>();
+    let settle = |base: f64, mut damage: [f64; 5]| {
+        if split[0] == 100. {
+            damage[0] += base;
+        } else {
+            for (value, pct) in damage.iter_mut().zip(split) {
+                *value += (base * pct / 100.).floor();
+            }
+        }
+        damage[0] = if local.no_phys {
+            0.
+        } else {
+            damage[0].max(0.) * mult
+        };
+        damage
+    };
+    let lo = settle(w.base_phys_min, local.add_min);
+    let hi = settle(w.base_phys_max, local.add_max);
+    ((lo[0] + hi[0]) * 0.5, lo, hi)
+}
+
+/// Runs a single simultaneous conversion phase reading strictly from `input`
+/// (preventing intra-phase chaining and conversion loops).
+/// Per-source outgoing conversions exceeding 100% are proportionally normalized.
+pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) -> [f64; 5] {
+    let mut out = [0.0_f64; 5];
+    for (src, &amt) in input.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
+        let sum: f64 = matrix[src]
+            .iter()
+            .enumerate()
+            .filter_map(|(d, &p)| (d != src && p > 0.0).then_some(p))
+            .sum();
+        let scale = if sum > 100.0 { 100.0 / sum } else { 1.0 };
+        let mut moved = 0.0;
+        for (dst, &pct) in matrix[src].iter().enumerate() {
+            if dst != src && pct > 0.0 {
+                let delta = amt * (pct * scale / 100.0);
+                out[dst] += delta;
+                moved += delta;
+            }
+        }
+        out[src] += (amt - moved).max(0.0);
+    }
+    out
+}
+
+/// Applies PoE2 two-phase damage conversion followed by a single non-recursive
+/// gain-as-extra pass over the post-conversion vector.
+pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
+    let after_conv =
+        apply_conversion_phase(apply_conversion_phase(base, &table.skill), &table.global);
+    let mut final_base = after_conv;
+    for (src, &amt) in after_conv.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
+        for dst in 0..5 {
+            let g_pct = table.gains[src][dst] + table.gain_all_as[dst];
+            if g_pct > 0.0 {
+                final_base[if table.gain_as_cold_instead { 2 } else { dst }] +=
+                    amt * (g_pct / 100.0);
+            }
+        }
+    }
+    final_base
+}
+
+/// Expected roll over `[min, max]` with probability `luck_frac` in `[0, 1]` of rolling twice
+/// and taking the higher value (`(min + max)/2` at 0, `(min + 2*max)/3` at 1).
+pub(crate) fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
+    let (lo, hi) = (min.min(max).max(0.0), min.max(max).max(0.0));
+    (lo + hi) * 0.5 + (hi - lo) / 6.0 * luck_frac.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
+    expected_roll_prob(min, max, if lucky { 1.0 } else { 0.0 })
+}
+
+impl super::ModView<'_> {
+    /// A resistance set by Presence applies to hits, damage over time and allies.
+    /// Hit-only penetration and resistance bypass are applied by the caller.
+    pub(super) fn target_resist(
+        self,
+        enemy: Self,
+        build: &super::BuildSpec,
+        ctx: T,
+        dt: DamageType,
+    ) -> f64 {
+        use DamageType::{Cold, Fire, Lightning};
+        let resist = |kind: DamageType| {
+            let tag = T::damage_ctx(kind);
+            if self.flag(F::EnemyNoResistance, tag) {
+                return 0.;
+            }
+            let base = if kind == Lightning && self.flag(F::EnemyLightningResEqualsYours, tag) {
+                self.snap.lightning_resist
+            } else {
+                build.scenario.enemy_resists[kind.idx()]
+            };
+            base + enemy.base(K::EnemyResist, ctx | tag) + self.snap.exposures[kind.idx()]
+        };
+        if matches!(dt, Fire | Cold | Lightning) && self.flag(F::EnemyLowestElemRes, ctx) {
+            [Fire, Cold, Lightning]
+                .map(resist)
+                .into_iter()
+                .fold(f64::INFINITY, f64::min)
+        } else {
+            resist(dt)
+        }
+    }
+
+    /// Invert before penetration. A penetration floor or critical bypass can affect one roll only.
+    pub(super) fn resist_multipliers(
+        self,
+        ctx: T,
+        kind: DamageType,
+        res: f64,
+        local_pen: f64,
+    ) -> (f64, f64) {
+        if self.flag(F::IgnoreEnemyRes, ctx) {
+            return (1., 1.);
+        }
+        let elem = kind != DamageType::Chaos;
+        let pen = self.eval(K::Penetration, ctx, 0.) + local_pen;
+        let floor = if elem && self.flag(F::ElemPenBelowZero, ctx) {
+            -50.
+        } else {
+            0.
+        };
+        let chance = if elem {
+            (self.base(K::InvertResChance, ctx) / 100.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let a = apply_penetration_floor(res, pen, floor);
+        let b = apply_penetration_floor(-res, pen, floor);
+        let damage = |cap: f64| 1. - ((1. - chance) * a.min(cap) + chance * b.min(cap)) / 100.;
+        let normal = if elem && self.flag(F::IgnorePositiveElemRes, ctx) {
+            damage(0.)
+        } else {
+            damage(90.)
+        };
+        let crit = if elem && self.flag(F::CritIgnorePositiveElemRes, ctx) {
+            damage(0.)
+        } else {
+            normal
+        };
+        (normal, crit)
+    }
+
+    /// Distance affects the hit check, never the character's rating for other bonuses.
+    pub(super) fn accuracy_at_range(self, rating: f64, penalty: f64) -> f64 {
+        let t = ((self.snap.enemy_distance.unwrap_or_default() - 20.) / 70.).clamp(0., 1.);
+        rating * (1. - 0.9 * penalty * t).max(0.)
+    }
+
+    pub(super) fn accuracy_and_crit(
+        self,
+        build: &super::BuildSpec,
+        hand: &super::LocalWeaponMods,
+        ctx: super::TagMask,
+        guaranteed: bool,
+    ) -> (f64, f64) {
+        let s = self.snap;
+        let dex = if build.class_name.is_empty() && hand.accuracy == 0. {
+            0.
+        } else {
+            s.dexterity.max(0.)
+        };
+        let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
+        let rating = self.eval(K::Accuracy, ctx, base);
+        let hit = if guaranteed
+            || hand.always_hit
+            || s.has_cond(crate::ConditionKey::EnemyPinned)
+            || self.flag(F::AlwaysHit, ctx)
+        {
+            1.
+        } else {
+            let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {
+                rating
+            } else {
+                self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
+            };
+            poe2_hit_chance(at_range, s.enemy_rating(build.scenario.enemy_evasion))
+        };
+        let extra: f64 = self
+            .entries(K::AccuracyPerCritBonus, ctx)
+            .filter_map(|e| super::eval_tags(e.val, &e.tags, s))
+            .filter(|&n| n > 0.)
+            .map(|n| (rating / n).floor())
+            .sum();
+        let base = 100. + hand.crit_mult + if s.impact.diamond { 60. } else { 0. };
+        let (flat, inc, more, _) = self.agg(K::CritMult, ctx);
+        let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
+        (hit, 1. + bonus.max(0.) / 100.)
+    }
+}
+
+/// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
+fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
+    let Some(eva) = enemy_evasion.filter(|&e| e > 0.0) else {
+        return 1.0;
+    };
+    if accuracy <= 0.0 {
+        return 0.05;
+    }
+    let clamped = (accuracy * 1.25 / (accuracy + eva * 0.3)).clamp(0.05, 1.0);
+    (clamped * 100.).round() / 100.
+}
+
+/// Armour's contribution before additive reductions and the 90% cap.
+pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
+    if armour > 0.0 && hit > 0.0 {
+        armour / (armour + 10.0 * hit)
+    } else {
+        0.0
+    }
+}
+
+impl super::StatSnapshot {
+    /// Crush can push reduction below zero. Only hits get the armour term.
+    pub(super) fn enemy_pdr(&self, hit: f64) -> f64 {
+        let crush = if self.has_cond(crate::ConditionKey::EnemyCrushed) {
+            0.15
+        } else {
+            0.
+        };
+        (phys_pdr(self.enemy_armour, hit) - crush).min(0.9)
+    }
+}
+
+/// Applies PoE2 resistance penetration down to `floor` (`0.0` normally, `-50.0` with
+/// `elemental_penetration_can_go_down_to_override`).
+pub(crate) fn apply_penetration_floor(resist: f64, pen: f64, floor: f64) -> f64 {
+    let r = resist.clamp(-200.0, 90.0);
+    if r > floor {
+        (r - pen.max(0.0)).max(floor)
+    } else {
+        r
+    }
+}
+
+/// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
+#[cfg(test)]
+pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
+    apply_penetration_floor(resist, pen, 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::{BuildSpec, ScenarioInput, WeaponSpec, evaluate_pipeline};
+    use crate::rules_items::build_default_registry;
+    use crate::types::{
+        Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
+    };
+
+    fn approx(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "expected {b}, got {a}");
+    }
+
+    #[test]
+    fn hand_hit_damaging_hit_pre_mitigation_and_crit_toggle() {
+        let reg = build_default_registry().unwrap();
+        let w = WeaponSpec {
+            slot: SlotKind::WeaponMain,
+            base_phys_min: 100.0,
+            base_phys_max: 100.0,
+            base_aps: 1.0,
+            base_crit_pct: 50.0,
+            ..Default::default()
+        };
+        let slot = |id: &str, value| StatSlot {
+            stat_id: id.into(),
+            value,
+            is_local: false,
+        };
+        let b1 = BuildSpec {
+            weapons: vec![w.clone()],
+            packets: vec![SourcePacket {
+                instance_id: SourceInstanceId("mods".into()),
+                domain: SourceDomain::Passive,
+                slots: vec![
+                    slot(
+                        "active_skill_base_physical_damage_%_to_convert_to_fire",
+                        40.0,
+                    ),
+                    slot("fire_damage_+%", 50.0),
+                ],
+                provenance: Provenance::default(),
+            }],
+            scenario: ScenarioInput {
+                enemy_armour: Some(10_000.0),
+                enemy_resists: [0.0, 75.0, 0.0, 0.0, 0.0],
+                apply_crit_average: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let h1 = &evaluate_pipeline(&b1, &reg, None, vec![]).hits.hands[0].hit;
+        approx(h1.damaging_hit[0], 90.0);
+        approx(h1.damaging_hit[1], 90.0);
+        assert!(h1.avg_hit < h1.damaging_hit.iter().sum::<f64>());
+        let b2 = BuildSpec {
+            weapons: vec![w],
+            scenario: ScenarioInput {
+                enemy_armour: Some(10_000.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let h2 = &evaluate_pipeline(&b2, &reg, None, vec![]).hits.hands[0].hit;
+        approx(h2.damaging_hit[0], 100.0);
+        approx(h2.crit_chance, 0.5);
+        approx(h2.crit_mult, 2.0);
+    }
+
+    #[test]
+    fn expected_roll_lucky_and_penetration_floor() {
+        approx(expected_roll(10.0, 40.0, false), 25.0);
+        approx(expected_roll(10.0, 40.0, true), 30.0);
+        approx(apply_penetration(50.0, 20.0), 30.0);
+        approx(apply_penetration(50.0, 80.0), 0.0);
+        approx(apply_penetration(0.0, 30.0), 0.0);
+        approx(apply_penetration(-25.0, 30.0), -25.0);
+        approx(apply_penetration(120.0, 20.0), 70.0);
+        approx(apply_penetration(50.0, -10.0), 50.0);
+    }
+}

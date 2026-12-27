@@ -1,0 +1,373 @@
+import { useLayoutEffect, useState, type ReactNode } from "react";
+import { Button as Action } from "@ui-sdk/react/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Toggle } from "@ui-sdk/react/toggle";
+import { AlertTriangleIcon, ChevronRightIcon, RefreshCwIcon, StarIcon } from "lucide-react";
+import { ArtSprite } from "../../components/shared/ArtSprite";
+import { Button } from "../../components/ui/Button";
+import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
+import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { enabledActiveGem } from "../../engine/skillGroups";
+import { METRIC_IDS, type MetricId } from "../../engine/types";
+import { useI18n } from "../../i18n";
+import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
+
+const AILMENTS = ["ignite_dps", "bleed_dps", "poison_dps", "shock_effect"] as const;
+const POOL_COLORS: Partial<Record<MetricId, string>> = {
+  max_life: "text-[var(--color-life)]",
+  max_es: "text-[var(--color-es)]",
+  max_mana: "text-[var(--color-mana)]",
+};
+
+function SkillControls() {
+  const { t } = useI18n();
+  const manifest = useArtManifest();
+  const {
+    build, catalog, localizeSkill, skillGroups, activeSkillGroupId, selectSkillGroup,
+    enemyTier, setEnemyTier, setActiveRoute,
+  } = useBuild();
+  const activeSkillId = build.skill_level?.[0];
+  const baseId = activeSkillId ? catalog?.skillById.get(activeSkillId)?.base_id : undefined;
+  const activeSkillSprite = resolveSkillSprite(manifest, activeSkillId, baseId);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        {activeSkillSprite ? (
+          <ArtSprite
+            manifest={manifest}
+            frame={activeSkillSprite}
+            size={28}
+            className="shrink-0 rounded-app-sm border border-border bg-bg"
+          />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] text-muted leading-none mb-1">
+            {t("results.calcSkillLabel")}
+          </div>
+          {skillGroups.length > 1 ? (
+            <select
+              aria-label={t("results.calcSkillLabel")}
+              value={activeSkillGroupId ?? ""}
+              onChange={(e) => selectSkillGroup(e.target.value)}
+              className="w-full h-7 rounded-app-sm border border-border bg-bg/70 px-1.5 text-xs font-medium text-fg focus:border-primary truncate cursor-pointer"
+            >
+              {!activeSkillGroupId && <option value="">{t("overview.diagNoSkill")}</option>}
+              {skillGroups.map((g) => {
+                const mainGem = enabledActiveGem(g, catalog) ?? g.gems[0];
+                const name = mainGem?.skillId
+                  ? localizeSkill(mainGem.skillId)
+                  : mainGem?.nameSpec || g.label || g.id;
+                return (
+                  <option key={g.id} value={g.id} disabled={!g.enabled}>
+                    {name}
+                  </option>
+                );
+              })}
+            </select>
+          ) : (
+            <Action
+              onClick={() => setActiveRoute("skills")}
+              className="text-xs font-semibold text-fg hover:text-primary truncate block max-w-full text-left cursor-pointer"
+            >
+              {activeSkillId
+                ? `${localizeSkill(activeSkillId)} Lv.${build.skill_level?.[1] ?? 20}`
+                : t("overview.diagNoSkill")}
+            </Action>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted">{t("enemyTier.label")}</span>
+        <select
+          aria-label={t("enemyTier.label")}
+          value={enemyTier}
+          onChange={(e) => setEnemyTier(e.target.value as EnemyTierId)}
+          className="h-8 min-w-0 rounded-app-sm border border-border bg-bg/70 px-2 text-[11px] font-medium text-fg focus:border-primary cursor-pointer"
+        >
+          {enemyTier === "custom" && <option value="custom" disabled>{t("enemyTier.custom")}</option>}
+          {ENEMY_TIERS.map((tier) => (
+            <option key={tier} value={tier}>
+              {t(`enemyTier.${tier}`)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+function RailSection({ title, defaultOpen = true, children }: {
+  title: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible defaultOpen={defaultOpen} className="border-t border-border pt-1.5">
+      <CollapsibleTrigger className="group w-full flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-fg py-1 cursor-pointer">
+        {title}
+        <ChevronRightIcon className="size-3.5 transition-transform group-data-open:rotate-90" aria-hidden="true" />
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="divide-y divide-border/40">{children}</CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+export function MetricPin({ metric }: { metric: MetricId }) {
+  const { t } = useI18n();
+  const { pinnedMetrics, togglePinMetric } = useBuild();
+  const pinned = pinnedMetrics.includes(metric);
+  return (
+    <Toggle
+      aria-label={t("results.pinMetricAria", { metric: t(`metric.${metric}`) })}
+      pressed={pinned}
+      onPressedChange={() => togglePinMetric(metric)}
+      className="grid place-items-center -ml-1 size-6 shrink-0 rounded-app-sm cursor-pointer text-muted pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-primary data-pressed:text-primary data-pressed:opacity-100 transition-[color,opacity]"
+    >
+      <StarIcon className="size-3.5" fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
+    </Toggle>
+  );
+}
+
+export function ResultsRail() {
+  const { t, locale } = useI18n();
+  const {
+    activeRoute, setActiveRoute, hasContent, build,
+    evalReport: report, evalError, runEval,
+    baseline, pinnedMetrics, recentDeltas,
+    engineLabel, healthState, refreshHealth, lastEvalMs,
+  } = useBuild();
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const reset = () => setOpen(wide.matches);
+    reset();
+    wide.addEventListener("change", reset);
+    return () => wide.removeEventListener("change", reset);
+  }, [activeRoute]);
+
+  const metrics = report?.metrics ?? {};
+  const hero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0
+    ? "minion_dps" : "combined_dps";
+  const gate = report?.coverage_gate;
+  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const complete = report?.complete && !issues;
+  const status = evalError ? (
+    <span className="text-negative">{t("results.errorTitle")}</span>
+  ) : !report ? (
+    <span className="text-primary">{t("results.evaluating")}</span>
+  ) : complete ? (
+    <span className="text-positive">{t("topbar.coverageComplete")}</span>
+  ) : (
+    <span className="text-warning">{t("topbar.coverageIncomplete", { count: issues })}</span>
+  );
+  const resistances = ([
+    ["fire_res", locale === "en" ? "F" : "火", "text-[var(--color-fire)]", 75],
+    ["cold_res", locale === "en" ? "C" : "冰", "text-[var(--color-cold)]", 75],
+    ["lightning_res", locale === "en" ? "L" : locale === "zh-TW" ? "電" : "电", "text-[var(--color-lightning)]", 75],
+    ["chaos_res", locale === "en" ? "Ch" : "混", "text-[var(--color-chaos)]", 0],
+  ] as const).map(([id, short, color, cap]) => ({
+    id, short, color, low: metrics[id] !== undefined && metrics[id] < cap,
+  }));
+  const alertCount = report
+    ? Number(!build.skill_level?.[0]) + Number(!complete) +
+      resistances.filter((res) => res.low).length
+    : 0;
+  const pinned = METRIC_IDS.filter((metric) => pinnedMetrics.includes(metric));
+
+  function delta(metric: MetricId, percent = false) {
+    const value = metrics[metric];
+    if (value === undefined) return null;
+    const base = baseline?.metrics[metric];
+    if (baseline && base === undefined) return null;
+    const change = base === undefined ? recentDeltas[metric] : value - base;
+    if (change === undefined || Math.abs(change) <= 1e-4) return null;
+    return (
+      <span className={change > 0 ? "text-positive" : "text-negative"}>
+        {formatDelta(change, metric)}
+        {percent && base !== undefined && base > 0 ? ` (${formatPct(100 * change / base)})` : ""}
+      </span>
+    );
+  }
+
+  function rows(ids: readonly MetricId[], summary = false) {
+    return ids.map((metric) => {
+      const label = t(`metric.${metric}`);
+      const color = POOL_COLORS[metric];
+      return (
+        <div key={metric} className="group flex items-center gap-1 min-h-7 text-xs">
+          {!summary && <MetricPin metric={metric} />}
+          <span title={label} className={`min-w-0 flex-1 truncate ${color ?? "text-fg-subtle"}`}>{label}</span>
+          <span className="text-[11px] font-medium tabular-nums">{delta(metric)}</span>
+          <span className={`font-semibold tabular-nums ${color ?? "text-fg"}`}>
+            {formatMetricValue(metric, metrics[metric])}
+          </span>
+        </div>
+      );
+    });
+  }
+
+  const details = open && hasContent && !evalError && (
+    <div aria-busy={!report} className="space-y-3">
+      {pinned.length > 0 && (
+        <RailSection title={t("results.pinnedMetrics")}>{rows(pinned, true)}</RailSection>
+      )}
+      <div className="border-t border-border pt-2 divide-y divide-border/40">
+        {rows(["max_life", "max_es", "max_mana", "ehp", "worst_max_hit"])}
+      </div>
+
+      <div className="border-t border-border pt-2.5 grid grid-cols-4 gap-1.5 text-center">
+        {resistances.map(({ id, short, color, low }) => (
+          <div
+            key={id}
+            title={t(`metric.${id}`)}
+            className={`rounded-app-sm border py-1 ${
+              low ? "border-warning/40 bg-warning-bg/35" : "border-border/70 bg-bg/50"
+            }`}
+          >
+            <div className={`text-[10px] font-medium leading-none ${color}`}>
+              <span aria-hidden="true">{short}</span>
+              <span className="sr-only">{t(`metric.${id}`)}</span>
+            </div>
+            <div className="text-xs font-semibold text-fg tabular-nums mt-1">
+              {formatMetricValue(id, metrics[id])}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <RailSection title={t("results.combatBreakdown")}>
+        {rows(["combined_aps", "main_hand_avg_hit", "crit_chance", "crit_mult", "projectile_count"])}
+      </RailSection>
+      <RailSection title={t("results.ailmentsGroup")} defaultOpen={AILMENTS.some((id) => (metrics[id] ?? 0) > 0)}>
+        {rows(AILMENTS)}
+      </RailSection>
+      <RailSection title={t("results.defences")}>
+        {rows([
+          "armour", "evasion", "evade_chance", "block_chance", "spirit",
+          "movement_speed", "life_regen", "mana_regen", "phys_max_hit",
+        ])}
+      </RailSection>
+      {(build.active_minion || (metrics.minion_dps ?? 0) > 0) && (
+        <RailSection title={t("results.minions")}>
+          {rows(["minion_dps", "minion_max_life", "minion_aps", "minion_elem_resist"])}
+        </RailSection>
+      )}
+    </div>
+  );
+
+  return (
+    <Collapsible
+      render={<aside aria-label={t("results.title")} />}
+      open={open}
+      onOpenChange={setOpen}
+      className="border-b lg:border-b-0 lg:border-r border-border bg-surface lg:h-full"
+    >
+      <CollapsibleTrigger className="group lg:hidden w-full flex items-center gap-2 px-3 py-2.5 text-xs text-fg-subtle cursor-pointer">
+        <ChevronRightIcon className="size-4 shrink-0 transition-transform group-data-open:rotate-90" aria-hidden="true" />
+        <span className={hasContent && report ? "sr-only sm:not-sr-only" : "font-semibold"}>
+          {t("results.title")}
+        </span>
+        {hasContent && report && (
+          <span className="font-semibold text-primary tabular-nums">
+            {t(`metric.${hero}`)} {formatMetricValue(hero, metrics[hero])}
+          </span>
+        )}
+        <span role="status" className="ml-auto text-[11px]">{hasContent ? status : engineLabel}</span>
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="flex flex-col lg:h-full">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-lg:max-h-[60dvh] px-3.5 py-3.5 space-y-3">
+          {!hasContent ? (
+            <>
+              <div className="hidden lg:block text-xs font-semibold text-fg-subtle">{t("results.title")}</div>
+              <p className="text-xs text-muted leading-relaxed">{t("results.emptyPrompt")}</p>
+              <Action
+                onClick={() => setActiveRoute("build")}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline cursor-pointer"
+              >
+                {t("results.emptyLink")}
+                <ChevronRightIcon className="size-3.5" aria-hidden="true" />
+              </Action>
+            </>
+          ) : (
+            <>
+              <SkillControls />
+              {alertCount > 0 && (
+                <Action
+                  onClick={() => setActiveRoute("overview")}
+                  className="w-full flex items-center gap-2 rounded-app-sm border border-warning/35 bg-warning-bg/70 px-2.5 py-2 text-left hover:border-warning cursor-pointer transition-colors"
+                >
+                  <AlertTriangleIcon className="size-3.5 text-warning shrink-0" aria-hidden="true" />
+                  <span className="flex-1 text-xs font-semibold text-warning">
+                    {t("results.alertsLink", { count: alertCount })}
+                    <span className="block text-[11px] font-normal text-fg-subtle">{t("results.alertsSub")}</span>
+                  </span>
+                  <ChevronRightIcon className="size-3.5 text-warning shrink-0" aria-hidden="true" />
+                </Action>
+              )}
+              {evalError ? (
+                <div role="alert" className="rounded-app-sm border border-negative/40 bg-negative-bg p-2.5 space-y-2">
+                  <div className="text-xs font-semibold text-negative">{t("results.errorTitle")}</div>
+                  <p className="text-[11px] text-fg-subtle wrap-anywhere">{evalError}</p>
+                  <Button size="sm" variant="outline" onClick={runEval}>
+                    <RefreshCwIcon className="size-3" aria-hidden="true" />
+                    {t("results.retry")}
+                  </Button>
+                </div>
+              ) : (
+                <div className="border-t border-border pt-3">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                    <span>{t(`metric.${hero}`)}</span>
+                    <span role="status">{status}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-baseline justify-between gap-1 text-xs font-semibold tabular-nums">
+                    <span className="text-[1.65rem] font-bold leading-none tracking-tight text-primary">
+                      {formatMetricValue(hero, metrics[hero])}
+                    </span>
+                    {delta(hero, true)}
+                  </div>
+                  {baseline && (
+                    <p className="mt-1 truncate text-[11px] text-muted" title={baseline.label}>
+                      {t("results.vsBaseline", { label: baseline.label })}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {details}
+            </>
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-border px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-muted">
+          {healthState.status === "offline" ? (
+            <Action
+              className="inline-flex items-center gap-1 text-negative hover:underline cursor-pointer"
+              title={healthState.error}
+              onClick={() => refreshHealth()}
+            >
+              <RefreshCwIcon className="size-3" aria-hidden="true" />
+              {engineLabel} · {t("results.retry")}
+            </Action>
+          ) : (
+            <span className="truncate tabular-nums">
+              {engineLabel}
+              {healthState.status === "online" && healthState.info.pack &&
+                ` · ${t("topbar.packLabel", { pack: healthState.info.pack })}`}
+              {report && lastEvalMs !== null && ` · ${lastEvalMs}ms`}
+            </span>
+          )}
+          {hasContent && (
+            <Action
+              onClick={() => setActiveRoute("calcs")}
+              className="ml-auto text-primary hover:underline shrink-0 cursor-pointer font-medium"
+            >
+              {t("nav.calcs")} ›
+            </Action>
+          )}
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}

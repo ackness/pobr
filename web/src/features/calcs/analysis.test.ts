@@ -1,0 +1,264 @@
+import { expect, mock, test } from "bun:test";
+import { applySkillGroupToBuild } from "../../engine/skillGroups";
+import { createBlankBuild } from "../../engine/presets";
+import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
+import type { BuildSpec, EvalReport, SimulationPatch } from "../../engine/types";
+import type { BuildStageEntry } from "../../engine/workspaceStore";
+import { ablate, inspectSources } from "./attribution";
+import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
+
+const gem = {
+  skillId: "First",
+  nameSpec: "",
+  level: 19,
+  quality: 17,
+  enabled: true,
+  statSetIndex: 2,
+  isSupport: false,
+};
+const group: ParsedSkillGroup = {
+  id: "A",
+  label: "",
+  enabled: true,
+  mainActiveSkill: 1,
+  includeInFullDps: true,
+  gems: [gem],
+};
+const signal = new AbortController().signal;
+
+test("Full DPS only includes skills available on the current weapon set", () => {
+  const groups = [
+    { ...group, sets: [true, false, false] },
+    { ...group, id: "B", sets: [false, true, false] },
+    { ...group, id: "C" },
+  ] satisfies ParsedSkillGroup[];
+  for (const [set, expected] of [[1, ["A", "C"]], [2, ["B", "C"]], [3, ["C"]]] as const) {
+    expect(damageGroups(groups, null, set).map((g) => g.group.id), `weapon set ${set}`).toEqual(expected);
+  }
+});
+
+test("Full DPS batches selected groups once, preserves gem settings and respects engine metric order and coverage", async () => {
+  const groups = damageGroups(
+    [
+      group,
+      { ...group, id: "off", enabled: false },
+      { ...group, id: "disabled", gems: [{ ...gem, enabled: false }] },
+      { ...group, id: "unchecked", includeInFullDps: false },
+      {
+        ...group,
+        id: "B",
+        mainActiveSkill: 2,
+        gems: [
+          gem,
+          { ...gem, skillId: "Second", level: 21 },
+          { ...gem, skillId: "S", isSupport: true, level: 3 },
+          { ...gem, skillId: "T", isSupport: true, enabled: false },
+        ],
+      },
+      { ...group, id: "aura", gems: [{ ...gem, skillId: "Aura" }] },
+    ],
+    { skillById: new Map([["Aura", { types: ["Aura"], is_buff: true }]]) },
+  );
+  expect(groups.map((g) => g.group.id)).toEqual(["A", "unchecked", "B"]);
+  const batch = mock(async () => ({
+    metric_ids: DPS_COLUMNS.toReversed(),
+    values: [205.5, 4, 3, 2, 100, 91.25, 0, 0, 1, 80],
+    complete: [true, false],
+    unsupported_counts: [0, 2],
+  }));
+  const result = await fullDps(createBlankBuild(), groups, batch, signal);
+  expect(batch).toHaveBeenCalledTimes(1);
+  expect(batch.mock.calls[0][0]).toMatchObject([
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["First", 19],
+        skill_quality: 17,
+        skill_set_index: 2,
+        linked_supports: [],
+      },
+    ],
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["Second", 21],
+        linked_supports: ["S"],
+        linked_support_levels: [["S", 3]],
+      },
+    ],
+  ]);
+  expect(result).toEqual({
+    rows: [
+      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0 },
+      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2 },
+    ],
+    total: 296.75,
+    complete: false,
+  });
+});
+
+test("no selection, missing batch API and malformed rows never produce a zero or partial sum", async () => {
+  const batch = mock(async () => null);
+  const build = createBlankBuild();
+  expect(await fullDps(build, [], batch, signal)).toBeNull();
+  expect(batch).not.toHaveBeenCalled();
+  const groups = damageGroups([group], null);
+  expect(await fullDps(build, groups, batch, signal)).toBeNull();
+  expect(await fullDps(build, groups, async () => ({
+    metric_ids: [...DPS_COLUMNS],
+    values: [1],
+    complete: [true],
+    unsupported_counts: [0],
+  }), signal)).toBeNull();
+});
+
+const stat = { stat_id: "life", value: 27, is_local: false };
+const packet = (instance_id: string) => ({
+  instance_id,
+  domain: { kind: "item" },
+  slots: [stat],
+  provenance: { entity_id: "x", origin: "authored" },
+});
+const report: EvalReport = {
+  complete: false,
+  metrics: { combined_dps: 333, max_life: 500 },
+  coverage_gate: {
+    modeled_slots: 4,
+    no_combat_slots: 0,
+    ambiguous: [],
+    unsupported: ([
+      ["import_item_18_3", "unmatched line", 0, "unmatched_item_line"],
+      ["buff_support:Buff:S", "life", 27, "unmodeled_buff_support"],
+      ["wg_item:1:Ring:unm:1", "missing", 0, "unmatched_item_line"],
+      ["scenario", "threshold", 0, "invalid"],
+    ] as const).map(([instance_id, stat_id, value, reason]) => ({ instance_id, stat_id, value, reason })),
+  },
+  active_skill_stats: {},
+  trigger_rates: {},
+  source_stats: Object.fromEntries(
+    [
+      "import_item_18_2",
+      "implicit:1:Ring:base",
+      "passive:7:node",
+      "passive:8:anoint",
+      "linked_support:0:S",
+      "buff_support:Buff:S",
+      "jewel",
+    ].map((id) => [id, [stat]]),
+  ),
+};
+
+type Bindings = Pick<BuildStageEntry, "slotItemIds" | "jewelSocketItemIds">;
+
+function inspectBuild(
+  build: Partial<BuildSpec>,
+  { slotItemIds = {}, jewelSocketItemIds = {} }: Bindings = {},
+  evaluation = report,
+) {
+  return inspectSources({
+    catalog: null, slotItemIds, slotItemTexts: {}, jewelSocketItemIds,
+    build: { ...createBlankBuild(), ...build },
+  }, evaluation);
+}
+
+test("a reflected line belongs to the mirror for attribution", () => {
+  const marker = "import_item_19_1";
+  const original = "import_item_18_2";
+  const copy = packet(original + "_reflected");
+  const reflected = { ...copy, provenance: { ...copy.provenance, reflection: [marker, original] } };
+  const { byInstance } = inspectBuild(
+    { packets: [packet(original), packet(marker), reflected] },
+    { slotItemIds: { ring1: "18", ring2: "19" } },
+  );
+  expect(byInstance.get(copy.instance_id)?.id).toBe("ring2");
+  expect(byInstance.get(original)?.id).toBe("ring1");
+});
+
+test("a single Ring 2 keeps its implicit and item packet in one probe", () => {
+  const { sources } = inspectBuild(
+    { equipped_bases: [["jewellery", "/Rings/B"]], packets: [packet("import_item_18_2")] },
+    { slotItemIds: { ring2: "18" } },
+    { ...report, source_stats: { "implicit:0:Ring:base": [stat] } },
+  );
+  expect(sources.filter((s) => s.category === "gear")).toMatchObject([{
+    id: "ring2", patches: [{ op: "unequip_base_at", index: 0 }, { op: "remove_packet", instance_id: "import_item_18_2" }],
+  }]);
+});
+
+test("Full DPS selects the requested granted effect without reusing the parent gem's stats", () => {
+  const granted = { ...group, mainActiveSkill: 3, gems: [gem, { ...gem, skillId: "S", isSupport: true }] };
+  const catalog = { skillById: new Map([["S", { additional_granted_effects: ["A", "B"] }]]) };
+  expect(damageGroups([granted], catalog)[0].gem).toMatchObject({
+    skillId: "B", level: 19, quality: 0, statSetIndex: 0,
+  });
+  const b = applySkillGroupToBuild(createBlankBuild(), granted, catalog);
+  expect(b).toMatchObject({ skill_level: ["B", 19], skill_parent: "First", skill_quality: 0 });
+  expect(applySkillGroupToBuild(b, group, null).skill_parent).toBeUndefined();
+  expect(damageGroups([{ ...granted, mainActiveSkill: 4 }], catalog)).toEqual([]);
+});
+
+test("source probes isolate sibling rings, preserve occupied sockets and preserve signed deltas in one batch", async () => {
+  const { sources, byInstance } = inspectBuild({
+    equipped_bases: [["jewellery", "/Rings/A"], ["jewellery", "/Rings/B"]],
+    packets: [packet("import_item_18_2"), packet("wg_item:1:Ring:local"), packet("wg_spirit:1:Ring")],
+    allocated_passives: [7, 42],
+    socketed_jewels: [[42, [packet("jewel")]]],
+    socketed_jewel_anoints: [[42, [8]]],
+    linked_supports: ["S"],
+    active_buffs: [["Buff", 20]],
+    active_buff_supports: [["Buff", "S"]],
+  }, {
+    slotItemIds: { ring1: "18", ring2: "wg_eq_2" },
+    jewelSocketItemIds: { 42: "17" },
+  });
+  const ring1 = byInstance.get("import_item_18_3")!;
+  expect(ring1.id).toBe("ring1");
+  expect(ring1.patches).toEqual([
+    { op: "unequip_base_at", index: 0 },
+    { op: "remove_packet", instance_id: "import_item_18_2" },
+  ]);
+  const ring2 = byInstance.get("wg_item:1:Ring:unm:1")!;
+  expect(ring2).toBe(byInstance.get("implicit:1:Ring:base"));
+  expect(ring2.patches).toEqual([
+    { op: "unequip_base_at", index: 1 },
+    { op: "remove_packet", instance_id: "wg_item:1:Ring:local" },
+    { op: "remove_packet", instance_id: "wg_spirit:1:Ring" },
+  ]);
+  expect(byInstance.get("passive:7:node")?.patches).toEqual([
+    { op: "deallocate_passive", graph_id: 7 },
+  ]);
+  expect(byInstance.get("passive:8:anoint")).toBe(byInstance.get("jewel"));
+  expect(byInstance.get("jewel")?.patches).toEqual([{ op: "remove_jewel", graph_id: 42 }]);
+  expect(byInstance.get("linked_support:0:S")?.patches).toEqual([
+    { op: "remove_linked_support", id: "S" },
+  ]);
+  const buff = byInstance.get("buff_support:Buff:S")!;
+  expect(buff.stats).toHaveLength(1);
+  expect(buff.stats[0].reason).toBe("unmodeled_buff_support");
+  expect(buff.patches).toEqual([{ op: "remove_buff", id: "Buff" }]);
+  const preview = mock(async (patches: SimulationPatch[][]) => ({
+    metric_ids: ["max_life", "combined_dps"],
+    values: patches.flatMap((p) => [p === ring1.patches ? 473 : 500, 333]),
+    complete: patches.map(() => true),
+  }));
+  const result = await ablate(sources, report, preview, signal);
+  const probes = sources.filter((s) => s.patches.length).map((s) => s.patches);
+  expect(probes).toHaveLength(6);
+  expect(probes).toContain(ring1.patches);
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(preview).toHaveBeenCalledWith(probes, ["combined_dps", "max_life"], signal);
+  expect(result.get(ring1)?.deltas.max_life).toBe(-27);
+  expect(result.get(ring1)?.complete).toBe(false);
+  expect(result.has(byInstance.get("scenario")!)).toBe(false);
+});
+
+test("cancelling attribution rejects a late batch", async () => {
+  const controller = new AbortController();
+  const { sources } = inspectBuild({ linked_supports: ["A", "B"] });
+  const preview = mock(async () => {
+    controller.abort();
+    return { complete: false, deltas: [], coverage_gate: report.coverage_gate };
+  });
+  await expect(ablate(sources, report, preview, controller.signal)).rejects.toThrow();
+  expect(preview).toHaveBeenCalledTimes(1);
+});

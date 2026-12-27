@@ -1,8 +1,27 @@
 # Changelog
 
-Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.win), its standalone WASM package and the `pobr` CLI. Each release lists its pull requests. The same text is the release's notes on [GitHub Releases](https://github.com/ackness/pobr/releases).
+See [GitHub Releases](https://github.com/ackness/pobr/releases) for published binaries and [RELEASING.md](RELEASING.md) for the release process.
 
-Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-application-release-and-deployment).
+## [Unreleased]
+
+### Breaking changes
+
+- Use the matching v0.2 CLI, WASM and data archives together. The former data directory, installer, live-market CLI, checkpoint commands and standalone solvers are outside this release. Keep a v0.1.14 installation if you rely on those commands.
+- Back up existing workspaces and keep the original PoB2 codes. Reimport a copy into the new editor. Check weapon sets, skills and encounter inputs before trusting results. Older browser storage and private pack formats have no guaranteed migration path.
+- 请配套使用同一版本的 CLI、WASM 和数据包。新版本不提供旧数据目录、安装脚本、实时市集命令、检查点命令和独立求解器。依赖这些功能的用户请保留 v0.1.14。
+- 升级前请备份工作区，保留原始 PoB2 代码。建议用副本重新导入，核对武器组、技能和战斗条件。旧浏览器存储与内部数据包不保证能直接迁移。
+
+### Changed
+
+- The browser workbench and CLI share one Rust evaluator and planner. Compare gear, plan passive routes and inspect unresolved mechanics through the coverage report. Local WASM is the default.
+- In a private 100-build check, 64 saves had positive Combined DPS. The median absolute relative difference was 15.61% and 20 were within 5%. All 100 had unresolved inputs. This comparison measures agreement with the saves, not in-game accuracy.
+- 浏览器工作台和 CLI 共用 Rust 计算与规划逻辑，可以比较装备、规划天赋路线，并查看未能计算的机制。网页默认在本地计算。
+- 在 100 份私有构筑中，64 份存档记录了正数综合 DPS。与存档相比，绝对相对偏差的中位数为 15.61%，其中 20 份在 5% 以内。100 份构筑都有未解决的输入。这些数值反映与存档的一致程度，不能当作游戏内准确率。
+
+### Data
+
+- Rebuild from the locked international PoE 2 patch `1.0.1.2.2`, game pack schema 18, locale schema 2 and a matching art atlas. English, Simplified Chinese and Traditional Chinese share the same native IDs.
+- 数据来自锁定的国际服 `1.0.1.2.2` 补丁，游戏包格式为 18，语言包格式为 2，图集与补丁配套。英文、简体中文和繁体中文共用原生标识符。
 
 ## [0.1.14] - 2026-12-25
 

@@ -1,0 +1,276 @@
+//! Atomic stat tuples for a single skill use. Absent parameters leave the family unbound.
+use std::collections::BTreeMap;
+
+use crate::StatSlot;
+use crate::calc::{ModView, StatSnapshot};
+use crate::rules::{
+    BindingRegistry, ConditionKey, EffectOp, ModKey as K, PluginId as P, ScenarioVar as V, StageId,
+    TagMask as T,
+};
+
+// These native offsets describe events within a use. They do not set repeat speed.
+pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
+    use crate::UnitKind::{Decimetres, Flat, Milliseconds, PercentPoints};
+    Some(match id {
+        "infernal_cry_explosion_delay_ms" => ("combust_delay_seconds", Milliseconds),
+        "base_warcry_echo_X_times" => ("warcry_echoes", Flat),
+        "warcry_echo_delay_ms_from_support" => ("warcry_echo_delay_seconds", Milliseconds),
+        "warcry_echo_area_of_effect_+%_final_per_repeat" => {
+            ("echo_area_per_repeat_pct", PercentPoints)
+        }
+        "skill_unusable_until_moved_X_distance" => ("reuse_distance_m", Decimetres),
+        "warcry_bypass_cooldown_spending_X_rage_instead_of_endurance_charge" => {
+            ("cooldown_bypass_rage", Flat)
+        }
+        "wall_expand_delay_ms" => ("wall_step_seconds", Milliseconds),
+        "slice_delay_ms" => ("slice_delay_seconds", Milliseconds),
+        "comet_fall_time_ms" => ("impact_delay_seconds", Milliseconds),
+        "aftershock_delay_ms" => ("aftershock_delay_seconds", Milliseconds),
+        "base_melee_dash_range" => ("base_dash_range_m", Decimetres),
+        "range_backflip_conditional_distance" => ("backstep_range_m", Decimetres),
+        _ => return None,
+    })
+}
+
+pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> {
+    let mut group = |id, fields: &[&str]| {
+        reg.register_multi(
+            fields.iter().map(|s| s.to_string()).collect(),
+            vec![EffectOp::Plugin {
+                id,
+                stage: StageId::PostPools,
+            }],
+        )
+    };
+    group(
+        P::FrenzyStrikes,
+        &[
+            "active_skill_requires_X_frenzy_charges",
+            "eviscerate_number_of_flickers_per_frenzy_charges_consumed",
+            "eviscerate_attack_speed_+%_final_while_flickering",
+            "skill_kill_zone_damage_+%_final_per_flicker",
+            "eviscerate_additional_flickers_from_normal_kills",
+            "eviscerate_additional_flickers_from_magic_kills",
+            "eviscerate_additional_flickers_from_rare_and_unique_kills",
+            "eviscerate_base_zone_radius",
+            "eviscerate_radius_+%_per_kill",
+            "eviscerate_radius_+%_per_kill_maximum",
+            "cannot_gain_frenzy_charges_during_skill",
+            "killing_blows_will_slice_enemies",
+        ],
+    )?;
+    group(
+        P::PowerStrikes,
+        &[
+            "flicker_strike_additional_flickers_from_power_charges",
+            "flicker_strike_repeat_attack_speed_+%_final",
+            "cannot_gain_power_charges_during_skill",
+        ],
+    )?;
+    group(
+        P::FlameStrikes,
+        &[
+            "passions_rebuke_base_flicker_count",
+            "passions_rebuke_extra_flickers_per_sacrificial_flame_stack",
+            "flicker_strike_repeat_attack_speed_+%_final",
+            "damage_+%_final_per_sacrificial_flame_stack",
+            "take_x_fire_damage_per_sacrificial_flame_stack_on_skill_use",
+            "gain_1_sacrificial_flame_on_skill_use",
+        ],
+    )?;
+    group(
+        P::Wave,
+        &[
+            "sunder_wave_radius_+_per_step",
+            "sunder_wave_max_steps",
+            "sunder_shockwave_limit_per_cascade",
+        ],
+    )?;
+    group(
+        P::ShieldWall,
+        &[
+            "is_shield_barricade_segment",
+            "shield_wall_maximum_life",
+            "base_number_of_shield_walls_allowed",
+            "wall_maximum_length",
+            "shield_wall_damage_+%_final_for_first_500_ms_when_not_killed_by_self",
+        ],
+    )
+}
+
+/// Fixed-size arrays are checked at the binding boundary, before any modifiers apply.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Action {
+    Frenzy([f64; 12]),
+    Power([f64; 3]),
+    Flame([f64; 6]),
+    Wall([f64; 5]),
+    Wave([f64; 3]),
+}
+
+impl Action {
+    pub fn bind(id: P, slots: &[StatSlot]) -> Option<Self> {
+        fn values<const N: usize>(slots: &[StatSlot]) -> Option<[f64; N]> {
+            Some(
+                <&[StatSlot; N]>::try_from(slots)
+                    .ok()?
+                    .each_ref()
+                    .map(|s| s.value),
+            )
+        }
+        let action = match id {
+            P::FrenzyStrikes => Self::Frenzy(values(slots)?),
+            P::PowerStrikes => Self::Power(values(slots)?),
+            P::FlameStrikes => Self::Flame(values(slots)?),
+            P::Wave => Self::Wave(values(slots)?),
+            P::ShieldWall => Self::Wall(values(slots)?),
+            P::DarkEffigyTargetCount => return None,
+        };
+        // Require the charge locks, dismemberment and wall segment flags.
+        match action {
+            Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
+            Self::Power([per, _, 1.]) if per > 0. => Some(action),
+            Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
+                Some(action)
+            }
+            Self::Wave([_, steps, limit]) if steps >= 1. && limit > 0. => Some(action),
+            Self::Wall([1., ..]) => Some(action),
+            _ => None,
+        }
+    }
+
+    pub fn charges(self) -> T {
+        match self {
+            Self::Frenzy(_) => T::FRENZY,
+            Self::Power(_) => T::POWER,
+            Self::Wall(_) | Self::Wave(_) | Self::Flame(_) => T::NONE,
+        }
+    }
+}
+
+pub(crate) struct SkillUse {
+    pub speed: f64,
+    pub damage: f64,
+    strikes: f64,
+    stats: BTreeMap<String, f64>,
+}
+
+impl SkillUse {
+    pub fn new(
+        action: Option<Action>,
+        params: &BTreeMap<String, (f64, crate::StatOrigin)>,
+        p: ModView<'_>,
+        s: &StatSnapshot,
+        ctx: T,
+    ) -> Self {
+        let mut out = Self {
+            speed: 1.,
+            damage: 1.,
+            strikes: 0.,
+            stats: BTreeMap::new(),
+        };
+        let mut put = |id: &str, v: f64| {
+            out.stats.insert(id.to_owned(), v);
+        };
+        for (id, &(v, _)) in params {
+            if let Some((name, unit)) = detail(id) {
+                put(name, unit.normalize(v));
+            }
+        }
+        if ctx.matches(T::FISSURE, T::NONE) {
+            let count = p.base(K::BaseFissures, ctx).max(1.)
+                + p.base(K::ExtraFissures, ctx)
+                + p.base(K::FissureChance, ctx).max(0.) / 100.;
+            put("fissures_per_use", count.max(0.));
+            let branches = p.base(K::FissureBranches, ctx);
+            if branches > 0. {
+                put("extra_branches_per_fissure", branches / 100.);
+            }
+        }
+        let Some(action) = action else { return out };
+        let count = |var| s.var(var).max(0.).floor();
+        let (charges, double, left) = p.charge_use(action.charges());
+        // One normal-speed action is either a windup or the initial hit.
+        let (first, extra, per, speed, step) = match action {
+            Action::Frenzy([min, per, speed, step, n, m, r, radius, growth, cap, _, _]) => {
+                if charges < min {
+                    out.speed = 0.;
+                    out.damage = 0.;
+                    put("frenzy_charges_needed", min - charges);
+                    return out;
+                }
+                let [normal, magic, rare] = [
+                    V::NormalKillsDuringSkill,
+                    V::MagicKillsDuringSkill,
+                    V::RareOrUniqueKillsDuringSkill,
+                ]
+                .map(count);
+                let kills = normal + magic + rare;
+                let scale = 1. + (growth * kills).min(cap) / 100.;
+                put(
+                    "zone_radius_m",
+                    radius * scale * p.mult(K::AreaOfEffect, ctx).sqrt() / 10.,
+                );
+                put("dismembered", kills);
+                (0., normal * n + magic * m + rare * r, per, speed, step)
+            }
+            Action::Power([per, speed, _]) => (1., 0., per, speed, 0.),
+            Action::Flame([base, per, speed, bonus, taken, _]) => {
+                let flames = count(V::SacrificialFlames);
+                put("fire_self_hit", taken * flames);
+                out.damage += bonus * flames / 100.;
+                (1., base - 1. + per * flames, 0., speed, 0.)
+            }
+            Action::Wave([growth, steps, sources]) => {
+                let area = p.mult(K::AreaOfEffect, ctx);
+                if let Some(&(base, _)) = params.get("active_skill_base_area_of_effect_radius") {
+                    let last = base + (steps - 1.) * growth;
+                    put("last_wave_length_m", crate::calc::area_radius(last, area));
+                }
+                put("wave_steps", steps);
+                put("max_shockwaves_per_wave", sources);
+                return out;
+            }
+            Action::Wall([_, life, limit, length, early]) => {
+                let shattered = s.has_cond(ConditionKey::ShieldWallSlammed);
+                if !shattered && s.within(V::SecondsSinceShieldWallPlaced, 0.5) {
+                    out.damage = (1. + early / 100.).max(0.);
+                }
+                let span = length * p.mult(K::WallLength, ctx) / 10.;
+                put("max_wall_span_m", limit * span);
+                if p.flag(crate::FlagId::WallOnFissure, ctx) {
+                    put("fissure_wall_length_m", span);
+                }
+                let remaining = (life - s.var(V::ShieldWallSegmentDamage).max(0.)).max(0.);
+                put("segment_life_left", if shattered { 0. } else { remaining });
+                return out;
+            }
+        };
+        let normal = first + extra + charges * per;
+        let doubled = normal + charges * per;
+        let strikes = normal + (doubled - normal) * double;
+        out.strikes = strikes;
+        out.speed = strikes / (1. + (strikes - first) / (1. + speed / 100.).max(0.01));
+        // Average over hits, not activations: longer sequences contribute more hits.
+        let pairs = |n: f64| n * (n - 1.) / 2.;
+        out.damage +=
+            step * ((1. - double) * pairs(normal) + double * pairs(doubled)) / (100. * strikes);
+        put("strikes_per_use", strikes);
+        put("average_strike_damage_mult", out.damage * 100.);
+        if action.charges() != T::NONE {
+            put("expected_charges_left", left);
+        }
+        out
+    }
+
+    pub fn report(mut self, aps: f64, rage_left: Option<f64>) -> BTreeMap<String, f64> {
+        if let Some(left) = rage_left {
+            self.stats.insert("expected_rage_left".into(), left);
+        }
+        if self.strikes > 0. && aps > 0. {
+            self.stats
+                .insert("seconds_per_use".into(), self.strikes / aps);
+        }
+        self.stats
+    }
+}

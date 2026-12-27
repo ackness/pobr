@@ -1,0 +1,269 @@
+import { useCallback } from "react";
+import { type CatalogIndex } from "./catalog";
+import type { ParsedGemMeta, ParsedSkillGroup } from "./pobXmlMeta";
+import type { BuildSpec, SimulationPatch } from "./types";
+import { createEntryId } from "./workspaceStore";
+import type { UpdateStage } from "./useWorkspace";
+
+/** Returns true when a skill acts as a persistent buff, aura, herald, banner, or curse in `active_buffs`. */
+export function isBuffLikeSkill(skillId: string, catalog: CatalogIndex | null): boolean {
+  const entry = catalog?.skillById.get(skillId);
+  return !!(entry?.is_buff || entry?.is_curse);
+}
+
+type Group = ParsedSkillGroup | null | undefined;
+type Reservation = NonNullable<BuildSpec["life_reserved_groups"]>[number];
+
+function groupEffects(group: Group, catalog: CatalogIndex | null) {
+  const gems = group?.enabled ? group.gems.filter((g) => g.enabled && g.skillId) : [];
+  const active = gems.filter((g) => !g.isSupport);
+  const links = gems.filter((g) => g.isSupport).map((g) => g.skillId);
+  const buffs = active.filter((g) => isBuffLikeSkill(g.skillId, catalog) ||
+    (active.length === 1 && catalog?.skillById.get(g.skillId)?.secondary_effect));
+  // A meta gem can own the reservation even when its socketed curses own the buffs.
+  const owner = active[0];
+  const reservation: Reservation | undefined = owner && links.some((id) => catalog?.skillById.get(id)?.reserves_life)
+    ? [owner.skillId, owner.level, [...links, ...active.slice(1).map((g) => g.skillId)]]
+    : undefined;
+  return { buffs, links, owner, gems: active, reservation };
+}
+
+// Refresh only group-owned entries. Unrelated manual buffs and their ordering survive an edit.
+export function syncSkillGroups(
+  prev: BuildSpec, groups: readonly ParsedSkillGroup[], changed: readonly Group[],
+  catalog: CatalogIndex | null, set = 1,
+): BuildSpec {
+  const active = groups.filter((g) => g.enabled && g.sets?.[set - 1] !== false);
+  const projected = active.map((group) => groupEffects(group, catalog));
+  const meta_links: NonNullable<BuildSpec["meta_links"]> = {};
+  const socketed_skills: string[] = [], socketed_supports: string[] = [];
+  for (const [i, { owner, gems, links }] of projected.entries()) {
+    if (!active[i].source) socketed_skills.push(...gems.map((g) => g.skillId));
+    socketed_supports.push(...links);
+    if (owner && catalog?.skillById.get(owner.skillId)?.types?.includes("IsBlasphemy")) {
+      for (const gem of gems.slice(1)) meta_links[gem.skillId] = [owner.skillId, owner.level];
+    }
+  }
+  const build: BuildSpec = { ...prev, socketed_skills, socketed_supports };
+  if (catalog) build.meta_links = meta_links;
+  const ids = new Set(changed.flatMap((g) => groupEffects(g, catalog).gems.map((gem) => gem.skillId)));
+  if (!ids.size || !catalog) return build;
+  const keep = ([id]: [string, ...unknown[]]) => !ids.has(id);
+  const corrupted = new Set(prev.corrupted_buffs?.filter((id) => !ids.has(id)));
+  const quality = new Map<string, number>();
+  const seen = new Set<string>();
+  const record = (gem: ParsedGemMeta) => {
+    if (gem.quality) quality.set(gem.skillId, gem.quality);
+    if (gem.corrupted) corrupted.add(gem.skillId);
+  };
+  build.life_reserved_groups = prev.life_reserved_groups?.filter(keep) ?? [];
+  build.active_buffs = prev.active_buffs?.filter(keep) ?? [];
+  build.active_buff_supports = prev.active_buff_supports?.filter(keep) ?? [];
+  for (const { owner, reservation, buffs, links } of projected) {
+    if (reservation && ids.has(owner.skillId)) {
+      build.life_reserved_groups.push(reservation);
+      record(owner);
+    }
+    for (const gem of buffs) {
+      const id = gem.skillId;
+      if (!ids.has(id) || seen.has(id) || (meta_links[id] && meta_links[id][0] !== owner.skillId)) continue;
+      seen.add(id);
+      build.active_buffs.push([id, gem.level]);
+      for (const link of links) build.active_buff_supports.push([id, link]);
+      record(gem);
+    }
+  }
+  build.active_buff_qualities = prev.active_buff_qualities?.filter(keep) ?? [];
+  build.active_buff_qualities.push(...quality);
+  if (corrupted.size) build.corrupted_buffs = [...corrupted];
+  else delete build.corrupted_buffs;
+  return build;
+}
+
+type SelectedGem = ParsedGemMeta & { parentId?: string; trigger?: BuildSpec["trigger_group"] };
+
+export function enabledActiveGem(
+  group: ParsedSkillGroup,
+  catalog: CatalogIndex | null,
+): SelectedGem | undefined {
+  const active = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
+  const index = group.mainActiveSkill - 1;
+  if (!active.length || index < 1) return active[index];
+  if (index < active.length) {
+    const owner = active[0];
+    if (!catalog?.skillById.get(owner.skillId)?.types?.includes("TriggersOtherSkill")) return active[index];
+    const pair = (g: ParsedGemMeta): [string, number] => [g.skillId, g.level];
+    return { ...active[index], trigger: {
+      owner: pair(owner), quality: owner.quality, others: active.filter((_, i) => i && i !== index).map(pair),
+    } };
+  }
+  // PoB2 numbers support-granted effects after the active gems.
+  const granted = group.gems.flatMap((g) =>
+    g.isSupport && g.enabled ? catalog?.skillById.get(g.skillId)?.additional_granted_effects ?? [] : [],
+  );
+  const skillId = granted[index - active.length];
+  if (!skillId) return;
+  const { skillId: parentId, level, corrupted } = active[0];
+  return { parentId, skillId, nameSpec: skillId, level, corrupted, quality: 0, enabled: true, isSupport: false, statSetIndex: 0 };
+}
+
+function linkedSupports(group: ParsedSkillGroup) {
+  const gems = group.gems.filter((g) => g.isSupport && g.enabled && g.skillId);
+  return {
+    linked_supports: gems.map((g) => g.skillId),
+    linked_support_levels: gems
+      .filter((g) => g.level > 1)
+      .map((g): [string, number] => [g.skillId, g.level]),
+  };
+}
+
+export function groupFields(
+  build: BuildSpec,
+  group: ParsedSkillGroup,
+  gem: SelectedGem,
+): Omit<Extract<SimulationPatch, { op: "set_skill_group" }>, "op"> {
+  const squire = gem.skillId === "SquireCompanionPlayer";
+  return {
+    skill_level: [gem.skillId, gem.level],
+    skill_parent: gem.parentId,
+    trigger_group: gem.trigger,
+    skill_quality: gem.quality,
+    ...(gem.corrupted || build.skill_corrupted ? { skill_corrupted: !!gem.corrupted } : {}),
+    skill_set_index: gem.statSetIndex,
+    active_minion: squire || gem.parentId
+      ? undefined
+      : gem.skillMinion
+        ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
+        : build.active_minion,
+    has_squire: squire || !!build.has_squire,
+    ...linkedSupports(group),
+  };
+}
+
+export function applySkillGroupToBuild(
+  prev: BuildSpec,
+  group: ParsedSkillGroup | undefined,
+  catalog: CatalogIndex | null,
+): BuildSpec {
+  const gem = group && enabledActiveGem(group, catalog);
+  if (!group || !gem) {
+    return {
+      ...prev, skill_level: null, skill_parent: undefined, trigger_group: undefined, skill_set_index: 0, skill_quality: 0, skill_corrupted: false, active_minion: null,
+      linked_supports: [], linked_support_levels: [],
+    };
+  }
+  const next: BuildSpec = { ...prev, ...groupFields(prev, group, gem) };
+  if (!next.has_squire && prev.has_squire === undefined) delete next.has_squire;
+  if (next.active_minion === undefined) delete next.active_minion;
+  return next;
+}
+
+export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex | null) {
+  const selectSkillGroup = useCallback(
+    (groupId: string) => {
+      updateStage((stage) => {
+        const grp = (stage.skillGroups ?? []).find((g) => g.id === groupId);
+        if (!grp?.enabled || !enabledActiveGem(grp, catalog)) return stage;
+        return {
+          ...stage,
+          activeSkillGroupId: grp.id,
+          build: applySkillGroupToBuild(stage.build, grp, catalog),
+        };
+      });
+    },
+    [catalog, updateStage],
+  );
+
+  const addSkillGroup = useCallback(
+    (skillId: string, nameSpec: string) => {
+      const grp: ParsedSkillGroup = {
+        id: createEntryId("grp"),
+        label: "",
+        enabled: true,
+        mainActiveSkill: 1,
+        gems: [
+          {
+            skillId,
+            nameSpec,
+            level: 20,
+            quality: 0,
+            enabled: true,
+            statSetIndex: 0,
+            isSupport: false,
+          },
+        ],
+      };
+      updateStage((stage) => {
+        const nextGroups = [...(stage.skillGroups ?? []), grp];
+        const shouldActivate = !stage.activeSkillGroupId || !stage.build.skill_level;
+        const build = syncSkillGroups(stage.build, nextGroups, [grp], catalog, stage.activeWeaponSet);
+        return {
+          ...stage,
+          skillGroups: nextGroups,
+          activeSkillGroupId: shouldActivate ? grp.id : stage.activeSkillGroupId,
+          build: shouldActivate ? applySkillGroupToBuild(build, grp, catalog) : build,
+        };
+      });
+    },
+    [catalog, updateStage],
+  );
+
+  const editGroup = useCallback(
+    (id: string, update: (group: ParsedSkillGroup) => ParsedSkillGroup | null) => {
+      updateStage((stage) => {
+        const groups = stage.skillGroups ?? [];
+        const old = groups.find((g) => g.id === id);
+        if (!old) return stage;
+        const next = update(old);
+        const skillGroups = next
+          ? groups.map((g) => g === old ? next : g)
+          : groups.filter((g) => g !== old);
+        let build = syncSkillGroups(stage.build, skillGroups, [old, next], catalog, stage.activeWeaponSet);
+        const hasSquire = (g: ParsedSkillGroup) => g.enabled &&
+          g.gems.some((gem) => gem.enabled && gem.skillId === "SquireCompanionPlayer");
+        if (hasSquire(old) && !skillGroups.some(hasSquire) && !build.squire_weapons?.length) {
+          build = { ...build, has_squire: false };
+        }
+        if (stage.activeSkillGroupId !== id && (stage.activeSkillGroupId || build.skill_level))
+          return { ...stage, skillGroups, build };
+
+        const available = (g: ParsedSkillGroup) => g.enabled &&
+          g.sets?.[(stage.activeWeaponSet ?? 1) - 1] !== false && enabledActiveGem(g, catalog);
+        const active = next && available(next) ? next : skillGroups.find(available);
+        if (build.active_minion && old.gems.some((g) => g.skillMinion === build.active_minion?.[0]))
+          build = { ...build, active_minion: null };
+        return {
+          ...stage, skillGroups,
+          activeSkillGroupId: active?.id ?? null,
+          build: applySkillGroupToBuild(build, active, catalog),
+        };
+      });
+    },
+    [catalog, updateStage],
+  );
+  const removeSkillGroup = useCallback((id: string) => editGroup(id, () => null), [editGroup]);
+  const toggleSkillGroupEnabled = useCallback(
+    (id: string) => editGroup(id, (g) => ({ ...g, enabled: !g.enabled })),
+    [editGroup],
+  );
+  // A Full DPS selection changes metadata only, even for the current group.
+  const setIncludeInFullDps = useCallback(
+    (id: string, includeInFullDps: boolean) => {
+      updateStage((stage) => ({
+        ...stage,
+        skillGroups: stage.skillGroups?.map((g) =>
+          g.id === id ? { ...g, includeInFullDps } : g,
+        ),
+      }));
+    },
+    [updateStage],
+  );
+  return {
+    setIncludeInFullDps,
+    selectSkillGroup,
+    addSkillGroup,
+    removeSkillGroup,
+    toggleSkillGroupEnabled,
+    updateSkillGroup: editGroup,
+  };
+}

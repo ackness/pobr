@@ -1,0 +1,519 @@
+use std::sync::Arc;
+
+use pobr_core::{
+    BaseItemRecord, BuildPatch, BuildSpec, GamePack, MetricId, PackMeta, PassiveNodeRecord,
+    Session, SlotKind, WeaponProps,
+};
+use pobr_planner::{rank_base_items, rank_passives, what_if};
+
+fn sample_pack() -> Arc<GamePack> {
+    let node = |graph_id, name: &str, is_notable, stat: &str, value| PassiveNodeRecord {
+        graph_id,
+        id: format!("node_{graph_id}"),
+        name: name.into(),
+        is_notable,
+        is_keystone: false,
+        is_jewel_socket: false,
+        ascendancy: None,
+        connections: vec![],
+        stats: vec![(stat.into(), value)],
+        pos: None,
+    };
+    let passives = vec![
+        node(101, "Small Phys", false, "attack_damage_+%", 10),
+        node(102, "Big Phys", true, "attack_damage_+%", 30),
+        node(999, "Unbound Node", false, "totally_unknown_stat_xyz", 50),
+    ];
+    let sword = |tier: u8, name: &str, drop_level, damage_min, damage_max| BaseItemRecord {
+        id: format!("base_sword_t{tier}"),
+        name: name.into(),
+        item_class: 1,
+        drop_level,
+        implicit_mods: vec![],
+        weapon: Some(WeaponProps {
+            weapon_class: 1,
+            damage_min,
+            damage_max,
+            speed_ms: 1000,
+            crit_chance: 500,
+            range_max: 11,
+            reload_time_ms: 0,
+        }),
+        armour: None,
+        flask: None,
+        req_str: 0,
+    };
+    let base_items = vec![
+        sword(1, "Iron Sword", 1, 10, 20),
+        sword(2, "Steel Sword", 10, 30, 50),
+    ];
+
+    Arc::new(GamePack {
+        meta: PackMeta {
+            schema_version: pobr_core::PACK_SCHEMA_VERSION,
+            game_patch: "test".into(),
+            realm: "global".into(),
+            facts_sha256: "0".repeat(64),
+        },
+        stats: Vec::new(),
+        mods: Vec::new(),
+        csd: Vec::new(),
+        skill_sets: Vec::new(),
+        skill_levels: Vec::new(),
+        passives,
+        base_items,
+        monster_levels: Vec::new(),
+        monster_varieties: Vec::new(),
+        minion_level_scaling: Vec::new(),
+        class_overrides: Default::default(),
+        socket_grants: Default::default(),
+        buff_templates: Default::default(),
+        legacies: Default::default(),
+        affinities: Default::default(),
+        jewel_slots: Vec::new(),
+        jewel_radii: Default::default(),
+        constants: Default::default(),
+        gem_effects: Default::default(),
+        specific_gems: Default::default(),
+        passive_skills: Default::default(),
+    })
+}
+
+fn base_build() -> BuildSpec {
+    let mut b = BuildSpec::default();
+    b.equipped_bases
+        .push((SlotKind::WeaponMain, "base_sword_t1".into()));
+    b
+}
+
+#[test]
+fn native_candidates_use_the_same_links_as_an_imported_build() {
+    use pobr_planner::{SupportCandidate, rank_supports};
+    let s = Session::open_with_pack(base_build(), sample_pack()).unwrap();
+    let candidates = [
+        SupportCandidate::Gem {
+            gem: "missing".into(),
+            buffs: vec![],
+        },
+        SupportCandidate::Gem {
+            gem: "missing".into(),
+            buffs: vec!["Aura".into()],
+        },
+    ];
+    let report = rank_supports(&s, &candidates, MetricId::CombinedDps, 2);
+    assert!(report.ranked.is_empty());
+    assert_eq!(report.incomplete.len(), 2);
+    assert!(
+        report
+            .incomplete
+            .iter()
+            .all(|r| r.added_unsupported_count == 1)
+    );
+    assert_eq!(s.build(), &base_build());
+}
+
+#[test]
+fn replacing_a_gap_does_not_make_a_candidate_clean() {
+    let mut build = base_build();
+    build.allocated_passives.push(999);
+    let s = Session::open_with_pack(build, sample_pack()).unwrap();
+    let swap = vec![
+        BuildPatch::DeallocatePassive { graph_id: 999 },
+        BuildPatch::AllocatePassive { graph_id: 77777 },
+    ];
+    let report =
+        pobr_planner::rank_candidates(&s, &[("swap".into(), swap.clone())], MetricId::MaxLife, 1);
+    assert!(report.ranked.is_empty());
+    assert_eq!(report.baseline_unsupported_count, 1);
+    assert_eq!(report.incomplete[0].unsupported_count, 1);
+    assert_eq!(report.incomplete[0].added_unsupported_count, 1);
+    let batch = s.eval_batch(&[vec![], swap], &[MetricId::MaxLife]).unwrap();
+    assert_eq!(batch.added_unsupported_counts, [0, 1]);
+}
+
+#[test]
+fn ablation_includes_imported_sources_and_preserves_equipment() {
+    let mut build = base_build();
+    build.allocated_passives = vec![102, 42];
+    build.socketed_jewels = vec![(42, vec![])];
+    build.active_buffs = vec![("Aura".into(), 1)];
+    build.linked_supports = vec!["Support".into(), "Support".into()];
+    let s = Session::open_with_pack(build.clone(), sample_pack()).unwrap();
+    let rows = pobr_planner::ablate(&s, MetricId::CombinedDps);
+    for kind in ["passive", "linked_support", "buff", "jewel", "base"] {
+        assert_eq!(rows.iter().filter(|r| r.kind == kind).count(), 1);
+    }
+    assert!(rows.iter().all(|r| !r.complete));
+    assert_eq!(s.build(), &build);
+}
+
+#[test]
+fn rank_passives_orders_complete_and_segregates_incomplete() {
+    let sess = Session::open_with_pack(base_build(), sample_pack()).unwrap();
+    let rep = rank_passives(&sess, &[101, 102, 999, 77777], MetricId::CombinedDps, 5);
+    assert!(rep.baseline_complete);
+    assert_eq!(rep.ranked.len(), 2);
+    assert_eq!(rep.ranked[0].id, "102");
+    assert_eq!(rep.ranked[1].id, "101");
+    assert!(rep.ranked[0].delta > rep.ranked[1].delta);
+    // 999 (unknown stat) and 77777 (unknown passive id) are segregated as incomplete.
+    assert_eq!(rep.incomplete.len(), 2);
+}
+
+#[test]
+fn rank_base_items_and_what_if_equip_base_work_cleanly() {
+    let sess = Session::open_with_pack(base_build(), sample_pack()).unwrap();
+    let rep = rank_base_items(
+        &sess,
+        SlotKind::WeaponMain,
+        &[
+            "base_sword_t1".into(),
+            "base_sword_t2".into(),
+            "missing_base".into(),
+        ],
+        MetricId::CombinedDps,
+        5,
+    );
+    assert!(rep.baseline_complete);
+    assert_eq!(rep.ranked.len(), 2);
+    assert_eq!(rep.ranked[0].id, "base_sword_t2");
+    assert!(rep.ranked[0].delta > 0.0);
+    assert_eq!(rep.incomplete.len(), 1);
+    assert_eq!(rep.incomplete[0].id, "missing_base");
+
+    let wi = what_if(
+        &sess,
+        &[
+            BuildPatch::AllocatePassive { graph_id: 102 },
+            BuildPatch::EquipBase {
+                slot: SlotKind::WeaponMain,
+                base_id: "base_sword_t2".into(),
+            },
+        ],
+        &[MetricId::CombinedDps],
+    );
+    assert!(wi.complete);
+    assert!(wi.deltas[0].delta > rep.ranked[0].delta);
+    // Ensure baseline session was not mutated (CoW).
+    assert!(sess.build().allocated_passives.is_empty());
+    assert_eq!(sess.build().equipped_bases[0].1, "base_sword_t1");
+}
+
+mod tree {
+    use super::*;
+    use pobr_planner::tree::{
+        Route, TreeAction, TreeRequest, TreeResult, TreeRow, TreeScope, plan_tree,
+    };
+
+    const LIFE: MetricId = MetricId::MaxLife;
+
+    fn scope() -> TreeScope {
+        TreeScope {
+            class_starts: [1, 2].into(),
+            start_node: Some(1),
+            ..Default::default()
+        }
+    }
+
+    fn node(nodes: &mut [PassiveNodeRecord], id: u32) -> &mut PassiveNodeRecord {
+        nodes.iter_mut().find(|n| n.graph_id == id).unwrap()
+    }
+
+    fn session(ids: &[u32], edit: impl FnOnce(&mut [PassiveNodeRecord])) -> Session {
+        let mut pack = sample_pack();
+        // One-way GamePack edges, including reverse travel and cross-plane links.
+        let nodes = &mut Arc::make_mut(&mut pack).passives;
+        *nodes = [
+            (1, 0, vec![10, 900, 901, 902]),
+            (2, 0, vec![10, 3]),
+            (3, 500, vec![]),
+            (10, 4, vec![11, 20, 30, 34570, 31, 32]),
+            (11, 10, vec![]),
+            (20, 1, vec![]),
+            (21, 1, vec![20, 22, 23]),
+            (22, 40, vec![]),
+            (23, 50, vec![]),
+            (30, 0, vec![]),
+            (31, 500, vec![]),
+            (32, 500, vec![]),
+            (500, 5, vec![501]),
+            (501, 5, vec![502]),
+            (502, 0, vec![]),
+            (900, 0, vec![]),
+            (901, 0, vec![910]),
+            (902, 999, vec![10]),
+            (910, 999, vec![]),
+            (34570, 50, vec![]),
+        ]
+        .into_iter()
+        .map(|(id, life, connections)| PassiveNodeRecord {
+            graph_id: id,
+            id: if id == 34570 {
+                "QuestFlagRewardPassiveCroneDropUsed".into()
+            } else {
+                id.to_string()
+            },
+            name: if matches!(id, 900 | 31) {
+                String::new()
+            } else {
+                id.to_string()
+            },
+            is_notable: matches!(id, 11 | 22 | 23 | 500 | 910 | 34570),
+            is_keystone: false,
+            is_jewel_socket: matches!(id, 30 | 502),
+            ascendancy: match id {
+                900 => Some("Marauder1".into()),
+                901 | 910 => Some("Warrior1".into()),
+                902 => Some("Ranger3".into()),
+                _ => None,
+            },
+            connections,
+            stats: vec![("base_maximum_life".into(), life)],
+            pos: (id != 32).then_some((0, 0)),
+        })
+        .collect();
+        edit(nodes);
+        Session::open_with_pack(
+            BuildSpec {
+                base_life: 100.0,
+                allocated_passives: ids.to_vec(),
+                ..Default::default()
+            },
+            pack,
+        )
+        .unwrap()
+    }
+
+    fn run(s: &Session, scope: TreeScope, action: TreeAction) -> TreeResult {
+        plan_tree(s, TreeRequest { scope, action }).unwrap()
+    }
+
+    fn refunds(s: &Session, scope: TreeScope) -> Vec<TreeRow> {
+        let TreeResult::Refund { rows } = run(s, scope, TreeAction::Refund { metric: LIFE }) else {
+            panic!()
+        };
+        rows
+    }
+
+    fn route(s: &Session, budget: usize, reallocate: bool) -> Route {
+        let mut scope = scope();
+        if reallocate {
+            scope.ascendancy_start = Some(901);
+        }
+        let TreeResult::Route(plan) = run(
+            s,
+            scope,
+            TreeAction::Route {
+                metric: LIFE,
+                budget,
+                reallocate,
+            },
+        ) else {
+            panic!()
+        };
+        plan
+    }
+
+    #[test]
+    fn shortest_path_prefers_the_shortcut_and_skips_allocated_targets() {
+        for ids in [&[10][..], &[10, 11, 22]] {
+            let session = session(ids, |nodes| node(nodes, 11).connections.push(22));
+            let TreeResult::Paths { paths, .. } = run(&session, scope(), TreeAction::Paths) else {
+                panic!()
+            };
+            if ids.contains(&22) {
+                assert!(!paths.contains_key(&22));
+            } else {
+                assert_eq!(paths[&22], [11, 22]);
+            }
+        }
+    }
+
+    #[test]
+    fn paths_stay_on_plane_ignore_quests_and_never_seed_anoints() {
+        for ids in [&[500][..], &[1, 21], &[10, 500]] {
+            let session = session(ids, |_| {});
+            let TreeResult::Paths { paths, .. } = run(&session, scope(), TreeAction::Paths) else {
+                panic!()
+            };
+            for id in [2, 3, 31, 32, 501, 502, 900, 901, 902, 910, 34570] {
+                assert!(!paths.contains_key(&id));
+            }
+            assert!(paths.contains_key(&11) && paths.contains_key(&30));
+            if !ids.contains(&10) {
+                assert_eq!(paths[&22], [10, 20, 21, 22]);
+            }
+            let mut active = scope();
+            active.ascendancy_start = Some(901);
+            let TreeResult::Paths { paths, .. } = run(&session, active, TreeAction::Paths) else {
+                panic!()
+            };
+            assert_eq!(paths[&910], [910]);
+            assert!(!paths.contains_key(&902));
+        }
+    }
+
+    #[test]
+    fn power_separates_added_diagnostics_from_incomplete_baseline() {
+        let s = session(&[500], |nodes| {
+            for n in nodes.iter_mut().filter(|n| matches!(n.graph_id, 11 | 500)) {
+                n.stats.push(("unknown_stat".into(), 1));
+            }
+        });
+        for include_small in [false, true] {
+            let TreeResult::Power { rows } = run(
+                &s,
+                scope(),
+                TreeAction::Power {
+                    metric: LIFE,
+                    include_small,
+                },
+            ) else {
+                panic!()
+            };
+            assert_eq!(rows.len(), if include_small { 6 } else { 3 });
+            assert_eq!(rows[0].ids, [10, 20, 21, 23]);
+            assert_eq!(rows[0].per_point, 14.0);
+            assert!(
+                rows.iter()
+                    .all(|r| !r.complete && !r.ids.iter().any(|id| matches!(id, 30 | 501 | 502)))
+            );
+            for row in rows {
+                assert_eq!(row.added_unsupported, usize::from(row.ids.contains(&11)));
+            }
+        }
+        let plan = route(&s, 5, false);
+        assert_eq!(plan.delta, 96.0);
+        assert!(!plan.complete);
+    }
+
+    #[test]
+    fn route_reuses_shared_travel_and_keeps_the_session_unchanged() {
+        let s = session(&[], |_| {});
+        let plan = route(&s, 5, false);
+        assert!(plan.complete);
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.steps[1].ids, [22]);
+        assert_eq!(plan.added, [10, 20, 21, 23, 22]);
+        assert_eq!(plan.delta, 96.0);
+        assert!(s.build().allocated_passives.is_empty());
+    }
+
+    #[test]
+    fn cuts_require_a_known_root_and_protect_islands_sockets_and_inactive_sets() {
+        let s = session(&[1, 10, 20, 22, 901, 910, 34570], |_| {});
+        let rows = refunds(&s, scope());
+        assert_eq!(
+            rows.iter().map(|r| r.ids.clone()).collect::<Vec<_>>(),
+            [vec![20], vec![10, 20]]
+        );
+        let mut filled = session(&[10, 30], |_| {});
+        let mut build = filled.build().clone();
+        build.socketed_jewel_anoints.push((30, vec![500]));
+        filled = Session::open_with_pack(build, filled.pack().unwrap().clone()).unwrap();
+        assert!(refunds(&filled, scope()).is_empty());
+        let mut protected = scope();
+        protected.protected_ids.insert(20);
+        assert!(refunds(&s, protected).is_empty());
+        assert!(refunds(&s, TreeScope::default()).is_empty());
+        let mut bad = scope();
+        bad.start_node = Some(901);
+        assert!(
+            plan_tree(
+                &s,
+                TreeRequest {
+                    scope: bad,
+                    action: TreeAction::Paths
+                }
+            )
+            .is_err()
+        );
+
+        let s = session(&[10, 11, 20, 21], |_| {});
+        let mut weapons = scope();
+        weapons.weapon_sets = [[11].into(), [22].into(), Default::default()];
+        assert!(refunds(&s, weapons).is_empty());
+        let TreeResult::Paths { bridges, .. } = run(&s, scope(), TreeAction::Paths) else {
+            panic!()
+        };
+        assert_eq!(bridges, [10, 20].into());
+    }
+
+    #[test]
+    fn refund_ranking_rechecks_alternative_paths_and_baseline_coverage() {
+        let add_edge = |nodes: &mut [PassiveNodeRecord]| node(nodes, 11).connections.push(21);
+        let s = session(&[10, 11, 20, 21], add_edge);
+        let rows = refunds(&s, scope());
+        assert!(rows.iter().any(|r| r.ids == [11]));
+        assert!(rows.iter().any(|r| r.ids == [20]));
+        let s = session(&[10, 20, 21], add_edge);
+        assert!(refunds(&s, scope()).iter().any(|r| r.ids == [20, 21]));
+        let s = session(&[10, 11, 20, 21], |nodes| {
+            node(nodes, 11).stats =
+                vec![("base_maximum_life".into(), 1), ("unknown_stat".into(), 1)];
+            node(nodes, 20).stats[0].1 = 2;
+        });
+        let rows = refunds(&s, scope());
+        assert_eq!(
+            rows.iter().map(|r| r.ids.clone()).collect::<Vec<_>>(),
+            [vec![11], vec![21], vec![20, 21], vec![10, 11, 20, 21]]
+        );
+        assert_eq!(rows[2].per_point, -1.5);
+        assert!(rows.iter().all(|r| !r.complete));
+    }
+
+    #[test]
+    fn swaps_recompute_combined_cuts_and_allow_zero_gain_travel_without_buyback() {
+        let ids = [10, 11, 20, 21];
+        let s = session(&ids, |nodes| {
+            node(nodes, 10).connections.push(22);
+            node(nodes, 11).stats[0].1 = 1;
+            node(nodes, 20).stats[0].1 = 2;
+            node(nodes, 22).connections.push(23);
+        });
+        let plan = route(&s, 2, true);
+        assert_eq!(plan.removed, [11, 21]);
+        assert_eq!(plan.refund_delta, -2.0);
+        assert_eq!(plan.added, [22, 23]);
+        assert_eq!(plan.delta, 88.0);
+        assert_eq!(plan.after, s.eval(&[LIFE]).metrics[&LIFE] + 88.0);
+        assert_eq!(s.build().allocated_passives, ids);
+
+        let s = session(&[10, 20, 21], |nodes| {
+            node(nodes, 11).stats[0].1 = 0;
+            node(nodes, 11).connections.push(22);
+            node(nodes, 22).stats[0].1 = 20;
+        });
+        let plan = route(&s, 2, true);
+        assert_eq!(plan.removed, [20, 21]);
+        assert_eq!(plan.added, [11, 22]);
+        assert_eq!(plan.delta, 18.0);
+    }
+
+    #[test]
+    fn swapping_one_unknown_stat_for_another_is_not_a_safe_gain() {
+        let s = session(&[10, 11, 20, 21], |nodes| {
+            for id in [11, 22, 23] {
+                node(nodes, id).stats.push(("unknown_stat".into(), 1));
+            }
+        });
+        let plan = route(&s, 1, true);
+        assert!(plan.added.is_empty() && plan.removed.is_empty());
+    }
+
+    #[test]
+    fn no_partial_non_improving_or_unsupported_swap() {
+        let ids = [10, 11, 20, 21];
+        for budget in [2, 5, 1] {
+            let s = session(&ids, |nodes| {
+                if budget == 1 {
+                    for id in [22, 23] {
+                        node(nodes, id).stats.push(("unknown_stat".into(), 1));
+                    }
+                }
+            });
+            let plan = route(&s, budget, true);
+            assert!(plan.added.is_empty() && plan.removed.is_empty());
+        }
+    }
+}

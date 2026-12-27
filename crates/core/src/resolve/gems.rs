@@ -1,0 +1,480 @@
+//! Gem levels and quality use the socketed gem's tags, independently of support compatibility.
+use std::collections::BTreeMap;
+
+use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci};
+use crate::calc::{PKT_MINION, PKT_PLAYER};
+use crate::{
+    BindingRegistry, BuildSpec, EffectOp, GamePack, SkillLevelRecord, SkillStatSetRecord as Skill,
+    SourcePacket, UnsupportedEntry,
+};
+
+pub(crate) const SPECIFIC_SKILL: &str = "unique_jewel_specific_skill_level_+_skill";
+const SPECIFIC_LEVEL: &str = "unique_jewel_specific_skill_level_+_level";
+
+fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str> {
+    let unique = |id| {
+        let mut values = packet.slots.iter().filter(|s| s.stat_id == id);
+        let value = values.next()?.value;
+        values.next().is_none().then_some(value)
+    };
+    let key = unique(SPECIFIC_SKILL)?;
+    if key != f64::from(key as u16) || unique(SPECIFIC_LEVEL).is_none() {
+        return None;
+    }
+    let id = pack.specific_gems.get(&(key as u16))?;
+    pack.gem_effects.get(id).map(String::as_str)
+}
+
+/// Secondary strikes inherit primary modifiers, except those explicitly ignored.
+/// Other secondary sets (spirits, explosions) are outside the attack sequence.
+pub(super) fn combo_part(
+    pack: &GamePack,
+    b: &mut BuildSpec,
+    selected: &Skill,
+    level: u16,
+    slots: &mut Vec<crate::StatSlot>,
+) {
+    use crate::TagMask as T;
+    let id = &selected.effect_id;
+    if !has_ci(&b.active_skill_types, "PerformsFinalStrike") {
+        return;
+    }
+    let Some(base) = pack.primary_skill_set(id) else {
+        return;
+    };
+    let route =
+        |s: &str| s.starts_with("statset_index_for_") && s.ends_with("_animation_combo_index");
+    let mut linked = selected.is_primary;
+    for (_, n) in base.constant_stats.iter().filter(|(k, _)| route(k)) {
+        let i = *n as u8;
+        if i == 0 || f64::from(i) != *n || pack.skill_set(id, i).is_none() {
+            return;
+        }
+        linked |= i == selected.set_index;
+    }
+    if !linked {
+        return;
+    }
+    if !selected.is_primary {
+        let Some(lv) = pack.find_skill_level(id, 0, level) else {
+            return;
+        };
+        if !selected.use_set_attack_multi {
+            let Some(mult) = lv.attack_multiplier() else {
+                return;
+            };
+            b.skill_base_multiplier = Some(mult);
+        }
+        for s in super::collect_skill_slots(base, Some(lv)) {
+            if !route(&s.stat_id) && !selected.ignored_stats.contains(&s.stat_id) {
+                slots.push(s);
+            }
+        }
+    }
+    b.skill_tags |= if has_ci(&selected.implicit_stats, "is_final_strike") {
+        T::FINAL_STRIKE
+    } else {
+        T::NORMAL_STRIKE
+    };
+    let before = slots.len();
+    slots.retain(|s| !route(&s.stat_id) && s.stat_id != "is_final_strike");
+    b.resolved_slots += before - slots.len();
+}
+
+/// A support can apply to the gem that owns the sockets, its granted hit, or both.
+pub(super) fn route_grant(
+    pack: &GamePack,
+    b: &mut BuildSpec,
+    links: &[&Skill],
+    issues: &mut Vec<UnsupportedEntry>,
+) -> Vec<bool> {
+    let granted = has_ci(&b.active_skill_types, "SkillGrantedBySupport");
+    if !granted && b.skill_parent.is_none() {
+        return Vec::new();
+    }
+    let grant = || {
+        let host = b.skill_parent.as_ref()?;
+        let (id, level) = b.skill_level.as_ref()?;
+        let owner = pack.primary_skill_set(host)?;
+        if !granted || owner.is_support {
+            return None;
+        }
+        pack.find_skill_level(host, 0, *level)?;
+        let (applies, _) = eval_actor_rpn(&owner.skill_types, links, false);
+        let i = links
+            .iter()
+            .enumerate()
+            .position(|(i, s)| applies[i] && s.additional_granted_effects.contains(id))?;
+        Some((host, links[i], applies))
+    };
+    let Some((host, source, applies)) = grant() else {
+        issues.log0(
+            "skill_parent",
+            b.skill_parent.take().unwrap_or_default(),
+            "invalid_skill_grant",
+        );
+        return Vec::new();
+    };
+    b.fixed_trigger_rate = source.curse_ground().and_then(|g| g.spawn_rate());
+    if !b.active_buffs.iter().any(|(bf, _)| bf == host) {
+        return Vec::new();
+    }
+    b.active_buff_supports.retain(|(bf, _)| bf != host);
+    for (&s, &include) in links.iter().zip(&applies) {
+        if include {
+            b.active_buff_supports
+                .push((host.clone(), s.effect_id.clone()));
+        }
+    }
+    applies
+}
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct Bonus {
+    pub level: i32,
+    quality: i32,
+}
+
+impl Bonus {
+    pub fn merge(&mut self, other: Self) {
+        self.level = self.level.saturating_add(other.level);
+        self.quality = self.quality.saturating_add(other.quality);
+    }
+
+    pub fn quality(self, base: u16) -> u16 {
+        i32::from(base)
+            .saturating_add(self.quality)
+            .clamp(0, u16::MAX.into()) as u16
+    }
+
+    pub fn socket_level(self, pack: &GamePack, build: &BuildSpec) -> Option<u16> {
+        let (id, level) = build.skill_level.as_ref()?;
+        let owner = build.skill_parent.as_ref().unwrap_or(id);
+        Some(self.record(pack, owner, 0, *level)?.level)
+    }
+
+    pub fn record<'a>(
+        self,
+        pack: &'a GamePack,
+        id: &str,
+        index: u8,
+        level: u16,
+    ) -> Option<&'a SkillLevelRecord> {
+        let base = pack.find_skill_level(id, index, level)?;
+        if self.level == 0 {
+            return Some(base);
+        }
+        let target = i32::from(level).checked_add(self.level)?;
+        if target <= 0 {
+            return None;
+        }
+        let rows = pack.skill_level_slice(id, index);
+        let clamped = target.clamp(rows.first()?.level.into(), rows.last()?.level.into());
+        pack.find_skill_level(id, index, clamped as u16)
+    }
+
+    pub fn add(&mut self, kind: &str, amount: i32, skill: &Skill, corrupted: bool) {
+        if kind == "quality" {
+            self.quality = self.quality.saturating_add(amount);
+        } else if matches(kind, skill, corrupted) {
+            self.level = self.level.saturating_add(amount);
+        }
+    }
+}
+
+fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
+    let has = |tag: &str| {
+        if skill.gem_tags.is_empty() || matches!(tag, "bow" | "crossbow") {
+            has_ci(&skill.skill_types, tag)
+        } else {
+            has_ci(&skill.gem_tags, tag)
+        }
+    };
+    match kind {
+        "all" | "active" => true,
+        _ if kind == skill.effect_id => true,
+        "corrupted" => corrupted,
+        "elemental" => ["fire", "cold", "lightning"].into_iter().any(has),
+        _ if let Some(element) = kind.strip_suffix("_spell") => has("spell") && has(element),
+        _ => has(kind),
+    }
+}
+
+// These are native gem tags. Skill type expressions and item-local sockets are separate.
+pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
+    let mut add = |id, kind: &str| reg.register_single(id, vec![EffectOp::GemBonus(kind.into())]);
+    for id in [
+        "all_skill_gem_quality_+",
+        "supported_active_skill_gem_quality_%",
+    ] {
+        add(id.into(), "quality")?;
+    }
+    const TAGS: &str = "all attack aura bow corrupted crossbow curse dexterity elemental \
+        grenade hazard herald intelligence link mark melee minion nova plant projectile \
+        slam spell storm strength strike sword totem trap vaal warcry wind";
+    for kind in TAGS.split_whitespace().chain(crate::DamageType::NAMES) {
+        add(format!("{kind}_skill_gem_level_+"), kind)?;
+    }
+    for element in crate::DamageType::NAMES {
+        let kind = format!("{element}_spell");
+        add(format!("{kind}_skill_gem_level_+"), &kind)?;
+    }
+    for kind in ["active", "aura", "curse", "elemental", "minion", "strike"]
+        .into_iter()
+        .chain(crate::DamageType::NAMES)
+    {
+        add(format!("supported_{kind}_skill_gem_level_+"), kind)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct Bonuses<'a> {
+    pub active: Bonus,
+    pub minion: i32,
+    other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
+}
+
+fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+    let [id] = owner.additional_granted_effects.as_slice() else {
+        return None;
+    };
+    let link = pack.primary_skill_set(id)?;
+    (has_ci(&owner.skill_types, "Meta")
+        && link.is_support
+        && eval_actor_rpn(&target.skill_types, &[link], false).0[0])
+        .then_some(link)
+}
+
+const ENERGY_STEP: &str = "generic_ongoing_trigger_1_maximum_energy_per_Xms_total_cast_time";
+
+impl crate::TriggerGroup {
+    /// Resolve the host before checking ordinary links, including exclusions for triggered spells.
+    pub(super) fn resolve<'a>(
+        &self,
+        pack: &'a GamePack,
+        main: &(String, u16),
+    ) -> Option<(&'a Skill, &'a Skill, (f64, f64))> {
+        let owner = pack.primary_skill_set(&self.owner.0)?;
+        let spell = pack.primary_skill_set(&main.0)?;
+        let link = meta_link(pack, owner, spell)?;
+        let step = link.constant(ENERGY_STEP);
+        let invoked = has_ci(&owner.skill_types, "Invocation");
+        if !has_ci(&owner.skill_types, "TriggersOtherSkill")
+            || !has_ci(&link.added_skill_types, "Triggered")
+            || step <= 0.
+        {
+            return None;
+        }
+        let cost = |(id, level): &(String, u16)| {
+            let time = pack.find_skill_level(id, 0, *level)?.cast_time_ms;
+            (time > 0).then_some(f64::from(time) / step)
+        };
+        let energy = cost(main)?;
+        let mut capacity = energy;
+        for other in &self.others {
+            meta_link(pack, owner, pack.primary_skill_set(&other.0)?)?;
+            capacity += cost(other)?;
+        }
+        if invoked {
+            capacity = owner.constant("generic_ongoing_trigger_maximum_energy");
+        } else if !has_ci(
+            &owner.implicit_stats,
+            "generic_ongoing_trigger_maximum_energy_is_total_of_socketed_skills",
+        ) {
+            return None;
+        }
+        (capacity > 0.).then_some((owner, link, (energy, capacity)))
+    }
+}
+
+impl Bonuses<'_> {
+    pub(super) fn meta_support<'a>(
+        &self,
+        pack: &'a GamePack,
+        (host, level): &(String, u16),
+        target: &Skill,
+    ) -> Option<(&'a Skill, &'a SkillLevelRecord)> {
+        let owner = pack.primary_skill_set(host)?;
+        let support = meta_link(pack, owner, target)?;
+        let id = &support.effect_id;
+        let level = self.for_group(host).record(pack, host, 0, *level)?.level;
+        Some((support, pack.find_skill_level(id, 0, level)?))
+    }
+
+    pub fn for_group(&self, id: &str) -> Bonus {
+        self.other.get(id).map(|p| p.1).unwrap_or_default()
+    }
+}
+
+impl<'a> ResolveCtx<'a> {
+    pub(super) fn bind_trigger(&mut self, gems: &Bonuses<'_>, owner: &Skill, link: &Skill) {
+        let Some(g) = &self.out.trigger_group else {
+            return;
+        };
+        let bonus = gems.for_group(&owner.effect_id);
+        let level = bonus.record(self.pack, &owner.effect_id, 0, g.owner.1);
+        let Some((base, support)) =
+            level.and_then(|r| Some((r, self.pack.find_skill_level(&link.effect_id, 0, r.level)?)))
+        else {
+            self.unsup
+                .log0("trigger_group", &g.owner.0, "unknown_trigger_level");
+            self.out.deals_no_damage = true;
+            return;
+        };
+        let mut slots = super::collect_skill_slots(link, Some(support));
+        slots.retain(|s| {
+            if s.stat_id == "no_cost" && s.value == 1. {
+                self.out.skill_cost_multiplier = 0.;
+                self.out.resolved_slots += 1;
+                return false;
+            }
+            !matches!(
+                s.stat_id.as_str(),
+                ENERGY_STEP
+                    | "triggered_by_generic_ongoing_trigger"
+                    | "generic_ongoing_trigger_triggers_at_maximum_energy"
+                    | "generic_ongoing_triggerer_is_invocation_skill"
+            )
+        });
+        let stats = super::buff_stats(owner, base, i64::from(bonus.quality(g.quality)));
+        if let Some(&v) = stats.get("energy_generated_+%") {
+            slots.push(super::global_slot("energy_generated_+%", v));
+        }
+        if let Some(&v) = stats.get("generic_ongoing_trigger_maximum_energy")
+            && let Some((_, max)) = &mut self.out.trigger_energy
+        {
+            *max = v;
+        }
+        self.apply_link_level(link, support);
+        self.emit_skill(
+            format!("trigger:{}", owner.effect_id),
+            link,
+            slots,
+            Some(PKT_PLAYER | super::PKT_SKILL_SRC),
+        );
+    }
+
+    pub(super) fn support_colours(&mut self) {
+        let b = &mut self.out;
+        let ids = if b.socketed_supports.is_empty() {
+            &b.linked_supports
+        } else {
+            &b.socketed_supports
+        };
+        let counts = Skill::support_counts(ids.iter().filter_map(|id| {
+            let set = self
+                .pack
+                .primary_skill_set(id)
+                .filter(|s| s.is_support && s.support_colour != 0);
+            if set.is_none() && !b.socketed_supports.is_empty() {
+                self.unsup
+                    .log0("socketed_supports", id, "unknown_support_colour");
+            }
+            set
+        }));
+        for (var, count) in crate::ScenarioVar::SUPPORTS.into_iter().zip(counts) {
+            if count > 0 {
+                b.scenario.vars.entry(var).or_insert(f64::from(count));
+            }
+        }
+    }
+
+    pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
+        let (b, pack) = (&mut *self.out, self.pack);
+        let active = b
+            .skill_parent
+            .as_ref()
+            .or_else(|| b.skill_level.as_ref().map(|g| &g.0))
+            .and_then(|id| pack.primary_skill_set(id))
+            .filter(|s| !s.is_support);
+        let minion = b.active_minion.is_some() && b.minion.is_none();
+        let summoner = active.filter(|s| matches("minion", s, false));
+        let other = b
+            .active_buffs
+            .iter()
+            .map(|g| &g.0)
+            .chain(b.life_reserved_groups.iter().map(|g| &g.0))
+            .chain(b.meta_links.values().map(|g| &g.0))
+            .chain(b.trigger_group.iter().map(|g| &g.owner.0))
+            .filter_map(|id| pack.primary_skill_set(id))
+            .map(|set| (set.effect_id.as_str(), (set, Bonus::default())))
+            .collect();
+        let mut bonuses = Bonuses {
+            other,
+            ..Default::default()
+        };
+        if active.is_none() && !minion && bonuses.other.is_empty() {
+            return bonuses;
+        }
+        let mut apply = |packet: &mut SourcePacket, link: bool| {
+            let id = &packet.instance_id.0;
+            let target = b.packet_targets.get(id).copied().unwrap_or_default();
+            let empty = packet.slots.is_empty();
+            let specific = named_skill(pack, packet);
+            packet.slots.retain(|slot| {
+                let kind = match slot.stat_id.as_str() {
+                    SPECIFIC_SKILL if specific.is_some() => {
+                        b.resolved_slots += 1;
+                        return false;
+                    }
+                    SPECIFIC_LEVEL if let Some(id) = specific => id,
+                    id => match self.registry.gem_selector(id) {
+                        Some(tag) => tag,
+                        None => return true,
+                    },
+                };
+                let global = !link && target == 0 && !slot.stat_id.starts_with("supported_");
+                if !global && active.is_none() && !minion {
+                    return true;
+                }
+                if kind == "quality" && active.is_none() && bonuses.other.is_empty() {
+                    return true;
+                }
+                let v = slot.value;
+                if !v.is_finite() || v.fract() != 0. || v.abs() > 100. {
+                    self.unsup
+                        .log(id, &slot.stat_id, v, "invalid_skill_level_bonus");
+                    return false;
+                }
+                let delta = v as i32;
+                let player = target == 0 || target & PKT_PLAYER != 0;
+                if let Some(set) = active
+                    && player
+                {
+                    bonuses.active.add(kind, delta, set, b.skill_corrupted);
+                }
+                if minion
+                    && (target == 0 || target & PKT_MINION != 0 || player && summoner.is_some())
+                {
+                    let matched = match summoner {
+                        Some(s) => matches(kind, s, b.skill_corrupted),
+                        None => {
+                            matches!(kind, "all" | "minion")
+                                || has_ci(&b.active_minion_skill_types, kind)
+                        }
+                    };
+                    if matched {
+                        bonuses.minion = bonuses.minion.saturating_add(delta);
+                    }
+                }
+                if global {
+                    for (id, (set, bonus)) in &mut bonuses.other {
+                        let corrupted = if active.is_some_and(|s| s.effect_id == *id) {
+                            b.skill_corrupted
+                        } else {
+                            b.corrupted_buffs.contains(*id)
+                        };
+                        bonus.add(kind, delta, set, corrupted);
+                    }
+                }
+                b.resolved_slots += 1;
+                false
+            });
+            empty || !packet.slots.is_empty()
+        };
+        b.packets.retain_mut(|p| apply(p, false));
+        b.supports.retain_mut(|s| apply(&mut s.packet, true));
+        bonuses
+    }
+}

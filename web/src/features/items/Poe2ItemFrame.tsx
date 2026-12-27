@@ -1,0 +1,495 @@
+import { useMemo, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { ArtSprite } from "../../components/shared/ArtSprite";
+import { useBuild } from "../../engine/BuildProvider";
+import { classifyAffixTier } from "../../engine/catalog";
+import { useAnalysis } from "../../engine/useAnalysis";
+import {
+  detectModLocale,
+  type ModSourceTag,
+  type ParsedItemMeta,
+  type ParsedModLine,
+} from "../../engine/pobXmlMeta";
+import type { SlotKind } from "../../engine/types";
+import { useI18n, type TranslationKey } from "../../i18n";
+import { messages } from "../../i18n/locales/messages";
+import { LOCALES, type Locale } from "../../i18n/types";
+import { resolveItemSprite, useArtManifest, type SpriteFrame } from "../../lib/artAtlas";
+
+// The atlas and card stay dark even when the surrounding workbench is light.
+const CARD = [
+  "poe2-item-card text-xs",
+  "in-data-[mode=light]:[--fg:var(--surface)] in-data-[mode=light]:[--muted:var(--border-strong)]",
+  "in-data-[mode=light]:[--bg:var(--accent-fg)] in-data-[mode=light]:[--focus-ring:var(--fg)]",
+].join(" ");
+const TITLE_STYLE = { color: "var(--rarity-c)" };
+const BADGE = "inline-flex items-center px-1 py-px rounded-[3px] text-[9.5px]";
+const SOURCE_BADGES: Record<ModSourceTag, [TranslationKey, string]> = {
+  crafted: ["items.crafted", "text-[#8ab8ff] border-[#5f8ee6]/45 bg-[#1b2842]/75"],
+  fractured: ["items.fractured", "text-[#e3c37f] border-[#c49c52]/50 bg-[#2d2414]/80"],
+  desecrated: ["items.desecrated", "text-[#82d98e] border-[#4ca85a]/50 bg-[#132917]/80"],
+  forgemarked: ["items.forgemarked", "text-primary border-primary/40 bg-accent"],
+  mutated: ["items.mutated", "text-[#d78ee8] border-[#a85ec2]/50 bg-[#271530]/80"],
+  rune: ["items.runeMod", "text-[#dfc788] border-[#b89a56]/45 bg-[#292214]/80"],
+  enchant: ["items.enchantMod", "text-[#90d8d0] border-[#4ca89e]/45 bg-[#132a28]/80"],
+};
+
+type Labels = Record<string, [string, string, string]>;
+
+const TAG_ALIASES: Record<string, string> = {
+  has_attack_mod: "attack",
+  physical_damage: "physical",
+  elemental_damage: "elemental",
+  chaos_damage: "chaos",
+};
+
+const MOD_TAG_LABELS: Labels = {
+  life: messages["metric.max_life"],
+  mana: messages["metric.max_mana"],
+  defences: ["Def", "防御", "防禦"],
+  armour: messages["metric.armour"],
+  evasion: messages["metric.evasion"],
+  energy_shield: ["ES", "护盾", "護盾"],
+  attack: ["Attack", "攻击", "攻擊"],
+  spell: ["Spell", "法术", "法術"],
+  caster: ["Caster", "施法", "施法"],
+  caster_critical: ["Spell Crit", "法术暴击", "法術暴擊"],
+  caster_speed: ["Cast Spd", "施法速度", "施法速度"],
+  flat_life_regen: ["Life Regen", "生命再生", "生命再生"],
+  caster_damage: ["Spell Dmg", "法伤", "法傷"],
+  damage: ["Dmg", "伤害", "傷害"],
+  physical: ["Phys", "物理", "物理"],
+  elemental: ["Elem", "元素", "元素"],
+  fire: messages["damage.fire"],
+  cold: messages["damage.cold"],
+  lightning: ["Light", "闪电", "閃電"],
+  chaos: messages["damage.chaos"],
+  resistance: ["Res", "抗性", "抗性"],
+  elemental_resistance: ["Elem Res", "元素抗", "元素抗"],
+  fire_resistance: ["Fire Res", "火抗", "火抗"],
+  cold_resistance: ["Cold Res", "冰抗", "冰抗"],
+  lightning_resistance: ["Light Res", "电抗", "電抗"],
+  chaos_resistance: ["Chaos Res", "混沌抗", "混沌抗"],
+  speed: ["Speed", "速度", "速度"],
+  attack_speed: ["Atk Spd", "攻速", "攻速"],
+  cast_speed: ["Cast Spd", "施速", "施速"],
+  critical: ["Crit", "暴击", "暴擊"],
+  attribute: ["Attr", "属性", "屬性"],
+  minion: ["Minion", "召唤", "召喚"],
+  gem: ["Gem", "宝石", "寶石"],
+  ailment: ["Ailment", "异常", "異常"],
+  bleed: ["Bleed", "流血", "流血"],
+  poison: ["Poison", "中毒", "中毒"],
+  ignite: ["Ignite", "点燃", "點燃"],
+  flask: messages["slot.flask"],
+  charm: messages["slot.charm"],
+  resource: ["Resrc", "资源", "資源"],
+  accuracy: ["Acc", "命中", "命中"],
+  aura: messages["skills.roleAura"],
+  curse: messages["skills.roleCurse"],
+  warcry: ["Warcry", "战吼", "戰吼"],
+  banner: messages["skills.roleBanner"],
+  movement: ["Move", "移速", "移速"],
+  skill: ["Skill", "技能", "技能"],
+  spirit: messages["metric.spirit"],
+  block: ["Block", "格挡", "格擋"],
+  stun: ["Stun", "眩晕", "暈眩"],
+  totem: ["Totem", "图腾", "圖騰"],
+  trap: ["Trap", "陷阱", "陷阱"],
+  mark: ["Mark", "印记", "印記"],
+  focus: messages["trade.focus"],
+  shield: messages["slot.shield"],
+  drop: ["Drop", "掉落", "掉落"],
+  socket: ["Socket", "插槽", "插槽"],
+  companion: ["Companion", "伙伴", "夥伴"],
+  presence: ["Presence", "在场", "存在"],
+};
+
+export function formatTagLabel(tag: string, locale: Locale): string {
+  const key = tag.toLowerCase().replace(/\s+/g, "_");
+  return MOD_TAG_LABELS[TAG_ALIASES[key] ?? key]?.[LOCALES.indexOf(locale)] ?? tag;
+}
+
+const PROPERTY_LABELS: Labels = {
+  armour: MOD_TAG_LABELS.armour,
+  evasion: MOD_TAG_LABELS.evasion,
+  "evasion rating": ["Evasion Rating", "闪避值", "閃避值"],
+  "energy shield": messages["metric.max_es"],
+  block: MOD_TAG_LABELS.block,
+  "block chance": ["Block Chance", "格挡几率", "格擋機率"],
+  "physical damage": ["Physical Damage", "物理伤害", "物理傷害"],
+  "elemental damage": ["Elemental Damage", "元素伤害", "元素傷害"],
+  "chaos damage": ["Chaos Damage", "混沌伤害", "混沌傷害"],
+  "critical hit chance": messages["metric.crit_chance"],
+  "critical strike chance": messages["metric.crit_chance"],
+  "attacks per second": ["Attacks/sec", "每秒攻击次数", "每秒攻擊次數"],
+  "weapon range": ["Range", "攻击距离", "攻擊距離"],
+  "charm slots": ["Charm Slots", "咒符槽位", "護符欄位"],
+  radius: ["Radius", "范围", "範圍"],
+  "limited to": ["Limited to", "仅限", "僅限"],
+};
+
+const PROPERTY_VALUES: Labels = {
+  small: ["Small", "小", "小"],
+  medium: ["Medium", "中", "中"],
+  large: ["Large", "大", "大"],
+  "very large": ["Very Large", "极大", "極大"],
+};
+
+type Section = ParsedModLine["section"];
+type Mod = Pick<ParsedModLine, "text" | "sources" | "modTags">;
+
+const LINE_STYLE = {
+  rune: "text-[11.5px] text-[#dfca8e]",
+  enchant: "text-[12px] text-[#8fd9d2]",
+  implicit: "text-[12px] text-[#9eb6ff]",
+};
+
+function groupMods(item: ParsedItemMeta) {
+  const groups: Record<Section, Mod[]> = { rune: [], enchant: [], implicit: [], explicit: [] };
+  if (item.modLines?.length) {
+    for (const mod of item.modLines) {
+      if (Object.hasOwn(groups, mod.section)) groups[mod.section].push(mod);
+    }
+  } else {
+    for (const text of item.implicits) {
+      const section = /^Bonded:/i.test(text) ? "rune" : "implicit";
+      groups[section].push({ text, sources: [], modTags: [] });
+    }
+    for (const text of item.explicits) groups.explicit.push({ text, sources: [], modTags: [] });
+  }
+  return groups;
+}
+
+function property(label: string, value: string | number, quality = false) {
+  return (
+    <>
+      {label}:{" "}
+      <span className={`${quality ? "text-[#88a8ff]" : "text-fg"} font-mono`}>
+        {quality ? <>+{value}%</> : value}
+      </span>
+    </>
+  );
+}
+
+interface Poe2ItemFrameProps {
+  item: ParsedItemMeta;
+  baseId?: string;
+  engineSlot?: SlotKind;
+  compact?: boolean;
+}
+
+export function Poe2ItemFrame({
+  item,
+  baseId,
+  engineSlot = "armour",
+  compact = false,
+}: Poe2ItemFrameProps) {
+  const { t, locale } = useI18n();
+  const manifest = useArtManifest();
+  const { craftMods, decodeItemText, translateName, translateMod, localizeBase } = useBuild();
+  const [showOriginal, setShowOriginal] = useState(false);
+  const { itemLevel, rarity, runes = [], properties = [] } = item;
+  const groups = useMemo(() => groupMods(item), [item]);
+
+  const explicitText =
+    !compact && (rarity === "RARE" || rarity === "MAGIC")
+      ? groups.explicit.map((mod) => mod.text).join("\n")
+      : "";
+  const decodeTiers = useMemo(() => {
+    const pool = baseId && craftMods?.get(baseId);
+    if (!pool || !explicitText) return null;
+    const language = detectModLocale(explicitText, locale);
+    return async (signal: AbortSignal) => {
+      const rows = await decodeItemText(explicitText, language, engineSlot, signal);
+      return rows.map((row) => classifyAffixTier(row, pool, itemLevel));
+    };
+  }, [baseId, craftMods, explicitText, itemLevel, locale, engineSlot, decodeItemText]);
+  const { data: tiers } = useAnalysis(decodeTiers);
+
+  const translated = locale !== "en" && !showOriginal;
+  const displayName = (text: string) => (translated ? translateName(text) : text);
+  const title = displayName(item.title);
+  const distinctBase = item.baseName && item.baseName !== item.title;
+  const base = showOriginal
+    ? item.baseName
+    : (baseId && localizeBase(baseId)) || displayName(item.baseName);
+  const subtitle = base && base !== title ? base : distinctBase ? item.baseName : null;
+  const toggleLabel = t(showOriginal ? "items.showTranslated" : "items.showOriginal");
+  const column = LOCALES.indexOf(locale);
+
+  const ui = manifest?.ui;
+  const rarityKey = ["MAGIC", "RARE", "UNIQUE"].includes(rarity) ? rarity.toLowerCase() : "normal";
+  const left = ui?.[`header_${rarityKey}_left`];
+  const middle = ui?.[`header_${rarityKey}_middle`];
+  const right = ui?.[`header_${rarityKey}_right`];
+  const twoLines = rarity === "RARE" || rarity === "UNIQUE" || !!subtitle;
+  const height = twoLines ? 56 : 42;
+  const capWidth = left && Math.round((left.w / left.h) * height);
+  const emblem = item.desecrated
+    ? ui?.emblem_desecrated
+    : item.fractured
+      ? ui?.emblem_fractured
+      : item.corrupted
+        ? ui?.emblem_vaal
+        : undefined;
+  const spriteName = rarity === "UNIQUE" ? item.title : item.baseName;
+  const sprite = resolveItemSprite(manifest, baseId, spriteName, item.baseName);
+  const socketCount = item.sockets?.match(/\S+/g)?.length ?? 0;
+
+  function slice(frame: SpriteFrame, className: string, width?: number) {
+    const sheet = manifest?.sheets[frame.sheet];
+    if (!sheet) return null;
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}
+        preserveAspectRatio={width === undefined ? "none" : "xMidYMid meet"}
+        className={className}
+        style={{ width }}
+      >
+        <image href={sheet.url || `/data/art/${sheet.file}`} width={sheet.width} height={sheet.height} />
+      </svg>
+    );
+  }
+
+  const divider = ui?.[`sep_${rarityKey}`];
+  const separator = divider ? (
+    slice(divider, "w-full h-[9px] my-0.5 block opacity-85")
+  ) : (
+    <div className="poe2-sep" />
+  );
+
+  function sockets(count: number, size: 12 | 14) {
+    const frame = ui?.rune_socket_filled;
+    const fallback = size === 14 ? "size-2.5 bg-primary" : "size-2 bg-primary/80";
+    return Array.from({ length: count }, (_, slot) =>
+      frame ? (
+        <ArtSprite key={slot} manifest={manifest} frame={frame} size={size} />
+      ) : (
+        <span key={slot} className={`${fallback} rounded-full border border-black`} />
+      ),
+    );
+  }
+
+  function sourceBadges(section: Section, sources: ModSourceTag[]) {
+    const shown: ModSourceTag[] = section === "rune" ? ["rune"] : sources;
+    const style = section === "rune" ? "" : "font-medium leading-tight";
+    return shown.map((source) => {
+      if (!Object.hasOwn(SOURCE_BADGES, source) || (section === "explicit" && source === "rune")) return null;
+      const [key, color] = SOURCE_BADGES[source];
+      return (
+        <span key={source} className={`${BADGE} border ${style} ${color}`}>
+          {t(key)}
+        </span>
+      );
+    });
+  }
+
+  function tierBadges(tier: NonNullable<ReturnType<typeof classifyAffixTier>>) {
+    const prefix = tier.side === "P";
+    const sideColor = prefix
+      ? "text-[#7fb2ff] border-[#4f84d6]/45 bg-[#15243b]/80"
+      : "text-[#e6be74] border-[#c49646]/45 bg-[#2e2312]/80";
+    const tierColor =
+      tier.tier === 1
+        ? "text-[#f2cf78] border-[#d8b66f]/65 bg-[#332710]/85 font-bold"
+        : tier.tier <= 3
+          ? "text-[#d9c18a] border-[#967d46]/45 bg-[#231d12]/80 font-semibold"
+          : "text-muted border-border bg-bg/70";
+    const title = `T${tier.tier}/${tier.total} · [${tier.ranges}] · iLvl ${tier.ilvl}`;
+    return (
+      <>
+        <span className={`${BADGE} border font-semibold leading-tight ${sideColor}`}>
+          {t(prefix ? "items.prefix" : "items.suffix")}
+        </span>
+        <span title={title} className={`${BADGE} border font-mono leading-tight ${tierColor}`}>
+          T{tier.tier}
+        </span>
+      </>
+    );
+  }
+
+  function modList(section: Section) {
+    const lines = groups[section];
+    if (!lines.length) return null;
+    const spacing = section === "explicit" ? "gap-1.5" : "gap-1 text-center";
+    return (
+      <>
+        {section !== "rune" && separator}
+        <ul className={`p-0 list-none flex flex-col ${spacing}`}>
+          {lines.map(({ text, sources, modTags }, i) => {
+            const key = `${text}-${i}`;
+            const label = translated ? translateMod(text) : text;
+            if (section !== "explicit") {
+              return (
+                <li
+                  key={key}
+                  className={`${LINE_STYLE[section]} leading-snug flex items-center justify-center flex-wrap gap-1`}
+                >
+                  {sourceBadges(section, sources)}
+                  <span>{label}</span>
+                </li>
+              );
+            }
+
+            const tier = tiers?.[i];
+            const color = sources.includes("fractured")
+              ? "text-[#e5ca87]"
+              : sources.includes("desecrated")
+                ? "text-[#8be096]"
+                : sources.includes("crafted")
+                  ? "text-[#a6c8ff]"
+                  : "text-[#8ea5ff]";
+            const rawTags = modTags.length ? modTags : (tier?.tags ?? []);
+            const tags = compact
+              ? []
+              : [...new Set(rawTags.map((tag) => formatTagLabel(tag, locale)))].slice(0, 3);
+            const details = !compact && (tier || sources.length > 0 || tags.length > 0);
+            return (
+              <li
+                key={key}
+                className={
+                  details
+                    ? "rounded-[4px] bg-white/[0.02] px-2 py-1 flex flex-col gap-0.5 text-left"
+                    : "text-center"
+                }
+              >
+                <div className={`text-[12px] leading-snug ${color}`}>{label}</div>
+                {details && (
+                  <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                    {tier && tierBadges(tier)}
+                    {sourceBadges(section, sources)}
+                    {tags.map((tag) => (
+                      <span key={tag} className={`${BADGE} bg-white/[0.05] text-muted leading-tight`}>
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </>
+    );
+  }
+
+  return (
+    <div className={CARD} data-rarity={rarity} style={{ [`--rarity-${rarityKey}`]: "initial" }}>
+      <div className="poe2-header-bar" style={{ minHeight: height }}>
+        {left && middle && right && (
+          <div className="poe2-header-slices">
+            {slice(left, "shrink-0 block h-full", capWidth)}
+            {slice(middle, "flex-1 min-w-0 block h-full")}
+            {slice(right, "shrink-0 block h-full", capWidth)}
+          </div>
+        )}
+        {emblem && (
+          <div className="absolute left-2.5 top-1/2 -translate-y-1/2 z-[2] opacity-85">
+            <ArtSprite manifest={manifest} frame={emblem} size={18} />
+          </div>
+        )}
+        {!compact && locale !== "en" && (
+          <Button
+            aria-label={`${toggleLabel} · ${title}`}
+            onClick={() => setShowOriginal((value) => !value)}
+            className="absolute right-2 top-1/2 -translate-y-1/2 z-[3] px-1.5 py-0.5 rounded-[3px] border border-white/15 bg-black/55 text-[10px] text-[#c8c5bc] hover:text-fg hover:border-primary/60 cursor-pointer transition-colors"
+          >
+            {toggleLabel}
+          </Button>
+        )}
+        <div className="poe2-header-content">
+          <div className="font-semibold text-[0.875rem] leading-tight tracking-tight" style={TITLE_STYLE}>
+            {title}
+          </div>
+          {twoLines && subtitle && (
+            <div className="text-xs leading-tight mt-0.5 opacity-90" style={TITLE_STYLE}>
+              {subtitle}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className={compact ? "px-3 py-2.5 flex flex-col gap-2" : "px-3.5 py-3 flex flex-col gap-2.5"}>
+        <div className="flex items-center justify-center gap-3.5">
+          {sprite && (
+            <div className="relative p-1.5 rounded-app-sm bg-[#08090b] border border-white/5 shrink-0">
+              <ArtSprite manifest={manifest} frame={sprite} size={compact ? 52 : 68} />
+              {item.runeCount > 0 && (
+                <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 flex items-center gap-0.5">
+                  {sockets(Math.min(item.runeCount, 4), 14)}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="text-[11px] text-muted flex flex-col gap-0.5 text-left min-w-0">
+            {!!itemLevel && (
+              <div>
+                {property(t("items.ilvl"), itemLevel)}
+                {!!item.levelReq && (
+                  <span className="ml-2">{property(t("items.levelReq"), item.levelReq)}</span>
+                )}
+              </div>
+            )}
+            {!!item.quality && <div>{property(t("items.quality"), item.quality, true)}</div>}
+            {properties.slice(0, compact ? 3 : 6).map(({ label, value }, i) => (
+              <div key={`${label}-${i}`} className="truncate">
+                {property(
+                  translated ? (PROPERTY_LABELS[label.toLowerCase()]?.[column] ?? label) : label,
+                  translated ? (PROPERTY_VALUES[value.trim().toLowerCase()]?.[column] ?? value) : value,
+                )}
+              </div>
+            ))}
+            {item.sockets && (
+              <div className="flex items-center gap-1.5">
+                <span>{t("items.socketsLabel")}:</span>
+                <span className="inline-flex items-center gap-0.5">{sockets(socketCount, 12)}</span>
+                <span className="text-fg font-mono">{socketCount}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {(runes.length > 0 || groups.rune.length > 0) && (
+          <>
+            {separator}
+            <div className="flex flex-col gap-1.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#d8b66f]/85 text-center">
+                {t("items.socketedRunes")}
+              </div>
+              {runes.length > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {runes.map((rune, i) => (
+                    <span
+                      key={`${rune}-${i}`}
+                      className="inline-flex items-center gap-1 rounded-[4px] border border-[#b89a56]/40 bg-[#1a1610] px-1.5 py-0.5 text-[11px] text-[#e5cf94]"
+                    >
+                      <ArtSprite
+                        manifest={manifest}
+                        frame={resolveItemSprite(manifest, undefined, rune)}
+                        size={14}
+                      />
+                      <span>{displayName(rune)}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {modList("rune")}
+            </div>
+          </>
+        )}
+        {modList("enchant")}
+        {modList("implicit")}
+        {modList("explicit")}
+        {item.corrupted && (
+          <>
+            {separator}
+            <div className="text-center text-xs font-semibold text-[#d94d4d]">{t("items.corrupted")}</div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

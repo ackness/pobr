@@ -1,32 +1,14 @@
-name: Sync v3 data review PR
+name: Check published PoE 2 inputs
 
 on:
   repository_dispatch:
     types: [pobr-locale-published]
   workflow_dispatch:
     inputs:
-      patch:
-        description: PoE2 patch number (e.g. 0.5.5.10)
-        required: true
-        type: string
-      facts:
-        description: Optional published facts/<patch>-<n> Release tag
-        required: false
-        default: ''
-        type: string
-      locale:
-        description: Optional published locale/<patch>-<m> Release tag
-        required: false
-        default: ''
-        type: string
-      dry_run:
-        description: Verify and generate data-lock.patch without pushing or opening a PR
-        required: false
-        default: true
-        type: boolean
+      patch: {description: Game patch, type: string, required: true}
+      facts: {description: Published facts tag, type: string, required: true}
+      locale: {description: Published locale tag, type: string, required: true}
 
-# Least privilege: GITHUB_TOKEN is read-only here. Pushing the automation branch and
-# opening/updating the PR use POBR_PATCH_PR_TOKEN so pull_request checks (pr.yml) fire.
 permissions:
   contents: read
 
@@ -35,69 +17,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync-pr:
-    name: Prepare v3 lock review PR
+  review:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          rust: 'true'
-          python: 'true'
-          gh: 'true'
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: host-check
-          cache-bin: 'false'
-          save-if: 'false'
-      - name: Build snapshot compiler
-        run: cargo build --locked --release -p pobr-pack
-      - name: Prepare or open v3 lock review PR
+      - name: Recompute the review lock from the owner releases
+        id: review
         env:
-          GH_TOKEN: ${{ github.token }}
-          POBR_PATCH_PR_TOKEN: ${{ secrets.POBR_PATCH_PR_TOKEN }}
           PATCH: ${{ inputs.patch || github.event.client_payload.patch }}
-          FACTS_TAG: ${{ inputs.facts || github.event.client_payload.facts }}
-          LOCALE_TAG: ${{ inputs.locale || github.event.client_payload.locale }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          OUT_DIR: .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}
+          FACTS: ${{ inputs.facts || github.event.client_payload.facts }}
+          LOCALE: ${{ inputs.locale || github.event.client_payload.locale }}
+          EXPECTED: ${{ github.event.client_payload.locale_sha256 }}
         run: |
-          patch_re='[0-9]+\.[0-9]+(\.[0-9]+(\.[0-9]+)*[a-z]?)?'
-          [[ "$PATCH" =~ ^${patch_re}$ ]] || { echo "Invalid patch: $PATCH" >&2; exit 2; }
-          args=(--patch "$PATCH" --out "$OUT_DIR")
-          if [[ -n "$FACTS_TAG" ]]; then
-            [[ "$FACTS_TAG" =~ ^facts/${patch_re}-[1-9][0-9]*$ ]] || { echo "Invalid facts tag: $FACTS_TAG" >&2; exit 2; }
-            args+=(--facts "$FACTS_TAG")
+          rustup toolchain install --no-self-update
+          cargo build --locked --release -p pobr-pack
+          python3 -I scripts/prepare-data.py --review "$PATCH" "$FACTS" "$LOCALE"
+          lock=pipeline/data.lock.v3.json
+          if [[ -f $lock ]]; then
+            if [[ -n $EXPECTED ]]; then jq -e --arg sha "$EXPECTED" '.inputs.locale.sha256 == $sha' "$lock"; fi
+            git -C . add -- "$lock"
+            git -C . diff --cached -- "$lock" > data-lock.patch
+            if [[ -s data-lock.patch ]]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
           fi
-          if [[ -n "$LOCALE_TAG" ]]; then
-            [[ "$LOCALE_TAG" =~ ^locale/${patch_re}-[1-9][0-9]*$ ]] || { echo "Invalid locale tag: $LOCALE_TAG" >&2; exit 2; }
-            args+=(--locale "$LOCALE_TAG")
-          fi
-          if [[ "$DRY_RUN" == true ]]; then
-            args+=(--dry-run)
-          fi
-          if command -v mise >/dev/null 2>&1; then
-            mise run patch:sync:pr -- "${args[@]}"
-          else
-            python3 -B -m devtools.patch_sync_pr "${args[@]}"
-          fi
-      - name: Retain review patch and receipt
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.review.outputs.changed == 'true'
         with:
-          name: patch-sync-pr-evidence
-          path: |
-            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/data.lock.v3.json
-            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/data-lock.patch
-            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/pr-body.md
-            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/build-receipt.json
-            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/diff-report.md
-            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/pack.log
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
+          name: data-lock-review
+          path: data-lock.patch
+          if-no-files-found: error
+      - name: Propose the reviewed input pair without changing production
+        if: github.event_name == 'repository_dispatch' && steps.review.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.POBR_PATCH_PR_TOKEN }}
+        run: |
+          if [[ -z $GH_TOKEN ]]; then echo "No PR token configured. Apply the review artifact manually."; exit 0; fi
+          branch="data/review-$GITHUB_RUN_ID"
+          title="data: review $(jq -r '.inputs.locale.tag' pipeline/data.lock.v3.json)"
+          git -C . -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            -c core.hooksPath=.githooks commit -m "$title"
+          git -C . -c core.hooksPath=.githooks -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --head "$branch" --base master --title "$title" \
+            --body "Verified the published inputs and rebuilt the candidate catalogs. Check the owner tags and use a separate data adoption PR after review."

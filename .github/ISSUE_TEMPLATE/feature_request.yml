@@ -13,5 +13,5 @@ body:
     id: example
     attributes:
       label: Example
-      description: A build code, exact modifier text, game stat ID or official game source helps. State which output or user task this would improve; PoB2 can be a cross-check.
+      description: Use a synthetic example, exact modifier text, game stat ID or official game source. Omit private codes and links.
       render: text

@@ -23,44 +23,5 @@
       "bytes": 10164627,
       "sha256": "724b67ad72acd71c515b4939eedc6b656a514f7e805c7610473da7b607aaba66"
     }
-  },
-  "compat_seed": {
-    "repository": "ackness/repoe",
-    "tag": "handoff/rollback-0.5.5.4.2-20261101",
-    "revision": "86f655bea4d9ca1ea95eec184c4217ca0912cefc",
-    "path": "handoff/rollback-0.5.5.4.2/game-build-part.zip",
-    "bytes": 3699436,
-    "sha256": "c93d17a4bb5f55a531712489a81d3800bf74c43350b6154ee226a0f5b5da4c64"
-  },
-  "test_fixtures": {
-    "repository": "ackness/repoe",
-    "revision": "dbd35717c0807e42e398093d72554ea91b149809",
-    "tag": "handoff/api-test-fixtures-20261101",
-    "path": "handoff/api-test-fixtures-20261101/test-fixtures.zip",
-    "bytes": 172340,
-    "sha256": "d7963dfce48b1286b8aacf07706e7cefaca4e8c92d745e0d6b8ea139c69eaa87",
-    "manifest": {
-      "bytes": 7601,
-      "sha256": "4509c9d3c83b09fa48f4bdf354c9ec0b14e4a0cd5da86864756ac1bc5ce53e5a"
-    },
-    "expanded_bytes": 1836840,
-    "files": [
-      "attribution.json",
-      "calculate.json",
-      "config_options.json",
-      "decode.json",
-      "detail_inputs.json",
-      "gem_catalog.json",
-      "minion_catalog.json",
-      "skill_metrics.json",
-      "stat_details.json",
-      "tree.json",
-      "tree_meta.json"
-    ],
-    "target": {
-      "game": "poe2",
-      "game_patch": "0.5.5.5",
-      "realm": "international"
-    }
   }
 }

@@ -1,0 +1,344 @@
+/**
+ * WeGame PoE2 share URL / JSON & shortlink import helpers + UI metadata extractor.
+ * Rust owns the character, skill groups and active weapon set.
+ */
+
+import { BONDED_PREFIX, serializeItemRawText } from "./pobXmlMeta";
+import type { ImportedBuild } from "./types";
+import type { CatalogIndex } from "./catalog";
+import { cleanPoeMarkup } from "./format";
+import type {
+  ItemRarity,
+  ModSourceTag,
+  ParsedBuildMeta,
+  ParsedItemMeta,
+  ParsedItemProperty,
+  ParsedModLine,
+} from "./pobXmlMeta";
+import { CHARM_SLOTS, type PaperSlotId } from "./presets";
+
+export interface WeGameBundle {
+  format: "wegame";
+  version: 1;
+  role: { level: number; class_name: string };
+  equipments: Record<string, unknown>[];
+  talent_tree: {
+    hashes?: number[];
+    specialisations?: Record<string, number[]>;
+    skill_overrides?: Record<string, unknown>;
+  };
+  jewel_data: string | Record<string, unknown>[];
+  skills: Record<string, unknown>[];
+}
+
+const SHORTLINK_HOSTS = new Set([
+  "pobb.in",
+  "poe.ninja",
+  "poe2.ninja",
+  "pastebin.com",
+  "pastebinp.com",
+  "rentry.co",
+  "poe2db.tw",
+  "maxroll.gg",
+]);
+
+export function isWeGameShareUrl(input: string): boolean {
+  try {
+    const u = new URL(input.trim());
+    return (
+      u.protocol === "https:" &&
+      u.hostname === "www.wegame.com.cn" &&
+      (u.pathname === "/helper/poe2/" || u.pathname === "/helper/poe2") &&
+      /^#\/share\/[A-Za-z0-9_-]{16,256}\/?(?:\?[^#]*)?$/.test(u.hash)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isBuildShortLink(input: string): boolean {
+  try {
+    const u = new URL(input.trim());
+    return u.protocol === "https:" && SHORTLINK_HOSTS.has(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function parseWeGameJsonBundle(input: string): WeGameBundle | null {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const obj = JSON.parse(trimmed) as Partial<WeGameBundle>;
+    if (
+      obj &&
+      obj.format === "wegame" &&
+      obj.version === 1 &&
+      obj.role &&
+      typeof obj.role === "object" &&
+      Array.isArray(obj.equipments) &&
+      Array.isArray(obj.skills)
+    ) {
+      return obj as WeGameBundle;
+    }
+  } catch {
+    // Not valid JSON.
+  }
+  return null;
+}
+
+export async function fetchWeGameShare(url: string): Promise<WeGameBundle> {
+  const res = await fetch("/api/import/wegame", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: url.trim() }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    error_code?: string;
+    format?: string;
+  };
+  if (!res.ok || data.format !== "wegame") {
+    throw new Error(data.error || `WeGame import failed (${data.error_code ?? res.status})`);
+  }
+  return data as unknown as WeGameBundle;
+}
+
+export async function fetchShortLinkCode(url: string): Promise<string> {
+  const res = await fetch("/api/import/build-code", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: url.trim() }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    code?: string;
+    error_code?: string;
+  };
+  if (!res.ok || !data.code) {
+    throw new Error(`Share link import failed (${data.error_code ?? res.status})`);
+  }
+  return data.code;
+}
+
+function cleanText(raw: unknown): string {
+  return typeof raw === "string" ? cleanPoeMarkup(raw).trim() : "";
+}
+
+function rarityFromFrame(frame: unknown): ItemRarity {
+  switch (Number(frame)) {
+    case 1:
+      return "MAGIC";
+    case 2:
+      return "RARE";
+    case 3:
+    case 9:
+      return "UNIQUE";
+    default:
+      return "NORMAL";
+  }
+}
+
+function extractProperties(item: Record<string, unknown>) {
+  const properties: ParsedItemProperty[] = [];
+  let quality: number | undefined;
+  for (const prop of Array.isArray(item.properties) ? item.properties : []) {
+    if (!Array.isArray(prop?.values)) continue;
+    const values: string[] = prop.values.map((pair: unknown) =>
+      Array.isArray(pair) ? cleanText(pair[0]) : "",
+    );
+    if (prop.type === 6 && quality === undefined) {
+      const n = Number.parseFloat(values[0]);
+      if (Number.isFinite(n)) quality = n;
+    }
+    const label = cleanText(prop.name);
+    const texts = values.filter(Boolean);
+    if (!label || !texts.length) continue;
+    if (label.includes("{0}")) {
+      const value = label.replace(/\{(\d+)\}/g, (key, i) => values[i] || key);
+      properties.push({ label: "", value });
+    } else {
+      properties.push({ label, value: texts.join(" ") });
+    }
+  }
+  return { quality, properties };
+}
+
+const MOD_FIELDS: [string, ParsedModLine["section"], ModSourceTag?][] = [
+  ["runeMods", "rune", "rune"],
+  ["enchantMods", "enchant", "enchant"],
+  ["implicitMods", "implicit"],
+  ["fracturedMods", "explicit", "fractured"],
+  ["desecratedMods", "explicit", "desecrated"],
+  ["mutatedMods", "explicit", "mutated"],
+  ["explicitMods", "explicit"],
+  ["craftedMods", "explicit", "crafted"],
+];
+const MOD_FLAGS = ["fractured", "crafted", "desecrated", "forgemarked", "mutated"] as const;
+
+function toModLines(item: Record<string, unknown>) {
+  const implicits: string[] = [];
+  const explicits: string[] = [];
+  const modLines: ParsedModLine[] = [];
+  for (const [field, section, source] of MOD_FIELDS) {
+    const entries = item[field];
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const text = cleanText(typeof entry === "string" ? entry : entry?.description);
+      if (!text) continue;
+      const sources: ModSourceTag[] = source ? [source] : [];
+      if (entry?.flags) {
+        for (const tag of MOD_FLAGS) {
+          if (entry.flags[tag] && source !== tag) sources.push(tag);
+        }
+      }
+      const tags = sources.map((tag) => `{${tag}}`).join("");
+      for (const sub of text.split("\n")) {
+        const line = sub.trim();
+        if (!line) continue;
+        const clean = line.replace(BONDED_PREFIX, "");
+        modLines.push({
+          raw: tags + line,
+          text: clean,
+          section,
+          sources,
+          isBonded: clean !== line,
+          modTags: [],
+        });
+        if (section === "explicit") explicits.push(clean);
+        else implicits.push(clean);
+      }
+    }
+  }
+  return { implicits, explicits, modLines };
+}
+
+export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedItemMeta {
+  const typeLine = cleanText(eq.typeLine);
+  const baseName = cleanText(eq.baseType) || typeLine;
+  const { implicits, explicits, modLines } = toModLines(eq);
+  const runes: string[] = [];
+  for (const sub of Array.isArray(eq.socketedItems) ? eq.socketedItems : []) {
+    if (!sub || sub.frameType === 4 || sub.frameTypeId === "Gem") continue;
+    const name = cleanText(sub.baseType) || cleanText(sub.typeLine);
+    if (name) runes.push(name);
+  }
+  const requirements: ParsedItemMeta["requirements"] = {};
+  let levelReq: number | undefined;
+  for (const req of Array.isArray(eq.requirements) ? eq.requirements : []) {
+    const n = Number.parseInt(req?.values?.[0]?.[0], 10);
+    if (!Number.isFinite(n)) continue;
+    const name = cleanText(req.name);
+    if (/^(str(ength)?|力量)$/i.test(name) || (!name && req.type === 63)) requirements.str = n;
+    else if (/^(dex(terity)?|敏捷)$/i.test(name) || (!name && req.type === 64))
+      requirements.dex = n;
+    else if (/^(int(elligence)?|智慧|智力)$/i.test(name) || (!name && req.type === 65))
+      requirements.int = n;
+    else if (/^(level|等级|等級)$/i.test(name) || (!name && req.type === 62)) levelReq = n;
+  }
+  const meta: ParsedItemMeta = {
+    requirements,
+    levelReq,
+    id,
+    rarity: rarityFromFrame(eq.frameType ?? eq.frameTypeId),
+    title: cleanText(eq.name) || typeLine || baseName,
+    baseName,
+    itemLevel: typeof eq.ilvl === "number" ? eq.ilvl : undefined,
+    ...extractProperties(eq),
+    runeCount: runes.length,
+    runes: runes.length > 0 ? runes : undefined,
+    corrupted: Boolean(eq.corrupted),
+    desecrated: modLines.some((m) => m.sources.includes("desecrated")),
+    fractured: modLines.some((m) => m.sources.includes("fractured")),
+    implicits,
+    explicits,
+    modLines,
+    rawText: "",
+  };
+  const tagged = modLines.map((m) => m.raw);
+  meta.rawText = serializeItemRawText(
+    meta,
+    tagged.slice(0, implicits.length),
+    tagged.slice(implicits.length),
+  );
+  return meta;
+}
+
+const paperSlots = new Map<string, PaperSlotId>([
+  ["Helm", "helmet"],
+  ["BodyArmour", "bodyarmour"],
+  ["Gloves", "gloves"],
+  ["Boots", "boots"],
+  ["Amulet", "amulet"],
+  ["Ring", "ring1"],
+  ["Ring2", "ring2"],
+  ["Ring3", "ring3"],
+  ["Belt", "belt"],
+]);
+
+export function parseWeGameMetadata(
+  bundle: WeGameBundle,
+  catalog: CatalogIndex | null,
+  { activeWeaponSet }: ImportedBuild["meta"],
+): ParsedBuildMeta {
+  const items: ParsedItemMeta[] = [];
+  const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
+  const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
+
+  bundle.equipments.forEach((eq, idx) => {
+    if (!eq || typeof eq !== "object") return;
+    const item = parseApiItem(eq, `wg_eq_${idx + 1}`);
+    items.push(item);
+    const inv = typeof eq.inventoryId === "string" ? eq.inventoryId : "";
+    const hand = /^(Weapon|Offhand)([23]?)$/.exec(inv);
+    if (hand) {
+      const slot = hand[1] === "Weapon" ? "weapon1" : "weapon2";
+      const set = Number(hand[2] || 1);
+      weaponSetSlotIds[set - 1][slot] ??= item.id;
+      if (set !== activeWeaponSet) return;
+      item.assignedSlot = slot;
+    } else if (inv === "Flask") {
+      const x = typeof eq.x === "number" ? eq.x : 0;
+      item.assignedSlot = /咒符|護符|charm/i.test(item.baseName)
+        ? CHARM_SLOTS[x - 2]
+        : x === 1 ? "flask2" : "flask1";
+    } else {
+      item.assignedSlot = paperSlots.get(inv);
+    }
+    if (item.assignedSlot) slotItemIds[item.assignedSlot] ??= item.id;
+  });
+
+  // Tree jewels mapped via `UiCatalog.jewel_slots` (`PassiveJewel_<n>` -> `graph_id`).
+  const jewelSocketItemIds: Record<number, string> = {};
+  const display = { items, slotItemIds, weaponSetSlotIds, jewelSocketItemIds };
+  let jewels = bundle.jewel_data;
+  if (typeof jewels === "string") {
+    try {
+      jewels = JSON.parse(jewels);
+    } catch {
+      return display;
+    }
+  }
+  if (!Array.isArray(jewels)) return display;
+  const jewelSlotMap = new Map(catalog?.raw.jewel_slots);
+  jewels.forEach((entry, idx) => {
+    const jewel = entry?.jewel;
+    if (!jewel || typeof jewel !== "object" || Array.isArray(jewel)) return;
+    const id = `wg_jewel_${idx + 1}`;
+    const j = jewel as Record<string, unknown>;
+    const mods = Array.isArray(j.mod_descriptions)
+      ? { explicitMods: j.mod_descriptions.flatMap((m) => Array.isArray(m?.values) ? m.values : []) }
+      : j;
+    const item = parseApiItem({
+      ...mods,
+      baseType: j.baseType || j.typeLine || j.name || "Jewel",
+      name: j.display_name || j.name,
+      frameType: j.rarity ?? j.frameType,
+      ilvl: j.level ?? j.ilvl,
+    }, id);
+    items.push(item);
+    const socket = typeof entry.socket_id === "string" && /^PassiveJewel_(\d+)$/.exec(entry.socket_id);
+    const gid = socket ? jewelSlotMap.get(Number(socket[1])) : undefined;
+    if (gid !== undefined) jewelSocketItemIds[gid] ??= id;
+  });
+  return display;
+}

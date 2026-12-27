@@ -1,0 +1,138 @@
+# PoBR Developer Guide
+
+## Toolchain and pack inputs
+
+Run commands from the repository root. Install Git, rustup, mise, a native compiler, Bash and jq. Review [mise.toml](../mise.toml) and [rust-toolchain.toml](../rust-toolchain.toml) before trusting the checkout. The Web build uses pnpm with a frozen lockfile. Bun runs the SDK, Worker and Web tests.
+
+```sh
+mise trust
+mise install
+mise exec -- rustup toolchain install --no-self-update
+mise exec -- cargo build --locked -p pobr
+./target/debug/pobr --version
+./target/debug/pobr --skill session | ./target/debug/pobr serve --stdio
+```
+
+[Try a session](#try-a-session) without external data. To load native IDs and start the Web editor, run `mise run data:prepare` and follow the [Web guide](../web/README.md). To build and test everything, run `mise run check`. Both use [locked public inputs](cross-repo-guide.md). No API key, account or game directory is required. The first run downloads tools, dependencies and the specified owner releases.
+
+The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. It uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. For compiler work, use a verified local facts archive from the [data lock](../pipeline/data.lock.json) and its published digest.
+
+```sh
+mise exec -- cargo run --locked -p pobr-pack -- \
+  --facts "${FACTS_ARCHIVE:?}" --sha256 "${FACTS_SHA256:?}" --out target/game-pack.json
+mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio --pack target/game-pack.json
+```
+
+Rebuild game pack **18**, locale packs **2** and the UI catalog together. Combat constants are decoded from verified `GameConstants` rows, including their divisors. Standalone evaluations use defaults checked against the pinned client. Both tree consumers use the same projected jewel radii from `PassiveJewelRadii` and `PassiveTreeJewelDistanceMultiplier`. The compiler checks the client socket level cap against each support or granted effect and its last level row. Only marked effects copy levels. Strike sequences use native stat-set links and `UseSetAttackMulti` to distinguish an authored 100% hit from inherited scaling. The `gem_effects` map resolves item and active skill IDs. `passive_skills` links each passive definition to its native grant and any generic effect sharing its active skill. Prism of Belief uses `SkillGemsForUniqueStat.Index` from the client, paired with the level roll in the same packet. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
+
+The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
+
+For socketed curses, `meta_links` maps the child effect ID to a pair of the meta gem effect ID and level. The engine validates the granted support against the child and reads its level row from the pack.
+
+For colour thresholds, `socketed_supports` lists each enabled support in the active set once per socket. The pack provides each support’s `SkillGems.GemColour`. Without a full layout the engine counts the main links. Explicit scenario counts override the corresponding totals.
+
+Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.
+
+For native equipment, attach `provenance.augments.names` to one packet per item using the canonical socketable names. The engine counts each socket by `SoulCoreTypes.Id` and applies Bonded grants before gem levels. Explicit counts override automatic counts. Reimport older builds to recover socket sources.
+
+The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
+
+To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false,"arrow":"diamond"}`. The optional arrow requires Cadiro’s Gambit. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
+
+For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
+
+To model rare kills, supply `scenario.stolen_mods` as pairs of player modifier ID and elapsed seconds, for example `[["PlayerMonsterDamageGainedAsFire1", 3]]`. Use `[]` for no active effects. The item must be present. Repeated active IDs, invalid elapsed times and unknown active IDs invalidate the observation. The UI catalog lists direct fixed grants. Individual stats still go through normal binding and coverage checks.
+
+Full evaluations return optional `skill_use` for the selected action, `flasks` by `equipped_bases` position, `buff_stats` by native effect ID (including uniquely identified granted skills), and `self_effects` by debuff. Only non-default debuff modifiers appear. `self_ailment_duration_mult` covers all ailments and `self_ailment_avoidance` covers shared elemental avoidance. A `_mult` value of 100 means unchanged, `_pct` uses percentage points, `_seconds` measures time and `radius_m` uses metres. `skill_use.strikes_per_use` and `expected_charges_left` are expectations over charge effects and can be fractional. These details are separate from the compact batch metric array. Imported equipment can carry the preview’s original values in `provenance.rolls`. Replace the entire packet when editing a roll. The engine rebuilds bonuses and reflected lines after each edit, using `provenance.ring` (1–3) and `provenance.reflection` (modifier and source IDs). Reimport older PoB2 codes to populate these fields. Socketed augment scaling requires the matching pack and a complete set of tagged item lines. The importer accepts either raw or fully scaled values and reports unverified modifiers.
+
+## Try a session
+
+From the repository root, run the session fixture below. It opens a build with 300 base mana, raises the pool by adding a source packet in a what-if evaluation, and reads the baseline again.
+
+```sh
+mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson
+```
+
+Expect the what-if delta to be 20 mana, the baseline to remain 300, and the final reply to confirm that the session closed. A client should read `result.session_id` from the open reply. The fixture starts a fresh process, so its first session is `1`. See [`StdioReq`](../apps/cli/src/serve.rs#L19) for request shapes and [`packages/sdk/src/index.ts`](../packages/sdk/src/index.ts) for the WASM client contract.
+
+### Sessions and diagnostics
+
+CLI and WASM share [SessionStore](../crates/core/src/session_store.rs). Loading a game pack clears locale data for future imports. Existing sessions retain their pack until closed. Loading the same language again replaces its templates. When constructing a pack directly in Rust, call `sort_for_lookup()` after editing indexed tables. The pack compiler and JSON loader do this automatically.
+
+Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields are rejected. For build documents, use the matching import operation. For native support ranking, supply candidates such as `[{"gem":"SupportAddedChaosDamagePlayer"}]`. Use `buffs` for persistent effects or pass explicit support packets. A ranking requires complete baseline and candidate evaluations. Unknown or inapplicable links remain visible in the diagnostics.
+
+PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
+
+The Worker accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
+
+For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
+
+For Virtuous Barrier, `socketed_skills` lists the enabled active gems on this weapon set. Exclude supports and skills granted by items or passives. Each single-attribute gem adds two to its Mote limit. Other gems add one to each required attribute. Set `strength_motes`, `dexterity_motes` and `intelligence_motes` in `scenario.vars` for the observed counts.
+
+Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
+
+An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
+
+Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`, then assign each new metric to a Web display group. The SDK test checks the exact set against core. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
+
+### Plan passive paths and refunds
+
+Open a session with a game pack. Send `plan_tree` over stdio, call `session.planTree(request)` in the SDK, or POST `{ "kind": "tree", "build": ..., "request": ... }` to `/api/plan`. Use the matching UI catalog for start IDs. Keep allocated and planned IDs on the original graph. The engine selects class effects from `build.class_name` and uses the original position for size, connectivity and jewel radius. Include all three weapon sets and any filled sockets known only to the editor in `scope.weapon_sets` and `scope.protected_ids`.
+
+```jsonl
+{"op":"plan_tree","session_id":1,"request":{"scope":{"class_starts":[44683,47175,50459,50986,54447,61525],"start_node":47175},"mode":"route","metric":"max_life","budget":5,"reallocate":false}}
+```
+
+[TreeAction](../crates/planner/src/tree/mod.rs) also supports `paths` for hover paths and bridge checks, `power` for gain per point, and `refund` for connected cuts. Routes with `reallocate` spend exactly the refunded budget or return an empty plan.
+
+### Exchange an active stage
+
+Load a game pack and its English locale pack for ascendancy names. The following requests use the same [document](../crates/core/src/build_document.rs) in the CLI and WASM. The CLI accepts one request per line.
+
+```jsonl
+{"op":"load_locale_pack","path":"locale-en.json"}
+{"op":"export_build_code","build":{"class_name":"Witch","level":18},"meta":{"ascendancyName":"Infernalist","notes":"Act 2"}}
+{"op":"export_planner_file","build":{"class_name":"Witch","level":18},"meta":{"name":"Act 2"}}
+{"op":"import_planner_file","json":"{\"name\":\"Act 2\",\"passives\":[],\"skills\":[],\"inventory_slots\":[]}"}
+```
+
+The [SDK](../packages/sdk/src/index.ts) and WASM share three import methods. Pass a PoB2 code to `importBuildCode`, raw Planner text to `importPlannerFile`, or a WeGame JSON string to `importWeGameJson` after loading the China locale. Use `import_build_code`, `import_planner_file` or `import_wegame` over stdio. Keep the returned `meta` with `build` and `summary`. Read gem levels, IDs and the main group from `meta.skillGroups` and `meta.mainSocketGroup`. The latter is one-based, with zero for no selection.
+
+For PoB2, use `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
+
+The [one-shot CLI](user-guide.md#use-the-cli) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. You can repeat `--locale-pack`. Each locale must match the game pack. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
+
+WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
+
+## Where changes belong
+
+- `repoe` owns game facts and `poe2-zh-cn-stats` owns curated translations. `crates/pack` compiles the inputs and `crates/core` evaluates native stat IDs. Use PoB2 and the legacy engine as verification references.
+- `crates/planner` composes core queries. CLI, WASM, SDK, and Worker adapters expose those operations to callers. When adding a binding, verify a numerical effect through the public evaluation API and retain a regression case for unsupported behavior.
+- [Web](../web/README.md) imports the shared SDK and uses a local WASM worker by default. It can connect to the optional [HTTP Worker](../apps/worker/src/index.ts). A host must initialize its WASM bindings and load the game pack before calling `createWorkerHandler(bindings)`. The default entry expects a host-provided `POBR_WASM` binding and reports HTTP 503 for calculations when absent. The Pages Worker serves the public import and trade routes separately.
+
+## Verify and document changes
+
+Use a separate worktree for each writer. In a fresh clone, enable the tracked hooks with `git -C . config core.hooksPath .githooks`. In a shared clone with different hook layouts, scope the setting to the worktree or use `git -C . -c core.hooksPath=.githooks` on each write. Review staged files and commit messages before pushing. If a sensitive value is found, remove it from the outgoing history and rotate any exposed credential. Never paste the value into a report.
+
+Run checks for the affected modules while developing. Update this guide or the [user guide](user-guide.md) with interface and workflow changes. Run the complete [PR gate](../.github/workflows/pr.yml) locally before pushing changes to the engine, adapters, packaging or data.
+
+```sh
+mise run check
+mise exec -- actionlint .github/workflows/*.yml
+mise exec -- python3 -I .githooks/scan-hygiene.py tree
+mise exec -- python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
+git -C . diff --check origin/master...HEAD
+```
+
+[The check script](../scripts/check.sh) compiles the locked inputs, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) adds four native targets and checks data identity across archives.
+
+For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
+
+```sh
+data="$PWD/web/public/data"
+POBR_NEXT_PACK="$data/game-pack.json" \
+POBR_NEXT_LOCALE_EN="$data/locale-en.json" \
+POBR_NEXT_LOCALE_CN="$data/locale-zh-CN.json" \
+POBR_NEXT_LOCALE_TW="$data/locale-zh-TW.json" \
+mise exec -- cargo test --locked --workspace
+```

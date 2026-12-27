@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildCatalogIndex,
+  forClass,
+  displayBaseName,
+  displayPassiveName,
+  displaySkillName,
+  evalSkillTypeRpn,
+  isSupportCompatibleWithSkill,
+  pickSocketableEffect,
+  formatCraftModLine,
+  classifyAffixTier,
+  indexCraftMods,
+  translateDisplayName,
+  translateModLine,
+  type DisplayLocaleMaps,
+  type LocaleNameMaps,
+} from "./catalog";
+import type { UiCatalog } from "./types";
+
+const hammerId = "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame";
+const supportBaseId = "Metadata/Items/Gems/SupportGemControlledDestruction";
+
+const MINI_CATALOG: UiCatalog = {
+  meta: {
+    schema_version: 1,
+    game_patch: "1.0.1.2.2",
+    realm: "poe2",
+    facts_sha256: "test",
+  },
+  classes: [
+    {
+      name: "Warrior",
+      base_str: 15,
+      base_dex: 7,
+      base_int: 7,
+      start_node: 1,
+      overrides: { 2: { key: "warrior", name: "Armour" } },
+      ascendancies: [{ id: "Titan", name: "Titan" }],
+    },
+  ],
+  passives: [
+    { id: 1, key: "start", name: "Start", kind: "class_start", x: 0, y: 0, out: [2, 5] },
+    { id: 2, key: "p2", name: "Melee Damage", kind: "normal", x: 100, y: 0, out: [1, 3] },
+    { id: 3, key: "p3", name: "Heavy Blow", kind: "notable", x: 200, y: 0, out: [2, 4] },
+    { id: 4, key: "p4", name: "Titan Grip", kind: "keystone", x: 300, y: 0, out: [3] },
+    { id: 5, key: "p5", name: "Armour", kind: "normal", x: 0, y: 100, out: [1, 4] },
+  ],
+  skills: [
+    {
+      id: "LightningBoltPlayer",
+      active_id: "lightning_bolt",
+      base_id: "Metadata/Items/Gems/SkillGemLightningBolt",
+      name: "Lightning Bolt",
+      color: 3,
+      types: ["Spell", "Damage", "Area", "Lightning"],
+    },
+    {
+      id: "Melee1HMacePlayer",
+      active_id: "melee_1h_mace",
+      name: "Mace Strike",
+      color: 1,
+      types: ["Attack", "Melee", "Damage"],
+    },
+    {
+      id: "SupportControlledDestructionPlayer",
+      base_id: supportBaseId,
+      name: "Controlled Destruction",
+      is_support: true,
+      color: 3,
+      allowed: ["Spell", "Damage", "AND"],
+      excluded: ["Triggered"],
+    },
+    {
+      id: "SupportMeleePhysicalDamagePlayer",
+      base_id: "Metadata/Items/Gems/SupportGemHeavySwing",
+      name: "Heavy Swing",
+      is_support: true,
+      color: 1,
+      allowed: ["Attack", "Melee", "AND"],
+    },
+    {
+      id: "ElementalWeaknessPlayer",
+      active_id: "elemental_weakness",
+      name: "Elemental Weakness",
+      color: 3,
+      is_curse: true,
+      types: ["Spell", "AppliesCurse"],
+    },
+  ],
+  bases: [
+    {
+      id: hammerId,
+      name: "Fortified Hammer",
+      slot_group: "weapon_main",
+      drop_level: 79,
+      weapon: [70, 86, 500, 769],
+    },
+  ],
+  minions: [],
+};
+
+const MINI_LOCALES: LocaleNameMaps = {
+  en: {
+    base_items: { [hammerId]: "Fortified Hammer" },
+  },
+  "zh-TW": {
+    base_items: {
+      [hammerId]: "強化戰錘",
+      [supportBaseId]: "精準破壞",
+    },
+    passives: { p3: "重擊" },
+    active_skills: { lightning_bolt: "閃電箭矢" },
+  },
+  "zh-CN": {
+    base_items: {},
+    passives: { p3: "沉重打击" },
+    active_skills: {},
+  },
+};
+
+describe("catalog index, RPN, and localization", () => {
+  const index = buildCatalogIndex(MINI_CATALOG);
+
+  test("class variants keep the graph intact and leave the shared catalog unchanged", () => {
+    const tree = forClass(index, "Warrior");
+    expect(tree.passiveById.get(2)).toMatchObject({ name: "Armour", kind: "normal", out: [1, 3], x: 100 });
+    expect(tree.raw.passives[1]).toBe(tree.passiveById.get(2)!);
+    expect(forClass(index, "Monk").passiveById.get(2)?.name).toBe("Melee Damage");
+  });
+
+  test("indexes active, support, and buff skills", () => {
+    expect(index.activeSkills.length).toBe(3);
+    expect(index.supportSkills.length).toBe(2);
+    expect(index.buffSkills.map((s) => s.id)).toEqual(["ElementalWeaknessPlayer"]);
+  });
+
+  test("evaluates RPN support compatibility accurately", () => {
+    const bolt = index.skillById.get("LightningBoltPlayer")!;
+    const mace = index.skillById.get("Melee1HMacePlayer")!;
+    const cd = index.skillById.get("SupportControlledDestructionPlayer")!;
+    const heavy = index.skillById.get("SupportMeleePhysicalDamagePlayer")!;
+
+    expect(isSupportCompatibleWithSkill(cd, bolt)).toBe(true);
+    expect(isSupportCompatibleWithSkill(cd, mace)).toBe(false);
+    expect(isSupportCompatibleWithSkill(heavy, mace)).toBe(true);
+    expect(isSupportCompatibleWithSkill(heavy, bolt)).toBe(false);
+    expect(evalSkillTypeRpn(new Set(["Spell", "Triggered"]), ["Spell", "Triggered", "NOT", "AND"], true)).toBe(false);
+  });
+
+  test("falls back zh-CN -> zh-TW -> en for localized names", () => {
+    const base = index.baseById.get(hammerId);
+    const skillName = (id: string, locale: keyof LocaleNameMaps) =>
+      displaySkillName(index.skillById.get(id), id, locale, MINI_LOCALES);
+    expect(displayBaseName(base, base!.id, "zh-CN", MINI_LOCALES)).toBe("強化戰錘");
+    expect(displayPassiveName(index.passiveById.get(3), 3, "zh-CN", MINI_LOCALES)).toBe("沉重打击");
+    expect(skillName("LightningBoltPlayer", "zh-CN")).toBe("閃電箭矢");
+    expect(skillName("SupportControlledDestructionPlayer", "zh-TW")).toBe("精準破壞");
+  });
+
+  test("cleans {0} skill placeholders and translates magic titles and radius mods", () => {
+    const compSkill = {
+      id: "SummonBeastPlayer",
+      active_id: "summon_beast",
+      name: "Companion: {0}",
+      color: 2,
+      types: ["Minion"],
+    };
+    const maps: LocaleNameMaps = {
+      ...MINI_LOCALES,
+      "zh-CN": { ...MINI_LOCALES["zh-CN"], active_skills: { summon_beast: "伙伴：{0}" } },
+    };
+    expect(displaySkillName(compSkill, compSkill.id, "zh-CN", maps)).toBe("伙伴");
+    expect(displaySkillName(compSkill, compSkill.id, "en", maps)).toBe("Companion");
+
+    const disp: DisplayLocaleMaps = {
+      "zh-CN": {
+        entries: {
+          Seething: "沸腾的",
+          "Ultimate Life Flask": "终极生命药剂",
+          "of the Abundant": "充足之",
+          "Iron Reflexes": "霸体",
+        },
+        monsters: {},
+        support_texts: {},
+        templates: { "#% increased maximum life": "生命上限提高 {0}%" },
+      },
+      "zh-TW": null,
+    };
+    expect(
+      translateDisplayName("Seething Ultimate Life Flask of the Abundant", "zh-CN", disp),
+    ).toBe("充足之沸腾的终极生命药剂");
+    expect(
+      translateModLine("Passives in Radius of Iron Reflexes can be Allocated", "zh-CN", disp),
+    ).toBe("霸体 范围内的天赋无需连接即可配置");
+    expect(
+      translateModLine("Notable Passive Skills in Radius also grant 10% increased maximum Life", "zh-CN", disp),
+    ).toBe("范围内的核心天赋额外赋予：生命上限提高 10%");
+  });
+});
+
+test("rune previews use the actual equipment bucket and never a random effect", () => {
+  const effect = (line: string) => ({ en: [line], cn: [], tw: [] });
+  const effects = {
+    caster: effect("spell"),
+    weapon: effect("attack"),
+    shield: effect("block"),
+  };
+  const item = { id: "r", name: "r", cn: "", tw: "", kind: "rune" as const, reqLv: 1, effects };
+  expect(pickSocketableEffect(item, "weapon1", "/Wands/Wand")).toBe(effects.caster);
+  expect(pickSocketableEffect(item, "weapon2", "/Shields/Shield")).toBe(effects.shield);
+  expect(pickSocketableEffect(item, "squire_weapon2", "/Swords/Sword")).toBe(effects.weapon);
+  expect(pickSocketableEffect(item, "boots")).toBeNull();
+});
+
+test("roll preview preserves both ranges and uses the selected locale", () => {
+  const index = indexCraftMods({
+    labels: [["Adds {0} to {1}", "附加 {0} 至 {1}", "附加 {0} 至 {1}", []]],
+    mods: [["P", ["min", "max"], [], [[30, [[2, 6], [8, 12]], 0]]]],
+    pools: [[[0], ["sword", "bow"]]],
+  });
+  const mods = index.get("bow")!;
+  expect(index.get("sword")).toBe(mods);
+  expect(index.has("wand")).toBe(false);
+  const tier = mods[0]!.tiers[0]!;
+  expect(formatCraftModLine(tier, 0, "en")).toBe("Adds 2 to 8");
+  expect(formatCraftModLine(tier, 0.5, "zh-CN")).toBe("附加 4 至 10");
+  expect(formatCraftModLine(tier, 1, "zh-TW")).toBe("附加 6 至 12");
+  expect(formatCraftModLine({ ...tier, units: [[100, 0], [-1, 0]] }, 0.5, "en")).toBe("Adds 0.04 to -10");
+  const hit = (max: number, level?: number) => classifyAffixTier({
+    status: "resolved", stat_ids: ["min", "max"], any_local: true, template: tier.en,
+    slots: [4, max].map((value, i) => ({ value, stat_id: i ? "max" : "min", is_local: true })),
+  }, mods, level);
+  expect(hit(8)?.tier).toBe(1);
+  expect(hit(13)).toBeUndefined();
+  expect(hit(8, 29)).toBeUndefined();
+});

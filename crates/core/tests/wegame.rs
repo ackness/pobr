@@ -1,0 +1,304 @@
+pub mod common;
+use std::env;
+use std::fs;
+use std::sync::Arc;
+
+use pobr_core::{ClipboardDecoder, GamePack, LocalePack, MetricId::*, Session, import_wegame_json};
+
+fn load_pack_and_zh() -> Option<(Arc<GamePack>, LocalePack, ClipboardDecoder)> {
+    let pack = common::load_pack()?;
+    let cn_path = env::var("POBR_NEXT_LOCALE_CN").ok()?;
+    let zh = LocalePack::from_json_slice(&fs::read(cn_path).unwrap()).unwrap();
+    let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[&zh]).unwrap();
+    Some((pack, zh, dec))
+}
+
+#[test]
+fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_select() {
+    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+        return;
+    };
+    let sample = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "Knight" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon2",
+          "baseType": "时序权杖",
+          "typeLine": "时序权杖",
+          "frameType": 2,
+          "properties": [
+            { "type": 6, "name": "[Quality|品质]", "values": [["+20%", 1]] },
+            { "type": 25, "name": "[Spirit|精魂]", "values": [["160", 1]] }
+          ],
+          "explicitMods": [
+            { "description": "该装备[Spirit|精魂]提高 60%" },
+            { "description": "+30 [Strength|力量]", "flags": { "fractured": true } }
+          ]
+        },
+        {
+          "inventoryId": "Offhand2",
+          "baseType": "精巧纹章盾",
+          "typeLine": "精巧纹章盾",
+          "frameType": 2,
+          "properties": [
+            { "type": 15, "name": "[Block|格挡]几率", "values": [["28%", 1]] },
+            { "type": 16, "name": "[Armour|护甲]", "values": [["400", 1]] },
+            { "type": 18, "name": "[EnergyShield|能量护盾]", "values": [["120", 1]] }
+          ],
+          "grantedSkills": [
+            { "values": [["等级 20 架盾", 25]] }
+          ],
+          "explicitMods": [
+            { "description": "[Resistances|火焰抗性] +38%" },
+            { "description": "[Resistances|冰霜抗性] +24%" },
+            { "description": "[Resistances|闪电抗性] +22%" }
+          ]
+        }
+      ],
+      "talent_tree": {
+        "hashes": [7855, 41263],
+        "specialisations": { "set2": [34483] },
+        "skill_overrides": {
+          "7855": {
+            "id": "QuestFlagRewardPassiveTattoo3_2Used_",
+            "name": "努葛玛呼的火焰文身",
+            "stats": ["[Resistances|火焰抗性] +5%"]
+          }
+        }
+      },
+      "jewel_data": "[{\"socket_id\":\"PassiveJewel_3\",\"jewel\":{\"name\":\"宝钻\",\"display_name\":\"血肉玄炉\",\"rarity\":3,\"mod_descriptions\":[{\"type\":0,\"values\":[\"生命上限总降 16%\"]},{\"type\":0,\"values\":[\"[WhispersOfDoom|灭世之语]\"]}]}}]",
+      "skills": [
+        {
+          "inventoryId": "AscendancySkills",
+          "baseType": "召唤侍从",
+          "typeLine": "召唤侍从",
+          "support": false,
+          "corrupted": true,
+          "properties": [{ "type": 5, "name": "等级", "values": [["21", 0]] },
+                         { "name": "由辅助宝石增加", "values": [["+1", 0]] }],
+          "socketedItems": [
+            { "baseType": "元素大军", "typeLine": "元素大军", "support": true }
+          ]
+        },
+        {
+          "inventoryId": null,
+          "baseType": "架盾",
+          "typeLine": "架盾",
+          "support": false,
+          "properties": [],
+          "socketedItems": []
+        }
+      ]
+    }"#;
+
+    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).expect("import wegame json");
+    assert_eq!(imp.summary.class_name, "Duelist");
+    assert_eq!(imp.summary.ascendancy_name, "Knight");
+    assert_eq!(imp.summary.level, 90);
+    let meta = imp.meta.as_ref().unwrap();
+    assert_eq!((meta.active_weapon_set, meta.main_socket_group), (2, 2));
+    assert_eq!(meta.weapon_set_nodes[1], [34483]);
+    let first = &meta.skill_groups[0].gems;
+    assert_eq!(
+        (first[0].level, first[0].corrupted, first[1].is_support),
+        (20, true, true)
+    );
+    assert_eq!(
+        meta.skill_groups[1].gems[0].skill_id,
+        imp.summary.main_skill
+    );
+    assert_eq!((imp.build.base_life, imp.build.base_mana), (1096., 390.));
+    assert!(imp.build.has_squire, "Summon Squire detected");
+    assert_eq!(
+        imp.build.skill_level,
+        Some(("ShieldBlockPlayer".into(), 20)),
+        "grantedSkills level 20 should apply to ShieldBlockPlayer"
+    );
+    assert!(
+        imp.build.allocated_passives.contains(&34483),
+        "Weapon2-only equipment should auto-activate set2 passives"
+    );
+    assert!(
+        imp.build
+            .passive_variant_overrides
+            .iter()
+            .any(|&(n, _)| n == 7855),
+        "choice campaign quest override mapped via PassiveSkills.Id"
+    );
+    assert!(
+        imp.build
+            .socketed_jewels
+            .iter()
+            .any(|(gid, pkts)| *gid == 41263 && !pkts.is_empty()),
+        "PassiveJewel_3 mapped via PassiveJewelSlots to graph_id 41263"
+    );
+    assert!(
+        imp.build
+            .socketed_jewel_anoints
+            .iter()
+            .any(|(gid, ns)| *gid == 41263 && !ns.is_empty()),
+        "Whispers of Doom keystone on Flesh Crucible allocated"
+    );
+    assert_eq!(
+        imp.summary.unmatched_item_lines, 0,
+        "all signed zh-CN resist and spirit lines must resolve cleanly without ambiguity"
+    );
+
+    let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
+        .unwrap()
+        .eval(&[
+            Spirit,
+            FireRes,
+            ColdRes,
+            LightningRes,
+            BlockChance,
+            CombinedDps,
+        ]);
+    // 160 rolled Spirit on Chronal Sceptre (local_spirit_+% deduplicated; campaign +100 Spirit comes from quest nodes)
+    assert!((rep.metrics[&Spirit] - 160.0).abs() < 1e-6);
+    // -60 penalty + 38 shield + 5 Ngamahu fire tattoo = -17%
+    assert!((rep.metrics[&FireRes] - (-17.0)).abs() < 1e-6);
+    assert!((rep.metrics[&ColdRes] - (-36.0)).abs() < 1e-6);
+    assert!((rep.metrics[&LightningRes] - (-38.0)).abs() < 1e-6);
+    assert!(rep.metrics[&BlockChance] >= 28.0);
+    assert!(rep.metrics[&CombinedDps] > 0.0);
+}
+
+#[test]
+fn wegame_rejects_bad_format_and_oversized_payloads() {
+    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+        return;
+    };
+    let import = |raw: &str| import_wegame_json(raw, &pack, Some(&zh), &dec);
+    let oversized = " ".repeat(pobr_core::wegame::MAX_WEGAME_BYTES + 1);
+    assert!(import(&oversized).is_err_and(|e| e.contains("payload exceeds")));
+    let too_many = vec!["x"; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
+    let lines = serde_json::json!({
+        "format": "wegame", "version": 1, "role": {"level": 1},
+        "equipments": [{"inventoryId": "Ring", "explicitMods": too_many}]
+    });
+    assert!(import(&lines.to_string()).is_err_and(|e| e.contains("clipboard input exceeds")));
+    assert!(import(r#"{"format":"other","version":1,"role":{"level":1}}"#).is_err());
+    assert!(import(r#"{"format":"wegame","version":99,"role":{"level":1}}"#).is_err());
+}
+
+#[test]
+fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
+    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+        return;
+    };
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90},
+      "equipments":[
+        {"inventoryId":"Offhand3","grantedSkills":[{"values":[["等级 3 架盾",25]]}]},
+        {"inventoryId":"Offhand2","baseType":"精巧纹章盾","frameTypeId":9,
+         "grantedSkills":[{"values":[["等级 16 [Shield|架盾]",25]]}],
+         "properties":[{"type":6,"values":[]},{"type":6,"values":[["+15%",1]]}],
+         "explicitMods":["火焰抗性 +38%","--------","+17 to maximum Life",
+                         "unknown roll","Cannot be Knocked Back"]}
+      ],"skills":[{"baseType":"架盾"}]}"#;
+    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).unwrap();
+    assert_eq!(
+        imp.build.skill_level,
+        Some(("ShieldBlockPlayer".into(), 16))
+    );
+    assert_eq!(imp.build.weapon_quality, [0., 15.]);
+    assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert_eq!(imp.build.import_unsupported[0].stat_id, "unknown roll");
+    assert_eq!(
+        imp.build.import_unsupported[1].reason,
+        "ambiguous_item_line"
+    );
+    let packet = &imp.build.packets[0];
+    assert_eq!(packet.provenance.unique, Some(true));
+    assert!(
+        packet
+            .slots
+            .iter()
+            .any(|s| s.stat_id == "base_maximum_life" && s.value == 17.)
+    );
+}
+
+#[test]
+fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
+    let (Some(pack), Ok(cn), Ok(tw)) = (
+        common::load_pack(),
+        env::var("POBR_NEXT_LOCALE_CN"),
+        env::var("POBR_NEXT_LOCALE_TW"),
+    ) else {
+        return;
+    };
+    let [cn, tw] =
+        [cn, tw].map(|path| LocalePack::from_json_slice(&fs::read(path).unwrap()).unwrap());
+    let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[&cn, &tw]).unwrap();
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},"jewel_data":[
+      {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":[
+        "+2 to Level of all Spark Skills","所有电球技能等级 +2","全部電球技能+2等級"]}},
+      {"socket_id":"invalid","jewel":{}},
+      {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":["+10 to Strength"]}}
+    ]}"#;
+    let imp = import_wegame_json(input, &pack, Some(&cn), &decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let reasons: Vec<_> = imp
+        .build
+        .import_unsupported
+        .iter()
+        .map(|u| u.reason.as_str())
+        .collect();
+    assert_eq!(reasons, ["unknown_jewel_socket", "duplicate_jewel_socket"]);
+    assert_eq!(imp.summary.decoded_item_packets, 1);
+    let slots = &imp.build.socketed_jewels[0].1[0].slots;
+    assert!(!slots.is_empty());
+    let n = slots.len() / 3;
+    assert_eq!(&slots[..n], &slots[n..2 * n]);
+    assert_eq!(&slots[..n], &slots[2 * n..]);
+}
+
+#[test]
+fn wegame_keeps_flask_quality_without_mod_lines() {
+    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+        return;
+    };
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
+    "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask","properties":[
+      {"type":6,"values":[["+20%",1]]}
+    ]}],"skills":[],"talent_tree":{"hashes":[]}}"#;
+    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).unwrap();
+    let report = Session::open_with_pack(imp.build, pack).unwrap().eval(&[]);
+    assert_eq!(
+        report.flasks.len(),
+        1,
+        "{:?}",
+        report.coverage_gate.unsupported
+    );
+    assert!((report.flasks[0].life - 1104.0).abs() < 1e-6);
+}
+
+#[test]
+fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
+    let Some((pack, zh, decoder)) = load_pack_and_zh() else {
+        return;
+    };
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Shaman"},
+    "equipments":[{"inventoryId":"Gloves","baseType":"Gold Gloves",
+    "socketedItems":[{"baseType":"完美身躯符文"}],
+    "runeMods":["+90 to maximum Life","纽带：+20 to maximum Life"]}],
+    "talent_tree":{"hashes":[]},"skills":[]}"#;
+    let build = import_wegame_json(input, &pack, Some(&zh), &decoder)
+        .unwrap()
+        .build;
+    let s = Session::open_with_pack(build, pack).unwrap();
+    let metrics = &[MaxLife, MaxMana];
+    let (a, b) = (
+        s.eval(metrics),
+        s.eval_patched(
+            &[pobr_core::BuildPatch::AllocatePassive { graph_id: 42253 }],
+            metrics,
+        ),
+    );
+    common::assert_complete(&b);
+    for id in metrics {
+        common::approx(b.metrics[id] - a.metrics[id], 20.);
+    }
+}

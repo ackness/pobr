@@ -1,0 +1,297 @@
+import type { useBuild } from "./BuildProvider";
+import type { CatalogIndex, LocaleNameMaps } from "./catalog";
+import { BONDED_PREFIX, detectModLocale, equipmentRolls, parseRawItemText, PROPERTY_RE, type ParsedItemMeta } from "./pobXmlMeta";
+import {
+  assignBasesToPaperSlots,
+  clearPaperSlotBase,
+  engineSlotForBase,
+  isSquireSlot,
+  matchesSlotPacket,
+  PAPER_SLOT_MAP,
+  PAPER_SLOTS,
+  replaceSlotItem,
+  selectEvalMetrics,
+  setHandWeaponQuality,
+  type DecodedEquipment,
+  type PaperSlotId,
+} from "./presets";
+import type {
+  BuildSpec,
+  EvalReport,
+  LineDecode,
+  MetricId,
+  SimulationPatch,
+  UiBaseItem,
+} from "./types";
+import type { Locale } from "../i18n/types";
+
+const resistances = ["fire_res", "cold_res", "lightning_res", "chaos_res"] as const;
+export const impactMetrics = [
+  "combined_dps",
+  "minion_dps",
+  "ehp",
+  "max_life",
+  "max_es",
+  ...resistances,
+] as const;
+export type ImpactMetric = (typeof impactMetrics)[number];
+type Engine = Pick<
+  ReturnType<typeof useBuild>,
+  "build" | "catalog" | "slotItemIds" | "slotItemTexts" | "evalBatch" | "evalSpec"
+>;
+type Snapshot = Pick<EvalReport, "metrics" | "complete">;
+export interface Impact {
+  before: Snapshot;
+  after: Snapshot;
+}
+
+// Unlike PoB text, a game clipboard has separators and no Implicits count.
+const clipboardRarity: Record<string, string> = {
+  普通: "NORMAL",
+  魔法: "MAGIC",
+  稀有: "RARE",
+  传奇: "UNIQUE",
+  傳奇: "UNIQUE",
+  独特: "UNIQUE",
+  獨特: "UNIQUE",
+  遗物: "RELIC",
+  遺物: "RELIC",
+};
+const clipboardField =
+  /^(?:Item Class|Base Type Id|Rarity|Quality(?: \([^)]+\))?|Requirements|Level|Str|Dex|Int|Sockets|Item Level|物品类别|物品種類|需求|等[级級]|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
+
+export function parseEquipmentText(id: string, rawText: string) {
+  const text = rawText
+    .replace(
+      /^稀\s*有\s*度\s*[:：](.*)$/m,
+      (_, rarity: string) => `Rarity: ${clipboardRarity[rarity.replace(/\s/g, "")] ?? rarity}`,
+    )
+    .replace(/^品[质質]\s*[:：]/m, "Quality:");
+  const item = parseRawItemText(id, text);
+  item.rawText = rawText;
+  if (/^\s*Implicits:\s*\d+/im.test(text)) return item;
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l));
+  item.title = lines.shift() ?? item.title;
+  const named =
+    item.rarity === "RARE" ||
+    item.rarity === "UNIQUE" ||
+    (item.rarity === "MAGIC" && lines[1]?.startsWith("--------"));
+  item.baseName =
+    named && lines[0] && !lines[0].startsWith("--------") ? lines.shift()! : item.title;
+  item.explicits = lines.filter((l) => !l.startsWith("--------"));
+  return item;
+}
+
+export function findItemBase(
+  item: ParsedItemMeta,
+  catalog: CatalogIndex | null,
+  names: LocaleNameMaps | ((id: string) => string),
+) {
+  if (item.baseTypeId !== undefined) return catalog?.baseById.get(item.baseTypeId);
+  const name = item.baseName.trim().toLowerCase();
+  let best;
+  let length = 0;
+  for (const base of catalog?.raw.bases ?? []) {
+    if (base.id.includes("Gamble")) continue;
+    const localized =
+      typeof names === "function"
+        ? [names(base.id)]
+        : [names["zh-CN"].base_items?.[base.id], names["zh-TW"].base_items?.[base.id]];
+    for (const label of [base.name, ...localized]) {
+      if (!label) continue;
+      const key = label.toLowerCase();
+      if (key === name) return base;
+      if (
+        item.rarity === "MAGIC" &&
+        key.length > length &&
+        (/[一-龥]/.test(key) ? name.includes(key) : ` ${name} `.includes(` ${key} `))
+      ) {
+        length = key.length;
+        best = base;
+      }
+    }
+  }
+  return best;
+}
+
+export function fitsSlot(slot: PaperSlotId, base: UiBaseItem) {
+  return PAPER_SLOT_MAP.get(slot)!.allowedGroups.includes(base.slot_group);
+}
+
+export function replacementSlots(engine: Engine, base: UiBaseItem, selected: PaperSlotId) {
+  const occupied = occupiedSlots(engine);
+  const compatible = PAPER_SLOTS.filter(({ id }) => fitsSlot(id, base));
+  const squire = isSquireSlot(selected) && compatible.some(({ section }) => section === "squire");
+  const choices = [];
+  for (const slot of compatible) {
+    if ((slot.section === "squire") !== squire) continue;
+    if (slot.id === selected) choices.unshift(slot);
+    else if (slot.section !== "extra" || occupied.includes(slot)) choices.push(slot);
+  }
+  return choices;
+}
+
+function normalizeRollRanges(line: string): string {
+  return line
+    .replace(/^(?:\{[^}]+\}\s*)+/, "")
+    .replace(
+      /\(\s*([+-]?\d+(?:\.\d+)?)\s*-\s*([+-]?\d+(?:\.\d+)?)\s*\)/g,
+      (_, a: string, b: string) => String(Math.round(((Number(a) + Number(b)) / 2) * 10) / 10),
+    );
+}
+
+export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean) {
+  // Let core supply base implicits once. Added runes and enchants are independent.
+  const lines = item.modLines?.length
+    ? item.modLines
+        .filter(
+          (m) =>
+            !m.isBonded &&
+            (!automaticImplicits || m.section !== "implicit" || m.raw.startsWith("{custom}")),
+        )
+        .map((m) => m.text)
+    : [...item.implicits, ...item.explicits];
+  return lines
+    .map(normalizeRollRanges)
+    .filter((l) => l && !BONDED_PREFIX.test(l) && !/^(?:Grants Skill:|Allocates )/i.test(l));
+}
+
+export function resolveEquipmentLines(
+  item: ParsedItemMeta,
+  lines: LineDecode[],
+  picked: Record<number, number> = {},
+) {
+  const resolved = lines.flatMap((line, i) => {
+    const choice =
+      line.status === "resolved"
+        ? line
+        : line.status === "ambiguous" && i in picked
+          ? line.candidates[picked[i]]
+          : undefined;
+    return choice?.slots.length ? [choice.slots] : [];
+  });
+  const bonded = item.runes?.some((name) => name !== "None")
+    ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
+  const total = Math.max(lines.length, item.implicits.length + item.explicits.length - bonded);
+  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+}
+
+export async function decodeEquipment(
+  engine: Pick<ReturnType<typeof useBuild>, "catalog" | "decodeItemText" | "build">,
+  slot: PaperSlotId,
+  item: ParsedItemMeta,
+  baseId: string | null,
+  language: Locale,
+  signal?: AbortSignal,
+) {
+  const kind = engineSlotForBase(slot, baseId, engine.catalog?.baseById);
+  const text = equipmentLines(item, !!baseId && !engine.build.skip_base_implicits).join("\n");
+  const locale = detectModLocale(text, detectModLocale(item.rawText, language));
+  const lines = text ? await engine.decodeItemText(text, locale, kind, signal) : [];
+  signal?.throwIfAborted();
+  return {
+    baseId,
+    rawText: item.rawText,
+    lines,
+    locale,
+    ...equipmentRolls(item),
+    ...resolveEquipmentLines(item, lines),
+  };
+}
+
+export function occupiedSlots(engine: Engine) {
+  const { build, catalog, slotItemIds, slotItemTexts } = engine;
+  const bound = assignBasesToPaperSlots(build.equipped_bases, catalog?.baseById, engine);
+  return PAPER_SLOTS.filter(
+    ({ id, engineSlot }) =>
+      bound.has(id) ||
+      slotItemIds[id] ||
+      slotItemTexts[id] ||
+      (isSquireSlot(id) &&
+        id.includes("weapon") &&
+        build.squire_weapons?.some((w) => w.slot === engineSlot)) ||
+      build.packets?.some((p) => matchesSlotPacket(p.instance_id, id)),
+  );
+}
+
+interface Change {
+  slot: PaperSlotId;
+  item?: DecodedEquipment;
+}
+export function equipmentProbe(engine: Engine, { slot, item }: Change) {
+  const { build, catalog, slotItemIds } = engine;
+  const previous = slotItemIds[slot];
+  const bases = catalog?.baseById;
+  const base = item?.baseId && bases?.get(item.baseId);
+  if (base && !fitsSlot(slot, base)) throw new RangeError("Incompatible equipment slot");
+  const old = assignBasesToPaperSlots(build.equipped_bases, bases, engine).get(slot);
+  const spec = item
+    ? replaceSlotItem(build, slot, bases, previous, item, engine)
+    : setHandWeaponQuality(clearPaperSlotBase(build, slot, bases, previous, engine), slot, 0);
+  // UnequipBase removes the entire SlotKind. Replacing a shared kind, overrides,
+  // squire weapons and quality changes require an exact spec instead.
+  const kind = old?.slot ?? PAPER_SLOT_MAP.get(slot)!.engineSlot;
+  const shared = build.equipped_bases?.some(([s], i) => s === kind && i !== old?.index);
+  if (
+    isSquireSlot(slot) ||
+    kind === "flask" || kind === "charm" ||
+    shared ||
+    build.import_unsupported?.some((e) => matchesSlotPacket(e.instance_id, slot, previous)) ||
+    [spec, build].some((b) => b.item_armour_overrides?.some(([s]) => s === kind)) ||
+    [0, 1].some((i) => (spec.weapon_quality?.[i] ?? 0) !== (build.weapon_quality?.[i] ?? 0))
+  )
+    return { spec };
+  const patches: SimulationPatch[] = [];
+  for (const p of build.packets ?? []) {
+    if (matchesSlotPacket(p.instance_id, slot, previous))
+      patches.push({ op: "remove_packet", instance_id: p.instance_id });
+  }
+  if (old && (!item || item.baseId)) patches.push({ op: "unequip_base", slot: old.slot });
+  if (item?.baseId) {
+    const next = spec.equipped_bases![old?.index ?? spec.equipped_bases!.length - 1]!;
+    if (next[0] !== kind) return { spec };
+    patches.push({ op: "equip_base", slot: next[0], base_id: next[1] });
+  }
+  const packet = spec.packets?.find((p) => p.instance_id === `ui_slot:${slot}`);
+  if (packet) patches.push({ op: "add_packet", packet });
+  return { spec, patches };
+}
+
+export async function evaluateEquipment(
+  engine: Engine,
+  changes: Change[],
+  signal?: AbortSignal,
+): Promise<Impact[]> {
+  if (!changes.length) return [];
+  const probes = changes.map((change) => equipmentProbe(engine, change));
+  const available = selectEvalMetrics(engine.build);
+  const metrics: MetricId[] = impactMetrics.filter((m) => available.includes(m));
+  const batch = await engine.evalBatch(
+    [[], ...probes.flatMap((p) => (p.patches ? [p.patches] : []))],
+    metrics,
+    signal,
+  );
+  const read = (index: number, spec: BuildSpec): Promise<Snapshot> | Snapshot => {
+    signal?.throwIfAborted();
+    if (!batch || index < 0) return engine.evalSpec(spec, signal);
+    return {
+      complete: batch.complete[index],
+      metrics: Object.fromEntries(
+        batch.metric_ids.map((m, i) => [m, batch.values[index * batch.metric_ids.length + i]]),
+      ),
+    };
+  };
+  const before = await read(0, engine.build);
+  let index = 0;
+  const results: Impact[] = [];
+  for (const { spec, patches } of probes) {
+    const after = await read(patches ? ++index : -1, spec);
+    // CoW patches cannot carry clipboard decode failures into the engine.
+    const partial = changes[results.length].item?.omitted;
+    results.push({ before, after: partial ? { ...after, complete: false } : after });
+  }
+  return results;
+}

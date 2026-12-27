@@ -1,0 +1,4 @@
+{"op":"open_session","build":{"level":1,"base_life":60,"base_mana":300,"base_es":0}}
+{"op":"what_if","session_id":1,"metrics":["max_mana"],"patches":[{"op":"add_packet","packet":{"instance_id":"example-passive","domain":{"kind":"passive"},"slots":[{"stat_id":"base_intelligence","value":10}]}}]}
+{"op":"eval","session_id":1,"metrics":["max_mana"]}
+{"op":"close_session","session_id":1}
