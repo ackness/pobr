@@ -51,7 +51,15 @@ fn pack_lookups_are_independent_of_input_order() {
 #[test]
 fn m1_full_domains_and_referential_integrity() {
     let pack = load_pack();
-    assert_eq!(pack.meta.schema_version, 6);
+    assert_eq!(pack.meta.schema_version, 7);
+    for (id, cap) in [
+        ("SupportCombustionPlayer", 40),
+        ("ChaosFrogExplosionPlayer", 40),
+        ("SupportAddedChaosDamagePlayer", 0),
+        ("TriggeredManaFlarePlayer", 0),
+    ] {
+        assert_eq!(pack.primary_skill_set(id).unwrap().socket_level_cap, cap);
+    }
     assert_eq!(pack.meta.realm, "international");
 
     // GamePack CSD must contain ONLY canonical English (lang = None).

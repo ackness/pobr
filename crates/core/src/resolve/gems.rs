@@ -74,6 +74,12 @@ impl Bonus {
             .clamp(0, u16::MAX.into()) as u16
     }
 
+    pub fn socket_level(self, pack: &GamePack, build: &BuildSpec) -> Option<u16> {
+        let (id, level) = build.skill_level.as_ref()?;
+        let owner = build.skill_parent.as_ref().unwrap_or(id);
+        Some(self.record(pack, owner, 0, *level)?.level)
+    }
+
     pub fn record<'a>(
         self,
         pack: &'a GamePack,

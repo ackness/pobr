@@ -380,6 +380,7 @@ pub enum ScenarioVar {
     PriorSlams,
     SecondsSinceAncestralBoost,
     SecondsSinceRareHeavyStun,
+    SecondsSinceCombustionKill,
     SecondsSinceParryConsumed,
     EnemiesKilledRecently,
     EnemyHitsTakenRecently,
@@ -1116,6 +1117,8 @@ pub enum EffectOp {
         element: DamageType,
         min_slot: usize,
         max_slot: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window_ms: Option<(ScenarioVar, usize)>,
         #[serde(default)]
         tags: Vec<ModTag>,
     },
@@ -1247,6 +1250,7 @@ pub struct BindingRegistry {
     single: BTreeMap<String, Vec<EffectOp>>,
     multi: BTreeMap<Vec<String>, Vec<EffectOp>>,
     coupled: BTreeSet<String>,
+    owner_grants: BTreeSet<String>,
     required: BTreeMap<String, ScenarioVar>,
 }
 
@@ -1262,14 +1266,24 @@ impl BindingRegistry {
     }
 
     pub(crate) fn grants_player_buff(&self, id: &str) -> bool {
-        matches!(
-            self.single_ops(id),
-            Some([EffectOp::Mod {
+        self.owner_grants.contains(id)
+    }
+
+    fn index_owner_grants(&mut self, ids: &[String], ops: &[EffectOp]) {
+        if matches!(
+            ops,
+            [EffectOp::Mod {
                 target: TargetSel::BuffOwner,
                 ..
-            }])
-        )
+            } | EffectOp::AddDamageRange {
+                target: TargetSel::BuffOwner,
+                ..
+            }]
+        ) {
+            self.owner_grants.extend(ids.iter().cloned());
+        }
     }
+
     pub fn single_count(&self) -> usize {
         self.single.len()
     }
@@ -1286,6 +1300,7 @@ impl BindingRegistry {
         if self.single.contains_key(&k) {
             return Err(format!("duplicate single binding for `{k}`"));
         }
+        self.index_owner_grants(std::slice::from_ref(&k), &ops);
         self.single.insert(k, ops);
         Ok(())
     }
@@ -1312,6 +1327,7 @@ impl BindingRegistry {
         {
             return Err(format!("duplicate multi binding or slot in `{stat_ids:?}`"));
         }
+        self.index_owner_grants(&stat_ids, &ops);
         self.coupled.extend(stat_ids.iter().cloned());
         self.multi.insert(stat_ids, ops);
         Ok(())

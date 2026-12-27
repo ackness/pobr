@@ -7,7 +7,7 @@ pub use crate::pack_domains::{
     PassiveNodeRecord, SkillLevelRecord, WeaponProps,
 };
 
-pub const PACK_SCHEMA_VERSION: u32 = 6;
+pub const PACK_SCHEMA_VERSION: u32 = 7;
 
 /// Logical metadata and SHA-256 lineage of a compiled `GamePack`.
 /// Never contains host paths or environment details.
@@ -85,6 +85,9 @@ pub struct SkillStatSetRecord {
     pub set_id: String,
     pub set_index: u8,
     pub is_support: bool,
+    /// Non-zero for effects whose level is copied from the supported gem.
+    #[serde(skip_serializing_if = "crate::pack_domains::is_zero")]
+    pub socket_level_cap: u16,
     pub is_primary: bool,
     pub constant_stats: Vec<(String, f64)>,
     pub implicit_stats: Vec<String>,

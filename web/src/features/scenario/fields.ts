@@ -57,6 +57,7 @@ export const SCENARIO_VARS = [
   "seconds_since_reaching_low_mana",
   "seconds_since_minion_death",
   "seconds_since_supported_ignite",
+  "seconds_since_combustion_kill",
   "seconds_since_supported_shock",
   "seconds_since_supported_freeze",
   "seconds_since_warcry_hit",

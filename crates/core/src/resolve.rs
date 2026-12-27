@@ -533,7 +533,7 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.out.active_minion_skill_types = m.skill_types.clone();
     }
-    ctx.resolve_linked_supports();
+    let gems = ctx.resolve_linked_supports();
     // Resolve `use{Power,Frenzy,Endurance}Charges` flags to actual max charge counts
     // (3 + max_*_charges from passives/items) before Eviscerate/Barrage consume them.
     for (ci, (stat, var)) in [
@@ -550,7 +550,6 @@ pub(crate) fn resolve_build_with_pack(
             ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
         }
     }
-    let gems = ctx.gem_bonuses();
     if packet_sum(&ctx.out.packets, "keystone_chaos_inoculation") == 0. {
         let b = &mut ctx.out;
         b.life_reservations.clear();
@@ -1455,7 +1454,20 @@ impl<'a> ResolveCtx<'a> {
             return err(u, level, f64::from(level), "support_as_active_skill");
         }
         let set_i = out.skill_set_index;
-        let Some(rec) = bonus.record(pack, eid, set_i, level) else {
+        let row = if out.skill_parent.is_some() {
+            let cap = pack
+                .primary_skill_set(eid)
+                .map_or(0, |s| s.socket_level_cap);
+            let copied = if cap == 0 {
+                Some(1)
+            } else {
+                bonus.socket_level(pack, out).map(|lv| lv.min(cap))
+            };
+            copied.and_then(|lv| pack.find_skill_level(eid, set_i, lv))
+        } else {
+            bonus.record(pack, eid, set_i, level)
+        };
+        let Some(rec) = row else {
             let r = if set_i > 0 {
                 "unknown_skill_set_index"
             } else {
@@ -1857,7 +1869,7 @@ impl<'a> ResolveCtx<'a> {
         });
     }
 
-    fn resolve_linked_supports(&mut self) {
+    fn resolve_linked_supports(&mut self) -> gems::Bonuses<'a> {
         let pack = self.pack;
         if self.out.linked_supports.is_empty()
             && self.out.skill_parent.is_none()
@@ -1865,7 +1877,7 @@ impl<'a> ResolveCtx<'a> {
             && self.out.supports.is_empty()
             && self.out.linked_support_levels.is_empty()
         {
-            return;
+            return self.gem_bonuses();
         }
         let fl = |u: &mut Vec<UnsupportedEntry>, i, s: &str, v, r| {
             u.log(format!("linked_support:{i}:{s}"), s, v, r);
@@ -1969,6 +1981,7 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         out.supports = kept;
+        let mut scaled = Vec::new();
         for (i, (idx, sid, set, level)) in resolved_sets.into_iter().enumerate() {
             if pc[i] || mc[i] {
                 fl(self.unsup, idx, &sid, 0.0, "conflicting_support_types");
@@ -1979,6 +1992,10 @@ impl<'a> ResolveCtx<'a> {
                 if !host.get(i).copied().unwrap_or(false) {
                     fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
                 }
+                continue;
+            }
+            if set.socket_level_cap > 0 {
+                scaled.push((idx, set, mask));
                 continue;
             }
             if mask & PKT_PLAYER != 0
@@ -2005,6 +2022,39 @@ impl<'a> ResolveCtx<'a> {
             let id = format!("linked_support:{idx}:{sid}");
             self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
         }
+        // Level-granting supports and equipment settle before level-copying supports.
+        let gems = self.gem_bonuses();
+        for (idx, support, mask) in scaled {
+            let id = format!("linked_support:{idx}:{}", support.effect_id);
+            let host = gems.active.socket_level(pack, self.out);
+            self.emit_scaled_link(id, support, host, mask | PKT_SKILL_SRC);
+        }
+        gems
+    }
+
+    fn emit_scaled_link(
+        &mut self,
+        id: String,
+        support: &crate::SkillStatSetRecord,
+        owner: Option<u16>,
+        mask: u8,
+    ) {
+        let sid = &support.effect_id;
+        let Some(row) = owner.and_then(|n| {
+            self.pack
+                .find_skill_level(sid, 0, n.min(support.socket_level_cap))
+        }) else {
+            return self.unsup.log0(id, sid, "missing_socketed_skill_level");
+        };
+        if mask & PKT_PLAYER != 0 && mask & PKT_SKILL_SRC != 0 {
+            self.out.skill_cost_multiplier *= row.cost_factor();
+        }
+        self.emit_skill(
+            id,
+            support,
+            collect_skill_slots(support, &row.level_stats, false),
+            Some(mask),
+        );
     }
 
     // Resolve each link once. A support may affect its own buff and emit player stats.
@@ -2333,11 +2383,13 @@ impl<'a> ResolveCtx<'a> {
             let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
             // Only a valid, active parent can grant character-wide modifiers.
             for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
-                if global_supports.insert(&support.effect_id) {
-                    self.emit_skill(id, support, player, Some(PKT_PLAYER));
-                } else {
+                if !global_supports.insert(&support.effect_id) {
                     self.unsup
                         .log0(id, &support.effect_id, "duplicate_global_support");
+                } else if support.socket_level_cap > 0 {
+                    self.emit_scaled_link(id, support, Some(lvl), PKT_PLAYER);
+                } else {
+                    self.emit_skill(id, support, player, Some(PKT_PLAYER));
                 }
             }
             if let Some((set, local)) = bonus.granted

@@ -427,27 +427,6 @@ fn compile_game_pack_inner(
         if ge.additional_stat_sets.len() > u8::MAX as usize {
             return Err(format!("too many additional stat sets on {}", ge.id));
         }
-        let sup_allowed = if ge.is_support {
-            resolve_type_list(&ge.allowed_active_skill_types, &ge.id)?
-        } else {
-            Vec::new()
-        };
-        let sup_excluded = if ge.is_support {
-            resolve_type_list(&ge.excluded_active_skill_types, &ge.id)?
-        } else {
-            Vec::new()
-        };
-        let sup_added = if ge.is_support {
-            resolve_type_list(&ge.added_active_skill_types, &ge.id)?
-        } else {
-            Vec::new()
-        };
-        let sup_added_minion = if ge.is_support {
-            resolve_type_list(&ge.added_minion_active_skill_types, &ge.id)?
-        } else {
-            Vec::new()
-        };
-
         for (set_index, set_row) in ge.sets() {
             let Some(set_row) = set_row else { continue };
             let is_primary = set_index == 0;
@@ -518,9 +497,15 @@ fn compile_game_pack_inner(
             {
                 pack_types.insert(ge.id.clone(), format!("/{kind}PlayerSummoned"));
             }
+            let support_types = |rows: &[usize]| {
+                if is_primary && ge.is_support {
+                    resolve_type_list(rows, &ge.id)
+                } else {
+                    Ok(Vec::new())
+                }
+            };
             skill_sets.push(SkillStatSetRecord {
-                pack_member: None,
-                gem_tags: Vec::new(),
+                socket_level_cap: if is_primary { ge.socket_level_cap } else { 0 },
                 effect_id: ge.id.clone(),
                 set_id: ss.id.clone(),
                 set_index,
@@ -532,28 +517,12 @@ fn compile_game_pack_inner(
                 skill_types,
                 minion_skill_types,
                 quality_stats,
-                allowed_skill_types: if is_primary {
-                    sup_allowed.clone()
-                } else {
-                    Vec::new()
-                },
-                excluded_skill_types: if is_primary {
-                    sup_excluded.clone()
-                } else {
-                    Vec::new()
-                },
-                added_skill_types: if is_primary {
-                    sup_added.clone()
-                } else {
-                    Vec::new()
-                },
-                added_minion_skill_types: if is_primary {
-                    sup_added_minion.clone()
-                } else {
-                    Vec::new()
-                },
+                allowed_skill_types: support_types(&ge.allowed_active_skill_types)?,
+                excluded_skill_types: support_types(&ge.excluded_active_skill_types)?,
+                added_skill_types: support_types(&ge.added_active_skill_types)?,
+                added_minion_skill_types: support_types(&ge.added_minion_active_skill_types)?,
                 ignore_minion_types: is_primary && ge.ignore_minion_types,
-                additional_granted_effects: Vec::new(),
+                ..Default::default()
             });
         }
         effects.insert(row.row, ge);
@@ -624,6 +593,18 @@ fn compile_game_pack_inner(
         gem_effects,
     };
     pack.sort_for_lookup();
+    for set in pack.skill_sets.iter().filter(|s| s.socket_level_cap != 0) {
+        let granted = set
+            .skill_types
+            .iter()
+            .any(|id| id == "SkillGrantedBySupport");
+        let levels = pack.skill_level_slice(&set.effect_id, 0);
+        if !(set.is_support || granted)
+            || levels.last().map(|l| l.level) != Some(set.socket_level_cap)
+        {
+            return Err(format!("invalid socket level limit for {}", set.effect_id));
+        }
+    }
     Ok((pack, csd_doc))
 }
 
@@ -747,6 +728,9 @@ struct GrantedEffectRow {
     id: String,
     #[serde(default)]
     is_support: bool,
+    // Check this unsigned limit against the effect kind and level progression below.
+    #[serde(rename = "Unknown6")]
+    socket_level_cap: u16,
     #[serde(default)]
     cast_time: u32,
     stat_set: Option<usize>,

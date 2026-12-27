@@ -96,6 +96,23 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg.register_multi(
+        vec![
+            "support_fiery_demise_buff_grant_minimum_added_fire_damage".into(),
+            "support_fiery_demise_buff_grant_maximum_added_fire_damage".into(),
+            "support_fiery_demise_base_buff_duration".into(),
+        ],
+        vec![EffectOp::AddDamageRange {
+            target: T::BuffOwner,
+            req: TM::ATTACK,
+            exc: TM::NONE,
+            element: D::Fire,
+            min_slot: 0,
+            max_slot: 1,
+            window_ms: Some((V::SecondsSinceCombustionKill, 2)),
+            tags: vec![],
+        }],
+    )?;
     let mut pair = |prefix: &str, suffix: &str, target, req, element, tags| {
         let ids = ["minimum", "maximum"].map(|bound| format!("{prefix}{bound}_{suffix}"));
         reg.register_multi(
@@ -108,6 +125,7 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
                 exc: TM::NONE,
                 min_slot: 0,
                 max_slot: 1,
+                window_ms: None,
             }],
         )
     };

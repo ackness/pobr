@@ -528,6 +528,7 @@ export const messages = {
     "距进入低魔状态（秒）",
     "距進入低魔狀態（秒）",
   ],
+  "var.seconds_since_combustion_kill": ["Since killing a foe ignited by a Combustion skill (s)", "距上次击杀被燃烧辅助技能点燃的敌人（秒）", "距上次擊殺被燃燒輔助技能點燃的敵人（秒）"],
   "var.seconds_since_supported_ignite": [
     "Seconds since supported skill ignited the enemy",
     "距被辅助技能使敌人点燃的秒数",

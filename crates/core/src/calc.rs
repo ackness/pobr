@@ -1126,8 +1126,14 @@ fn stage2_actor_inputs(
                 element: el,
                 min_slot,
                 max_slot,
+                window_ms,
                 tags,
             } => {
+                if let Some((event, duration)) = window_ms
+                    && !init_snap.within(*event, slot_v(*duration) / 1000.)
+                {
+                    continue;
+                }
                 let lo = slot_v(*min_slot);
                 let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
                 if *t == TargetSel::SelfItem && has_weapon {
@@ -1163,9 +1169,10 @@ fn stage2_actor_inputs(
                 } else if *t == TargetSel::AlliesInPresence && build.minion.is_none() {
                     // Solo player holding an ally-in-presence aura weapon (e.g. Sceptre): record into ally bonus.
                     flat_ally_bonus += (lo + hi) * 0.5;
-                } else if check_hit(hit_p_ok(*t, *req)) {
+                } else if check_hit((*t == TargetSel::BuffOwner && to_p) || hit_p_ok(*t, *req)) {
                     global_added_ranges.push(AddedRangeEntry {
-                        skill_only: is_src || *t == TargetSel::SupportedSkill,
+                        skill_only: *t != TargetSel::BuffOwner
+                            && (is_src || *t == TargetSel::SupportedSkill),
                         req: *req,
                         exc: *exc,
                         element: *el,

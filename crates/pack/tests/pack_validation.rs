@@ -205,7 +205,7 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
             &[
                 (
                     "facts/tables/GrantedEffects.json",
-                    r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":0}}]}"#,
+                    r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"Unknown6":0,"StatSet":0}}]}"#,
                 ),
                 (
                     "facts/tables/GrantedEffectStatSets.json",
@@ -222,7 +222,7 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
         &[
             (
                 "facts/tables/GrantedEffects.json",
-                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"StatSet":19}}]}"#,
+                r#"{"rows":[{"_row":0,"values":{"Id":"TestSkill","IsSupport":false,"Unknown6":0,"StatSet":19}}]}"#,
             ),
             (
                 "facts/tables/GrantedEffectStatSets.json",
@@ -236,7 +236,7 @@ fn rejects_mismatched_quality_stats_and_unknown_monster_granted_effect_fk() {
     reject(
         &[(
             "facts/tables/GrantedEffects.json",
-            r#"{"rows":[{"_row":23,"values":{"Id":"BrokenSkill","IsSupport":false,"StatSet":777}}]}"#,
+            r#"{"rows":[{"_row":23,"values":{"Id":"BrokenSkill","IsSupport":false,"Unknown6":0,"StatSet":777}}]}"#,
         )],
         "statset_fk",
         &["row 23", "777"],
