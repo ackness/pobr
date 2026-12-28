@@ -17,7 +17,7 @@ mise exec -- cargo build --locked -p pobr
 ./target/debug/pobr --skill session | ./target/debug/pobr serve --stdio
 ```
 
-[Try a session](#try-a-session) with no game data. For native game IDs, install the [locked runtime](cross-repo-guide.md). The first run downloads public dependencies and one prebuilt archive. No account, API key or client directory is required.
+You can [try a session](#try-a-session) without game data. For native game IDs, install the [locked runtime](cross-repo-guide.md). The first run downloads public dependencies and one prebuilt archive; no account, API key or client directory is required.
 
 ```sh
 mise run data:prepare
@@ -38,7 +38,7 @@ Expect the what-if delta to be 20 mana, the baseline to remain 300, and the fina
 
 CLI and WASM share [SessionStore](../crates/core/src/session_store.rs). Loading a game pack clears locale data for future imports. Existing sessions retain their pack until closed. Loading the same language again replaces its templates. When constructing a pack directly in Rust, call `sort_for_lookup()` after editing indexed tables. The pack compiler and JSON loader do this automatically.
 
-Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields are rejected. For build documents, use the matching import operation. For native support ranking, supply candidates such as `[{"gem":"SupportAddedChaosDamagePlayer"}]`. Use `buffs` for persistent effects or pass explicit support packets. A ranking requires complete baseline and candidate evaluations. Unknown or inapplicable links remain visible in the diagnostics.
+Pass a partial `BuildSpec` to `calc` or `open_session`; unknown top-level fields are rejected. For build documents, use the matching import operation. For native support ranking, supply candidates such as `[{"gem":"SupportAddedChaosDamagePlayer"}]`. Use `buffs` for persistent effects or pass explicit support packets. A ranking requires complete baseline and candidate evaluations. Unknown or inapplicable links remain visible in the diagnostics.
 
 PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
 
@@ -149,7 +149,7 @@ mise exec -- python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
 git -C . diff --check origin/master...HEAD
 ```
 
-[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 and checks data identity across archives.
+[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives.
 
 For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 

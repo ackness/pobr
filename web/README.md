@@ -17,7 +17,7 @@ Download the [Web archive](https://github.com/ackness/pobr/releases/download/v0.
 )
 ```
 
-On macOS, use `shasum -a 256 -c -` in the verification step. Proceed only if the checksum matches. Open [localhost:4173](http://127.0.0.1:4173/), paste the [Arc Witch example](../docs/examples/arc.txt) in **Overview** and press **Ctrl+Enter** or **⌘+Enter**. Stop the server with **Ctrl+C**.
+On macOS, use `shasum -a 256 -c -` in the verification step. Proceed only if the checksum matches. Open [http://127.0.0.1:4173/](http://127.0.0.1:4173/), paste the [Arc Witch example](../docs/examples/arc.txt) in **Overview**, and press **Ctrl+Enter** or **⌘+Enter**. Stop the server with **Ctrl+C**.
 
 A plain static server cannot handle public share resolution or trade searches. Use the local development server or Cloudflare Pages for those routes. Keep the same host and port to reopen a browser workspace. Back up your builds before switching origins.
 
@@ -35,7 +35,7 @@ mise exec -- pnpm --dir web install --frozen-lockfile
 mise exec -- pnpm --dir web run dev
 ```
 
-After an engine change, rebuild WASM. After a data lock change, run `mise run data:prepare` to install the new [runtime archive](../docs/cross-repo-guide.md). Test with `mise exec -- bun test --cwd web`. Use `mise exec -- pnpm --dir web run build` then `mise exec -- pnpm --dir web run preview` to test production files locally.
+After an engine change, rebuild WASM. After a data lock change, run `mise run data:prepare` to install the new [runtime archive](../docs/cross-repo-guide.md). Run tests with `mise exec -- bun test --cwd web`, and test the production bundle locally with `mise exec -- pnpm --dir web run build` followed by `mise exec -- pnpm --dir web run preview`.
 
 ## Runtime boundaries
 

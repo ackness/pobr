@@ -28,7 +28,7 @@ The workflow checks the annotated tag object and peeled commit on the remote, me
 
 ## Inspect the candidate
 
-New Linux builds produce five archives and `SHA256SUMS`. The published v0.2.0-rc.1 predates this change and includes two additional macOS archives. Verify with `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` in a fresh directory containing the complete bundle.
+New Linux release builds produce five archives (two Linux CLI tarballs plus data, WASM, and Web) and `SHA256SUMS`. The published `v0.2.0-rc.1` release predates this change and includes two additional macOS CLI archives. Verify with `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` in a fresh directory containing the complete bundle.
 
 | Archive | Contents |
 | --- | --- |

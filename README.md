@@ -1,8 +1,8 @@
 # PoBR
 
-**English** · [简体中文](README.zh-CN.md)　／　[Open the app](https://pobr.win) · [Download the CLI](#download-the-cli) · [Player guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
+**English** · [简体中文](README.zh-CN.md) | [Open the app](https://pobr.win) · [Download the CLI](#download-the-cli) · [Player guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
 
-**Plan a Path of Exile 2 build before spending the points.** Import your character, choose a skill and an enemy, then preview a passive route or see what a ring swap costs in resistances. The browser runs calculations locally by default. The CLI works offline.
+**Plan a Path of Exile 2 build before spending the points.** Import your character, choose a skill and an enemy, then preview a passive route or see what a ring swap costs in resistances. The browser calculates locally by default, and the CLI works offline.
 
 ## Download the CLI
 
@@ -13,7 +13,7 @@
 | Linux | [x86_64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-unknown-linux-musl.tar.gz) | [aarch64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-unknown-linux-musl.tar.gz) |
 | macOS | [Intel](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-apple-darwin.tar.gz) | [Apple silicon](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-apple-darwin.tar.gz) |
 
-On Windows, use the Linux build in WSL 2. This candidate includes both macOS binaries. Future prebuilt releases target Linux.
+On Windows, run a Linux build in WSL 2. `v0.2.0-rc.1` includes both macOS binaries; future prebuilt releases target Linux only.
 
 <details>
 <summary>Download and verify both files from your terminal</summary>
@@ -57,7 +57,7 @@ Look for `status: ok` and the patch number, then run `cd pobr-rc`.
 
 ### Calculate your first build
 
-Save the raw [Arc Witch example](docs/examples/arc.txt) as `arc.txt` next to the executable. From that directory, run the following commands.
+Save the raw [Arc Witch example](docs/examples/arc.txt) as `arc.txt` next to the executable, then run:
 
 ```sh
 export POBR_PACK="$PWD/game-pack.json"
@@ -71,15 +71,15 @@ The level 75 Witch starts with **235.34 Combined DPS**, **1,243 life** and **75%
 
 The [live site](https://pobr.win) follows stable releases. For the interface below, [run the RC Web app locally](web/README.md#run-the-release-candidate) or [build from source](docs/developer-guide.md).
 
-1. Paste the [example code](docs/examples/arc.txt) into **Overview** and press **Ctrl+Enter** or **⌘+Enter**. Keep Arc selected.
-2. Open **Tree → N-Point Route**, select **Combined DPS** and plan ten points. Inspect the path before applying it.
-3. Apply three ten-point routes in succession. Preview a fourth to reproduce the comparison below.
+1. Paste the [example code](docs/examples/arc.txt) into **Overview** and press **Ctrl+Enter** or **⌘+Enter**. Keep **Arc** selected.
+2. Open **Tree → N-Point Route**, choose **Combined DPS**, set the budget to 10, and click **Plan 10-pt route**. Inspect the preview before clicking **Allocate 10-pt route**.
+3. Allocate three ten-point routes in succession, then preview a fourth to reproduce the comparison below.
 
 ![Passive tree with 31 allocated nodes. The next ten points would raise Arc DPS from 821.4 to 1,027.](docs/assets/arc-en.jpg)
 
 The green path adds **205.6 DPS** in this example. Change the enemy or choose a defensive target and the planner can recommend a different route.
 
-**Check coverage before comparing builds.** In **Calcs → Coverage**, review unmatched lines and missing combat inputs. A triggered spell can have a known hit but no reliable DPS without a trigger rate. [How to read a partial result](docs/user-guide.md#read-calculation-coverage).
+**Check coverage before comparing builds.** Open **Calcs → Coverage Ledger** to review unmatched lines and missing combat inputs. A triggered spell can have a known hit but no reliable DPS without a trigger rate. [How to read a partial result](docs/user-guide.md#read-calculation-coverage).
 
 ## Find your next step
 

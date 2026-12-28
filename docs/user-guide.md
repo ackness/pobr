@@ -7,7 +7,7 @@ Start with the [Arc Witch](examples/arc.txt) or a copy of your own build. These 
 | Task | Where to look |
 | --- | --- |
 | Get a character into the workbench | [Import and export](#import-and-evaluate-a-build) · [Local and remote calculation](#choose-where-calculations-run) |
-| Try a change safely | [Save a stage](#edit-and-compare) · [Plan a passive route](#passive-routes-and-jewels) · [Compare equipment](#compare-equipment) |
+| Try a change safely | [Edit, back up and compare](#edit-and-compare) · [Plan a passive route](#passive-routes-and-jewels) · [Compare equipment](#compare-equipment) |
 | Explain a number | [Coverage](#read-calculation-coverage) · [Damage and sources](#inspect-damage-and-sources) · [Survival](#survival-and-recovery) |
 | Match an encounter | [Enemy and timing](#set-the-encounter) · [Trigger rates](#triggers-echoes-and-cooldowns) · [Minions](#minions-and-packs) |
 | Run a local script | [CLI guide](cli.md) |
@@ -18,7 +18,7 @@ Start with the [Arc Witch](examples/arc.txt) or a copy of your own build. These 
 2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Open or drop a single `.build`, `.json` or plain-text `.txt` file. Press Ctrl+Enter or ⌘+Enter to submit pasted text.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
-WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Configuration** for encounter conditions and **Items** for Squire gear missing from the share.
+WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions and **Items** for Squire gear missing from the share.
 
 For a first comparison, leave the imported skill selected and pin the result in **Compare**. Change one piece of equipment or one passive route. Check the loss in defences alongside the damage change.
 
@@ -38,7 +38,7 @@ Keep raw build codes, WeGame links, backups, user directories and API credential
 
 The preview implements part of the PoE2 ruleset. An import can succeed while leaving item lines, skills, or effects unresolved. Treat numbers from incomplete evaluations as partial estimates, and check both the baseline and the candidate before interpreting a ranking or what-if delta.
 
-Use **Calcs → Coverage** to tell what can change the result.
+Use **Calcs → Coverage Ledger** to see what can change the result.
 
 - **Needs input** links to the missing field in **Config**. Enter the observed value or leave it unresolved. For Headhunter, an empty list means no stolen effects are active.
 - **In-game rolls** covers random outcomes such as shrine buffs or possession that the engine cannot simulate. Both categories leave the result incomplete.
@@ -54,9 +54,9 @@ Changes to separate stages can merge across tabs. Browsers with Web Locks serial
 
 In **Compare**, choose a saved stage or pin the current results. The table shows current values minus the reference. Each side keeps its own coverage warning. If a target calculation fails, retry it before reading the differences. Equipment differences count duplicate bases separately.
 
-For a trial change, stage an operation in **Config** and select **Simulate What-If**. Read the before and after results, and check whether the simulation reports incomplete coverage before choosing **Apply to Baseline**.
+For a trial change, open **Config → What-If Simulator**, stage an operation, and select **Simulate What-If**. Review the before and after results and check whether the simulation reports incomplete coverage before choosing **Apply to Build**.
 
-**JSON → Export .json** downloads the editor buffer as written. Select **Revert** first if you want to export the currently applied `BuildSpec`.
+**Calcs → Raw JSON → Export .json** downloads the editor buffer as written. Select **Revert** first if you want to export the currently applied `BuildSpec`.
 
 ### Skills and equipment
 
@@ -70,7 +70,7 @@ When pasting equipment, keep the displayed armour, evasion, energy shield, block
 
 ### Passive routes and jewels
 
-To add points, choose **Tree → N-Point Route → Add**, set a target metric and a point budget, then plan the route. The projected gain belongs to the preview. Allocation applies the selected route. See the [worked example](../README.md#plan-the-next-ten-points).
+To add points, open **Tree → N-Point Route → Add**, set a target metric and point budget, then plan the route. The projected gain applies to the preview until you allocate it. See the [worked example](../README.md#plan-the-next-ten-points).
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 
@@ -99,7 +99,7 @@ PoB2 imports use the format’s default Pinnacle boss when a versioned configura
 
 In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook boons or choose one effect per quest. Imported choices use the same controls. PoB2 configuration sets default omitted campaign checkboxes to on when the tree has no reward nodes. Clearing the tree preserves these rewards.
 
-**Config → Custom** reports skipped lines. If no line can be decoded, the previous modifiers stay in place.
+**Config → Custom Modifiers** reports skipped lines. If no line can be decoded, the previous modifiers stay in place.
 
 ### Enemy defences and range
 
@@ -173,7 +173,7 @@ For life reservations, each group uses its own gem quality and rounds up separat
 
 Wildwood Empowerment grants each distinct passive bonus once. Unique charms and ordinary versions of the same base grant different bonuses. A disabled charm can still grant a passive bonus. A chance on kill is reported separately from an active buff. Enter the age of an ignited trail under the target to compare that ground effect with the strongest active Ignite.
 
-Enter the original hit by damage type in **Config → Enemy details**. EHP and maximum hit apply enemy damage modifiers and extra damage within Presence before your mitigation. Extra damage counts once. Chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.
+Enter **Incoming hit before mitigation** by damage type under **Config → Inspect Enemy Stats**. EHP and maximum hit apply enemy damage modifiers and extra damage within Presence before your mitigation. Extra damage counts once. Chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.
 
 For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
 
@@ -231,7 +231,7 @@ For Momentum, enter the distance already moved in the current use, excluding tel
 
 For a spell socketed in a trigger gem, enter **Observed triggers of this spell per second** in **Config**. Enter 0 for an idle spell. If the rate is unknown, the single hit remains visible and the DPS estimate stays incomplete. An automatic trigger can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
 
-For a spell with echoes, **Average Hit** measures one impact and **Combined APS** counts casts. **Calcs** shows the echo area separately. Sustained damage assumes a stationary target remains in the area. A chance to echo supplies the expected count when no fixed echoes are granted. A fixed count takes precedence, and a skill with its own pulse rate keeps that rate.
+For a spell with echoes, **Average Hit** measures one impact and **Attacks / Casts per Sec** (`combined_aps`) counts casts. **Calcs** shows the echo area separately. Sustained damage assumes a stationary target remains in the area. A chance to echo supplies the expected count when no fixed echoes are granted. A fixed count takes precedence, and a skill with its own pulse rate keeps that rate.
 
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. **Calcs** uses the unrounded recharge interval to estimate life recovered when a skill goes on cooldown. Stored uses and repeating buffs do not multiply this recovery. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 

@@ -31,9 +31,9 @@ max_life,1243,true,0,0
 fire_res,75,true,0,0
 ```
 
-`import-code` writes a native `BuildSpec` to stdout. Check stderr for import warnings. Repeat `--locale-pack` for mixed-language item text. Use `decode-code @arc.txt` to inspect the original document. Keep the original code for editing and export.
+`import-code` writes a native `BuildSpec` to stdout; check stderr for import warnings. Repeat `--locale-pack` for mixed-language item text, and use `decode-code @arc.txt` to inspect the original document. Keep the original code if you want to edit or re-export the build later.
 
-Use inline JSON, `@file` or `-` for stdin. Only one payload can read stdin. To avoid a temporary file, pipe `import-code` into `calc -b -` as in the [quick start](../README.md#calculate-your-first-build). Explicit `--build` and `--pack` arguments override `POBR_BUILD` and `POBR_PACK`. Native game IDs require a pack. A small build with explicit inputs also works without one.
+Pass payloads as inline JSON, `@file`, or `-` for stdin (at most one payload can read stdin). To avoid a temporary file, pipe `import-code` into `calc -b -` as in the [quick start](../README.md#calculate-your-first-build). Explicit `--build` and `--pack` flags override `POBR_BUILD` and `POBR_PACK`. Native game IDs require a pack, while small builds with explicit inputs also work without one.
 
 ## Test a change without applying it
 
@@ -48,10 +48,10 @@ patch='{"op":"add_packet","packet":{"instance_id":"example","domain":{"kind":"pa
 
 | Goal | Command | What to check |
 | --- | --- | --- |
-| Preview a change | `what-if` | One patch or an array applied together |
-| Assert a direction | `verify` | `up`, `down` or `same`. With `--fail-on-mismatch`, a mismatch or incomplete result exits 2 after printing the report. |
-| Find influential sources | `ablate` | Each delta removes one source from the original build. Effects can overlap. |
-| Rank replacements | `plan supports`, `plan passives`, `plan bases` | Inspect `baseline_complete` and `incomplete` before using `ranked`. See `./pobr --skill plan` for candidate shapes. |
+| Preview a change | `what-if` | Apply one patch or a JSON array of patches together without modifying the build |
+| Assert a direction | `verify` | Check `up`, `down`, or `same`. With `--fail-on-mismatch`, a mismatch or incomplete result prints the report and exits 2. |
+| Find influential sources | `ablate` | Each delta removes one source from the original build; effects can overlap, so do not sum them. |
+| Rank replacements | `plan supports`, `plan passives`, `plan bases` | Inspect `baseline_complete` and `incomplete` before trusting `ranked`. Run `./pobr --skill plan` for candidate shapes. |
 
 ## Automate a session
 
@@ -62,8 +62,8 @@ patch='{"op":"add_packet","packet":{"instance_id":"example","domain":{"kind":"pa
 The [four requests](session.ndjson) open a session, simulate the Intelligence change, evaluate the original build and close the session. Expect four JSON lines. The second reports a gain of 20 mana, the third still reports 300. For an agent or script, keep the process open and use the returned `session_id` for subsequent requests.
 
 - Read one reply per nonblank request. If `ok` is false, inspect `error` before continuing.
-- Send `eval_batch` for independent patch lists. Check `complete` on each row. Send `eval` with `"sources":true` for a detailed report.
-- Use `--json` for readable output or `--compact` for one line. `--csv` works with `calc`, `what-if`, `ablate` and `plan`. Use `--max-output-bytes` to reject oversized output.
+- Send `eval_batch` for independent patch lists and check `complete` on each row; send `eval` with `"sources":true` for source attribution.
+- Use `--json` for readable output or `--compact` for a single line. `--csv` works with `calc`, `what-if`, `ablate` and `plan`. Use `--max-output-bytes` to reject oversized responses.
 
 ### Inspect a partial result
 
