@@ -38,6 +38,7 @@ pub(crate) struct StatSnapshot {
     pub body_armour: f64,
     pub body_evasion: f64,
     pub body_es: f64,
+    pub equipped: TagMask,
     pub equipped_armour: f64,
     pub equipped_evasion: f64,
     pub lowest_item_evasion: f64,
@@ -499,6 +500,7 @@ fn eval_with_links(
     };
     for tag in tags {
         match *tag {
+            ModTag::Equipped(slot) if !snap.equipped.matches(slot, TagMask::NONE) => return None,
             ModTag::Cond(c, neg) if snap.has_cond(c) == neg => return None,
             ModTag::VarThresh { var, op, val: t } if !op.test(snap.var(var), t) => return None,
             ModTag::StatThresh { stat, op, val: t } if !op.test(snap.stat(stat), t) => return None,
@@ -533,7 +535,8 @@ fn eval_with_links(
                 };
                 val *= near_mult + (far_mult - near_mult) * t;
             }
-            ModTag::Cond(..)
+            ModTag::Equipped(_)
+            | ModTag::Cond(..)
             | ModTag::ScaleWhen(..)
             | ModTag::VarThresh { .. }
             | ModTag::StatThresh { .. } => {}

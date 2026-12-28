@@ -1734,12 +1734,13 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         ..Default::default()
     };
 
-    // Unknown thorns and hazard qualifiers cannot grant global damage.
-    for pid in [20195_u32, 11015] {
-        let rep = eval_dps(with_passive(pid));
-        approx(rep.metrics[&CombinedDps], 225.0);
-        assert!(!rep.complete, "passive {pid} must fail closed");
-    }
+    let hazard = eval_dps(with_passive(11015));
+    approx(hazard.metrics[&CombinedDps], 225.);
+    assert_rejected_stat(&hazard, "unmapped_stat_id", "hazard_damage_+%");
+
+    // Spiked Plates has no effect on ordinary hits, even with no chest.
+    let bare = checked(eval_dps(with_passive(20195)));
+    approx(bare.metrics[&CombinedDps], 225.);
 
     // Blind and support colours gate their bonuses independently.
     for (blinded, dps) in [(false, 225.0), (true, 258.75)] {

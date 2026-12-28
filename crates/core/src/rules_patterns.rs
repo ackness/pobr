@@ -97,7 +97,7 @@ fn weapon_tag(word: &str) -> Option<TagMask> {
 /// Strictly parses a qualifier prefix (everything before an orthogonal stat tail like
 /// `_damage_+%`, `_attack_speed_+%`, `_area_of_effect_+%`).
 /// Fails closed (`None`) whenever ANY token is unrecognized or unrepresented in `TagMask`,
-/// preventing qualifiers like `body_armour_grants_thorns_` or `hazard_` from matching global stats.
+/// refusing unknown scopes before they can become global bonuses.
 fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
     use TagMask as TM;
     let mut t = TM::NONE;
@@ -299,6 +299,10 @@ fn try_condition_suffix(
         );
         return qualified(vec![hit], &tag);
     }
+    qualified(base_ops(stem, single)?, &tag)
+}
+
+fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<EffectOp>> {
     let lookup = |k: &str| {
         single
             .get(k)
@@ -306,7 +310,7 @@ fn try_condition_suffix(
             .or_else(|| scoped_damage(k))
             .or_else(|| numeric(k))
     };
-    let ops = lookup(stem)
+    lookup(stem)
         .or_else(|| lookup(&format!("base_{stem}")))
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
@@ -322,8 +326,7 @@ fn try_condition_suffix(
                 "evasion_+%" => "evasion_rating_+%",
                 _ => return None,
             })
-        })?;
-    qualified(ops, &tag)
+        })
 }
 
 fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
@@ -365,6 +368,11 @@ pub(crate) fn resolve_pattern_stat(
 ) -> Option<Vec<EffectOp>> {
     if is_blocked_stat(stat_id) {
         return None;
+    }
+
+    if let Some(grant) = stat_id.strip_prefix("body_armour_grants_") {
+        let ops = base_ops(grant.trim_prefix("x_"), single)?;
+        return qualified(ops, &ModTag::Equipped(TagMask::BODY_ARMOUR));
     }
 
     // Structural inputs and presentation markers have no direct stat contribution.

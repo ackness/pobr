@@ -86,6 +86,12 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     ];
     let run = |b| checked(eval_pack(&pack, b, &cases.map(|(metric, ..)| metric)));
     let solo = run(b.clone());
+    // Spiked Plates adds 100% to the existing 20% increased Thorns only.
+    let mut plates = b.clone();
+    plates.allocated_passives.push(20195);
+    let worn = complete_metrics(eval_pack(&pack, plates, &[CombinedDps, ThornsDamage]));
+    approx(worn[&CombinedDps], 225.);
+    approx(worn[&ThornsDamage], 44.);
     b.packets.push(passive_pkt("separate", &[
         ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", 5.),
         ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", 10.),

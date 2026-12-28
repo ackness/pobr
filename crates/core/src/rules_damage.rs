@@ -66,10 +66,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             )?;
         }
     }
-    reg.register_single(
-        "body_armour_grants_x_physical_damage_taken_%_as_fire",
-        vec![taken_as(TM::PHYS | TM::BODY_ARMOUR, D::Fire, TM::DOT)],
-    )
+    Ok(())
 }
 
 fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {

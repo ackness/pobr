@@ -130,11 +130,10 @@ pub(super) fn evaluate_survival(
         mut gloves,
     ] = [[0.; 3]; 6];
     let mut lowest = None;
-    let mut equipped = TM::NONE;
     for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
         let piece = match s {
             SlotKind::Armour if id.contains("/BodyArmours/") => {
-                equipped |= TM::BODY_ARMOUR;
+                snap.equipped |= TM::BODY_ARMOUR;
                 &mut body
             }
             SlotKind::Armour if id.contains("/Helmets/") => &mut helmet,
@@ -592,7 +591,7 @@ pub(super) fn evaluate_survival(
         if mods.contains(key) {
             let matrix = shifts.get_or_insert([[0.; 5]; 5]);
             for from in D::ALL {
-                matrix[from.idx()][to.idx()] = v.base(key, TM::damage_ctx(from) | equipped);
+                matrix[from.idx()][to.idx()] = v.base(key, TM::damage_ctx(from));
             }
         }
     }

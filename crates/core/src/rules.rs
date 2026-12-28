@@ -664,6 +664,7 @@ pub enum StatRef {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ModTag {
+    Equipped(TagMask),
     Cond(ConditionKey, bool),
     VarThresh {
         var: ScenarioVar,

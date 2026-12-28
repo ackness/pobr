@@ -4527,6 +4527,14 @@ fn conditional_shifts_require_the_body_armour_or_raised_shield() {
     let mut b = passive_build(
         "conditional",
         &[
+            ("base_strength", 100.),
+            ("body_armour_grants_x_strength_+%", 20.),
+            ("body_armour_grants_x_maximum_life_+%", 15.),
+            (
+                "body_armour_grants_x_life_regeneration_rate_per_minute_%",
+                180.,
+            ),
+            ("body_armour_grants_x_base_cold_damage_resistance_%", 30.),
             ("body_armour_grants_x_physical_damage_taken_%_as_fire", 20.),
             (
                 "physical_hit_and_dot_damage_%_taken_as_lightning_while_active_blocking",
@@ -4536,16 +4544,23 @@ fn conditional_shifts_require_the_body_armour_or_raised_shield() {
             ("base_lightning_damage_resistance_%", 50.),
         ],
     );
-    assert_metrics(b.clone(), [(PhysMaxHit, 1000.)]);
-    b.item_armour_overrides.push(armour_override(
-        SlotKind::Armour,
-        "/BodyArmours/test",
-        0.,
-        0.,
-    ));
-    assert_metrics(b.clone(), [(PhysMaxHit, 1000. / 0.85)]);
+    for (slot, life, regen, res, taken) in [
+        ("/Helmets/test", 1200., 0., 0., 1.),
+        ("/BodyArmours/test", 1426., 42.78, 30., 0.85),
+    ] {
+        b.item_armour_overrides = vec![armour_override(SlotKind::Armour, slot, 0., 0.)];
+        assert_metrics(
+            b.clone(),
+            [
+                (MaxLife, life),
+                (LifeRegen, regen),
+                (ColdRes, res),
+                (PhysMaxHit, life / taken),
+            ],
+        );
+    }
     activate(&mut b, ConditionKey::RaisingShield);
-    assert_metrics(b, [(PhysMaxHit, 1000. / 0.60)]);
+    assert_metrics(b, [(PhysMaxHit, 1426. / 0.60)]);
 }
 
 #[test]

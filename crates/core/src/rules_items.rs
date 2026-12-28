@@ -854,7 +854,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("gain_x_rage_per_minute_while_sprinting", K::RageRegen, PER_MINUTE, TM::NONE, C::Sprinting),
         ("wildwood_empowerment_damage_over_time_taken_+%_final_while_poisoned", K::DamageTaken, MORE, TM::DOT, C::WhilePoisoned),
         ("hand_wraps_damage_taken_+%_final_on_low_life", K::DamageTaken, MORE, TM::NONE, C::OnLowLife),
-        ("maim_on_hit_%_vs_poisoned_enemies", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM, C::EnemyPoisoned),
         ("hand_wraps_attack_damage_+%_final_on_low_mana", K::Damage, MORE, TM::ATTACK, C::OnLowMana),
         ("spell_damage_+%_during_mana_flask_effect", K::Damage, INC, TM::SPELL, C::DuringManaFlask),
         ("cast_speed_+%_during_mana_flask_effect", K::Speed, INC, TM::SPELL, C::DuringManaFlask),
