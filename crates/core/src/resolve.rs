@@ -333,6 +333,12 @@ pub(crate) fn damage_row<'a>(
     if set_i == 0
         && spell_max.iter().sum::<f64>() == 0.0
         && rec.base_multiplier.unwrap_or(0) == 0
+        // A zero adjustment is a real 100% attack, including at a single gem level.
+        && !selected_set.is_some_and(|s| {
+            rec.base_multiplier.is_some()
+                && has_ci(&s.skill_types, "Attack")
+                && !has_ci(&s.implicit_stats, "base_deal_no_damage")
+        })
         && stat_of(rec, selected_set, "base_chaos_damage_to_deal_per_minute") == 0.0
         && let Some(alt_rec) = pack.find_skill_level(eid, 1, rec.level)
     {
@@ -1527,6 +1533,28 @@ impl<'a> ResolveCtx<'a> {
             spell_max,
         } = damage_row(pack, rec);
         let skill_stat = |id: &str| stat_of(rec, selected_set, id);
+        let primary = || pack.find_skill_level(eid, 0, rec.level);
+        // An intrinsic weapon belongs to the skill use. Its explosions scale the
+        // same base with their own damage multiplier, even without an equipped weapon.
+        const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
+        let inherits = |id| !selected_set.is_some_and(|s| has_ci(&s.ignored_stats, id));
+        let weapon_ms = owner
+            .filter(|_| inherits(ATTACK_MS))
+            .map_or(0., |s| s.constant(ATTACK_MS));
+        let inherited = (weapon_ms > 0. && rec.set_index != 0)
+            .then(primary)
+            .flatten();
+        let weapon_stat = |id| {
+            let value = skill_stat(id);
+            if let Some(level) = inherited
+                && value == 0.
+                && inherits(id)
+            {
+                stat_of(level, owner, id)
+            } else {
+                value
+            }
+        };
         let fake_hit_poison = selected_set.is_some_and(|s| {
             s.implicit_stats.iter().any(|k| {
                 k == "display_fake_attack_hit_poison" || k == "display_fake_attack_hit_gas_poison"
@@ -1564,8 +1592,7 @@ impl<'a> ResolveCtx<'a> {
                 out.deals_no_hit_damage = true;
             }
             let attack = if fake_hit_poison && set_i > 0 && rec.base_multiplier.unwrap_or(0) == 0 {
-                pack.find_skill_level(eid, 0, rec.level)
-                    .and_then(|r| r.attack_multiplier())
+                primary().and_then(|r| r.attack_multiplier())
             } else {
                 None
             };
@@ -1585,12 +1612,14 @@ impl<'a> ResolveCtx<'a> {
                 slot,
                 base_phys_min: min,
                 base_phys_max: max.max(min),
-                base_aps: rate_from_ms(if rec.attack_time_ms > 0 {
+                base_aps: rate_from_ms(if weapon_ms > 0. {
+                    weapon_ms
+                } else if rec.attack_time_ms > 0 {
                     f64::from(rec.attack_time_ms)
                 } else {
                     f64::from(rec.cast_time_ms)
                 }),
-                base_crit_pct: rec.intrinsic_crit(),
+                base_crit_pct: inherited.unwrap_or(rec).intrinsic_crit(),
                 ..Default::default()
             };
             let [oh_min, oh_max, s15_min, s15_max, s5_min, s5_max] =
@@ -1621,7 +1650,7 @@ impl<'a> ResolveCtx<'a> {
                     )));
                 }
             } else {
-                let mh = MAIN_HAND_UNARMED_STATS.map(skill_stat);
+                let mh = MAIN_HAND_UNARMED_STATS.map(weapon_stat);
                 if mh.iter().any(|&v| v > 0.) {
                     out.attack_with(Some(attack(SlotKind::WeaponMain, mh[0], mh[1])));
                 }
@@ -1655,12 +1684,15 @@ impl<'a> ResolveCtx<'a> {
             }
             let q = i64::from(q);
             let mut stats = skill_stats(set, Some(rec), q);
+            if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
+                out.resolved_slots += 1;
+            }
             // Secondary explosion rows carry quality, but the cast owns the base corpse count.
             let corpses = crate::plugins::CORPSES;
             if skill_stat(corpses) == 0. {
                 if rec.set_index != 0
                     && has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
-                    && let Some(primary) = pack.find_skill_level(eid, 0, rec.level)
+                    && let Some(primary) = primary()
                     && let count = stat_of(primary, owner, corpses)
                     && count > 0.
                 {
@@ -1742,8 +1774,8 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .enumerate()
             {
-                let lo = skill_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2]);
-                let hi = skill_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2 + 1]).max(lo);
+                let lo = weapon_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2]);
+                let hi = weapon_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2 + 1]).max(lo);
                 if hi > 0.0 {
                     slots.push(global_slot(format!("attack_minimum_added_{e}_damage"), lo));
                     slots.push(global_slot(format!("attack_maximum_added_{e}_damage"), hi));

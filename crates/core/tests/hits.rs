@@ -959,6 +959,27 @@ fn broken_armour_separates_damage_taken_from_armour_removed() {
 }
 
 #[test]
+fn intrinsic_attack_bases_belong_to_the_use_and_each_part_has_its_own_multiplier() {
+    let Some(pack) = load_pack() else { return };
+    for (id, index, base, scale, crit) in [
+        ("AcidicConcoctionPlayer", 0, 320., 2.81, 0.05),
+        ("AcidicConcoctionPlayer", 2, 320., 7.35, 0.05),
+        ("ExplosiveConcoctionPlayer", 1, 576., 3.27, 0.05),
+        ("ShatteringConcoctionPlayer", 0, 416., 2.81, 0.12),
+    ] {
+        let mut b = skill(id, 20);
+        b.skill_set_index = index;
+        for weapons in [vec![], vec![main_hand(2000., 3., 25.)]] {
+            b.weapons = weapons;
+            let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, MainHandAps, CritChance]);
+            approx(r.metrics[&MainHandAvgHit], base * scale);
+            approx(r.metrics[&MainHandAps], 0.85 * 1000. / 714.);
+            approx(r.metrics[&CritChance], crit);
+        }
+    }
+}
+
+#[test]
 fn m2_monster_level_armour_reduces_physical_dps() {
     let Some(pack) = load_pack() else { return };
 
@@ -2778,6 +2799,8 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
         ("SummonBloodboundCourtesanPlayer", 20, 0., 0.),
         ("TimeFreezePlayer", 20, 0., 0.),
         ("ExecutePlayer", 20, 100., 100.),
+        ("EarthshatterPlayer", 13, 100., 100. / 1.1),
+        ("Melee1HSwordPlayer", 1, 100., 100.),
         ("ProfaneRitualPlayer", 19, 0., 33754. / 60.),
         ("HollowFocusPlayer", 20, 237., 237.),
         ("BitterDeadPlayer", 20, 398.5, 398.5 / 0.75),
