@@ -1351,9 +1351,6 @@ fn stage2_actor_inputs(
                     }
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
                     ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
-                    ModKey::ExtraLimit if *req == TagMask::MINION => {
-                        matches!(resolved.action, Some(Action::Wardbound(_)))
-                    }
                     ModKey::KnockbackLimit => {
                         is_src
                             && slot_v(0) > 0.
@@ -1367,7 +1364,8 @@ fn stage2_actor_inputs(
                             && ctx.matches(*req, *exc)
                     }
                     ModKey::ExtraLimit => {
-                        matches!(resolved.action, Some(Action::Ritual(_) | Action::Bomb(_)))
+                        roll.fract() == 0.
+                            && resolved.action.and_then(Action::limit_scope) == Some(*req)
                     }
                     ModKey::CorpseRetention => {
                         matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))

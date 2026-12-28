@@ -126,6 +126,10 @@ impl super::StatSnapshot {
 }
 
 impl ModView<'_> {
+    pub(crate) fn skill_limit(self, ctx: T, base: f64) -> f64 {
+        (base + self.base(K::ExtraLimit, ctx)).max(0.)
+    }
+
     pub(super) fn trigger_rate(
         self,
         build: &super::BuildSpec,

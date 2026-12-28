@@ -2175,6 +2175,19 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         approx(r.skill_use["max_wall_span_m"], 14.);
         approx(r.skill_use["wall_step_seconds"], 0.04);
     }
+    let extra = checked(hit(with_support(
+        sw_base(0, false),
+        "SupportIncreaseLimitPlayer",
+    )));
+    approx(extra.skill_use["max_wall_span_m"], 21.);
+    approx(extra.metrics[&MainHandAvgHit], base);
+    for (stat, value) in [("temporary_minion_limit_+", 1.), ("base_limit_+", 0.5)] {
+        let mut b = sw_base(0, false);
+        add_stat(&mut b, "invalid", stat, value);
+        let r = hit(b);
+        assert_rejected_stat(&r, "unexecuted_mod_key", stat);
+        approx(r.skill_use["max_wall_span_m"], 14.);
+    }
     let wall = with_support(sw_base(0, false), "SupportAhnsCitadelPlayer");
     let line = hit(wall.clone());
     approx(line.skill_use["fissures_per_use"], 1.);

@@ -47,30 +47,21 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
 }
 
 pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> {
-    for (stat, id) in [
-        (
-            "ritual_of_power_maximum_number_of_rituals",
-            P::ProfaneRitual,
-        ),
-        (CORPSES, P::CorpseCores),
-    ] {
-        reg.register_single(
-            stat,
-            vec![EffectOp::Plugin {
-                id,
-                stage: StageId::PostPools,
-            }],
-        )?;
-    }
     let mut group = |id, fields: &[&str]| {
-        reg.register_multi(
-            fields.iter().map(|s| s.to_string()).collect(),
-            vec![EffectOp::Plugin {
-                id,
-                stage: StageId::PostPools,
-            }],
-        )
+        let ops = vec![EffectOp::Plugin {
+            id,
+            stage: StageId::PostPools,
+        }];
+        match fields {
+            [stat] => reg.register_single(*stat, ops),
+            _ => reg.register_multi(fields.iter().map(|s| s.to_string()).collect(), ops),
+        }
     };
+    group(
+        P::ProfaneRitual,
+        &["ritual_of_power_maximum_number_of_rituals"],
+    )?;
+    group(P::CorpseCores, &[CORPSES])?;
     group(
         P::RaiseShield,
         &[
@@ -190,6 +181,7 @@ impl Action {
             P::ShieldWall => Self::Wall(values(slots)?),
             P::DarkEffigyTargetCount => return None,
         };
+        let positive_count = |n: f64| n >= 1. && n.fract() == 0.;
         // Require the charge locks, dismemberment and wall segment flags.
         match action {
             Self::RaiseShield([window, threshold, delay, 1., 1.])
@@ -197,22 +189,26 @@ impl Action {
             {
                 Some(action)
             }
-            Self::Wardbound(values) if values.iter().all(|n| *n >= 1. && n.fract() == 0.) => {
+            Self::Wardbound(values) if values.into_iter().all(positive_count) => Some(action),
+            Self::Bomb([limit, threshold]) if positive_count(limit) && threshold > 0. => {
                 Some(action)
             }
-            Self::Bomb([limit, threshold])
-                if limit >= 1. && limit.fract() == 0. && threshold > 0. =>
-            {
-                Some(action)
-            }
-            Self::Ritual(n) | Self::Cores(n) if n >= 1. && n.fract() == 0. => Some(action),
+            Self::Ritual(n) | Self::Cores(n) if positive_count(n) => Some(action),
             Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
             Self::Power([per, _, 1.]) if per > 0. => Some(action),
             Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
                 Some(action)
             }
             Self::Wave([_, steps, limit]) if steps >= 1. && limit > 0. => Some(action),
-            Self::Wall([1., ..]) => Some(action),
+            Self::Wall([1., _, limit, ..]) if positive_count(limit) => Some(action),
+            _ => None,
+        }
+    }
+
+    pub fn limit_scope(self) -> Option<T> {
+        match self {
+            Self::Wardbound(_) => Some(T::MINION),
+            Self::Ritual(_) | Self::Bomb(_) | Self::Wall(_) => Some(T::NONE),
             _ => None,
         }
     }
@@ -312,7 +308,7 @@ impl SkillUse {
                 return out;
             }
             Action::Wardbound([base, casts, step]) => {
-                let limit = (base + p.base(K::ExtraLimit, ctx)).max(0.);
+                let limit = p.skill_limit(ctx, base);
                 put("wardbound_limit", limit);
                 put("casts_per_wardbound", casts);
                 if let Some(cost) = ward_cost {
@@ -325,16 +321,14 @@ impl SkillUse {
                         0.
                     };
                     put("ward_spent", if n > 0. { ward } else { 0. });
-                    put("wardbound_summoned", n.min(limit));
-                    put("wardbound_cast_limit", n.min(limit) * casts);
+                    let summoned = n.min(limit);
+                    put("wardbound_summoned", summoned);
+                    put("wardbound_cast_limit", summoned * casts);
                 }
                 return out;
             }
             Action::Bomb([limit, threshold]) => {
-                put(
-                    "living_bomb_limit",
-                    (limit + p.base(K::ExtraLimit, ctx)).max(0.),
-                );
+                put("living_bomb_limit", p.skill_limit(ctx, limit));
                 put("bomb_threshold_pct", threshold);
                 if let Some(t) = ailment_threshold.filter(|t| *t > 0.) {
                     put(
@@ -346,7 +340,7 @@ impl SkillUse {
             }
             Action::Ritual(limit) | Action::Cores(limit) => {
                 let maximum = if matches!(action, Action::Ritual(_)) {
-                    put("ritual_limit", (limit + p.base(K::ExtraLimit, ctx)).max(0.));
+                    put("ritual_limit", p.skill_limit(ctx, limit));
                     p.grant_charges(T::POWER, 1., "per_ritual", &mut put);
                     1.
                 } else {
@@ -407,7 +401,7 @@ impl SkillUse {
                     out.damage = (1. + early / 100.).max(0.);
                 }
                 let span = length * p.mult(K::WallLength, ctx) / 10.;
-                put("max_wall_span_m", limit * span);
+                put("max_wall_span_m", p.skill_limit(ctx, limit) * span);
                 if p.flag(crate::FlagId::WallOnFissure, ctx) {
                     put("fissure_wall_length_m", span);
                 }
