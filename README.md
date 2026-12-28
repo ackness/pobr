@@ -1,35 +1,96 @@
 # PoBR
 
-PoBR is a Path of Exile 2 build workbench. Import a character, select a skill and encounter, then compare equipment, supports or passive routes. The Web app, CLI and TypeScript SDK use the same Rust engine.
+**English** · [简体中文](README.zh-CN.md)　／　[Open the app](https://pobr.win) · [Download the CLI](#download-the-cli) · [Player guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
 
-[Open the live app](https://pobr.win) · [User guide](docs/user-guide.md) · [Downloads](https://github.com/ackness/pobr/releases) · [Build from source](docs/developer-guide.md)
+**Plan a Path of Exile 2 build before spending the points.** Import your character, choose a skill and an enemy, then preview a passive route or see what a ring swap costs in resistances. The browser runs calculations locally by default. The CLI works offline.
 
-The live site follows stable releases. The [first v0.2 release candidate](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) is available for local use. Earlier releases use different commands and data formats. Read the [migration notes](CHANGELOG.md#unreleased) before upgrading. Source builds now use one [PoBR Data](https://github.com/ackness/pobr-data) archive for the engine, catalogs, languages and artwork.
+## Download the CLI
 
-## Try it
+**[v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1)** · International patch `1.0.1.2.2`. Download one binary below and the [matching game data](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-data-v0.2.0-rc.1.tar.gz). Check both files against [SHA256SUMS](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/SHA256SUMS) and extract them into the same empty directory.
 
-In the Web app, paste a PoB2 code into **Overview** and press Ctrl+Enter or ⌘+Enter. Review the selected weapon set, skill group and enemy settings. Open **Calcs** to inspect contributions and missing mechanics. Workspaces stay in this browser by default. Back up the library before replacing a stage or changing devices.
+| Platform | Intel / AMD x64 | ARM64 |
+| --- | --- | --- |
+| Linux | [x86_64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-unknown-linux-musl.tar.gz) | [aarch64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-unknown-linux-musl.tar.gz) |
+| macOS | [Intel](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-apple-darwin.tar.gz) | [Apple silicon](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-apple-darwin.tar.gz) |
 
-For a local calculation, unpack the matching CLI and data archives from one v0.2 release. Run these commands in the directory containing the extracted files.
+On Windows, use the Linux build in WSL 2. This candidate includes both macOS binaries. Future prebuilt releases target Linux.
+
+<details>
+<summary>Download and verify both files from your terminal</summary>
+
+Run this from the parent directory. It creates `pobr-rc` and stops if that directory already exists.
 
 ```sh
-./pobr --version
-./pobr doctor --pack game-pack.json
-./pobr calc -b '{"base_life":1234}' --metrics max_life --json
-./pobr --skill session | ./pobr serve --stdio
+(
+  set -eu
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) target=x86_64-unknown-linux-musl ;;
+    Linux-aarch64) target=aarch64-unknown-linux-musl ;;
+    Darwin-x86_64) target=x86_64-apple-darwin ;;
+    Darwin-arm64) target=aarch64-apple-darwin ;;
+    *) echo "Unsupported platform" >&2; exit 1 ;;
+  esac
+  mkdir pobr-rc
+  cd pobr-rc
+  tag=v0.2.0-rc.1
+  url="https://github.com/ackness/pobr/releases/download/$tag"
+  curl -fsSLO "$url/SHA256SUMS"
+  cli="pobr-$tag-$target.tar.gz"
+  for file in "$cli" "pobr-data-$tag.tar.gz"; do
+    curl -fsSLO "$url/$file"
+    awk -v file="$file" '$2 == file' SHA256SUMS > check.txt
+    if command -v sha256sum >/dev/null; then
+      sha256sum -c check.txt
+    else
+      shasum -a 256 -c check.txt
+    fi
+  done
+  tar -xzf "$cli" pobr
+  tar -xzf "pobr-data-$tag.tar.gz"
+  ./pobr doctor --pack game-pack.json
+)
 ```
 
-For game IDs, use `POBR_PACK` or `--pack`. The [CLI guide](docs/user-guide.md#use-the-cli) covers import, output limits, batch evaluation and exit codes. Run `./pobr --skill list --json` to discover available help topics.
+Look for `status: ok` and the patch number, then run `cd pobr-rc`.
 
-**Read the coverage report before comparing DPS.** A partial result can omit effects that need an observed trigger rate, a combat state or additional game data. Check `complete`, `coverage_gate.unsupported` and `coverage_gate.ambiguous`. Match the scenario and damage components before comparing another calculator's output.
+</details>
 
-## Contribute
+### Calculate your first build
 
-- [Developer guide](docs/developer-guide.md) covers setup, tests, sessions and the SDK.
-- [Web guide](web/README.md) explains local calculation, network requests and hosting.
-- [Data ownership](docs/cross-repo-guide.md) describes how client facts, translations and art reach the engine.
-- [Release guide](RELEASING.md) covers verification, packaging, deployment and recovery.
+Save the raw [Arc Witch example](docs/examples/arc.txt) as `arc.txt` next to the executable. From that directory, run the following commands.
 
-Report bugs with a minimal synthetic example. Remove personal build codes, paths, account names, share links and credentials. Use [private reporting](https://github.com/ackness/pobr/security/advisories/new) for security issues.
+```sh
+export POBR_PACK="$PWD/game-pack.json"
+./pobr import-code @arc.txt --locale-pack locale-en.json --compact |
+  ./pobr calc -b - --metrics combined_dps,max_life,fire_res --csv
+```
 
-PoBR code is available under the [MIT license](LICENSE). Game data and artwork remain the property of their respective owners.
+The level 75 Witch starts with **235.34 Combined DPS**, **1,243 life** and **75% fire resistance**. Each CSV row reports whether the engine could account for every input. For JSON, batch evaluation and agent sessions, see the [CLI guide](docs/cli.md).
+
+## Plan the next ten points
+
+The [live site](https://pobr.win) follows stable releases. For the interface below, [run the RC Web app locally](web/README.md#run-the-release-candidate) or [build from source](docs/developer-guide.md).
+
+1. Paste the [example code](docs/examples/arc.txt) into **Overview** and press **Ctrl+Enter** or **⌘+Enter**. Keep Arc selected.
+2. Open **Tree → N-Point Route**, select **Combined DPS** and plan ten points. Inspect the path before applying it.
+3. Apply three ten-point routes in succession. Preview a fourth to reproduce the comparison below.
+
+![Passive tree with 31 allocated nodes. The next ten points would raise Arc DPS from 821.4 to 1,027.](docs/assets/arc-en.jpg)
+
+The green path adds **205.6 DPS** in this example. Change the enemy or choose a defensive target and the planner can recommend a different route.
+
+**Check coverage before comparing builds.** In **Calcs → Coverage**, review unmatched lines and missing combat inputs. A triggered spell can have a known hit but no reliable DPS without a trigger rate. [How to read a partial result](docs/user-guide.md#read-calculation-coverage).
+
+## Find your next step
+
+| I want to… | Start here |
+| --- | --- |
+| Import a PoB2 code or WeGame share, swap gear or back up builds | [Player guide](docs/user-guide.md) |
+| Use JSON, compare changes or connect an agent | [CLI guide](docs/cli.md) · [Session example](docs/session.ndjson) |
+| Work on Rust, WebAssembly or the TypeScript SDK | [Developer guide](docs/developer-guide.md) · [Web app](web/README.md) |
+| Update game data or translations | [Data guide](docs/cross-repo-guide.md) · [PoBR Data](https://github.com/ackness/pobr-data) |
+| Upgrade or publish a version | [Migration notes](CHANGELOG.md) · [Release guide](RELEASING.md) |
+
+Use a synthetic example in [bug reports](https://github.com/ackness/pobr/issues/new/choose). Keep accounts, private build codes, backups and credentials out of public issues. [Report a security issue privately](https://github.com/ackness/pobr/security/advisories/new).
+
+PoBR is an independent project. The [MIT license](LICENSE) covers the code. Game data and artwork belong to their respective owners.

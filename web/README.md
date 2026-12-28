@@ -1,8 +1,29 @@
 # PoBR Web
 
-The React workbench imports the [TypeScript SDK](../packages/sdk/src/index.ts) and runs the Rust engine in a [Web Worker](src/engine/wasmWorker.ts). Keep the repository together while building. The resulting `web/dist/` directory works independently.
+[Player guide](../docs/user-guide.md) · [Developer guide](../docs/developer-guide.md) · [Release guide](../RELEASING.md)
+
+## Run the release candidate
+
+Download the [Web archive](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-web-v0.2.0-rc.1.tar.gz) and [SHA256SUMS](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/SHA256SUMS) into a new directory. This archive includes the workbench, game data, translations, images and WebAssembly. A local static server is enough to try a pasted build code.
+
+```sh
+(
+  set -eu
+  file=pobr-web-v0.2.0-rc.1.tar.gz
+  awk -v file="$file" '$2 == file' SHA256SUMS | sha256sum -c -
+  mkdir site
+  tar -xzf "$file" -C site
+  python3 -I -m http.server 4173 --bind 127.0.0.1 --directory site
+)
+```
+
+On macOS, use `shasum -a 256 -c -` in the verification step. Proceed only if the checksum matches. Open [localhost:4173](http://127.0.0.1:4173/), paste the [Arc Witch example](../docs/examples/arc.txt) in **Overview** and press **Ctrl+Enter** or **⌘+Enter**. Stop the server with **Ctrl+C**.
+
+A plain static server cannot handle public share resolution or trade searches. Use the local development server or Cloudflare Pages for those routes. Keep the same host and port to reopen a browser workspace. Back up your builds before switching origins.
 
 ## Local development
+
+The React workbench imports the [TypeScript SDK](../packages/sdk/src/index.ts) and runs the Rust engine in a [Web Worker](src/engine/wasmWorker.ts). Keep the repository together while building. The resulting `web/dist/` directory works independently.
 
 Start in the repository root with [mise and Rust installed](../docs/developer-guide.md#toolchain-and-pack-inputs).
 

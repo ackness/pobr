@@ -1,6 +1,18 @@
 # Runtime data and upgrades
 
-[PoBR Data](https://github.com/ackness/pobr-data) owns the native table reader, translations, pack compiler, catalogs and asset verification. PoBR owns the simulation, importers, planner and interfaces. The shared [Rust model](https://github.com/ackness/pobr-data/tree/main/crates/model) is pinned by commit in Cargo. The [runtime lock](../pipeline/data.lock.json) selects one immutable data release. Both dependencies point from the application to the data repository.
+[Developer guide](developer-guide.md) · [PoBR Data](https://github.com/ackness/pobr-data) · [Release guide](../RELEASING.md)
+
+## Choose the matching files
+
+| You are using | Get the data from |
+| --- | --- |
+| A downloaded CLI | [The same application release](../README.md#download-the-cli). Extract its `pobr-data-v<version>.tar.gz` next to the executable. |
+| A downloaded Web app | [The Web archive](../web/README.md#run-the-release-candidate). It already includes the runtime. |
+| This source tree | Run `mise run data:prepare` to install the ZIP selected by [the runtime lock](../pipeline/data.lock.json). |
+
+An application version, a client patch and a data revision are three separate identifiers. For example, `data/1.0.1.2.2-1` is revision 1 for international patch `1.0.1.2.2`. Even on the same patch, files from different builds can carry different projection digests.
+
+[PoBR Data](https://github.com/ackness/pobr-data#runtime-contract) extracts international client values and assembles the language packs, workbench catalogs and verified art. It matches official China-realm text to international IDs. The international ruleset stays fixed across display languages. PoBR imports characters, evaluates rules and plans changes. Cargo pins the shared [Rust model](https://github.com/ackness/pobr-data/tree/main/crates/model) separately so that both repositories agree on the file format.
 
 ## Use the pinned data
 

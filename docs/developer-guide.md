@@ -1,8 +1,12 @@
 # PoBR Developer Guide
 
+[Player guide](user-guide.md) · [CLI](cli.md) · [Web](../web/README.md) · [Data](cross-repo-guide.md) · [Release](../RELEASING.md)
+
+For a first change, [build the CLI](#toolchain-and-pack-inputs), [run a session](#try-a-session) and [locate the owning module](#where-changes-belong). See [native inputs](#native-inputs-and-units) for field conventions and [verification](#verify-and-document-changes) for the full gate.
+
 ## Toolchain and pack inputs
 
-Run commands from the repository root. Install Git, rustup, mise, a native compiler, Bash and jq. Review [mise.toml](../mise.toml) and [rust-toolchain.toml](../rust-toolchain.toml) before trusting the checkout. The Web build uses pnpm with a frozen lockfile. Bun runs the SDK, Worker and Web tests.
+Run commands from the repository root. For a prebuilt CLI, go straight to the [download and verification instructions](../README.md#download-the-cli). Install Git, rustup, mise, a native compiler, Bash and jq. Review [mise.toml](../mise.toml) and [rust-toolchain.toml](../rust-toolchain.toml) before trusting the checkout. The Web build uses pnpm with a frozen lockfile. Bun runs the SDK, Worker and Web tests.
 
 ```sh
 mise trust
@@ -17,36 +21,12 @@ mise exec -- cargo build --locked -p pobr
 
 ```sh
 mise run data:prepare
-mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio --pack web/public/data/game-pack.json
+./target/debug/pobr doctor --pack web/public/data/game-pack.json
 ```
-
-The [upstream compiler](https://github.com/ackness/pobr-data/tree/main/crates/pack) produces game pack **18**, locale packs **2** and UI catalog **1** together. It joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. It uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage.
-
-Combat constants are decoded from verified `GameConstants` rows, including their divisors. Standalone evaluations use defaults checked against the pinned client. Both tree consumers use the same projected jewel radii from `PassiveJewelRadii` and `PassiveTreeJewelDistanceMultiplier`. The compiler checks the client socket level cap against each support or granted effect and its last level row. Only marked effects copy levels. Strike sequences use native stat-set links and `UseSetAttackMulti` to distinguish an authored 100% hit from inherited scaling. The `gem_effects` map resolves item and active skill IDs. `passive_skills` links each passive definition to its native grant and any generic effect sharing its active skill. Prism of Belief uses `SkillGemsForUniqueStat.Index` from the client, paired with the level roll in the same packet. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
-
-The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
-
-For socketed curses, `meta_links` maps the child effect ID to a pair of the meta gem effect ID and level. The engine validates the granted support against the child and reads its level row from the pack.
-
-For colour thresholds, `socketed_supports` lists each enabled support in the active set once per socket. The pack provides each support’s `SkillGems.GemColour`. Without a full layout the engine counts the main links. Explicit scenario counts override the corresponding totals.
-
-Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.
-
-For native equipment, attach `provenance.augments.names` to one packet per item using the canonical socketable names. The engine counts each socket by `SoulCoreTypes.Id` and applies Bonded grants before gem levels. Explicit counts override automatic counts. Reimport older builds to recover socket sources.
-
-The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
-
-To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false,"arrow":"diamond"}`. The optional arrow requires Cadiro’s Gambit. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
-
-For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
-
-To model rare kills, supply `scenario.stolen_mods` as pairs of player modifier ID and elapsed seconds, for example `[["PlayerMonsterDamageGainedAsFire1", 3]]`. Use `[]` for no active effects. The item must be present. Repeated active IDs, invalid elapsed times and unknown active IDs invalidate the observation. The UI catalog lists direct fixed grants. Individual stats still go through normal binding and coverage checks.
-
-Full evaluations return optional `skill_use` for the selected action, `flasks` by `equipped_bases` position, `buff_stats` by native effect ID (including uniquely identified granted skills), and `self_effects` by debuff. Only non-default debuff modifiers appear. `self_ailment_duration_mult` covers all ailments and `self_ailment_avoidance` covers shared elemental avoidance. A `_mult` value of 100 means unchanged, `_pct` uses percentage points, `_seconds` measures time and `radius_m` uses metres. `skill_use.strikes_per_use` and `expected_charges_left` are expectations over charge effects and can be fractional. These details are separate from the compact batch metric array. Imported equipment can carry the preview’s original values in `provenance.rolls`. Replace the entire packet when editing a roll. The engine rebuilds bonuses and reflected lines after each edit, using `provenance.ring` (1–3) and `provenance.reflection` (modifier and source IDs). Reimport older PoB2 codes to populate these fields. Socketed augment scaling requires the matching pack and a complete set of tagged item lines. The importer accepts either raw or fully scaled values and reports unverified modifiers.
 
 ## Try a session
 
-From the repository root, run the session fixture below. It opens a build with 300 base mana, raises the pool by adding a source packet in a what-if evaluation, and reads the baseline again.
+Run this [session fixture](session.ndjson) from the repository root. It opens a build with 300 base mana, raises the pool by adding a source packet in a what-if evaluation, and reads the baseline again.
 
 ```sh
 mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio < docs/session.ndjson
@@ -62,17 +42,7 @@ Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields
 
 PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
 
-The Worker accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
-
-For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
-
-For Virtuous Barrier, `socketed_skills` lists the enabled active gems on this weapon set. Exclude supports and skills granted by items or passives. Each single-attribute gem adds two to its Mote limit. Other gems add one to each required attribute. Set `strength_motes`, `dexterity_motes` and `intelligence_motes` in `scenario.vars` for the observed counts.
-
-Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
-
-An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
-
-Run `bun scripts/sync-metric-ids.ts` after changing `MetricId`, then assign each new metric to a Web display group. The SDK test checks the exact set against core. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
+The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
 
 ### Plan passive paths and refunds
 
@@ -99,7 +69,7 @@ The [SDK](../packages/sdk/src/index.ts) and WASM share three import methods. Pas
 
 For PoB2, use `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
 
-The [one-shot CLI](user-guide.md#use-the-cli) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. You can repeat `--locale-pack`. Each locale must match the game pack. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
+The [one-shot CLI](cli.md#import-and-calculate) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. You can repeat `--locale-pack`. Each locale must match the game pack. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
 
 WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
 
@@ -108,6 +78,60 @@ WASM accepts the serialized document without `op` in `exportBuildCode` and `expo
 - [PoBR Data](https://github.com/ackness/pobr-data) supplies verified runtime files and the Rust types re-exported by `pobr-core`. Keep rules and evaluations in the application. Use PoB2 only for comparison.
 - `crates/planner` composes core queries. CLI, WASM, SDK, and Worker adapters expose those operations to callers. When adding a binding, verify a numerical effect through the public evaluation API and retain a regression case for unsupported behavior.
 - [Web](../web/README.md) imports the shared SDK and uses a local WASM worker by default. It can connect to the optional [HTTP Worker](../apps/worker/src/index.ts). A host must initialize its WASM bindings and load the game pack before calling `createWorkerHandler(bindings)`. The default entry expects a host-provided `POBR_WASM` binding and reports HTTP 503 for calculations when absent. The Pages Worker serves the public import and trade routes separately.
+
+Run `mise exec -- bun scripts/sync-metric-ids.ts` after changing `MetricId`, then assign each new metric to a Web display group. The SDK test checks the exact set against core. Charge generation uses charges per minute. Dodge distance uses tenths of a metre. Hit chances are fractions and damage taken multipliers use 100 for the unmodified value. Flask and charm recovery, rate, charge cost and duration multipliers use 100 for the unmodified value. Native action and geometry parameters appear in `active_skill_stats`, with a `minion:` prefix for the companion's skill.
+
+## Native inputs and units
+
+### Pack contract
+
+The [upstream compiler](https://github.com/ackness/pobr-data/tree/main/crates/pack) produces game pack **18**, locale packs **2** and UI catalog **1** together. It joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. It uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage.
+
+Combat constants are decoded from verified `GameConstants` rows, including their divisors. Standalone evaluations use defaults checked against the pinned client.
+
+Both tree consumers use the same projected jewel radii from `PassiveJewelRadii` and `PassiveTreeJewelDistanceMultiplier`. The compiler checks the client socket level cap against each support or granted effect and its last level row. Only marked effects copy levels. Strike sequences use native stat-set links and `UseSetAttackMulti` to distinguish an authored 100% hit from inherited scaling.
+
+The `gem_effects` map resolves item and active skill IDs. `passive_skills` links each passive definition to its native grant and any generic effect sharing its active skill. Prism of Belief uses `SkillGemsForUniqueStat.Index` from the client, paired with the level roll in the same packet.
+
+Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
+
+### Passive grants and supports
+
+The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
+
+For socketed curses, `meta_links` maps the child effect ID to a pair of the meta gem effect ID and level. The engine validates the granted support against the child and reads its level row from the pack.
+
+For colour thresholds, `socketed_supports` lists each enabled support in the active set once per socket. The pack provides each support’s `SkillGems.GemColour`. Without a full layout the engine counts the main links. Explicit scenario counts override the corresponding totals.
+
+For Virtuous Barrier, `socketed_skills` lists the enabled active gems on this weapon set. Exclude supports and skills granted by items or passives. Each single-attribute gem adds two to its Mote limit. Other gems add one to each required attribute. Set `strength_motes`, `dexterity_motes` and `intelligence_motes` in `scenario.vars` for the observed counts.
+
+### Character and equipment
+
+Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.
+
+For native equipment, attach `provenance.augments.names` to one packet per item using the canonical socketable names. The engine counts each socket by `SoulCoreTypes.Id` and applies Bonded grants before gem levels. Explicit counts override automatic counts. Reimport older builds to recover socket sources.
+
+An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
+
+The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
+
+### Observed events and minions
+
+To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false,"arrow":"diamond"}`. The optional arrow requires Cadiro’s Gambit. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
+
+For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
+
+To model rare kills, supply `scenario.stolen_mods` as pairs of player modifier ID and elapsed seconds, for example `[["PlayerMonsterDamageGainedAsFire1", 3]]`. Use `[]` for no active effects. The item must be present. Repeated active IDs, invalid elapsed times and unknown active IDs invalidate the observation. The UI catalog lists direct fixed grants. Individual stats still go through normal binding and coverage checks.
+
+For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
+
+Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
+
+### Reading a report
+
+Full evaluations return optional `skill_use` for the selected action, `flasks` by `equipped_bases` position, `buff_stats` by native effect ID (including uniquely identified granted skills), and `self_effects` by debuff. Only non-default debuff modifiers appear. `self_ailment_duration_mult` covers all ailments and `self_ailment_avoidance` covers shared elemental avoidance. A `_mult` value of 100 means unchanged, `_pct` uses percentage points, `_seconds` measures time and `radius_m` uses metres. `skill_use.strikes_per_use` and `expected_charges_left` are expectations over charge effects and can be fractional. These details are separate from the compact batch metric array.
+
+Imported equipment can carry the preview’s original values in `provenance.rolls`. Replace the entire packet when editing a roll. The engine rebuilds bonuses and reflected lines after each edit, using `provenance.ring` (1–3) and `provenance.reflection` (modifier and source IDs). Reimport older PoB2 codes to populate these fields. Socketed augment scaling requires the matching pack and a complete set of tagged item lines. The importer accepts either raw or fully scaled values and reports unverified modifiers.
 
 ## Verify and document changes
 

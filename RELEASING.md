@@ -1,6 +1,8 @@
 # Release and recovery
 
-Application releases, data adoption and production deployment have separate triggers. The [data guide](docs/cross-repo-guide.md) covers owner releases and lock review.
+[Download a published version](README.md#download-the-cli) · [Adopt a runtime](docs/cross-repo-guide.md) · [Check a source build](docs/developer-guide.md#verify-and-document-changes)
+
+Use this guide to ship an application version from `master`. A data update goes through its own review. A prerelease publishes downloadable files while the public website stays on the last stable deployment.
 
 ## Which trigger does what?
 
@@ -26,7 +28,7 @@ The workflow checks the annotated tag object and peeled commit on the remote, me
 
 ## Inspect the candidate
 
-The release bundle contains five archives and `SHA256SUMS`. Verify with `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` in a fresh directory containing the complete bundle.
+New Linux builds produce five archives and `SHA256SUMS`. The published v0.2.0-rc.1 predates this change and includes two additional macOS archives. Verify with `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` in a fresh directory containing the complete bundle.
 
 | Archive | Contents |
 | --- | --- |
@@ -36,6 +38,12 @@ The release bundle contains five archives and `SHA256SUMS`. Verify with `sha256s
 | `pobr-web-v<version>.tar.gz` | Deployable site, compressed pack, atlas, Pages Worker, headers and revision metadata |
 
 Each native runner unpacks and tests its CLI against the same data archive. Bundle verification compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA.
+
+## Check the published downloads
+
+1. Confirm the release is public and the prerelease flag matches the version. Compare the tag target with the reviewed commit.
+2. Download the assets into a fresh directory, verify the checksums and compare them to the reviewed bundle. Run the [CLI example](docs/cli.md#import-and-calculate) and [local Web example](web/README.md#run-the-release-candidate) using this release’s filenames.
+3. In a separate documentation change, refresh the direct links in both [English](README.md) and [Simplified Chinese](README.zh-CN.md), the Web guide and any version-specific outputs. Keep historical links tied to their original tags.
 
 ## Verify deployment and recover
 

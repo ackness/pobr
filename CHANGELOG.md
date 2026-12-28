@@ -4,6 +4,9 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
+- Follow the [CLI guide](docs/cli.md) and the [Arc Witch example](docs/examples/arc.txt) to reproduce a calculation and preview a passive route in the Web app.
+- [中文首页](README.zh-CN.md)提供 CLI 直链、下载校验步骤和电弧女巫示例，可在命令行计算后到网页预览天赋路线。
+
 ### Breaking changes
 
 - Source builds use one [PoBR Data](https://github.com/ackness/pobr-data) archive. Run `mise run data:prepare` after updating. The compiler now lives in the data repository. New CLI archives target Linux x86-64 and ARM64. Existing RC downloads remain available.
