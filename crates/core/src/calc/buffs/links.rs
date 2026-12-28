@@ -316,6 +316,7 @@ fn local_mod(
             (
                 K::Flag(
                     F::GainAllAsColdInstead
+                    | F::MinOrMaxDamage
                     | F::AlwaysHit
                     | F::CannotCrit
                     | F::StunToPin

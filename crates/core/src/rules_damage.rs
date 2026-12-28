@@ -80,8 +80,15 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
     for (prefix, scope, target) in [("", "global", T::Player), ("local_", "local", T::SelfItem)] {
+        for (name, dt) in types() {
+            reg.register_single(
+                format!("{prefix}{name}_damage_roll_always_min_or_max"),
+                vec![mflag(target, F::MinOrMaxDamage, TM::element_req(dt))],
+            )?;
+        }
         #[rustfmt::skip]
         reg_all(reg, target, &[
+            (&format!("{prefix}damage_roll_always_min_or_max"), K::Flag(F::MinOrMaxDamage), FLAG, TM::NONE),
             (&format!("{prefix}apply_X_armour_break_on_hit"), K::ArmourBreakAmount, FLAT, TM::NONE),
             (&format!("{scope}_apply_X_armour_break_on_crit"), K::ArmourBreakAmount, FLAT, TM::CRITICAL),
             (&format!("{prefix}armour_break_damage_%_dealt_as_armour_break"), K::ArmourBreakFromDamage, PERCENT, TM::NONE),

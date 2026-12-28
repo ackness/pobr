@@ -827,6 +827,7 @@ pub enum FlagId {
     ReflectPoison,
     ReflectBlind,
     LuckyDamage,
+    MinOrMaxDamage,
     LuckyDeflect,
     CullingStrike,
     IgnoreEnemyRes,

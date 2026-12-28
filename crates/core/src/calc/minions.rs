@@ -264,11 +264,12 @@ pub(super) fn evaluate_minion(
         }
         let amount =
             base * mv.hit_damage_mult(ctx, 0.) * order.filter(|_| pack).map_or(1., |o| o.damage);
+        dealt.draw(dt, amount, amount, 0., false);
         damaging_hit[dt.idx()] = amount * critical;
         if no_mit {
-            dealt.settle(dt, ev, ctx, |m, _| amount * m);
+            dealt.settle(dt, ev, ctx, 0., |hit, _| hit);
         } else {
-            dealt.mitigate(mv, build, base_ctx, dt, local_pen[dt.idx()], |m| amount * m);
+            dealt.mitigate(mv, build, base_ctx, dt, local_pen[dt.idx()], 0.);
         }
     }
     let avg_hit = dealt.expected(|v| v.iter().sum());

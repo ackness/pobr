@@ -834,8 +834,17 @@ fn the_strongest_ailments_rank_critical_and_normal_rolls_together() {
     // Among four 100-200 rolls a critical always wins. With j critical hits the
     // best of them averages 2 * (100 + 100j / (j + 1)). No critical gives 180.
     let mixed = 202.734625;
+    let mut ends = rolls(100., 200., 1., 0.);
+    let only_ends = "local_damage_roll_always_min_or_max";
+    ends.packets.push(common::local_roll(
+        "ends",
+        pobr_core::SlotKind::WeaponMain,
+        only_ends,
+        1.,
+    ));
     for (mut b, extra, total) in [
         (rolls(100., 200., 1., 0.), 0., 180.),
+        (ends, 0., 200. - 100. / 16.), // Only four low rolls in a row miss the maximum.
         (rolls(100., 200., 1., 0.), 1., 180. + 160.),
         (rolls(100., 200., 1., 5.), 0., mixed),
         // Two rolls on [0,100] or [0,200]. Like pairs average 100, mixed pairs 325/3.

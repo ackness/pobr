@@ -1339,7 +1339,21 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     };
     assert_hit(lucky.clone(), 250.0);
     activate(&mut lucky, WhileSurrounded);
-    assert_hit(lucky, 300.0);
+    assert_hit(lucky.clone(), 300.0);
+    let extremes = "local_physical_damage_roll_always_min_or_max";
+    lucky
+        .packets
+        .push(local_roll("ends", WeaponMain, extremes, 1.));
+    lucky.weapons.push(weapon(WeaponOff, 100., 400.));
+    lucky.scenario.enemy_armour = Some(1000.);
+    // Both hands are Lucky. Only the main hand rolls the two endpoints before armour.
+    assert_metrics(
+        lucky,
+        [
+            (MainHandAvgHit, 0.25 * 50. + 0.75 * 320.),
+            (OffHandAvgHit, 225.),
+        ],
+    );
 
     // PoE2 hit chance: base accuracy at level 90 (no class) = -6 + 6*90 = 534.
     // Adding +466 flat accuracy => 1000 vs enemy_evasion = 1000 => raw = 1250 / 1300 = 96.15% -> 96%.
@@ -4180,7 +4194,19 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
     leo.spell_base = Some(spell_range(DamageType::Lightning, 100.0, 700.0));
     leo.scenario.enemy_resists = [0.0, 0.0, 0.0, 10.0, 0.0];
     // expected_roll_prob(100, 700, 0.30) = 400 + 600/6*0.30 = 430; res=-50% => *1.5 = 645.
-    assert_hit(leo, 645.0);
+    assert_hit(leo.clone(), 645.0);
+    let extremes = "lightning_damage_roll_always_min_or_max";
+    add_stat(&mut leo, "ends", extremes, 1.);
+    leo.scenario.enemy_ailment_threshold = Some(150.);
+    // The upper roll caps Shock chance. The lower roll has a 25% chance after resistance.
+    let upper = 0.5 + 0.30 * 0.25;
+    assert_metrics(
+        leo,
+        [
+            (MainHandAvgHit, 150. + 900. * upper),
+            (ShockChance, 0.25 + 0.75 * upper),
+        ],
+    );
 }
 
 #[test]

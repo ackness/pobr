@@ -51,16 +51,19 @@ impl super::ActorInputs {
 
 /// Keep separate damage vectors until armour and per-hit recovery caps have been applied.
 #[derive(Debug, Clone, Default)]
-struct Roll {
-    weight: f64,
-    critical: Option<f64>,
+pub(super) struct Roll {
+    pub weight: f64,
+    pub critical: Option<f64>,
+    /// Expected damage and upper bound in this outcome, before the critical multiplier.
+    pub mean: [f64; 5],
+    pub max: [f64; 5],
     hit: [f64; 5],
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct DamageTaken {
     first: [Roll; 2],
-    retries: Vec<Roll>,
+    extra_rolls: Vec<Roll>,
 }
 
 pub(super) fn crit_factor(average: bool, chance: f64, multiplier: f64) -> f64 {
@@ -76,11 +79,11 @@ impl DamageTaken {
         let roll = |weight, critical| Roll {
             weight,
             critical,
-            hit: [0.; 5],
+            ..Default::default()
         };
         let mut result = Self {
             first: [roll(1. - chance, None), roll(chance, Some(mult))],
-            retries: Vec::new(),
+            extra_rolls: Vec::new(),
         };
         let mut stats = (chance, mult);
         if chance > 0. && loss > 0. {
@@ -92,7 +95,7 @@ impl DamageTaken {
             while remaining > 0. && left > 0. {
                 let extra = (mult - 1.) * remaining / 100.;
                 let weight = chance * left;
-                result.retries.push(roll(weight, Some(1. + extra)));
+                result.extra_rolls.push(roll(weight, Some(1. + extra)));
                 bonus += weight * extra;
                 left -= weight;
                 remaining -= loss;
@@ -102,9 +105,46 @@ impl DamageTaken {
         }
         if !average {
             result.first = [roll(1., None), Roll::default()];
-            result.retries.clear();
+            result.extra_rolls.clear();
         }
         (result, stats.0, stats.1)
+    }
+
+    /// An endpoint roll is independent of critical rolls and other damage types.
+    /// Keep both outcomes until all nonlinear caps and mitigation have settled.
+    pub(super) fn draw(
+        &mut self,
+        dt: DamageType,
+        min: f64,
+        max: f64,
+        lucky: f64,
+        endpoints: bool,
+    ) -> f64 {
+        let i = dt.idx();
+        let n = self.extra_rolls.len();
+        let split = endpoints && min < max;
+        if split {
+            self.extra_rolls.extend_from_within(..);
+            self.extra_rolls.extend_from_slice(&self.first);
+        }
+        let (normal, upper) = self.extra_rolls.split_at_mut(n);
+        let chance = if split { 0.5 + lucky * 0.25 } else { 0. };
+        let mean = if split {
+            min
+        } else {
+            expected_roll_prob(min, max, lucky)
+        };
+        for r in self.first.iter_mut().chain(normal) {
+            r.weight *= 1. - chance;
+            r.mean[i] = mean;
+            r.max[i] = if split { min } else { max };
+        }
+        for r in upper {
+            r.weight *= chance;
+            r.mean[i] = max;
+            r.max[i] = max;
+        }
+        mean + (max - mean) * chance
     }
 
     pub(super) fn mitigate(
@@ -114,7 +154,7 @@ impl DamageTaken {
         skill: T,
         dt: DamageType,
         penetration: f64,
-        damage: impl Fn(f64) -> f64,
+        fixed: f64,
     ) {
         let enemy = source.for_target(TargetSel::Enemy);
         let ctx = skill | T::damage_ctx(dt);
@@ -122,8 +162,7 @@ impl DamageTaken {
             let resist = 1. - build.scenario.enemy_resists[0].clamp(-200., 90.) / 100.;
             let ignore = (source.eval(K::IgnorePhysDrChance, ctx, 0.) / 100.).clamp(0., 1.);
             let bypass = (source.base(K::IgnoreArmourChance, ctx) / 100.).clamp(0., 1.);
-            self.settle(dt, enemy, ctx, |m, _| {
-                let hit = damage(m);
+            self.settle(dt, enemy, ctx, fixed, |hit, _| {
                 // Ignoring armour preserves other physical reduction, including Crush.
                 let pdr =
                     source.snap.enemy_pdr(hit) * (1. - bypass) + source.snap.enemy_pdr(0.) * bypass;
@@ -133,8 +172,8 @@ impl DamageTaken {
             let player = source.for_target(TargetSel::Player);
             let res = player.target_resist(enemy, build, skill, dt);
             let (normal, critical) = source.resist_multipliers(ctx, dt, res, penetration);
-            self.settle(dt, enemy, ctx, |m, crit| {
-                damage(m) * if crit { critical } else { normal }
+            self.settle(dt, enemy, ctx, fixed, |hit, crit| {
+                hit * if crit { critical } else { normal }
             });
         }
     }
@@ -144,25 +183,25 @@ impl DamageTaken {
         dt: DamageType,
         enemy: super::ModView<'_>,
         ctx: T,
+        fixed: f64,
         f: impl Fn(f64, bool) -> f64,
     ) {
         let crit = std::cell::LazyCell::new(|| enemy.mult(K::EnemyDamageTaken, ctx | T::CRITICAL));
         let normal = enemy.mult(K::EnemyDamageTaken, ctx);
-        for roll in self.first.iter_mut().chain(&mut self.retries) {
+        for roll in self.first.iter_mut().chain(&mut self.extra_rolls) {
             if roll.weight > 0. {
-                let damage = match roll.critical {
-                    Some(m) => f(m, true) * *crit,
-                    None => f(1., false) * normal,
-                };
-                roll.hit[dt.idx()] = damage.max(0.);
+                let hit = roll.mean[dt.idx()] * roll.critical.unwrap_or(1.) + fixed;
+                let critical = roll.critical.is_some();
+                let taken = if critical { *crit } else { normal };
+                roll.hit[dt.idx()] = (f(hit, critical) * taken).max(0.);
             }
         }
     }
 
-    fn rolls(&self) -> impl Iterator<Item = &Roll> {
+    pub(super) fn rolls(&self) -> impl Iterator<Item = &Roll> {
         self.first
             .iter()
-            .chain(&self.retries)
+            .chain(&self.extra_rolls)
             .filter(|r| r.weight > 0.)
     }
 
@@ -375,9 +414,6 @@ pub(crate) struct ResolvedHit {
     pub(super) dealt: DamageTaken,
     /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
     pub damaging_hit: [f64; 5],
-    /// Scaled pre-mitigation per-type `[min, max]` rolls indexed by `DamageType::idx()`.
-    pub damaging_min: [f64; 5],
-    pub damaging_max: [f64; 5],
     pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
@@ -460,14 +496,9 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
 
 /// Expected roll over `[min, max]` with probability `luck_frac` in `[0, 1]` of rolling twice
 /// and taking the higher value (`(min + max)/2` at 0, `(min + 2*max)/3` at 1).
-pub(crate) fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
+fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
     let (lo, hi) = (min.min(max).max(0.0), min.max(max).max(0.0));
     (lo + hi) * 0.5 + (hi - lo) / 6.0 * luck_frac.clamp(0.0, 1.0)
-}
-
-#[cfg(test)]
-pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
-    expected_roll_prob(min, max, if lucky { 1.0 } else { 0.0 })
 }
 
 impl super::ModView<'_> {
@@ -743,8 +774,8 @@ mod tests {
 
     #[test]
     fn expected_roll_lucky_and_penetration_floor() {
-        approx(expected_roll(10.0, 40.0, false), 25.0);
-        approx(expected_roll(10.0, 40.0, true), 30.0);
+        approx(expected_roll_prob(10.0, 40.0, 0.), 25.0);
+        approx(expected_roll_prob(10.0, 40.0, 1.), 30.0);
         approx(apply_penetration(50.0, 20.0), 30.0);
         approx(apply_penetration(50.0, 80.0), 0.0);
         approx(apply_penetration(0.0, 30.0), 0.0);

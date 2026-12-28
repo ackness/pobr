@@ -1201,6 +1201,7 @@ pub(crate) struct LocalWeaponMods {
     armour_break: [f64; 2],
     break_from_damage: f64,
     pen: [f64; 5],
+    min_or_max: [bool; 5],
     no_phys: bool,
     always_hit: bool,
     no_accuracy_penalty: bool,
@@ -1451,6 +1452,7 @@ fn stage2_actor_inputs(
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
                     }
+                    ModKey::Flag(FlagId::MinOrMaxDamage) => !is_squire_pkt && roll == 1.,
                     ModKey::PhysicalLeech
                     | ModKey::ArmourBreakAmount
                     | ModKey::ArmourBreakFromDamage
@@ -1617,6 +1619,12 @@ fn stage2_actor_inputs(
                                 lw.no_phys = true
                             }
                             ModKey::Flag(FlagId::AlwaysHit) if ev != 0.0 => lw.always_hit = true,
+                            ModKey::Flag(FlagId::MinOrMaxDamage) if ev == 1. => {
+                                for dt in DamageType::ALL {
+                                    lw.min_or_max[dt.idx()] |=
+                                        TagMask::damage_ctx(dt).matches(*req, *exc);
+                                }
+                            }
                             ModKey::Flag(FlagId::NoAccuracyPenalty) if ev != 0. => {
                                 lw.no_accuracy_penalty = true
                             }
@@ -2115,7 +2123,7 @@ fn resolve_5elem_hit(
     let (mut dealt, crit_chance, crit_mult) =
         hit::DamageTaken::new(pre_crit, crit_mult, loss, average);
     let crit_factor = hit::crit_factor(average, crit_chance, crit_mult);
-    let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
+    let mut damaging_hit = [0.; 5];
     for dt in DamageType::ALL {
         let i = dt.idx();
         let fixed = if dt == DamageType::Physical {
@@ -2140,17 +2148,13 @@ fn resolve_5elem_hit(
             * projectile_more;
         let min = (post_min[i] * common).max(0.);
         let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
-        let roll = hit::expected_roll_prob(min, max, luck_frac);
-        damaging_min[i] = min;
-        damaging_max[i] = max;
-        damaging_hit[i] = roll;
+        let endpoints = hand.lw.min_or_max[i] || p.flag(FlagId::MinOrMaxDamage, dt_ctx);
+        damaging_hit[i] = dealt.draw(dt, min, max, luck_frac, endpoints);
 
         if local.is_none() && build.deals_no_hit_damage {
             continue;
         }
-        dealt.mitigate(p, build, skill_ctx, dt, hand.lw.pen[i], |m| {
-            roll * m + fixed
-        });
+        dealt.mitigate(p, build, skill_ctx, dt, hand.lw.pen[i], fixed);
     }
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
@@ -2161,8 +2165,6 @@ fn resolve_5elem_hit(
         avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
         dealt,
         damaging_hit,
-        damaging_min,
-        damaging_max,
         hit_chance,
         crit_chance: crit_chance * hit_chance,
         crit_mult,
