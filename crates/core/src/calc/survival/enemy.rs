@@ -27,6 +27,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         } else {
             0.
         };
+        if !p.flag(F::ArmourOverbreak, T::NONE) {
+            snap.enemy_armour = 0.;
+        }
         snap.broken_hits = (types, (25. * effect).floor() + (sunder * effect).floor());
     }
     let p = mods.view(TargetSel::Player, snap);

@@ -145,7 +145,7 @@ impl StatSnapshot {
         }
         use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
         let remaining = build.scenario.remaining_armour();
-        if remaining != Ok(0.) {
+        if !remaining.is_ok_and(|armour| armour <= 0.) {
             conditions.remove(&EnemyArmourBroken);
         } else if conditions.contains(&EnemyArmourSundered) {
             conditions.insert(EnemyArmourBroken);

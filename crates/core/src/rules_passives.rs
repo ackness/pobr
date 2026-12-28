@@ -311,6 +311,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("arcane_surge_mana_regen_modifier_on_you_applies_to_life_regen_instead", F::ArcaneSurgeToLifeRegen),
         ("keystone_add_mana_to_thresholds_instead_of_energy_shield", F::IndomitableWill),
         ("fully_broken_armour_and_sundered_armour_you_inflict_applies_to_all_damage", F::BrokenArmourHits),
+        ("warbringer_overbreak_armour", F::ArmourOverbreak),
         ("base_armour_applies_to_chaos_damage", F::ArmourAppliesToChaos),
         ("lightning_resistance_does_not_apply_to_lighting_damage", F::NoLightningResForLightning),
         ("crits_have_culling_strike", F::CritCullingStrike),

@@ -504,7 +504,9 @@ impl super::StatSnapshot {
         } else {
             0.
         };
-        (phys_pdr(self.enemy_armour, hit) - crush).min(0.9)
+        let armour = self.enemy_armour;
+        let reduction = phys_pdr(armour.abs(), hit).copysign(armour);
+        (reduction - crush).min(0.9)
     }
 }
 

@@ -110,7 +110,7 @@ In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook 
 
 For hits that can invert elemental resistance, each outcome applies penetration and its floor independently. Calcs shows their weighted average. Rakiata’s Flow requires an empowered attack. Barrage empowers only attacks it can repeat.
 
-For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
+For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. If you can break Armour below zero, enter the total removed. For example, removing 1,500 from 1,000 Armour leaves −500. Negative Armour increases physical hit damage and cannot exceed the starting Armour in magnitude. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
 
 **Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-based modifiers require a distance. An attack’s accuracy penalty rises from zero at 2 m to its maximum at 9 m. It affects the hit check without reducing bonuses based on Accuracy Rating. Resolute Technique doubles Accuracy Rating and prevents critical hits. The target can still evade. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
 

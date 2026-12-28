@@ -847,6 +847,7 @@ pub enum FlagId {
     CritIgnorePositiveElemRes,
     ElemPenBelowZero,
     BrokenArmourHits,
+    ArmourOverbreak,
     CannotBreakArmour,
     SunderDuration,
     FlaskAlwaysActive,

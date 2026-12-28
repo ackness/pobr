@@ -154,19 +154,20 @@ pub struct ScenarioInput {
 impl ScenarioInput {
     /// Remaining armour after a configured break. Zero starting armour alone is not a debuff.
     pub(crate) fn remaining_armour(&self) -> Result<f64, &'static str> {
-        if self.conditions.contains(&ConditionKey::EnemyArmourSundered) {
-            return Ok(0.);
-        }
-        if !self.conditions.contains(&ConditionKey::EnemyArmourBroken) {
-            return Ok(self.enemy_armour.unwrap_or_default());
+        let sundered = self.conditions.contains(&ConditionKey::EnemyArmourSundered);
+        if !sundered && !self.conditions.contains(&ConditionKey::EnemyArmourBroken) {
+            return Ok(self.enemy_armour.unwrap_or_default().max(0.));
         }
         match self.vars.get(&ScenarioVar::EnemyArmourRemoved).copied() {
             None | Some(0.) => Ok(0.),
-            Some(n) if n > 0. => Ok((self
-                .enemy_armour
-                .ok_or("missing_scenario_input:enemy_armour")?
-                - n)
-                .max(0.)),
+            Some(n) if n > 0. => {
+                let base = self
+                    .enemy_armour
+                    .ok_or("missing_scenario_input:enemy_armour")?
+                    .max(0.);
+                // Retain potential overbreak until the source's modifiers are available.
+                Ok((base - n).clamp(-base, if sundered { 0. } else { base }))
+            }
             _ => Err("invalid_config_input"),
         }
     }

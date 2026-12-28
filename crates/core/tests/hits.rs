@@ -932,10 +932,19 @@ fn broken_armour_separates_damage_taken_from_armour_removed() {
     b.scenario.enemy_armour = Some(1500.);
     assert_hit(b.clone(), 40.);
     activate(&mut b, EnemyArmourBroken);
-    for (removed, damage) in [(500., 50.), (1500., 125.), (0., 125.)] {
+    for (removed, damage) in [(500., 50.), (1500., 125.), (2500., 125.), (0., 125.)] {
         set_var(&mut b, EnemyArmourRemoved, removed);
         assert_hit(b.clone(), damage);
     }
+    // At -1000 Armour, a 100 physical hit gains 50% before the separate 25% debuff.
+    let mut overbreak = b.clone();
+    add_stat(&mut overbreak, "break", "warbringer_overbreak_armour", 1.);
+    for (removed, damage) in [(0., 125.), (500., 50.), (2500., 187.5), (5000., 200.)] {
+        set_var(&mut overbreak, EnemyArmourRemoved, removed);
+        assert_hit(overbreak.clone(), damage);
+    }
+    activate(&mut overbreak, EnemyArmourSundered);
+    assert_hit(overbreak, 240.);
     b.scenario.conditions = [EnemyArmourSundered].into();
     assert_hit(b.clone(), 150.);
     let effect = "broken_armour_and_sundered_armour_debuff_effect_+%";
