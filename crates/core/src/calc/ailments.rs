@@ -190,14 +190,67 @@ impl super::ModView<'_> {
     }
 }
 
-/// Mean of the highest k uniform rolls among n overlapping applications. Fractional
-/// overlap and the chance of a critical per winning slot are steady-state estimates.
-fn strongest(stacks: f64, cap: f64, crit: f64) -> (f64, f64) {
-    if stacks <= cap {
-        return (0.5, crit);
+/// Mean of the strongest k applications among n. A critical and its damage roll
+/// form one outcome. Rank the resulting magnitudes, even when the ranges overlap.
+/// Fractional n extends the uniform order statistics to steady-state overlap.
+fn strongest(n: f64, k: f64, crit: f64, [lo, hi]: [f64; 2], scales: [f64; 2]) -> f64 {
+    let [normal, critical] = scales;
+    let average = (1. - crit) * normal + crit * critical;
+    if n <= k {
+        return (lo + hi) * 0.5 * average;
     }
-    let roll = 1. - (cap + 1.) / (2. * (stacks + 1.));
-    (roll, 1. - (1. - crit).powf(stacks / cap))
+    if crit == 0. || crit == 1. || normal == critical {
+        return (hi - (hi - lo) * (k + 1.) / (2. * (n + 1.))) * average;
+    }
+
+    // At CDF value f, exactly j rolls exceed the threshold with binomial probability p.
+    // The remaining (k - j) slots are below it. Sum their share and its integral in f.
+    let below = |f: f64| {
+        let (mut share, mut integral) = (0., 0.);
+        let mut p = f.powf(n);
+        for j in 0..k as usize {
+            if p == 0. || !p.is_finite() {
+                break;
+            }
+            let j = j as f64;
+            let fraction = (k - j) * p / k;
+            share += fraction;
+            integral += fraction * f * (k - j + 1.) / (2. * (n - j + 1.));
+            p *= (n - j) / (j + 1.) * ((1. - f) / f);
+        }
+        (share, integral)
+    };
+    // Between successive endpoints the mixture CDF is linear or constant.
+    // Integrating the share above each threshold gives the expected magnitude.
+    let ranges = scales.map(|s| (lo * s, hi * s));
+    let [(a, b), (c, d)] = ranges;
+    let mut edges = [a, b, c, d];
+    edges.sort_by(f64::total_cmp);
+    let mut mean = edges[0];
+    for &[start, end] in edges.array_windows() {
+        if start == end {
+            continue;
+        }
+        let cdf = |x: f64| {
+            let [u, v] = ranges.map(|(l, h)| {
+                if l == h {
+                    f64::from(start >= h)
+                } else {
+                    ((x - l) / (h - l)).clamp(0., 1.)
+                }
+            });
+            (1. - crit) * u + crit * v
+        };
+        let (left, right) = (cdf(start), cdf(end));
+        let (share, area) = below(left);
+        let loss = if right - left <= f64::EPSILON.sqrt() {
+            share
+        } else {
+            (below(right).1 - area) / (right - left)
+        };
+        mean += (end - start) * (1. - loss);
+    }
+    mean
 }
 
 fn buildup(hit: f64, threshold: Option<f64>, mult: f64, (base, inc, more): (f64, f64, f64)) -> f64 {
@@ -298,7 +351,9 @@ pub(super) fn compute_ailments_dot(
         (p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
-    let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
+    let poison_cap = (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
+        .floor()
+        .max(1.);
     let duration =
         |base: f64, tags| base * p.mult(ModKey::AilmentDuration, tags) * snap.debuff_duration;
     let poison_base = if flag(FlagId::PoisonUsesSkillDuration) {
@@ -352,16 +407,16 @@ pub(super) fn compute_ailments_dot(
         } else {
             0.
         };
-        let magnitude = |[normal, critical]: [f64; 2], chance: f64| {
-            (1. - chance) * normal + chance * h.hit.crit_mult * critical
+        let scales = |[normal, critical]: [f64; 2]| [normal, h.hit.crit_mult * critical];
+        let magnitude = |effect, chance: f64| {
+            let [normal, critical] = scales(effect);
+            (1. - chance) * normal + chance * critical
         };
         let factor = magnitude([1., 1.], q);
         let ignite_base = contribution(TagMask::IGNITE, h.hit.damaging_hit);
         if build.can_hit() && !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
             if build.scenario.apply_crit_average && threshold.is_some() {
-                // PoE2 1.0 sustained Ignite: cumulative Flammability over BaseFlammabilityDuration
-                // (8s), plus strongest-active-Ignite roll selection & over-stacking crit probability
-                // over BaseIgniteDuration (5s / faster).
+                // Accumulated Flammability affects the chance of each new Ignite.
                 let ign_min = contribution(TagMask::IGNITE, h.hit.damaging_min);
                 let ign_max = contribution(TagMask::IGNITE, h.hit.damaging_max);
                 let raw_flam =
@@ -379,16 +434,11 @@ pub(super) fn compute_ailments_dot(
                 let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
                 ign_ch = ign_ch.max(ch);
                 let ign_stacks = hit_rate * ch * ignite_duration;
-                let (roll_frac, ign_crit) = strongest(ign_stacks, 1., crit_on_hit);
-                let hit_roll = ign_min + (ign_max - ign_min) * roll_frac;
-                let w_nc = ch_nc * (1.0 - ign_crit);
-                let w_cr = ch_cr * ign_crit;
-                let w_sum = w_nc + w_cr;
-                if w_sum > 0.0 {
-                    let base_val = hit_roll * magnitude(ignite, w_cr / w_sum);
-                    let active_ign = ign_stacks.min(1.0);
-                    hit_ign =
-                        hit_ign.max(base_val * ignite_rate * ign_f * fire_res * dt_m * active_ign);
+                if ch > 0. {
+                    let crit = (crit_on_hit * ch_cr) / ch;
+                    let best = strongest(ign_stacks, 1., crit, [ign_min, ign_max], scales(ignite));
+                    hit_ign = hit_ign
+                        .max(best * ignite_rate * ign_f * fire_res * dt_m * ign_stacks.min(1.));
                 }
             } else {
                 let ch = chance(buildup(
@@ -435,11 +485,16 @@ pub(super) fn compute_ailments_dot(
                 poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
             let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
             let source = if build.scenario.apply_crit_average {
-                let (roll, crit) = strongest(applications, poison_cap, poison_crit);
-                let lo = contribution(TagMask::POISON, h.hit.damaging_min);
-                let hi = contribution(TagMask::POISON, h.hit.damaging_max);
-                let base = mean + (hi - mean).max(0.) * (2. * roll - 1.);
-                base.clamp(lo, hi) * magnitude(poison, crit)
+                let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
+                // Keep the existing uniform approximation anchored at the Lucky mean.
+                let lo = (2. * mean - hi).max(0.);
+                strongest(
+                    applications,
+                    poison_cap,
+                    poison_crit,
+                    [lo, hi],
+                    scales(poison),
+                )
             } else {
                 psn_hit * poison[0]
             };

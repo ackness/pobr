@@ -647,16 +647,48 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     // => 400 * 2 = 800 DPS.
     mods.push(("faster_poison_%", 100.));
     approx(fire(&mods)[&PoisonDps], 800.0);
+}
 
-    // Four overlapping uniform rolls from 100 to 200. The best roll averages 180,
-    // the best two 180 + 160. Each has 20% per second as its base magnitude.
-    let mut rolled = weapon_build(100., &[POISON_ON_HIT]);
-    rolled.weapons[0].base_phys_max = 200.;
-    rolled.scenario.apply_crit_average = true;
-    approx(eval_all(rolled.clone()).metrics[&PoisonDps], 36.);
-    rolled.packets.push(jewellery(
-        "second",
-        &[("number_of_additional_poison_stacks", 1.)],
-    ));
-    approx(eval_all(rolled).metrics[&PoisonDps], 68.);
+#[test]
+fn the_strongest_ailments_rank_critical_and_normal_rolls_together() {
+    let rolls = |lo, hi, aps, crit| {
+        let mut b = weapon_build(lo, &[POISON_ON_HIT]);
+        b.weapons[0] = main_hand(lo, aps, crit);
+        b.weapons[0].base_phys_max = hi;
+        b.scenario.apply_crit_average = true;
+        b
+    };
+    // Among four 100-200 rolls a critical always wins. With j critical hits the
+    // best of them averages 2 * (100 + 100j / (j + 1)). No critical gives 180.
+    let mixed = 202.734625;
+    for (mut b, extra, total) in [
+        (rolls(100., 200., 1., 0.), 0., 180.),
+        (rolls(100., 200., 1., 0.), 1., 180. + 160.),
+        (rolls(100., 200., 1., 5.), 0., mixed),
+        // Two rolls on [0,100] or [0,200]. Like pairs average 100, mixed pairs 325/3.
+        (rolls(0., 100., 0.5, 50.), 0., (100. + 325. / 3.) / 2.),
+        // The best two include 0/1/2 critical hits with probabilities 1/16, 4/16, 11/16.
+        (rolls(100., 100., 1., 50.), 1., 200. + 100. * 26. / 16.),
+    ] {
+        if extra > 0. {
+            common::add_stat(
+                &mut b,
+                "second",
+                "number_of_additional_poison_stacks",
+                extra,
+            );
+        }
+        approx(eval_all(b).metrics[&PoisonDps], total * 0.2);
+    }
+    // Four guaranteed Ignites compete for one slot over five seconds.
+    let mut b = rolls(100., 200., 0.8, 5.);
+    b.scenario.enemy_ailment_threshold = Some(100.);
+    let fire = [
+        ("base_chance_to_ignite_%", 100.),
+        ("all_damage_can_ignite", 1.),
+    ];
+    approx(
+        eval_all(with_mods(b, "fire", &fire)).metrics[&IgniteDps],
+        mixed * 0.2,
+    );
 }

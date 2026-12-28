@@ -298,7 +298,9 @@ Whispers of Doom permits one more curse and doubles the activation delay. Tempor
 
 Ignite, Bleeding and Poison use the hit after your damage modifiers and before enemy mitigation. A modifier to damage with hits changes this starting value once. Penetration affects the hit against the enemy, while a separate damage over time effect uses its own modifiers.
 
-With critical averaging enabled, each hit uses the magnitude modifiers for its own outcome. Critical-only increases add to ordinary increases. Sustained Poison and Ignite estimate the strongest active rolls. Poison also shows the number of damaging stacks, per-stack DPS and duration. For reflection, **Poisons on you** is an observed count. The per-application estimate uses your own mitigation, without assuming that every reflected poison is already active. **Poisons inflicted in the last 4 s** controls recent-application bonuses.
+With critical averaging enabled, each hit uses the magnitude modifiers for its own outcome. Critical-only increases add to ordinary increases. Sustained Poison and Ignite rank ordinary and critical damage rolls together, keeping the strongest applications up to the stack limit. This estimate uses uniform damage ranges and the average number of overlapping applications. Poison also shows the number of damaging stacks, per-stack DPS and duration.
+
+For reflection, **Poisons on you** is an observed count. The per-application estimate uses your own mitigation, without assuming that every reflected poison is already active. **Poisons inflicted in the last 4 s** controls recent-application bonuses.
 
 Bleeding on monsters lasts eight seconds by default and deals 30% of the physical hit per second before mitigation. Check **Enemy moving** or **Bleed aggravated** to double it. The two conditions do not stack. An on-hit chance to aggravate an older bleed is separate from the chance to aggravate a new bleed on application.
 
