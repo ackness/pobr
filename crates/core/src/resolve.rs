@@ -14,7 +14,7 @@ use crate::calc::buffs::{BuffInput, LocalBonuses};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::plugins::{Cadigan, Shade};
-use crate::rules::UnsupportedEntry;
+use crate::rules::{TagMask, UnsupportedEntry};
 use crate::rules_patterns::{is_visual_stat, unbound_reason};
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
@@ -271,13 +271,53 @@ fn stat_of(
     r.stat(id).unwrap_or_default() + s.map_or(0., |s| s.constant(id))
 }
 
-pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
-    let source = id.strip_suffix("_damage")?;
-    let (kind, upper) = match source.strip_prefix("spell_minimum_base_") {
-        Some(t) => (t, false),
-        None => (source.strip_prefix("spell_maximum_base_")?, true),
-    };
-    Some((crate::DamageType::from_name(kind)?.idx(), upper))
+const SECONDARY_DAMAGE: &str = "display_skill_deals_secondary_damage";
+
+pub(crate) struct BaseRange {
+    pub source: TagMask,
+    pub min: [f64; 5],
+    pub max: [f64; 5],
+}
+
+impl BaseRange {
+    pub(crate) fn channel(id: &str) -> Option<(TagMask, usize, bool)> {
+        let (source, damage) = id.split_once('_')?;
+        let source = match source {
+            "spell" => TagMask::SPELL,
+            "secondary" => TagMask::SECONDARY,
+            _ => return None,
+        };
+        let (edge, kind) = damage.strip_suffix("_damage")?.split_once("_base_")?;
+        let upper = match edge {
+            "minimum" => false,
+            "maximum" => true,
+            _ => return None,
+        };
+        Some((source, crate::DamageType::from_name(kind)?.idx(), upper))
+    }
+
+    fn read(stats: &BTreeMap<&str, f64>) -> Option<Self> {
+        let mut source = TagMask::NONE;
+        let mut values = [[0.; 5]; 2];
+        let mut edges = [0; 2];
+        for (&id, &value) in stats {
+            if let Some((kind, i, upper)) = Self::channel(id) {
+                source |= kind;
+                let edge = usize::from(upper);
+                edges[edge] |= 1 << i;
+                values[edge][i] = value;
+            }
+        }
+        // A single hit has one damage source and matching endpoints.
+        if !matches!(source, TagMask::SPELL | TagMask::SECONDARY) || edges[0] != edges[1] {
+            return None;
+        }
+        let [min, max] = values;
+        let max = std::array::from_fn(|i| f64::max(max[i], min[i]));
+        max.iter()
+            .any(|&v| v > 0.)
+            .then_some(Self { source, min, max })
+    }
 }
 
 fn dot_channel(id: &str) -> Option<crate::DamageType> {
@@ -366,16 +406,6 @@ pub(crate) fn instance_limit<'a>(
     (limits.next().is_none() && value >= 1. && value.fract() == 0.).then_some(id)
 }
 
-fn spell_base_ranges<'a>(stats: impl Iterator<Item = (&'a str, f64)>) -> ([f64; 5], [f64; 5]) {
-    let (mut mins, mut maxs) = ([0.; 5], [0.; 5]);
-    for (id, value) in stats {
-        if let Some((i, upper)) = spell_channel(id) {
-            (if upper { &mut maxs } else { &mut mins })[i] += value;
-        }
-    }
-    (mins, std::array::from_fn(|i| f64::max(maxs[i], mins[i])))
-}
-
 // Aggregate all contributions from the same native stat before binding an effect.
 pub(crate) fn skill_stats<'a>(
     ss: &'a crate::SkillStatSetRecord,
@@ -393,8 +423,7 @@ pub(crate) struct DamageRow<'a> {
     pub level: &'a crate::SkillLevelRecord,
     pub set: Option<&'a crate::SkillStatSetRecord>,
     pub stats: BTreeMap<&'a str, f64>,
-    pub spell_min: [f64; 5],
-    pub spell_max: [f64; 5],
+    pub range: Option<BaseRange>,
     pub attack_multiplier: Option<f64>,
     primary: Option<&'a crate::SkillLevelRecord>,
 }
@@ -420,7 +449,22 @@ impl<'a> DamageRow<'a> {
             && owner.has_stat(self.primary.or(Some(self.level)), |id| {
                 dot_channel(id) == Some(crate::DamageType::Fire)
             });
-        field || burn || self.spell_max.iter().all(|&v| v == 0.) && has_dot(&self.stats)
+        field
+            || burn
+            || match &self.range {
+                Some(r) => {
+                    r.source == TagMask::SECONDARY
+                        && has_ci(&owner.skill_types, "Persistent")
+                        && has_ci(&owner.skill_types, "DamageOverTime")
+                }
+                None => {
+                    has_dot(&self.stats)
+                        || self
+                            .stats
+                            .get("base_decay_to_inflict_per_minute")
+                            .is_some_and(|&v| v > 0.)
+                }
+            }
     }
 
     fn read(pack: &'a GamePack, level: &'a crate::SkillLevelRecord, quality: i64) -> Self {
@@ -460,14 +504,12 @@ impl<'a> DamageRow<'a> {
                 attack_multiplier = row.attack_multiplier();
             }
         }
-        let (spell_min, spell_max) = spell_base_ranges(stats.iter().map(|(&id, &v)| (id, v)));
         Self {
             level,
             set,
             primary,
+            range: BaseRange::read(&stats),
             stats,
-            spell_min,
-            spell_max,
             attack_multiplier,
         }
     }
@@ -481,7 +523,7 @@ pub(crate) fn damage_row<'a>(
 ) -> DamageRow<'a> {
     let first = DamageRow::read(pack, rec, quality);
     if rec.set_index == 0
-        && first.spell_max.iter().all(|&v| v == 0.)
+        && first.range.is_none()
         && rec.base_multiplier.unwrap_or(0) == 0
         && !first.set.is_some_and(|s| {
             rec.base_multiplier.is_some()
@@ -495,7 +537,7 @@ pub(crate) fn damage_row<'a>(
         let alt_atk = !is_no_dmg_set(alt.set)
             && (level.base_multiplier.is_some_and(|b| b != 0)
                 || (is_no_dmg_set(first.set) && level.base_multiplier.is_some()));
-        if alt.spell_max.iter().any(|&v| v > 0.) || alt_atk {
+        if alt.range.is_some() || alt_atk {
             return alt;
         }
     }
@@ -516,15 +558,13 @@ fn skill_slots(
 ) -> Vec<StatSlot> {
     stats
         .into_iter()
+        // Drop only the exact display copy of the native linked cooldown.
         .filter(|&(s, value)| {
-            if set.is_support {
-                // Drop only the exact display copy of the native linked cooldown.
-                return s != "support_hourglass_display_cooldown_time_ms"
-                    || level
-                        .and_then(|r| r.granted_cooldown(set))
-                        .is_none_or(|(ms, _)| ms != value);
-            }
-            spell_channel(s).is_none()
+            !set.is_support
+                || s != "support_hourglass_display_cooldown_time_ms"
+                || level
+                    .and_then(|r| r.granted_cooldown(set))
+                    .is_none_or(|(ms, _)| ms != value)
         })
         .map(|(s, v)| global_slot(s, v))
         .chain(
@@ -1635,6 +1675,7 @@ impl<'a> ResolveCtx<'a> {
             bonus.record(pack, eid, set_i, level)
         };
         let Some(rec) = row else {
+            out.deals_no_damage = true;
             let r = if set_i > 0 {
                 "unknown_skill_set_index"
             } else {
@@ -1651,13 +1692,11 @@ impl<'a> ResolveCtx<'a> {
             set: selected_set,
             primary,
             mut stats,
-            spell_min,
-            spell_max,
+            range,
             attack_multiplier,
         } = selected;
-        let skill_stat = |id: &str| stats.get(id).copied().unwrap_or_default();
         const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
-        let weapon_ms = skill_stat(ATTACK_MS);
+        let weapon_ms = stats.get(ATTACK_MS).copied().unwrap_or_default();
         const GAS: &str = "display_fake_attack_hit_gas_poison";
         const BURST: &str = "display_fake_attack_hit_poison";
         let emits = |id| selected_set.is_some_and(|s| has_ci(&s.implicit_stats, id));
@@ -1668,56 +1707,77 @@ impl<'a> ResolveCtx<'a> {
             && rec.base_multiplier == Some(0)
             && selected_set.is_some_and(|s| has_ci(&s.ignored_stats, "cannot_poison"))
             && owner.is_some_and(|s| has_ci(&s.implicit_stats, "cannot_poison"));
-        if spread || emits(IGNITE_BASIS) {
-            u.log(
-                format!("active_skill:{eid}:{level}"),
-                if spread { GAS } else { IGNITE_BASIS },
-                1.,
-                "complex_mechanic",
-            );
+        // An event-derived explosion may be a child of a weapon attack, without
+        // using that attack's base damage. A real attack multiplier takes priority.
+        let event_only =
+            range.is_none() && emits(SECONDARY_DAMAGE) && rec.base_multiplier.unwrap_or(0) == 0;
+        for (id, applies) in [
+            (GAS, spread),
+            (IGNITE_BASIS, emits(IGNITE_BASIS)),
+            (SECONDARY_DAMAGE, event_only),
+        ] {
+            if applies {
+                u.log(
+                    format!("active_skill:{eid}:{level}"),
+                    id,
+                    1.,
+                    "complex_mechanic",
+                );
+            }
         }
-        // An empty multiplier also encodes a normal 100% attack. Only borrow
-        // weapon damage with a hit type or a real multiplier on the selected row.
-        let non_hit = rec.base_multiplier.unwrap_or(0) == 0
-            && owner.is_some_and(|s| {
-                !has_ci(&s.skill_types, "Attack") && !has_ci(&s.skill_types, "Hit")
-            });
-        if spell_max.iter().any(|&v| v > 0.) {
-            let m = |i| (spell_min[i] + spell_max[i]) * 0.5;
+        // Zero represents a 100% attack only for attacks. A Hit tag on its own
+        // says nothing about the source of the damage.
+        let no_attack =
+            rec.base_multiplier.unwrap_or(0) == 0 && !has_ci(&out.active_skill_types, "Attack");
+        if let Some(BaseRange { source, min, max }) = range {
+            out.skill_tags |= source;
             if effect_only {
                 out.deals_no_damage = true;
-                out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
                 // A fixed Chill basis is known. Repeated Ignites need the field's
                 // application history, independently of any damage rate it grants.
-                if m(crate::DamageType::Fire.idx()) > 0. {
+                let cold = crate::DamageType::Cold.idx();
+                out.chill_basis = (min[cold] + max[cold]) * 0.5;
+            }
+            stats.retain(|id, v| {
+                let Some((_, i, upper)) = BaseRange::channel(id) else {
+                    return true;
+                };
+                if effect_only && upper && i == crate::DamageType::Fire.idx() && *v > 0. {
                     u.log(
                         format!("active_skill:{eid}:{level}"),
-                        "spell_maximum_base_fire_damage",
-                        spell_max[crate::DamageType::Fire.idx()],
+                        *id,
+                        *v,
                         "complex_mechanic",
                     );
                 }
-            }
+                false
+            });
             out.spell_base = Some(crate::calc::SpellSpec {
-                base_phys: m(0),
-                base_fire: m(1),
-                base_cold: m(2),
-                base_lightning: m(3),
-                base_chaos: m(4),
-                base_min: Some(spell_min),
-                base_max: Some(spell_max),
+                base_min: Some(min),
+                base_max: Some(max),
                 base_cast_rate: rate_from_ms(rec.cast_time_ms),
                 base_crit_pct: rec.spell_crit_pct(pack),
+                ..Default::default()
             });
         } else if spread
+            || event_only
+            || stats.keys().any(|k| BaseRange::channel(k).is_some())
             || effect_only
-            || ((non_hit || is_no_dmg_set(selected_set)) && !fake_hit_poison)
-            || skill_stat("base_decay_to_inflict_per_minute") > 0.
+            || ((no_attack || is_no_dmg_set(selected_set)) && !fake_hit_poison)
         {
-            out.deals_no_damage = true;
-            if rec.cast_time_ms > 0 {
-                out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
+            if no_attack
+                && has_ci(&out.active_skill_types, "Hit")
+                && !event_only
+                && !effect_only
+                && !is_no_dmg_set(selected_set)
+            {
+                u.log0(
+                    format!("active_skill:{eid}:{level}"),
+                    eid,
+                    "missing_intrinsic_hit_base",
+                );
             }
+            out.deals_no_damage = true;
         } else {
             out.deals_no_hit_damage = fake_hit_poison;
             match attack_multiplier {
@@ -1766,6 +1826,9 @@ impl<'a> ResolveCtx<'a> {
                     ..Default::default()
                 }));
             }
+        }
+        if out.deals_no_damage && rec.cast_time_ms > 0 {
+            out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
         }
         out.skill_attack_speed_multiplier =
             Some((1.0 + f64::from(rec.attack_speed_multiplier) / 100.0).max(0.0));
@@ -1986,11 +2049,19 @@ impl<'a> ResolveCtx<'a> {
         }) else {
             return fail(f64::from(skill_idx), "unknown_minion_skill_index");
         };
-        let deals_no_damage = is_no_dmg_set(ge_set);
+        let mut deals_no_damage = is_no_dmg_set(ge_set);
         let mut commanded = false;
+        let mut range = None;
         if let Some(set) = ge_set {
             let id = format!("minion_skill:{minion_id}:{skill_idx}");
-            let mut slots = collect_skill_slots(set, ge_lv);
+            let mut stats = skill_stats(set, ge_lv, 0);
+            range = BaseRange::read(&stats);
+            if range.is_some() {
+                stats.retain(|id, _| BaseRange::channel(id).is_none());
+            } else if stats.keys().any(|id| BaseRange::channel(id).is_some()) {
+                deals_no_damage = true;
+            }
+            let mut slots = skill_slots(set, ge_lv, stats);
             // A commandable minion can also have ordinary attacks in its other rows.
             if let Some(i) = slots
                 .iter()
@@ -2017,19 +2088,16 @@ impl<'a> ResolveCtx<'a> {
             deals_no_damage,
             ..crate::MinionSpec::from_variety(var, ml)
         };
-        let spell_dmgs = ge_lv.map(|lv| {
-            let (mn, mx) = spell_base_ranges(base_values(None, Some(lv)));
-            std::array::from_fn::<f64, 5, _>(|i| (mn[i] + mx[i]) * 0.5 * (ml.minion_damage / ml1))
-        });
-        if let (Some(lv), Some(dmgs)) = (ge_lv, spell_dmgs)
-            && dmgs.iter().sum::<f64>() > 0.0
-        {
+        if let (Some(lv), Some(base)) = (ge_lv, range) {
+            let dmgs = std::array::from_fn(|i| {
+                (base.min[i] + base.max[i]) * 0.5 * (ml.minion_damage / ml1)
+            });
             spec.base_damage = dmgs.iter().sum();
             spec.base_damages = Some(dmgs);
             spec.base_aps = rate_from_ms(lv.cast_time_ms);
             spec.base_crit_pct = lv.spell_crit_chance.map_or(5.0, |bp| f64::from(bp) / 100.0);
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
-            spec.is_spell = true;
+            spec.is_spell = base.source == TagMask::SPELL;
         } else {
             spec.base_damage *= ge_lv.and_then(|lv| lv.attack_multiplier()).unwrap_or(1.);
             spec.damage_type = Some(D::Physical);
@@ -2858,12 +2926,10 @@ impl<'a> ResolveCtx<'a> {
                         V::ConfluxElement.missing()
                     };
                     u.log(inst.clone(), sid, val, reason);
-                } else if matches!(
-                    sid,
-                    "secondary_minimum_base_fire_damage" | "secondary_maximum_base_fire_damage"
-                ) && eff == "FlamewalkerPlayer"
+                } else if BaseRange::channel(sid).is_some()
+                    && has_ci(&ss.skill_types, "DamageOverTime")
                 {
-                    // Secondary ground damage belongs to this skill.
+                    u.log(inst.clone(), sid, val, "complex_mechanic");
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }

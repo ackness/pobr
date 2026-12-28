@@ -6,7 +6,7 @@ use crate::calc::{
     ActorInputs, BuildSpec, FlaskReport, SettledWeapon, StatSnapshot, resolve_5elem_hit,
     weapon_context,
 };
-use crate::resolve::{UnsupLog, damage_row, is_no_dmg_set};
+use crate::resolve::{BaseRange, UnsupLog, damage_row, is_no_dmg_set};
 use crate::{
     BindingRegistry, CoverageGate, GamePack, ScenarioVar, SkillLevelRecord, SkillStatSetRecord,
     SlotKind, TagMask as T, TargetSel,
@@ -51,6 +51,7 @@ impl Hit {
         if raw.effect_only(owner) {
             return None;
         }
+        let mut tags = skill_types_to_mask(&owner.skill_types);
         let source = if has("NonWeaponAttack") && has("Herald") {
             let params = &raw.stats;
             if has_ci(&set.implicit_stats, "always_ignite") {
@@ -78,14 +79,10 @@ impl Hit {
                     Some(consumed),
                 )
             }
-        } else if raw.spell_max.iter().any(|&v| v > 0.) {
-            stats.retain(|id, _| crate::resolve::spell_channel(id).is_none());
-            Source::Intrinsic(
-                raw.spell_min,
-                raw.spell_max,
-                raw.level.spell_crit_pct(pack),
-                None,
-            )
+        } else if let Some(base) = raw.range {
+            tags |= base.source;
+            stats.retain(|id, _| BaseRange::channel(id).is_none());
+            Source::Intrinsic(base.min, base.max, raw.level.spell_crit_pct(pack), None)
         } else if has("Attack") && !has("NonWeaponAttack") && !is_no_dmg_set(Some(set)) {
             Source::Weapon(
                 raw.attack_multiplier?,
@@ -110,10 +107,7 @@ impl Hit {
                 local.count += 1;
             }
         }
-        Some(Self {
-            tags: skill_types_to_mask(&owner.skill_types),
-            source,
-        })
+        Some(Self { tags, source })
     }
 }
 
@@ -140,7 +134,11 @@ impl BuffInput {
             let view = |actor| actors.mods.view(actor, snap).for_skill(local);
             let p = view(TargetSel::Player);
             let mut project = |hand: &SettledWeapon, mult: f64| {
-                let ctx = tags | weapon_context(build, hand.slot);
+                let ctx = if tags.matches(T::SECONDARY, T::NONE) {
+                    tags
+                } else {
+                    tags | weapon_context(build, hand.slot)
+                };
                 let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
                 p.on_damage(ctx, hand, &hit.dealt, row);
                 let name = if hand.slot == SlotKind::WeaponOff {

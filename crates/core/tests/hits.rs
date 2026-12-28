@@ -2411,7 +2411,7 @@ fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
 #[test]
 fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
     let Some(pack) = load_pack() else { return };
-    for (skill, index, hit, ailment) in [
+    for (skill, index, hit, complex) in [
         ("BitterDeadPlayer", 1, 398.5, false),
         ("SolarOrbPlayer", 1, 0., true),
         ("BallLightningPlayer", 1, 713., false),
@@ -2419,13 +2419,23 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
         ("MountedChargePlayer", 2, 0., false),
         ("TearThroughRealityPlayer", 1, 0., true),
         ("ExplosiveSpearPlayer", 2, 817., true),
+        ("FlamewalkerPlayer", 0, 0., true),
+        ("RadiancePlayer", 0, 0., true),
+        ("PlagueBearerNovaPlayer", 0, 0., true),
+        ("ExplosiveShotPlayer", 2, 0., true),
+        (
+            "TriggeredInfernalEmpowermentExplosionPlayer",
+            0,
+            122.,
+            false,
+        ),
     ] {
         let mut b = physical(100.);
         b.skill_level = Some(level_20(skill));
         b.skill_set_index = index;
         let r = eval_pack(&pack, b, &[MainHandAvgHit]);
         approx(r.metrics[&MainHandAvgHit], hit);
-        if ailment {
+        if complex {
             assert_reason(&r, "complex_mechanic");
         }
         if hit == 0. {
@@ -2438,6 +2448,73 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
     approx(r.metrics[&MainHandAvgHit], 0.);
     approx(r.skill_use["chill_magnitude_hit"], (2404. + 3606.) / 2.);
     assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+
+    let mut invalid = skill("CometPlayer", 20);
+    invalid.trigger_group = Some(pobr_core::TriggerGroup {
+        owner: level_20("Unknown"),
+        quality: 0,
+        others: vec![],
+    });
+    let r = eval_pack(&pack, invalid, &[MainHandAvgHit]);
+    assert_reason(&r, "invalid_trigger_group");
+    assert!(!r.skill_use.contains_key("chill_magnitude_hit"));
+}
+
+#[test]
+fn secondary_hits_use_their_own_range_and_require_a_rate_only_for_events() {
+    let Some(pack) = load_pack() else { return };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CritChance, HitDps]);
+    let ice = "MidnightStarPlayer";
+    let mut b = physical_with(
+        999.,
+        "scope",
+        &[
+            ("attack_damage_+%", 500.),
+            ("spell_damage_+%", 300.),
+            ("area_damage_+%", 20.),
+            ("warcry_damage_+%", 30.),
+        ],
+    );
+    set_var(&mut b, Rage, 30.);
+    b.scenario.enemy_evasion = Some(1e6);
+    b.scenario.enemy_resists[1..3].copy_from_slice(&[50., 25.]);
+    for (id, hit, crit) in [
+        ("SeismicCryPlayer", 279. * 1.5, 0.),
+        ("WolfArcticHowlPlayer", 232.5 * 1.5 * 0.75, 0.1),
+        (
+            "BlackPowderBlitzPlayer",
+            744. * 1.2 * (0.4 + 0.6 * 0.5),
+            0.15,
+        ),
+    ] {
+        b.skill_level = Some(level_20(id));
+        let r = run(b.clone());
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&CritChance], crit);
+    }
+    b.skill_level = Some(level_20(ice));
+    let frozen = run(b.clone());
+    let hit = 58.5 * 1.2 * 0.75;
+    approx(frozen.metrics[&MainHandAvgHit], hit);
+    approx(frozen.metrics[&CritChance], 0.11);
+    assert_reason(&frozen, "missing_scenario_input:trigger_rate");
+    approx(frozen.metrics[&HitDps], 0.);
+    set_var(&mut b, ScenarioVar::TriggerRate, 2.);
+    approx(run(b.clone()).metrics[&HitDps], 2. * hit);
+    b.skill_level = None;
+    b.active_buffs.push(level_20(ice));
+    approx(run(b).buff_stats[ice]["main_hand_avg_hit"], hit);
+
+    let echo = "SupportEchoingCryPlayer";
+    let mut cry = with_support(skill("SeismicCryPlayer", 20), echo);
+    cry.weapons.clear();
+    approx(run(cry).metrics[&MainHandAvgHit], 279. * 0.6);
+    let r = run(with_support(skill("InfernalCryPlayer", 20), echo));
+    assert_rejected_stat(
+        &r,
+        "unmodeled_buff_support",
+        "support_echoing_cry_damage_+%_final",
+    );
 }
 
 #[test]
@@ -3041,6 +3118,8 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
         ("HollowFocusPlayer", 20, 237., 237.),
         ("BitterDeadPlayer", 20, 398.5, 398.5 / 0.75),
         ("TriggeredGasCloudPlayer", 20, 779., 779.),
+        ("TriggeredManaFlarePlayer", 1, 0., 0.),
+        ("TriggeredFrozenVortexPlayer", 1, 0., 0.),
     ] {
         let mut b = skill(id, level);
         b.weapons = vec![main_hand(100., 1., 0.)];
@@ -3366,9 +3445,16 @@ fn codex_recheck_regressions() {
     approx(r.metrics[&MovementSpeed], 120.);
 
     // #11 Invalid skill_set_index (255) fails closed; pre-existing empty SourcePacket survives pack resolution.
-    let mut bad_set = skill("GasArrowPlayer", 20);
-    bad_set.skill_set_index = 255;
-    assert_reason(&dps(bad_set), "unknown_skill_set_index");
+    for (id, index, reason) in [
+        ("GasArrowPlayer", 255, "unknown_skill_set_index"),
+        ("TriggeredManaFlarePlayer", 0, "unknown_skill_level"),
+    ] {
+        let mut bad = skill(id, 20);
+        bad.skill_set_index = index;
+        let r = dps(bad);
+        assert_reason(&r, reason);
+        approx(r.metrics[&CombinedDps], 0.);
+    }
 
     let mut empty = skill(bolt, 20);
     empty.packets.push(passive_pkt("empty_user_pkt", &[]));
@@ -4487,6 +4573,11 @@ fn arcane_surge_transfers_cast_speed_only_after_a_real_proc() {
         approx(r.skill_use["projectile_speed_mult"], speed);
         activate(&mut b, ConditionKey::ArcaneSurge);
     }
+    let Some(pack) = load_pack() else { return };
+    let mut spell = skill("ProfaneRitualPlayer", 19);
+    activate(&mut spell, ConditionKey::ArcaneSurge);
+    add_stat(&mut spell, "attack", "base_attack_speed_+%", 100.);
+    approx(pack_metric(&pack, spell, CombinedAps), 1.15);
 }
 
 #[test]

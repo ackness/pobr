@@ -163,6 +163,8 @@ pub(super) fn evaluate_minion(
             TagMask::NONE
         } else if m.is_spell {
             TagMask::SPELL
+        } else if build.active_minion.is_some() && m.base_damages.is_some() {
+            TagMask::SECONDARY
         } else {
             TagMask::ATTACK
         }

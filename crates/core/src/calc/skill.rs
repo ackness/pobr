@@ -139,6 +139,16 @@ impl ModView<'_> {
         gate: &mut crate::CoverageGate,
     ) -> f64 {
         use crate::ScenarioVar as V;
+        let input = |key| self.snap.vars.get(&key).copied().filter(|v| *v >= 0.);
+        let rate = input(V::TriggerRate).or(scheduled);
+        let mut missing = || {
+            gate.unsupported
+                .log0("scenario", "trigger_rate", V::TriggerRate.missing());
+            0.
+        };
+        if build.trigger_group.is_none() {
+            return rate.unwrap_or_else(missing);
+        }
         let Some((cost, max)) = build.trigger_energy else {
             return 0.;
         };
@@ -151,8 +161,7 @@ impl ModView<'_> {
             "expected_trigger_energy_spent".into(),
             cost * (1. - half / 2.) * (1. - refund / 2.),
         );
-        let input = |key| self.snap.vars.get(&key).copied().filter(|v| *v >= 0.);
-        if let Some(rate) = input(V::TriggerRate).or(scheduled) {
+        if let Some(rate) = rate {
             return rate;
         }
         // Automatic hosts discharge at most once per event and discard overflow.
@@ -172,9 +181,7 @@ impl ModView<'_> {
             let need = |fraction: f64| (maximum * fraction / gain).ceil().max(1.);
             return events / ((1. - refund) * need(1.) + refund * need(0.5));
         }
-        gate.unsupported
-            .log0("scenario", "trigger_rate", V::TriggerRate.missing());
-        0.
+        missing()
     }
 
     pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {

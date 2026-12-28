@@ -48,7 +48,8 @@ pub(crate) fn enemy_debuff_mult(conditions: &BTreeSet<ConditionKey>) -> f64 {
         .unwrap_or(1.)
 }
 
-/// Generic spell hit baseline resolved from `GamePack.skill_levels` (`cast_time_ms` + `level_stats`).
+/// A cast's flat damage and timing. Native secondary damage shares the ranges
+/// but keeps its own skill tags. Manual input defaults to a spell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SpellSpec {
@@ -313,6 +314,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub deals_no_hit_damage: bool,
     #[serde(skip)]
+    pub chill_basis: f64,
+    #[serde(skip)]
     pub fixed_trigger_rate: Option<f64>,
     #[serde(skip)]
     pub trigger_energy: Option<(f64, f64)>,
@@ -440,6 +443,7 @@ impl Default for BuildSpec {
             active_minion_skill_types: Vec::new(),
             deals_no_damage: false,
             deals_no_hit_damage: false,
+            chill_basis: 0.,
             fixed_trigger_rate: None,
             trigger_energy: None,
             hit_rate_override: None,
@@ -805,16 +809,11 @@ pub(crate) fn evaluate_pipeline(
         std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
     let player = actors.mods.view(TargetSel::Player, &snap);
     // Chilling fields supply a magnitude without a hit or Freeze buildup.
-    let field_cold = build
-        .spell_base
-        .as_ref()
-        .filter(|_| build.deals_no_damage)
-        .map_or(0., |s| s.base_cold);
-    player.chill(ctx, field_cold, "", &mut skill_use);
+    player.chill(ctx, build.chill_basis, "", &mut skill_use);
     let main = player.controls(
         ctx,
         average,
-        build.can_hit() || field_cold > 0.,
+        build.can_hit() || build.chill_basis > 0.,
         &mut skill_use,
     );
     let mut freeze_buildup = player.buildup(ctx, TagMask::FREEZE);
@@ -1509,6 +1508,11 @@ fn stage2_actor_inputs(
                     ModKey::Damage if *u == crate::UnitKind::PerMinute => {
                         pkt_flags & PKT_ACTIVE != 0 && roll >= 0.
                     }
+                    ModKey::Damage | ModKey::ExposureDuration
+                        if is_src && *req == TagMask::WARCRY =>
+                    {
+                        build.can_hit() && ctx.matches(*req, *exc)
+                    }
                     ModKey::BaseFissures | ModKey::ExtraFissures if is_src => {
                         ctx.matches(*req, *exc)
                     }
@@ -1876,6 +1880,10 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
 /// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
+    let mut ctx = skill_types_to_mask(&build.active_skill_types) | build.skill_tags;
+    if ctx.matches(TM::SECONDARY, TM::NONE) {
+        return ctx;
+    }
     // Shared skill effects follow the main hand regardless of equipment import order.
     let hand_slot = hand_slot.or_else(|| {
         build
@@ -1886,14 +1894,16 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     });
     let is_spell =
         build.spell_base.is_some() || (hand_slot.is_none() && build.attack_base.is_none());
-    let mut ctx = if is_spell { TM::SPELL } else { TM::ATTACK }
-        | skill_types_to_mask(&build.active_skill_types);
+    // Utility skills keep their native action type even with a weapon equipped.
+    if !build.deals_no_damage || build.active_skill_types.is_empty() {
+        ctx |= if is_spell { TM::SPELL } else { TM::ATTACK };
+    }
     let slot = if build.attack_base.is_some() {
         SlotKind::Unknown
     } else {
         hand_slot.unwrap_or(SlotKind::WeaponMain)
     };
-    ctx |= weapon_context(build, slot) | build.skill_tags;
+    ctx |= weapon_context(build, slot);
     if build.active_skill_types.is_empty() && !is_spell {
         ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
@@ -1957,11 +1967,7 @@ fn resolve_5elem_hit(
     skill_base_mult: f64,
     local: Option<&ModStore>,
 ) -> hit::ResolvedHit {
-    let is_spell = if local.is_some() {
-        skill_ctx.matches(TagMask::SPELL, TagMask::NONE)
-    } else {
-        build.spell_base.is_some()
-    };
+    let attack = skill_ctx.matches(TagMask::ATTACK, TagMask::SPELL | TagMask::SECONDARY);
     let view = |target| {
         let v = actors.mods.view(target, snap);
         local.map_or(v, |own| v.for_skill(own))
@@ -2033,15 +2039,15 @@ fn resolve_5elem_hit(
     let blocked = p.prohibited_damage(skill_ctx);
 
     let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
-    let rage_more = if is_spell {
-        1.0
-    } else {
+    let rage_more = if attack {
         1.0 + snap.var(ScenarioVar::Rage) * rage_eff / 100.0
+    } else {
+        1.0
     };
     let (projectile_inc, projectile_more) = p.projectile_damage(skill_ctx, local.is_none());
 
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
-    let guaranteed = is_spell || local.is_none() && build.deals_no_hit_damage;
+    let guaranteed = !attack || local.is_none() && build.deals_no_hit_damage;
     let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
     let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
@@ -2150,8 +2156,8 @@ fn stage3_hand_hits(
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
-    let mut eval_hand = |w: &SettledWeapon, is_spell: bool, mult: f64, aps: f64| {
-        let ctx = build_skill_ctx(build, (!is_spell).then_some(w.slot));
+    let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
+        let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let hit = resolve_5elem_hit(build, actors, snap, w, ctx, mult, None);
         p.on_damage(ctx, w, &hit.dealt, row);
         HandHit {
@@ -2183,7 +2189,7 @@ fn stage3_hand_hits(
             },
             ..Default::default()
         };
-        vec![eval_hand(&sw, true, 1.0, sp.base_cast_rate)]
+        vec![eval_hand(&sw, 1.0, sp.base_cast_rate)]
     } else {
         actors
             .attack_hands()
@@ -2195,7 +2201,7 @@ fn stage3_hand_hits(
                 } else {
                     b
                 };
-                eval_hand(w, false, skill_base_mult, aps * usage.speed)
+                eval_hand(w, skill_base_mult, aps * usage.speed)
             })
             .collect()
     };
@@ -2275,12 +2281,17 @@ fn stage4_rates(
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = hits.skill_ctx;
     let elements = skill_elem_mask(&build.active_skill_types);
-    let speed = |ctx| p.action_speed(ctx | elements, build.spell_base.is_some());
+    let speed =
+        |ctx: TagMask| p.action_speed(ctx | elements, ctx.matches(TagMask::SPELL, TagMask::NONE));
 
     let mut trigger_rates = trigger_budget(&build.triggers);
     let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
     let scheduled = skill_id.and_then(|id| trigger_rates.get(id)).copied();
-    let triggered = if build.trigger_group.is_some() {
+    let event_hit = !hits.hands.is_empty()
+        && skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
+        && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
+            || crate::resolve::has_ci(&build.active_skill_types, "Persistent"));
+    let triggered = if build.trigger_group.is_some() || event_hit {
         Some(p.trigger_rate(build, skill_ctx, scheduled, row, gate))
     } else {
         scheduled

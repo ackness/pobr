@@ -370,6 +370,13 @@ fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
     let Some(pack) = load_pack() else { return };
     let mut djinn = monster_with_skill("WaterDjinn", 20, 2, "SummonWaterDjinnPlayer");
     let run = |b| eval_pack(&pack, b, &[MinionAvgHit, MinionAps]);
+    let mut brute = monster("SkeletonBrutePlayerSummoned_", 1, 3);
+    brute.scenario.apply_crit_average = true;
+    let scale =
+        pack.monster_level(2).unwrap().minion_damage / pack.monster_level(1).unwrap().minion_damage;
+    let roar = checked(run(brute));
+    approx(roar.metrics[&MinionAvgHit], 7.5 * scale * 1.12);
+    approx(1. / roar.metrics[&MinionAps], 91. * 0.033);
     let base = run(djinn.clone());
     approx(1. / base.metrics[&MinionAps], 152. * 0.033);
     let per = "minion_commanded_skill_damage_+%_per_different_persistent_minion_in_presence";
