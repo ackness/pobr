@@ -136,6 +136,7 @@ impl TagMask {
     pub const ECHO: Self = Self(1 << 107);
     pub const INVOCATION: Self = Self(1 << 108);
     pub const CRITICAL: Self = Self(1 << 109);
+    pub const UNHOLY_MIGHT: Self = Self(1 << 110);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -711,6 +712,7 @@ pub enum FlagId {
     BloodMagic,
     MatchManaCostWithLife,
     GrantArcaneSurge,
+    GrantUnholyMight,
     GrantOnslaught,
     GrantElementalArchon,
     NoBuffRecovery,
@@ -1161,6 +1163,7 @@ impl ModKey {
                             | TagMask::WASTING.0
                             | TagMask::ARCHON.0
                             | TagMask::ARCANE_SURGE.0
+                            | TagMask::UNHOLY_MIGHT.0
                             | TagMask::AURA.0
                             | TagMask::CURSE.0))
                         == 0))
@@ -1181,6 +1184,7 @@ impl ModKey {
                 matches!(
                     self,
                     Self::ManaRegen
+                        | Self::Flag(FlagId::GrantUnholyMight)
                         | Self::RageRegen
                         | Self::StunThreshold
                         | Self::AilmentThreshold
@@ -1216,6 +1220,7 @@ impl ModKey {
                     | Self::RageRegen
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
+                            | FlagId::GrantUnholyMight
                             | FlagId::DealNoChaosDamage
                             | FlagId::CannotCrit
                     )

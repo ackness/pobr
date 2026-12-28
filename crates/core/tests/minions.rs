@@ -148,6 +148,55 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
 }
 
 #[test]
+fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
+    let Some(pack) = load_pack() else { return };
+    let mut build = BuildSpec {
+        minion: Some(MinionSpec {
+            base_damage: 100.,
+            base_crit_pct: 0.,
+            ..Default::default()
+        }),
+        allocated_passives: vec![26085, 2877], // Necromantic Conduit and Blackened Heart
+        packets: vec![passive_pkt("mana", &[("base_maximum_mana", 50.)])],
+        ..physical(100.)
+    };
+    let check = |b: &BuildSpec, player, minion, ally| {
+        let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, MinionAvgHit]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], 100. + player);
+        approx(r.metrics[&MinionAvgHit], 100. + minion);
+        assert_eq!(r.skill_use.contains_key("ally_unholy_might_gain_pct"), ally);
+        if ally {
+            approx(r.skill_use["ally_unholy_might_gain_pct"], minion);
+        }
+    };
+    for (mana, missing, gain) in [(149., 0., 31.2), (150., 64., 32.4), (150., 65., 0.)] {
+        build.base_mana = mana;
+        build
+            .scenario
+            .vars
+            .insert(pobr_core::ScenarioVar::MissingManaPct, missing);
+        check(&build, gain, gain, gain > 0.);
+    }
+    build.scenario.vars.clear();
+    build.packets.push(passive_pkt(
+        "unborn",
+        &[
+            ("have_unholy_might", 1.),
+            ("base_unholy_might_granted_magnitude_+%", 32.),
+        ],
+    ));
+    check(&build, 42., 42., true);
+    build.allocated_passives.remove(0);
+    build.packets.pop();
+    build.packets.push(passive_pkt(
+        "vestment",
+        &[("minions_have_unholy_might", 1.)],
+    ));
+    check(&build, 0., 32.4, false);
+}
+
+#[test]
 fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
     let Some(pack) = load_pack() else { return };
     let mut build = monster(GORE_CHARGER, 12, 1);

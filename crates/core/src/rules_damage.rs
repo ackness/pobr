@@ -320,14 +320,21 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
         reg.register_multi(ids.into_iter().map(String::from).collect(), vec![effect])?;
     }
     let when = |cond| vec![Tag::Cond(cond, false)];
-    let unholy_might = || vec![Tag::Cond(C::OnLowMana, true), Tag::Scale(30.)];
+    #[rustfmt::skip]
+    let grants = [
+        ("grant_unholy_might_to_self_while_not_on_low_mana", T::Player, vec![Tag::Cond(C::OnLowMana, true)]),
+        ("allies_in_presence_have_unholy_might_while_you_not_on_low_mana", T::AlliesInPresence, vec![Tag::Cond(C::OnLowMana, true)]),
+        ("have_unholy_might", T::Player, vec![]),
+        ("minions_have_unholy_might", T::Minion, vec![]),
+    ];
+    for (id, target, tags) in grants {
+        reg.register_single(id, vec![mflag(target, F::GrantUnholyMight, TM::NONE, tags)])?;
+    }
     #[rustfmt::skip]
     let gains = [
         ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", T::Enemy, TM::NONE, None, D::Chaos, when(C::EnemyInPresence)),
         ("enemies_in_presence_physical_damage_%_to_gain_as_fire", T::Enemy, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyInPresence)),
         ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),
-        ("allies_in_presence_have_unholy_might_while_you_not_on_low_mana", T::AlliesInPresence, TM::NONE, None, D::Chaos, unholy_might()),
-        ("grant_unholy_might_to_self_while_not_on_low_mana", T::Player, TM::NONE, None, D::Chaos, unholy_might()),
         ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyHeavyStunned)),
         ("non_skill_base_physical_damage_%_to_gain_as_cold_vs_dazed_enemies", T::Player, TM::NONE, Some(D::Physical), D::Cold, when(C::EnemyDazed)),
         ("non_skill_cold_damage_%_to_gain_as_fire_vs_frozen_enemies", T::Player, TM::NONE, Some(D::Cold), D::Fire, when(C::EnemyFrozen)),

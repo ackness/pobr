@@ -491,6 +491,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("archon_effect_on_you_+%", K::BuffEffect, INC, TM::ARCHON),
         ("archon_effect_on_you_+%_final_from_passive", K::BuffEffect, MORE, TM::ARCHON),
         ("arcane_surge_effect_on_self_+%", K::BuffEffect, INC, TM::ARCANE_SURGE),
+        ("base_unholy_might_granted_magnitude_+%", K::BuffEffect, INC, TM::UNHOLY_MIGHT),
         ("base_slow_potency_+%", K::SlowEffectOnSelf, INC, TM::NONE),
         ("debuff_time_passed_+%", K::SkillDuration, INC, TM::NONE),
         ("created_remnants_have_%_chance_to_duplicate_pick_up_results", K::DuplicateRemnantPickupChance, PERCENT, TM::NONE),

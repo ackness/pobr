@@ -624,6 +624,15 @@ impl<'a> ModView<'a> {
             .filter(move |e| c.matches(e.req, e.exc))
     }
 
+    // Overlapping grants share one buff. Its magnitude belongs to the granting player.
+    pub(super) fn unholy_might_gain(self) -> f64 {
+        if !self.flag(FlagId::GrantUnholyMight, TagMask::NONE) {
+            return 0.;
+        }
+        let owner = self.store.view(TargetSel::Player, self.snap);
+        30. * owner.mult(ModKey::BuffEffect, TagMask::UNHOLY_MIGHT)
+    }
+
     pub(super) fn conversions(
         self,
         ctx: TagMask,
@@ -653,6 +662,10 @@ impl<'a> ModView<'a> {
                 (false, Some(src)) => table.global[src.idx()][dst] += pct,
                 (false, None) => unreachable!(),
             }
+        }
+        let chaos = self.unholy_might_gain();
+        if chaos > 0. {
+            table.get_or_insert_default().gain_all_as[crate::DamageType::Chaos.idx()] += chaos;
         }
         let storm = if self.target == TargetSel::Player && self.local.is_none() {
             self.snap.tempest
