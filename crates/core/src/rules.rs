@@ -142,6 +142,7 @@ impl TagMask {
     pub const SPIRIT: Self = Self(1 << 113);
     pub const CORRUPTED_BLOOD: Self = Self(1 << 114);
     pub const FRAGMENT: Self = Self(1 << 115);
+    pub const COMBO: Self = Self(1 << 116);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
@@ -1154,6 +1155,7 @@ pub enum ModKey {
     IntimidateChance,
     IntimidateEffect,
     ExtraComboChance,
+    ComboLimit,
     MaxInfusions,
     InfusionDuration,
     InfusionUse,

@@ -1690,6 +1690,7 @@ export const messages = {
   ],
   "local.stage_mana_threshold": ["Mana spent per stage", "每阶段所需魔力消耗", "每階段所需魔力消耗"],
   "local.skill_limit": ["Active skill instance limit", "同时生效数量上限", "同時生效數量上限"],
+  "local.combo_consumed": ["Combo consumed per use", "每次使用消耗的连击点数", "每次使用消耗的連擊點數"],
   "local.shade_limit": ["Shade limit", "幽影上限", "幽影上限"],
   "local.shade_max_life": ["Maximum life per Shade", "每个幽影的生命上限", "每個幽影的最大生命"],
   "local.shade_duration_seconds": ["Shade duration (s)", "幽影持续时间（秒）", "幽影持續時間（秒）"],

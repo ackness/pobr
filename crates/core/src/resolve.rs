@@ -47,6 +47,7 @@ fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
 }
 
 const CONFLUX_DAMAGE: &str = "skill_elemental_conflux_active_element_damage_+%_final";
+pub(crate) const COMBO_COST: &str = "active_skill_required_number_of_combo_stacks";
 
 impl crate::ScenarioInput {
     fn buff_slot(&self, id: &str, mut value: f64) -> Option<StatSlot> {
@@ -1717,6 +1718,14 @@ impl<'a> ResolveCtx<'a> {
             let q = i64::from(q);
             if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
                 out.resolved_slots += 1;
+            }
+            // A secondary hit can ignore a cost that still belongs to the skill use.
+            if let Some(row) = primary
+                && set.ignored_stats.iter().any(|id| id == COMBO_COST)
+                && let cost = stat_of(row, owner, COMBO_COST)
+                && cost > 0.
+            {
+                stats.insert(COMBO_COST, cost);
             }
             // Secondary explosion rows carry quality, but the cast owns the base corpse count.
             let corpses = crate::plugins::CORPSES;

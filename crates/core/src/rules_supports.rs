@@ -14,6 +14,8 @@ use crate::types::DamageType as D;
 // All parameters of a linked effect must come from the same support instance.
 #[rustfmt::skip]
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
+    let cap = "skill_maximum_number_of_combo_stacks";
+    reg.require_input(cap, V::Combo);
     crate::rules_items::bundle(reg, T::BuffOwner, &[
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
@@ -30,6 +32,19 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_medveds_felling_gain_x%_of_maximum_rage_on_melee_hit", K::GainOnHit, PERCENT, TM::MELEE | TM::RAGE, [paid, percent(SR::MaxRage)]),
     ])?;
     let mut group = |fields: &[crate::rules_items::Field<'_>]| crate::rules_items::bundle(reg, T::SupportedSkill, fields);
+    group(&[
+        ("support_combo_finisher_required_number_of_combo_stacks", K::UseThreshold, FLAT, TM::COMBO, None),
+        ("support_combo_finisher_damage_+%_final", K::Damage, MORE, TM::COMBO, None),
+    ])?;
+    for (bonus, key, kind) in [
+        ("support_culmination_damage_+%_final_per_combo_stack", K::Damage, MORE),
+        ("area_of_effect_+%_per_combo_stack", K::AreaOfEffect, INC),
+    ] {
+        group(&[
+            (cap, K::ComboLimit, FLAT, TM::COMBO, None),
+            (bonus, key, kind, TM::COMBO, Some(Tag::per_var(V::Combo, 1.))),
+        ])?;
+    }
     group(&[
         ("base_decay_to_consume_per_minute", K::DecayConsumption, PER_MINUTE, TM::DOT, None),
         ("base_chaos_damage_to_deal_per_minute_if_target_has_decay", K::DecayBonusDps, PER_MINUTE, TM::DOT, None),
@@ -227,6 +242,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
+        (crate::resolve::COMBO_COST, K::UseThreshold, FLAT, TM::COMBO),
         ("gain_X_flask_and_charm_charges_on_kill", K::ItemChargesOnKill, FLAT, TM::NONE),
         ("gain_X_flask_and_charm_charges_after_4_seconds_after_on_kill", K::DelayedItemChargesOnKill, FLAT, TM::NONE),
         ("inflict_exposure_for_x_ms_on_ignite", K::ExposureDuration, MILLISECONDS, TM::IGNITE),

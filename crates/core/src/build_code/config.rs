@@ -86,6 +86,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionChannelling", C::Channelling),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[
+    ("multiplierCombo", V::Combo),
     ("multiplierChannelling", V::ChannellingSeconds),
     ("stoicismSeconds", V::StoicismSeconds),
     ("nearbySecondaryEnemyCount", V::NearbySecondaryEnemies),

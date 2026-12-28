@@ -150,6 +150,7 @@ const enemy = {
 const variables = {
   power_charges: ["Power Charges", "暴击球", "暴擊球"],
   frenzy_charges: ["Frenzy Charges", "狂怒球", "狂怒球"],
+  combo: ["Combo before variable spending", "使用时可消耗的连击点数", "使用時可消耗的連擊點數", count],
   channelling_seconds: ["Time channelling this skill (s)", "本次技能已引导时间（秒）", "本次技能已引導時間（秒）", observed],
   stoicism_seconds: ["Time building Stoicism since reset (s)", "坚忍重置后已累积时间（秒）", "堅忍重置後已累積時間（秒）", observed],
   metres_moved_during_skill: [

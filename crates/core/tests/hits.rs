@@ -677,6 +677,43 @@ fn critical_rolls_pass_through_armour_before_averaging() {
 }
 
 #[test]
+fn combo_damage_uses_only_the_selected_skills_expenditure() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = physical(100.);
+    b.skill_level = Some(level_20("EarthshatterPlayer"));
+    b.allocated_passives.push(25362); // 20% attack damage, plus 8% per Combo spent (up to 40%).
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, AreaOfEffect]);
+    let variable = "SupportCulminationPlayer";
+    assert_reason(
+        &run(with_support(b.clone(), variable)),
+        "missing_scenario_input:combo",
+    );
+    set_var(&mut b, ScenarioVar::Combo, 4.);
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 140. * 1.2);
+    let area = run(with_support(b.clone(), "SupportVruunsInevitability"));
+    approx(area.metrics[&AreaOfEffect], 124.);
+    for (link, available, spent, more) in [
+        (variable, 0., 0., 1.),
+        (variable, 4., 4., 1.12),
+        (variable, 15., 10., 1.30),
+        ("SupportComboFinisherPlayer", 9., 6., 1.40),
+    ] {
+        set_var(&mut b, ScenarioVar::Combo, available);
+        let r = run(with_support(b.clone(), link));
+        approx(r.skill_use["combo_consumed"], spent);
+        let inc = 20. + f64::min(spent * 8., 40.);
+        approx(r.metrics[&MainHandAvgHit], 140. * (1. + inc / 100.) * more);
+    }
+    b.skill_level = Some(level_20("TempestBellPlayer"));
+    b.skill_set_index = 1;
+    b.scenario.vars.clear();
+    let r = run(with_support(b, variable));
+    assert_rejected_stat(&r, "inapplicable_support", variable);
+    approx(r.skill_use["combo_consumed"], 4.);
+    approx(r.metrics[&MainHandAvgHit], 408. * 1.52);
+}
+
+#[test]
 fn combo_parts_inherit_conversion_but_only_ordinary_strikes_gain_speed() {
     let Some(pack) = load_pack() else { return };
     let mut b = physical_with(100., "cold", &[("cold_damage_+%", 100.)]);

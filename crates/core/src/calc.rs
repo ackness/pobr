@@ -723,6 +723,22 @@ pub(crate) fn evaluate_pipeline(
         let n = snap.var(ScenarioVar::SacrificialFlames);
         snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
     }
+    if ctx.matches(TagMask::COMBO, TagMask::NONE) {
+        let p = actors.mods.view(TargetSel::Player, &snap);
+        let cost = p.base(ModKey::UseThreshold, TagMask::COMBO);
+        let cap = p.base(ModKey::ComboLimit, TagMask::COMBO);
+        // A successful finisher always pays its requirement. Variable spenders
+        // reset only the Combo actually available, up to their own maximum.
+        let spent = if cost > 0. {
+            cost
+        } else {
+            snap.var(ScenarioVar::Combo).floor().clamp(0., cap)
+        };
+        snap.vars.insert(ScenarioVar::Combo, spent);
+        if cost > 0. || cap > 0. {
+            skill_use.insert("combo_consumed".into(), spent);
+        }
+    }
     snap.consume_charges(&actors.mods, &build.active_skill_types, &resolved);
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     snap.barrage_repeats = if crate::resolve::has_ci(&build.active_skill_types, "Barrageable") {
@@ -1270,6 +1286,13 @@ fn stage2_actor_inputs(
                 tags,
             } => {
                 let applicable = match *k {
+                    _ if *req == TagMask::COMBO && *t == TargetSel::SupportedSkill => {
+                        is_src
+                            && to_p
+                            && ctx.matches(*req, *exc)
+                            && slot_v(0) >= 1.
+                            && slot_v(0).fract() == 0.
+                    }
                     _ if *t == TargetSel::Shade => {
                         (resolved.shade.is_some() || !is_src && granted_shade)
                             && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
@@ -1765,6 +1788,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Triggered" => TM::TRIGGERED,
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
+            "ComboStacking" => TM::COMBO,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,

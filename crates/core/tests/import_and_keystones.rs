@@ -2033,7 +2033,7 @@ Implicits: 0
     <Input name="overridePowerCharges" number="2"/><Input name="usePowerCharges" boolean="true"/>
     <Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="0"/>
     <Input name="useEnduranceCharges" boolean="true"/><Input name="multiplierCurrentManaPercentage" number="63.5"/>
-    <Input name="reservedNightguard" number="120"/>
+    <Input name="reservedNightguard" number="120"/><Input name="multiplierCombo" number="0"/>
     <Input name="conditionUsedTravelSkillRecently" boolean="true"/>
     <Input name="multiplierChannelling" number="1.5"/><Input name="stoicismSeconds" number="0"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
@@ -2060,6 +2060,7 @@ Implicits: 0
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),
             (ScenarioVar::ReservedNightguard, 120.),
+            (ScenarioVar::Combo, 0.),
             (ScenarioVar::ChannellingSeconds, 1.5),
             (ScenarioVar::StoicismSeconds, 0.),
             (ScenarioVar::PowerCharges, 2.),
