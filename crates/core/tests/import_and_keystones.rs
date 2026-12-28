@@ -2019,6 +2019,7 @@ Implicits: 0
     <Input name="overridePowerCharges" number="2"/><Input name="usePowerCharges" boolean="true"/>
     <Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="0"/>
     <Input name="useEnduranceCharges" boolean="true"/><Input name="multiplierCurrentManaPercentage" number="63.5"/>
+    <Input name="reservedNightguard" number="120"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let unknown = xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power");
     let (unknown, copy) = round_trip(&encode_pob_xml(&unknown), &pack, &dec);
@@ -2039,6 +2040,7 @@ Implicits: 0
         assert_eq!(b.use_max_charges, [false, false, true]);
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),
+            (ScenarioVar::ReservedNightguard, 120.),
             (ScenarioVar::PowerCharges, 2.),
             (ScenarioVar::FrenzyCharges, 0.),
             (ScenarioVar::EnduranceCharges, 3.),

@@ -2,7 +2,9 @@
 //! `PerStat` / `InvPerStat` / `StatThresh` offence & exposure scaling in one immutable pass).
 
 mod enemy;
+mod pools;
 
+use crate::plugins::Nightguard;
 use crate::resolve::UnsupLog;
 use crate::rules::{ConditionKey, FlagId, ModKey, TagMask, TargetSel};
 use crate::types::{DamageType, SlotKind};
@@ -508,28 +510,45 @@ pub(super) fn evaluate_survival(
     } else {
         uses.guard
     };
-    let (share, available) = BuffInput::hit_share(buffs, mods, &snap, gate);
-    let redirect = |hit: f64| (hit * share).min(available);
+    let nightguard = v
+        .flag(F::Nightguard, none)
+        .then(|| Nightguard::resolve(build))
+        .transpose()
+        .unwrap_or_else(|reason| {
+            gate.unsupported
+                .log0("scenario", "keystone_darkness", reason);
+            None
+        });
+    let mana_conflict =
+        nightguard.as_ref().is_some_and(|p| p.available > 0.) && mom_frac > 0. && max_mana > 0.;
+    if mana_conflict {
+        // The keystone specifies ES and life, but not how mana redirection interacts.
+        gate.unsupported.log0(
+            "survival",
+            "keystone_darkness",
+            "unmodeled_nightguard_mana_order",
+        );
+    }
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
         eff_es
     } else {
         eff_es * 0.5
     };
-    let pools = |immediate: f64| {
-        // Ward absorbs only lethal hit damage, after life-loss prevention.
-        let protected = (life_before_hit + snap.ward) / immediate;
-        let mana = if mom_frac >= 1. {
-            max_mana.max(0.)
-        } else {
-            (protected * mom_frac / (1. - mom_frac)).min(max_mana.max(0.))
-        };
-        [eff_es, es_chaos_cap].map(|es| {
-            let own = (protected + es + mana + active_guard).max(0.);
-            own + redirect(own / (1. - share))
-        })
+    let pools = pools::HitPools {
+        life: life_before_hit,
+        ward: snap.ward,
+        guard: active_guard,
+        nightguard: nightguard
+            .as_ref()
+            .filter(|_| !mana_conflict)
+            .map_or(0., |p| p.available),
+        es: [eff_es, es_chaos_cap],
+        mana: max_mana.max(0.),
+        mana_fraction: mom_frac,
+        companion: BuffInput::hit_share(buffs, mods, &snap, gate),
     };
     // Only the immediate hit benefits. The debt still drains life over four seconds.
-    let [full_pool, chaos_pool] = pools(1. - delayed);
+    let [full_pool, chaos_pool] = pools.capacity(1. - delayed);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
     let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
@@ -664,19 +683,7 @@ pub(super) fn evaluate_survival(
         if has_ci || build.scenario.incoming_chaos_hit <= 0.0 {
             (0.0, 0.0, 0.0)
         } else {
-            let raw = build.scenario.incoming_chaos_hit;
-            let inc_ch = raw - redirect(raw);
-            let absorbed = inc_ch.min(es_chaos_cap);
-            let after_es = (inc_ch - absorbed).max(0.0);
-            let mana_taken = (after_es * mom_frac).min(max_mana.max(0.0));
-            let life = (after_es - mana_taken).max(0.);
-            let loss = life * (1. - delayed);
-            let protected = if loss >= life_before_hit {
-                (loss - (life_before_hit - 1.).max(0.)).min(snap.ward)
-            } else {
-                0.
-            };
-            (absorbed, loss - protected, life * delayed)
+            pools.chaos_hit(build.scenario.incoming_chaos_hit, delayed)
         };
 
     let rage_degen_pct = v.eval(K::RageLifeDegenPct, none, 0.0).max(0.0);
@@ -776,10 +783,10 @@ pub(super) fn evaluate_survival(
         (dmg, (nc, ch))
     });
     let companion_hit_taken = hit
-        .filter(|_| share > 0.)
-        .map(|(_, (nc, ch))| redirect(nc + ch));
+        .filter(|_| pools.companion.0 > 0.)
+        .map(|(_, (nc, ch))| pools.redirect(nc + ch));
     let ehp = hit.and_then(|(dmg, (nc, ch))| {
-        let [full_pool, chaos_pool] = pools(1.);
+        let [full_pool, chaos_pool] = pools.capacity(1.);
         let drain = (drain_ratio(nc, full_pool) + drain_ratio(ch, chaos_pool)) * deflect_mult;
         let eff_block = (block_chance / 100.0) * (1.0 - block_dmg_taken);
         let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
@@ -790,6 +797,17 @@ pub(super) fn evaluate_survival(
         })
     });
 
+    if let Some(pool) = nightguard {
+        let row = &mut snap.skill_use;
+        row.insert("max_nightguard".into(), pool.maximum);
+        row.insert("nightguard_before_hit".into(), pool.available);
+        row.insert("nightguard_reservation_seconds".into(), Nightguard::SECONDS);
+        if let Some((_, (nc, ch))) = hit
+            && !mana_conflict
+        {
+            row.insert("nightguard_reserved_by_hit".into(), pools.reserve(nc + ch));
+        }
+    }
     let vu = mods.view(TargetSel::Player, &snap);
     let base_speed = if vu.flag(F::IgnoreArmourMovementPenalties, none) {
         100.

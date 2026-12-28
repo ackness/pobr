@@ -27,6 +27,8 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
   unmodeled_buff_support: ["Buff support", "常驻增益辅助", "常駐增益輔助"],
   unmodeled_buff_stat: ["Buff mechanic", "常驻增益机制", "常駐增益機制"],
+  unmodeled_nightguard_mana_order: ["Nightguard excluded when mana also takes damage before life", "魔力先于生命承伤时，暂不计入夜卫防护", "魔力先於生命承受傷害時，暫不計入夜禦防護"],
+  invalid_event_input: ["Invalid event amount or elapsed time", "事件数值或经过的时间无效", "事件數值或經過的時間無效"],
   unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
   unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
   ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],

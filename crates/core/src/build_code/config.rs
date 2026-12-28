@@ -92,6 +92,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("configResonanceCount", V::TrinityResonance),
     ("elementalConfluxElement", V::ConfluxElement),
     ("multiplierRage", V::Rage),
+    ("reservedNightguard", V::ReservedNightguard),
     ("multiplierWarcryPower", V::WarcryPower),
     ("decayInflictedPerSecond", V::ExternalDecayPerSecond),
     ("windDancerStacks", V::WindDancerStacks),
@@ -157,6 +158,7 @@ impl Inputs<'_> {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
                     MANA => (0.0..=100.0).contains(&v),
+                    "reservedNightguard" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
                         || CHARGES.iter().any(|&(_, name)| key == name) =>
                     {

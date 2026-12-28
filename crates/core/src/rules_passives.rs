@@ -360,6 +360,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     for (id, flag) in flags {
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
     }
+    reg.register_single(
+        "keystone_darkness",
+        vec![
+            mflag(T::Player, F::SpiritDoesNotExist, TM::NONE, vec![]),
+            mflag(T::Player, F::Nightguard, TM::NONE, vec![]),
+        ],
+    )?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
     let surge = |event| {

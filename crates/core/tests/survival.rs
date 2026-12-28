@@ -107,6 +107,133 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
 }
 
 #[test]
+fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = passive_build(
+        "pools",
+        &[
+            ("base_spirit", 100.),
+            ("maximum_darkness", 5.),
+            ("base_fire_damage_resistance_%", 50.),
+        ],
+    );
+    b.allocated_passives.push(14793);
+    b.level = 99;
+    b.base_es = 200.;
+    b.base_ward = 100.;
+    b.scenario.enemy_hit_damage = Some([0., 500., 0., 0., 50.]);
+    b.scenario.incoming_chaos_hit = 1200.;
+    let run = |b: &BuildSpec| {
+        eval_pack(
+            &pack,
+            b.clone(),
+            &[
+                Spirit,
+                PhysMaxHit,
+                FireMaxHit,
+                ChaosMaxHit,
+                ChaosEsAbsorbed,
+                ChaosLifeTaken,
+                GuardPool,
+                Ehp,
+            ],
+        )
+    };
+    let r = run(&b);
+    assert_complete(&r);
+    approx(r.metrics[&Spirit], 0.);
+    approx(r.metrics[&GuardPool], 0.);
+    approx(r.skill_use["max_darkness"], 35.);
+    approx(r.skill_use["max_nightguard"], 1090.);
+    approx(r.skill_use["nightguard_before_hit"], 1090.);
+    approx(r.skill_use["nightguard_reservation_seconds"], 5.);
+    approx(r.skill_use["nightguard_reserved_by_hit"], 300.);
+    approx(r.metrics[&PhysMaxHit], 2390.);
+    approx(r.metrics[&FireMaxHit], 4780.);
+    approx(r.metrics[&ChaosMaxHit], 2290.);
+    approx(r.metrics[&ChaosEsAbsorbed], 100.);
+    approx(r.metrics[&ChaosLifeTaken], 10.);
+    b.level = 10;
+    b.packets
+        .push(passive_pkt("repeat", &[("keystone_darkness", 1.)]));
+    b.scenario.chaos_no_double_es_loss = true;
+    b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    let r = run(&b);
+    assert_complete(&r);
+    approx(r.skill_use["max_nightguard"], 200.);
+    approx(r.skill_use["nightguard_reserved_by_hit"], 200.);
+    approx(r.metrics[&Ehp], 1500.);
+    approx(r.metrics[&ChaosEsAbsorbed], 200.);
+    approx(r.metrics[&ChaosLifeTaken], 800.);
+}
+
+#[test]
+fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
+    use pobr_core::ScenarioVar::{ReservedNightguard, SecondsSinceNightguardReservation as Age};
+    let mut b = passive_build(
+        "night",
+        &[("keystone_darkness", 1.), ("gain_X_guard_on_stun", 50.)],
+    );
+    b.level = 20;
+    b.scenario.conditions.extend([
+        ConditionKey::StunnedEnemyRecently,
+        ConditionKey::GuardActive,
+    ]);
+    b.scenario.incoming_chaos_hit = 400.;
+    b.scenario.enemy_hit_damage = Some([150., 0., 0., 0., 0.]);
+    let run = |b: &BuildSpec| eval_build(b.clone(), &[PhysMaxHit, ChaosLifeTaken, Spirit]);
+    for (reserved, age, available) in [
+        (300., None, 0.),
+        (250., Some(0.), 50.),
+        (150., Some(4.999), 150.),
+        (250., Some(5.), 300.),
+    ] {
+        b.scenario.vars.insert(ReservedNightguard, reserved);
+        if let Some(t) = age {
+            b.scenario.vars.insert(Age, t);
+        }
+        let r = run(&b);
+        assert_complete(&r);
+        approx(r.skill_use["nightguard_before_hit"], available);
+        approx(
+            r.skill_use["nightguard_reserved_by_hit"],
+            available.min(100.),
+        );
+        approx(r.metrics[&PhysMaxHit], 1050. + available);
+        approx(r.metrics[&ChaosLifeTaken], 350. - available);
+    }
+    b.scenario.conditions.remove(&ConditionKey::GuardActive);
+    approx(run(&b).skill_use["nightguard_reserved_by_hit"], 150.);
+    for (amount, age) in [(-1., 0.), (301., 1.), (20., -1.)] {
+        b.scenario
+            .vars
+            .extend([(ReservedNightguard, amount), (Age, age)]);
+        let r = run(&b);
+        assert_reason(&r, "invalid_event_input");
+        approx(r.metrics[&PhysMaxHit], 1000.);
+    }
+    b.scenario.vars.remove(&ReservedNightguard);
+    b.scenario.vars.insert(Age, 1.);
+    assert_reason(&run(&b), "missing_scenario_input:reserved_nightguard");
+    b.scenario.vars.insert(ReservedNightguard, 0.);
+    b.packets
+        .push(passive_pkt("mana", &[("keystone_mana_shield", 1.)]));
+    let r = run(&b);
+    assert_reason(&r, "unmodeled_nightguard_mana_order");
+    assert!(!r.skill_use.contains_key("nightguard_reserved_by_hit"));
+    approx(r.metrics[&PhysMaxHit], 1300.);
+    b.packets = vec![passive_pkt(
+        "other",
+        &[("spirit_does_not_exist", 1.), ("base_spirit", 100.)],
+    )];
+    let r = run(&b);
+    assert_complete(&r);
+    assert!(!r.skill_use.contains_key("max_nightguard"));
+    approx(r.metrics[&Spirit], 0.);
+    approx(r.metrics[&PhysMaxHit], 1000.);
+}
+
+#[test]
 fn barkskin_caps_active_hit_losses_before_character_armour_modifiers() {
     use pobr_core::{ArmourOverride, ScenarioVar as V, SlotKind};
     let Some(pack) = load_pack() else { return };

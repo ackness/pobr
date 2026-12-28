@@ -121,6 +121,8 @@ export const SCENARIO_VARS = [
   "enemies_frozen_last_eight_seconds",
   "missing_life_pct",
   "missing_ward_pct",
+  "reserved_nightguard",
+  "seconds_since_nightguard_reservation",
   "seconds_since_low_life_recovery",
   "missing_mana_pct",
   "missing_energy_shield_pct",
