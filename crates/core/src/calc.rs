@@ -127,7 +127,7 @@ pub struct ScenarioInput {
     pub active_mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projectile: Option<ProjectilePath>,
-    /// Observed player modifier IDs with elapsed seconds since each rare kill.
+    /// Retained for saved builds. Random monster grants are excluded from calculations.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stolen_mods: Option<Vec<(String, f64)>>,
     pub vars: BTreeMap<ScenarioVar, f64>,
@@ -1271,17 +1271,11 @@ fn stage2_actor_inputs(
                     }
                     ModKey::Projectile(kind) => {
                         use crate::ProjectileStat as P;
-                        let path = build.scenario.projectile;
-                        if kind == P::RandomArrow && path.and_then(|p| p.arrow).is_none() {
-                            reject("missing_scenario_input:projectile.arrow");
-                            continue;
-                        }
-                        if kind != P::CannotChain && path.is_none() {
+                        if kind != P::CannotChain && build.scenario.projectile.is_none() {
                             reject("missing_scenario_input:projectile");
                             continue;
                         }
                         match kind {
-                            P::RandomArrow => *slot == SlotKind::Quiver && slot_v(0) == 1.,
                             P::Fork | P::AlwaysPierce | P::PierceAfterFork | P::CannotChain => {
                                 slot_v(0) == 1.
                             }
@@ -1995,12 +1989,7 @@ fn resolve_5elem_hit(
         let cw = snap
             .var(ScenarioVar::CriticalWeaknessStacks)
             .clamp(0.0, 10.0);
-        let chance = ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.);
-        if snap.impact.diamond && reroll {
-            chance * (2. - chance)
-        } else {
-            chance
-        }
+        ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.)
     };
     let loss = if reroll {
         p.entries(ModKey::RerollCritLoss, skill_ctx)

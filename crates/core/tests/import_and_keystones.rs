@@ -3392,14 +3392,18 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
             (strength == 200.).then_some(&10.)
         );
     }
-    for (id, value) in [
-        ("remove_chill_on_life_flask_use", 1.),
-        ("remove_random_ailment_on_mana_flask_use", 1.),
-        ("remove_bleed_on_life_flask_use", 2.),
+    for (id, value, reason) in [
+        ("remove_chill_on_life_flask_use", 1., "unmapped_stat_id"),
+        (
+            "remove_random_ailment_on_mana_flask_use",
+            1.,
+            "in_game_random_effect",
+        ),
+        ("remove_bleed_on_life_flask_use", 2., "unmapped_stat_id"),
     ] {
         let mut bad = b.clone();
         add_stat(&mut bad, "invalid", id, value);
-        assert_rejected_stat(&eval_pack(&pack, bad, &[]), "unmapped_stat_id", id);
+        assert_rejected_stat(&eval_pack(&pack, bad, &[]), reason, id);
     }
 }
 

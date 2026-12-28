@@ -3828,8 +3828,8 @@ fn wildshards_change_launches_but_not_single_target_damage() {
 }
 
 #[test]
-fn projectile_history_gates_secondary_hits_and_the_observed_arrow() {
-    use pobr_core::{Arrow::*, ProjectilePath};
+fn projectile_history_gates_secondary_hits() {
+    use pobr_core::ProjectilePath;
     let mut b = physical(100.);
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
     let run = |b: &BuildSpec, path| {
@@ -3864,40 +3864,6 @@ fn projectile_history_gates_secondary_hits_and_the_observed_arrow() {
     let r = checked(run(&volleys, path));
     approx(r.skill_use["chain_chance_pct"], 100.);
     approx(r.metrics[&CombinedDps], 35.);
-    b.scenario.apply_crit_average = true;
-    b.weapons[0].base_crit_pct = 20.;
-    b.packets.push(item_pkt(
-        "quiver",
-        SlotKind::Quiver,
-        &[("each_arrow_fired_gains_random_perdandus_prefix", 1., false)],
-    ));
-    let cases = [
-        (Diamond, 157.6, 0., 100., None),
-        (Crescendo, 120., 6., 100., None),
-        (Blunt, 120., 0., 700., None),
-        (Reversing, 120., 0., 100., Some(("pierce_chance_pct", 100.))),
-        (Splinter, 120., 0., 100., Some(("split_targets", 6.))),
-        (
-            Covetous,
-            120.,
-            0.,
-            100.,
-            Some(("kill_item_rarity_increase_pct", 600.)),
-        ),
-    ];
-    for (arrow, dps, chains, stun, extra) in cases {
-        let path = ProjectilePath {
-            arrow: Some(arrow),
-            ..Default::default()
-        };
-        let r = checked(run(&b, path));
-        approx(r.metrics[&CombinedDps], dps);
-        approx(r.metrics[&ProjectileChains], chains);
-        approx(r.metrics[&StunBuildup], stun);
-        if let Some((key, value)) = extra {
-            approx(r.skill_use[key], value);
-        }
-    }
 }
 
 #[test]
@@ -4485,34 +4451,61 @@ fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
 }
 
 #[test]
-fn stolen_mods_require_observed_player_rolls_and_expire_per_kill() {
+fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
+    use pobr_core::{Arrow::*, ProjectilePath};
     let Some(pack) = load_pack() else { return };
-    let fire = "PlayerMonsterDamageGainedAsFire1".to_string();
+    let belt = "gain_rare_monster_mods_on_kill_ms";
+    let quiver = "each_arrow_fired_gains_random_perdandus_prefix";
+    let trigger = "supported_skill_triggers_living_lightning_on_dealing_lightning_damage";
     let mut b = physical(100.);
-    b.packets.push(jewellery(
-        "belt",
-        &[("gain_rare_monster_mods_on_kill_ms", 1.)],
-    ));
-    let eval = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
-    assert!(!eval(b.clone()).complete);
-    for observed in [
-        vec![],
-        vec![(fire.clone(), 60.)],
-        vec![("MonsterDamageGainedAsFire1".into(), 1.)],
-        vec![(fire.clone(), 0.); 2],
-        vec![(fire.clone(), -1.)],
+    b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
+    b.scenario.apply_crit_average = true;
+    b.weapons[0].base_crit_pct = 20.;
+    b.packets = vec![
+        jewellery("belt", &[(belt, 1.), ("damage_+%", 25.)]),
+        item_pkt("quiver", SlotKind::Quiver, &[(quiver, 1., false)]),
+        passive_pkt("trigger", &[(trigger, 1.)]),
+    ];
+    // Existing saves can still contain explicit rolls. They cannot resolve a random effect.
+    for arrow in [
+        None,
+        Some(Diamond),
+        Some(Crescendo),
+        Some(Blunt),
+        Some(Reversing),
+        Some(Splinter),
+        Some(Covetous),
     ] {
-        let inactive = observed.is_empty() || observed[0].1 >= 60.;
-        b.scenario.stolen_mods = Some(observed);
-        let r = eval(b.clone());
-        assert_eq!(r.complete, inactive);
-        approx(r.metrics[&MainHandAvgHit], 100.);
+        b.scenario.projectile = arrow.map(|a| ProjectilePath {
+            arrow: Some(a),
+            ..Default::default()
+        });
+        let r = eval_pack(
+            &pack,
+            b.clone(),
+            &[CombinedDps, CombinedAps, ProjectileChains, StunBuildup],
+        );
+        assert_eq!(r.coverage_gate.modeled_slots, 1);
+        assert_eq!(r.coverage_gate.unsupported.len(), 3);
+        for id in [belt, quiver] {
+            assert_rejected_stat(&r, "in_game_random_effect", id);
+        }
+        assert_rejected_stat(&r, "complex_mechanic", trigger);
+        approx(r.metrics[&CombinedDps], 150.);
+        approx(r.metrics[&CombinedAps], 1.);
+        approx(r.metrics[&ProjectileChains], 0.);
+        approx(r.metrics[&StunBuildup], 100.);
+        for key in [
+            "pierce_chance_pct",
+            "split_targets",
+            "kill_item_rarity_increase_pct",
+            "projectile_returns",
+        ] {
+            assert!(!r.skill_use.contains_key(key));
+        }
+        b.scenario.stolen_mods = Some(vec![
+            ("PlayerMonsterDamageGainedAsFire1".into(), 59.99),
+            ("PlayerMonsterIncreasedSpeed1".into(), 0.),
+        ]);
     }
-    b.scenario.stolen_mods = Some(vec![
-        (fire, 59.99),
-        ("PlayerMonsterIncreasedSpeed1".into(), 0.),
-    ]);
-    let r = checked(eval(b));
-    approx(r.metrics[&MainHandAvgHit], 140.);
-    approx(r.metrics[&CombinedAps], 1.3);
 }

@@ -404,7 +404,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("offering_duration_+%", K::Unmodeled, INC, TM::OFFERING),
         ("offering_spells_effect_+%", K::BuffEffect, INC, TM::OFFERING),
         ("aura_effect_+%", K::BuffEffect, INC, TM::AURA),
-        ("each_arrow_fired_gains_random_perdandus_prefix", K::Projectile(P::RandomArrow), FLAT, TM::BOW | TM::ATTACK),
         ("projectile_base_number_of_targets_to_pierce", K::Projectile(P::Pierces), FLAT, TM::NONE),
         ("arrow_base_number_of_targets_to_pierce", K::Projectile(P::Pierces), FLAT, TM::BOW | TM::ATTACK),
         ("base_chance_to_pierce_%", K::Projectile(P::PierceChance), PERCENT, TM::NONE),

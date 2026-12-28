@@ -154,6 +154,7 @@ export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
   active_mark?: string;
   projectile?: ProjectilePath | null;
+  /** Stored in existing workspaces, never applied as a combat modifier. */
   stolen_mods?: [string, number][];
   enemy_level?: number | null;
   enemy_armour?: number | null;
@@ -471,7 +472,6 @@ export interface UiCatalog {
   skills: UiSkillEntry[];
   bases: UiBaseItem[];
   minions: UiMinionEntry[];
-  stolen_mods?: string[];
   jewel_slots?: [number, number][];
   jewel_radii?: Record<string, [radius: number, inner: number, outer: number]>;
 }

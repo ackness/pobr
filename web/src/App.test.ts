@@ -32,12 +32,12 @@ if (isMainThread) {
   const recovery = workerData === "storage recovery";
   const withBuild = workerData === "live stats and retry";
   const links = workerData === "scenario links" ? [
-    ["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"],
+    ["calcs.tabCoverage", "missing_mana_pct"], ["calcs.attribution", "missing_life_pct"],
     ["calcs.tabCoverage", "conflux_element"], ["calcs.tabCoverage", "nearby_enemies"],
   ] as const : null;
-  const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]'].map(missing);
+  const invalid = ["", "unknown", "stolen_mods", "projectile.arrow", "missing_mana_pct&value=1", 'missing_life_pct"]'].map(missing);
   const unsupported = links ? [
-    ...links.map(([, field]) => missing(field)), ...invalid, "in_game_random_effect",
+    ...links.map(([, field]) => missing(field)), ...invalid, "in_game_random_effect", "complex_mechanic",
   ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
   let failure = false;
   localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
@@ -173,9 +173,11 @@ if (isMainThread) {
       await clickMain(en[tab]);
       if (tab === "calcs.attribution") await searchStats("missing_scenario_input");
       else {
-        await clickMain(`${en["calcs.filterLive"]} (1)`);
-        expect(queryAll("main tbody tr")).toHaveLength(1);
-        expect(document.querySelector('main a[href^="#/config"]')).toBeNull();
+        for (const filter of ["calcs.filterLive", "calcs.filterComplex"] as const) {
+          await clickMain(`${en[filter]} (1)`);
+          expect(queryAll("main tbody tr")).toHaveLength(1);
+          expect(document.querySelector('main a[href^="#/config"]')).toBeNull();
+        }
         await clickMain(`${en["calcs.filterInput"]} (${invalid.length + links.length})`);
       }
       for (const reason of invalid) expect(find("main").textContent).toContain(reason);
@@ -213,12 +215,12 @@ if (isMainThread) {
     }
     await click(toggle);
     expect(enemyTier().value).toBe("custom");
-    await settle("#/config?field=stolen_mods");
+    await settle("#/config?field=missing_mana_pct");
     const saved = stored();
     for (const locale of ["zh-CN", "zh-TW"] as const) {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);
       await app.render(locale);
-      expect(focusedLabel()).toContain(MESSAGES[locale]["var.stolen_mods"]);
+      expect(focusedLabel()).toContain(MESSAGES[locale]["var.missing_mana_pct"]);
       expect(stored()).toBe(saved);
     }
   } else if (withBuild) {

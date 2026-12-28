@@ -15,6 +15,7 @@ use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::plugins::{Cadigan, Shade};
 use crate::rules::UnsupportedEntry;
+use crate::rules_patterns::unbound_reason;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
 fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
@@ -195,6 +196,9 @@ impl PktLog for Vec<SourcePacket> {
 
 pub(crate) trait UnsupLog {
     fn log(&mut self, i: impl Into<String>, s: impl Into<String>, v: f64, r: impl Into<String>);
+    fn unbound(&mut self, source: impl Into<String>, id: &str, value: f64, fallback: &'static str) {
+        self.log(source, id, value, unbound_reason(id, fallback));
+    }
     fn log0(&mut self, i: impl Into<String>, s: impl Into<String>, r: impl Into<String>) {
         self.log(i, s, 0.0, r);
     }
@@ -634,7 +638,6 @@ pub(crate) fn resolve_build_with_pack(
     .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
     let mut buffs = Vec::new();
     ctx.resolve_active_buffs(banner_meta, &mut buffs, &gems);
-    ctx.resolve_stolen_mods();
 
     SkillInputs {
         buffs,
@@ -2113,12 +2116,8 @@ impl<'a> ResolveCtx<'a> {
                         ) {
                             return true;
                         }
-                        self.unsup.log(
-                            &instance,
-                            &s.stat_id,
-                            s.value,
-                            crate::rules_patterns::unbound_reason(&s.stat_id),
-                        );
+                        self.unsup
+                            .unbound(&instance, &s.stat_id, s.value, "unmapped_stat_id");
                         false
                     });
                     self.emit_skill(instance, set, slots, Some(PKT_PLAYER | PKT_SKILL_SRC));
@@ -2342,7 +2341,7 @@ impl<'a> ResolveCtx<'a> {
                             ) => {}
                         _ => self
                             .unsup
-                            .log(instance.clone(), id, v, "unmodeled_buff_support"),
+                            .unbound(instance.clone(), id, v, "unmodeled_buff_support"),
                     }
                 }
                 if !player.is_empty() {
@@ -2704,7 +2703,7 @@ impl<'a> ResolveCtx<'a> {
                                 | "curse_repulsion_applies_X_fragility"
                                 | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
                         ) || sid.starts_with("movement_speed_") => {}
-                        _ => u.log(inst.clone(), sid, val, "unmodeled_curse_stat"),
+                        _ => u.unbound(inst.clone(), sid, val, "unmodeled_curse_stat"),
                     }
                 } else if let Some(body) = body {
                     let sc = if (buff_scale - 1.0).abs() > 1e-9 {
@@ -2714,7 +2713,7 @@ impl<'a> ResolveCtx<'a> {
                     };
                     let grants = buff_grants(body, is_banner);
                     if grants.is_empty() {
-                        u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
+                        u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
                     }
                     slots.extend(grants.iter().map(|&dst| global_slot(dst, sc)));
                 } else if let Some(slot) = target.buff_slot(sid, val) {
@@ -2733,7 +2732,7 @@ impl<'a> ResolveCtx<'a> {
                 {
                     // Secondary ground damage belongs to this skill.
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
-                    u.log(inst.clone(), sid, val, "unmodeled_buff_stat");
+                    u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
             }
             self.emit_skill(inst, ss, slots, Some(PKT_PLAYER));
@@ -2763,39 +2762,6 @@ impl<'a> ResolveCtx<'a> {
             )];
             self.emit("active_buff:banner_resist_all".into(), dom, s, None);
         }
-    }
-
-    fn resolve_stolen_mods(&mut self) {
-        const FLAG: &str = "gain_rare_monster_mods_on_kill_ms";
-        let mut granted = false;
-        self.out.packets.retain_mut(|packet| {
-            let Some(i) = packet
-                .slots
-                .iter()
-                .position(|s| s.stat_id == FLAG && s.value == 1.)
-            else {
-                return true;
-            };
-            packet.slots.remove(i);
-            let source = &packet.instance_id.0;
-            match &self.out.scenario.stolen_mods {
-                None => self
-                    .unsup
-                    .log(source, FLAG, 1., "missing_scenario_input:stolen_mods"),
-                Some(_) if granted => {
-                    self.unsup
-                        .log(source, FLAG, 1., "duplicate_stolen_mod_source")
-                }
-                Some(observed) => {
-                    granted = true;
-                    match crate::plugins::stolen_mods(observed, self.pack) {
-                        Ok(stats) => packet.slots.extend(stats),
-                        Err((id, reason)) => self.unsup.log0(source, id, reason),
-                    }
-                }
-            }
-            !packet.slots.is_empty()
-        });
     }
 
     fn resolve_monster_level(&mut self, level: u16) {

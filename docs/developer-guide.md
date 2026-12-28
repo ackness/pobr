@@ -125,11 +125,11 @@ Set `scenario.vars.expended_charm_slot` to an equipped charm slot (1–6) to tes
 
 ### Observed events and minions
 
-To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false,"arrow":"diamond"}`. The optional arrow requires Cadiro’s Gambit. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
+To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
 
-To model rare kills, supply `scenario.stolen_mods` as pairs of player modifier ID and elapsed seconds, for example `[["PlayerMonsterDamageGainedAsFire1", 3]]`. Use `[]` for no active effects. The item must be present. Repeated active IDs, invalid elapsed times and unknown active IDs invalidate the observation. The UI catalog lists direct fixed grants. Individual stats still go through normal binding and coverage checks.
+Shared missing inputs use `missing_scenario_input:<field>`. Only offer an input for this reason. Unknown live rolls (`in_game_random_effect`) and deferred event sequences (`complex_mechanic`) stay in the coverage gate. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 

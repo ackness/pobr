@@ -83,12 +83,7 @@ impl super::ModView<'_> {
         } else {
             kind
         };
-        let blunt = tags.matches(T::STUN, T::NONE)
-            && self.snap.impact.blunt
-            && !ctx.matches(T::MINION, T::NONE);
-        let extra = if blunt {
-            600.
-        } else if kind == T::ELECTROCUTE {
+        let extra = if kind == T::ELECTROCUTE {
             self.snap.mark.electrocute
         } else {
             0.

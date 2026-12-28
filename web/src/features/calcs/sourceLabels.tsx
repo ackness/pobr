@@ -6,7 +6,8 @@ import { scenarioFieldLabel } from "../scenario/fields";
 import { inspectSources, type Source } from "./attribution";
 
 const REASON_LABELS: Record<string, [string, string, string]> = {
-  in_game_random_effect: ["Random in-game effect not simulated", "暂不支持模拟游戏内随机效果", "暫不支援模擬遊戲內隨機效果"],
+  in_game_random_effect: ["Cannot model an unknown in-game roll", "无法建模，游戏内随机结果未知", "無法建模，遊戲內隨機結果未知"],
+  complex_mechanic: ["Complex to model, requires combat history", "比较复杂的建模，需追踪战斗过程", "較複雜的建模，需追蹤戰鬥過程"],
   unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
   ambiguous_affinity_tags: ["Item tags cannot confirm the next Affinity tier", "装备标签不足以确认下一档亲和", "裝備標籤不足以確認下一階親和"],
   missing_affinity_selection: ["Reimport to recover the Affinity selection", "请重新导入以恢复亲和选择", "請重新匯入以還原親和選擇"],

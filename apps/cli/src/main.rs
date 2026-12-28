@@ -232,7 +232,11 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
             );
         }
         let mut out = format!("complete: {}\nunsupported: {unsupported}\n", rep.complete);
-        for reason in ["missing_scenario_input", "in_game_random_effect"] {
+        for reason in [
+            "missing_scenario_input",
+            "in_game_random_effect",
+            "complex_mechanic",
+        ] {
             let count = gate
                 .unsupported
                 .iter()

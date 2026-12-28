@@ -4,9 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::resolve::global_slot;
+use crate::GamePack;
 use crate::rules::PluginId;
-use crate::{GamePack, StatSlot};
 mod actions;
 pub(crate) mod archon;
 pub(crate) mod companions;
@@ -148,34 +147,4 @@ fn dark_effigy_target_count(input: &PostHitInput<'_>) -> PostHitDelta {
     PostHitDelta {
         projectile_count_override: Some(active.len() as u32),
     }
-}
-
-/// Resolve only the observed player version of a rare modifier. Its magnitude can
-/// differ from the monster version. The CSD gives a fixed 60 seconds, not the flag value.
-pub(crate) fn stolen_mods<'a>(
-    observed: &'a [(String, f64)],
-    pack: &GamePack,
-) -> Result<Vec<StatSlot>, (&'a str, &'static str)> {
-    let mut active = BTreeSet::new();
-    let mut grants = Vec::new();
-    for (id, age) in observed {
-        if !age.is_finite() || *age < 0. {
-            return Err((id, "invalid_elapsed_seconds"));
-        }
-        if *age >= 60. {
-            continue;
-        }
-        let Some(row) = pack.native_mod(id).filter(|m| m.is_stolen_modifier()) else {
-            return Err((id, "unknown_stolen_modifier"));
-        };
-        if !active.insert(id) {
-            return Err((id, "duplicate_stolen_modifier"));
-        }
-        grants.extend(
-            row.stats
-                .iter()
-                .map(|s| global_slot(&s.stat_id, f64::from(s.min))),
-        );
-    }
-    Ok(grants)
 }

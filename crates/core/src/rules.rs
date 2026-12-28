@@ -922,7 +922,6 @@ pub enum ProjectileStat {
     AfterChain,
     TerrainChance,
     CannotChain,
-    RandomArrow,
 }
 
 /// Orthogonal modifier keys with explicit units and target contexts.
@@ -1753,17 +1752,11 @@ impl BindingRegistry {
             if let Some(key) = self.required.get(&slot.stat_id)
                 && !has_input(key)
             {
-                gate.unsupported
-                    .log(id.0.clone(), &slot.stat_id, slot.value, key.missing());
+                u.log(id.0.clone(), &slot.stat_id, slot.value, key.missing());
             } else if let Some(ops) = self.single_ops(&slot.stat_id) {
                 emit(&ops, vec![slot.clone()]);
             } else {
-                gate.unsupported.log(
-                    id.0.clone(),
-                    &slot.stat_id,
-                    slot.value,
-                    crate::rules_patterns::unbound_reason(&slot.stat_id),
-                );
+                u.unbound(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");
             }
         }
         (effects, gate)

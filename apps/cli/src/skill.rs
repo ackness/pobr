@@ -59,7 +59,8 @@ pobr calc -b @build.json --metrics max_life,max_mana --csv
 CSV includes complete and counts of unsupported and ambiguous inputs for each metric.
 Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
 Inspect coverage_gate.unsupported[].reason. Set missing_scenario_input fields in scenario.
-in_game_random_effect means a live outcome is unavailable. Neither counts as modeled.
+in_game_random_effect and complex_mechanic exclude unknown rolls and event sequences.
+These are not configuration requests. Their other modifiers still count.
 "#),
     ("explore", "Use what-if for deltas, verify for a pass/fail check and ablate for per-source impact.
 None changes the baseline.

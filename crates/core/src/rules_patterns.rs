@@ -11,25 +11,26 @@ use crate::rules::{
 };
 use crate::rules_items::{INC, m};
 
-/// These outcomes belong to a live encounter. A roll or its index cannot identify the grant.
-pub(crate) fn unbound_reason(id: &str) -> &'static str {
+/// Classify only unresolved effects. A known probability or a fixed grant can
+/// still have a normal binding, regardless of the item that supplied it.
+pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
     if id.starts_with("local_unique_jewel_alternate_tree_") {
         "unmodeled_alternate_tree"
-    } else if id.starts_with("support_randomise_")
-        || id.starts_with("headhunter_corruption_mod_index_X_into_random_")
-        || matches!(
-            id,
-            "local_gain_shrine_buff_every_10_seconds"
-                | "local_gain_shrine_buff_on_kill"
-                | "honourbound_blade_gain_shrine_buff_for_x_seconds_when_honourbound"
-                | "randomly_possessed_every_x_ms"
-                | "tamed_beasts_randomly_possessed_every_x_ms"
-                | "link_skills_grant_random_linked_minion_rare_monster_mods_on_kill_centiseconds"
-        )
+    } else if id.contains("rare_monster_mods_on_kill")
+        || id.contains("gain_shrine_buff_")
+        || id.contains("randomly_possessed_")
+        || id
+            .split('_')
+            .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
+    } else if id.contains("_triggers_")
+        || (id.starts_with("trigger_") || id.contains("_trigger_"))
+            && (id.contains("_on_") || id.contains("_when_") || id.contains("_after_"))
+    {
+        "complex_mechanic"
     } else {
-        "unmapped_stat_id"
+        fallback
     }
 }
 

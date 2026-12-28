@@ -456,7 +456,7 @@ impl super::ModView<'_> {
             .filter(|&n| n > 0.)
             .map(|n| (rating / n).floor())
             .sum();
-        let base = 100. + hand.crit_mult + if s.impact.diamond { 60. } else { 0. };
+        let base = 100. + hand.crit_mult;
         let (flat, inc, more, _) = self.agg(K::CritMult, ctx);
         let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
         (hit, 1. + bonus.max(0.) / 100.)

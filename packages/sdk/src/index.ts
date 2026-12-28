@@ -204,6 +204,7 @@ export interface SourceSlot {
 
 export const ARROWS = ["crescendo", "splinter", "reversing", "diamond", "covetous", "blunt"] as const;
 export interface ProjectilePath {
+  /** Saved observations round-trip, but never alter calculated damage. */
   arrow?: (typeof ARROWS)[number] | null;
   pierced?: number;
   chained?: number;

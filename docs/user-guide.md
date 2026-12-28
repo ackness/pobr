@@ -40,11 +40,12 @@ The preview implements part of the PoE2 ruleset. An import can succeed while lea
 
 Use **Calcs → Coverage Ledger** to see what can change the result.
 
-- **Needs input** links to the missing field in **Config**. Enter the observed value or leave it unresolved. For Headhunter, an empty list means no stolen effects are active.
-- **In-game rolls** covers random outcomes such as shrine buffs or possession that the engine cannot simulate. Both categories leave the result incomplete.
+- **Needs input** links to a shared combat setting, such as current mana.
+- **Cannot model** covers unknown random outcomes such as Headhunter’s stolen modifiers, random shrine buffs and Cadiro’s arrow prefixes.
+- **Complex to model** covers effects that require a sequence of combat events, such as a secondary skill triggered by another hit.
 - **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
 
-The CLI reports these cases as `missing_scenario_input:<field>` and `in_game_random_effect` in `coverage_gate.unsupported`. **Attribution** also links to the missing fields.
+Effects marked **Cannot model** or **Complex to model** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item and marks the result incomplete. The CLI identifies missing inputs, unknown rolls and complex effects as `missing_scenario_input:<field>`, `in_game_random_effect` and `complex_mechanic` in `coverage_gate.unsupported`.
 
 ## Edit and compare
 
@@ -241,8 +242,6 @@ In **Config**, enter Frost Bomb pulses after the initial application (0 for the 
 
 **Projectile path** in **Config** describes one impact. Leave it unspecified if the route is unknown. To inspect the first hit, choose **Set previous hits** with zero prior pierces and chains. Set the fork and terrain switches only for events that already occurred. A regular chain requires a valid next target. The calculator rejects paths blocked by guaranteed piercing or forking. Extra projectiles change the launch count without assuming simultaneous hits on one enemy. For Sione’s Temper, enter Wildshards at the roll. A successful volley adds eight projectiles and spends every shard. Lightning Rod shares the beam’s chain budget. Its actual activations depend on the rods in range.
 
-For Cadiro’s Gambit, select one observed arrow. In patch 1.0, Crescendo adds six chains and Diamond rolls critical hit chance twice, keeping the better roll. Neither the distribution of arrow types nor damage from possible return hits is assumed. The coverage report links directly to the missing selection.
-
 Weapon bonuses to critical damage change the base. Percentage increases apply to that base together. Dual-wield critical chance and multiplier show the mean across hands. Each hand still deals its own damage. Forced Outcome rerolls a nonzero critical chance, losing a share of the original critical bonus on each failure. A roll with no remaining bonus still triggers critical effects. Each outcome is mitigated before averaging. A ban on rerolls also disables lucky critical chance. Culling Strike adjusts combined DPS for the part of the target’s life the hit can skip. For Culling Strike II, enter the seconds since the supported skill last culled. Its threshold bonus expires at 20 seconds.
 
 A chance to gain Arcane Surge on a critical hit is shown separately. Select **Arcane Surge** after the buff triggers. Its increased cast speed also counts when a support transfers cast speed increases to projectile speed. **Triggered a skill recently** refers to a previous event and does not set a sustained trigger rate.
@@ -308,8 +307,6 @@ Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. A Pin or
 **Decay** is a resource on the target. **Calcs** separates the selected skill’s Decay per hit or per second from Chaos damage over time. For a sustained consumer, enter **Decay per second from other sources** or select **Enemy always has Decay**. The extra damage applies for the fraction of consumption covered, capped at 100%. This estimate assumes one consumer on one target.
 
 ### Conditional effects and remnants
-
-With a rare-modifier stealing item equipped, set **Stolen rare modifiers** in **Config**. Choose the modifiers actually gained and enter seconds since each kill, or select **No active modifiers**. Leaving this unspecified keeps the effect unresolved. Use the player version of a modifier, which can differ from its monster counterpart. Effects expire at 60 seconds. Scripted effects and auras are excluded.
 
 For Demon Form, leave **Demonflame stacks** blank for the ten-stack preview, or enter 0 when first transforming. The same stack limit applies to spell damage and life loss. **Net life per second** includes passive recovery and ongoing losses, excluding hits and one-time recovery. The cooldown begins when the form ends. For a linked skill that grants Guard to nearby allies, enable **Ally in your Presence** to see how much each ally receives. This leaves your own Guard unchanged.
 
