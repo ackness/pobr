@@ -12,7 +12,8 @@ pub(crate) const SCOPES: [(&str, T); 5] = [
 ];
 
 pub(crate) fn tags(types: &[String]) -> T {
-    let mut mask = T::NONE;
+    // Only the reserving skill supplies these tags, never the active weapon or its linked hit.
+    let mut mask = crate::calc::skill_types_to_mask(types);
     if has_ci(types, "Persistent") && has_ci(types, "Buff") {
         mask |= T::PERSISTENT_BUFF;
     }

@@ -3753,6 +3753,8 @@ fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
             ("reservation_efficiency_+%_of_herald_skills", 40.),
             ("reservation_efficiency_+%_of_companion_skills", 50.),
             ("reservation_efficiency_+%_of_meta_skills", 60.),
+            ("totem_reservation_efficiency_+%", 15.),
+            ("curse_aura_skills_reservation_efficiency_+%", 25.),
         ],
     );
     for (types, efficiency) in [
@@ -3762,6 +3764,10 @@ fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
         ("Aura Meta", 200.),
         ("Triggered", 110.),
         ("Aura Minion", 150.),
+        ("SummonsTotem", 125.),
+        ("Totemable", 110.),
+        ("AppliesCurse Aura", 165.),
+        ("AppliesCurse", 110.),
     ] {
         b.active_skill_types = types.split_whitespace().map(str::to_owned).collect();
         assert_values(b.clone(), [(ReservationEfficiency, efficiency, 1e-6)]);
@@ -3820,6 +3826,13 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
         approx(r.metrics[&ReservationEfficiency], efficiency);
         approx(r.metrics[&LifeBeforeHit], available);
     }
+    let mana = "base_mana_reservation_efficiency_+%";
+    let mut group = b.clone();
+    add_stat(&mut group, "mana", mana, 10.);
+    let r = eval_pack(&pack, group, &[LifeBeforeHit, ReservationEfficiency]);
+    assert_rejected_stat(&r, "unexecuted_mod_key", mana);
+    approx(r.metrics[&ReservationEfficiency], 110.);
+    approx(r.metrics[&LifeBeforeHit], 820.);
     b.allocated_passives.push(15044);
     let plan = run(&b);
     approx(plan.metrics[&ReservationEfficiency], 110.);

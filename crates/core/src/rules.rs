@@ -1192,6 +1192,7 @@ pub enum ModKey {
 impl ModKey {
     pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         if matches!(self, Self::Unmodeled)
+            || (self == Self::ReservationEfficiency && req.matches(TagMask::MANA, TagMask::NONE))
             || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
