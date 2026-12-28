@@ -344,7 +344,12 @@ pub(super) fn compute_ailments_dot(
         (p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
-    let poison_cap = (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
+    let cannot_poison = flag(FlagId::CannotPoison);
+    let necrotic = flag(FlagId::NecroticPoison);
+    // Gas clouds share a single Necrotic Poison, independent of the ordinary limit.
+    let gas = build.deals_no_hit_damage
+        && crate::resolve::has_ci(&build.active_skill_types, "CreatesGasCloud");
+    let limit = (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
         .floor()
         .max(1.);
     let duration =
@@ -460,13 +465,16 @@ pub(super) fn compute_ailments_dot(
             hit_bld = hit_bld.max(dps * hb_ch);
         }
         let psn_hit = contribution(TagMask::POISON, h.hit.damaging_hit);
-        let hp_ch = if psn_crit && crit_on_hit > 0.0 {
+        let hp_ch = if build.deals_no_hit_damage {
+            1.
+        } else if psn_crit && crit_on_hit > 0.0 {
             (hp_base + crit_on_hit * (1.0 - hp_base)).clamp(0.0, 1.0)
         } else {
             hp_base
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
-        let hand_psn = if no_chaos || no_dot || hand_aps <= 0.0 {
+        let uncapped = !gas && (necrotic || h.ignore_poison_cap);
+        let hand_psn = if cannot_poison || no_chaos || no_dot || hand_aps <= 0.0 {
             0.0
         } else if h.base_poison_dps > 0.0 {
             h.base_poison_dps
@@ -477,6 +485,13 @@ pub(super) fn compute_ailments_dot(
             poison_per_application =
                 poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
             let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
+            let poison_cap = if gas {
+                1.
+            } else if uncapped {
+                applications
+            } else {
+                limit
+            };
             let source = if build.scenario.apply_crit_average {
                 let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
                 // Keep the existing uniform approximation anchored at the Lucky mean.
@@ -503,7 +518,7 @@ pub(super) fn compute_ailments_dot(
             0.0
         };
         if hand_psn > 0.0 {
-            if h.ignore_poison_cap {
+            if uncapped {
                 psn_uncapped += hand_psn;
             } else {
                 psn_cap_best = psn_cap_best.max(hand_psn);
@@ -597,7 +612,7 @@ pub(super) fn compute_ailments_dot(
         bleed_dps: hit_bld,
         bleed_chance: if cannot_bleed { 0.0 } else { eff_bleed_ch },
         poison_dps: psn_cap_best + psn_uncapped,
-        poison_chance: eff_poison_ch,
+        poison_chance: if cannot_poison { 0. } else { eff_poison_ch },
         poison_per_application,
         poison_duration: poison_base,
         shock_effect: shk_eff,

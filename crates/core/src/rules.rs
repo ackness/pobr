@@ -809,6 +809,8 @@ pub enum FlagId {
     CannotIgnite,
     CannotShock,
     CannotBleed,
+    CannotPoison,
+    NecroticPoison,
     CrossbowNoAmmo,
     GiantsBlood,
     UnwaveringStance,

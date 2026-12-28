@@ -776,6 +776,8 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     let guaranteed = [
         ("modifiers_to_maximum_fire_resistance_apply_to_maximum_cold_and_lightning_resistance", K::ShareMaxResist, TM::FIRE, None),
         ("global_knockback", K::OnHitChance, TM::KNOCKBACK, None),
+        ("global_bleed_on_hit", K::AilmentChance, TM::BLEED, None),
+        ("global_poison_on_hit", K::AilmentChance, TM::POISON, None),
         ("apply_exposure_on_hit_while_ruby_emerald_socketed", K::OnHitChance, TM::EXPOSURE, Some(C::HasRubyEmerald)),
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::OnHitChance, TM::DEBILITATE, Some(C::HasEmeraldSapphire)),
         ("apply_blind_on_hit_while_ruby_sapphire_socketed", K::OnHitChance, TM::BLIND, Some(C::HasRubySapphire)),

@@ -503,6 +503,61 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
 }
 
 #[test]
+fn poison_sources_distinguish_hits_gas_and_spread() {
+    let b = weapon_build(
+        100.,
+        &[
+            ("global_bleed_on_hit", 1.),
+            ("global_poison_on_hit", 1.),
+            ("poisons_you_inflict_can_stack_infintely", 1.),
+        ],
+    );
+    assert_values(
+        b,
+        [
+            (BleedChance, 1., 1e-6),
+            (PoisonChance, 1., 1e-6),
+            (PoisonDps, 80., 1e-6),
+        ],
+    );
+    let Some(pack) = load_pack() else { return };
+    let part = |id, index, mods: &[(&str, f64)]| {
+        let mut b = weapon_build(100., mods);
+        b.skill_level = Some(level_20(id));
+        b.skill_set_index = index;
+        eval_pack(&pack, b, ALL_METRICS)
+    };
+    let extra = [("number_of_additional_poison_stacks", 2.)];
+    for (id, damage, stacks) in [
+        ("GasArrowPlayer", 779., 1.),
+        ("AcidicConcoctionPlayer", 320. * 6.53, 1.),
+        ("PoisonBurstArrowPlayer", 274., 3.),
+    ] {
+        let r = part(id, 1, &extra);
+        approx(r.metrics[&PoisonDps], damage * 0.2 * stacks);
+        approx(r.metrics[&CombinedDps], r.metrics[&PoisonDps]);
+        approx(r.skill_use["poison_active_stacks"], stacks);
+    }
+    let knives = "PestilentVolleyPlayer";
+    for index in [0, 1, 3] {
+        let r = part(
+            knives,
+            index,
+            &[POISON_ON_HIT, ("poison_on_critical_strike", 1.)],
+        );
+        approx(r.metrics[&PoisonChance], 0.);
+        approx(r.metrics[&PoisonDps], 0.);
+    }
+    let spread = part(knives, 2, &[]);
+    common::assert_rejected_stat(
+        &spread,
+        "complex_mechanic",
+        "display_fake_attack_hit_gas_poison",
+    );
+    approx(spread.metrics[&CombinedDps], 0.);
+}
+
+#[test]
 fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
     use pobr_core::ScenarioVar::{PoisonStacksOnEnemy, PoisonStacksOnSelf};
     let mut b = weapon_build(

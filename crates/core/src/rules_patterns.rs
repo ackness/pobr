@@ -32,14 +32,16 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
 
 fn requires_history(id: &str) -> bool {
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
-        || id.contains("_per_second_ever_");
+        || id.contains("_per_second_ever_")
+        || id.ends_with("_to_reapply_on_expiry");
     let previous_hits = id.ends_with("_youve_been_hit_with_recently")
         || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
         || id.ends_with("_lost_to_enemy_hits")
         || id.ends_with("_damage_blocked_on_block");
-    let spent_resources =
-        id.ends_with("_when_flask_effect_ends") || id.ends_with("_to_activate_expended_charms");
+    let spent_resources = id.ends_with("_when_flask_effect_ends")
+        || id.ends_with("_to_activate_expended_charms")
+        || id.contains("_per_active_") && id.ends_with("_consumed");
     let triggered = id.contains("_triggers_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()
         || id.contains("_triggered_on_")

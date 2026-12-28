@@ -1581,11 +1581,24 @@ impl<'a> ResolveCtx<'a> {
         const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
         let weapon_ms = skill_stat(ATTACK_MS);
         let mh = MAIN_HAND_UNARMED_STATS.map(skill_stat);
-        let fake_hit_poison = selected_set.is_some_and(|s| {
-            s.implicit_stats.iter().any(|k| {
-                k == "display_fake_attack_hit_poison" || k == "display_fake_attack_hit_gas_poison"
-            })
-        });
+        const GAS: &str = "display_fake_attack_hit_gas_poison";
+        const BURST: &str = "display_fake_attack_hit_poison";
+        let emits = |id| selected_set.is_some_and(|s| has_ci(&s.implicit_stats, id));
+        let fake_hit_poison = emits(GAS) || emits(BURST);
+        // A cloud that removes its owner's poison prohibition to spread an existing
+        // poison has no independent damage roll. Its source cannot be inferred.
+        let spread = emits(GAS)
+            && rec.base_multiplier == Some(0)
+            && selected_set.is_some_and(|s| has_ci(&s.ignored_stats, "cannot_poison"))
+            && owner.is_some_and(|s| has_ci(&s.implicit_stats, "cannot_poison"));
+        if spread {
+            u.log(
+                format!("active_skill:{eid}:{level}"),
+                GAS,
+                1.,
+                "complex_mechanic",
+            );
+        }
         // An empty multiplier also encodes a normal 100% attack. Only borrow
         // weapon damage with a hit type or a real multiplier on the selected row.
         let non_hit = rec.base_multiplier.unwrap_or(0) == 0
@@ -1605,7 +1618,8 @@ impl<'a> ResolveCtx<'a> {
                 base_cast_rate: rate_from_ms(rec.cast_time_ms),
                 base_crit_pct: rec.spell_crit_pct(pack),
             });
-        } else if ((non_hit || is_no_dmg_set(selected_set)) && !fake_hit_poison)
+        } else if spread
+            || ((non_hit || is_no_dmg_set(selected_set)) && !fake_hit_poison)
             || skill_stat("base_chaos_damage_to_deal_per_minute") > 0.
             || skill_stat("base_decay_to_inflict_per_minute") > 0.
         {
@@ -1614,9 +1628,7 @@ impl<'a> ResolveCtx<'a> {
                 out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
             }
         } else {
-            if is_no_dmg_set(selected_set) && fake_hit_poison {
-                out.deals_no_hit_damage = true;
-            }
+            out.deals_no_hit_damage = fake_hit_poison;
             match attack_multiplier {
                 Some(mult) => out.skill_base_multiplier = Some(mult),
                 None => {
@@ -1810,18 +1822,14 @@ impl<'a> ResolveCtx<'a> {
             {
                 slots.retain(|s| s.stat_id != "additional_all_attributes");
             }
-            // Skills with an inherent poison burst set (e.g. Poisonburst Arrow / Gas Arrow) always poison on hit.
+            // A burst can accompany the arrow. A gas cloud has its own damage row.
             let poison_set = if fake_hit_poison {
-                Some(set)
+                (!spread).then_some(set)
             } else {
                 (set_i == 0)
                     .then(|| pack.skill_set(eid, 1))
                     .flatten()
-                    .filter(|sec| {
-                        sec.implicit_stats
-                            .iter()
-                            .any(|k| k == "display_fake_attack_hit_poison")
-                    })
+                    .filter(|s| has_ci(&s.implicit_stats, BURST))
             };
             if let Some(psec) = poison_set {
                 out.skill_can_poison = true;

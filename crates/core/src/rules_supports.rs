@@ -501,6 +501,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("never_shock", F::CannotShock),
         ("lightning_damage_cannot_shock", F::CannotShock),
         ("cannot_cause_bleeding", F::CannotBleed),
+        ("cannot_poison", F::CannotPoison),
+        ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),
         ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
