@@ -18,6 +18,80 @@ import {
 } from "./catalog";
 import type { UiCatalog } from "./types";
 import { registerArtLocaleEntries, resolveItemSprite, type ArtManifest } from "../lib/artAtlas";
+import { indexItemHelp, itemTerms } from "./itemHelp";
+
+test("item links survive rolls, aliases and locale fallback without guessing unmarked words", () => {
+  const fire = { term: "Fire damage", definition: "Fire" };
+  const shock = { term: "Shock", definition: "Lightning ailment" };
+  const en = indexItemHelp({
+    keywords: { Fire: fire, Shock: shock },
+    csd: [{ branches: [
+      { template: "{0}% increased [Fire] Damage against [Shock|Shocked] enemies" },
+      { template: "[Fire|Element] damage" },
+      { template: "[Cold|Element] damage" },
+    ] }],
+  })!;
+  const cn = indexItemHelp({
+    keywords: { Shock: { term: "感电", definition: "闪电异常" } },
+    csd: [{ branches: [{ template: "对[Shock|感电]敌人的[Fire|火焰]伤害提高 {0}%" }] }],
+  })!;
+  const line = "+(5-12)% increased Fire Damage against Shocked enemies";
+  const terms = itemTerms(line, line, [en]);
+  expect(terms.map(({ start, end }) => line.slice(start, end))).toEqual(["Fire", "Shocked"]);
+  const label = "对感电敌人的火焰伤害提高 10%";
+  expect(itemTerms(label, line, [cn, en]).map((v) => v.term)).toEqual(["感电", fire.term]);
+  expect(itemTerms("Element damage", "Element damage", [en])).toEqual([]);
+  expect(itemTerms("Element damage", "[Fire|Element] damage", [en])[0]).toMatchObject(fire);
+  expect(itemTerms("Element damage", "[fire|Element] damage", [en])[0]).toMatchObject(fire);
+  expect(itemTerms("Shock", "Shock", [en])).toEqual([]);
+  expect(indexItemHelp({})).toBeUndefined();
+});
+
+test("item links track repeated words and rolls inside links using the client's marked position", () => {
+  const keyword = { term: "Attack", definition: "Effect" };
+  const index = indexItemHelp({
+    keywords: { Attack: keyword, Limit: keyword },
+    csd: [{ branches: [
+      { template: "双手武器攻击的[Attack|攻击]速度提高 {0}%" },
+      { template: "[Limit|允许的前缀 {0:+d}]" },
+      { template: "{0} to [Attack]" },
+      { template: "1 to [Attack|Attack]" },
+      { template: "[Attack] Speed" },
+      { template: "[Attack|Attack Speed]" },
+      { template: "[Attack|攻击]速度提高 {0}%" },
+    ] }],
+  })!;
+  for (const [line, word] of [
+    ["双手武器攻击的攻击速度提高 12%", "攻击"],
+    ["允许的前缀 +2", "允许的前缀 +2"],
+    ["+(2-18) to Attack", "Attack"],
+    ["Attack Speed", "Attack Speed"],
+    ["Bonded: Attack Speed", "Attack Speed"],
+    ["Small Passive Skills in Radius also grant Attack Speed", "Attack Speed"],
+    ["范围内的小型天赋额外赋予：攻击速度提高 4%", "攻击"],
+  ]) {
+    const [link] = itemTerms(line, line, [index]);
+    expect(link.start).toBe(line.lastIndexOf(word));
+    expect(line.slice(link.start, link.end)).toBe(word);
+  }
+});
+
+test("an affinity uses its own equipment tier list even when the client has a skill with the same term", () => {
+  const choice = { labels: ["獲得高階雷鳴親和", "獲得高階雷霆親和"], tag: "lightning", bonuses: ["one", "two"] };
+  const index = indexItemHelp({
+    keywords: {
+      Affinity: { term: "親和", definition: "Skill" },
+      AffinityModifier: { term: "詞綴", definition: "Equipment" },
+    },
+    affinity_bonuses: [choice],
+  })!;
+  for (const text of ["獲得 高階雷鳴親和", "獲得高階雷霆親和"]) {
+    const [term] = itemTerms(text, text, [index]);
+    expect(term.definition).toBe("Equipment");
+    expect(term.affinity).toBe(choice);
+    expect(text.slice(term.start, term.end)).toBe(term.term);
+  }
+});
 
 const hammerId = "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame";
 const supportBaseId = "Metadata/Items/Gems/SupportGemControlledDestruction";
@@ -181,6 +255,7 @@ describe("catalog index, RPN, and localization", () => {
           "Ultimate Life Flask": "终极生命药剂",
           "of the Abundant": "充足之",
           "Iron Reflexes": "霸体",
+          "Abyssal Apparition": "深渊幻象",
         },
         monsters: {},
         support_texts: {},
@@ -194,6 +269,9 @@ describe("catalog index, RPN, and localization", () => {
     };
     expect(translateModLine("2 to 9 damage", "zh-CN", disp)).toBe("9 至 2 伤害");
     expect(translateModLine("12 to Mana", "zh-CN", disp)).toBe("魔力 +12");
+    const grant = "Grants Skill: <underline>{Abyssal Apparition}";
+    expect(translateModLine(grant, "zh-CN", disp)).toBe("赋予技能：深渊幻象");
+    expect(translateModLine(grant, "en", disp)).toBe("Grants Skill: Abyssal Apparition");
     expect(
       translateDisplayName("Seething Ultimate Life Flask of the Abundant", "zh-CN", disp),
     ).toBe("充足之沸腾的终极生命药剂");

@@ -838,6 +838,9 @@ export const messages = {
     "屬性天賦選擇（共 {count} 個，每個 +5）",
   ],
   "tree.jewelSelect": ["Allocated Jewel Sockets", "已分配珠宝孔", "已配置珠寶孔"],
+  "items.affinityTag": ["Modifier tag · {tag}", "词缀标签 · {tag}", "詞綴標籤 · {tag}"],
+  "items.affinityFirst": ["{count} item", "{count} 件", "{count} 件"],
+  "items.affinityTier": ["{count} items", "{count} 件", "{count} 件"],
   "tree.pathPoints": ["+{count} pts", "+{count} 点", "+{count} 點"],
   "tree.jewelSocketTitle": ["Jewel Socket #{id}", "珠宝插槽 #{id}", "珠寶插槽 #{id}"],
   "tree.jewelPasteHint": [

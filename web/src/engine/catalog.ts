@@ -1,5 +1,6 @@
 import type { Locale } from "../i18n/types";
-import { cleanPoeMarkup } from "./format";
+import { cleanPoeMarkup, NUM_OR_RANGE_RE, RADIUS_GRANT_PREFIX } from "./format";
+import { indexItemHelp, type ItemHelpSource } from "./itemHelp";
 import type {
   LineDecode,
   UiBaseItem,
@@ -9,11 +10,15 @@ import type {
   UiSkillEntry,
 } from "./types";
 
-interface LocaleNamesPack {
+interface LocaleNames {
   base_items?: Record<string, string>;
   passives?: Record<string, string>;
   active_skills?: Record<string, string>;
   ascendancies?: Record<string, string>;
+}
+
+interface LocaleNamesPack extends LocaleNames {
+  itemHelp?: ReturnType<typeof indexItemHelp>;
 }
 
 export interface DisplayLocalePack {
@@ -166,8 +171,10 @@ const sockets = asset("socketables", (data: { items: SocketableItem[] }) => data
 export const loadSocketables = async () => (await sockets()) ?? [];
 
 function names(lang: Locale) {
-  return asset(`locale-${lang}`, ({ base_items, passives, active_skills, ascendancies }: LocaleNamesPack) =>
-    ({ base_items, passives, active_skills, ascendancies }));
+  return asset(`locale-${lang}`, (pack: LocaleNames & ItemHelpSource) => {
+    const { base_items, passives, active_skills, ascendancies } = pack;
+    return { base_items, passives, active_skills, ascendancies, itemHelp: indexItemHelp(pack) };
+  });
 }
 
 const namePacks = { en: names("en"), "zh-CN": names("zh-CN"), "zh-TW": names("zh-TW") };
@@ -268,7 +275,7 @@ export function pickSocketableEffect(
   return null;
 }
 
-function localeFallbackOrder(locale: Locale): Locale[] {
+export function localeFallbackOrder(locale: Locale): Locale[] {
   if (locale === "zh-CN") return ["zh-CN", "zh-TW", "en"];
   if (locale === "zh-TW") return ["zh-TW", "en"];
   return ["en"];
@@ -277,7 +284,7 @@ function localeFallbackOrder(locale: Locale): Locale[] {
 function pickLocalized(
   locale: Locale,
   maps: LocaleNameMaps,
-  section: keyof LocaleNamesPack,
+  section: keyof LocaleNames,
   key: string | undefined,
   fallback: string,
 ): string {
@@ -452,8 +459,6 @@ export function translateSupportText(
   return cleanFb;
 }
 
-const NUM_OR_RANGE_RE = /[+-]?\(\s*[+-]?\d+(?:\.\d+)?\s*-\s*[+-]?\d+(?:\.\d+)?\s*\)|[+-]?\d+(?:\.\d+)?/g;
-
 /**
  * Translates an English PoE2 item mod line or passive stat line into official `zh-CN` / `zh-TW`
  * using the compiled skeleton template table while preserving exact roll values & `(min-max)` ranges.
@@ -501,8 +506,8 @@ export function translateModLine(
       ? `${ks} 範圍內的天賦無需連接即可配置`
       : `${ks} 范围内的天赋无需连接即可配置`;
   }
-  const radiusGrantMatch = /^(Notable|Small) Passive Skills in Radius also grant (.+)$/i.exec(clean);
-  if (radiusGrantMatch) {
+  const radiusGrantMatch = RADIUS_GRANT_PREFIX.exec(clean);
+  if (radiusGrantMatch?.[1]) {
     const kindZh =
       radiusGrantMatch[1]!.toLowerCase() === "notable"
         ? locale === "zh-TW"
@@ -511,7 +516,7 @@ export function translateModLine(
         : locale === "zh-TW"
           ? "小型天賦"
           : "小型天赋";
-    const inner = translateModLine(radiusGrantMatch[2]!.trim(), locale, packs);
+    const inner = translateModLine(clean.slice(radiusGrantMatch[0].length), locale, packs);
     return locale === "zh-TW"
       ? `範圍內的${kindZh}額外賦予：${inner}`
       : `范围内的${kindZh}额外赋予：${inner}`;

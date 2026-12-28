@@ -12,6 +12,7 @@ import {
   loadLocaleNames,
   loadSocketables,
   loadUiCatalog,
+  localeFallbackOrder,
   localizeMinionName,
   translateDisplayName,
   translateModLine,
@@ -73,6 +74,9 @@ export function useCatalog(locale: Locale, className = "") {
       displayBaseName(catalog?.baseById.get(baseId), baseId, locale, localeNames),
     [catalog, locale, localeNames],
   );
+  const itemHelp = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
+    localeNames[lang].itemHelp ?? [],
+  ), [localeNames, locale]);
   const localizeSkill = useCallback(
     (effectId: string) =>
       displaySkillName(catalog?.skillById.get(effectId), effectId, locale, localeNames),
@@ -111,6 +115,7 @@ export function useCatalog(locale: Locale, className = "") {
     catalog,
     localeNames,
     displayPacks,
+    itemHelp,
     craftMods,
     socketables,
     localizeBase,
