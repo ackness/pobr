@@ -27,7 +27,7 @@ export function CliInstall() {
           {t("cli.install")}
         </h2>
         <span className="text-muted">Linux · macOS</span>
-        <a className="ml-auto text-primary hover:underline" href={import.meta.env.DEV ? script : "/install.sh"} download>
+        <a className="ml-auto text-primary hover:underline" href={import.meta.env.DEV ? script : "/install-cli.sh"} download>
           {t("cli.script")}
         </a>
       </div>

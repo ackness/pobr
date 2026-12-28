@@ -55,7 +55,7 @@ Each native runner unpacks and tests its CLI against the same data archive. Bund
 
 The [production check](scripts/pages.sh) verifies the Pages project, domain and production branch and records the previous deployment ID in the run summary. The [release guard](scripts/release.py) checks the selected SHA against the current remote `master` before the build and again under the Pages deployment lock. If the branch advances, start a new manual Release. After upload, the canonical production revision must match the run SHA.
 
-Check the run summary, [live revision](https://pobr.win/version.json) and game patch. Import the [Arc example](docs/examples/arc.txt), switch languages and inspect **Calcs**. Confirm that the install command can be copied and that the downloaded script matches the reviewed source. Use synthetic data for public proxy checks.
+Check the run summary, [live revision](https://pobr.win/version.json) and game patch. Import the [Arc example](docs/examples/arc.txt), switch languages and inspect **Calcs**. Confirm that the install command can be copied and that `/install-cli.sh` matches the reviewed source. Keep `/install.sh` [redirected to the original v0.1 script](web/public/_redirects) for existing lifecycle commands. Use synthetic data for public proxy checks.
 
 If a run fails after upload, check the active deployment first. A failed verification can leave the new site live. To roll back after approval, open **Cloudflare → Workers & Pages → pobr-web → Deployments**, find the previous production ID recorded by the job and choose **Rollback to this deployment**. Verify the restored site, then fix forward on `master` and run Release again.
 

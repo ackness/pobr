@@ -8,7 +8,7 @@ import * as wasm from "../dist/wasm/pobr_wasm.js";
 process.chdir(fileURLToPath(new URL("../dist/", import.meta.url)));
 const json = (path) => JSON.parse(read(path, "utf8"));
 const lock = json("../../pipeline/data.lock.json");
-copyFileSync("../../install.sh", "install.sh");
+copyFileSync("../../install.sh", "install-cli.sh");
 const raw = read("data/game-pack.json");
 const compressed = gzipSync(raw, { level: 9 });
 const pack = gunzipSync(compressed);

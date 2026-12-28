@@ -50,7 +50,9 @@ After an engine change, rebuild WASM. After a data lock change, run `mise run da
 
 ## Hosting
 
-Serve the contents of `web/dist/` at the origin root over HTTPS or local HTTP. Keep `_worker.js`, its two imported modules, `_headers` and `_routes.json` together for Pages. Vite preview mounts the API handlers but does not apply the Pages headers.
+Serve the contents of `web/dist/` at the origin root over HTTPS or local HTTP. Keep `_worker.js`, its two imported modules, `_headers`, `_redirects` and `_routes.json` together for Pages. Vite preview mounts the API handlers but does not apply the Pages headers or redirects.
+
+The workbench downloads the [current installer](../install.sh) from `/install-cli.sh`. A [Pages redirect](public/_redirects) keeps published `curl -fsSL https://pobr.win/install.sh | sh` commands on the original v0.1 installer, including its upgrade, cleanup and uninstall options.
 
 The [finalizer](scripts/finalize.mjs) loads the production bindings, checks the game patch, locale and atlas metadata, evaluates a session and writes `version.json`. Development loads `/data/game-pack.json`. Production uses `/data/game-pack.gz`. The worker accepts gzip bytes or a response already decoded by the host. Serve WASM as `application/wasm`. Revalidate mutable data and WASM URLs on every deployment. Only fingerprinted assets get immutable caching.
 
