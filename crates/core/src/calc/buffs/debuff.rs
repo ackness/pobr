@@ -6,16 +6,13 @@ use crate::{
 };
 
 const PULSE: [&str; 5] = [
-    "active_skill_all_elemental_exposure_magnitude",
+    pobr_data_model::skills::FROST_BOMB,
     "active_skill_all_elemental_exposure_compounding_magnitude",
     "active_skill_all_elemental_exposure_compounding_magnitude_cap",
     "frost_bomb_exposure_does_not_apply_to_enemies_of_level_higher_than_X",
     "base_secondary_skill_effect_duration",
 ];
-const ROD: [&str; 2] = [
-    "electrocuting_arrow_%_damage_gained_as_extra_lightning_on_debuffed_target",
-    "base_skill_effect_duration",
-];
+const ROD: [&str; 2] = [pobr_data_model::skills::ROD, "base_skill_effect_duration"];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Debuff {
@@ -28,22 +25,21 @@ const SOURCES: [(V, &str); 2] = [
     (V::SecondsSinceRodAttached, ROD[0]),
 ];
 
-impl SkillStatSetRecord {
-    pub(crate) fn debuff_input(&self) -> Option<V> {
-        SOURCES
-            .into_iter()
-            .find(|&(_, id)| self.constant(id) > 0.)
-            .map(|(var, _)| var)
-    }
+pub(crate) fn debuff_input(set: &SkillStatSetRecord) -> Option<V> {
+    let key = set.target_effect()?;
+    SOURCES
+        .into_iter()
+        .find(|&(_, id)| id == key)
+        .map(|(var, _)| var)
+}
 
-    pub(crate) fn debuff(&self, get: impl Fn(&str) -> f64) -> Option<Debuff> {
-        match self.debuff_input()? {
-            V::FrostBombPulses => Some(Debuff::Pulses(PULSE.map(get))),
-            V::SecondsSinceRodAttached => Some(Debuff::Rod(ROD.map(get))),
-            _ => None,
-        }
-        .filter(|d| d.params().1.iter().all(|v| *v > 0.))
+pub(crate) fn debuff(set: &SkillStatSetRecord, get: impl Fn(&str) -> f64) -> Option<Debuff> {
+    match debuff_input(set)? {
+        V::FrostBombPulses => Some(Debuff::Pulses(PULSE.map(get))),
+        V::SecondsSinceRodAttached => Some(Debuff::Rod(ROD.map(get))),
+        _ => None,
     }
+    .filter(|d| d.params().1.iter().all(|v| *v > 0.))
 }
 
 impl Debuff {

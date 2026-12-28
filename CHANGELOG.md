@@ -4,6 +4,11 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Source builds use one [PoBR Data](https://github.com/ackness/pobr-data) archive. Run `mise run data:prepare` after updating. The compiler now lives in the data repository. New CLI archives target Linux x86-64 and ARM64. Existing RC downloads remain available.
+- 源码构建改用统一数据包。更新后请运行 `mise run data:prepare`。编译器已移入数据仓库。后续 CLI 归档面向 Linux x86-64 和 ARM64，已发布的 RC 文件仍可下载。
+
 ## [0.2.0-rc.1] - 2026-12-27
 
 This is the first release candidate for the rewritten PoBR workbench. It runs locally. The stable website stays on its current deployment. Try a copy of your build and check the coverage report before comparing damage.

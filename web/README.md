@@ -14,7 +14,7 @@ mise exec -- pnpm --dir web install --frozen-lockfile
 mise exec -- pnpm --dir web run dev
 ```
 
-After an engine change, rebuild WASM. After a pack schema or data change, rebuild the data too. Test with `mise exec -- bun test --cwd web`. Use `mise exec -- pnpm --dir web run build` then `mise exec -- pnpm --dir web run preview` to test production files locally.
+After an engine change, rebuild WASM. After a data lock change, run `mise run data:prepare` to install the new [runtime archive](../docs/cross-repo-guide.md). Test with `mise exec -- bun test --cwd web`. Use `mise exec -- pnpm --dir web run build` then `mise exec -- pnpm --dir web run preview` to test production files locally.
 
 ## Runtime boundaries
 

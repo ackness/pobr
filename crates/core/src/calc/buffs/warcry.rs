@@ -1,10 +1,8 @@
 //! Power determines the number of attack uses. An observed empowerment selects this use.
 use super::{BTreeMap, BuffInput, K, ModStore, StatSnapshot, TagMask as T, TargetSel, UnsupLog};
-use crate::{
-    ConditionKey as C, CoverageGate, DamageType as D, ScenarioVar as V, SkillStatSetRecord,
-};
+use crate::{ConditionKey as C, CoverageGate, DamageType as D, ScenarioVar as V};
 
-const STEP: &str = "warcry_empowers_per_X_monster_power";
+use pobr_data_model::skills::WARCRY_STEP as STEP;
 const CAP: &str = "warcry_empowers_per_X_monster_power_mp_cap";
 const MIN: &str = "warcry_minimum_benefit_if_monster_power_present";
 #[rustfmt::skip]
@@ -12,14 +10,6 @@ const GRANTS: [(&str, C, D); 2] = [
     ("infernal_cry_exerted_attack_all_damage_%_to_gain_as_fire_%", C::InfernalCryEmpowered, D::Fire),
     ("dark_whispers_cry_gain_all_damage_%_as_chaos", C::WhispersEmpowered, D::Chaos),
 ];
-
-impl SkillStatSetRecord {
-    pub(crate) fn empowering_cry(&self) -> bool {
-        self.constant(STEP) > 0.
-            && self.skill_types.iter().any(|t| t == "Duration")
-            && !self.skill_types.iter().any(|t| t == "Hit")
-    }
-}
 
 pub(super) struct Warcry {
     step: f64,

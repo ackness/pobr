@@ -4,7 +4,7 @@ PoBR is a Path of Exile 2 build workbench. Import a character, select a skill an
 
 [Open the live app](https://pobr.win) · [User guide](docs/user-guide.md) · [Downloads](https://github.com/ackness/pobr/releases) · [Build from source](docs/developer-guide.md)
 
-The live site follows stable releases. This branch contains the v0.2 rewrite. Earlier releases use different commands and data formats. Read the [migration notes](CHANGELOG.md#unreleased) before upgrading.
+The live site follows stable releases. The [first v0.2 release candidate](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) is available for local use. Earlier releases use different commands and data formats. Read the [migration notes](CHANGELOG.md#unreleased) before upgrading. Source builds now use one [PoBR Data](https://github.com/ackness/pobr-data) archive for the engine, catalogs, languages and artwork.
 
 ## Try it
 

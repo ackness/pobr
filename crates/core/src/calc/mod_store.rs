@@ -761,7 +761,7 @@ impl<'a> ModView<'a> {
     }
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
         let (base, inc, more, ov) = self.agg(key, ctx);
-        ov.unwrap_or_else(|| (base_default + base) * (1.0 + inc / 100.0) * more)
+        ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more)
     }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
         self.mult_with_inc(key, ctx, 0.0)

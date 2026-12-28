@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "crates/core",
-    "crates/pack",
     "crates/planner",
     "apps/cli",
     "apps/wasm",
@@ -14,13 +13,12 @@ edition = "2024"
 rust-version = "1.100"
 
 [workspace.dependencies]
-crc32fast = "1"
+pobr-data-model = { git = "https://github.com/ackness/pobr-data.git", rev = "712e09238d31b0ee6a1276510228987549aca2b9" }
 flate2 = "1"
 pobr-core = { path = "crates/core" }
 pobr-planner = { path = "crates/planner" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
 wasm-bindgen = "0.2"
 
 [workspace.lints.cargo]

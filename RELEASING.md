@@ -6,13 +6,13 @@ Application releases, data adoption and production deployment have separate trig
 
 | Event | Checks and output | External changes |
 | --- | --- | --- |
-| Non-draft PR into `master` | `PR gate` builds from both locks and runs every workspace test | None |
+| Non-draft PR into `master` | `PR gate` loads the pinned runtime and runs every workspace test | None |
 | Push to `master` or manual **Contribution checks** | Same gate plus the data, WASM and Web archives | GitHub Actions artifacts only |
-| Manual **Release** | Full gate, four CLI targets, archive checks and `SHA256SUMS` | GitHub Actions artifacts only |
+| Manual **Release** | Full gate, two native Linux CLI targets, archive checks and `SHA256SUMS` | GitHub Actions artifacts only |
 | Annotated prerelease tag such as `v0.2.0-rc.1` | Same release build and matching changelog | GitHub prerelease |
 | Annotated stable `v0.x.y` | Same build and changelog, then a freshness check under the Pages deployment lock | GitHub Release and production Pages for the newest stable tag |
 
-[Contribution checks](.github/workflows/pr.yml) run [the same script](scripts/check.sh) as `mise run check`. On GitHub, downloads use only the public releases named by the locks. The job hashes cached inputs again on each run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
+[Contribution checks](.github/workflows/pr.yml) run [the same script](scripts/check.sh) as `mise run check`. On GitHub, downloads use the pinned public data release. The job hashes cached inputs again on each run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
 
 ## Prepare a version
 
@@ -26,16 +26,16 @@ The workflow checks the annotated tag object and peeled commit on the remote, me
 
 ## Inspect the candidate
 
-The release bundle contains seven archives and `SHA256SUMS`. Verify with `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` in a fresh directory containing the complete bundle.
+The release bundle contains five archives and `SHA256SUMS`. Verify with `sha256sum --check SHA256SUMS` or `shasum -a 256 -c SHA256SUMS` in a fresh directory containing the complete bundle.
 
 | Archive | Contents |
 | --- | --- |
-| `pobr-v<version>-<target>.tar.gz` | `pobr`, `pobr-pack` and license for Linux musl or macOS on x86-64 or ARM64 |
+| `pobr-v<version>-<target>.tar.gz` | `pobr` and license for Linux musl on x86-64 or ARM64 |
 | `pobr-data-v<version>.tar.gz` | Plain game pack and three locale packs |
 | `pobr-wasm-v<version>-web.tar.gz` | Web bindings, TypeScript declarations and WASM binary |
 | `pobr-web-v<version>.tar.gz` | Deployable site, compressed pack, atlas, Pages Worker, headers and revision metadata |
 
-Each native runner unpacks and tests its CLI against the same data archive. The Intel macOS binary is cross-compiled on Apple Silicon and scanned, without a native execution test. Bundle verification compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA.
+Each native runner unpacks and tests its CLI against the same data archive. Bundle verification compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA.
 
 ## Verify deployment and recover
 

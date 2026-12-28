@@ -504,7 +504,7 @@ export interface EngineAdapter {
   fetchSampleBuilds?(signal?: AbortSignal): Promise<SampleBuild[]>;
 }
 
-/* ── Decoupled UI Catalog schema (`pobr-pack --ui-catalog`) ── */
+/* ── UI catalog from the pinned pobr-data release ── */
 
 export interface UiAscendancy {
   id: string;

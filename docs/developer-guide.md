@@ -13,17 +13,16 @@ mise exec -- cargo build --locked -p pobr
 ./target/debug/pobr --skill session | ./target/debug/pobr serve --stdio
 ```
 
-[Try a session](#try-a-session) without external data. To load native IDs and start the Web editor, run `mise run data:prepare` and follow the [Web guide](../web/README.md). To build and test everything, run `mise run check`. Both use [locked public inputs](cross-repo-guide.md). No API key, account or game directory is required. The first run downloads tools, dependencies and the specified owner releases.
-
-The pack compiler joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. It uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage. For compiler work, use a verified local facts archive from the [data lock](../pipeline/data.lock.json) and its published digest.
+[Try a session](#try-a-session) with no game data. For native game IDs, install the [locked runtime](cross-repo-guide.md). The first run downloads public dependencies and one prebuilt archive. No account, API key or client directory is required.
 
 ```sh
-mise exec -- cargo run --locked -p pobr-pack -- \
-  --facts "${FACTS_ARCHIVE:?}" --sha256 "${FACTS_SHA256:?}" --out target/game-pack.json
-mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio --pack target/game-pack.json
+mise run data:prepare
+mise exec -- cargo run --quiet --locked -p pobr -- serve --stdio --pack web/public/data/game-pack.json
 ```
 
-Rebuild game pack **18**, locale packs **2** and the UI catalog together. Combat constants are decoded from verified `GameConstants` rows, including their divisors. Standalone evaluations use defaults checked against the pinned client. Both tree consumers use the same projected jewel radii from `PassiveJewelRadii` and `PassiveTreeJewelDistanceMultiplier`. The compiler checks the client socket level cap against each support or granted effect and its last level row. Only marked effects copy levels. Strike sequences use native stat-set links and `UseSetAttackMulti` to distinguish an authored 100% hit from inherited scaling. The `gem_effects` map resolves item and active skill IDs. `passive_skills` links each passive definition to its native grant and any generic effect sharing its active skill. Prism of Belief uses `SkillGemsForUniqueStat.Index` from the client, paired with the level roll in the same packet. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
+The [upstream compiler](https://github.com/ackness/pobr-data/tree/main/crates/pack) produces game pack **18**, locale packs **2** and UI catalog **1** together. It joins `BuffTemplates.Buff_StatValues` to `BuffDefinitions.GrantedStats` in order. The optional input stat list has a different role and may be empty. It uses `MonsterTypes.BaseDamageIgnoresAttackSpeed` to distinguish per-hit and per-second damage.
+
+Combat constants are decoded from verified `GameConstants` rows, including their divisors. Standalone evaluations use defaults checked against the pinned client. Both tree consumers use the same projected jewel radii from `PassiveJewelRadii` and `PassiveTreeJewelDistanceMultiplier`. The compiler checks the client socket level cap against each support or granted effect and its last level row. Only marked effects copy levels. Strike sequences use native stat-set links and `UseSetAttackMulti` to distinguish an authored 100% hit from inherited scaling. The `gem_effects` map resolves item and active skill IDs. `passive_skills` links each passive definition to its native grant and any generic effect sharing its active skill. Prism of Belief uses `SkillGemsForUniqueStat.Index` from the client, paired with the level roll in the same packet. Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
 
 The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
 
@@ -106,7 +105,7 @@ WASM accepts the serialized document without `op` in `exportBuildCode` and `expo
 
 ## Where changes belong
 
-- `repoe` owns game facts and `poe2-zh-cn-stats` owns curated translations. `crates/pack` compiles the inputs and `crates/core` evaluates native stat IDs. Use PoB2 and the legacy engine as verification references.
+- [PoBR Data](https://github.com/ackness/pobr-data) supplies verified runtime files and the Rust types re-exported by `pobr-core`. Keep rules and evaluations in the application. Use PoB2 only for comparison.
 - `crates/planner` composes core queries. CLI, WASM, SDK, and Worker adapters expose those operations to callers. When adding a binding, verify a numerical effect through the public evaluation API and retain a regression case for unsupported behavior.
 - [Web](../web/README.md) imports the shared SDK and uses a local WASM worker by default. It can connect to the optional [HTTP Worker](../apps/worker/src/index.ts). A host must initialize its WASM bindings and load the game pack before calling `createWorkerHandler(bindings)`. The default entry expects a host-provided `POBR_WASM` binding and reports HTTP 503 for calculations when absent. The Pages Worker serves the public import and trade routes separately.
 
@@ -126,7 +125,7 @@ mise exec -- python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
 git -C . diff --check origin/master...HEAD
 ```
 
-[The check script](../scripts/check.sh) compiles the locked inputs, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) adds four native targets and checks data identity across archives.
+[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 and checks data identity across archives.
 
 For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+pobr-data-model.workspace = true
 flate2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

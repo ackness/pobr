@@ -19,6 +19,7 @@ mod minions;
 mod mod_store;
 mod projectiles;
 mod skill;
+pub(crate) use skill::SkillCosts;
 mod survival;
 
 pub use minions::MinionSpec;

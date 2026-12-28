@@ -15,7 +15,7 @@ use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
-use crate::resolve::{PktLog, UnsupLog, global_slot, has_ci};
+use crate::resolve::{PktLog, UnsupLog, equipment, global_slot, has_ci};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
 
@@ -627,14 +627,15 @@ pub fn import_wegame_json(
         if slot == SlotKind::Flask && base.is_some_and(|b| b.id.contains("Charm")) {
             slot = SlotKind::Charm;
         }
-        let mod_slot = base.map_or(slot, |b| b.mod_slot(slot));
+        let mod_slot = base.map_or(slot, |b| equipment::mod_slot(b, slot));
         // The last four values are armour, evasion, energy shield and block in build order.
         let [quality, spirit, defences @ ..] =
             prop_nums(item, [6, 25, 16, 17, 18, 15]).map(Option::unwrap_or_default);
         if inv != "Chakra" {
             if let Some(b) = base {
                 build.equipped_bases.push((slot, b.id.clone()));
-                b.record_defences(
+                equipment::record_defences(
+                    b,
                     &mut build.item_armour_overrides,
                     slot,
                     defences,

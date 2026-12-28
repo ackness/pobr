@@ -174,16 +174,8 @@ export async function loadLocaleNames(locale: Locale): Promise<LocaleNameMaps> {
   return result;
 }
 
-function display(lang: Locale) {
-  return asset(`display-${lang}`, (pack: DisplayLocalePack) => {
-    if (!pack?.entries) return null;
-    // The lookup skeleton uses # in place of {:+d}, {0}, etc.
-    for (const [k, v] of Object.entries(pack.templates ?? {})) {
-      if (k.includes("{")) pack.templates[k.replace(/\{[^}]+\}/g, "#").toLowerCase()] ??= v;
-    }
-    return pack;
-  });
-}
+const display = (lang: Locale) =>
+  asset(`display-${lang}`, (pack: DisplayLocalePack) => pack?.entries ? pack : null);
 
 const simplified = display("zh-CN");
 const traditional = display("zh-TW");
@@ -391,7 +383,7 @@ export function translateDisplayName(
     const tr = translateDisplayName(right, locale, packs);
     if (tl !== left || tr !== right) return `${tl} - ${tr}`;
   }
-  // Translate 2-word English Rare item names via official `rare_words.json` (e.g. `Sol Breaker` -> `日象 坏甲者`)
+  // Translate 2-word English Rare item names via the bundled client dictionary (e.g. `Sol Breaker` -> `日象 坏甲者`)
   const rw = pack.rare_words;
   if (rw && /^[A-Z][a-z']+\s+[A-Z][a-z']+$/.test(clean)) {
     const [w1, w2] = clean.split(/\s+/);
@@ -552,21 +544,11 @@ export function translateModLine(
   }
   if (!tmpl) return clean;
 
-  // Substitute `{0}`, `{0:+d}`, `{1}`, ... OR sequential numeric placeholders in template
-  if (/\{\d+(?::[^}]+)?\}/.test(tmpl)) {
-    return tmpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (m, idxStr: string, fmt?: string) => {
-      const val = captured[Number(idxStr)];
-      if (val === undefined) return m;
-      if (fmt?.includes("+") && !val.startsWith("+") && !val.startsWith("-")) {
-        return `+${val}`;
-      }
-      return val;
-    });
-  }
-  let cursor = 0;
-  return tmpl.replace(/[+-]?\d+(?:\.\d+)?/g, (m) => {
-    const val = captured[cursor++];
-    return val !== undefined ? val : m;
+  // The runtime indexes placeholders in English roll order, even when the translation reorders them.
+  return tmpl.replace(/\{(\d+)(?::([^}]+))?\}/g, (field, index: string, fmt?: string) => {
+    const val = captured[Number(index)];
+    if (val === undefined) return field;
+    return fmt?.includes("+") && !/^[+-]/.test(val) ? `+${val}` : val;
   });
 }
 

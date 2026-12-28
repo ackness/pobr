@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::pack::GamePack;
-use crate::resolve::{UnsupLog, global_slot, strip_stat_sum};
+use crate::resolve::{UnsupLog, equipment, global_slot, strip_stat_sum};
 use crate::{BuildSpec, ConditionKey, LineDecode, UnsupportedEntry};
 
 const SCALE: &str = "local_socketed_items_effect_+%";
@@ -171,7 +171,7 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
             build
                 .equipped_bases
                 .iter()
-                .any(|(slot, id)| id == &b.id && b.mod_slot(*slot) == p.domain.slot())
+                .any(|(slot, id)| id == &b.id && equipment::mod_slot(b, *slot) == p.domain.slot())
         });
         let Some(base) = base else {
             issues.log0(&p.instance_id.0, &item.entity_id, "orphan_socket_grants");
