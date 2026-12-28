@@ -628,6 +628,10 @@ pub enum StatRef {
     BodyArmour,
     BodyEvasion,
     BodyEs,
+    EquippedArmour,
+    EquippedEvasion,
+    LowestItemEvasion,
+    LowestItemEs,
     ShieldArmour,
     ShieldEvasion,
     ShieldArmourOrEvasion,
@@ -1185,6 +1189,8 @@ impl ModKey {
                     self,
                     Self::ManaRegen
                         | Self::Flag(FlagId::GrantUnholyMight)
+                        | Self::Armour
+                        | Self::Evasion
                         | Self::RageRegen
                         | Self::StunThreshold
                         | Self::AilmentThreshold

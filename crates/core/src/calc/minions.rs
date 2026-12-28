@@ -114,7 +114,8 @@ impl super::ModView<'_> {
                 row.insert(name.into(), value);
             }
         };
-        put("ally_armour", armour, 0.);
+        put("ally_armour", armour + self.base(K::Armour, T::NONE), 0.);
+        put("ally_evasion", self.base(K::Evasion, T::NONE), 0.);
         put("ally_unholy_might_gain_pct", self.unholy_might_gain(), 0.);
         put("ally_mana_regen", self.base(K::ManaRegen, T::NONE), 0.);
         put("ally_rage_per_second", self.base(K::RageRegen, T::NONE), 0.);

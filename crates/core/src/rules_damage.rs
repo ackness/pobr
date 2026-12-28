@@ -55,6 +55,11 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         ])?;
         if ELEMENTS.contains(&dt) {
             #[rustfmt::skip]
+            reg_all(reg, T::Minion, &[
+                (&format!("minion_{name}_damage_resistance_%"), K::Resist, PERCENT, TM::MINION | req),
+                (&format!("minion_base_maximum_{name}_damage_resistance_%"), K::MaxResist, PERCENT, TM::MINION | req),
+            ])?;
+            #[rustfmt::skip]
             reg_all(reg, T::Player, &[
                 (&format!("maximum_{name}_damage_resistance_+%"), K::MaxResist, PERCENT, req),
                 (&format!("base_reduce_enemy_{name}_resistance_%"), K::Penetration, PERCENT, req),

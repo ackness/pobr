@@ -117,6 +117,7 @@ pub(super) fn evaluate_survival(
     let mods = &actors.mods;
     snap.settle_stacks(mods);
     let mut defs = [[0.0_f64; 3]; 6];
+    let mut lowest = None;
     for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
         let k = match s {
             SlotKind::Armour if id.contains("/BodyArmours/") => 0,
@@ -128,7 +129,14 @@ pub(super) fn evaluate_survival(
             _ => continue,
         };
         (0..3).for_each(|i| defs[k][i] += v[i]);
+        snap.equipped_armour += v[0];
+        snap.equipped_evasion += v[1];
+        let [ev, es] = lowest.get_or_insert([v[1], v[2]]);
+        *ev = ev.min(v[1]);
+        *es = es.min(v[2]);
     }
+    // Missing slots don't participate, but an empty loadout grants neither bonus.
+    [snap.lowest_item_evasion, snap.lowest_item_es] = lowest.unwrap_or_default();
     let [b, h, sh, f, bt, gl] = defs;
     (
         snap.body_armour,

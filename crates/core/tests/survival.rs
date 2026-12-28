@@ -20,6 +20,121 @@ fn evasion_build(base_evasion: f64, accuracy: Option<f64>) -> BuildSpec {
 }
 
 #[test]
+fn armour_grants_use_equipped_totals_before_character_multipliers() {
+    use pobr_core::{ArmourOverride, SlotKind};
+    let Some(pack) = load_pack() else { return };
+    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
+    let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
+    let mut b = passive_build(
+        "gear",
+        &[
+            (
+                "allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items",
+                25.,
+            ),
+            (
+                "base_body_armour_permyriad_to_gain_as_physical_thorns_damage",
+                500.,
+            ),
+            ("thorns_damage_+%", 20.),
+            ("global_armour_evasion_energy_shield_+%", 50.),
+            ("vivisection_armour_evasion_energy_shield_+%_final", -20.),
+            ("vivisection_spirit_+%_final", -15.),
+            ("base_spirit", 100.),
+            ("double_evasion_rating_while_sprinting", 1.),
+            (
+                "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
+                -300.,
+            ),
+            (
+                "movement_speed_+%_if_all_equipped_armour_items_grant_evasion",
+                5.,
+            ),
+        ],
+    );
+    b.base_armour = 100.;
+    b.skip_base_implicits = true;
+    assert_values(
+        b.clone(),
+        [(MovementSpeed, 100., 1e-6), (EsRechargeDelay, 4., 1e-6)],
+    );
+    let equip = |b: &mut BuildSpec, slot, id: &str, values| {
+        b.equipped_bases.push((slot, id.into()));
+        b.item_armour_overrides
+            .push(ArmourOverride(slot, id.into(), values, 0., 0.));
+    };
+    equip(&mut b, SlotKind::Armour, body, [400., 200., 100., 0.]);
+    let run = |b| {
+        let r = eval_pack(
+            &pack,
+            b,
+            &[
+                Armour,
+                Evasion,
+                MaxEs,
+                Spirit,
+                ThornsDamage,
+                EsRechargeDelay,
+                MovementSpeed,
+            ],
+        );
+        assert_complete(&r);
+        approx(r.metrics[&ThornsDamage], 24.);
+        approx(r.metrics[&MaxEs], 120.);
+        approx(r.metrics[&Spirit], 85.);
+        r
+    };
+    let solo = run(b.clone());
+    approx(solo.skill_use["ally_evasion"], 50.);
+    approx(solo.skill_use["ally_armour"], 100.);
+    approx(solo.metrics[&Armour], 600.);
+    approx(solo.metrics[&Evasion], 240.);
+    approx(solo.metrics[&EsRechargeDelay], 3.7);
+    approx(solo.metrics[&MovementSpeed], 96. * 1.05);
+    b.packets.push(passive_pkt("separate", &[
+        ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", 5.),
+        ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", 10.),
+    ]));
+    b.scenario.conditions.insert(ConditionKey::Sprinting);
+    equip(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
+    let held = run(b);
+    approx(held.skill_use["ally_armour"], 156.);
+    approx(held.skill_use["ally_evasion"], 70.);
+    approx(held.metrics[&Armour], 744.);
+    approx(held.metrics[&Evasion], 480.);
+    approx(held.metrics[&EsRechargeDelay], 4.);
+    approx(held.metrics[&MovementSpeed], 93.);
+}
+
+#[test]
+fn defence_conditions_use_current_es_and_the_final_life_pool() {
+    let mut b = passive_build(
+        "shield",
+        &[
+            ("additional_strength", 50.),
+            ("stun_threshold_+_per_strength", 3.),
+            ("recover_%_of_maximum_life_on_block", 4.),
+            ("defend_with_%_armour_while_you_have_energy_shield", 180.),
+        ],
+    );
+    b.base_es = 100.;
+    b.base_armour = 1000.;
+    for (missing, armour) in [(99., 1800.), (100., 1000.)] {
+        b.scenario
+            .vars
+            .insert(pobr_core::ScenarioVar::MissingEnergyShieldPct, missing);
+        assert_values(
+            b.clone(),
+            [
+                (StunThreshold, 1250., 1e-6),
+                (LifeOnBlock, 44., 1e-6),
+                (Armour, armour, 1e-6),
+            ],
+        );
+    }
+}
+
+#[test]
 fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
     // Missing enemy_accuracy with evasion > 0 must NOT guess; EvadeChance fails honestly.
     let no_acc = evasion_build(5000.0, None);

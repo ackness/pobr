@@ -317,7 +317,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("minion_attack_speed_+%", K::Speed, INC, TM::MINION | TM::ATTACK),
         ("minion_command_skill_cooldown_speed_+%", K::CooldownRecovery, INC, TM::MINION),
         ("minion_chaos_resistance_%", K::Resist, PERCENT, TM::MINION | TM::CHAOS),
-        ("minion_fire_damage_resistance_%", K::Resist, PERCENT, TM::MINION | TM::FIRE),
         ("minion_additional_physical_damage_reduction_%", K::PhysDamageReduction, PERCENT, TM::MINION),
         ("active_skill_minion_damage_+%_final", K::Damage, MORE, TM::MINION),
         ("active_skill_hidden_minion_damage_+%_final", K::Damage, MORE, TM::MINION),
@@ -537,6 +536,33 @@ fn positive(var: V) -> Tag {
 }
 
 fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
+    let positive_stat = |stat| Tag::StatThresh {
+        stat,
+        op: CmpOp::Gt,
+        val: 0.,
+    };
+    reg.register_single(
+        "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
+        vec![mt(
+            T::Player,
+            K::EsRechargeDelay,
+            M::Base,
+            U::Milliseconds,
+            TM::NONE,
+            vec![positive_stat(SR::LowestItemEs), Tag::Scale(-1.)],
+        )],
+    )?;
+    reg.register_single(
+        "double_evasion_rating_while_sprinting",
+        vec![mt(
+            T::Player,
+            K::Evasion,
+            M::More,
+            U::PercentPoints,
+            TM::NONE,
+            vec![Tag::Cond(C::Sprinting, false), Tag::Scale(100.)],
+        )],
+    )?;
     let five = |v| Tag::at_least(v, 5.);
     let max_res = |mask, tags| {
         vec![mt(
@@ -615,6 +641,11 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("add_%_maximum_energy_shield_to_stun_threshold", K::StunThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
+        ("stun_threshold_+_per_strength", K::StunThreshold, FLAT, TM::NONE, per(SR::Strength, 1.)),
+        ("recover_%_of_maximum_life_on_block", K::BlockRecovery, PERCENT, TM::LIFE, percent(SR::MaxLife)),
+        ("base_body_armour_permyriad_to_gain_as_physical_thorns_damage", K::Thorns, PERMYRIAD, TM::THORNS, percent(SR::BodyArmour)),
+        ("movement_speed_+%_if_all_equipped_armour_items_grant_evasion", K::MovementSpeed, INC, TM::NONE, positive_stat(SR::LowestItemEvasion)),
+        ("defend_with_%_armour_while_you_have_energy_shield", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, positive_stat(SR::CurrentEsPct)),
         ("add_%_maximum_energy_shield_to_ailment_threshold", K::AilmentThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("add_%_maximum_energy_shield_to_freeze_threshold", K::AilmentThreshold, PERCENT, TM::FREEZE, percent(SR::ThresholdEsPool)),
         ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::Evasion)),
@@ -760,6 +791,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
     let groups = [
         ("sacred_ground_armour_evasion_energy_shield_+%_final_per_stage", &defences[..], M::More, TM::NONE, Some(Tag::per_var(V::RestorationStages, 1.))),
         ("global_armour_evasion_energy_shield_+%", &defences[..], M::Inc, TM::NONE, None),
+        ("vivisection_armour_evasion_energy_shield_+%_final", &defences, M::More, TM::NONE, None),
         ("maximum_life_mana_and_energy_shield_+%", &[K::Life, K::Mana, K::EnergyShield], M::Inc, TM::NONE, None),
         ("stun_and_ailment_threshold_+%_while_surrounded", &[K::StunThreshold, K::AilmentThreshold], M::Inc, TM::NONE, Some(Tag::Cond(C::WhileSurrounded, false))),
         ("hand_wraps_evasion_rating_and_energy_shield_+%_final", &defences[1..], M::More, TM::NONE, None),

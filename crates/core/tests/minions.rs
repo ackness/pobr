@@ -148,6 +148,38 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
 }
 
 #[test]
+fn native_element_resists_and_caps_follow_the_minion_only() {
+    let mut b = BuildSpec {
+        minion: Some(MinionSpec {
+            native_resists: [71, 72, 73, 35],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for (i, element) in ["fire", "cold", "lightning"].into_iter().enumerate() {
+        b.packets.push(passive_pkt(
+            element,
+            &[
+                (&format!("minion_{element}_damage_resistance_%"), 20.),
+                (
+                    &format!("minion_base_maximum_{element}_damage_resistance_%"),
+                    3.,
+                ),
+            ],
+        ));
+        let expected = [78. + 72. + 73., 78. + 78. + 73., 78. * 3.][i] / 3.;
+        assert_values(
+            b.clone(),
+            [
+                (MinionElemResist, expected, 1e-6),
+                (MinionChaosResist, 35., 1e-6),
+                (FireRes, 0., 1e-6),
+            ],
+        );
+    }
+}
+
+#[test]
 fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
     let Some(pack) = load_pack() else { return };
     let mut build = BuildSpec {

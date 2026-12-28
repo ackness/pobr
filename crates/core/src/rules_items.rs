@@ -240,6 +240,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("base_spirit_from_equipment", K::Spirit, FLAT, TM::NONE),
         ("base_spirit", K::Spirit, FLAT, TM::NONE),
         ("spirit_+%", K::Spirit, INC, TM::NONE),
+        ("vivisection_spirit_+%_final", K::Spirit, MORE, TM::NONE),
         ("maximum_rage", K::MaxRage, FLAT, TM::NONE),
         ("maximum_darkness", K::Darkness, FLAT, TM::NONE),
         ("additional_strength", K::Strength, FLAT, TM::NONE),
@@ -788,10 +789,16 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     reg.register_single("companions_gain_your_strength", vec![
         modifier(T::Minion, K::Strength, FLAT, TM::MINION, TM::NONE, ValueExpr::Const(1.), vec![per(SR::Strength, 1.)]),
     ])?;
+    let share = |key, stat| mt(T::AlliesInPresence, key, M::Base, U::PercentPoints, TM::NONE, vec![percent(stat)]);
+    reg.register_single("allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items", vec![
+        share(K::Armour, SR::EquippedArmour), share(K::Evasion, SR::EquippedEvasion),
+    ])?;
     reg.register_single("allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently", vec![
         mc(T::AlliesInPresence, K::RageRegen, M::Base, U::PerMinute, TM::NONE, C::GainedRageRecently),
     ])?;
     reg_tagged(reg, T::AlliesInPresence, &[
+        ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", K::Armour, PERCENT, TM::NONE, percent(SR::EquippedArmour)),
+        ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", K::Evasion, PERCENT, TM::NONE, percent(SR::EquippedEvasion)),
         ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%", K::LifeRegen, PER_MINUTE, TM::NONE, percent(SR::MaxLife)),
         ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", K::LifeRegen, FLAT, TM::NONE, percent(SR::MaxLife)),
         ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", K::ManaRegen, FLAT, TM::NONE, percent(SR::MaxMana)),
