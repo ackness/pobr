@@ -298,6 +298,7 @@ pub(super) fn evaluate_survival(
     let threshold_life =
         ((total_base_life - share * total) * (1. + life_inc / 100.) * life_more).max(1.);
     let max_life = if has_ci { 1. } else { threshold_life };
+    snap.base_life = if has_ci { 1. } else { total_base_life };
     snap.max_life = max_life;
     let reserved = if has_ci {
         0.
@@ -327,36 +328,49 @@ pub(super) fn evaluate_survival(
         snap.conditions.insert(ConditionKey::OnLowLife);
     }
 
-    let slot_bonus = |sk, k, idx: usize, s: &StatSnapshot| {
+    // Only the original base can leave a pool. Slot increases stay with the original defence.
+    let defence = |s: &StatSnapshot, (k, sk, idx, base): (K, K, usize, f64), gain, convert| {
         let v = mods.view(TargetSel::Player, s);
-        [
-            (body[idx], TM::BODY_ARMOUR),
-            (helmet[idx], TM::HELMET),
-            (shield[idx], TM::SHIELD),
-            (focus[idx], TM::FOCUS),
-        ]
-        .into_iter()
-        .filter(|&(base, _)| base > 0.0)
-        .map(|(base, m)| base * v.eval(sk, m, 0.0) / 100.0)
-        .sum::<f64>()
-            * v.more(k, none)
+        let (flat, inc, more, fixed) = v.agg(k, none);
+        let pool = (base + flat).max(0.);
+        let scale = |val: f64| val * (1. + inc / 100.) * more;
+        if convert {
+            return (scale(gain).max(0.), fixed.unwrap_or(pool));
+        }
+        let value = fixed.unwrap_or_else(|| {
+            let bonus = [
+                (body[idx], TM::BODY_ARMOUR),
+                (helmet[idx], TM::HELMET),
+                (shield[idx], TM::SHIELD),
+                (focus[idx], TM::FOCUS),
+            ]
+            .into_iter()
+            .filter(|&(base, _)| base > 0.)
+            .map(|(base, m)| base * v.eval(sk, m, 0.) / 100.)
+            .sum::<f64>();
+            scale(pool + gain) + bonus * more
+        });
+        (value.max(0.), pool)
     };
-    let eff_base_es = build.base_es + conv_life;
-    let v2 = mods.view(TargetSel::Player, &snap);
-    let (max_es, eb_mana) = if has_eb {
-        (0.0, (eff_base_es + v2.base(K::EnergyShield, none)).max(0.0))
+    // Stat gains use original base pools. Newly gained or converted ES cannot feed Battery.
+    let mana = snap.max_mana + snap.intelligence.max(0.) * 2.;
+    snap.base_mana = if has_bm {
+        0.
     } else {
-        let raw = v2.eval(K::EnergyShield, none, eff_base_es)
-            + slot_bonus(K::SlotEsPct, K::EnergyShield, 2, &snap);
-        (raw.max(0.0), 0.0)
+        (mana + mods.view(TargetSel::Player, &snap).base(K::Mana, none)).max(0.)
     };
+    let v2 = mods.view(TargetSel::Player, &snap);
+    let es = (K::EnergyShield, K::SlotEsPct, 2, build.base_es);
+    let gained = conv_life + v2.base(K::GainedEnergyShield, none);
+    let convert_es = has_eb && !v2.flag(F::CannotConvertEnergyShield, none);
+    let (max_es, base_es) = defence(&snap, es, gained, convert_es);
     snap.max_es = max_es;
-    let base_mana = snap.max_mana + snap.intelligence.max(0.0) * 2.0 + eb_mana;
+    let eb_mana = if convert_es { base_es } else { 0. };
     let max_mana = if has_bm {
         0.0
     } else {
         mods.view(TargetSel::Player, &snap)
-            .eval(K::Mana, none, base_mana)
+            .eval(K::Mana, none, mana + eb_mana)
     };
     snap.max_mana = max_mana;
     let p = mods.view(TargetSel::Player, &snap);
@@ -414,21 +428,13 @@ pub(super) fn evaluate_survival(
         }
     };
     snap.spirit = spirit;
-    let (arm_b, eva_b) = (
-        slot_bonus(K::SlotArmourPct, K::Armour, 0, &snap),
-        slot_bonus(K::SlotEvasionPct, K::Evasion, 1, &snap),
-    );
+    let ev = (K::Evasion, K::SlotEvasionPct, 1, build.base_evasion);
+    let (evasion, base_evasion) = defence(&snap, ev, 0., has_ir);
+    snap.base_evasion = base_evasion;
+    let ir = if has_ir { base_evasion } else { 0. };
+    let ar = (K::Armour, K::SlotArmourPct, 0, build.base_armour);
+    let (armour_raw, _) = defence(&snap, ar, extra_base_armour + ir, false);
     let v_def = mods.view(TargetSel::Player, &snap);
-    let base_arm_total = build.base_armour + extra_base_armour;
-    let (armour_raw, evasion) = if has_ir {
-        let ir = base_arm_total + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);
-        ((v_def.eval(K::Armour, none, ir) + arm_b).max(0.0), 0.0)
-    } else {
-        (
-            (v_def.eval(K::Armour, none, base_arm_total) + arm_b).max(0.0),
-            (v_def.eval(K::Evasion, none, build.base_evasion) + eva_b).max(0.0),
-        )
-    };
     let mut incoming_tags = none;
     if snap.has_cond(ConditionKey::IncomingProjectileAttack) {
         incoming_tags |= TM::PROJECTILE | TM::ATTACK;
@@ -488,13 +494,7 @@ pub(super) fn evaluate_survival(
             .insert("conditional_life_cost".into(), if paid { cost } else { 0. });
     }
     let v = mods.view(TargetSel::Player, &snap);
-    let body_ward = ((snap.body_armour + snap.body_evasion) / 5.0).floor()
-        * v.base(K::WardFromBodyDef, TM::BODY_ARMOUR).max(0.0)
-        + (snap.body_es / 5.0).floor() * v.base(K::WardFromBodyDef, TM::ES).max(0.0);
-    let max_ward = v
-        .eval(K::Ward, none, build.base_ward + body_ward)
-        .max(0.0)
-        .floor();
+    let max_ward = v.eval(K::Ward, none, build.base_ward).max(0.).floor();
     let missing_ward = snap.var(crate::ScenarioVar::MissingWardPct);
     let ward = max_ward * (1. - missing_ward / 100.);
     let drain = if ward > 0. {

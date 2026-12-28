@@ -264,6 +264,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("companion_damage_increases_and_reductions_also_affects_you", F::CompanionDamageToPlayer),
         ("additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate", F::ManaRegenToEsRecharge),
         ("keystone_eldritch_battery", F::EldritchBattery),
+        ("energy_shield_cannot_be_converted", F::CannotConvertEnergyShield),
         ("keystone_iron_reflexes", F::IronReflexes),
         ("keystone_blood_magic", F::BloodMagic),
         ("keystone_mana_shield", F::MindOverMatter),
@@ -474,6 +475,15 @@ fn positive(var: V) -> Tag {
 }
 
 fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (pool, shield, source) in [
+        ("maximum_life", "maximum_energy_shield", SR::BaseLife),
+        ("mana", "energy_shield", SR::BaseMana),
+    ] {
+        for (defence, key) in [("armour", K::Armour), (shield, K::GainedEnergyShield)] {
+            let gain = mt(T::Player, key, PERCENT, TM::NONE, vec![percent(source)]);
+            reg.register_single(format!("{pool}_%_to_gain_as_{defence}"), vec![gain])?;
+        }
+    }
     let positive_stat = |stat| Tag::StatThresh {
         stat,
         op: CmpOp::Gt,
@@ -573,7 +583,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("defend_with_%_armour_while_you_have_energy_shield", K::ArmourDefendPct, OVERRIDE_PCT, TM::NONE, positive_stat(SR::CurrentEsPct)),
         ("add_%_maximum_energy_shield_to_ailment_threshold", K::AilmentThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("add_%_maximum_energy_shield_to_freeze_threshold", K::FreezeThreshold, PERCENT, TM::FREEZE, percent(SR::MaxEs)),
-        ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::Evasion)),
+        ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::BaseEvasion)),
         ("attack_maximum_added_lightning_damage_%_of_maximum_mana", K::DamageMax, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
         ("projectile_damage_+%_per_pierced_enemy", K::Projectile(P::AfterPierce), INC, TM::NONE, per(SR::TargetsPierced, 1.)),
         // These grant area bonuses while wielding, including to spells.
@@ -610,8 +620,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("armour_+_per_1_spirit", K::Armour, FLAT, TM::NONE, per(SR::Spirit, 1.0)),
         ("armour_+_per_1_boots_energy_shield", K::Armour, FLAT, TM::NONE, per(SR::BootsEs, 1.0)),
         ("evasion_rating_+_per_1_armour_on_gloves", K::Evasion, FLAT, TM::NONE, per(SR::GlovesArmour, 1.0)),
-        ("base_maximum_life_%_to_gain_as_maximum_ward", K::Ward, FLAT, TM::NONE, percent(SR::MaxLife)),
-        ("mana_%_to_gain_as_armour", K::Armour, FLAT, TM::NONE, percent(SR::MaxMana)),
+        ("base_maximum_life_%_to_gain_as_maximum_ward", K::Ward, PERCENT, TM::NONE, percent(SR::BaseLife)),
+        ("ward_+_per_armour_and_evasion_rating_on_body_armour", K::Ward, FLAT, TM::NONE, per(SR::BodyArmourAndEvasion, 5.)),
+        ("ward_+_per_maximum_energy_shield_on_body_armour", K::Ward, FLAT, TM::NONE, per(SR::BodyEs, 5.)),
         ("regenerate_mana_equal_to_x%_of_life_per_minute", K::ManaRegen, PER_MINUTE, TM::NONE, percent(SR::MaxLife)),
         ("elemental_resistance_%_per_stackable_unique_jewel", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", K::Cost, MORE, TM::MANA, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Le, val: 0.0 }),

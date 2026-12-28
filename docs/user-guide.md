@@ -116,7 +116,7 @@ For **Armour Break**, enter the amount already removed from the target’s start
 
 Set **Enemies within 3 m** to 0 to confirm an empty area. Leave it blank if the count is unknown. A positive count below the Surrounded threshold satisfies neither condition. Turning on **While Surrounded** rules out an empty area.
 
-Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows grants per nearby ally before the recipient’s own modifiers. Life and Mana grants use your final pools unless the effect explicitly scales with the ally’s Life. Shared Armour comes from the source item alone. Set a presence condition to include flat Life regeneration on a selected minion.
+Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows grants before the recipient’s own modifiers. Shared base Life regeneration includes flat and percentage regeneration before rate bonuses or losses. A percentage of the ally’s Life uses their own pool. Shared Armour comes from the source item alone. Set a presence condition to include flat Life regeneration on a selected minion.
 
 ### Recent events and elapsed time
 
@@ -158,7 +158,9 @@ Choose a skill form to calculate that part of the attack. For strike combination
 
 Shapeshifting skills activate **Currently shapeshifted**. Select **Changed to animal form recently** only for the first four seconds after a change. A dodge roll and a recent roll are also separate conditions.
 
-Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. Both ignore the one-Life override from Chaos Inoculation. A bonus based on Item Armour uses equipped items before character modifiers. A bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Debuffs on you**.
+Conversions and gains use the original base stats. Conversion removes the transferred share. A gain keeps the source intact. The destination applies its own modifiers. Eldritch Battery leaves Energy Shield gained or converted from other pools in place.
+
+Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. Both ignore the one-Life override from Chaos Inoculation. A bonus based on Item Armour uses equipped items before character modifiers. An Ailment Threshold bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Debuffs on you**.
 
 For **Raise Shield**, the Shield Bash window is the full duration after a qualifying block. The skill breakdown shows its Light Stun threshold and the chance to avoid Heavy Stun buildup while raised. These figures describe a blockable hit during that action. They do not assume permanent blocking in the character’s defences. Lightning Arrow uses the nearby secondary enemy count to show how many extra targets it can reach without adding those hits to single-target DPS.
 

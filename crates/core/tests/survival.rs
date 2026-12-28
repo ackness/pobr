@@ -114,6 +114,8 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         ("thorns_damage_+%", 20.),
         ("add_%_base_armour_on_equipment_to_stun_threshold", 25.),
         ("evasion_rating_%_to_gain_as_ailment_threshold", 25.),
+        ("ward_+_per_armour_and_evasion_rating_on_body_armour", 1.),
+        ("ward_+_per_maximum_energy_shield_on_body_armour", 2.),
         (
             "gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds",
             10.,
@@ -152,6 +154,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         (EsRechargeDelay, 3.7, 4.),
         (MovementSpeed, 96. * 1.05, 93. * 1.5),
         (MaxEs, 120., 120.),
+        (MaxWard, 160., 160.),
         (ThornsDamage, 24., 24.),
         (Spirit, 85., 85.),
     ];

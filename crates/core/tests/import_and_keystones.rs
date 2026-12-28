@@ -277,19 +277,47 @@ Implicits: 1
 }
 
 #[test]
-fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_rules() {
+fn conversions_and_gains_draw_once_from_the_original_pools() {
     // 1200 base life, 5% Life->ES (= 60 base ES), +25% inc ES -> 1140 Life, 75 ES.
     let life_to_es = [
         ("maximum_life_%_to_convert_to_maximum_energy_shield", 5.0),
         ("maximum_energy_shield_+%", 25.0),
     ];
-    let conv = BuildSpec {
+    let mut conv = BuildSpec {
         base_life: 1200.0,
         base_es: 0.0,
         ..passive_build("l2e", &life_to_es)
     };
-    assert_values(conv, [(MaxLife, 1140.0), (MaxEs, 75.0)]);
+    assert_values(conv.clone(), [(MaxLife, 1140.0), (MaxEs, 75.0)]);
+    let gains = [
+        ("base_maximum_energy_shield", 100.),
+        ("maximum_mana_+%", 20.),
+        ("maximum_life_+%", 50.),
+        ("mana_%_to_gain_as_energy_shield", 10.),
+        ("base_maximum_life_%_to_gain_as_maximum_ward", 10.),
+    ];
+    add_passives(&mut conv, "gains", &gains);
+    // Battery can convert the original 100 ES. The 60 from Life and 30 from Mana stay as ES.
+    for (battery, blocked, mana, es) in [
+        (0., 0., 360., 237.5),
+        (1., 0., 480., 112.5),
+        (1., 1., 360., 237.5),
+    ] {
+        let mut b = conv.clone();
+        add_stat(&mut b, "battery", "keystone_eldritch_battery", battery);
+        add_stat(&mut b, "lock", "energy_shield_cannot_be_converted", blocked);
+        let expected = [
+            (MaxLife, 1710.),
+            (MaxWard, 120.),
+            (MaxMana, mana),
+            (MaxEs, es),
+        ];
+        assert_values(b, expected);
+    }
+}
 
+#[test]
+fn purity_targets_player_and_catalyst_rules() {
     let Some(data) = imports() else { return };
     let mut b_aura = BuildSpec {
         base_life: 1000.0,
