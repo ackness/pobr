@@ -1,11 +1,11 @@
 import { useCallback, useRef } from "react";
 import type { Locale } from "../i18n/types";
+import { replaceJewel, swapJewels } from "./jewels";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
 import { findItemBase, fitsSlot, parseEquipmentText, sourceLineCount } from "./equipment";
 import { equipmentRolls, type ParsedItemMeta } from "./pobXmlMeta";
 import {
-  cloneBuildSpec,
   playerSlotFamily,
   replaceSlotItem,
   setHandWeaponQuality,
@@ -78,32 +78,13 @@ export function useEquipment(
     [updateStage],
   );
 
-  const setJewelSocketPackets = useCallback(
-    (nodeId: number, packets: SourcePacket[], vaultItemId?: string | null) => {
-      updateStage((stage) => {
-        const next = cloneBuildSpec(stage.build);
-        const list = (next.socketed_jewels ?? []).filter(([id]) => id !== nodeId);
-        if (packets.length > 0) list.push([nodeId, packets]);
-        next.socketed_jewels = list;
-        if (next.radius_jewel_grants)
-          next.radius_jewel_grants = next.radius_jewel_grants.filter(([id]) => id !== nodeId);
-        if (next.socketed_jewel_anoints)
-          next.socketed_jewel_anoints = next.socketed_jewel_anoints.filter(([id]) => id !== nodeId);
-        const nextSocketIds = { ...stage.jewelSocketItemIds };
-        if (packets.length === 0) {
-          delete nextSocketIds[nodeId];
-        } else if (vaultItemId) {
-          nextSocketIds[nodeId] = vaultItemId;
-        } else if (vaultItemId === null) {
-          delete nextSocketIds[nodeId];
-        }
-        return {
-          ...stage,
-          build: next,
-          jewelSocketItemIds: nextSocketIds,
-        };
-      });
-    },
+  const setJewelSocket = useCallback(
+    (node: number, item?: ParsedItemMeta, packet?: SourcePacket, omitted?: number) =>
+      updateStage((stage) => replaceJewel(stage, node, item, packet, omitted)),
+    [updateStage],
+  );
+  const swapJewelSockets = useCallback(
+    (from: number, to: number) => updateStage((stage) => swapJewels(stage, from, to)),
     [updateStage],
   );
 
@@ -261,7 +242,8 @@ export function useEquipment(
   return {
     upsertVaultItem,
     deleteVaultItem,
-    setJewelSocketPackets,
+    setJewelSocket,
+    swapJewelSockets,
     equipPaperSlotBase,
     removePaperSlotBase,
     applyDecodedSlotItem,

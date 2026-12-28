@@ -174,6 +174,12 @@ function validPacket(p: SourcePacket) {
 
 function validItem(item: ParsedItemMeta) {
   return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
+    (item.storedJewel === undefined || (record(item.storedJewel) &&
+      Array.isArray(item.storedJewel.packets) && item.storedJewel.packets.every(validPacket) &&
+      integers(item.storedJewel.anoints) &&
+      Array.isArray(item.storedJewel.grants) && item.storedJewel.grants.every((g) =>
+        Array.isArray(g) && g.length === 4 && Number.isFinite(g[0]) && isBoolean(g[1]) && isText(g[2]) && Number.isFinite(g[3])) &&
+      Array.isArray(item.storedJewel.unsupported) && item.storedJewel.unsupported.every(validUnsupported))) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
     optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
     optionalText(item.sockets) && optionalText(item.importedSlot) && optionalMap(item.requirements, Number.isFinite) &&

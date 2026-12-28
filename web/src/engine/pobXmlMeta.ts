@@ -66,6 +66,13 @@ export interface ParsedItemMeta {
   assignedSlot?: PaperSlotId;
   /** Original binding for an equipped item outside the paper doll and passive tree. */
   importedSlot?: string;
+  // Keep imported effects on the vault item only while it is out of the tree.
+  storedJewel?: {
+    packets: SourcePacket[];
+    anoints: number[];
+    grants: [radius: number, notable: boolean, stat: string, value: number][];
+    unsupported: UnsupportedEntry[];
+  };
 }
 
 export interface WeaponSetHandSlots {

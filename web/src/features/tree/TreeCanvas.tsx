@@ -8,10 +8,12 @@ import {
 } from "react";
 import { ASC_RADIUS, CELL_SIZE, bounds, radii, treeLayout } from "./treeLayout";
 import type { JewelCircle } from "../../engine/jewelRadius";
+import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import type { TreePreview } from "./TreeOptimizer";
 import type { UiClass, UiPassiveNode } from "../../engine/types";
 import {
   getSheetImage,
+  resolveSocketSprite,
   resolveTreeFrame,
   resolveTreeIcon,
   useArtManifest,
@@ -48,6 +50,7 @@ export interface TreeHoverState {
   node: UiPassiveNode;
   x: number;
   y: number;
+  rect: DOMRect;
 }
 
 export function observeSize(element: Element | null, update: (size: DOMRectReadOnly) => void) {
@@ -80,7 +83,7 @@ interface TreeCanvasProps {
   weaponSetNodes: readonly [readonly number[], readonly number[], readonly number[]];
   weaponViewMode: TreeWeaponViewMode;
   exclusiveOnly: boolean;
-  filledSockets: ReadonlyMap<number, unknown>;
+  filledSockets: ReadonlyMap<number, ParsedItemMeta | null>;
   activeClass?: UiClass;
   activeAscId?: string;
   cameraCmd: TreeCameraCommand;
@@ -391,7 +394,8 @@ export function TreeCanvas({
     const showIcons = scale >= 0.045;
     for (const n of visibleNodes) {
       if (outside(n)) continue;
-      const r = radii[n.kind];
+      const jewel = n.kind === "jewel_socket" ? filledSockets.get(n.id) : undefined;
+      const r = jewel !== undefined ? minPixels(radii.jewel_socket, 5) : radii[n.kind];
       const ws = visibleOwner.get(n.id);
       const isAlloc = visibleAllocated.has(n.id);
       const isCan = paths?.[n.id]?.length === 1;
@@ -417,7 +421,7 @@ export function TreeCanvas({
         fill(n, r * 1.72, ws.glow);
         ring(n, r * 1.32, ws.color, minPixels(14, 2.8));
       }
-      if (n.kind === "jewel_socket" && filledSockets.has(n.id)) {
+      if (jewel !== undefined) {
         ring(n, r * 1.36, "#60a5fa", minPixels(12, 2.4));
       }
       const isRefund = refunded.has(n.id);
@@ -462,7 +466,12 @@ export function TreeCanvas({
         ring(n, r, color, ws || isAlloc || isOnPlan ? 9 : 5);
       }
 
-      if (isAlloc && !ws && n.asc) {
+      if (jewel !== undefined) {
+        const frame = jewel && resolveSocketSprite(manifest, jewel);
+        if (!sprite(frame, n.x, n.y, r * 2.35, r * 0.85)) {
+          fill(n, r * 0.58, "#93c5fd");
+        }
+      } else if (isAlloc && !ws && n.asc) {
         ring(n, r, "#f5d485", minPixels(6, 1.5));
       }
 
@@ -542,7 +551,11 @@ export function TreeCanvas({
         }
       }
     }
-    return best ? { node: best, x, y } : null;
+    if (!best) return null;
+    const r = Math.max(8, radii[best.kind] * camera.scale * 1.4);
+    const cxPx = e.clientX + (best.x - wx) * camera.scale;
+    const cyPx = e.clientY + (best.y - wy) * camera.scale;
+    return { node: best, x, y, rect: new DOMRect(cxPx - r, cyPx - r, 2 * r, 2 * r) };
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -585,13 +598,18 @@ export function TreeCanvas({
     if (e.type !== "pointerup" || drag.moved || e.button !== 0) return;
     if (Math.hypot(e.clientX - drag.start.clientX, e.clientY - drag.start.clientY) > 4) return;
     const hit = hitTest(e);
-    if (hit) onSelect(hit.node);
+    if (hit) {
+      onHoverChange(null);
+      onSelect(hit.node);
+    }
   };
 
   return (
     <canvas
       ref={canvasRef}
-      className="block w-full h-full select-none cursor-grab active:cursor-grabbing touch-pinch-zoom"
+      className={`block w-full h-full select-none active:cursor-grabbing touch-pinch-zoom ${
+        hover?.node.kind === "jewel_socket" ? "cursor-pointer" : "cursor-grab"
+      }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}

@@ -183,6 +183,59 @@ test("ascendancy variants share positions and use the selected effects for previ
   expect(tabs.a.build.passive_variant_overrides).toEqual([reward]);
 });
 
+test("swapping imported jewels moves socket effects together in a single undo step", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  const packet = { instance_id: "one", domain: { kind: "item", slot: "jewel" }, slots: [] } as const;
+  await edit(tabs.a.setJewelSocket, 1, parseRawItemText("ruby", "Ruby"), { ...packet, slots: [] });
+  await edit(tabs.a.setJewelSocket, 2, parseRawItemText("diamond", "Diamond"), { ...packet, instance_id: "two", slots: [] });
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    allocated_passives: [1, 2, 3],
+    radius_jewel_grants: [[1, 840, true, "damage_+%", 5]],
+    socketed_jewel_anoints: [[2, [11]]],
+  });
+  const original = tabs.a.build;
+  await edit(tabs.a.swapJewelSockets, 1, 2);
+  expect(tabs.a.jewelSocketItemIds).toEqual({ 1: "diamond", 2: "ruby" });
+  expect(tabs.a.build.socketed_jewels?.map(([id, [p]]) => [id, p.instance_id])).toEqual([[2, "one"], [1, "two"]]);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([[1, [11]]]);
+  expect(tabs.a.build.allocated_passives).toEqual([1, 2, 3]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build).toEqual(original);
+  expect(tabs.a.jewelSocketItemIds).toEqual({ 1: "ruby", 2: "diamond" });
+  await edit(tabs.a.swapJewelSockets, 1, 3);
+  expect(tabs.a.jewelSocketItemIds).toEqual({ 2: "diamond", 3: "ruby" });
+  expect(tabs.a.build.radius_jewel_grants?.[0][0]).toBe(3);
+  await edit(tabs.a.setJewelSocket, 3);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([]);
+  const detached = tabs.a.vaultItems.find((v) => v.id === "ruby")!;
+  await edit(tabs.a.setJewelSocket, 2, detached);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
+  await edit(tabs.a.setJewelSocket, 3, tabs.a.vaultItems.find((v) => v.id === "diamond"));
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([[3, [11]]]);
+});
+
+test("unresolved jewel lines affect coverage only while the jewel is equipped", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  const other = { instance_id: "other", stat_id: "test", reason: "unknown", value: 1 };
+  await edit(tabs.a.replaceBuild, { ...tabs.a.build, import_unsupported: [other] });
+  const ruby = parseRawItemText("ruby", "Ruby");
+  await edit(tabs.a.setJewelSocket, 1, ruby, {
+    instance_id: "ui_jewel:ruby", domain: { kind: "clipboard", slot: "jewel", locale: "en" },
+    provenance: { entity_id: "Ruby", origin: "authored" }, slots: [],
+  }, 2);
+  const issues = tabs.a.build.import_unsupported;
+  expect(issues?.[1]).toMatchObject({ instance_id: "ui_jewel:ruby", value: 2 });
+  await edit(tabs.a.setJewelSocket, 1);
+  expect(tabs.a.build.import_unsupported).toEqual([other]);
+  await edit(tabs.a.setJewelSocket, 2, tabs.a.vaultItems[0]);
+  expect(tabs.a.build.import_unsupported).toEqual(issues);
+});
+
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();
   const remove = (index: number) => app.queryAll<HTMLButtonElement>(
@@ -603,7 +656,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   if (isPob) expect(tabs.a.build.skill_set_index).toBe(1);
   for (const set of [2, 1] as const) await edit(tabs.a.switchWeaponSet, set);
   expect(tabs.a.build.import_unsupported).toEqual(imported.build.import_unsupported);
-  await edit(tabs.a.setJewelSocketPackets, 42, [], null);
+  await edit(tabs.a.setJewelSocket, 42);
   expect(tabs.a.build.radius_jewel_grants).toEqual([]);
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
   await edit(tabs.a.toggleActiveBuff, "Buff");

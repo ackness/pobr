@@ -85,7 +85,9 @@ PoBR counts socketed Runes and Idols separately. **Runic Meridians** activates t
 
 Campaign rewards stay outside small passive bonuses and jewel radii. Each corrupted item in an active equipment slot counts once, including a third ring while its slot is unlocked. Flasks, charms, Coins and socketed jewels are excluded.
 
-In **Tree → Jewels**, Prism of Belief follows the named gem when you switch skills. On Mageblood, duplicate Legacies raise the effect of every distinct Legacy. Each grants its bonus once. Each Affinity unlocks one bonus per equipped item with a matching modifier tag. Two matching rolls on one item count once. When the tags are uncertain, Calcs flags the selection and only includes confirmed bonuses. Reimport older builds to recover the gem name and Affinity selections.
+Hover over a filled socket to inspect the jewel. Click an allocated socket to open **Tree → Jewels**. Equip a jewel from the vault, paste an item or enter one modifier per line. Selecting a jewel from another socket moves it to an empty socket or swaps the two jewels. Undo reverses the entire move. To refund a socket, remove its jewel first and choose **Refund** beside the empty socket's ID.
+
+Prism of Belief follows the named gem when you switch skills. On Mageblood, duplicate Legacies raise the effect of every distinct Legacy. Each grants its bonus once. Each Affinity unlocks one bonus per equipped item with a matching modifier tag. Two matching rolls on one item count once. When the tags are uncertain, Calcs flags the selection and only includes confirmed bonuses. Reimport older builds to recover the gem name and Affinity selections.
 
 In Traditional Chinese, saved jewels from v0.2.0-rc.1 can use older names for the same Affinity. For example, `獲得高階雷霆親和` and `獲得高階雷鳴親和` grant the same selection. The original item text stays in the vault.
 

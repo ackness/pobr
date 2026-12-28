@@ -298,6 +298,15 @@ export function resolveTreeIcon(
   return primary?.[iconKey] ?? manifest.tree.icons?.[iconKey] ?? null;
 }
 
+export function resolveSocketSprite(
+  manifest: ArtManifest | null,
+  item: { title: string; baseName: string; baseTypeId?: string },
+) {
+  const sockets = manifest?.jewel_sockets;
+  return sockets?.[item.title] ?? sockets?.[item.baseTypeId ?? ""] ??
+    sockets?.[item.baseName] ?? resolveItemSprite(manifest, item.baseTypeId, item.title, item.baseName);
+}
+
 export function resolveTreeFrame(
   manifest: ArtManifest | null,
   kind: string,
