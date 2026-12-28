@@ -41,21 +41,31 @@ pub(crate) fn curse_ground(set: &SkillStatSetRecord) -> Option<Ground> {
 impl LocalBonuses {
     pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
         let mut cost_multiplier = 1.;
+        let mut support_spirit = 0.;
         let mut added_cooldown = None;
         for (s, &ok) in sets.iter().zip(eligible) {
             if ok && let Some(lv) = pack.skill_level_slice(&s.effect_id, 0).first() {
                 cost_multiplier *= lv.cost_factor();
+                support_spirit += f64::from(lv.spirit_reservation);
                 added_cooldown = added_cooldown.or_else(|| lv.granted_cooldown(s));
             }
         }
         let mut local = Self {
             added_cooldown,
             cost_multiplier: Some(cost_multiplier),
+            support_spirit,
             ..Self::default()
         };
         // A connected support can count even when it cannot modify this particular child.
         local.mods.connected = SkillStatSetRecord::support_counts(sets.iter().copied());
         local
+    }
+
+    pub fn waive_base_reservation(&mut self) {
+        self.details.push(("base_spirit_reservation", 0.));
+        self.details
+            .push(("support_spirit_reservation", self.support_spirit));
+        self.count += 1;
     }
 
     pub fn is_empty(&self) -> bool {

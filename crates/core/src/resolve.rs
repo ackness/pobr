@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::calc::buffs::{BuffInput, LocalBonuses};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
+use crate::plugins::Cadigan;
 use crate::rules::UnsupportedEntry;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
@@ -448,6 +449,7 @@ struct ResolveCtx<'a> {
     pack: &'a GamePack,
     unsup: &'a mut Vec<UnsupportedEntry>,
     seen_ids: BTreeSet<SourceInstanceId>,
+    forge: Option<Cadigan<'a>>,
 }
 
 pub(crate) fn resolve_build_with_pack(
@@ -463,6 +465,7 @@ pub(crate) fn resolve_build_with_pack(
         pack,
         unsup: &mut unsup,
         seen_ids: BTreeSet::new(),
+        forge: None,
     };
     let mut keep = |id: &SourceInstanceId| {
         ctx.seen_ids.insert(id.clone()) || {
@@ -578,9 +581,10 @@ pub(crate) fn resolve_build_with_pack(
     if packet_sum(&ctx.out.packets, "keystone_chaos_inoculation") == 0. {
         let b = &mut ctx.out;
         b.life_reservations.clear();
-        for (id, level, links) in &b.life_reserved_groups {
+        for group @ (id, level, _) in &b.life_reserved_groups {
+            let waived = ctx.forge.is_some_and(|grant| grant.skill == id);
             if let Some(pct) =
-                life_reservation(b, registry, pack, id, *level, links, gems.for_group(id))
+                life_reservation(b, registry, pack, group, gems.for_group(id), waived)
             {
                 b.life_reservations.push(pct);
             } else {
@@ -726,10 +730,9 @@ fn life_reservation(
     build: &BuildSpec,
     registry: &crate::BindingRegistry,
     pack: &GamePack,
-    id: &str,
-    level: u16,
-    links: &[String],
+    (id, level, links): &(String, u16, Vec<String>),
     mut bonus: gems::Bonus,
+    waived: bool,
 ) -> Option<f64> {
     let set = pack.primary_skill_set(id)?;
     let mut added_spirit = 0.;
@@ -765,7 +768,11 @@ fn life_reservation(
             }
         }
     }
-    let spirit = added_spirit + f64::from(bonus.record(pack, id, 0, level)?.spirit_reservation);
+    let base = bonus.record(pack, id, 0, *level)?.spirit_reservation;
+    if base <= 0 && added_spirit <= 0. {
+        return None;
+    }
+    let spirit = added_spirit + if waived { 0. } else { f64::from(base) };
     let stat = |key| packet_sum(&build.packets, key);
     let mut eff =
         stat("base_reservation_efficiency_+%") + stat("base_life_reservation_efficiency_+%");
@@ -787,7 +794,7 @@ fn life_reservation(
     if !has_ci(&set.skill_types, "Minion") {
         eff += stat("reservation_efficiency_+%_of_non_minion_skills");
     }
-    if spirit > 0. && convert > 0. && eff > -100. {
+    if spirit >= 0. && convert > 0. && eff > -100. {
         Some(spirit * convert * mult / (1. + eff / 100.))
     } else {
         None
@@ -1286,6 +1293,8 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             };
             let has_s = |k: &str| node.stats.iter().any(|(s, _)| s == k);
+            let forge = Cadigan::grant(pack, node).filter(|_| self.forge.is_none());
+            self.forge = self.forge.or(forge);
             has_tw |= has_s("display_travellers_wisdom_extra_attribute_options");
             // The position owns size and radius, even if a class replaces its stats.
             let position = pack.passive(gid).unwrap_or(node);
@@ -1305,9 +1314,10 @@ impl<'a> ResolveCtx<'a> {
                 .stats
                 .iter()
                 .filter(|(k, _)| {
-                    let socket = (k == SOCKET || k == ZAROKH) && position.is_jewel_socket;
-                    self.out.resolved_slots += usize::from(socket);
-                    !socket && k != SMALL
+                    let resolved = (k == SOCKET || k == ZAROKH) && position.is_jewel_socket
+                        || forge.is_some() && Cadigan::STATS.contains(&k.as_str());
+                    self.out.resolved_slots += usize::from(resolved);
+                    !resolved && k != SMALL
                 })
                 .map(|(k, v)| {
                     let r = f64::from(*v);
@@ -1707,6 +1717,13 @@ impl<'a> ResolveCtx<'a> {
                 return;
             }
             let mut slots = collect_skill_slots(set, Some(rec));
+            if let Some(grant) = self.forge.filter(|grant| grant.skill == eid) {
+                slots.retain(|s| s.stat_id != Cadigan::MARKER);
+                slots.push(global_slot(
+                    "base_ward_cost_efficiency_+%",
+                    grant.ward_efficiency,
+                ));
+            }
             gems::combo_part(pack, out, set, rec.level, &mut slots);
             // Some spells pair a primary hit with a separate debuff on the same target.
             let scales = |s: &crate::SkillStatSetRecord| {
@@ -2590,6 +2607,11 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if self.forge.is_some_and(|grant| grant.skill == eff)
+                && all_stats.remove(Cadigan::MARKER).is_some()
+            {
+                local.waive_base_reservation();
+            }
             let glory = has_ci(&ss.skill_types, "CanGainGlory");
             let charges = has_ci(&ss.skill_types, "GeneratesCharges");
             let remnants = has_ci(&ss.skill_types, "GeneratesRemnants");

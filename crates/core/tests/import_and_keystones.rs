@@ -3026,6 +3026,9 @@ fn tree_grants_follow_the_selected_variant_and_refund() {
     assert!(b.active_buffs.contains(&level_20(id)));
     assert_eq!(b.active_buffs, imported.build.active_buffs);
     let run = |b| eval_pack(&pack, b, &[CombinedDps]);
+    let active = run(b.clone());
+    assert_complete(&active);
+    assert_buff_stats(&active, &[(id, "base_spirit_reservation", 0.)]);
     let mut switched = b.clone();
     switched.passive_variant_overrides[0].1 = 51605;
     let stale = run(switched);
@@ -3034,6 +3037,62 @@ fn tree_grants_follow_the_selected_variant_and_refund() {
     let mut refunded = imported.build;
     refunded.allocated_passives.clear();
     assert!(!run(refunded).buff_stats.contains_key(id));
+}
+
+#[test]
+fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
+    let Some((pack, _)) = load_pack() else { return };
+    let chosen = "AscendancyLeylinesPlayer";
+    let normal = "LeylinesPlayer";
+    let convert = "SupportAtzirisCommunionPlayer";
+    let clarity = "SupportClarityPlayer";
+    for (skill, extra, life) in [
+        (chosen, false, 1000.),
+        (chosen, true, 934.),
+        (normal, true, 736.),
+    ] {
+        let links = if extra {
+            vec![convert, clarity]
+        } else {
+            vec![convert]
+        };
+        let b = BuildSpec {
+            allocated_passives: vec![15622],
+            passive_variant_overrides: vec![(15622, 53147)],
+            active_buffs: vec![level_20(chosen), level_20(normal)],
+            active_buff_supports: links.iter().map(|&s| (skill.into(), s.into())).collect(),
+            life_reserved_groups: vec![(
+                skill.into(),
+                20,
+                links.into_iter().map(String::from).collect(),
+            )],
+            ..Default::default()
+        };
+        let r = eval_pack(&pack, b, &[LifeBeforeHit]);
+        assert_complete(&r);
+        approx(r.metrics[&LifeBeforeHit], life);
+        let added = if extra && skill == chosen { 10. } else { 0. };
+        assert_buff_stats(&r, &[(chosen, "support_spirit_reservation", added)]);
+    }
+    for (variant, skill, cost) in [
+        (9043, "AscendancyConductiveRunesPlayer", 27.),
+        (53928, "AscendancyFragmentsOfThePastPlayer", 20.),
+        (53147, "BitterDeadPlayer", 30.),
+    ] {
+        let b = BuildSpec {
+            allocated_passives: vec![15622],
+            passive_variant_overrides: vec![(15622, variant)],
+            active_buffs: vec![level_20("CurseOfRepulsionPlayer")],
+            packets: vec![passive_pkt(
+                "ward",
+                &[("base_ward_cost_efficiency_+%", 100.)],
+            )],
+            ..skill_at_20(skill)
+        };
+        let r = eval_pack(&pack, b, &[MaxLife]);
+        approx(r.skill_use["ward_cost"], cost);
+        assert_buff_stats(&r, &[("CurseOfRepulsionPlayer", "ward_cost", 16.)]);
+    }
 }
 
 #[test]

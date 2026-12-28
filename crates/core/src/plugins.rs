@@ -13,6 +13,35 @@ pub(crate) mod companions;
 pub(crate) mod wildwood;
 pub(crate) use actions::{Action, SkillUse, detail, register_actions};
 
+/// The chosen passive variant owns the grant, even when its attack uses a secondary hit set.
+#[derive(Clone, Copy)]
+pub(crate) struct Cadigan<'a> {
+    pub skill: &'a str,
+    pub ward_efficiency: f64,
+}
+
+impl<'a> Cadigan<'a> {
+    pub const MARKER: &str = "skill_is_infilitrator_stolen_kalguuran_skill";
+    pub const STATS: [&str; 2] = [
+        "infilitrator_stolen_kalguuran_skill_no_reservation",
+        "infilitrator_stolen_kalguuran_skill_ward_cost_efficiency_+%",
+    ];
+
+    pub fn grant(pack: &'a GamePack, node: &crate::PassiveNodeRecord) -> Option<Self> {
+        let (skill, _) = pack.passive_skills.get(&node.graph_id)?;
+        let owner = pack.primary_skill_set(skill)?;
+        if !owner.implicit_stats.iter().any(|id| id == Self::MARKER) {
+            return None;
+        }
+        let stat = |key| node.stats.iter().find(|(k, _)| k == key).map(|p| p.1);
+        let efficiency = stat(Self::STATS[1])?;
+        (stat(Self::STATS[0])? == 1 && efficiency > 0).then_some(Self {
+            skill,
+            ward_efficiency: f64::from(efficiency),
+        })
+    }
+}
+
 /// Without a clock, use the least mitigation independently for each threat.
 pub(crate) fn runic_influx(seconds: Option<f64>, dot: bool) -> f64 {
     let Some(t) = seconds.filter(|t| *t >= 0.) else {

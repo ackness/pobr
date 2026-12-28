@@ -35,6 +35,7 @@ pub(crate) struct LocalBonuses {
     cooldown: f64,
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
+    support_spirit: f64,
     death_delay: f64,
     ally_guard: f64,
     share: f64,

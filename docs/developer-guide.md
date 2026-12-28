@@ -42,6 +42,8 @@ Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields
 
 PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
 
+Cadigan's Forge applies Ward cost efficiency only to the chosen skill. For a persistent choice, `buff_stats` reports the waived `base_spirit_reservation` and the flat `support_spirit_reservation` separately. Linked supports still contribute to reservation when Atziri's Communion converts it to life.
+
 The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
 
 ### Plan passive paths and refunds
