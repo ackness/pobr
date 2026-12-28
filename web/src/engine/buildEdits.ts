@@ -4,13 +4,8 @@ import { modifierCount } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
-import {
-  hasExplicitZero,
-  type BuildSpec,
-  type ConditionKey,
-  type EngineAdapter,
-  type ScenarioSpec,
-} from "./types";
+import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec } from "./types";
+import { variableIsSet } from "../lib/scenarioFields";
 import type { useWorkspace } from "./useWorkspace";
 import { createBlankStage } from "./workspaceStore";
 
@@ -255,9 +250,7 @@ export function useBuildEdits(
       setScenarioVar: (key: string, value?: number) => {
         commitBuild((prev) => {
           const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value: value ?? 0 }]);
-          if (value == null || (value === 0 && !hasExplicitZero(key))) {
-            delete next.scenario?.vars?.[key];
-          }
+          if (!variableIsSet(key, value)) delete next.scenario?.vars?.[key];
           return next;
         });
       },

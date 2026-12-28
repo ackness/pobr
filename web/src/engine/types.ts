@@ -1,3 +1,4 @@
+import type { ConditionKey } from "../lib/scenarioFields";
 import type { BuildDocument } from "./buildExchange";
 import type {
   BatchEvalResult, CandidatePlanReport, CharmEvent, EvalReport, ImportedBuild as SdkImport,
@@ -10,7 +11,7 @@ export {
   type TreeRow, type TreeScope,
 } from "../../../packages/sdk/src/index";
 export type {
-  BatchEvalResult, CandidatePlanReport, EvalReport, MetricId, PlannerExport, ProjectilePath,
+  BatchEvalResult, CandidatePlanReport, ConditionKey, EvalReport, MetricId, PlannerExport, ProjectilePath,
   SlotKind, SourceSlot, TreeRequest, TreeResult, UnsupportedEntry, WhatIfReport,
 };
 
@@ -148,147 +149,6 @@ export type UiSlotGroup =
   | "jewel"
   | "arm"
   | "leg";
-
-export const PLAYER_CONDS = [
-  "on_full_life",
-  "on_low_life",
-  "on_low_mana",
-  "onslaught",
-  "during_flask",
-  "during_mana_flask",
-  "while_leeching",
-  "while_life_leeching",
-  "while_mana_leeching",
-  "while_es_leeching",
-  "while_moving",
-  "sprinting",
-  "shapeshifted",
-  "bonded",
-  "on_leyline",
-  "changed_to_animal_recently",
-  "majority_red_supports",
-  "majority_green_supports",
-  "majority_blue_supports",
-  "dodge_rolling",
-  "dodge_rolled_recently",
-  "while_surrounded",
-  "weapon_set_one",
-  "weapon_set_two",
-  "while_frozen",
-  "while_shocked",
-  "while_bleeding",
-  "while_poisoned",
-  "on_elemental_ground",
-] as const;
-
-export const COMBAT_CONDS = [
-  "ambushing",
-  "used_from_readied",
-  "used_from_readied_recently",
-  "empowered_attack",
-  "boosted",
-  "effective_mode",
-  "on_full_es",
-  "charm_active",
-  "guard_active",
-  "not_hit_recently",
-  "been_hit_recently",
-  "lost_ghost_shroud_recently",
-  "blocked_recently",
-  "killed_recently",
-  "critical_kill",
-  "melee_hit_recently",
-  "crit_recently",
-  "triggered_skill_recently",
-  "banner_planted",
-  "arcane_surge",
-  "used_warcry_recently",
-  "infernal_cry_empowered",
-  "whispers_empowered",
-  "has_rage",
-  "gained_rage_recently",
-  "have_momentum",
-  "has_ice_bite",
-  "buff_lifetap",
-  "impaled_recently",
-  "shield_wall_slammed",
-  "lightning_infused",
-  "consumed_infusion_recently",
-  "consumed_corpse_recently",
-  "has_ally_in_presence",
-  "companion_in_presence",
-  "pack_commanded",
-  "all_minions_are_companions",
-  "hit_enemy_recently",
-  "stunned_recently",
-  "heavy_stunned_recently",
-  "stunned_enemy_recently",
-  "stunned_with_two_handed_melee_recently",
-  "heavy_stunned_enemy_recently",
-  "chilled_enemy_recently",
-  "ignited_enemy_recently",
-  "shocked_enemy_recently",
-] as const;
-
-export const ENEMY_CONDS = [
-  "enemy_magic",
-  "enemy_rare",
-  "enemy_rare_or_unique",
-  "enemy_in_banner",
-  "enemy_cursed",
-  "enemy_always_decayed",
-  "enemy_outside_cursed_ground",
-  "enemy_marked",
-  "enemy_bleeding",
-  "enemy_moving",
-  "bleed_aggravated",
-  "enemy_ignited",
-  "enemy_intimidated",
-  "enemy_blinded",
-  "enemy_hindered",
-  "enemy_armour_broken",
-  "enemy_armour_sundered",
-  "enemy_low_life",
-  "enemy_full_life",
-  "enemy_maimed",
-  "enemy_frozen",
-  "enemy_pinned",
-  "enemy_shocked",
-  "enemy_electrocuted",
-  "enemy_electrocuted_by_you",
-  "enemy_immobilised",
-  "enemy_dazed",
-  "enemy_debilitated",
-  "enemy_crushed",
-  "enemy_isolated",
-  "enemy_stunned",
-  "enemy_heavy_stunned",
-  "enemy_unique",
-] as const;
-
-export const CONDITION_KEYS = [...PLAYER_CONDS, ...COMBAT_CONDS, ...ENEMY_CONDS] as const;
-export type ConditionKey = (typeof CONDITION_KEYS)[number];
-
-// These inputs distinguish an explicit zero from an unspecified event or resource state.
-export const hasExplicitZero = (key: string) =>
-  key.startsWith("seconds_since_") || key.startsWith("trigger_") || key.endsWith("_motes") || [
-    "frost_bomb_pulses",
-    "marked_target_enemies",
-    "warcry_power",
-    "missing_life_pct",
-    "missing_mana_pct",
-    "skill_life_cost",
-    "wildshards",
-    "demon_flame_stacks",
-    "metres_moved_during_skill",
-    "ward_at_flask_expiry",
-    "reserved_nightguard",
-    "damage_blocked",
-    "barkskin_es_lost",
-    "persistent_minion_types_in_presence",
-    "nearby_secondary_enemies",
-    "rage",
-  ].includes(key);
 
 export interface ScenarioSpec {
   charm_event?: CharmEvent | null;
