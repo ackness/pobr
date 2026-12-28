@@ -80,7 +80,22 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
         (FireMaxHit, 1600.),
         (LightningMaxHit, 800.),
     ];
-    assert_values(b, expected);
+    assert_values(b.clone(), expected);
+    // Convert 20% to double Armour and share the same 1000 base Life with ES.
+    let es = "maximum_life_%_to_convert_to_maximum_energy_shield";
+    add_passives(
+        &mut b,
+        "scale",
+        &[
+            ("maximum_life_+%", 50.),
+            ("physical_damage_reduction_rating_+%", 25.),
+        ],
+    );
+    for (pct, life, armour, shield) in [(30., 750., 13_000., 300.), (105., 1., 12_900., 840.)] {
+        let mut state = b.clone();
+        add_stat(&mut state, "split", es, pct);
+        assert_values(state, [(MaxLife, life), (Armour, armour), (MaxEs, shield)]);
+    }
 }
 
 #[test]

@@ -163,11 +163,19 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
     hit.scenario.incoming_chaos_hit = 100.0;
     let ci = BuildSpec {
         base_es: 200.0,
-        packets: vec![passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)])],
+        packets: vec![passive_pkt(
+            "ci",
+            &[
+                ("keystone_chaos_inoculation", 1.0),
+                ("maximum_life_+%", 20.),
+            ],
+        )],
         ..hit.clone()
     };
     let expected = [
         (MaxLife, 1.0),
+        (StunThreshold, 600.),
+        (AilmentThreshold, 300.),
         (ChaosRes, 100.0),
         (ChaosEsAbsorbed, 0.0),
         (ChaosLifeTaken, 0.0),

@@ -250,20 +250,9 @@ pub(super) fn evaluate_survival(
 
     let v1 = mods.view(TargetSel::Player, &snap);
     let (life_base, life_inc, life_more, _) = v1.agg(K::Life, none);
-    let life_to_es_frac = (v1.eval(K::LifeToEsPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let life_per_str = if has_gb { 1.0 } else { 2.0 };
     let total_base_life =
         (snap.max_life + snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
-    let conv_life = if !has_ci {
-        total_base_life * life_to_es_frac
-    } else {
-        0.0
-    };
-    let mut max_life = if has_ci {
-        1.0
-    } else {
-        ((total_base_life - conv_life) * (1.0 + life_inc / 100.0) * life_more).max(1.0)
-    };
     // Share only the dedicated source modifiers, before caps or campaign penalties.
     let resistance = |view: super::ModView<'_>, dt| {
         if dt == D::Chaos && has_ci {
@@ -293,15 +282,22 @@ pub(super) fn evaluate_survival(
         }
         r.min((75. + eval(K::MaxResist, K::ShareMaxResist, 0.)).clamp(0., 90.))
     };
-    let life_to_armour_rate = v1.eval(K::LifeToArmourPerChaosRes, none, 0.0).max(0.0);
-    let mut extra_base_armour = 0.0_f64;
-    if !has_ci && life_to_armour_rate > 0.0 {
-        let ch_res = resistance(v1, D::Chaos);
-        let frac = (life_to_armour_rate * ch_res.max(0.0) / 100.0).clamp(0.0, 0.99);
-        let converted = max_life * frac;
-        max_life = (max_life - converted).max(1.0);
-        extra_base_armour = converted * 2.0;
-    }
+    // Both destinations draw from the same unscaled pool. Only the remainder scales as Life.
+    let to_es = v1.base(K::LifeToEsPct, none).max(0.);
+    let to_armour = v1.base(K::LifeToArmourPerChaosRes, none).max(0.)
+        * resistance(v1, D::Chaos).max(0.).floor();
+    let total = to_es + to_armour;
+    let share = if has_ci {
+        0.
+    } else {
+        total_base_life / total.max(100.)
+    };
+    let conv_life = share * to_es;
+    let extra_base_armour = share * to_armour * 2.;
+    // Chaos Inoculation overrides the pool but not the Life used for player thresholds.
+    let threshold_life =
+        ((total_base_life - share * total) * (1. + life_inc / 100.) * life_more).max(1.);
+    let max_life = if has_ci { 1. } else { threshold_life };
     snap.max_life = max_life;
     let reserved = if has_ci {
         0.
@@ -873,10 +869,10 @@ pub(super) fn evaluate_survival(
             (4.0 - vu.base(K::EsRechargeDelay, none)).max(0.) / es_delay_speed
         };
     let extra = |pool: f64, key| pool * vu.eval(key, none, 0.).max(0.) / 100.;
-    let stun_base = max_life + extra(snap.equipped_armour, K::ArmourToStunThreshold);
+    let stun_base = threshold_life + extra(snap.equipped_armour, K::ArmourToStunThreshold);
     let stun_threshold = vu.eval(K::StunThreshold, none, stun_base).max(0.);
     // PlayerAilmentThresholdLifeFactor applies only to life, before other grants.
-    let ailment_base = max_life * 0.5 + extra(evasion, K::EvasionToAilmentThreshold);
+    let ailment_base = threshold_life * 0.5 + extra(evasion, K::EvasionToAilmentThreshold);
     let ailment_threshold = vu.eval(K::AilmentThreshold, none, ailment_base).max(0.);
     let freeze_threshold = vu
         .eval(K::FreezeThreshold, TM::FREEZE, ailment_threshold)
