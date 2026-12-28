@@ -425,6 +425,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("abyssal_wasting_also_blinds", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyWasting),
         ("abyssal_wasting_also_hinders", K::Flag(F::EnemyHindered), FLAG, TM::NONE, C::EnemyWasting),
         ("abyssal_wasting_also_prevents_enemies_from_applying_elemental_ailments", K::Flag(F::EnemyCannotInflictElementalAilments), FLAG, TM::NONE, C::EnemyWasting),
+        ("enemies_killed_while_afflicted_by_abyssal_wasting_grant_+%_flask_charges", K::EnemyChargesGranted, INC, TM::FLASK, C::EnemyWasting),
         ("recover_%_maximum_life_on_killing_poisoned_enemy", K::LifeOnKillPct, PERCENT, TM::LIFE, C::EnemyPoisoned),
         ("recover_X_mana_on_killing_blows_which_are_critical_hits", K::ManaOnKillFlat, FLAT, TM::MANA, C::CriticalKill),
         ("projectile_damage_+%_if_youve_dealt_melee_hit_recently", K::Damage, INC, TM::PROJECTILE, C::MeleeHitRecently),

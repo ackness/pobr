@@ -562,14 +562,15 @@ impl<'a> ItemDecodeSink<'a> {
             locale: LocaleCode::En,
             slot,
         };
-        let (indices, mut lines): (Vec<_>, Vec<_>) = dec
-            .decode_rows(text, LocaleCode::En, slot, |i| {
-                mods.get(i)
-                    .is_some_and(|m| m.continues && m.row == mods[i - 1].row + 1)
-                    && item.is_none_or(|(_, n)| i != n)
-            })?
-            .into_iter()
-            .unzip();
+        let mut rows = dec.decode_rows(text, LocaleCode::En, slot, |i| {
+            mods.get(i)
+                .is_some_and(|m| m.continues && m.row == mods[i - 1].row + 1)
+                && item.is_none_or(|(_, n)| i != n)
+        })?;
+        if let Some((_, runes)) = item {
+            rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
+        }
+        let (indices, mut lines): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let augments = item.and_then(|(hdr, n)| {
             let class = hdr.socket_class?;
             if hdr.runes.is_empty() {
@@ -1177,6 +1178,45 @@ struct ItemLine {
     tags: Option<Box<str>>,
     pct: f64,
     affix: Option<usize>,
+}
+
+// Exporters can sort a wrapped modifier around other tagged rolls. Require all
+// unmatched fragments in this section to form one complete native description.
+fn rejoin_sorted_mod(
+    dec: &ClipboardDecoder,
+    slot: SlotKind,
+    rows: &mut Vec<(usize, LineDecode)>,
+    mods: &[ItemLine],
+    runes: usize,
+) {
+    let missing = |(i, line): &(usize, LineDecode)| {
+        *i >= runes && matches!(line, LineDecode::Unmatched { .. })
+    };
+    let Some(first) = rows.iter().position(missing) else {
+        return;
+    };
+    let last = rows.iter().rposition(missing).unwrap();
+    let (a, b) = (rows[first].0, rows[last].0);
+    if first == last || mods[a].row + (b - a) != mods[b].row {
+        return;
+    }
+    let mut parts = Vec::new();
+    for (i, line) in &rows[first..=last] {
+        match line {
+            LineDecode::Unmatched { raw_line } if mods[*i].continues && mods[*i].tags.is_none() => {
+                parts.push(raw_line.as_str())
+            }
+            LineDecode::Resolved(_) if !mods[*i].continues => {}
+            _ => return,
+        }
+    }
+    if parts.len() < last - first + 1
+        && let Ok(mut result) = dec.decode_block(&parts.join("\n"), LocaleCode::En, slot)
+        && matches!(result.as_slice(), [LineDecode::Resolved(_)])
+    {
+        rows[first].1 = result.remove(0);
+        rows.retain(|row| !missing(row));
+    }
 }
 
 // Decode first so only native values scale, never numbers in the description.

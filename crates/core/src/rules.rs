@@ -1039,6 +1039,7 @@ pub enum ModKey {
     FlaskRecoveryRate,
     ChargesPerMinute,
     ItemChargesOnKill,
+    EnemyChargesGranted,
     DelayedItemChargesOnKill,
     ChargesUsed,
     ItemDuration,

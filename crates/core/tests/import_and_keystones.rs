@@ -529,6 +529,22 @@ fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
         "--------\nAllies in your Presence gain 25% of the total Evasion",
     );
     assert_eq!(data.xml(&split).summary.unmatched_item_lines, 3);
+
+    // Export sorting can place independently tagged rolls between the two native lines.
+    let tail = "grant 100% increased Flask Charges";
+    let first = "Enemies you kill while they are affected by Abyssal Wasting";
+    let sorted = |middle: &str| data.xml(&xml.replace(tail, &format!("{first}\n{middle}\n{tail}")));
+    let tagged = "{tags:resource}+17 to maximum Mana";
+    let joined = sorted(tagged);
+    assert_eq!(joined.summary.unmatched_item_lines, 0);
+    assert_item_stat(&joined.build, 1, "base_maximum_mana", 17.);
+    assert_item_stat(&joined.build, 1, WASTING_CHARGES, 100.);
+    for middle in [
+        "+17 to maximum Mana",
+        "--------\n{tags:resource}+17 to maximum Mana",
+    ] {
+        assert_eq!(sorted(middle).summary.unmatched_item_lines, 2);
+    }
 }
 
 #[test]
@@ -868,6 +884,8 @@ Iron Greatsword
     }
 }
 
+const WASTING_CHARGES: &str =
+    "enemies_killed_while_afflicted_by_abyssal_wasting_grant_+%_flask_charges";
 const EMPTY_TREE: &str = r#"<Tree activeSpec="1"><Spec nodes=""><Sockets/></Spec></Tree>"#;
 const EMPTY_ITEMS: &str = r#"<Items activeItemSet="1"><ItemSet id="1"/></Items>"#;
 const NO_PENALTY: &str = r#"<Config activeConfigSet="1"><ConfigSet id="1"><Input name="resistancePenalty" number="0"/></ConfigSet></Config>"#;
@@ -2856,6 +2874,16 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
     set_var(&mut b, ScenarioVar::ConsumedDecay, 50.);
     let report = checked(eval(&b));
     assert_eq!(report.flasks.len(), 4);
+    let mut wasting = b.clone();
+    add_stat(&mut wasting, "wasting", "abyssal_wasting_on_hit", 1.);
+    add_stat(&mut wasting, "reward", WASTING_CHARGES, 100.);
+    let reward = "enemy_flask_charge_bonus_pct";
+    for (age, bonus) in [(0., Some(100.)), (6., None)] {
+        set_var(&mut wasting, ScenarioVar::SecondsSinceHitOnTarget, age);
+        let r = checked(eval(&wasting));
+        assert_eq!(r.skill_use.get(reward).copied(), bonus);
+        assert_eq!(r.flasks, report.flasks);
+    }
     for (f, gain) in report.flasks.iter().zip([1.2, 1., 1.3, 1.5]) {
         let [now, later] = f.kill_charges[linked];
         approx(now, 5. * gain);

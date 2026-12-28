@@ -359,6 +359,11 @@ impl ModView<'_> {
     pub(super) fn event_rewards(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
         use crate::ScenarioVar as V;
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
+        // The monster grants these extra charges. Fixed rewards from the killing skill are separate.
+        let charges = self.inc(K::EnemyChargesGranted, T::FLASK);
+        if charges != 0. {
+            row.insert("enemy_flask_charge_bonus_pct".into(), charges);
+        }
         let knockback = self.base(K::KnockbackLimit, ctx);
         if knockback > 0. {
             row.insert("knockback_distance_limit_m".into(), knockback);
