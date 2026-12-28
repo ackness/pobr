@@ -214,9 +214,6 @@ impl LocalBonuses {
                 self.shared = true;
                 return false;
             }
-            "cannot_inflict_elemental_ailments" if has("Hit") && v == 1. => {
-                self.no_elemental_ailments = true
-            }
             _ => {
                 let Some(ops) = registry.single_ops(id) else {
                     return false;
@@ -304,8 +301,8 @@ fn local_mod(
             K::HitDamage if *target == T::SupportedSkill && *mode == M::More => {
                 skill_elem_mask(&set.skill_types)
             }
-            K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotIgnite) => {
-                TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT
+            K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotBuild) => {
+                TagMask::IGNITE.ailment_ctx()
             }
             _ => return None,
         };
@@ -321,23 +318,26 @@ fn local_mod(
                     F::GainAllAsColdInstead
                     | F::AlwaysHit
                     | F::CannotCrit
-                    | F::CannotFreeze
+                    | F::StunToPin
                     | F::DealNoElementalDamage
                     | F::DealNoChaosDamage,
                 ),
                 M::Flag,
             ) if value == 1. => {}
-            (
-                K::Flag(F::Contributes | F::CannotContribute | F::StunToPin | F::CannotBuild),
-                M::Flag,
-            ) if value == 1.
-                && (*key == K::Flag(F::StunToPin)
-                    || (*req
-                        & (TagMask::PIN
-                            | TagMask::ELECTROCUTE
-                            | TagMask::CHILL
-                            | TagMask::FREEZE))
-                        != TagMask::NONE) => {}
+            (K::Flag(F::Contributes | F::CannotContribute | F::CannotBuild), M::Flag)
+                if value == 1.
+                    && [
+                        TagMask::PIN,
+                        TagMask::ELECTROCUTE,
+                        TagMask::CHILL,
+                        TagMask::FREEZE,
+                    ]
+                    .into_iter()
+                    .any(|kind| {
+                        req.matches(kind, TagMask::NONE)
+                            || *key == K::Flag(F::CannotBuild)
+                                && kind.ailment_ctx().matches(*req, *exc)
+                    }) => {}
             (K::PhysicalLeech | K::HitLeech, M::Base)
                 if (ctx | TagMask::LIFE | TagMask::MANA).matches(*req, *exc) => {}
             (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag)

@@ -138,10 +138,76 @@ fn damage_contributions_exclude_only_the_named_source() {
     );
     b.scenario.enemy_ailment_threshold = Some(1000.);
     assert_values(b, [(ShockChance, 0.025), (ShockEffect, 0.2)]);
-    let unknown = "physical_damage_can_ignite_freeze_unknown";
-    let r = eval_build(weapon_build(100., &[(unknown, 1.)]), &[]);
-    common::assert_rejected_stat(&r, "unmapped_stat_id", unknown);
-    assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+    for unknown in [
+        "physical_damage_can_ignite_freeze_unknown",
+        "physical_damage_can_ignite_or_freeze",
+    ] {
+        let r = eval_build(weapon_build(100., &[(unknown, 1.)]), &[]);
+        common::assert_rejected_stat(&r, "unmapped_stat_id", unknown);
+        assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+    }
+}
+
+#[test]
+fn prohibitions_and_magnitude_follow_the_ailment_category() {
+    let b = spell_build(
+        &DamageType::ALL,
+        100.,
+        &[
+            ("global_bleed_on_hit", 1.),
+            POISON_ON_HIT,
+            ("base_chance_to_ignite_%", 100.),
+            ("base_chance_to_shock_%", 100.),
+            ("base_lightning_damage_can_electrocute", 1.),
+            ("base_physical_damage_can_pin", 1.),
+            ("spell_elemental_ailment_magnitude_+%", 50.),
+        ],
+    );
+    use pobr_core::TagMask as T;
+    let restrictions: &[(&str, &[T])] = &[
+        ("cannot_heavy_stun", &[T::STUN]),
+        ("never_shock", &[T::SHOCK]),
+        ("never_freeze_or_chill", &[T::FREEZE, T::CHILL]),
+        (
+            "active_skill_never_freeze_shock_ignite",
+            &[T::FREEZE, T::SHOCK, T::IGNITE],
+        ),
+        (
+            "cannot_inflict_elemental_ailments",
+            &[T::FREEZE, T::SHOCK, T::IGNITE, T::CHILL, T::ELECTROCUTE],
+        ),
+        (
+            "cannot_immobilise_enemies",
+            &[T::STUN, T::PIN, T::FREEZE, T::ELECTROCUTE],
+        ),
+    ];
+    for &(id, blocked) in restrictions {
+        let active = |tag| f64::from(!blocked.contains(&tag));
+        let r = assert_values(
+            with_mods(b.clone(), "block", &[(id, 1.)]),
+            [
+                (StunBuildup, 100. * active(T::STUN)),
+                (FreezeBuildup, 100. * active(T::FREEZE)),
+                (FreezeDuration, 4. * active(T::FREEZE)),
+                (ShockEffect, 0.3 * active(T::SHOCK)),
+                (IgniteDps, 30. * active(T::IGNITE)),
+                (PoisonDps, 40.),
+                (BleedDps, 30.),
+            ],
+        );
+        for (key, tag) in [
+            ("electrocute_buildup_hit", T::ELECTROCUTE),
+            ("chill_magnitude_hit", T::CHILL),
+            ("pin_buildup_hit", T::PIN),
+        ] {
+            assert_eq!(
+                r.skill_use.contains_key(key),
+                !blocked.contains(&tag),
+                "{id} {key}"
+            );
+        }
+        approx(r.skill_use["chill_effect_mult"], 150. * active(T::CHILL));
+    }
 }
 
 #[test]
@@ -326,6 +392,12 @@ fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
         approx(r.skill_use["ignite_duration_seconds"], 3.);
         approx(r.skill_use["chill_duration_seconds"], 4.8);
     }
+    let blocked = with_mods(b, "gear", &[("cannot_inflict_elemental_ailments", 1.)]);
+    let r = assert_values(
+        blocked,
+        [(IgniteDps, 0.), (ShockDuration, 0.), (FreezeDuration, 0.)],
+    );
+    assert!(!r.skill_use.contains_key("ground_ignite_dps"));
 }
 
 #[test]

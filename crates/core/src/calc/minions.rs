@@ -290,12 +290,11 @@ pub(super) fn evaluate_minion(
     let avg_hit = dealt.expected(|v| v.iter().sum());
     mv.cold_ailments(base_ctx, dealt.by_type(), "minion_", report);
     if avg_hit > 0. {
-        let poison = if mv.contribution(base_ctx, TagMask::POISON, damaging_hit) > 0. {
-            mv.eval(
-                ModKey::AilmentChance,
-                base_ctx | TagMask::POISON | TagMask::AILMENT | TagMask::DAMAGING_AILMENT,
-                0.,
-            )
+        let poison_tags = base_ctx | TagMask::POISON.ailment_ctx();
+        let poison = if !mv.flag(FlagId::CannotBuild, poison_tags)
+            && mv.contribution(base_ctx, TagMask::POISON, damaging_hit) > 0.
+        {
+            mv.eval(ModKey::AilmentChance, poison_tags, 0.)
         } else {
             0.
         };

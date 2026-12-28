@@ -40,9 +40,9 @@ impl super::ModView<'_> {
         ctx: TagMask,
         fire: f64,
     ) -> (f64, f64) {
-        let tag = ctx | TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT;
+        let tag = ctx | TagMask::IGNITE.ailment_ctx();
         if [
-            FlagId::CannotIgnite,
+            FlagId::CannotBuild,
             FlagId::DealNoElementalDamage,
             FlagId::DealNoDot,
         ]
@@ -61,20 +61,14 @@ impl super::ModView<'_> {
             * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::DOT | TagMask::FIRE);
         (
             dps,
-            rules.base_ignite_duration
-                * self.mult(ModKey::AilmentDuration, tag)
-                * self.snap.debuff_duration
-                / speed,
+            self.ailment_duration(ctx, TagMask::IGNITE, rules.base_ignite_duration) / speed,
         )
     }
 
     pub(crate) fn buildup(self, ctx: TagMask, kind: TagMask) -> f64 {
         use {FlagId as F, ModKey as K, TagMask as T};
         let swap = self.flag(F::StunToPin, ctx);
-        if self.flag(F::CannotBuild, ctx | kind)
-            || kind == T::FREEZE && self.flag(F::CannotFreeze, ctx)
-            || kind == T::STUN && swap
-        {
+        if self.flag(F::CannotBuild, ctx | kind.ailment_ctx()) || kind == T::STUN && swap {
             return 0.;
         }
         // One query keeps generic modifiers additive and counts them only once on conversion.
@@ -99,11 +93,12 @@ impl super::ModView<'_> {
         amount / self.mult(K::EnemyThreshold, threshold).max(0.01)
     }
 
-    pub(super) fn freeze_duration(self, ctx: TagMask) -> f64 {
-        let tags = ctx | TagMask::FREEZE | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT;
-        self.snap.constants.freeze_duration
-            * self.mult(ModKey::AilmentDuration, tags)
-            * self.snap.debuff_duration
+    pub(super) fn ailment_duration(self, ctx: TagMask, kind: TagMask, base: f64) -> f64 {
+        let tags = ctx | kind.ailment_ctx();
+        if self.flag(FlagId::CannotBuild, tags) {
+            return 0.;
+        }
+        base * self.mult(ModKey::AilmentDuration, tags) * self.snap.debuff_duration
     }
 
     /// Chill uses damage as an input to magnitude. Immobilisation bonuses only scale Freeze.
@@ -132,7 +127,7 @@ impl super::ModView<'_> {
         prefix: &str,
         row: &mut BTreeMap<String, f64>,
     ) {
-        let tags = ctx | TagMask::CHILL;
+        let tags = ctx | TagMask::CHILL.ailment_ctx();
         if cold > 0. && !self.flag(FlagId::CannotBuild, tags) {
             row.insert(
                 format!("{prefix}chill_magnitude_hit"),
@@ -158,12 +153,12 @@ impl super::ModView<'_> {
         if stun != 1. {
             row.insert("stun_duration_mult".into(), 100. * stun);
         }
-        let chill = ctx | T::CHILL | T::NON_DAMAGING_AILMENT | T::AILMENT;
+        let chill = ctx | T::CHILL.ailment_ctx();
         let mult = |tags| 100. * self.mult(ModKey::AilmentEffect, tags);
         let normal = mult(chill);
         let critical = mult(chill | T::CRITICAL);
         if normal != 100. || critical != normal {
-            let allowed = f64::from(allow_elemental);
+            let allowed = f64::from(allow_elemental && !self.flag(FlagId::CannotBuild, chill));
             row.insert("chill_effect_mult".into(), normal * allowed);
             if critical != normal {
                 row.insert("critical_chill_effect_mult".into(), critical * allowed);
@@ -179,19 +174,15 @@ impl super::ModView<'_> {
             ),
         ] {
             let damage = self.contribution(ctx, kind, hit);
-            if damage <= 0. || !allow_elemental && kind == T::ELECTROCUTE {
+            if damage <= 0.
+                || !allow_elemental && kind == T::ELECTROCUTE
+                || self.flag(FlagId::CannotBuild, ctx | kind.ailment_ctx())
+            {
                 continue;
             }
             sources |= kind;
             let factor = self.buildup(ctx, kind);
-            let duration = if kind == T::PIN {
-                kind
-            } else {
-                kind | T::AILMENT | T::NON_DAMAGING_AILMENT
-            };
-            let seconds = base
-                * self.mult(ModKey::AilmentDuration, ctx | duration)
-                * self.snap.debuff_duration;
+            let seconds = self.ailment_duration(ctx, kind, base);
             row.insert(format!("{label}_buildup_mult"), factor);
             row.insert(format!("{label}_buildup_hit"), damage * factor / 100.);
             row.insert(format!("{label}_duration_seconds"), seconds);
@@ -286,10 +277,13 @@ pub(super) fn compute_ailments_dot(
     let ignite_rate = c.ignite_hit_damage_percent_per_minute / 6000.;
     let poison_rate = c.poison_hit_damage_percent_per_minute / 6000.;
     let skill_ctx = hits.skill_ctx;
-    let dmg_ctx = |t| skill_ctx | TagMask::AILMENT | TagMask::DAMAGING_AILMENT | t;
-    let [ign_ctx, bld_ctx, psn_ctx] =
-        [TagMask::IGNITE, TagMask::BLEED, TagMask::POISON].map(dmg_ctx);
-    let shk_ctx = skill_ctx | TagMask::AILMENT | TagMask::SHOCK;
+    let [ign_ctx, bld_ctx, psn_ctx, shk_ctx] = [
+        TagMask::IGNITE,
+        TagMask::BLEED,
+        TagMask::POISON,
+        TagMask::SHOCK,
+    ]
+    .map(|kind| skill_ctx | kind.ailment_ctx());
     let faster = |c| {
         let (_, inc, more, _) = p.agg(ModKey::AilmentFaster, c);
         (1.0 + inc / 100.0).max(0.01) * more.max(0.01)
@@ -310,8 +304,8 @@ pub(super) fn compute_ailments_dot(
     let bleed_from_poison = flag(FlagId::BleedBecomesPoison);
     let poison_from_bleed = flag(FlagId::PoisonBecomesBleed);
     let psn_crit = flag(FlagId::PoisonOnCrit);
-    let blocked = p.prohibited_damage(skill_ctx);
-    let prohibited = |dt| blocked & TagMask::damage_ctx(dt) != TagMask::NONE;
+    let damage_mask = p.prohibited_damage(skill_ctx);
+    let prohibited = |dt| damage_mask & TagMask::damage_ctx(dt) != TagMask::NONE;
     // Both replacements read the original bases. Increases and limits stay with the destination.
     let ailment_chances = |local: f64| {
         let bleed = bleed_terms.0 + local;
@@ -323,11 +317,10 @@ pub(super) fn compute_ailments_dot(
         )
     };
     let (mut eff_bleed_ch, mut eff_poison_ch) = ailment_chances(0.);
-    let (cannot_ignite, cannot_bleed, cannot_shock) = (
-        flag(FlagId::CannotIgnite) || prohibited(DamageType::Fire),
-        !build.can_hit() || flag(FlagId::CannotBleed) || prohibited(DamageType::Physical),
-        flag(FlagId::CannotShock),
-    );
+    let blocked = |tags| p.flag(FlagId::CannotBuild, tags);
+    let cannot_ignite = blocked(ign_ctx) || prohibited(DamageType::Fire);
+    let cannot_bleed = !build.can_hit() || blocked(bld_ctx) || prohibited(DamageType::Physical);
+    let cannot_shock = blocked(shk_ctx);
     // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
     if build.can_hit() {
         let age = snap.var(ScenarioVar::EnemyBleedAge);
@@ -354,7 +347,7 @@ pub(super) fn compute_ailments_dot(
         (p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
-    let cannot_poison = flag(FlagId::CannotPoison);
+    let cannot_poison = blocked(psn_ctx);
     let necrotic = flag(FlagId::NecroticPoison);
     // Gas clouds share a single Necrotic Poison, independent of the ordinary limit.
     let gas = build.deals_no_hit_damage
@@ -362,8 +355,7 @@ pub(super) fn compute_ailments_dot(
     let limit = (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
         .floor()
         .max(1.);
-    let duration =
-        |base: f64, tags| base * p.mult(ModKey::AilmentDuration, tags) * snap.debuff_duration;
+    let duration = |kind, base| p.ailment_duration(skill_ctx, kind, base);
     let poison_base = if flag(FlagId::PoisonUsesSkillDuration) {
         let (_, inc, more, _) = p.agg(ModKey::SkillDuration, psn_ctx);
         c.base_poison_duration * p.mult_with_inc(ModKey::AilmentDuration, psn_ctx, inc) * more
@@ -371,13 +363,12 @@ pub(super) fn compute_ailments_dot(
         c.base_poison_duration * p.mult(ModKey::AilmentDuration, psn_ctx)
     } / psn_f;
     let poison_dur = poison_base * snap.debuff_duration;
-    let bleed_duration = duration(c.base_bleeding_duration, bld_ctx) / bld_f;
-    let ignite_duration = duration(c.base_ignite_duration, ign_ctx) / ign_f;
+    let bleed_duration = duration(TagMask::BLEED, c.base_bleeding_duration) / bld_f;
+    let ignite_duration = duration(TagMask::IGNITE, c.base_ignite_duration) / ign_f;
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
-    let control = |tag| skill_ctx | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT | tag;
-    let shock_duration = duration(c.base_shock_duration, control(TagMask::SHOCK));
-    let freeze_duration = p.freeze_duration(skill_ctx);
-    let chill_duration = duration(c.base_chill_duration, control(TagMask::CHILL));
+    let shock_duration = duration(TagMask::SHOCK, c.base_shock_duration);
+    let freeze_duration = duration(TagMask::FREEZE, c.freeze_duration);
+    let chill_duration = duration(TagMask::CHILL, c.base_chill_duration);
     if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);
     }

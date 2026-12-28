@@ -154,11 +154,8 @@ impl BuffInput {
             };
             match source {
                 Source::Overkill(threshold, fire) => {
-                    let (dps, duration) = if self.local.no_elemental_ailments {
-                        (0., 0.)
-                    } else {
-                        p.unscaled_ignite(view(TargetSel::Enemy), build, tags, fire)
-                    };
+                    let (dps, duration) =
+                        p.unscaled_ignite(view(TargetSel::Enemy), build, tags, fire);
                     row.insert("overkill_threshold_pct".into(), threshold);
                     row.insert("ignite_dps_per_100_overkill".into(), dps);
                     row.insert("ignite_duration_seconds".into(), duration);
@@ -207,21 +204,18 @@ impl BuffInput {
             }
             if applied {
                 let own = local.view(TargetSel::Player, snap);
-                sources = p.controls(tags, eligible, !self.local.no_elemental_ailments, row);
+                sources = p.controls(tags, eligible, true, row);
                 let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
-                let allowed = f64::from(!self.local.no_elemental_ailments);
                 if affects(K::AilmentDuration, T::FREEZE) {
-                    let can_freeze = !p.flag(crate::FlagId::CannotFreeze, tags);
                     row.insert(
                         "freeze_duration_seconds".into(),
-                        allowed * f64::from(can_freeze) * p.freeze_duration(tags),
+                        p.ailment_duration(tags, T::FREEZE, snap.constants.freeze_duration),
                     );
                 }
-                if affects(K::Buildup, T::FREEZE) || own.flag(crate::FlagId::CannotFreeze, tags) {
-                    row.insert(
-                        "freeze_buildup".into(),
-                        allowed * p.buildup(tags, T::FREEZE),
-                    );
+                if affects(K::Buildup, T::FREEZE)
+                    || affects(K::Flag(crate::FlagId::CannotBuild), T::FREEZE)
+                {
+                    row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
                 }
             }
         }

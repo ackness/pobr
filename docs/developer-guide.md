@@ -127,6 +127,8 @@ Each flask or charm's optional `kill_charges` maps the killing skill ID to the i
 
 ### Observed events and minions
 
+For custom Rust rules, use `FlagId::CannotBuild` with the affected ailment or control tag. This replaces the separate Ignite, Shock, Bleed, Poison and Freeze flags. A restriction on the source damage uses `FlagId::CannotContribute` with both the damage type and the ailment. Equipment restrictions apply across the player's skills. A link applies only to its own skill.
+
 To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.

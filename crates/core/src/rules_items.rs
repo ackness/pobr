@@ -404,9 +404,12 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("shock_effect_+%", K::AilmentEffect, INC, TM::SHOCK),
         ("base_poison_effect_+%", K::AilmentEffect, INC, TM::POISON),
         ("critical_hit_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT | TM::CRITICAL),
-        ("spell_elemental_ailment_magnitude_+%", K::AilmentEffect, INC, TM::SPELL),
+        ("spell_elemental_ailment_magnitude_+%", K::AilmentEffect, INC, TM::SPELL | TM::ELEM),
+        ("non_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::NON_DAMAGING_AILMENT),
+        ("non_damaging_ailment_effect_+%_with_critical_strikes", K::AilmentEffect, INC, TM::NON_DAMAGING_AILMENT | TM::CRITICAL),
         ("spell_impale_magnitude_+%", K::Unmodeled, INC, TM::SPELL),
         ("base_all_ailment_duration_+%", K::AilmentDuration, INC, TM::AILMENT),
+        ("base_elemental_status_ailment_duration_+%", K::AilmentDuration, INC, TM::ELEM | TM::AILMENT),
         ("damaging_ailment_duration_+%", K::AilmentDuration, INC, TM::DAMAGING_AILMENT),
         ("base_bleed_duration_+%", K::AilmentDuration, INC, TM::BLEED),
         ("base_poison_duration_+%", K::AilmentDuration, INC, TM::POISON),
@@ -553,9 +556,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("self_take_no_extra_damage_from_critical_strikes", K::Flag(F::NoExtraCritDamageTaken), FLAG, TM::NONE),
         ("you_count_as_low_life", K::Flag(F::AlwaysLowLife), FLAG, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, FLAT, TM::CHILL),
-    ])?;
-    reg.register_single("base_elemental_status_ailment_duration_+%", vec![
-        modifier(T::Player, K::AilmentDuration, INC, TM::AILMENT, TM::BLEED | TM::POISON, ValueExpr::Slot(0), vec![]),
     ])?;
     for (id, key, kind, factor) in [
         ("mana_reservation_efficiency_-2%_per_1", K::Unmodeled, INC, -2.),

@@ -418,6 +418,16 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     assert!(cold > 0.);
     approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
+    let mut focus = b.clone();
+    link_main_support(&mut focus, "SupportElementalFocusPlayer");
+    let focused = run(focus);
+    assert_eq!(
+        focused.coverage_gate.unsupported,
+        base.coverage_gate.unsupported
+    );
+    approx(focused.metrics[&MinionAvgHit], cold * 1.25);
+    assert!(!focused.skill_use.contains_key("minion_chill_magnitude_hit"));
+    assert!(!focused.skill_use.contains_key("minion_freeze_buildup_hit"));
 
     let mut execute = b.clone();
     link_main_support(&mut execute, "SupportExecutePlayerThree");

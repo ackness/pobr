@@ -461,6 +461,11 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("final_strike_is_ancestrally_boosted", F::AncestralReady, TM::FINAL_STRIKE),
         ("repeat_last_step_of_combo_attack", F::RepeatFinalStrike, TM::NONE),
         ("cannot_stun", F::CannotBuild, TM::STUN),
+        ("cannot_heavy_stun", F::CannotBuild, TM::STUN | TM::IMMOBILISATION),
+        ("cannot_immobilise_enemies", F::CannotBuild, TM::IMMOBILISATION),
+        ("cannot_inflict_elemental_ailments", F::CannotBuild, TM::ELEM | TM::AILMENT),
+        ("cannot_cause_bleeding", F::CannotBuild, TM::BLEED),
+        ("cannot_poison", F::CannotBuild, TM::POISON),
         ("cannot_electrocute", F::CannotBuild, TM::ELECTROCUTE),
         ("cannot_pin", F::CannotBuild, TM::PIN),
     ];
@@ -482,30 +487,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             "poison_duration_is_skill_duration",
             F::PoisonUsesSkillDuration,
         ),
-        ("never_freeze", F::CannotFreeze),
-        ("never_ignite", F::CannotIgnite),
-        ("never_shock", F::CannotShock),
-        ("cannot_cause_bleeding", F::CannotBleed),
-        ("cannot_poison", F::CannotPoison),
         ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),
         ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
-    }
-    for id in [
-        "cannot_inflict_elemental_ailments",
-        "active_skill_never_freeze_shock_ignite",
-    ] {
-        let mut flags = vec![
-            mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE),
-            mflag(T::SupportedSkill, F::CannotShock, TM::NONE),
-            mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE),
-            mflag(T::SupportedSkill, F::CannotBuild, TM::ELECTROCUTE),
-        ];
-        if id == "cannot_inflict_elemental_ailments" {
-            flags.push(mflag(T::SupportedSkill, F::CannotBuild, TM::CHILL));
-        }
-        reg.register_single(id, flags)?;
     }
     Ok(())
 }

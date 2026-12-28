@@ -15,8 +15,11 @@ pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
 
 pub(crate) const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 
-/// A source can contribute to several ailments. Reject the whole list on an unknown qualifier.
+/// A prohibition targets the ailment itself. A source exclusion only filters hit damage.
 pub(crate) fn contribution(id: &str) -> Option<Vec<EffectOp>> {
+    if let Some(list) = id.trim_prefix("active_skill_").strip_prefix("never_") {
+        return ailment_flags(list, F::CannotBuild, TM::NONE);
+    }
     let (source, rule) = id.split_once("_damage_")?;
     let req = match source.trim_prefix("base_") {
         "all" => TM::NONE,
@@ -38,13 +41,22 @@ pub(crate) fn contribution(id: &str) -> Option<Vec<EffectOp>> {
             })?;
         (F::Contributes, list)
     };
-    let list = if list == "inflict_bleeding" {
-        "bleed"
+    ailment_flags(list, flag, req)
+}
+
+fn ailment_flags(list: &str, flag: F, req: TM) -> Option<Vec<EffectOp>> {
+    let list = match list {
+        "inflict_bleeding" => "bleed",
+        _ => list,
+    };
+    // "Cannot Freeze or Chill" blocks both. An alternative grant is ambiguous.
+    let joiner = if flag == F::CannotBuild {
+        "_or_"
     } else {
-        list
+        "_and_"
     };
     let (head, end) = list
-        .rsplit_once("_and_")
+        .rsplit_once(joiner)
         .map_or((list, None), |(a, b)| (a, Some(b)));
     head.split('_')
         .chain(end)

@@ -32,7 +32,6 @@ pub(crate) struct LocalBonuses {
     cosmetic: usize,
     mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
-    no_elemental_ailments: bool,
     cooldown: f64,
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
@@ -492,7 +491,9 @@ impl BuffInput {
                     .clamp(0., 75.),
             );
         }
-        if l.no_elemental_ailments {
+        if self.hit.is_some()
+            && p.flag(crate::FlagId::CannotBuild, TagMask::ELEM | TagMask::AILMENT)
+        {
             put("prevent_elemental_ailments", 1.0);
         }
         if let Some(tag) = self.grant {

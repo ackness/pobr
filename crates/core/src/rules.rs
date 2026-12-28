@@ -148,6 +148,7 @@ impl TagMask {
     pub const SECONDARY: Self = Self(1 << 119);
     pub const ARROW: Self = Self(1 << 120);
     pub const MELEE_WEAPON: Self = Self(1 << 121);
+    pub const IMMOBILISATION: Self = Self(1 << 122);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
@@ -168,13 +169,18 @@ impl TagMask {
     ];
 
     pub(crate) fn ailment_ctx(self) -> Self {
+        let control = match self {
+            Self::STUN | Self::PIN => return self | Self::IMMOBILISATION,
+            Self::FREEZE | Self::ELECTROCUTE => Self::IMMOBILISATION,
+            _ => Self::NONE,
+        };
         let category = match self {
             Self::BLEED | Self::POISON => Self::DAMAGING_AILMENT,
             Self::IGNITE => Self::DAMAGING_AILMENT | Self::ELEM,
             Self::CHILL | Self::FREEZE => Self::NON_DAMAGING_AILMENT | Self::ELEM | Self::COLD,
             _ => Self::NON_DAMAGING_AILMENT | Self::ELEM,
         };
-        self | Self::AILMENT | category
+        self | Self::AILMENT | category | control
     }
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
@@ -812,10 +818,6 @@ pub enum FlagId {
     CannotRerollCrit,
     DealNoElementalDamage,
     DealNoChaosDamage,
-    CannotIgnite,
-    CannotShock,
-    CannotBleed,
-    CannotPoison,
     NecroticPoison,
     CrossbowNoAmmo,
     GiantsBlood,
@@ -832,7 +834,6 @@ pub enum FlagId {
     ManaRegenToManaFlask,
     ManaRegenAlsoWard,
     LifeFlaskRecoversEs,
-    CannotFreeze,
     CannotBuild,
     Contributes,
     CannotContribute,
@@ -1305,6 +1306,19 @@ impl ModKey {
             TargetSel::Minion if self == Self::OnKillChance => {
                 req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
             }
+            TargetSel::Minion if self == Self::Flag(FlagId::CannotBuild) => {
+                use TagMask as T;
+                [
+                    T::STUN,
+                    T::PIN,
+                    T::ELECTROCUTE,
+                    T::CHILL,
+                    T::FREEZE,
+                    T::POISON,
+                ]
+                .into_iter()
+                .any(|kind| kind.ailment_ctx().matches(req, T::NONE))
+            }
             TargetSel::Minion => matches!(
                 self,
                 Self::Damage
@@ -1336,7 +1350,6 @@ impl ModKey {
                     | Self::RageRegen
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
-                            | FlagId::CannotFreeze
                             | FlagId::GrantUnholyMight
                             | FlagId::DealNoChaosDamage
                             | FlagId::CannotCrit
