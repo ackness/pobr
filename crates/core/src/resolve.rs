@@ -1735,6 +1735,18 @@ impl<'a> ResolveCtx<'a> {
                 return;
             }
             let mut slots = collect_skill_slots(set, Some(rec));
+            // Secondary explosion rows carry quality, but the cast owns the base corpse count.
+            let corpses = crate::plugins::CORPSES;
+            if rec.set_index != 0
+                && has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
+                && !slots.iter().any(|s| s.stat_id == corpses)
+                && let Some(primary) = pack.find_skill_level(eid, 0, rec.level)
+            {
+                let count = stat_of(primary, pack.primary_skill_set(eid), corpses);
+                if count > 0. {
+                    slots.push(global_slot(corpses, count));
+                }
+            }
             if let Some(grant) = self.forge.filter(|grant| grant.skill == eid) {
                 slots.retain(|s| s.stat_id != Cadigan::MARKER);
                 slots.push(global_slot(
@@ -1843,9 +1855,16 @@ impl<'a> ResolveCtx<'a> {
             for (id, value) in set.quality(i64::from(q)) {
                 // A tuple has one input per field, including quality on that field.
                 if let Some(slot) = slots.iter_mut().find(|s| s.stat_id == id)
-                    && self.registry.coupled(id)
+                    && (self.registry.coupled(id) || id == corpses)
                 {
                     slot.value += value;
+                } else if id == corpses {
+                    u.log(
+                        format!("active_skill:{eid}:{level}"),
+                        id,
+                        value,
+                        "missing_primary_skill_parameters",
+                    );
                 } else {
                     slots.push(global_slot(id, value));
                 }

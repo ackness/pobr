@@ -214,6 +214,7 @@ export const COMBAT_CONDS = [
   "shield_wall_slammed",
   "lightning_infused",
   "consumed_infusion_recently",
+  "consumed_corpse_recently",
   "has_ally_in_presence",
   "companion_in_presence",
   "pack_commanded",

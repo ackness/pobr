@@ -8,6 +8,8 @@ use crate::rules::{
     TagMask as T,
 };
 
+pub(crate) const CORPSES: &str = "volatile_dead_base_number_of_corpses_to_consume";
+
 // These native offsets describe events within a use. They do not set repeat speed.
 pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
     use crate::UnitKind::{Decimetres, Flat, Milliseconds, PercentPoints};
@@ -33,6 +35,21 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
 }
 
 pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (stat, id) in [
+        (
+            "ritual_of_power_maximum_number_of_rituals",
+            P::ProfaneRitual,
+        ),
+        (CORPSES, P::CorpseCores),
+    ] {
+        reg.register_single(
+            stat,
+            vec![EffectOp::Plugin {
+                id,
+                stage: StageId::PostPools,
+            }],
+        )?;
+    }
     let mut group = |id, fields: &[&str]| {
         reg.register_multi(
             fields.iter().map(|s| s.to_string()).collect(),
@@ -101,6 +118,8 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
 /// Fixed-size arrays are checked at the binding boundary, before any modifiers apply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action {
+    Ritual(f64),
+    Cores(f64),
     Frenzy([f64; 12]),
     Power([f64; 3]),
     Flame([f64; 6]),
@@ -119,6 +138,8 @@ impl Action {
             )
         }
         let action = match id {
+            P::ProfaneRitual => Self::Ritual(values::<1>(slots)?[0]),
+            P::CorpseCores => Self::Cores(values::<1>(slots)?[0]),
             P::FrenzyStrikes => Self::Frenzy(values(slots)?),
             P::PowerStrikes => Self::Power(values(slots)?),
             P::FlameStrikes => Self::Flame(values(slots)?),
@@ -128,6 +149,7 @@ impl Action {
         };
         // Require the charge locks, dismemberment and wall segment flags.
         match action {
+            Self::Ritual(n) | Self::Cores(n) if n >= 1. && n.fract() == 0. => Some(action),
             Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
             Self::Power([per, _, 1.]) if per > 0. => Some(action),
             Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
@@ -143,7 +165,9 @@ impl Action {
         match self {
             Self::Frenzy(_) => T::FRENZY,
             Self::Power(_) => T::POWER,
-            Self::Wall(_) | Self::Wave(_) | Self::Flame(_) => T::NONE,
+            Self::Wall(_) | Self::Wave(_) | Self::Flame(_) | Self::Ritual(_) | Self::Cores(_) => {
+                T::NONE
+            }
         }
     }
 }
@@ -192,6 +216,24 @@ impl SkillUse {
         let (charges, double, left) = p.charge_use(action.charges());
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
+            Action::Ritual(limit) | Action::Cores(limit) => {
+                let maximum = if matches!(action, Action::Ritual(_)) {
+                    put("ritual_limit", (limit + p.base(K::ExtraLimit, ctx)).max(0.));
+                    p.grant_charges(T::POWER, 1., "per_ritual", &mut put);
+                    1.
+                } else {
+                    limit
+                };
+                // Retention prevents destruction, not consumption or its rewards.
+                let chance = p.base(K::CorpseRetention, ctx).clamp(0., 100.);
+                put("max_corpses_per_use", maximum);
+                put("corpse_retention_pct", chance);
+                put(
+                    "expected_corpses_destroyed_at_limit",
+                    maximum * (1. - chance / 100.),
+                );
+                return out;
+            }
             Action::Frenzy([min, per, speed, step, n, m, r, radius, growth, cap, _, _]) => {
                 if charges < min {
                     out.speed = 0.;

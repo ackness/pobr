@@ -290,6 +290,7 @@ pub enum ConditionKey {
     EnemyArmourBroken,
     EnemyArmourSundered,
     ConsumedInfusionRecently,
+    ConsumedCorpseRecently,
     AtMaxRage,
     EnemyBlinded,
     CriticalKill,
@@ -476,6 +477,7 @@ pub enum ScenarioVar {
     SecondsSinceSupportedCull,
     SecondsSinceMeleeHit,
     SecondsSincePowerChargeConsumed,
+    SecondsSinceCorpseConsumed,
     SecondsSinceFrenzyChargeConsumed,
     SecondsSinceLifeFlaskUse,
     SecondsSinceLifeFlaskEnd,
@@ -1002,6 +1004,8 @@ pub enum ModKey {
     ManaRemnantGain,
     BuffDuration,
     StackLimit,
+    ExtraLimit,
+    CorpseRetention,
     OnImmobiliseChance,
     SmallHitTaken,
     DelayedLifeLoss,
@@ -1330,6 +1334,8 @@ pub enum StageId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginId {
+    ProfaneRitual,
+    CorpseCores,
     DarkEffigyTargetCount,
     FrenzyStrikes,
     PowerStrikes,

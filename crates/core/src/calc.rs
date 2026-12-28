@@ -911,6 +911,8 @@ fn stage1_resolve(
     buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
     let mut action = None;
+    let targets_corpses =
+        crate::resolve::has_ci(&build.active_skill_types, "TargetsDestructibleCorpses");
     let mut pack_order = None;
     let mut revival = buffs
         .iter()
@@ -1016,7 +1018,7 @@ fn stage1_resolve(
             pkt_flags & PKT_PLAYER != 0
                 && (group.contains(&stat.stat_id.as_str())
                     || item.is_some_and(|i| flasks[i].bind(stat))
-                    || flasks::bind_use(flasks, stat)
+                    || flasks::bind_use(flasks, stat, targets_corpses)
                     || ((stat.stat_id.starts_with("can_only_spawn_")
                         || matches!(
                             stat.stat_id.as_str(),
@@ -1312,6 +1314,10 @@ fn stage2_actor_inputs(
                     }
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
                     ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
+                    ModKey::ExtraLimit => matches!(resolved.action, Some(Action::Ritual(_))),
+                    ModKey::CorpseRetention => {
+                        matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))
+                    }
                     ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance
                         if *t == TargetSel::Minion =>
                     {

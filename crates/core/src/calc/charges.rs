@@ -90,7 +90,7 @@ impl ModView<'_> {
     }
 
     /// Keep a random extra charge separate from the grant of a known type.
-    pub(super) fn grant_charges(
+    pub(crate) fn grant_charges(
         self,
         tag: T,
         base: f64,

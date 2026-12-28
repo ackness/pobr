@@ -114,6 +114,7 @@ struct Rolls {
     cost: f64,
     bloodwell_seconds: f64,
     charges_per_life_pct: f64,
+    charges_per_corpse: f64,
     mana_overflow: bool,
     low_bonus: f64,
     removed: f64,
@@ -432,6 +433,12 @@ impl Equipped<'_> {
                 put(
                     "charges_from_skill",
                     (pct * gain * r.charges_per_life_pct).clamp(0., f64::from(max_charges)),
+                );
+            }
+            if r.charges_per_corpse > 0. {
+                put(
+                    "charges_per_corpse",
+                    (r.charges_per_corpse * gain).clamp(0., f64::from(max_charges)),
                 );
             }
             if r.retain > 0. {

@@ -1644,6 +1644,70 @@ fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
 }
 
 #[test]
+fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
+    let Some(pack) = load_pack() else { return };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps, SkillDurationSec]);
+    let mut ritual = skill("ProfaneRitualPlayer", 20);
+    ritual.skill_quality = 20;
+    ritual.linked_supports = vec![
+        "SupportCorpseConservationPlayer".into(),
+        "SupportChargeProfusionPlayerTwo".into(),
+        "SupportIncreaseLimitPlayer".into(),
+    ];
+    let r = run(ritual);
+    assert_complete(&r);
+    approx(r.skill_use["ritual_limit"], 6.);
+    approx(r.skill_use["corpse_retention_pct"], 35.);
+    approx(r.skill_use["expected_corpses_destroyed_at_limit"], 0.65);
+    approx(r.skill_use["power_charges_per_ritual"], 1.3);
+    approx(r.skill_use["random_charges_per_ritual"], 0.15);
+    approx(r.metrics[&SkillDurationSec], 1.);
+    approx(r.metrics[&CombinedDps], 39130. / 60.);
+
+    let mut b = skill("BitterDeadPlayer", 20);
+    b.linked_supports = vec![
+        "SupportGorgePlayer".into(),
+        "SupportCorpseConservationPlayer".into(),
+    ];
+    b.equipped_bases = ["FourFlaskLife9", "FourFlaskMana9"]
+        .map(|id| (SlotKind::Flask, format!("Metadata/Items/Flasks/{id}")))
+        .into();
+    b.packets.push(passive_pkt(
+        "corpse",
+        &[
+            ("base_chance_to_not_consume_corpse_%", 25.),
+            ("life_flask_charges_gained_+%", 20.),
+            ("damage_+%_if_you_have_consumed_a_corpse_recently", 15.),
+        ],
+    ));
+    for (set, quality, n) in [(0, 0, 7.), (1, 0, 7.), (1, 20, 8.), (2, 20, 8.)] {
+        b.skill_set_index = set;
+        b.skill_quality = quality;
+        let r = run(b.clone());
+        assert_complete(&r);
+        approx(r.skill_use["max_corpses_per_use"], n);
+        approx(r.skill_use["corpse_retention_pct"], 50.);
+        approx(r.skill_use["expected_corpses_destroyed_at_limit"], n * 0.5);
+        approx(r.flasks[0].on_use["charges_per_corpse"], 12.);
+        approx(r.flasks[1].on_use["charges_per_corpse"], 10.);
+    }
+    let hit = run(b.clone()).metrics[&MainHandAvgHit];
+    assert!(hit > 0.);
+    for (age, mult) in [(3.99, 1.15), (4., 1.)] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceCorpseConsumed, age);
+        approx(run(b.clone()).metrics[&MainHandAvgHit], hit * mult);
+    }
+    let unrelated = physical_with(
+        100.,
+        "bad",
+        &[("base_chance_to_not_consume_corpse_%", 100.)],
+    );
+    assert_reason(&run(unrelated), "unexecuted_mod_key");
+}
+
+#[test]
 fn decay_is_a_resource_not_a_damaging_ailment() {
     let Some(pack) = load_pack() else { return };
     let metrics = [CombinedDps, HitDps, SkillDurationSec, IgniteMult];

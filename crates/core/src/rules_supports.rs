@@ -275,6 +275,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_more_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
+        ("base_limit_+", K::ExtraLimit, FLAT, TM::NONE),
+        ("support_limit_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
         ("support_reduced_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
         ("base_cooldown_speed_+%_final", K::CooldownRecovery, MORE, TM::NONE),
         ("support_cooldown_reduction_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::NONE),

@@ -219,6 +219,8 @@ For a random elemental gain, the average hit gives each element equal weight. Ai
 
 ### Charges, warcries and infusions
 
+**Profane Ritual** shows the maximum number of simultaneous rituals and the charges gained per completed ritual. **Bitter Dead** and **Volatile Dead** show the maximum corpses consumed per cast. Corpse Conservation can preserve a corpse after consumption, so it reduces the expected number destroyed without reducing Gorge’s flask charges per corpse. Set the time since your last consumption for recent bonuses. These forecasts do not multiply damage by the number of corpses or rituals.
+
 For **Charged Shots**, leave the shot number at zero to average the extra damage and mana recovery over one cycle. Enter a shot number starting at 1 for an individual attack. The first tier refunds mana after payment. The cost shown remains the amount needed up front.
 
 For **Infernal Cry** and **Whispers of the Damned**, enter enemy power before modifiers to preview the number of empowered uses per warcry. Select the corresponding empowerment only for an attack that benefits from it. Infernal Cry requires a non-triggered melee attack. Whispers can also empower triggered attacks. Its target count includes the target taking Chaos damage. Linked life loss is shown per other target. A recent warcry, additional uses and echoes do not imply continuous empowerment.

@@ -71,6 +71,7 @@ export const SCENARIO_VARS = [
   "seconds_since_supported_cull",
   "seconds_since_melee_hit",
   "seconds_since_power_charge_consumed",
+  "seconds_since_corpse_consumed",
   "seconds_since_frenzy_charge_consumed",
   "seconds_since_life_flask_use",
   "seconds_since_life_flask_end",

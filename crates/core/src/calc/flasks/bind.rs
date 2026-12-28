@@ -2,7 +2,11 @@
 use super::{CharmEvent, Equipped, SlotKind, StatSlot, T};
 
 // These effects need an actual recovery amount or use count, unlike character multipliers.
-pub(in crate::calc) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> bool {
+pub(in crate::calc) fn bind_use(
+    items: &mut [Equipped<'_>],
+    slot: &StatSlot,
+    targets_corpses: bool,
+) -> bool {
     if slot.stat_id == "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges"
         && slot.value > 0.
     {
@@ -27,6 +31,12 @@ pub(in crate::calc) fn bind_use(items: &mut [Equipped<'_>], slot: &StatSlot) -> 
         let r = &mut item.rolls;
         let key = (slot.stat_id.as_str(), item.base.life > 0);
         let dst = match key {
+            ("gain_X_life_flask_charges_on_using_corpse", true)
+            | ("gain_X_mana_flask_charges_on_using_corpse", false)
+                if targets_corpses =>
+            {
+                &mut r.charges_per_corpse
+            }
             ("using_mana_flask_grants_%_recovery_amount_as_guard_for_4s", false)
             | ("gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use", true) => {
                 &mut r.guard

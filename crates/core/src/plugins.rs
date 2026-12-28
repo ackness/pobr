@@ -12,7 +12,7 @@ pub(crate) mod archon;
 pub(crate) mod companions;
 pub(crate) mod flasks;
 pub(crate) mod wildwood;
-pub(crate) use actions::{Action, SkillUse, detail, register_actions};
+pub(crate) use actions::{Action, CORPSES, SkillUse, detail, register_actions};
 
 /// The chosen passive variant owns the grant, even when its attack uses a secondary hit set.
 #[derive(Clone, Copy)]

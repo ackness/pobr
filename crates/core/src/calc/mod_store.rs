@@ -86,6 +86,7 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     &[
         (V::SecondsSinceCrit, C::CritRecently),
         (V::SecondsSinceKill, C::KilledRecently),
+        (V::SecondsSinceCorpseConsumed, C::ConsumedCorpseRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitEnemyRecently),
         (
