@@ -8,6 +8,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
+import { CliInstall } from "../../components/shared/CliInstall";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -300,6 +301,7 @@ export function OverviewPanel() {
         </header>
         <BuildImport />
         {guide}
+        <CliInstall />
       </div>
     );
   }

@@ -1,6 +1,6 @@
 // Package the exact Web bundle exercised here. Vite copies the uncompressed CLI input first.
 import assert from "node:assert/strict";
-import { readFileSync as read, writeFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { copyFileSync, readFileSync as read, writeFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import * as wasm from "../dist/wasm/pobr_wasm.js";
@@ -8,6 +8,7 @@ import * as wasm from "../dist/wasm/pobr_wasm.js";
 process.chdir(fileURLToPath(new URL("../dist/", import.meta.url)));
 const json = (path) => JSON.parse(read(path, "utf8"));
 const lock = json("../../pipeline/data.lock.json");
+copyFileSync("../../install.sh", "install.sh");
 const raw = read("data/game-pack.json");
 const compressed = gzipSync(raw, { level: 9 });
 const pack = gunzipSync(compressed);
