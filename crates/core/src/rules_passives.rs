@@ -209,7 +209,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("marked_enemy_accuracy_rating_+%", K::Evasion, (M::Inc, U::NegatedPercent), TM::MARK),
         ("defend_with_%_of_armour_against_critical_hits", K::ArmourDefendPct, OVERRIDE_PCT, TM::CRITICAL),
         ("attacks_chance_to_maim_on_hit_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM),
-        ("skill_time_of_need_gain_x_life", K::LifeRegen, FLAT, TM::NONE),
         ("mana_remnants_mana_gain_per_globe", K::ManaRemnantGain, FLAT, TM::MANA),
         ("hits_ignore_enemy_monster_physical_damage_reduction_%_chance", K::IgnorePhysDrChance, PERCENT, TM::PHYS),
         ("elemental_damage_reduction_%_from_evasion_rating", K::ChaosDrFromEvasion, PERCENT, TM::ELEM),

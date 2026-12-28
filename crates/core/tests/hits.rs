@@ -1711,6 +1711,14 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     for (id, seconds) in [("DemonFormPlayer", 15.), ("ConvalescenceActivePlayer", 30.)] {
         approx(r.buff_stats[id]["life_on_cooldown"], recovery(seconds));
     }
+    let blessing = "TimeOfNeedPlayer";
+    let mut b = skill(blessing, 20);
+    add_stat(&mut b, "timer", "base_cooldown_speed_+%", 50.);
+    add_stat(&mut b, "regen", "life_regeneration_rate_+%", 100.);
+    let r = checked(eval_pack(&pack, b, &[LifeRegen]));
+    approx(r.metrics[&LifeRegen], 0.);
+    approx(r.buff_stats[blessing]["interval_seconds"], 8.1 / 1.5);
+    approx(r.buff_stats[blessing]["life_per_repeat"], 628.);
 }
 
 #[test]

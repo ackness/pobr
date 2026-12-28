@@ -1848,6 +1848,7 @@ export const messages = {
   "local.guard_seconds": ["Guard duration (s)", "防卫持续时间（秒）", "守護持續時間（秒）"],
   "local.guard_interval_seconds": ["Guard interval (s)", "防卫间隔（秒）", "守護間隔（秒）"],
   "local.life_on_cooldown": ["Life per cooldown start (est.)", "进入冷却时预计回复的生命", "進入冷卻時預計回復的生命"],
+  "local.life_per_repeat": ["Life recovered per activation", "每次触发回复生命", "每次觸發回復生命"],
   "local.cooldown_uses": ["Stored uses", "可储存使用次数", "可儲存使用次數"],
   "local.skill_use": ["One skill use", "单次技能使用", "單次技能使用"],
   "local.fire_self_hit": ["Fire self-hit before mitigation", "自身受到的火焰伤害（减免前）", "自身受到的火焰傷害（減免前）"],

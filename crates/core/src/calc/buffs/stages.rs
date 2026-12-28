@@ -67,7 +67,7 @@ pub(super) enum Cycle {
     Stages(Option<V>, f64, Option<f64>),
     Shrouds(f64),
     Wither(f64),
-    Storm(f64),
+    Value(&'static str, f64),
 }
 
 impl Cycle {
@@ -98,10 +98,17 @@ impl Cycle {
             Some(n) if *n > 0. => stats.remove(id),
             _ => None,
         };
+        for (id, field) in [
+            ("herald_of_thunder_storm_max_hits", "storm_hits"),
+            ("skill_time_of_need_gain_x_life", "life_per_repeat"),
+        ] {
+            if let Some(value) = take(id) {
+                return Some(Self::Value(field, value));
+            }
+        }
         take("ghost_dance_max_stacks")
             .map(Self::Shrouds)
             .or_else(|| take("skill_withering_presence_frequency_ms").map(Self::Wither))
-            .or_else(|| take("herald_of_thunder_storm_max_hits").map(Self::Storm))
     }
 }
 
@@ -185,7 +192,7 @@ impl Cycle {
                     put(&format!("max_{name}_motes"), cap);
                 }
             }
-            Cycle::Storm(n) => put("storm_hits", n),
+            Cycle::Value(field, n) => put(field, n),
             Cycle::Wither(ms) => {
                 put("stack_interval_seconds", ms / 1000.);
                 put(

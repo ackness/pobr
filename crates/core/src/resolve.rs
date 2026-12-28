@@ -102,7 +102,6 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
     "skill_base_rage_effect_+%_to_apply|ceaseless_rage_base_rage_regeneration_per_minute|",
     "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply|",
-    "skill_time_of_need_gain_x_life|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
     "skill_leylines_ward_degeneration_per_minute|skill_leylines_damage_+%_final|skill_igneous_shield_grants_block_chance_+%|",
     "herald_of_blood_bleeding_effect_granted_+%|skill_grants_apply_X_decay_on_hit_with_non_herald_attacks|",
