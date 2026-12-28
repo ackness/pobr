@@ -82,9 +82,9 @@ export function RunePicker({
   };
 
   return (
-    <div className="rounded-app-sm border border-border bg-bg/50 p-3 flex flex-col gap-2.5">
+    <div className="border-t border-border pt-3 flex flex-col gap-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-fg">
+        <span className="text-xs font-semibold text-fg tabular-nums">
           {t("items.socketedRunes")} ({runes.length}/{Math.max(socketCount, runes.length)})
         </span>
       </div>
@@ -96,7 +96,7 @@ export function RunePicker({
             return (
               <span
                 key={`${rune}-${idx}`}
-                className="inline-flex items-center gap-1.5 rounded-app-sm border border-[#b89a56]/45 bg-[#1b1710] px-2 py-1 text-xs text-[#e5cf94]"
+                className="inline-flex items-center gap-1.5 rounded-app-sm border border-[var(--affix-rune-border)] bg-[var(--affix-rune-bg)] px-2 py-1 text-xs text-[var(--affix-rune)]"
               >
                 {rSprite ? <ArtSprite manifest={manifest} frame={rSprite} size={15} /> : null}
                 <span>{translateName(rune)}</span>
@@ -104,9 +104,9 @@ export function RunePicker({
                   type="button"
                   onClick={() => handleRemoveRune(idx)}
                   aria-label={t("skills.remove")}
-                  className="text-muted hover:text-negative cursor-pointer"
+                  className="text-[var(--affix-rune)]/75 hover:text-negative cursor-pointer"
                 >
-                  <XIcon className="size-3" />
+                  <XIcon className="size-3" aria-hidden="true" />
                 </button>
               </span>
             );
@@ -146,7 +146,7 @@ export function RunePicker({
                     <div className="text-xs font-medium text-fg truncate">
                       {locale === "zh-CN" ? s.cn : locale === "zh-TW" ? s.tw : s.name}
                     </div>
-                    {effLine ? <div className="text-[11px] text-muted">{effLine}</div> : null}
+                    {effLine ? <div className="text-[0.6875rem] text-muted">{effLine}</div> : null}
                   </div>
                 </div>
                 <PlusIcon className="size-3.5 text-primary shrink-0" />

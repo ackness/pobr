@@ -44,7 +44,7 @@ export const messages = {
   "topbar.redo": ["Redo", "重做", "重做"],
   "topbar.pasteDetectedBuild": ["Build imported", "构筑已导入", "已匯入構築"],
   "topbar.pasteDetectedItem": [
-    "Detected PoE2 item in clipboard — opened Items paste box",
+    "PoE2 item detected; opened Items paste box",
     "检测到 PoE2 装备文本，已打开装备粘贴区",
     "偵測到 PoE2 裝備文字，已開啟裝備貼上區",
   ],
@@ -86,7 +86,7 @@ export const messages = {
     "浏览器无法保存这份备份，当前工作区未更改。",
     "瀏覽器無法儲存這份備份，目前的工作區未變更。",
   ],
-  "workspace.restored": ["Workspace restored.", "工作区已恢复。", "已還原工作區。"],
+  "workspace.restored": ["Workspace restored", "工作区已恢复", "已還原工作區"],
 
   /* Build Library Page (`build` route) */
   "library.title": ["Build Library", "BD 库", "流派庫"],
@@ -220,7 +220,7 @@ export const messages = {
     "匯入流派，查看傷害、生存能力與詞綴覆蓋情況。",
   ],
   "overview.importBanner": [
-    "Build imported — review enemy tier & conditions.",
+    "Build imported; review enemy tier and conditions.",
     "已导入 BD，请核对敌人档位与战斗条件。",
     "已匯入流派，請核對敵人檔位與戰鬥條件。",
   ],
@@ -1450,7 +1450,7 @@ export const messages = {
     "已应用 {count} 条自定义词缀。",
     "已套用 {count} 條自訂詞綴。",
   ],
-  "scenario.customModsCleared": ["Custom modifiers cleared.", "已清空自定义词缀。", "已清空自訂詞綴。"],
+  "scenario.customModsCleared": ["Custom modifiers cleared", "已清空自定义词缀", "已清空自訂詞綴"],
   "scenario.customModsPartial": [
     "Applied {count}. Skipped {skipped} because the text was unrecognized or ambiguous.",
     "已应用 {count} 行，跳过 {skipped} 行无法识别或有歧义的词缀。",

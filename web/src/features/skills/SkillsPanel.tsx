@@ -38,7 +38,7 @@ function BuffsAndMinion() {
     );
   return (
     <>
-      <section className="rounded-app border border-border bg-surface p-3 space-y-2.5">
+      <section className="surface-card p-3 space-y-2.5">
         <h2 className="text-xs font-semibold text-fg">
           {t("skills.buffsTitle", { count: buffs.length })}
         </h2>
@@ -76,7 +76,7 @@ function BuffsAndMinion() {
           );
         })}
       </section>
-      <section className="rounded-app border border-border bg-surface p-3 space-y-2.5">
+      <section className="surface-card p-3 space-y-2.5">
         <h2 className="text-xs font-semibold text-fg">
           {t("skills.minionsTitle")}
         </h2>
@@ -84,7 +84,7 @@ function BuffsAndMinion() {
           <div className="flex items-center justify-between gap-2 rounded-app-sm border border-primary/35 bg-accent/40 px-2.5 py-2 text-xs">
             <div className="min-w-0">
               <div className="font-medium text-fg truncate">{name}</div>
-              <div className="text-[11px] text-muted">
+              <div className="text-[0.6875rem] text-muted tabular-nums">
                 Lv.{minion[1]} · #{minion[2]}
               </div>
             </div>
@@ -94,7 +94,7 @@ function BuffsAndMinion() {
             />
           </div>
         ) : (
-          <p className="text-[11px] text-muted">{t("skills.minionNone")}</p>
+          <p className="text-[0.6875rem] text-muted">{t("skills.minionNone")}</p>
         )}
         <SkillPicker
           kind="minion"
@@ -202,7 +202,7 @@ export function SkillsPanel() {
               {name}
             </span>
             <span
-              className="block text-[11px] text-muted truncate"
+              className="block text-[0.6875rem] text-muted truncate tabular-nums"
               title={description}
             >
               {description}
@@ -241,7 +241,7 @@ export function SkillsPanel() {
         }
       >
         <div className="space-y-4 min-w-0">
-          <div className="rounded-app border border-border bg-surface p-3 space-y-2">
+          <div className="surface-card p-3 space-y-2">
             <SkillPicker
               kind={empty ? "first" : "group"}
               items={catalog?.activeSkills}

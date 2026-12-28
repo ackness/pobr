@@ -19,11 +19,11 @@ export interface ButtonProps extends SdkButtonProps {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-primary text-primary-fg border border-primary hover:brightness-105 shadow-[var(--shadow-sm)]",
+    "bg-primary text-primary-fg border border-primary hover:bg-primary/90 shadow-[var(--shadow-sm)]",
   secondary:
-    "bg-surface-raised text-fg border border-border hover:border-border-strong",
+    "bg-surface-raised text-fg border border-border-input/70 hover:border-border-input",
   outline:
-    "bg-transparent text-fg border border-border-strong hover:bg-surface-raised",
+    "bg-transparent text-fg border border-border-input hover:bg-surface-raised",
   ghost:
     "bg-transparent text-fg-subtle border border-transparent hover:bg-surface-raised hover:text-fg",
   danger:
@@ -45,7 +45,7 @@ export function Button({
   return (
     <SdkButton
       className={cn(
-        "inline-flex items-center justify-center rounded-app-sm font-medium whitespace-nowrap cursor-pointer select-none transition-[background-color,border-color,color,filter,opacity] duration-150 disabled:opacity-50 disabled:cursor-not-allowed data-pending:opacity-80",
+        "inline-flex items-center justify-center rounded-app-sm font-medium whitespace-nowrap cursor-pointer select-none transition-[transform,background-color,border-color,color,opacity] duration-140 ease-out active:not-disabled:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed data-pending:opacity-80",
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         typeof className === "string" ? className : undefined,

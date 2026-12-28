@@ -33,7 +33,7 @@ export function BuildImport({ stage }: { stage?: string }) {
   return (
     <section
       aria-busy={pending}
-      className="rounded-app border border-border bg-surface p-4 sm:p-5 space-y-3.5 text-left focus-within:border-primary/60 transition-colors"
+      className="surface-card p-[var(--space-panel)] space-y-3.5 text-left focus-within:outline focus-within:outline-1 focus-within:outline-primary/60 transition-[outline-color]"
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;

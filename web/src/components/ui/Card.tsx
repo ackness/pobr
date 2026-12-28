@@ -4,10 +4,7 @@ import { cn } from "./cn";
 export function Card({ className, ...props }: HTMLAttributes<HTMLElement>) {
   return (
     <section
-      className={cn(
-        "bg-surface border border-border rounded-app shadow-[var(--shadow-sm)]",
-        className,
-      )}
+      className={cn("surface-card", className)}
       {...props}
     />
   );

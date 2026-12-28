@@ -26,7 +26,7 @@ export function QuestRewards() {
   );
 
   return (
-    <div className="rounded-app border border-border bg-surface p-4 space-y-5">
+    <div className="surface-card p-[var(--space-panel)] space-y-5">
       <section>
         <h2 className="text-sm font-semibold">{t("scenario.fixedRewards")}</h2>
         {toggles(fixedRewards)}

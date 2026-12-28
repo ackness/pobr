@@ -5,6 +5,7 @@ import { Toggle } from "@ui-sdk/react/toggle";
 import { AlertTriangleIcon, ChevronRightIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
+import { NativeSelect } from "../../components/ui/Field";
 import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
@@ -42,15 +43,16 @@ function SkillControls() {
           />
         ) : null}
         <div className="min-w-0 flex-1">
-          <div className="text-[10px] text-muted leading-none mb-1">
+          <div className="text-[0.6875rem] text-muted leading-none mb-1">
             {t("results.calcSkillLabel")}
           </div>
           {skillGroups.length > 1 ? (
-            <select
+            <NativeSelect
+              size="sm"
               aria-label={t("results.calcSkillLabel")}
               value={activeSkillGroupId ?? ""}
-              onChange={(e) => selectSkillGroup(e.target.value)}
-              className="w-full h-7 rounded-app-sm border border-border bg-bg/70 px-1.5 text-xs font-medium text-fg focus:border-primary truncate cursor-pointer"
+              onValueChange={selectSkillGroup}
+              className="w-full font-medium bg-bg/70 truncate"
             >
               {!activeSkillGroupId && <option value="">{t("overview.diagNoSkill")}</option>}
               {skillGroups.map((g) => {
@@ -64,7 +66,7 @@ function SkillControls() {
                   </option>
                 );
               })}
-            </select>
+            </NativeSelect>
           ) : (
             <Action
               onClick={() => setActiveRoute("skills")}
@@ -79,12 +81,13 @@ function SkillControls() {
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted">{t("enemyTier.label")}</span>
-        <select
+        <span className="text-[0.6875rem] text-muted">{t("enemyTier.label")}</span>
+        <NativeSelect
+          size="sm"
           aria-label={t("enemyTier.label")}
           value={enemyTier}
-          onChange={(e) => setEnemyTier(e.target.value as EnemyTierId)}
-          className="h-8 min-w-0 rounded-app-sm border border-border bg-bg/70 px-2 text-[11px] font-medium text-fg focus:border-primary cursor-pointer"
+          onValueChange={(value) => setEnemyTier(value as EnemyTierId)}
+          className="font-medium bg-bg/70"
         >
           {enemyTier === "custom" && <option value="custom" disabled>{t("enemyTier.custom")}</option>}
           {ENEMY_TIERS.map((tier) => (
@@ -92,7 +95,7 @@ function SkillControls() {
               {t(`enemyTier.${tier}`)}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </div>
     </div>
   );
@@ -105,7 +108,7 @@ function RailSection({ title, defaultOpen = true, children }: {
 }) {
   return (
     <Collapsible defaultOpen={defaultOpen} className="border-t border-border pt-1.5">
-      <CollapsibleTrigger className="group w-full flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-fg py-1 cursor-pointer">
+      <CollapsibleTrigger className="group w-full flex items-center justify-between text-[0.75rem] font-medium text-muted hover:text-fg py-1 cursor-pointer">
         {title}
         <ChevronRightIcon className="size-3.5 transition-transform group-data-open:rotate-90" aria-hidden="true" />
       </CollapsibleTrigger>
@@ -199,7 +202,7 @@ export function ResultsRail() {
         <div key={metric} className="group flex items-center gap-1 min-h-7 text-xs">
           {!summary && <MetricPin metric={metric} />}
           <span title={label} className={`min-w-0 flex-1 truncate ${color ?? "text-fg-subtle"}`}>{label}</span>
-          <span className="text-[11px] font-medium tabular-nums">{delta(metric)}</span>
+          <span className="text-[0.6875rem] font-medium tabular-nums">{delta(metric)}</span>
           <span className={`font-semibold tabular-nums ${color ?? "text-fg"}`}>
             {formatMetricValue(metric, metrics[metric])}
           </span>
@@ -226,7 +229,7 @@ export function ResultsRail() {
               low ? "border-warning/40 bg-warning-bg/35" : "border-border/70 bg-bg/50"
             }`}
           >
-            <div className={`text-[10px] font-medium leading-none ${color}`}>
+            <div className={`text-[0.6875rem] font-medium leading-none ${color}`}>
               <span aria-hidden="true">{short}</span>
               <span className="sr-only">{t(`metric.${id}`)}</span>
             </div>
@@ -274,7 +277,7 @@ export function ResultsRail() {
             {t(`metric.${hero}`)} {formatMetricValue(hero, metrics[hero])}
           </span>
         )}
-        <span role="status" className="ml-auto text-[11px]">{hasContent ? status : engineLabel}</span>
+        <span role="status" className="ml-auto text-[0.6875rem]">{hasContent ? status : engineLabel}</span>
       </CollapsibleTrigger>
       <CollapsiblePanel className="flex flex-col lg:h-full">
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-lg:max-h-[60dvh] px-3.5 py-3.5 space-y-3">
@@ -301,7 +304,7 @@ export function ResultsRail() {
                   <AlertTriangleIcon className="size-3.5 text-warning shrink-0" aria-hidden="true" />
                   <span className="flex-1 text-xs font-semibold text-warning">
                     {t("results.alertsLink", { count: alertCount })}
-                    <span className="block text-[11px] font-normal text-fg-subtle">{t("results.alertsSub")}</span>
+                    <span className="block text-[0.6875rem] font-normal text-warning/85">{t("results.alertsSub")}</span>
                   </span>
                   <ChevronRightIcon className="size-3.5 text-warning shrink-0" aria-hidden="true" />
                 </Action>
@@ -309,7 +312,7 @@ export function ResultsRail() {
               {evalError ? (
                 <div role="alert" className="rounded-app-sm border border-negative/40 bg-negative-bg p-2.5 space-y-2">
                   <div className="text-xs font-semibold text-negative">{t("results.errorTitle")}</div>
-                  <p className="text-[11px] text-fg-subtle wrap-anywhere">{evalError}</p>
+                  <p className="text-[0.6875rem] text-negative/90 wrap-anywhere">{evalError}</p>
                   <Button size="sm" variant="outline" onClick={runEval}>
                     <RefreshCwIcon className="size-3" aria-hidden="true" />
                     {t("results.retry")}
@@ -317,18 +320,22 @@ export function ResultsRail() {
                 </div>
               ) : (
                 <div className="border-t border-border pt-3">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                  <div className="flex items-center justify-between gap-2 text-[0.6875rem] text-muted">
                     <span>{t(`metric.${hero}`)}</span>
                     <span role="status">{status}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-baseline justify-between gap-1 text-xs font-semibold tabular-nums">
-                    <span className="text-[1.65rem] font-bold leading-none tracking-tight text-primary">
-                      {formatMetricValue(hero, metrics[hero])}
-                    </span>
+                    {!report ? (
+                      <span aria-hidden="true" className="h-7 w-28 rounded-app-sm bg-surface-raised motion-safe:animate-pulse" />
+                    ) : (
+                      <span className="text-[1.65rem] font-bold leading-none tracking-tight text-primary">
+                        {formatMetricValue(hero, metrics[hero])}
+                      </span>
+                    )}
                     {delta(hero, true)}
                   </div>
                   {baseline && (
-                    <p className="mt-1 truncate text-[11px] text-muted" title={baseline.label}>
+                    <p className="mt-1 truncate text-[0.6875rem] text-muted" title={baseline.label}>
                       {t("results.vsBaseline", { label: baseline.label })}
                     </p>
                   )}
@@ -340,7 +347,7 @@ export function ResultsRail() {
           )}
         </div>
 
-        <div className="shrink-0 border-t border-border px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-muted">
+        <div className="shrink-0 border-t border-border px-3.5 py-2.5 flex items-center gap-2 text-[0.6875rem] text-muted">
           {healthState.status === "offline" ? (
             <Action
               className="inline-flex items-center gap-1 text-negative hover:underline cursor-pointer"

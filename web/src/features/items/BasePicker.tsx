@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { LoaderCircleIcon, SearchIcon, SparklesIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId, isSquireSlot } from "../../engine/presets";
 import type { MetricId } from "../../engine/types";
@@ -64,14 +64,15 @@ export function BasePicker({
               <SparklesIcon className="size-3.5 text-primary" />
               {t("items.plannerTitle")}
             </h3>
-            <p className="text-[11px] text-muted mt-0.5">{t("items.plannerDesc")}</p>
+            <p className="text-[0.6875rem] text-muted mt-0.5">{t("items.plannerDesc")}</p>
           </div>
           <div className="flex items-center gap-2">
-            <select
+            <NativeSelect
+              size="sm"
               aria-label={t("items.targetMetric")}
               value={planMetric}
-              onChange={(e) => setPlanMetric(e.target.value as MetricId)}
-              className="h-7 rounded-app-sm border border-border bg-bg px-2 text-xs text-fg outline-none"
+              onValueChange={(value) => setPlanMetric(value as MetricId)}
+              className="bg-bg"
             >
               <option value="combined_dps">{t("metric.combined_dps")}</option>
               <option value="minion_dps">{t("metric.minion_dps")}</option>
@@ -79,14 +80,14 @@ export function BasePicker({
               <option value="armour">{t("metric.armour")}</option>
               <option value="evasion">{t("metric.evasion")}</option>
               <option value="max_es">{t("metric.max_es")}</option>
-            </select>
+            </NativeSelect>
             <Button
               size="sm"
               variant="secondary"
               disabled={plan.pending || !planRequest}
               onClick={() => void plan.run()}
             >
-              {plan.pending ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : null}
+              {plan.pending ? <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" /> : null}
               {plan.pending ? t("items.ranking") : t("items.rankAction")}
             </Button>
           </div>
@@ -143,7 +144,7 @@ export function BasePicker({
               ) : null}
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-medium text-fg truncate">{localizeBase(b.id)}</div>
-                <div className="text-[11px] text-muted tabular-nums">
+                <div className="text-[0.6875rem] text-muted tabular-nums">
                   {t("items.levelReq")} {b.drop_level}
                   {b.weapon
                     ? ` · ${b.weapon[0]}–${b.weapon[1]} · ${(b.weapon[3] / 1000).toFixed(2)}s`

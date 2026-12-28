@@ -16,14 +16,10 @@ import { messages } from "../../i18n/locales/messages";
 import { LOCALES, type Locale } from "../../i18n/types";
 import { resolveItemSprite, useArtManifest, type SpriteFrame } from "../../lib/artAtlas";
 
-// The atlas and card stay dark even when the surrounding workbench is light.
-const CARD = [
-  "poe2-item-card text-xs",
-  "in-data-[mode=light]:[--fg:var(--surface)] in-data-[mode=light]:[--muted:var(--border-strong)]",
-  "in-data-[mode=light]:[--bg:var(--accent-fg)] in-data-[mode=light]:[--focus-ring:var(--fg)]",
-].join(" ");
+// `.poe2-item-card` defines its own dark token scope in globals.css so the atlas stays readable in light mode.
+const CARD = "poe2-item-card text-xs";
 const TITLE_STYLE = { color: "var(--rarity-c)" };
-const BADGE = "inline-flex items-center px-1 py-px rounded-[3px] text-[9.5px]";
+const BADGE = "inline-flex items-center px-1.5 py-px rounded-app-sm text-[0.6875rem]";
 const SOURCE_BADGES: Record<ModSourceTag, [TranslationKey, string]> = {
   crafted: ["items.crafted", "text-[#8ab8ff] border-[#5f8ee6]/45 bg-[#1b2842]/75"],
   fractured: ["items.fractured", "text-[#e3c37f] border-[#c49c52]/50 bg-[#2d2414]/80"],
@@ -140,9 +136,9 @@ type Section = ParsedModLine["section"];
 type Mod = Pick<ParsedModLine, "text" | "sources" | "modTags">;
 
 const LINE_STYLE = {
-  rune: "text-[11.5px] text-[#dfca8e]",
-  enchant: "text-[12px] text-[#8fd9d2]",
-  implicit: "text-[12px] text-[#9eb6ff]",
+  rune: "text-[0.75rem] text-[#dfca8e]",
+  enchant: "text-[0.75rem] text-[#8fd9d2]",
+  implicit: "text-[0.75rem] text-[#9eb6ff]",
 };
 
 function groupMods(item: ParsedItemMeta) {
@@ -293,7 +289,7 @@ export function Poe2ItemFrame({
       : "text-[#e6be74] border-[#c49646]/45 bg-[#2e2312]/80";
     const tierColor =
       tier.tier === 1
-        ? "text-[#f2cf78] border-[#d8b66f]/65 bg-[#332710]/85 font-bold"
+        ? "text-[#f2cf78] border-[#d8b66f]/65 bg-[#332710]/85 font-semibold"
         : tier.tier <= 3
           ? "text-[#d9c18a] border-[#967d46]/45 bg-[#231d12]/80 font-semibold"
           : "text-muted border-border bg-bg/70";
@@ -351,11 +347,11 @@ export function Poe2ItemFrame({
                 key={key}
                 className={
                   details
-                    ? "rounded-[4px] bg-white/[0.02] px-2 py-1 flex flex-col gap-0.5 text-left"
+                    ? "rounded-app-sm bg-white/[0.03] px-2 py-1 flex flex-col gap-0.5 text-left"
                     : "text-center"
                 }
               >
-                <div className={`text-[12px] leading-snug ${color}`}>{label}</div>
+                <div className={`text-xs leading-snug ${color}`}>{label}</div>
                 {details && (
                   <div className="flex flex-wrap items-center gap-1 mt-0.5">
                     {tier && tierBadges(tier)}
@@ -394,7 +390,7 @@ export function Poe2ItemFrame({
           <Button
             aria-label={`${toggleLabel} · ${title}`}
             onClick={() => setShowOriginal((value) => !value)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 z-[3] px-1.5 py-0.5 rounded-[3px] border border-white/15 bg-black/55 text-[10px] text-[#c8c5bc] hover:text-fg hover:border-primary/60 cursor-pointer transition-colors"
+            className="absolute right-2 top-1/2 -translate-y-1/2 z-[3] px-1.5 py-0.5 rounded-app-sm border border-white/15 bg-black/55 text-[0.6875rem] text-[#c8c5bc] hover:text-fg hover:border-primary/60 cursor-pointer transition-colors"
           >
             {toggleLabel}
           </Button>
@@ -424,7 +420,7 @@ export function Poe2ItemFrame({
             </div>
           )}
 
-          <div className="text-[11px] text-muted flex flex-col gap-0.5 text-left min-w-0">
+          <div className="text-[0.6875rem] text-muted flex flex-col gap-0.5 text-left min-w-0">
             {!!itemLevel && (
               <div>
                 {property(t("items.ilvl"), itemLevel)}
@@ -456,7 +452,7 @@ export function Poe2ItemFrame({
           <>
             {separator}
             <div className="flex flex-col gap-1.5">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#d8b66f]/85 text-center">
+              <div className="text-[0.6875rem] font-medium text-[#d8b66f]/90 text-center">
                 {t("items.socketedRunes")}
               </div>
               {runes.length > 0 && (
@@ -464,7 +460,7 @@ export function Poe2ItemFrame({
                   {runes.map((rune, i) => (
                     <span
                       key={`${rune}-${i}`}
-                      className="inline-flex items-center gap-1 rounded-[4px] border border-[#b89a56]/40 bg-[#1a1610] px-1.5 py-0.5 text-[11px] text-[#e5cf94]"
+                      className="inline-flex items-center gap-1 rounded-app-sm border border-[#b89a56]/40 bg-[#1a1610] px-1.5 py-0.5 text-[0.6875rem] text-[#e5cf94]"
                     >
                       <ArtSprite
                         manifest={manifest}

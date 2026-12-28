@@ -265,9 +265,9 @@ export function ItemEditor({
             onClick={() => void preview.run()}
           >
             {preview.pending ? (
-              <LoaderCircleIcon className="size-3.5 animate-spin" />
+              <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
             ) : (
-              <SparklesIcon className="size-3.5" />
+              <SparklesIcon className="size-3.5" aria-hidden="true" />
             )}
             {t("items.editPreviewDelta")}
           </Button>

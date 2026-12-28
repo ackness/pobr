@@ -21,7 +21,7 @@ export function FullDpsView() {
   return (
     <section className="space-y-3">
       <p className="text-xs text-muted">{t("calcs.fullHint")}</p>
-      <div className="rounded-app border border-border bg-surface overflow-x-auto">
+      <div className="surface-card overflow-x-auto">
         <table className="w-full text-xs text-right whitespace-nowrap tabular-nums [&_td]:p-3 [&_th]:p-3">
           <thead className="text-muted bg-surface-raised">
             <tr>

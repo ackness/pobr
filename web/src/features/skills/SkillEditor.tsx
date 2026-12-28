@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
@@ -281,7 +282,7 @@ export function SkillEditor({
                     )}
                   </div>
                   <div
-                    className="text-[11px] text-muted truncate"
+                    className="text-[0.6875rem] text-muted truncate tabular-nums"
                     title={detail}
                   >
                     {detail}
@@ -338,7 +339,7 @@ export function SkillEditor({
 
   return (
     <div className="space-y-5 min-w-0">
-      <section className="rounded-app border border-border bg-surface p-4 space-y-4">
+      <section className="surface-card p-[var(--space-panel)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {icon(id, entry?.base_id, 40)}
@@ -369,18 +370,18 @@ export function SkillEditor({
                 )}
               </div>
               {entry?.types && (
-                <div className="text-[11px] text-muted mt-0.5 truncate">
+                <div className="text-[0.6875rem] text-muted mt-0.5 truncate">
                   {skillTags(entry.types, locale)}
                 </div>
               )}
             </div>
           </div>
           <div className="text-right min-w-0 tabular-nums">
-            <div className="text-[11px] text-muted truncate">
+            <div className="text-[0.6875rem] text-muted truncate">
               {activeId && !main && `${localizeSkill(activeId)} · `}
               {t(`metric.${dps}`)}
             </div>
-            <div className="text-xl font-bold text-primary leading-tight">
+            <div className="text-xl font-semibold text-primary leading-tight">
               {formatMetricValue(dps, metrics?.[dps])}
             </div>
           </div>
@@ -450,7 +451,7 @@ export function SkillEditor({
         </div>
       </section>
 
-      <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+      <section className="surface-card p-[var(--space-panel)] space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1 basis-56">
             <h2 className="text-sm font-semibold text-fg flex items-center gap-1.5">
@@ -469,20 +470,20 @@ export function SkillEditor({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <select
+            <NativeSelect
               aria-label={t("items.targetMetric")}
               value={metric}
-              onChange={(event) =>
-                setRankMetric(event.currentTarget.value as MetricId)
+              onValueChange={(value) =>
+                setRankMetric(value as MetricId)
               }
-              className="max-w-full h-[var(--control-h)] rounded-app-sm border border-border bg-bg px-2 text-xs text-fg"
+              className="bg-bg"
             >
               {SUPPORT_RANK_METRICS.map((m) => (
                 <option key={m} value={m}>
                   {t(`metric.${m}`)}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
             <Button
               variant="primary"
               size="sm"
@@ -492,7 +493,7 @@ export function SkillEditor({
               onClick={() => void ranking.run()}
             >
               {ranking.pending && (
-                <LoaderCircleIcon className="size-3.5 animate-spin" />
+                <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
               )}
               {t(ranking.pending ? "skills.ranking" : "skills.rankAction")}
             </Button>

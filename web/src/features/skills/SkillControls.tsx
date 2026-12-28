@@ -138,7 +138,7 @@ export function SkillPicker({
         <CommandInput
           aria-label={placeholder}
           placeholder={placeholder}
-          className="w-full min-w-0 h-[var(--control-h)] pl-8 pr-2 rounded-app-sm border border-border-strong bg-surface-raised text-fg text-base sm:text-xs placeholder:text-muted focus:border-primary"
+          className="w-full min-w-0 h-[var(--control-h)] pl-8 pr-2 rounded-app-sm border border-border-input bg-surface-raised text-fg text-base sm:text-xs placeholder:text-muted focus:border-primary"
         />
       </div>
       <CommandList
@@ -176,7 +176,7 @@ export function SkillPicker({
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{label}</span>
                 {first && types && (
-                  <span className="block truncate text-[10px] text-muted">
+                  <span className="block truncate text-[0.6875rem] text-muted">
                     {skillTags(types, locale, true)}
                   </span>
                 )}

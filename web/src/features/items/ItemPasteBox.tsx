@@ -122,7 +122,7 @@ export function ItemPasteBox({
         </p>
       )}
       <ItemDecode decode={decode} detailed />
-      {preview.pending && <LoaderCircleIcon className="size-3.5 animate-spin text-primary" />}
+      {preview.pending && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin text-primary" aria-hidden="true" />}
       {preview.error && (
         <p role="alert" className="text-xs text-negative">
           {preview.error}

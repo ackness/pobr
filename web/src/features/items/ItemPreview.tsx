@@ -58,7 +58,7 @@ export function ItemPreview({ item, baseId, side = "right", disabled, ...trigger
         sideOffset={GAP}
         collisionPadding={PADDING}
         style={{ width: WIDTH }}
-        className="max-w-(--available-width) max-h-(--available-height) overflow-y-auto shadow-[var(--shadow-lg)]"
+        className="max-w-(--available-width) max-h-(--available-height) overflow-y-auto rounded-app shadow-[var(--shadow-overlay)]"
       >
         {preview && <Poe2ItemFrame item={preview} baseId={baseId} compact />}
       </TooltipContent>

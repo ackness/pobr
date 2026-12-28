@@ -139,7 +139,7 @@ export function TreeOptimizer({
           ) : null}
           {preview.removed.length ? (
             <div>
-              <div className="flex justify-between gap-1 text-warning">
+              <div className="flex justify-between gap-1 text-warning tabular-nums">
                 <strong>− {t("tree.mode.refund")} ({preview.removed.length})</strong>
                 <span>{formatDelta(preview.refund_delta, metric)}</span>
               </div>
@@ -170,11 +170,11 @@ export function TreeOptimizer({
             <PlainButton key={row.ids[0]} onClick={() => selectCut(row)}
               aria-pressed={preview?.removed[0] === row.ids[0]}
               className="w-full p-2 text-left cursor-pointer hover:bg-surface-raised aria-pressed:bg-accent">
-              <span className="flex justify-between gap-2">
+              <span className="flex justify-between gap-2 tabular-nums">
                 <span className="truncate">−{row.ids.length} · {localizePassive(row.ids[0])}</span>
                 <strong>{formatDelta(row.delta, metric)}</strong>
               </span>
-              <span className="flex justify-between text-muted mt-1">
+              <span className="flex justify-between text-muted mt-1 tabular-nums">
                 <span>#{row.ids[0]} {!row.complete ? t("plan.incomplete") : null}</span>
                 {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
               </span>
@@ -210,7 +210,7 @@ export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | 
             className="min-w-0 flex-1 flex items-center gap-1.5 text-left text-xs font-semibold text-fg hover:text-primary cursor-pointer after:absolute after:inset-0"
           >
             {rank ? (
-              <span className="inline-flex items-center justify-center size-4 rounded-full border border-[#fde047]/70 bg-[#fde047]/15 text-[10px] font-bold text-[#fde047] shrink-0">
+              <span className="inline-flex items-center justify-center size-4 rounded-full border border-[var(--rank-gold-border)] bg-[var(--rank-gold-bg)] text-[0.6875rem] font-semibold text-[var(--rank-gold)] tabular-nums shrink-0">
                 {rank}
               </span>
             ) : null}
@@ -227,7 +227,7 @@ export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | 
             </Button>
           ) : null}
         </div>
-        <div id={details} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-muted tabular-nums">
+        <div id={details} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[0.6875rem] text-muted tabular-nums">
           <span className={delta > 0 ? "font-semibold text-positive" : delta < 0 ? "font-semibold text-negative" : ""}>
             {formatDelta(delta, metric)}{power ? ` (${formatPct(pct_change)})` : null}
           </span>

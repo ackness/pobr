@@ -9,9 +9,10 @@ import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import { cn } from "./cn";
 
 const control =
-  "min-w-0 rounded-app-sm border border-border-strong bg-surface-raised text-fg text-xs focus:border-primary disabled:opacity-50";
+  "min-w-0 rounded-app-sm border border-border-input bg-surface-raised text-fg text-xs focus:border-primary disabled:opacity-50 transition-colors duration-140 ease-out";
 const singleLine = cn(control, "h-[var(--control-h)] px-2.5");
-const text = "w-full placeholder:text-muted transition-colors";
+const compactLine = cn(control, "h-[calc(var(--control-h)-0.375rem)] px-2");
+const text = "w-full placeholder:text-muted";
 
 function withClass<Props extends { className?: unknown }>(props: Props, ...base: string[]) {
   return { ...props, className: cn(...base, typeof props.className === "string" && props.className) };
@@ -26,7 +27,7 @@ export function FieldLabel(props: ComponentProps<typeof SdkFieldLabel>) {
 }
 
 export function FieldDescription(props: ComponentProps<typeof SdkFieldDescription>) {
-  return <SdkFieldDescription {...withClass(props, "text-[11px] text-muted leading-relaxed")} />;
+  return <SdkFieldDescription {...withClass(props, "text-[0.75rem] text-muted leading-relaxed")} />;
 }
 
 export function Input(props: ComponentProps<typeof SdkInput>) {
@@ -53,13 +54,16 @@ export function Textarea(props: ComponentProps<typeof SdkTextarea>) {
 }
 
 export function NativeSelect({
-  onValueChange, ...props
-}: Omit<ComponentProps<"select">, "multiple" | "onChange"> & {
+  onValueChange,
+  size = "md",
+  ...props
+}: Omit<ComponentProps<"select">, "multiple" | "onChange" | "size"> & {
   onValueChange: (value: string) => void;
+  size?: "sm" | "md";
 }) {
   return (
     <select
-      {...withClass(props, singleLine, "max-w-full")}
+      {...withClass(props, size === "sm" ? compactLine : singleLine, "max-w-full cursor-pointer")}
       onChange={(event) => onValueChange(event.currentTarget.value)}
     />
   );

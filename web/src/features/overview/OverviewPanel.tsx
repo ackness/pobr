@@ -52,7 +52,7 @@ function Section({ title, action, children }: {
   children: ReactNode;
 }) {
   return (
-    <section className="min-w-0 space-y-3 rounded-app border border-border bg-surface p-4 text-xs">
+    <section className="surface-card min-w-0 space-y-3 p-[var(--space-panel)] text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-fg">{title}</h2>
         {action}
@@ -127,10 +127,10 @@ function SkillDamage({ fallback }: { fallback: string }) {
             className="block w-full cursor-pointer rounded-app-sm border border-border bg-bg/40 px-3 py-2 text-left transition-colors hover:border-primary/60 aria-pressed:border-primary aria-pressed:bg-accent/50"
           >
             <span className="flex flex-wrap items-center gap-2">
-              <ArtSprite manifest={manifest} frame={sprite} size={20} className="shrink-0 rounded-[3px]" />
+              <ArtSprite manifest={manifest} frame={sprite} size={20} className="shrink-0 rounded-app-sm" />
               <span className="min-w-0 flex-1 basis-28">
                 #{index + 1} · {localizeSkill(gem.skillId)}
-                <span className="block text-[11px] text-muted">
+                <span className="block text-[0.6875rem] text-muted">
                   {t("skills.supportsTitle", { count: group.gems.filter((g) => g.isSupport && g.enabled).length })}
                 </span>
               </span>
@@ -249,7 +249,7 @@ export function OverviewPanel() {
   ];
   if (!hasContent) steps.push(["overview.guideStepConfig", "config", false]);
   const guide = steps.some(([, , done]) => !done) && (
-    <section className={hasContent ? "rounded-app border border-border bg-surface p-4" : ""}>
+    <section className={hasContent ? "surface-card p-[var(--space-panel)]" : ""}>
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
         <h2 className="text-xs font-semibold">{t("overview.guideTitle")}</h2>
         {!hasContent && (
@@ -336,7 +336,7 @@ export function OverviewPanel() {
     const delta = value !== undefined && base !== undefined ? value - base : 0;
     const life = metric === "max_life";
     return (
-      <div className="min-w-0 rounded-app border border-border bg-surface p-3 @3xl:p-4">
+      <div className="surface-card min-w-0 p-3 @3xl:p-4">
         <dt className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-muted">
           <span>{t(`metric.${metric}`)}{life && ` / ${t("metric.max_es")}`}</span>
           {Math.abs(delta) > 1e-3 && (
@@ -345,15 +345,21 @@ export function OverviewPanel() {
             </span>
           )}
         </dt>
-        <dd className={`mt-1.5 text-xl @3xl:text-2xl font-bold tracking-tight ${color}`}>
-          {formatMetricValue(metric, value)}
-          {life && (
-            <span className="text-[var(--color-es)] [[data-mode=light]_&]:text-fg-subtle">
-              {" / "}{formatMetricValue("max_es", metrics.max_es)}
-            </span>
+        <dd className={`mt-1.5 text-xl @3xl:text-2xl font-semibold tracking-tight ${color}`}>
+          {!report && !evalError ? (
+            <span aria-hidden="true" className="inline-block h-6 w-24 rounded-app-sm bg-surface-raised motion-safe:animate-pulse" />
+          ) : (
+            <>
+              {formatMetricValue(metric, value)}
+              {life && (
+                <span className="text-[var(--color-es)]">
+                  {" / "}{formatMetricValue("max_es", metrics.max_es)}
+                </span>
+              )}
+            </>
           )}
         </dd>
-        <dd className="mt-1 text-[11px] text-muted">{detail}</dd>
+        <dd className="mt-1 text-[0.6875rem] text-muted">{detail}</dd>
       </div>
     );
   }
@@ -419,7 +425,7 @@ export function OverviewPanel() {
       <dl className="grid @xs:grid-cols-2 @3xl:grid-cols-4 gap-3 tabular-nums" aria-busy={!report && !evalError}>
         {tile(hero, damageSource, "text-primary")}
         {tile("ehp", `${stat("armour")} · ${stat("evade_chance")}`)}
-        {tile("max_life", stat("max_mana"), "text-[var(--color-life)] [[data-mode=light]_&]:text-fg")}
+        {tile("max_life", stat("max_mana"), "text-[var(--color-life)]")}
         {tile("worst_max_hit", stat("phys_max_hit"))}
       </dl>
       {guide}
@@ -475,9 +481,9 @@ export function OverviewPanel() {
                   ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
                   ["plan.incomplete", issues, complete ? "text-positive" : "text-warning"],
                 ] as const).map(([key, count, color]) => (
-                  <div key={key} className="rounded-app-sm border border-border bg-bg/50 px-1 py-2">
-                    <dt className="text-[11px] text-muted">{t(key)}</dt>
-                    <dd className={`mt-0.5 text-sm font-bold tabular-nums ${color}`}>{count}</dd>
+                  <div key={key} className="rounded-app-sm bg-surface-raised/60 px-1.5 py-2">
+                    <dt className="text-[0.6875rem] text-muted">{t(key)}</dt>
+                    <dd className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{count}</dd>
                   </div>
                 ))}
               </dl>

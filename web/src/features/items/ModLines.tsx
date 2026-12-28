@@ -1,7 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
 
@@ -13,17 +13,17 @@ export function AffixStatus({ value, change, line }: {
   const { t } = useI18n();
   const label = t("items.affixStatus");
   return (
-    <select
+    <NativeSelect
       aria-label={line ? `${label} ${line}` : label}
       value={value}
-      onChange={(e) => change(e.target.value)}
-      className="h-[var(--control-h)] w-20 shrink-0 rounded-app-sm border border-border bg-bg px-1 text-[11px] text-fg-subtle"
+      onValueChange={change}
+      className="w-20 shrink-0 bg-bg px-1.5! text-[0.6875rem] text-fg-subtle"
     >
       <option value="">{t("items.statusNormal")}</option>
       {(["crafted", "fractured", "desecrated"] as const).map((tag) => (
         <option key={tag} value={tag}>{t(`items.${tag}`)}</option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 

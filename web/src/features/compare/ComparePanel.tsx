@@ -3,6 +3,7 @@ import { useAnalysis } from "../../engine/useAnalysis";
 import { BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { NativeSelect } from "../../components/ui/Field";
 import { PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
@@ -142,20 +143,21 @@ export function ComparePanel() {
       <PanelHeader title={t("compare.title")} description={t("compare.desc")}>
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-xs text-muted">{t("compare.targetLabel")}</span>
-          <select
+          <NativeSelect
+            size="sm"
             aria-label={t("compare.targetLabel")}
             value={selected.id}
-            onChange={(e) => setSelectedId(e.target.value)}
-            className="h-8 min-w-0 rounded-app-sm border border-border-strong bg-surface px-2.5 text-xs text-fg cursor-pointer"
+            onValueChange={setSelectedId}
+            className="bg-surface"
           >
             {options.map((opt) => (
               <option key={opt.id} value={opt.id}>
                 {opt.label}
               </option>
             ))}
-          </select>
+          </NativeSelect>
           {analysis.pending ? (
-            <LoaderCircleIcon className="size-4 animate-spin text-primary" />
+            <LoaderCircleIcon className="size-4 motion-safe:animate-spin text-primary" aria-hidden="true" />
           ) : null}
         </div>
       </PanelHeader>
@@ -170,7 +172,7 @@ export function ComparePanel() {
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(20rem,0.9fr)] gap-5 items-start">
         {/* Metric Comparison Table */}
-        <section className="rounded-app border border-border bg-surface overflow-x-auto">
+        <section className="surface-card overflow-x-auto">
           <table className="w-full border-collapse text-xs">
             <thead className="bg-surface-raised text-muted">
               <tr className="border-b border-border text-left">
@@ -242,7 +244,7 @@ export function ComparePanel() {
 
         {/* Structural Diffs: Passives & Gear */}
         <div className="space-y-4">
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+          <section className="surface-card p-[var(--space-panel)] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-fg">
                 {t("compare.passivesDiff")}
@@ -277,7 +279,7 @@ export function ComparePanel() {
             )}
           </section>
 
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+          <section className="surface-card p-[var(--space-panel)] space-y-3">
             <h2 className="text-sm font-semibold text-fg">
               {t("compare.itemsDiff")}
             </h2>
