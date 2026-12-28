@@ -28,6 +28,10 @@ const FORK: &str = "projectiles_fork";
 const EXTRA_FORK: &str = "chance_to_fork_extra_projectile_%";
 const FORK_DAMAGE: &str = "support_fork_forked_projectile_damage_+%_final";
 const BASIC_SHIELD: &str = "Metadata/Items/Armours/Shields/FourShieldStr1";
+const BASIC_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1";
+const BASIC_WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1";
+const BASIC_STAFF: &str = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourStaff1";
+const BASIC_QUARTERSTAFF: &str = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1";
 
 fn weapon(slot: SlotKind, min: f64, max: f64) -> WeaponSpec {
     WeaponSpec {
@@ -156,8 +160,7 @@ fn assert_pack_hit(pack: &Arc<GamePack>, build: BuildSpec, expected: f64) -> Eva
 fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
     use ScenarioVar::NearbyEnemies;
     let Some(pack) = load_pack() else { return };
-    let mut b =
-        weapon_without_implicits("Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1");
+    let mut b = weapon_without_implicits(BASIC_SPEAR);
     b.allocated_passives.push(9227);
     let run = |b: &BuildSpec, kind: &str| {
         let mut b = b.clone();
@@ -210,6 +213,10 @@ fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
     approx(hit(&b, "Channel"), 5.5 * 1.1);
     activate(&mut b, ConditionKey::EnemyFullLife);
     approx(hit(&b, "Melee"), 5.5 * 1.25);
+    b.equipped_bases.push((WeaponOff, BASIC_SPEAR.into()));
+    let m = complete_metrics(eval_pack(&pack, b, &[MainHandAvgHit, OffHandAvgHit]));
+    approx(m[&MainHandAvgHit], 5.5 * 1.25);
+    approx(m[&OffHandAvgHit], 7. * 1.75);
 }
 
 #[test]
@@ -236,9 +243,8 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
     assert!(!leech(b.clone()).contains_key("unresisted_mana_leech"));
     b.equipped_bases.clear();
     assert_rejected_stat(&eval_pack(&pack, b, &[]), "unexecuted_mod_key", id);
-    for (base, bonus) in [("Wands/FourWand1", 2.), ("OneHandSpears/FourSpear1", 2.3)] {
-        let mut b =
-            weapon_without_implicits(&format!("Metadata/Items/Weapons/OneHandWeapons/{base}"));
+    for (base, bonus) in [(BASIC_WAND, 2.), (BASIC_SPEAR, 2.3)] {
+        let mut b = weapon_without_implicits(base);
         b.active_skill_types.push("Projectile".into());
         add_stat(
             &mut b,
@@ -248,6 +254,18 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         );
         approx(pack_metric(&pack, b, CritMult), bonus);
     }
+    let mut b = weapon_without_implicits(BASIC_SPEAR);
+    // +12% damage with a wand equipped, +15% spell damage with a martial weapon equipped.
+    b.allocated_passives = vec![63, 5766];
+    b.equipped_bases.push((WeaponOff, BASIC_WAND.into()));
+    assert_pack_hit(&pack, b.clone(), 7. * 1.12);
+    b.spell_base = fire_spell().spell_base;
+    assert_pack_hit(&pack, b.clone(), 127.);
+    b.equipped_bases = vec![
+        (WeaponMain, BASIC_WAND.into()),
+        (WeaponOff, BASIC_SHIELD.into()),
+    ];
+    assert_pack_hit(&pack, b, 112.);
     for id in [
         "lightning_arrow_damage_+%",
         "lightning_strike_damage_+%_final_per_power_charge",
@@ -258,12 +276,54 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         "damage_+%_with_weapons_skills",
         "projectile_damage_+%_with_claw_or_dagger",
         "damage_+%_with_daggers_against_unverified_enemies",
+        "damage_+%_while_wielding_unknown",
+        "damage_+%_while_wielding_bow_if_totem_summoned",
+        "spell_damage_+%_while_es_full_while_wielding_wand",
+        "minion_damage_+%_while_wielding_wand",
+        "totem_damage_+%_while_wielding_wand",
         "non_skill_cold_damage_%_to_convert_to_cold",
         "non_skill_cold_damage_%_to_convert_to_chaos_with_unknown_skills",
         "non_skill_cold_damage_%_to_convert_to_chaos_vs_unknown_enemies",
     ] {
         let r = eval_build(passive_build("named", &[(id, 50.)]), &[MainHandAvgHit]);
         assert_rejected_stat(&r, "unmapped_stat_id", id);
+    }
+}
+
+#[test]
+fn wielding_checks_equipment_even_when_the_skill_uses_no_weapon() {
+    let Some(pack) = load_pack() else { return };
+    let increases = [
+        ("global_armour_evasion_energy_shield_+%", 50.),
+        ("base_critical_strike_multiplier_+", 20.),
+    ];
+    let b = BuildSpec {
+        base_armour: 300.,
+        base_evasion: 200.,
+        base_es: 100.,
+        weapons: vec![],
+        skip_base_implicits: true,
+        allocated_passives: vec![34316, 326, 17676],
+        ..passive_build("global", &increases)
+    };
+    let quarterstaff = Some(BASIC_QUARTERSTAFF);
+    let metrics = [Armour, Evasion, MaxEs, CritMult, AreaOfEffect];
+    for (base, spell, expected) in [
+        (None, true, [450., 300., 150., 2.2, 100.]),
+        (Some(BASIC_STAFF), true, [450., 300., 150., 2.62, 100.]),
+        (quarterstaff, true, [540., 360., 180., 2.2, 100.]),
+        (quarterstaff, false, [540., 360., 180., 2.2, 108.]),
+    ] {
+        let mut b = b.clone();
+        if let Some(base) = base {
+            b.equipped_bases.push((WeaponMain, base.into()));
+        }
+        b.spell_base = if spell { fire_spell().spell_base } else { None };
+        b.attack_base = (!spell).then(|| vec![main_hand(10., 1., 0.)]);
+        let m = complete_metrics(eval_pack(&pack, b, &metrics));
+        for (metric, value) in metrics.into_iter().zip(expected) {
+            approx(m[&metric], value);
+        }
     }
 }
 
@@ -2875,18 +2935,15 @@ fn codex_recheck_regressions() {
     let r_ctf = dps(with_support(skill(bolt, 20), "SupportChanceToFreezePlayer"));
     assert_rejected(&r_ctf, |u| u.stat_id == "base_chance_to_freeze_%");
 
-    // #6 Staff spells get TM::STAFF (passive 7936: 350 -> 392); ailments get skill_ctx (passive 1995: 25% -> 30%).
-    let staff = pack
-        .base_items
-        .iter()
-        .find(|b| b.name == "Ashen Staff" || b.id.contains("/Staves/"))
-        .expect("staff base");
-    let r_staff = dps(BuildSpec {
-        skill_level: Some(level_20(bolt)),
-        allocated_passives: vec![7936],
-        ..weapon_without_implicits(&staff.id)
-    });
-    approx(complete_metrics(r_staff)[&CombinedDps], 392.0);
+    // #6 Both bases live under /Staves/, but only a caster staff grants the spell bonus.
+    for (base, expected) in [(BASIC_STAFF, 392.), (BASIC_QUARTERSTAFF, bolt_dps)] {
+        let r = dps(BuildSpec {
+            skill_level: Some(level_20(bolt)),
+            allocated_passives: vec![7936],
+            ..weapon_without_implicits(base)
+        });
+        approx(complete_metrics(r)[&CombinedDps], expected);
+    }
 
     let mut gas = skill("GasArrowPlayer", 20);
     gas.allocated_passives.push(1995);

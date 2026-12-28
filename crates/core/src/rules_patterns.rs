@@ -368,6 +368,7 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
                 "max_rage_+" | "maximum_rage_+" => "maximum_rage",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
                 "evasion_+%" => "evasion_rating_+%",
+                "armour_evasion_energy_shield_+%" => "global_armour_evasion_energy_shield_+%",
                 _ => return None,
             })
         })
@@ -427,6 +428,31 @@ pub(crate) fn resolve_pattern_stat(
         || stat_id.starts_with("ascendancy_oracle_can_allocate_")
     {
         return Some(vec![EffectOp::NoCombatEffect]);
+    }
+
+    // Wielding checks either equipped hand, independently of the delivering skill.
+    if let Some((stem, weapon)) = stat_id.split_once("_while_wielding_") {
+        let tag = match weapon {
+            "martial_weapon" => TagMask::MARTIAL_WEAPON,
+            name if name != "weapon" && !name.ends_with('s') => weapon_tag(name)?,
+            _ => return None,
+        };
+        let ops = base_ops(stem, single)?;
+        // Player equipment cannot establish what a proxy wields.
+        for op in &ops {
+            match op {
+                EffectOp::Mod {
+                    target: TargetSel::Player,
+                    req: TagMask::NONE | TagMask::ATTACK | TagMask::SPELL,
+                    mode: AggMode::Base | AggMode::Inc,
+                    expr: crate::rules::ValueExpr::Slot(0),
+                    tags,
+                    ..
+                } if tags.is_empty() => {}
+                _ => return None,
+            }
+        }
+        return qualified(ops, &ModTag::Equipped(tag));
     }
 
     if stat_id.ends_with(['%', '+']) || stat_id.ends_with("_final") {

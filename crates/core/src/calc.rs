@@ -1819,6 +1819,7 @@ fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
     };
     if weapon_slot.is_weapon()
         && let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot)
+        && id.contains("/Weapons/")
     {
         const WP: &[(&str, TM)] = &[
             ("/Bows/", TM::BOW.union(TM::TWO_HAND)),
@@ -1833,7 +1834,6 @@ fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
             ("/Wands/", TM::WAND),
             ("Quarterstaff", TM::QUARTERSTAFF.union(TM::TWO_HAND)),
             ("Warstaff", TM::QUARTERSTAFF.union(TM::TWO_HAND)),
-            ("/Staves/", TM::STAFF.union(TM::TWO_HAND)),
             ("/OneHandWeapons/", TM::ONE_HAND),
             ("/TwoHandWeapons/", TM::TWO_HAND),
         ];
@@ -1842,11 +1842,9 @@ fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
                 ctx |= tag;
             }
         }
-        let is_qstaff = id.contains("Quarterstaff") || id.contains("Warstaff");
-        if !id.contains("/Wands/")
-            && !id.contains("/Sceptres/")
-            && !(id.contains("/Staves/") && !is_qstaff)
-        {
+        if id.contains("/Staves/") && !ctx.matches(TM::QUARTERSTAFF, TM::NONE) {
+            ctx |= TM::STAFF;
+        } else if !id.contains("/Wands/") && !id.contains("/Sceptres/") {
             ctx |= TM::MARTIAL_WEAPON;
         }
     }
