@@ -5,9 +5,9 @@ pub mod common;
 use MetricId::*;
 use common::{
     activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_rejected,
-    assert_rejected_stat, assert_values, checked, complete_metrics, eval_build, eval_pack,
-    item_pkt, level_20, link_buff, link_main_support, load_pack, main_hand, nonlocal_pkt,
-    passive_build, passive_pkt, physical, set_var, skill, skill_pkt, spell,
+    assert_rejected_stat, assert_values, assert_values_eps, checked, complete_metrics, eval_build,
+    eval_pack, item_pkt, level_20, link_buff, link_main_support, load_pack, local_roll, main_hand,
+    nonlocal_pkt, passive_build, passive_pkt, physical, set_var, skill, skill_pkt, spell,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -164,9 +164,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("z", &[("keystone_chaos_inoculation", 0.0)])],
         ..hit.clone()
     };
-    let r0 = checked(eval_build(ci_zero, &[MaxLife, SelfImmunityCount]));
-    approx(r0.metrics[&MaxLife], 500.0);
-    approx(r0.metrics[&SelfImmunityCount], 0.);
+    assert_values(ci_zero, [(MaxLife, 500.0), (SelfImmunityCount, 0.)]);
 
     // CI active: MaxLife = 1, ChaosRes = 100, chaos hit deals 0 ES/life loss.
     hit.scenario.incoming_chaos_hit = 100.0;
@@ -175,14 +173,15 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)])],
         ..hit.clone()
     };
-    let r_ci = checked(eval_build(
+    let r_ci = assert_values(
         ci,
-        &[MaxLife, ChaosRes, ChaosEsAbsorbed, ChaosLifeTaken],
-    ));
-    approx(r_ci.metrics[&MaxLife], 1.0);
-    approx(r_ci.metrics[&ChaosRes], 100.0);
-    approx(r_ci.metrics[&ChaosEsAbsorbed], 0.0);
-    approx(r_ci.metrics[&ChaosLifeTaken], 0.0);
+        [
+            (MaxLife, 1.0),
+            (ChaosRes, 100.0),
+            (ChaosEsAbsorbed, 0.0),
+            (ChaosLifeTaken, 0.0),
+        ],
+    );
     approx(r_ci.self_effects["bleed"]["immune"], 1.);
 
     // EB includes flat ES mods; IR includes flat Evasion mods; MoM halves mana regen and absorbs hit.
@@ -292,7 +291,7 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
             ],
         )
     };
-    assert_values(conv, [(MaxLife, 1140.0, 1e-6), (MaxEs, 75.0, 1e-6)]);
+    assert_values(conv, [(MaxLife, 1140.0), (MaxEs, 75.0)]);
 
     let Some(data) = imports() else { return };
     let mut b_aura = BuildSpec {
@@ -379,7 +378,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         ..passive_build("crit", &[("critical_strike_chance_+%", 100.0)])
     };
     set_var(&mut cw_build, ScenarioVar::CriticalWeaknessStacks, 15.0); // clamps to 10
-    assert_values(cw_build, [(CritChance, 0.20, 1e-9)]);
+    assert_values_eps(cw_build, [(CritChance, 0.20, 1e-9)]);
 
     // Doubling Arcane Surge scales both its cast speed and mana regeneration.
     let mut as_build = BuildSpec {
@@ -392,7 +391,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
     };
     activate(&mut as_build, ConditionKey::ArcaneSurge);
     // 1.0 * (1 + 0.15 * 2.0) = 1.30 cast/s; 40/s * (1 + 0.20 * 2.0) = 56/s mana regen.
-    assert_values(
+    assert_values_eps(
         as_build,
         [(CombinedAps, 1.30, 1e-9), (ManaRegen, 56.0, 1e-9)],
     );
@@ -798,17 +797,12 @@ Allocates Cooked</Item>
     shield_wall
         .equipped_bases
         .push((SlotKind::WeaponMain, sword_id));
-    shield_wall.packets.push(SourcePacket {
-        domain: SourceDomain::Item {
-            slot: SlotKind::WeaponMain,
-            is_local_section: true,
-        },
-        ..item_pkt(
-            "mh_local",
-            SlotKind::WeaponMain,
-            &[("local_physical_damage_+%", 300.0, true)],
-        )
-    });
+    shield_wall.packets.push(local_roll(
+        "mh_local",
+        SlotKind::WeaponMain,
+        "local_physical_damage_+%",
+        300.0,
+    ));
     let with_sword = shield_dps(shield_wall);
     assert!(shield_only > 0.0);
     approx(with_sword, shield_only);
@@ -1851,18 +1845,15 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     assert_values(
         charm.clone(),
         [
-            (Armour, 1000.0, 1e-6),
-            (MovementSpeed, 100.0, 1e-6),
-            (FlaskEsRecoveryMult, 100.0, 1e-6),
+            (Armour, 1000.0),
+            (MovementSpeed, 100.0),
+            (FlaskEsRecoveryMult, 100.0),
         ],
     );
     activate(&mut charm, ConditionKey::CharmActive);
-    assert_values(
-        charm.clone(),
-        [(Armour, 2000.0, 1e-6), (MovementSpeed, 110.0, 1e-6)],
-    );
+    assert_values(charm.clone(), [(Armour, 2000.0), (MovementSpeed, 110.0)]);
     add_stat(&mut charm, "disabled", "cannot_use_charms", 1.);
-    assert_values(charm, [(Armour, 1000., 1e-6), (MovementSpeed, 100., 1e-6)]);
+    assert_values(charm, [(Armour, 1000.), (MovementSpeed, 100.)]);
 
     let xml_pfx = bolt_items(
         &jewel_tree,
@@ -3709,7 +3700,7 @@ fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
         ("AppliesCurse", 110.),
     ] {
         b.active_skill_types = types.split_whitespace().map(str::to_owned).collect();
-        assert_values(b.clone(), [(ReservationEfficiency, efficiency, 1e-6)]);
+        assert_values(b.clone(), [(ReservationEfficiency, efficiency)]);
     }
 }
 
@@ -3723,7 +3714,7 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
             &[("reservation_efficiency_+%_of_non_minion_skills", 10.)],
         )
     };
-    assert_values(b.clone(), [(LifeBeforeHit, 799., 1e-6)]);
+    assert_values(b.clone(), [(LifeBeforeHit, 799.)]);
     let Some(pack) = load_pack() else {
         return;
     };

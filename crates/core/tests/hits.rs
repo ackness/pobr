@@ -9,17 +9,18 @@ use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
     activate, add_stat, approx_strict as approx, assert_complete, assert_reason, assert_rejected,
     assert_rejected_stat, checked, complete_metrics, eval_build, eval_pack, item_pkt, jewellery,
-    level_20, link_buff, link_main_support, load_pack, main_hand, passive_build, passive_pkt,
-    physical, set_var, skill, spell,
+    level_20, link_buff, link_main_support, load_pack, local_roll, main_hand, passive_build,
+    passive_pkt, physical, set_var, skill, spell,
 };
 use pobr_core::{
     ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport, GamePack,
-    MetricId, ScenarioVar, SlotKind, SourceDomain, SourcePacket, SpellSpec, WeaponSpec,
+    MetricId, ScenarioVar, SlotKind, SpellSpec, WeaponSpec,
 };
 use std::sync::Arc;
 
 const PHYS_LEECH: &str = "base_life_leech_from_physical_attack_damage_permyriad";
 const SKILL_PHYS_TO_FIRE: &str = "active_skill_base_physical_damage_%_to_convert_to_fire";
+const SURROUNDED_OFFSET: &str = "required_enemies_to_be_considered_surrounded_offset";
 const POISON_CHANCE: &str = "base_chance_to_poison_on_hit_%";
 const MANA_BEFORE_LIFE: &str = "base_damage_removed_from_mana_before_life_%";
 const HEFT: &str = "support_heft_maximum_physical_damage_+%_final";
@@ -98,16 +99,6 @@ fn shield_wall(id: &str) -> BuildSpec {
 
 fn armour_override(slot: SlotKind, id: &str, armour: f64, block: f64) -> ArmourOverride {
     ArmourOverride(slot, id.into(), [armour, 0., 0., block], 0., 0.)
-}
-
-fn local_off_hand(id: &str, stat: &str, value: f64) -> SourcePacket {
-    SourcePacket {
-        domain: SourceDomain::Item {
-            slot: WeaponOff,
-            is_local_section: true,
-        },
-        ..item_pkt(id, WeaponOff, &[(stat, value, true)])
-    }
 }
 
 #[track_caller]
@@ -189,12 +180,7 @@ fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
         }
     }
     set_var(&mut b, NearbyEnemies, 1.);
-    add_stat(
-        &mut b,
-        "helmet",
-        "required_enemies_to_be_considered_surrounded_offset",
-        -4.,
-    );
+    add_stat(&mut b, "helmet", SURROUNDED_OFFSET, -4.);
     approx(hit(&b, "Melee"), 7. * 1.75);
     b.equipped_bases[0].1 = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1".into();
     add_stat(
@@ -486,8 +472,9 @@ fn conditional_hit_modifiers_follow_the_target_and_striking_hand() {
         )],
     );
     dual.weapons.push(weapon(WeaponOff, 100., 100.));
-    dual.packets.push(local_off_hand(
+    dual.packets.push(local_roll(
         "frost",
+        WeaponOff,
         "local_cold_penetration_%_vs_frozen_enemies",
         50.,
     ));
@@ -572,8 +559,9 @@ fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
     b.scenario.enemy_armour = Some(0.);
     b.scenario.enemy_resists[1] = 50.;
     b.weapons.push(weapon(WeaponOff, 1000., 1000.));
-    b.packets.push(local_off_hand(
+    b.packets.push(local_roll(
         "off",
+        WeaponOff,
         "local_life_leech_from_physical_damage_permyriad",
         1000.,
     ));
@@ -765,7 +753,7 @@ fn form_gains_follow_the_actor_and_do_not_imply_a_recent_change() {
     ];
     let mut b = physical_with(100., "form", &stats);
     let check = |b: &BuildSpec, hit, res| {
-        common::assert_values(b.clone(), [(MainHandAvgHit, hit, 1e-8), (FireRes, res, 0.)])
+        common::assert_values_eps(b.clone(), [(MainHandAvgHit, hit, 1e-8), (FireRes, res, 0.)])
     };
     check(&b, 100., 75.);
     activate(&mut b, Shapeshifted);
@@ -2959,8 +2947,7 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     set_var(&mut surr, ScenarioVar::NearbyEnemies, 1.0);
     assert_hit(surr.clone(), 100.0);
 
-    let offset = "required_enemies_to_be_considered_surrounded_offset";
-    add_stat(&mut surr, "helm", offset, -4.0);
+    add_stat(&mut surr, "helm", SURROUNDED_OFFSET, -4.0);
     assert_hit(surr, 200.0);
 
     let Some(pack) = load_pack() else { return };
@@ -3072,12 +3059,7 @@ fn codex_audit_regressions() {
     // 1.0 APS * 0.05 hit_chance * 1.0 chance * 4.0s = 0.20 stacks -> 40.0 DPS (not 200.0!)
     assert_metrics(low_hit.clone(), [(PoisonDps, 40.0)]);
     // Raising stack cap from 1 -> 2 when expected stacks = 0.20 must remain smooth (40.0).
-    add_stat(
-        &mut low_hit,
-        "cap",
-        "number_of_additional_poison_stacks",
-        1.0,
-    );
+    add_stat(&mut low_hit, "cap", common::EXTRA_POISON_STACKS, 1.0);
     let poison_dps = |b| eval_build(b, &[PoisonDps]).metrics[&PoisonDps];
     approx(poison_dps(low_hit), 40.0);
     poison.skill_attack_speed_multiplier = Some(0.0);
@@ -3388,7 +3370,7 @@ fn codex_recheck_regressions() {
     let mut modified = wall.clone();
     modified
         .packets
-        .push(local_off_hand("sh_arm_break", armour_break, 100.0));
+        .push(local_roll("sh_arm_break", WeaponOff, armour_break, 100.0));
     for b in [wall.clone(), modified] {
         approx(dps(b).metrics[&CombinedDps], 317.25);
     }
@@ -3410,7 +3392,7 @@ fn codex_recheck_regressions() {
     let bleed = "local_chance_to_bleed_on_hit_%";
     let off_only = BuildSpec {
         weapons: vec![off_hand.clone()],
-        packets: vec![local_off_hand("oh_phys", phys, 50.0)],
+        packets: vec![local_roll("oh_phys", WeaponOff, phys, 50.0)],
         ..Default::default()
     };
     assert_metrics(
@@ -3426,7 +3408,12 @@ fn codex_recheck_regressions() {
     // dual-wielding keeps local bleed isolated to the owning weapon hand.
     for stat in [bleed, phys] {
         let ghost = BuildSpec {
-            packets: vec![local_off_hand(&format!("ghost_oh:{stat}"), stat, 25.0)],
+            packets: vec![local_roll(
+                &format!("ghost_oh:{stat}"),
+                WeaponOff,
+                stat,
+                25.0,
+            )],
             ..physical(1000.0)
         };
         let r_ghost = eval_build(ghost, &[CombinedDps, BleedChance]);
@@ -3442,7 +3429,8 @@ fn codex_recheck_regressions() {
     let mut dual = physical(1000.0);
     dual.dual_wield_mode = pobr_core::DualWieldMode::Simultaneous;
     dual.weapons.push(off_hand);
-    dual.packets.push(local_off_hand("oh_bleed", bleed, 25.0));
+    dual.packets
+        .push(local_roll("oh_bleed", WeaponOff, bleed, 25.0));
     // Only the off hand has local 25% bleed chance: 100 physical * 30% per second * 25%.
     assert_metrics(dual, [(BleedDps, 7.5), (BleedDuration, 8.)]);
 }
@@ -4821,7 +4809,7 @@ fn blind_on_hit_does_not_grant_stolen_sight_until_a_blinded_enemy_is_nearby() {
             (ScenarioVar::SecondsSinceBlindingTarget, age),
             (ScenarioVar::BlindedEnemiesInPresence, count),
         ]);
-        common::assert_values(
+        common::assert_values_eps(
             b.clone(),
             [
                 (BlindChance, 1., 0.),

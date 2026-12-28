@@ -143,8 +143,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
         ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
     ]));
-    let r = checked(eval_build(solo, &[LifeRegen]));
-    approx(r.metrics[&LifeRegen], 0.);
+    let r = assert_values(solo, [(LifeRegen, 0.)]);
     for (k, v) in [
         ("ally_life_regen", 50.),
         ("ally_mana_regen", 10.),
@@ -206,9 +205,9 @@ fn native_element_resists_and_caps_follow_the_minion_only() {
         assert_values(
             b.clone(),
             [
-                (MinionElemResist, total / 3., 1e-6),
-                (MinionChaosResist, 35., 1e-6),
-                (FireRes, 0., 1e-6),
+                (MinionElemResist, total / 3.),
+                (MinionChaosResist, 35.),
+                (FireRes, 0.),
             ],
         );
     }
@@ -346,13 +345,14 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         if cold {
             m.damage_type = Some(pobr_core::DamageType::Cold);
         }
-        let r = checked(eval_build(
+        let r = assert_values(
             b.clone(),
-            &[MinionDps, CombinedDps, PoisonChance],
-        ));
-        approx(r.metrics[&MinionDps], if cold { 200. } else { 220. });
-        approx(r.metrics[&CombinedDps], 100.);
-        approx(r.metrics[&PoisonChance], 0.);
+            [
+                (MinionDps, if cold { 200. } else { 220. }),
+                (CombinedDps, 100.),
+                (PoisonChance, 0.),
+            ],
+        );
         approx(r.skill_use["minion_wither_on_hit_pct"], 10.);
         assert_eq!(
             r.skill_use.get("companion_onslaught_on_kill_pct").copied(),
@@ -657,7 +657,7 @@ fn codex_minion_and_pack_validation_regressions() {
         }),
         ..passive_build("mas", &[("minion_attack_speed_+%", 50.0)])
     };
-    assert_values(spell_minion, [(MinionAps, 1.0, 1e-6)]);
+    assert_values(spell_minion, [(MinionAps, 1.0)]);
 
     // Packless active_minion fails closed.
     let packless = monster("NonExistentMinion", 20, 1);

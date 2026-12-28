@@ -4,9 +4,9 @@
 
 pub mod common;
 use common::{
-    activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_values, checked,
-    complete_metrics, eval_build, eval_pack, link_buff, load_pack, passive_build, passive_pkt,
-    set_var,
+    activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_values,
+    assert_values_eps, checked, complete_metrics, eval_build, eval_pack, link_buff, load_pack,
+    passive_build, passive_pkt, set_var,
 };
 
 use pobr_core::{ArmourOverride, BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
@@ -93,11 +93,11 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
     assert_values(
         b,
         [
-            (MaxLife, 800., 1e-6),
-            (Armour, 10_400., 1e-6),
-            (ChaosRes, 20., 1e-6),
-            (FireMaxHit, 1600., 1e-6),
-            (LightningMaxHit, 800., 1e-6),
+            (MaxLife, 800.),
+            (Armour, 10_400.),
+            (ChaosRes, 20.),
+            (FireMaxHit, 1600.),
+            (LightningMaxHit, 800.),
         ],
     );
 }
@@ -141,10 +141,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     );
     b.base_armour = 100.;
     b.skip_base_implicits = true;
-    assert_values(
-        b.clone(),
-        [(MovementSpeed, 100., 1e-6), (EsRechargeDelay, 4., 1e-6)],
-    );
+    assert_values(b.clone(), [(MovementSpeed, 100.), (EsRechargeDelay, 4.)]);
     equip_armour(
         &mut b,
         SlotKind::Armour,
@@ -377,9 +374,9 @@ fn ailment_and_freeze_thresholds_keep_their_own_pools() {
         assert_values(
             state,
             [
-                (StunThreshold, stun, 1e-6),
-                (AilmentThreshold, ailment, 1e-6),
-                (FreezeThreshold, (ailment + 40.) * 1.5, 1e-6),
+                (StunThreshold, stun),
+                (AilmentThreshold, ailment),
+                (FreezeThreshold, (ailment + 40.) * 1.5),
             ],
         );
     }
@@ -489,7 +486,7 @@ fn overlapping_immunities_keep_their_own_conditions() {
         (WhileBleeding, 6.),
     ] {
         activate(&mut b, state);
-        assert_values(b.clone(), [(SelfImmunityCount, count, 1e-6)]);
+        assert_values(b.clone(), [(SelfImmunityCount, count)]);
     }
     let unknown = "immune_to_bleeding_while_unknown";
     add_stat(&mut b, "unknown", unknown, 1.);
@@ -579,8 +576,7 @@ fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
     ] {
         let mut state = b.clone();
         activate(&mut state, event);
-        let r = checked(eval_build(state, &[SelfImmunityCount]));
-        approx(r.metrics[&SelfImmunityCount], 0.);
+        let r = assert_values(state, [(SelfImmunityCount, 0.)]);
         assert_eq!(
             stun_effect(&r, "light_stun_chance_mult"),
             (event != BeenHitRecently).then_some(0.)
@@ -606,9 +602,10 @@ fn avoiding_stuns_does_not_change_the_damage_threshold() {
     ] {
         let mut state = with_condition(&b, ConditionKey::Channelling, channel);
         set_var(&mut state, pobr_core::ScenarioVar::SecondsSinceKill, age);
-        let r = checked(eval_build(state, &[StunThreshold, SelfAilmentAvoidance]));
-        approx(r.metrics[&StunThreshold], threshold);
-        approx(r.metrics[&SelfAilmentAvoidance], 0.);
+        let r = assert_values(
+            state,
+            [(StunThreshold, threshold), (SelfAilmentAvoidance, 0.)],
+        );
         approx(r.self_effects["stun"]["avoidance_pct"], avoid);
     }
 }
@@ -692,11 +689,7 @@ fn defence_conditions_use_current_es_and_the_final_life_pool() {
         );
         assert_values(
             b.clone(),
-            [
-                (StunThreshold, 1250., 1e-6),
-                (LifeOnBlock, 44., 1e-6),
-                (Armour, armour, 1e-6),
-            ],
+            [(StunThreshold, 1250.), (LifeOnBlock, 44.), (Armour, armour)],
         );
     }
 }
@@ -717,7 +710,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
         (5000., Some(2821.), 95. * 5000. / (5000. + 4. * 2821.)),
         (5000., Some(0.), 95.),
     ] {
-        assert_values(
+        assert_values_eps(
             evasion_build(evasion, accuracy),
             [(EvadeChance, expected, 1e-9)],
         );
@@ -785,11 +778,11 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
         ],
     );
     b.base_block_chance = 25.0;
-    assert_values(b.clone(), [(BlockChance, 36.0, 1e-9)]);
+    assert_values_eps(b.clone(), [(BlockChance, 36.0, 1e-9)]);
 
     // Activating WhileSurrounded adds +50% inc -> 30 * 1.7 = 51%, capped at PoE2 inherent 50%.
     activate(&mut b, ConditionKey::WhileSurrounded);
-    assert_values(b, [(BlockChance, 50.0, 1e-9)]);
+    assert_values_eps(b, [(BlockChance, 50.0, 1e-9)]);
 }
 
 #[test]
@@ -807,7 +800,7 @@ fn life_and_mana_regen_scaling() {
     );
     build.base_life = 1000.0;
     build.base_mana = 1000.0;
-    assert_values(build, [(LifeRegen, 45.0, 1e-6), (ManaRegen, 50.0, 1e-6)]);
+    assert_values(build, [(LifeRegen, 45.0), (ManaRegen, 50.0)]);
 }
 
 #[test]
@@ -891,10 +884,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
             (LifeRegen, 50.),
             (CurseEffectOnSelf, 50.),
         ];
-        assert_values(
-            b.clone(),
-            expected.map(|(metric, value)| (metric, value, 1e-6)),
-        );
+        assert_values(b.clone(), expected);
     }
 }
 
@@ -1005,10 +995,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     );
     assert_values(
         phys_ehp,
-        [
-            (Ehp, 1000. / 0.45 / 0.42, 1e-6),
-            (PhysMaxHit, base[&PhysMaxHit], 1e-6),
-        ],
+        [(Ehp, 1000. / 0.45 / 0.42), (PhysMaxHit, base[&PhysMaxHit])],
     );
 
     // Mixed fire + chaos with chaos pool ES half-effectiveness:
@@ -1016,7 +1003,7 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     // Hit [0, 600, 0, 0, 550] at 0% res -> drain = 600/1200 + 550/1100 = 1.0 -> raw EHP = 1150.
     let mut mixed_ehp = with_es;
     mixed_ehp.scenario.enemy_hit_damage = Some([0.0, 600.0, 0.0, 0.0, 550.0]);
-    assert_values(mixed_ehp, [(Ehp, 1150.0, 1e-6)]);
+    assert_values(mixed_ehp, [(Ehp, 1150.0)]);
 
     // Invalid negative scenario inputs fail honestly.
     let bad = incoming_hit(-1.0, 0., Some(-5.0));
@@ -1035,7 +1022,7 @@ fn flask_recovery_rate_is_independent_of_amount_and_resource() {
             ("flask_life_to_recover_+%", 35.0),
         ],
     );
-    assert_values(
+    assert_values_eps(
         build,
         [
             (FlaskRecoveryMult, 135.0, 1e-9),

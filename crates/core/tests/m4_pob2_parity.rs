@@ -6,8 +6,8 @@ use std::fs;
 
 pub mod common;
 use common::{
-    add_stat, assert_values, eval_build, eval_pack, main_hand, passive_build, passive_pkt as pkt,
-    physical, spell,
+    add_stat, assert_values, assert_values_eps, eval_build, eval_pack, main_hand, passive_build,
+    passive_pkt as pkt, physical, spell,
 };
 use pobr_core::{BuildSpec, DamageType::Lightning, MetricId::*, ScenarioInput, decode_build_code};
 
@@ -24,7 +24,7 @@ fn pob2_golden_crit_multiplier_and_static_average() {
         ..Default::default()
     };
     // (1 - 0.1) * 1 + 0.1 * 2.25 = 1.125
-    assert_values(
+    assert_values_eps(
         build.clone(),
         [
             (CritChance, 0.10, 1e-9),
@@ -37,7 +37,7 @@ fn pob2_golden_crit_multiplier_and_static_average() {
     let mut zero_crit = build;
     zero_crit.weapons[0].base_crit_pct = 0.0;
     zero_crit.packets.clear();
-    assert_values(
+    assert_values_eps(
         zero_crit,
         [(CritChance, 0.0, 1e-9), (MainHandAvgHit, 1.0, 1e-9)],
     );
@@ -57,11 +57,7 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
     // PoE2 campaign resistance penalty applies to Elemental resistances only; Chaos starts at 0%.
     assert_values(
         base.clone(),
-        [
-            (PhysMaxHit, 60.0, 1e-6),
-            (FireMaxHit, 37.5, 1e-6),
-            (ChaosMaxHit, 60.0, 1e-6),
-        ],
+        [(PhysMaxHit, 60.0), (FireMaxHit, 37.5), (ChaosMaxHit, 60.0)],
     );
 
     // +200% all elem res, +200% chaos res, +200% PDR -> res capped at 75% (240), PDR capped at 90% (600).
@@ -74,7 +70,7 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
             ("base_physical_damage_reduction_%", 200.0),
         ],
     ));
-    assert_values(
+    assert_values_eps(
         capped,
         [
             (FireRes, 75.0, 1e-9),
@@ -96,14 +92,14 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
     // H² − 1000H − 10⁶ = 0 for the damage type mitigated by armour.
     let mut phys = armour(10_000.);
     phys.scenario.base_resistance_penalty = -60.;
-    assert_values(
+    assert_values_eps(
         phys,
         [(PhysMaxHit, 1618.0339887, 1e-3), (FireMaxHit, 625., 1e-6)],
     );
 
     let mut elemental = armour(10_000.);
     elemental.scenario.armour_applies_to_elem = true;
-    assert_values(
+    assert_values_eps(
         elemental,
         [(PhysMaxHit, 1000., 1e-6), (FireMaxHit, 1618.0339887, 1e-3)],
     );
@@ -111,7 +107,7 @@ fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
     // Overwhelm subtracts 15 points after the 90% cap.
     let mut ovw = armour(1e9);
     ovw.scenario.enemy_phys_overwhelm = 15.;
-    assert_values(ovw, [(PhysMaxHit, 4000.0, 1e-6)]);
+    assert_values(ovw, [(PhysMaxHit, 4000.0)]);
 }
 
 #[test]
@@ -142,7 +138,7 @@ fn pob2_golden_defence_es_pool_max_res_and_stacked_damage_taken() {
         },
         ..Default::default()
     };
-    assert_values(
+    assert_values_eps(
         build,
         [
             (FireRes, 90.0, 1e-9),
@@ -194,7 +190,7 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
         )],
         ..Default::default()
     };
-    assert_values(
+    assert_values_eps(
         attr_build,
         [
             (MaxLife, 600.0, 1e-9),
@@ -214,7 +210,7 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
             spell_base: Some(spell(&[Lightning], 100.)),
             ..passive_build(id, &[(stat, 50.)])
         };
-        assert_values(build, [(CombinedDps, dps, 1e-9)]);
+        assert_values_eps(build, [(CombinedDps, dps, 1e-9)]);
     }
 
     let flask_build = passive_build("flk", &[("local_max_charges_+%", 20.)]);
@@ -234,13 +230,13 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
         100.,
     );
     conv_build.scenario.enemy_armour = Some(10_000.);
-    assert_values(conv_build, [(MainHandAvgHit, 100.0, 1e-9)]);
+    assert_values_eps(conv_build, [(MainHandAvgHit, 100.0, 1e-9)]);
 
     // 2. Enemy resistance (50% lightning) mitigated by 20% penetration -> 70% damage dealt.
     let mut pen_build = passive_build("pen", &[("base_reduce_enemy_lightning_resistance_%", 20.)]);
     pen_build.spell_base = Some(spell(&[Lightning], 100.));
     pen_build.scenario.enemy_resists[Lightning.idx()] = 50.;
-    assert_values(pen_build, [(CombinedDps, 70.0, 1e-9)]);
+    assert_values_eps(pen_build, [(CombinedDps, 70.0, 1e-9)]);
 
     // 3. Life regen: 1000 life * (120%/min = 2%/s) * (1 + 50% inc) = 30/s.
     //    Evade vs lvl 90 monster accuracy (2821): 95 * 5000 / (5000 + 4 * 2821) = 29.169737%.
@@ -261,6 +257,6 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
     };
     assert_values(
         regen_build,
-        [(LifeRegen, 30.0, 1e-6), (EvadeChance, 29.1697371653, 1e-6)],
+        [(LifeRegen, 30.0), (EvadeChance, 29.1697371653)],
     );
 }

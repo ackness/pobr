@@ -6,6 +6,9 @@ use pobr_core::{
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
+pub const EXTRA_POISON_STACKS: &str = "number_of_additional_poison_stacks";
+const EPS: f64 = 1e-6;
+
 pub fn main_hand(phys: f64, aps: f64, crit_pct: f64) -> WeaponSpec {
     WeaponSpec {
         slot: SlotKind::WeaponMain,
@@ -113,11 +116,20 @@ pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
 }
 
 #[track_caller]
-pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64, f64); N]) {
-    let metrics = complete_metrics(eval_build(build, &cases.map(|(metric, ..)| metric)));
+pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64); N]) -> EvalReport {
+    assert_values_eps(build, cases.map(|(metric, value)| (metric, value, EPS)))
+}
+
+#[track_caller]
+pub fn assert_values_eps<const N: usize>(
+    build: BuildSpec,
+    cases: [(MetricId, f64, f64); N],
+) -> EvalReport {
+    let report = checked(eval_build(build, &cases.map(|(metric, ..)| metric)));
     for (metric, expected, tolerance) in cases {
-        approx_eps(metrics[&metric], expected, tolerance);
+        approx_eps(report.metrics[&metric], expected, tolerance);
     }
+    report
 }
 
 pub fn load_pack() -> Option<Arc<GamePack>> {
@@ -211,7 +223,7 @@ pub fn approx_eps(actual: f64, expected: f64, eps: f64) {
 
 #[track_caller]
 pub fn approx(actual: f64, expected: f64) {
-    approx_eps(actual, expected, 1e-6);
+    approx_eps(actual, expected, EPS);
 }
 
 #[track_caller]
@@ -223,20 +235,35 @@ pub fn approx_strict(actual: f64, expected: f64) {
 }
 
 pub fn item_pkt(id: &str, slot: SlotKind, stats: &[(&str, f64, bool)]) -> SourcePacket {
+    let slots = stats
+        .iter()
+        .map(|&(stat_id, value, is_local)| StatSlot {
+            stat_id: stat_id.into(),
+            value,
+            is_local,
+        })
+        .collect();
+    item_with_slots(id, slot, slots)
+}
+
+pub fn item_with_slots(id: &str, slot: SlotKind, slots: Vec<StatSlot>) -> SourcePacket {
     SourcePacket {
         instance_id: SourceInstanceId(id.into()),
         domain: SourceDomain::Item {
             slot,
             is_local_section: false,
         },
-        slots: stats
-            .iter()
-            .map(|&(s, v, l)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: l,
-            })
-            .collect(),
+        slots,
         provenance: Default::default(),
+    }
+}
+
+pub fn local_roll(id: &str, slot: SlotKind, stat: &str, value: f64) -> SourcePacket {
+    SourcePacket {
+        domain: SourceDomain::Item {
+            slot,
+            is_local_section: true,
+        },
+        ..item_pkt(id, slot, &[(stat, value, true)])
     }
 }

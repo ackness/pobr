@@ -80,13 +80,14 @@ fn cold_ailments_use_distinct_damage_pools_and_only_one_copy_per_type() {
                 ("hit_damage_immobilisation_multiplier_+%", 20.),
             ],
         );
-        let r = checked(eval_build(
+        let r = assert_values(
             b,
-            &[MainHandAvgHit, FreezeBuildup, FreezeDuration],
-        ));
-        approx(r.metrics[&MainHandAvgHit], 500.);
-        approx(r.metrics[&FreezeDuration], 4. * 1.5 * 0.6);
-        approx(r.metrics[&FreezeBuildup], freeze * 1.2);
+            [
+                (MainHandAvgHit, 500.),
+                (FreezeBuildup, freeze * 1.2),
+                (FreezeDuration, 4. * 1.5 * 0.6),
+            ],
+        );
         approx(r.skill_use["freeze_buildup_hit"], freeze * 1.2);
         approx(r.skill_use["chill_magnitude_hit"], chill);
     }
@@ -196,12 +197,10 @@ fn rage_uses_one_cap_and_culling_uses_the_actual_enemy_rarity() {
     {
         b.scenario.conditions = [rarity].into();
         set_var(&mut b, Rage, rage);
-        let r = checked(eval_build(b.clone(), &[CombinedDps, StunThreshold]));
-        approx(
-            r.metrics[&CombinedDps],
-            (100. + rage.min(40.)) * speed / (1. - threshold),
-        );
-        approx(r.metrics[&StunThreshold], 1000. + 20. * rage.min(40.));
+        let capped = rage.min(40.);
+        let dps = (100. + capped) * speed / (1. - threshold);
+        let expected = [(CombinedDps, dps), (StunThreshold, 1000. + 20. * capped)];
+        let r = assert_values(b.clone(), expected);
         approx(r.skill_use["rage_loss_per_second"], 4.);
         approx(r.skill_use["rage_loss_delay_seconds"], 2.5);
     }
@@ -288,13 +287,12 @@ fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
             pobr_core::ScenarioVar::SecondsSinceIgnitedGroundDropped,
             age,
         );
-        let r = checked(eval_build(
-            b.clone(),
-            &[IgniteDps, ShockDuration, FreezeDuration],
-        ));
-        approx(r.metrics[&IgniteDps], damage);
-        approx(r.metrics[&ShockDuration], 4.8);
-        approx(r.metrics[&FreezeDuration], 4.);
+        let expected = [
+            (IgniteDps, damage),
+            (ShockDuration, 4.8),
+            (FreezeDuration, 4.),
+        ];
+        let r = assert_values(b.clone(), expected);
         approx(r.skill_use["ignite_duration_seconds"], 3.);
         approx(r.skill_use["chill_duration_seconds"], 4.8);
     }
@@ -466,10 +464,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     );
     let mut b2p_slow = with_mods(original.clone(), "swap", &[poison_from_bleed]);
     // With only the first replacement, both use the original zero poison chance.
-    assert_values(
-        original,
-        [(BleedChance, 0., 1e-6), (PoisonChance, 0., 1e-6)],
-    );
+    assert_values(original, [(BleedChance, 0.), (PoisonChance, 0.)]);
     // At 1.0 APS over 4s duration, 60% chance sustains min(2.4, 1.0) = 1.0 stack (200 DPS).
     let b2p_fast = eval_all(b2p_slow.clone()).metrics;
     approx(b2p_fast[&BleedChance], 0.0);
@@ -512,14 +507,7 @@ fn poison_sources_distinguish_hits_gas_and_spread() {
             ("poisons_you_inflict_can_stack_infintely", 1.),
         ],
     );
-    assert_values(
-        b,
-        [
-            (BleedChance, 1., 1e-6),
-            (PoisonChance, 1., 1e-6),
-            (PoisonDps, 80., 1e-6),
-        ],
-    );
+    assert_values(b, [(BleedChance, 1.), (PoisonChance, 1.), (PoisonDps, 80.)]);
     let Some(pack) = load_pack() else { return };
     let part = |id, index, mods: &[(&str, f64)]| {
         let mut b = weapon_build(100., mods);
@@ -527,7 +515,7 @@ fn poison_sources_distinguish_hits_gas_and_spread() {
         b.skill_set_index = index;
         eval_pack(&pack, b, ALL_METRICS)
     };
-    let extra = [("number_of_additional_poison_stacks", 2.)];
+    let extra = [(common::EXTRA_POISON_STACKS, 2.)];
     for (id, damage, stacks) in [
         ("GasArrowPlayer", 779., 1.),
         ("AcidicConcoctionPlayer", 320. * 6.53, 1.),
@@ -575,13 +563,14 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
     set_var(&mut b, PoisonStacksOnEnemy, 9.);
     for (count, hit, speed, taken) in [(0., 100., 100., 20.), (3., 175., 150., 24.5)] {
         set_var(&mut b, PoisonStacksOnSelf, count);
-        let r = checked(eval_build(
+        let r = assert_values(
             b.clone(),
-            &[MainHandAvgHit, PoisonDps, MovementSpeed],
-        ));
-        approx(r.metrics[&MainHandAvgHit], hit);
-        approx(r.metrics[&MovementSpeed], speed);
-        approx(r.metrics[&PoisonDps], hit * 0.1);
+            [
+                (MainHandAvgHit, hit),
+                (PoisonDps, hit * 0.1),
+                (MovementSpeed, speed),
+            ],
+        );
         approx(r.self_effects["poison"]["reflected_dps_per_stack"], taken);
         approx(r.self_effects["poison"]["reflected_duration_seconds"], 3.);
     }
@@ -599,9 +588,7 @@ fn reflected_poison_can_apply_without_dealing_damage() {
             100.,
             &[POISON_ON_HIT, ("poison_reflected_to_self", 1.), protection],
         );
-        let r = checked(eval_build(b, &[SelfImmunityCount, PoisonDps]));
-        approx(r.metrics[&SelfImmunityCount], count);
-        approx(r.metrics[&PoisonDps], 20.);
+        let r = assert_values(b, [(SelfImmunityCount, count), (PoisonDps, 20.)]);
         let row = &r.self_effects["poison"];
         approx(row["reflected_dps_per_stack"], 0.);
         assert_eq!(
@@ -626,8 +613,7 @@ fn current_actions_are_distinct_from_recent_actions() {
     ] {
         let mut b = weapon_build(100., &stats);
         activate(&mut b, action);
-        let r = checked(eval_build(b, &[MainHandAvgHit]));
-        approx(r.metrics[&MainHandAvgHit], hit);
+        let r = assert_values(b, [(MainHandAvgHit, hit)]);
         approx(r.self_effects["slow"]["effect_mult"], slow);
     }
 }
@@ -644,7 +630,7 @@ fn self_curses_respect_magnitude_and_immunity() {
                 ("immune_to_curses", immune),
             ],
         );
-        assert_values(b, [(ChaosRes, res, 1e-6), (MainHandAvgHit, hit, 1e-6)]);
+        assert_values(b, [(ChaosRes, res), (MainHandAvgHit, hit)]);
     }
 }
 
@@ -698,7 +684,7 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
     let mut mods = vec![
         POISON_ON_HIT,
         ("all_damage_can_poison", 1.),
-        ("number_of_additional_poison_stacks", 2.),
+        (common::EXTRA_POISON_STACKS, 2.),
     ];
     let fire = |mods: &[(&str, f64)]| eval_all(spell_build(&[Fire], 1000., mods)).metrics;
     let psn = fire(&mods);
@@ -721,7 +707,7 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
             activate(&mut b, ConditionKey::EnemyMarked);
         }
         b.scenario.enemy_resists[Chaos.idx()] = 50.;
-        assert_values(b, [(MainHandAvgHit, hit, 1e-6), (PoisonDps, poison, 1e-6)]);
+        assert_values(b, [(MainHandAvgHit, hit), (PoisonDps, poison)]);
     }
 
     // +100% faster_poison_% doubles per-stack DPS (400) and halves duration (2s -> 2 stacks at 1 APS)
@@ -752,12 +738,7 @@ fn the_strongest_ailments_rank_critical_and_normal_rolls_together() {
         (rolls(100., 100., 1., 50.), 1., 200. + 100. * 26. / 16.),
     ] {
         if extra > 0. {
-            common::add_stat(
-                &mut b,
-                "second",
-                "number_of_additional_poison_stacks",
-                extra,
-            );
+            common::add_stat(&mut b, "second", common::EXTRA_POISON_STACKS, extra);
         }
         approx(eval_all(b).metrics[&PoisonDps], total * 0.2);
     }

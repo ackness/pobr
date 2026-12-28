@@ -1,23 +1,12 @@
 use std::assert_matches;
 use std::collections::BTreeSet;
-use std::env;
-use std::fs;
-use std::path::PathBuf;
 
+pub mod common;
+use common::{item_with_slots, jewellery, load_pack};
 use pobr_core::{
-    ClipboardDecoder, GamePack, LineDecode, LocaleCode, Provenance, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, StatSlot, build_default_registry, decode_build_code,
+    ClipboardDecoder, LineDecode, LocaleCode, SlotKind, StatSlot, build_default_registry,
+    decode_build_code,
 };
-
-fn load_compiled_pack() -> GamePack {
-    let path = env::var_os("POBR_NEXT_PACK")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("../../../../../.local/cache/game-pack-1.0.0.5.3.json"));
-    let bytes = fs::read(&path).unwrap_or_else(|e| {
-        panic!("required compiled game-pack missing (set POBR_NEXT_PACK): {e}")
-    });
-    GamePack::from_json_slice(&bytes).expect("valid compiled game-pack")
-}
 
 #[test]
 fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
@@ -26,26 +15,10 @@ fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
     assert!(reg.multi_count() >= 20);
 
     // Partial parse honesty: 1 known + 1 unknown slot MUST surface in CoverageGate.
-    let pkt = SourcePacket {
-        instance_id: SourceInstanceId("ring1".into()),
-        domain: SourceDomain::Item {
-            slot: SlotKind::Jewellery,
-            is_local_section: false,
-        },
-        slots: vec![
-            StatSlot {
-                stat_id: "base_maximum_life".into(),
-                value: 80.0,
-                is_local: false,
-            },
-            StatSlot {
-                stat_id: "unknown_future_stat_xyz".into(),
-                value: 15.0,
-                is_local: false,
-            },
-        ],
-        provenance: Provenance::default(),
-    };
+    let pkt = jewellery(
+        "ring1",
+        &[("base_maximum_life", 80.), ("unknown_future_stat_xyz", 15.)],
+    );
     let (effects, gate) = reg.bind_packet(&pkt);
     assert_eq!(effects.len(), 1);
     assert_eq!(gate.modeled_slots, 1);
@@ -56,11 +29,10 @@ fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
 
 #[test]
 fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
-    let pack = load_compiled_pack();
+    let pack = load_pack().expect("POBR_NEXT_PACK");
     let reg = build_default_registry().expect("binding registry");
 
-    // 1. Measure strict coverage across ALL 2,703 rows / 555 distinct ordered stat combos.
-    // Separate S0 (audited no-combat) from combat denominator so S0 NEVER inflates coverage.
+    // Measure every prefix and suffix. Audited non-combat rows stay outside the combat denominator.
     let mut rows_total = 0usize;
     let mut rows_s0_only = 0usize;
     let mut rows_modeled = 0usize;
@@ -77,23 +49,16 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         rows_total += 1;
         let combo_key: Vec<String> = m.stats.iter().map(|s| s.stat_id.clone()).collect();
         combos_all.insert(combo_key.clone());
-        let pkt = SourcePacket {
-            instance_id: SourceInstanceId(m.id.clone()),
-            domain: SourceDomain::Item {
-                slot: SlotKind::Unknown,
-                is_local_section: false,
-            },
-            slots: m
-                .stats
-                .iter()
-                .map(|s| StatSlot {
-                    stat_id: s.stat_id.clone(),
-                    value: f64::from(s.max),
-                    is_local: s.is_local,
-                })
-                .collect(),
-            provenance: Provenance::default(),
-        };
+        let slots = m
+            .stats
+            .iter()
+            .map(|s| StatSlot {
+                stat_id: s.stat_id.clone(),
+                value: f64::from(s.max),
+                is_local: s.is_local,
+            })
+            .collect();
+        let pkt = item_with_slots(&m.id, SlotKind::Unknown, slots);
         let (_effects, gate) = reg.bind_packet(&pkt);
         for u in &gate.unsupported {
             unmapped_stats.insert(u.stat_id.clone());
@@ -141,9 +106,7 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         "combat-eligible combo coverage below 95%: {}/{eligible_combos}",
         combos_modeled.len()
     );
-    let _ = eligible_rows;
-
-    // 2. Verify Codex's exact CSD counterexample: "10% increased Attack Speed".
+    // Identical wording can denote a local or global modifier.
     let decoder = ClipboardDecoder::from_pack(&pack);
     let unknown = decoder.decode_line(
         "10% increased Attack Speed",
@@ -182,7 +145,7 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
 
 #[test]
 fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
-    let decoder = ClipboardDecoder::from_pack(&load_compiled_pack());
+    let decoder = ClipboardDecoder::from_pack(&load_pack().expect("POBR_NEXT_PACK"));
     let read = |s: &str| {
         decoder
             .decode_block(s, LocaleCode::En, SlotKind::Jewel)
@@ -206,15 +169,7 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
         assert_eq!(first.source_lines, Some(text.lines().count()));
         assert_eq!(last.source_lines, None);
         if text == jewel {
-            let item = SourcePacket {
-                instance_id: SourceInstanceId("historic".into()),
-                domain: SourceDomain::Item {
-                    slot: SlotKind::Jewel,
-                    is_local_section: false,
-                },
-                slots: first.slots.clone(),
-                provenance: Provenance::default(),
-            };
+            let item = item_with_slots("historic", SlotKind::Jewel, first.slots.clone());
             let registry = build_default_registry().unwrap();
             let (_, gate) = registry.bind_packet(&item);
             assert!(!gate.is_complete());
