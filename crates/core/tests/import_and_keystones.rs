@@ -3630,6 +3630,65 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
 }
 
 #[test]
+fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let talisman = item_roll("NORMAL", &["Ashbark Talisman"], &[]);
+    let sceptre =
+        "Rarity: RARE\nTest\nOmen Sceptre\nSpirit: 151\nImplicits: 0\n51% increased Spirit";
+    let items = item_set_xml(
+        &[&talisman, sceptre],
+        &equipped_slots(&[("Weapon 1", 1), ("Weapon 2", 2)]),
+    );
+    let mut b = import_xml(&build_xml(80, "Druid", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    b.class_name.clear();
+    b.base_pool_level = None;
+    b.base_life = 1000.;
+    add_stat(&mut b, "other", "base_spirit", 100.);
+    let run = |b: &BuildSpec| {
+        eval_pack(
+            &pack,
+            b.clone(),
+            &[Spirit, ReservationEfficiency, LifeBeforeHit],
+        )
+    };
+    assert_reason(&run(&b), "requires_lord_of_the_wilds");
+    b.allocated_passives.push(61942);
+    b.life_reserved_groups = ["GhostDancePlayer", "GrimFeastPlayer"]
+        .map(|id| {
+            (
+                id.to_owned(),
+                20,
+                vec!["SupportAtzirisCommunionPlayer".into()],
+            )
+        })
+        .into();
+    let lord = run(&b);
+    assert_complete(&lord);
+    approx(lord.metrics[&Spirit], 125.5);
+    approx(lord.metrics[&ReservationEfficiency], 50.);
+    approx(lord.metrics[&LifeBeforeHit], 1000. - 396. - 198.);
+    b.allocated_passives.push(15044);
+    let both = run(&b);
+    assert_complete(&both);
+    approx(both.metrics[&LifeBeforeHit], 1000. - 198. - 99.);
+    b.active_skill_types.push("Minion".into());
+    approx(run(&b).metrics[&ReservationEfficiency], 100.);
+    for (unique, reason) in [
+        (Some(true), "unique_sceptre_with_talisman"),
+        (None, "missing_sceptre_rarity"),
+    ] {
+        for p in &mut b.packets {
+            if p.provenance.entity_id.contains("/Sceptres/") {
+                p.provenance.unique = unique;
+            }
+        }
+        assert_reason(&run(&b), reason);
+    }
+}
+
+#[test]
 fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
     let mut b = passive_build(
         "groups",

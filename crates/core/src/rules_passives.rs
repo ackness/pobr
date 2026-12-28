@@ -898,17 +898,33 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         T::Player,
         &reservation::SCOPES.map(|(_, tag, id)| (id, K::ReservationEfficiency, INC, tag)),
     )?;
-    reg.register_single(
-        reservation::NON_MINION,
-        vec![modifier(
+    let non_minion_efficiency = |kind, value| {
+        modifier(
             T::Player,
             K::ReservationEfficiency,
-            INC,
+            kind,
             TM::NONE,
             TM::MINION,
-            ValueExpr::Slot(0),
+            value,
             vec![],
-        )],
+        )
+    };
+    reg.register_single(
+        reservation::NON_MINION,
+        vec![non_minion_efficiency(INC, ValueExpr::Slot(0))],
+    )?;
+    reg.register_single(
+        reservation::LORD_OF_THE_WILDS,
+        vec![
+            fixed(
+                K::Spirit,
+                MORE,
+                TM::NONE,
+                reservation::WILDS_PENALTY,
+                vec![],
+            ),
+            non_minion_efficiency(MORE, ValueExpr::Const(reservation::WILDS_PENALTY)),
+        ],
     )?;
     reg.register_single(
         "keystone_oasis",

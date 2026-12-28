@@ -110,12 +110,36 @@ pub(crate) fn spirit_packet(
 
 impl ResolveCtx<'_> {
     pub(super) fn resolve_sceptres(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        let talisman = gear
+            .iter()
+            .any(|(s, b)| *s == S::WeaponMain && b.id.contains("/Talismans/"));
         for &(slot, base) in gear.iter().filter(|(_, b)| b.id.contains("/Sceptres/")) {
             let belongs = |p: &SourcePacket| {
                 !p.instance_id.is_squire()
                     && p.provenance.entity_id == base.id
                     && (p.domain.slot() == slot || p.domain.slot() == mod_slot(base, slot))
             };
+            if talisman && slot == S::WeaponOff {
+                let key = super::reservation::LORD_OF_THE_WILDS;
+                let mut rarity = self
+                    .out
+                    .packets
+                    .iter()
+                    .filter(|p| belongs(p))
+                    .filter_map(|p| p.provenance.unique);
+                let reason = match rarity.next() {
+                    _ if super::packet_sum(&self.out.packets, key) <= 0. => {
+                        Some("requires_lord_of_the_wilds")
+                    }
+                    Some(first) if rarity.any(|v| v != first) => Some("conflicting_sceptre_rarity"),
+                    Some(true) => Some("unique_sceptre_with_talisman"),
+                    None => Some("missing_sceptre_rarity"),
+                    Some(false) => None,
+                };
+                if let Some(reason) = reason {
+                    self.unsup.log0(&base.id, key, reason);
+                }
+            }
             let mut shown = self
                 .out
                 .packets

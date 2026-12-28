@@ -5,6 +5,8 @@ use crate::TagMask as T;
 pub(crate) const BUFF_RESERVATION: &str =
     "tactician_spirit_reservation_+%_final_for_permanent_buffs";
 pub(crate) const NON_MINION: &str = "reservation_efficiency_+%_of_non_minion_skills";
+pub(crate) const LORD_OF_THE_WILDS: &str = "keystone_lord_of_the_wilds";
+pub(crate) const WILDS_PENALTY: f64 = -50.;
 #[rustfmt::skip]
 pub(crate) const SCOPES: [(&str, T, &str); 5] = [
     ("Herald", T::HERALD, "reservation_efficiency_+%_of_herald_skills"),
@@ -95,6 +97,9 @@ pub(super) fn life(
     }
     if !has_ci(&set.skill_types, "Minion") {
         eff += stat(NON_MINION);
+        if stat(LORD_OF_THE_WILDS) > 0. {
+            mult /= 1. + WILDS_PENALTY / 100.;
+        }
     }
     if persistent_buff(&set.skill_types) {
         mult *= (1. + stat(BUFF_RESERVATION) / 100.).max(0.);
