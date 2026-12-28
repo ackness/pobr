@@ -987,7 +987,7 @@ fn broken_armour_separates_damage_taken_from_armour_removed() {
 fn secondary_hits_add_native_adjustments_except_ignored_stats() {
     let Some(pack) = load_pack() else { return };
     // Each second hit converts all physical damage (80 + 20).
-    // Only the selected set contributes quality, even when both declare it.
+    // Only the selected set contributes hit quality, even when both declare it.
     for (skill, base, chill) in [
         ("IceShotPlayer", 344., 130.), // Shards ignore the arrow's extra Chill.
         ("FangsOfFrostPlayer", 449., 414.), // Each set contributes 157% more.
@@ -1009,6 +1009,18 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
         b.skill_set_index = index;
         let r = eval_pack(&pack, b.clone(), &[HitDps]);
         approx(r.metrics[&HitDps], 2. * hit * 0.7 / 1.1);
+    }
+    // Action quality applies once. The middle part has its own speed multiplier.
+    for (id, rates) in [
+        ("ToxicGrenadePlayer", [1. / (76. * 0.033); 3]),
+        ("HaemorrhagePlayer", [2.25, 2.25 * 0.75, 2.25]),
+    ] {
+        for (index, rate) in rates.into_iter().enumerate() {
+            let mut b = skill(id, 20);
+            b.skill_quality = 20;
+            b.skill_set_index = index as u8;
+            approx(pack_metric(&pack, b, CombinedAps), rate);
+        }
     }
     // The explosion inherits the spell range. The secondary projectiles replace it.
     for (id, index, hit, radius) in [

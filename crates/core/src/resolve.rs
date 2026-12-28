@@ -1863,8 +1863,8 @@ impl<'a> ResolveCtx<'a> {
             if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
                 out.resolved_slots += 1;
             }
-            // A hit can ignore the cast's costs and limits or omit their quality.
-            // Read these from the casting row once, even on a secondary hit.
+            // Limits and spending belong to the use. A part can also omit the
+            // quality of the action that launched it while sharing its timing.
             let corpses = crate::plugins::CORPSES;
             let corpse_use = has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
                 && primary.is_some_and(|row| stat_of(row, owner, corpses) > 0.);
@@ -1876,6 +1876,23 @@ impl<'a> ResolveCtx<'a> {
                 for (id, value) in skill_stats(parent, Some(row), q) {
                     if id == COMBO_COST || counts_instances(id) || id == corpses && corpse_use {
                         stats.insert(id, value);
+                    }
+                }
+            }
+            if let Some(parent) = owner.filter(|_| primary.is_some()) {
+                use crate::ModKey::{CooldownRecovery, Speed};
+                for (id, value) in parent.quality(q) {
+                    if !set.quality_stats.iter().any(|(key, _)| key == id)
+                        && !has_ci(&set.ignored_stats, id)
+                        && matches!(
+                            self.registry.single_ops(id).as_deref(),
+                            Some([crate::EffectOp::Mod {
+                                key: CooldownRecovery | Speed,
+                                ..
+                            }])
+                        )
+                    {
+                        *stats.entry(id).or_default() += value;
                     }
                 }
             }
