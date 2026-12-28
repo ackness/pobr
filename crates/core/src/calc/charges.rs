@@ -64,6 +64,21 @@ impl StatSnapshot {
 }
 
 impl ModView<'_> {
+    // Resonance replaces the granted charge once. The original type owns extra rolls.
+    fn granted_name(self, tag: T) -> &'static str {
+        let result = if self.flag(F::ChargeCycle, T::NONE) {
+            match tag {
+                T::POWER => T::ENDURANCE,
+                T::FRENZY => T::POWER,
+                T::ENDURANCE => T::FRENZY,
+                _ => unreachable!(),
+            }
+        } else {
+            tag
+        };
+        KINDS.iter().find(|x| x.0 == result).unwrap().1
+    }
+
     fn recipient(self, base: f64) -> (&'static str, f64) {
         if self.flag(F::Conduit, T::NONE) {
             (
@@ -98,7 +113,7 @@ impl ModView<'_> {
         mut put: impl FnMut(&str, f64),
     ) {
         let (prefix, n) = self.recipient(base);
-        let name = KINDS.iter().find(|x| x.0 == tag).unwrap().1;
+        let name = self.granted_name(tag);
         let extra = self.base(K::Charge(Q::Extra), tag).clamp(0., 100.) / 100.;
         let random = self.base(K::Charge(Q::ExtraRandom), tag).clamp(0., 100.) / 100.;
         put(&format!("{prefix}{name}_charges_{event}"), n * (1. + extra));
@@ -140,16 +155,17 @@ impl ModView<'_> {
                 self.grant_charges(tag, rate, "per_minute", &mut add);
             }
         }
-        for (kind, key) in [
-            (Q::PowerOnCrit, "power_on_crit_pct"),
-            (Q::PowerOnStun, "power_on_stun_pct"),
-            (Q::PowerOnBlock, "power_on_block_pct"),
-            (Q::RandomOnKill, "random_charge_on_kill_pct"),
+        let power = self.granted_name(T::POWER);
+        for (kind, charge, event) in [
+            (Q::PowerOnCrit, power, "crit"),
+            (Q::PowerOnStun, power, "stun"),
+            (Q::PowerOnBlock, power, "block"),
+            (Q::RandomOnKill, "random_charge", "kill"),
         ] {
             let pct = self.base(K::Charge(kind), T::NONE).clamp(0., 100.);
             if pct > 0. {
                 let (prefix, chance) = self.recipient(pct);
-                add(&format!("{prefix}{key}"), chance);
+                add(&format!("{prefix}{charge}_on_{event}_pct"), chance);
             }
         }
         let random = self.base(K::Charge(Q::ExtraRandom), T::NONE);

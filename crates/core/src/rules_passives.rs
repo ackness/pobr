@@ -414,6 +414,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("elemental_damage_+%_if_enemy_shocked_recently", K::Damage, INC, TM::ELEM, C::ShockedEnemyRecently),
         ("empowered_attack_damage_+%", K::Damage, INC, TM::ATTACK, C::EmpoweredAttack),
         ("enemies_cursed_by_you_have_life_regeneration_rate_+%", K::EnemyLifeRegen, INC, TM::NONE, C::EnemyCursedByYou),
+        ("enemies_you_curse_cannot_recharge_energy_shield", K::Flag(F::EnemyCannotRechargeEs), FLAG, TM::NONE, C::EnemyCursedByYou),
         ("damage_+%_to_rare_and_unique_enemies", K::Damage, INC, TM::NONE, C::EnemyRareOrUnique),
         ("attack_damage_+%_vs_rare_or_unique_enemy", K::Damage, INC, TM::ATTACK, C::EnemyRareOrUnique),
         ("ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final", K::Damage, MORE, TM::NONE, C::EnemyRareOrUnique),

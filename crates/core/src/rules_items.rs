@@ -522,6 +522,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("chance_%_to_double_effect_of_removing_charges", K::ChargeDoubleEffect, PERCENT, TM::NONE),
         ("chance_%_to_double_effect_of_removing_frenzy_charges", K::ChargeDoubleEffect, PERCENT, TM::FRENZY),
         ("keystone_conduit", K::Flag(F::Conduit), FLAG, TM::NONE),
+        ("keystone_charge_cycle", K::Flag(F::ChargeCycle), FLAG, TM::NONE),
         ("charge_duration_+%", K::Charge(Q::Duration), INC, TM::NONE),
         ("chance_to_gain_1_more_charge_%", K::Charge(Q::Extra), PERCENT, TM::NONE),
         ("chance_to_gain_1_more_random_charge_%", K::Charge(Q::ExtraRandom), PERCENT, TM::NONE),

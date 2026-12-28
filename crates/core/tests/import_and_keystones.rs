@@ -3927,6 +3927,51 @@ fn charges_keep_their_type_source_and_recipient() {
         approx(r.skill_use["ally_power_on_crit_pct"], 40. * ally);
         activate(&mut b, ConditionKey::HasAllyInPresence);
     }
+
+    // Resonance changes the result after the original charge's extra roll,
+    // before Conduit redirects it. Explicitly granted ally charges stay as written.
+    b.allocated_passives.push(25520);
+    b.skill_level = Some(level_20("ProfaneRitualPlayer"));
+    let cycle = eval(b);
+    assert_complete(&cycle);
+    approx(cycle.skill_use["ally_endurance_on_crit_pct"], 40.);
+    approx(cycle.skill_use["ally_endurance_charges_per_infusion"], 1.05);
+    approx(cycle.skill_use["ally_endurance_charges_per_ritual"], 1.05);
+    approx(cycle.skill_use["ally_power_on_hit_pct"], 8.);
+    approx(cycle.skill_use["power_charge_seconds"], 18.);
+    assert!(!cycle.skill_use.contains_key("ally_power_on_crit_pct"));
+    assert_buff_stats(
+        &cycle,
+        &[
+            (frenzy, "ally_power_charges_per_trigger", 1.65),
+            (frenzy, "ally_random_charges_per_trigger", 0.15),
+            (
+                "MagmaBarrierPlayer",
+                "ally_frenzy_charges_per_trigger",
+                1.05,
+            ),
+            (drain, "expected_charge_drain", 0.9),
+        ],
+    );
+}
+
+#[test]
+fn only_our_active_curse_prevents_enemy_shield_recharge() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let mut b = physical(100.);
+    b.allocated_passives.push(59214);
+    activate(&mut b, ConditionKey::EnemyCursed);
+    let run = |b| eval_pack(&pack, b, &[EsRechargeRateMult, CombinedDps]);
+    let other = run(b.clone());
+    assert_complete(&other);
+    assert!(!other.skill_use.contains_key("enemy_es_recharge_mult"));
+    b.active_buffs.push(level_20("TemporalChainsPlayer"));
+    let ours = run(b);
+    assert_complete(&ours);
+    approx(ours.skill_use["enemy_es_recharge_mult"], 0.);
+    assert_eq!(ours.metrics, other.metrics);
 }
 
 #[test]

@@ -819,6 +819,7 @@ pub enum FlagId {
     DealNoDot,
     EnemyHindered,
     EnemyCannotInflictElementalAilments,
+    EnemyCannotRechargeEs,
     EnemyLightningResEqualsYours,
     NoLightningResForLightning,
     CritCullingStrike,
@@ -829,6 +830,7 @@ pub enum FlagId {
     FreeWarcry,
     ChainingLightning,
     Conduit,
+    ChargeCycle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
