@@ -1507,6 +1507,7 @@ export const messages = {
   "local.mana_required_to_start": ["Minimum mana to start", "施放所需最低魔力", "施放所需最低魔力"],
   "local.mana_cost": ["Upfront mana cost", "预付魔力消耗", "預付魔力消耗"],
   "local.life_cost": ["Upfront life cost", "预付生命消耗", "預付生命消耗"],
+  "local.conditional_life_cost": ["Additional life paid", "额外支付的生命", "額外支付的生命"],
   "local.delayed_life_loss_pct": ["Hit life loss deferred over 4 s", "击中导致的生命损失中延后 4 秒分摊的比例", "擊中造成的生命損失中延後 4 秒分攤的比例"],
   "local.chaos_hit_life_loss_per_second": ["Life lost per second after the chaos hit", "混沌击中后每秒损失的生命", "混沌擊中後每秒損失的生命"],
   "local.ward_before_hit": ["Runic Ward before hit", "击中前的符文结界", "擊中前的符文保護"],

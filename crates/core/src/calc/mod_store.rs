@@ -197,6 +197,7 @@ impl StatSnapshot {
             S::Intelligence => self.intelligence,
             S::LowestAttribute => self.strength.min(self.dexterity).min(self.intelligence),
             S::MaxLife => self.max_life,
+            S::MaxRage => self.max_rage,
             S::MaxMana => self.max_mana,
             S::CurrentMana => self.max_mana * (1. - self.var(ScenarioVar::MissingManaPct) / 100.),
             S::MaxEs => self.max_es,

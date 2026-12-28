@@ -469,6 +469,15 @@ pub(super) fn evaluate_survival(
         }
     }
     let v = mods.view(TargetSel::Player, &snap);
+    // A conditional payment cannot spend reserved life, the base cost or the last life.
+    if v.entries(K::UseThreshold, TM::LIFE).next().is_some() {
+        let cost = v.base(K::UseThreshold, TM::LIFE).floor();
+        let paid = unreserved - missing > snap.var(crate::ScenarioVar::SkillLifeCost) + cost;
+        snap.set_condition(ConditionKey::PaidLifeCost, paid);
+        snap.skill_use
+            .insert("conditional_life_cost".into(), if paid { cost } else { 0. });
+    }
+    let v = mods.view(TargetSel::Player, &snap);
     let body_ward = ((snap.body_armour + snap.body_evasion) / 5.0).floor()
         * v.base(K::WardFromBodyDef, TM::BODY_ARMOUR).max(0.0)
         + (snap.body_es / 5.0).floor() * v.base(K::WardFromBodyDef, TM::ES).max(0.0);

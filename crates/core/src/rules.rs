@@ -306,6 +306,8 @@ pub enum ConditionKey {
     HaveMomentum,
     #[serde(skip)]
     EnragedSkill,
+    #[serde(skip)]
+    PaidLifeCost,
     HasIceBite,
     BuffLifetap,
     EnemyBleeding,
@@ -651,6 +653,7 @@ pub enum StatRef {
     Intelligence,
     LowestAttribute,
     MaxLife,
+    MaxRage,
     MaxMana,
     CurrentMana,
     MaxEs,
@@ -1663,8 +1666,12 @@ impl BindingRegistry {
         op: EffectOp,
     ) -> Result<(), String> {
         self.register_single(id, vec![op])?;
-        self.required.insert(id.to_owned(), var);
+        self.require_input(id, var);
         Ok(())
+    }
+
+    pub(crate) fn require_input(&mut self, id: &str, var: ScenarioVar) {
+        self.required.insert(id.to_owned(), var);
     }
 
     pub fn register_multi(
@@ -1723,7 +1730,19 @@ impl BindingRegistry {
                 available.push(Some(slot));
             }
         }
-        let mut emit = |ops: &[EffectOp], sv: Vec<StatSlot>| {
+        let mut emit = |ops: &[EffectOp], sv: Vec<StatSlot>, u: &mut Vec<UnsupportedEntry>| {
+            // A missing input blocks the entire tuple, including its dependent grants.
+            if let Some(var) = sv
+                .iter()
+                .filter_map(|s| self.required.get(&s.stat_id))
+                .find(|v| !has_input(v))
+            {
+                let reason = var.missing();
+                for s in sv {
+                    u.log(id.0.clone(), s.stat_id, s.value, &reason);
+                }
+                return;
+            }
             if ops.len() == 1 && matches!(ops[0], EffectOp::NoCombatEffect) {
                 gate.no_combat_slots += sv.len();
                 return;
@@ -1760,17 +1779,13 @@ impl BindingRegistry {
                             available[i].take().unwrap().clone()
                         })
                         .collect();
-                    emit(ops, slots);
+                    emit(ops, slots, u);
                 }
             }
         }
         for slot in available.into_iter().flatten() {
-            if let Some(key) = self.required.get(&slot.stat_id)
-                && !has_input(key)
-            {
-                u.log(id.0.clone(), &slot.stat_id, slot.value, key.missing());
-            } else if let Some(ops) = self.single_ops(&slot.stat_id) {
-                emit(&ops, vec![slot.clone()]);
+            if let Some(ops) = self.single_ops(&slot.stat_id) {
+                emit(&ops, vec![slot.clone()], u);
             } else {
                 u.unbound(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");
             }

@@ -971,10 +971,15 @@ fn stage1_resolve(
     // Required event windows span at least four seconds. A positive recent flag
     // proves the event, but an absent flag does not rule out an earlier use.
     let known = |key: &ScenarioVar| {
+        let conditions = &build.scenario.conditions;
         build.scenario.vars.contains_key(key)
-            || mod_store::RECENT
-                .iter()
-                .any(|(v, c)| v == key && build.scenario.conditions.contains(c))
+            || match key {
+                ScenarioVar::Rage => conditions.contains(&ConditionKey::AtMaxRage),
+                ScenarioVar::MissingLifePct => conditions.contains(&ConditionKey::OnFullLife),
+                _ => mod_store::RECENT
+                    .iter()
+                    .any(|(v, c)| v == key && conditions.contains(c)),
+            }
     };
     let pkts = build
         .packets
@@ -1360,6 +1365,7 @@ fn stage2_actor_inputs(
                         build.skill_costs.is_some()
                     }
                     ModKey::UseThreshold if *req == TagMask::MANA => slot_v(0) == 100.,
+                    ModKey::UseThreshold if *req == TagMask::LIFE => roll > 0.,
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
                     }
@@ -1399,15 +1405,7 @@ fn stage2_actor_inputs(
                     {
                         build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
                     }
-                    ModKey::Flag(FlagId::LoseRageAtMaximum) => {
-                        if !init_snap.vars.contains_key(&ScenarioVar::Rage)
-                            && !init_snap.has_cond(ConditionKey::AtMaxRage)
-                        {
-                            reject("missing_scenario_input:rage");
-                            continue;
-                        }
-                        !is_src && slot_v(0) == 1.
-                    }
+                    ModKey::Flag(FlagId::LoseRageAtMaximum) => !is_src && slot_v(0) == 1.,
                     ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => {
                         !is_src && slot_v(0) > 0.
                     }

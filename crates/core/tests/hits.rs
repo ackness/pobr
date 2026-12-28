@@ -2671,6 +2671,42 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
 }
 
 #[test]
+fn conditional_life_payment_uses_the_available_pool_and_whole_rage_steps() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = with_support(skill("SunderPlayer", 20), "SupportMedvedsFelling");
+    b.base_life = 1000.;
+    add_stat(
+        &mut b,
+        "reserved",
+        "life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%",
+        50.,
+    );
+    let run = |b| eval_pack(&pack, b, &[CombinedAps, RageOnHit]);
+    assert_reason(&run(b.clone()), "missing_scenario_input:rage");
+    set_var(&mut b, Rage, 30.);
+    let unknown = run(b.clone());
+    assert_reason(&unknown, "missing_scenario_input:missing_life_pct");
+    let speed = unknown.metrics[&CombinedAps];
+    assert!(speed > 0.);
+    for (rage, missing, upfront, paid, mult, gain) in [
+        (4., 0., 0., 0., 1., 6.),
+        (5., 0., 0., 10., 1.05, 6.),
+        (30., 87., 4., 60., 1.30, 6.),
+        (30., 87., 5., 0., 1., 0.),
+        (30., 88., 0., 0., 1., 0.),
+        (30., 90., 0., 0., 1., 0.),
+    ] {
+        set_var(&mut b, Rage, rage);
+        set_var(&mut b, ScenarioVar::MissingLifePct, missing);
+        set_var(&mut b, ScenarioVar::SkillLifeCost, upfront);
+        let r = checked(run(b.clone()));
+        approx(r.metrics[&CombinedAps], speed * mult);
+        approx(r.metrics[&RageOnHit], gain);
+        approx(r.skill_use["conditional_life_cost"], paid);
+    }
+}
+
+#[test]
 fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     // 1. Surrounded offset: NearbyEnemies=1 normally fails (<5), succeeds with offset=-4 (>=1).
     let mut surr = physical_with(

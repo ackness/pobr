@@ -18,6 +18,17 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
     ])?;
+    let cost = "support_medveds_felling_lose_x%_of_life_per_5_rage_on_skill_use";
+    let speed = "support_medveds_felling_attack_speed_+%_per_5_rage";
+    reg.require_input(speed, V::Rage);
+    reg.require_input(cost, V::MissingLifePct);
+    let step = Tag::per_var(V::Rage, 5.);
+    let paid = Tag::Cond(C::PaidLifeCost, false);
+    crate::rules_items::bundle(reg, T::SupportedSkill, &[
+        (speed, K::Speed, INC, TM::ATTACK, [paid.clone(), step.clone()]),
+        (cost, K::UseThreshold, PERCENT, TM::LIFE, [step, percent(SR::MaxLife)]),
+        ("support_medveds_felling_gain_x%_of_maximum_rage_on_melee_hit", K::GainOnHit, PERCENT, TM::MELEE | TM::RAGE, [paid, percent(SR::MaxRage)]),
+    ])?;
     let mut group = |fields: &[crate::rules_items::Field<'_>]| crate::rules_items::bundle(reg, T::SupportedSkill, fields);
     group(&[
         ("base_decay_to_consume_per_minute", K::DecayConsumption, PER_MINUTE, TM::DOT, None),
@@ -532,7 +543,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_uhtred_damage_+%_final_per_different_cooldown_skill_in_last_8_seconds", K::Damage, MORE, TM::NONE, Tag::per_var(V::CooldownSkillsUsedLastEightSeconds, 1.)),
         ("support_cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", K::Speed, INC, TM::SPELL, Tag::per_var(V::UniqueSpellsCastRecently, 1.)),
         ("faster_poison_%_per_current_rage", K::AilmentFaster, INC, TM::POISON, Tag::per_var(V::Rage, 1.)),
-        ("support_medveds_felling_attack_speed_+%_per_5_rage", K::Speed, INC, TM::ATTACK, Tag::per_var(V::Rage, 5.)),
         ("support_elemental_armament_attack_damage_+%_final_per_elemental_ailment_on_target", K::Damage, MORE, TM::ATTACK, Tag::per_var(V::EnemyElementalAilments, 1.)),
     ])?;
     #[rustfmt::skip]

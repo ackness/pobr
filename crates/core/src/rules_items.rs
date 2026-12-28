@@ -67,10 +67,10 @@ pub(crate) const PERMYRIAD: (M, U) = (M::Base, U::Permyriad);
 pub(crate) type Field<'a, Extra = Option<Tag>> = (&'a str, K, (M, U), TM, Extra);
 
 /// Bind interdependent parameters from a single source, even if the native order changes.
-pub(crate) fn bundle(
+pub(crate) fn bundle<G: Clone + IntoIterator<Item = Tag>>(
     reg: &mut BindingRegistry,
     target: T,
-    fields: &[Field<'_>],
+    fields: &[Field<'_, G>],
 ) -> Result<(), String> {
     let (names, ops) = fields
         .iter()
@@ -83,7 +83,7 @@ pub(crate) fn bundle(
                 req,
                 TM::NONE,
                 ValueExpr::Slot(i),
-                tag.as_slice().to_vec(),
+                tag.clone().into_iter().collect(),
             );
             (name.into(), op)
         })
@@ -350,6 +350,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
 
 #[rustfmt::skip]
 fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg.register_input("lose_all_rage_on_reaching_maximum_rage", V::Rage, mflag(T::Player, F::LoseRageAtMaximum, TM::NONE))?;
     for (name, tag) in [("power", TM::POWER), ("frenzy", TM::FRENZY), ("endurance", TM::ENDURANCE)] {
         reg_all(reg, T::Player, &[
             (&format!("max_{name}_charges"), K::MaxCharges, FLAT, tag),
@@ -529,7 +530,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("rage_skip_consume_chance_%", K::RageRetention, PERCENT, TM::NONE),
         ("rage_loss_delay_ms_+", K::RageLossDelay, MILLISECONDS, TM::NONE),
         ("rage_loss_delay_recovery_rate_+%", K::RageLossDelay, INC, TM::NONE),
-        ("lose_all_rage_on_reaching_maximum_rage", K::Flag(F::LoseRageAtMaximum), FLAG, TM::NONE),
         ("gain_1_random_charge_on_reaching_maximum_rage_no_more_than_once_every_X_ms", K::Charge(Q::RandomOnMaxRage), MILLISECONDS, TM::NONE),
         ("base_maximum_seals_for_skill", K::Unmodeled, FLAT, TM::SPELL),
         ("seal_gain_frequency_+%", K::Unmodeled, INC, TM::SPELL),
