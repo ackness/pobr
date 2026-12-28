@@ -4609,6 +4609,53 @@ fn wildshards_change_launches_but_not_single_target_damage() {
 }
 
 #[test]
+fn projectile_parts_keep_their_own_count_kind_and_collision_rules() {
+    let Some(pack) = load_pack() else { return };
+    let modifiers = [
+        ("number_of_additional_arrows", 1.),
+        ("number_of_additional_projectiles", 2.),
+        ("base_arrow_speed_+%", 30.),
+        ("base_projectile_speed_+%", 20.),
+        ("base_chance_to_pierce_%", 50.),
+        ("projectiles_fork", 1.),
+        ("chance_to_fork_extra_projectile_%", 25.),
+    ];
+    let mut b = physical_with(100., "delivery", &modifiers);
+    b.scenario.projectile = Some(Default::default());
+    let run = |b| eval_pack(&pack, b, &[ProjectileCount, MainHandAvgHit]);
+    for (id, index, count, speed, pierce, fork) in [
+        ("IceShotPlayer", 0, 4., 150., 50., 50.),
+        ("IceShotPlayer", 1, 7., 120., 50., 50.),
+        ("ClusterGrenadePlayer", 1, 18., 120., 50., 0.),
+        ("LightningSpearPlayer", 0, 3., 120., 0., 0.),
+        ("LightningSpearPlayer", 1, 7., 120., 50., 50.),
+    ] {
+        b.skill_level = Some(level_20(id));
+        b.skill_set_index = index;
+        let r = run(b.clone());
+        approx(r.metrics[&ProjectileCount], count);
+        approx(r.skill_use["projectile_speed_mult"], speed);
+        for (k, expected) in [("pierce_chance_pct", pierce), ("fork_chance_pct", fork)] {
+            approx(*r.skill_use.get(k).unwrap_or(&0.), expected);
+        }
+        assert_eq!(r.skill_use.contains_key("projectiles_per_fork"), fork > 0.);
+        let mut path = b.clone();
+        path.scenario.projectile.as_mut().unwrap().forked = true;
+        let after = run(path);
+        if fork == 0. {
+            assert_reason(&after, "impossible_projectile_path");
+        } else {
+            approx(after.metrics[&MainHandAvgHit], r.metrics[&MainHandAvgHit]);
+        }
+    }
+    b.skill_level = Some(level_20("TornadoShotPlayer"));
+    b.skill_set_index = 1;
+    let field = run(b);
+    approx(field.metrics[&ProjectileCount], 3.);
+    approx(field.metrics[&MainHandAvgHit], 0.);
+}
+
+#[test]
 fn projectile_history_gates_secondary_hits() {
     use pobr_core::ProjectilePath;
     let mut b = physical(100.);

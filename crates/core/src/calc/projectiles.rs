@@ -156,11 +156,13 @@ impl ModView<'_> {
             stat(P::TerrainChance).clamp(0., 100.)
         };
         let chance = |s| (stat(s) / 100.).clamp(0., 1.);
-        let pierce_all = stat(P::AlwaysPierce) > 0.;
-        let pierces = stat(P::Pierces) + stat(P::PierceChance) / 100.;
+        let can_pierce = stat(P::CannotPierce) == 0.;
+        let can_fork = stat(P::CannotFork) == 0.;
+        let pierce_all = can_pierce && stat(P::AlwaysPierce) > 0.;
+        let pierces = f64::from(can_pierce) * (stat(P::Pierces) + stat(P::PierceChance) / 100.);
         let left = pierces - f64::from(path.pierced);
-        let fork = (stat(P::Fork) + chance(P::ForkChance)).clamp(0., 1.);
-        let after_fork = path.forked && stat(P::PierceAfterFork) > 0.;
+        let fork = (stat(P::Fork) + chance(P::ForkChance)).clamp(0., f64::from(can_fork));
+        let after_fork = can_pierce && path.forked && stat(P::PierceAfterFork) > 0.;
         let remaining = impact.chains - f64::from(path.chained);
         let extra = if cannot_chain {
             0.
@@ -202,7 +204,7 @@ impl ModView<'_> {
         put("fork_chance_pct", 100. * fork);
         put("chain_chance_pct", 100. * chain);
         put("terrain_chain_chance_pct", terrain);
-        if fork > 0. || path.forked || stat(P::ExtraFork) > 0. {
+        if can_fork && (fork > 0. || path.forked || stat(P::ExtraFork) > 0.) {
             put("projectiles_per_fork", 2. + chance(P::ExtraFork));
         }
         impact

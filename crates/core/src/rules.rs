@@ -146,6 +146,7 @@ impl TagMask {
     pub const ORB: Self = Self(1 << 117);
     pub const STORM: Self = Self(1 << 118);
     pub const SECONDARY: Self = Self(1 << 119);
+    pub const ARROW: Self = Self(1 << 120);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
@@ -949,6 +950,8 @@ pub enum ProjectileStat {
     ChainChance,
     AfterChain,
     TerrainChance,
+    CannotPierce,
+    CannotFork,
     CannotChain,
 }
 

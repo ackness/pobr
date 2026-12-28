@@ -1349,20 +1349,21 @@ fn stage2_actor_inputs(
                     }
                     ModKey::Projectile(kind) => {
                         use crate::ProjectileStat as P;
-                        if kind != P::CannotChain && build.scenario.projectile.is_none() {
+                        let restriction =
+                            matches!(kind, P::CannotPierce | P::CannotFork | P::CannotChain);
+                        if !restriction && build.scenario.projectile.is_none() {
                             reject("missing_scenario_input:projectile");
                             continue;
                         }
+                        let flag = restriction
+                            || matches!(kind, P::Fork | P::AlwaysPierce | P::PierceAfterFork);
                         match kind {
-                            P::Fork | P::AlwaysPierce | P::PierceAfterFork | P::CannotChain => {
-                                slot_v(0) == 1.
-                            }
                             P::ChainChance if *req == TagMask::ATTACK => {
                                 has_weapon
                                     && build.attack_base.is_none()
                                     && build.weapons.len() == 1
                             }
-                            _ => true,
+                            _ => !flag || slot_v(0) == 1.,
                         }
                     }
                     ModKey::RerollCritLoss => (1.0..=100.0).contains(&-slot_v(0)),
@@ -1389,7 +1390,6 @@ fn stage2_actor_inputs(
                     }
                     ModKey::BaseProjectiles | ModKey::ExtraProjectiles if *req == TagMask::NONE => {
                         ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
-                            && !build.deals_no_damage
                     }
                     ModKey::ProjectileSpeed | ModKey::ProjectileSpeedFromCast
                         if *m != AggMode::Inc =>
@@ -1904,6 +1904,10 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
         hand_slot.unwrap_or(SlotKind::WeaponMain)
     };
     ctx |= weapon_context(build, slot);
+    // A manually supplied bow attack has no native projectile row.
+    if build.skill_level.is_none() && ctx.matches(TM::BOW | TM::ATTACK, TM::NONE) {
+        ctx |= TM::ARROW;
+    }
     if build.active_skill_types.is_empty() && !is_spell {
         ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
@@ -2144,15 +2148,6 @@ fn stage3_hand_hits(
     row: &mut BTreeMap<String, f64>,
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
-    if build.deals_no_damage {
-        return HandHits {
-            skill_ctx: default_ctx,
-            hands: Vec::new(),
-            projectile_count: 1.0,
-            shotgun_mult: 1.0,
-        };
-    }
-
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
@@ -2170,7 +2165,10 @@ fn stage3_hand_hits(
             base_poison_dps: w.base_poison_dps,
         }
     };
-    let hands = if let Some(sp) = &build.spell_base {
+    // Non-hitting fields can still launch a known number of projectiles.
+    let hands = if build.deals_no_damage {
+        Vec::new()
+    } else if let Some(sp) = &build.spell_base {
         let m = [
             sp.base_phys,
             sp.base_fire,

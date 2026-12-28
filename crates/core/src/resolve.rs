@@ -1840,12 +1840,16 @@ impl<'a> ResolveCtx<'a> {
         }
 
         if let Some(set) = selected_set {
-            let both = "display_skill_hits_with_both_weapons_when_dual_wielding";
-            if has_ci(&set.implicit_stats, both)
-                || !has_ci(&set.ignored_stats, both)
-                    && owner.is_some_and(|s| has_ci(&s.implicit_stats, both))
-            {
+            let native = |id| {
+                emits(id)
+                    || !has_ci(&set.ignored_stats, id)
+                        && owner.is_some_and(|s| has_ci(&s.implicit_stats, id))
+            };
+            if native("display_skill_hits_with_both_weapons_when_dual_wielding") {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
+            }
+            if native("skill_can_fire_arrows") {
+                out.skill_tags |= TagMask::ARROW;
             }
             if owner.is_some_and(|s| s.projects_buff()) {
                 out.deals_no_damage = true;
@@ -1938,6 +1942,16 @@ impl<'a> ResolveCtx<'a> {
             ];
             let mut hit_interval_ms = None;
             slots.retain(|s| {
+                if matches!(
+                    s.stat_id.as_str(),
+                    "number_of_projectiles_cannot_be_modified"
+                        | "base_modifiers_to_projectile_count_do_not_apply"
+                ) && s.value == 1.
+                {
+                    out.skill_tags |= TagMask::FIXED_PROJECTILES;
+                    out.resolved_slots += 1;
+                    return false;
+                }
                 if HIT_INTERVAL_MS_STATS.contains(&s.stat_id.as_str()) {
                     if s.value > 0.0 && hit_interval_ms.is_none() {
                         hit_interval_ms = Some(s.value);
