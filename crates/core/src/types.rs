@@ -66,7 +66,15 @@ pub enum SlotKind {
 impl SlotKind {
     /// Whether weapon-local attack/damage/crit/speed mods apply locally here.
     pub const fn is_weapon(self) -> bool {
-        matches!(self, Self::WeaponMain | Self::WeaponOff)
+        self.weapon_index().is_some()
+    }
+
+    pub(crate) const fn weapon_index(self) -> Option<usize> {
+        match self {
+            Self::WeaponMain => Some(0),
+            Self::WeaponOff => Some(1),
+            _ => None,
+        }
     }
 
     /// Whether armour-local defence mods apply locally here.

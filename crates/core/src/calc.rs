@@ -1685,11 +1685,7 @@ fn stage2_actor_inputs(
         ws.iter()
             .map(|w| {
                 let lw = lws.get(&w.slot).unwrap_or(&empty);
-                let qual = match w.slot {
-                    SlotKind::WeaponMain => quals[0],
-                    SlotKind::WeaponOff => quals[1],
-                    _ => 0.0,
-                };
+                let qual = w.slot.weapon_index().map_or(0., |i| quals[i]);
                 let (settled_weapon_phys, base_min, base_max) =
                     hit::settle_weapon_base(w, lw, qual);
                 SettledWeapon {

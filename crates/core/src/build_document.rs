@@ -334,13 +334,8 @@ impl BuildMeta {
                 "NORMAL"
             };
             let mut raw = format!("Rarity: {rarity}\n{}\nBase Type Id: {id}", base.name);
-            if kind.is_weapon() {
-                writeln!(
-                    raw,
-                    "\nQuality: {}",
-                    b.weapon_quality[usize::from(*kind == SlotKind::WeaponOff)]
-                )
-                .unwrap();
+            if let Some(i) = kind.weapon_index() {
+                writeln!(raw, "\nQuality: {}", b.weapon_quality[i]).unwrap();
             }
             self.items.push((slot.into(), raw));
         }

@@ -424,10 +424,8 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                         .item_armour_overrides
                         .retain(|r| r.0 != base.0 || r.1 != base.1);
                 }
-                match base.0 {
-                    crate::types::SlotKind::WeaponMain => build.weapon_quality[0] = 0.0,
-                    crate::types::SlotKind::WeaponOff => build.weapon_quality[1] = 0.0,
-                    _ => {}
+                if let Some(i) = base.0.weapon_index() {
+                    build.weapon_quality[i] = 0.;
                 }
             }
         }

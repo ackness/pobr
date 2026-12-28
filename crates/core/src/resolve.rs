@@ -210,12 +210,17 @@ impl UnsupLog for Vec<UnsupportedEntry> {
     }
 }
 
-pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
+fn has_tree_refs(build: &BuildSpec) -> bool {
     !build.allocated_passives.is_empty()
         || !build.passive_attribute_choices.is_empty()
         || !build.passive_variant_overrides.is_empty()
         || !build.socketed_jewels.is_empty()
         || !build.socketed_jewel_anoints.is_empty()
+        || !build.radius_jewel_grants.is_empty()
+}
+
+pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
+    has_tree_refs(build)
         || !build.equipped_bases.is_empty()
         || build
             .packets
@@ -238,7 +243,6 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
         || !build.life_reserved_groups.is_empty()
-        || !build.radius_jewel_grants.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
 }
@@ -487,13 +491,7 @@ pub(crate) fn resolve_build_with_pack(
             ctx.unsup.log0("flask_quality", id, "orphan_flask_quality");
         }
     }
-    if !ctx.out.allocated_passives.is_empty()
-        || !ctx.out.passive_attribute_choices.is_empty()
-        || !ctx.out.passive_variant_overrides.is_empty()
-        || !ctx.out.socketed_jewels.is_empty()
-        || !ctx.out.socketed_jewel_anoints.is_empty()
-        || !ctx.out.radius_jewel_grants.is_empty()
-    {
+    if has_tree_refs(ctx.out) {
         ctx.resolve_passives();
     }
     for (id, node) in std::mem::take(&mut ctx.out.skill_nodes) {
@@ -1402,7 +1400,7 @@ impl<'a> ResolveCtx<'a> {
                 self.out.boots_gloves_helmet_req_str += f64::from(base.req_str);
             }
             if let Some(wp) = base.weapon
-                && matches!(slot, SlotKind::WeaponMain | SlotKind::WeaponOff)
+                && slot.is_weapon()
             {
                 if !seen_weapon_slots.insert(slot) {
                     fail_base(self.unsup, idx, base_id, "duplicate_weapon_slot");

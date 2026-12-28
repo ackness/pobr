@@ -3,11 +3,13 @@
 
 use std::env;
 use std::fs;
-use std::sync::Arc;
 
 pub mod common;
-use common::{assert_values, eval_build, main_hand, passive_pkt as pkt};
-use pobr_core::{BuildSpec, MetricId::*, ScenarioInput, Session, decode_build_code};
+use common::{
+    add_stat, assert_values, eval_build, eval_pack, main_hand, passive_build, passive_pkt as pkt,
+    physical, spell,
+};
+use pobr_core::{BuildSpec, DamageType::Lightning, MetricId::*, ScenarioInput, decode_build_code};
 
 #[test]
 fn pob2_golden_crit_multiplier_and_static_average() {
@@ -43,7 +45,6 @@ fn pob2_golden_crit_multiplier_and_static_average() {
 
 #[test]
 fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
-    // Baseline: Life 60, all res -60%, no armour -> phys 60, elem/chaos 60/1.6 = 37.5.
     let base = BuildSpec {
         base_life: 60.0,
         base_es: 0.0,
@@ -87,47 +88,29 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
 
 #[test]
 fn pob2_golden_defence_armoured_self_consistent_and_overwhelm() {
-    // Life 1000, Armour 10000, res -60 -> H^2 - 1000H - 1e6 = 0 -> H = 1618.0339887...
-    let armoured = BuildSpec {
-        base_life: 1000.0,
-        base_armour: 10000.0,
-        scenario: ScenarioInput {
-            base_resistance_penalty: -60.0,
-            ..Default::default()
-        },
+    let armour = |base_armour| BuildSpec {
+        base_life: 1000.,
+        base_armour,
         ..Default::default()
     };
+    // H² − 1000H − 10⁶ = 0 for the damage type mitigated by armour.
+    let mut phys = armour(10_000.);
+    phys.scenario.base_resistance_penalty = -60.;
     assert_values(
-        armoured,
-        [(PhysMaxHit, 1618.0339887, 1e-3), (FireMaxHit, 625.0, 1e-6)],
+        phys,
+        [(PhysMaxHit, 1618.0339887, 1e-3), (FireMaxHit, 625., 1e-6)],
     );
 
-    // Armour applies to elements: phys = 1000, fire (res 0) = 1618.0339887.
-    let elem_armour = BuildSpec {
-        base_life: 1000.0,
-        base_armour: 10000.0,
-        scenario: ScenarioInput {
-            base_resistance_penalty: 0.0,
-            armour_applies_to_elem: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut elemental = armour(10_000.);
+    elemental.scenario.armour_applies_to_elem = true;
     assert_values(
-        elem_armour,
-        [(PhysMaxHit, 1000.0, 1e-6), (FireMaxHit, 1618.0339887, 1e-3)],
+        elemental,
+        [(PhysMaxHit, 1000., 1e-6), (FireMaxHit, 1618.0339887, 1e-3)],
     );
 
-    // Armour 1e9 (90% DR cap) + 15% enemy physical overwhelm -> 75% DR -> 1000 / 0.25 = 4000.
-    let ovw = BuildSpec {
-        base_life: 1000.0,
-        base_armour: 1e9,
-        scenario: ScenarioInput {
-            enemy_phys_overwhelm: 15.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    // Overwhelm subtracts 15 points after the 90% cap.
+    let mut ovw = armour(1e9);
+    ovw.scenario.enemy_phys_overwhelm = 15.;
     assert_values(ovw, [(PhysMaxHit, 4000.0, 1e-6)]);
 }
 
@@ -186,9 +169,7 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
             allocated_passives: decoded.passive_nodes,
             ..Default::default()
         };
-        let rep = Session::open_with_pack(build, Arc::clone(&pack))
-            .expect("open real build")
-            .eval(&[MaxLife, MaxMana, CombinedDps]);
+        let rep = eval_pack(&pack, build, &[MaxLife, MaxMana, CombinedDps]);
         let handled = rep.coverage_gate.modeled_slots + rep.coverage_gate.no_combat_slots;
         let total = handled + rep.coverage_gate.unsupported.len();
         assert!(total > 0);
@@ -225,30 +206,18 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
 
 #[test]
 fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
-    let base_spell = pobr_core::SpellSpec {
-        base_lightning: 100.0,
-        base_cast_rate: 1.0,
-        base_crit_pct: 0.0,
-        ..Default::default()
-    };
-
     for (id, stat, dps) in [
         ("atk_elem", "elemental_damage_with_attack_skills_+%", 100.),
         ("gen_elem", "elemental_damage_+%", 150.),
     ] {
         let build = BuildSpec {
-            spell_base: Some(base_spell.clone()),
-            packets: vec![pkt(id, &[(stat, 50.)])],
-            ..Default::default()
+            spell_base: Some(spell(&[Lightning], 100.)),
+            ..passive_build(id, &[(stat, 50.)])
         };
         assert_values(build, [(CombinedDps, dps, 1e-9)]);
     }
 
-    // 3. Unexecuted flask-local stats must stay honestly unsupported (never fake coverage).
-    let flask_build = BuildSpec {
-        packets: vec![pkt("flk", &[("local_max_charges_+%", 20.0)])],
-        ..Default::default()
-    };
+    let flask_build = passive_build("flk", &[("local_max_charges_+%", 20.)]);
     let r_flk = eval_build(flask_build, &[CombinedDps]);
     assert!(!r_flk.complete);
     assert_eq!(r_flk.coverage_gate.unsupported.len(), 1);
@@ -257,41 +226,20 @@ fn spell_ignores_elem_attack_damage_and_unexecuted_flask_stays_unsupported() {
 #[test]
 fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
     // 1. 100% Physical -> Fire conversion bypasses enemy armour completely and stays conserved.
-    let conv_build = BuildSpec {
-        weapons: vec![main_hand(100.0, 1.0, 0.0)],
-        packets: vec![pkt(
-            "conv",
-            &[(
-                "active_skill_base_physical_damage_%_to_convert_to_fire",
-                100.0,
-            )],
-        )],
-        scenario: ScenarioInput {
-            enemy_armour: Some(10_000.0),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut conv_build = physical(100.);
+    add_stat(
+        &mut conv_build,
+        "conv",
+        "active_skill_base_physical_damage_%_to_convert_to_fire",
+        100.,
+    );
+    conv_build.scenario.enemy_armour = Some(10_000.);
     assert_values(conv_build, [(MainHandAvgHit, 100.0, 1e-9)]);
 
     // 2. Enemy resistance (50% lightning) mitigated by 20% penetration -> 70% damage dealt.
-    let pen_build = BuildSpec {
-        spell_base: Some(pobr_core::SpellSpec {
-            base_lightning: 100.0,
-            base_cast_rate: 1.0,
-            base_crit_pct: 0.0,
-            ..Default::default()
-        }),
-        packets: vec![pkt(
-            "pen",
-            &[("base_reduce_enemy_lightning_resistance_%", 20.0)],
-        )],
-        scenario: ScenarioInput {
-            enemy_resists: [0.0, 0.0, 0.0, 50.0, 0.0],
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut pen_build = passive_build("pen", &[("base_reduce_enemy_lightning_resistance_%", 20.)]);
+    pen_build.spell_base = Some(spell(&[Lightning], 100.));
+    pen_build.scenario.enemy_resists[Lightning.idx()] = 50.;
     assert_values(pen_build, [(CombinedDps, 70.0, 1e-9)]);
 
     // 3. Life regen: 1000 life * (120%/min = 2%/s) * (1 + 50% inc) = 30/s.
@@ -299,18 +247,17 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
     let regen_build = BuildSpec {
         base_life: 1000.0,
         base_evasion: 5000.0,
-        packets: vec![pkt(
+        scenario: ScenarioInput {
+            enemy_accuracy: Some(2821.0),
+            ..Default::default()
+        },
+        ..passive_build(
             "reg",
             &[
                 ("life_regeneration_rate_per_minute_%", 120.0),
                 ("life_regeneration_rate_+%", 50.0),
             ],
-        )],
-        scenario: ScenarioInput {
-            enemy_accuracy: Some(2821.0),
-            ..Default::default()
-        },
-        ..Default::default()
+        )
     };
     assert_values(
         regen_build,

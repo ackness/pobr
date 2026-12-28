@@ -67,8 +67,10 @@ pub(crate) fn record_base(
     ward: f64,
     quality: f64,
 ) {
-    if slot.is_weapon() && quality > 0. {
-        build.weapon_quality[usize::from(slot == S::WeaponOff)] = quality;
+    if quality > 0.
+        && let Some(i) = slot.weapon_index()
+    {
+        build.weapon_quality[i] = quality;
     }
     let Some(base) = base else { return };
     build.equipped_bases.push((slot, base.id.clone()));
