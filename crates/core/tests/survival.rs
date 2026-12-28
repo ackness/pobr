@@ -32,6 +32,33 @@ fn evasion_build(base_evasion: f64, accuracy: Option<f64>) -> BuildSpec {
 }
 
 #[test]
+fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
+    let b = passive_build(
+        "recoup",
+        &[
+            ("damage_taken_goes_to_life_mana_es_over_4_seconds_%", 3.),
+            ("damage_taken_goes_to_life_over_4_seconds_%", 12.),
+            ("recoup_speed_+%", 7.),
+            ("elemental_damage_taken_%_recouped_as_life", 10.),
+            ("fire_damage_taken_goes_to_life_over_4_seconds_%", 5.),
+            ("physical_damage_prevented_recouped_as_life_%", 8.),
+            ("recoup_%_physical_damage_as_energy_shield", 10.),
+            ("deflected_hit_damage_taken_%_recouped_as_life", 20.),
+        ],
+    );
+    let r = assert_values(b, [(LifeRecoup, 15.), (ManaRecoup, 3.)]);
+    let life = &r.self_effects["life_recoup"];
+    approx(r.self_effects["recoup"]["recovery_mult"], 107.);
+    approx(life["cold_taken_pct"], 25.);
+    approx(life["fire_taken_pct"], 30.);
+    approx(life["physical_prevented_pct"], 8.);
+    approx(life["deflected_bonus_pct"], 20.);
+    assert!(!life.contains_key("physical_taken_pct"));
+    approx(r.self_effects["es_recoup"]["physical_taken_pct"], 13.);
+    approx(r.self_effects["es_recoup"]["any_taken_pct"], 3.);
+}
+
+#[test]
 fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
     let Some(pack) = load_pack() else { return };
     for (fire, expected) in [

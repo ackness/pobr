@@ -651,7 +651,7 @@ define_metrics!(
     FreezeThreshold = out.survival.freeze_threshold,
     MaxRage = out.snapshot.max_rage,
     CritDamageReduction = 100. * (1. - player.incoming_crit_bonus_mult()),
-    LifeRecoup = amount(K::LifeRecoup, T::PHYS),
+    LifeRecoup = amount(K::LifeRecoup, T::NONE),
     ManaRecoup = amount(K::ManaRecoup, T::NONE),
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
     StunBuildup = player.buildup(skill, T::STUN),

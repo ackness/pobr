@@ -162,7 +162,7 @@ Shapeshifting skills activate **Currently shapeshifted**. Select **Changed to an
 
 Conversions and gains use the original base stats. Conversion removes the transferred share. A gain keeps the source intact. The destination applies its own modifiers. Eldritch Battery leaves Energy Shield gained or converted from other pools in place.
 
-Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. Both ignore the one-Life override from Chaos Inoculation. A bonus based on Item Armour uses equipped items before character modifiers. An Ailment Threshold bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Debuffs on you**.
+Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. Both ignore the one-Life override from Chaos Inoculation. A bonus based on Item Armour uses equipped items before character modifiers. An Ailment Threshold bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Effects on you**.
 
 For **Raise Shield**, the Shield Bash window is the full duration after a qualifying block. The skill breakdown shows its Light Stun threshold and the chance to avoid Heavy Stun buildup while raised. These figures describe a blockable hit during that action. They do not assume permanent blocking in the character’s defences. Lightning Arrow uses the nearby secondary enemy count to show how many extra targets it can reach without adding those hits to single-target DPS.
 
@@ -224,7 +224,9 @@ For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP 
 
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.
 
-**Debuffs on you** lists duration, magnitude and avoidance alongside each immunity and cleanse. **Ailment immunities** counts each ailment once, even when several sources prevent it. An ailment can still apply with zero effect while you are **Unaffected**. A cleanse removes existing ailments when triggered. Neutral modifiers are omitted.
+**Effects on you** lists duration, magnitude and avoidance alongside each immunity and cleanse. **Ailment immunities** counts each ailment once, even when several sources prevent it. An ailment can still apply with zero effect while you are **Unaffected**. A cleanse removes existing ailments when triggered. Neutral modifiers are omitted.
+
+Life and Mana Recoup show the fraction of any hit damage taken that you recover. **Effects on you** lists totals for specific damage types when they differ, extra percentages for deflected hits or channelling, and separate percentages of damage prevented. Recoup speed changes how fast you recover the amount. It adds no recovery to a hit. Check the charm itself for effects limited to its active window.
 
 ### Curses, banners and marks
 

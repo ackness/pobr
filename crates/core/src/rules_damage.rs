@@ -5,7 +5,7 @@ use crate::rules::{
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
 use crate::rules_items::{
-    FLAG, FLAT, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all,
+    FLAG, FLAT, INC, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all,
 };
 use crate::types::{DamageType as D, SlotKind};
 
@@ -85,6 +85,30 @@ fn ailment_flags(list: &str, flag: F, req: TM) -> Option<Vec<EffectOp>> {
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
+    // Speed changes the recovery window, never the fraction of a hit recovered.
+    #[rustfmt::skip]
+    reg_all(reg, T::Player, &[
+        ("recoup_speed_+%", K::RecoupSpeed, INC, TM::NONE),
+        ("damage_taken_goes_to_mana_%", K::ManaRecoup, PERCENT, TM::NONE),
+        ("damage_taken_goes_to_life_over_4_seconds_%", K::LifeRecoup, PERCENT, TM::NONE),
+        ("physical_damage_taken_recouped_as_life_%", K::LifeRecoup, PERCENT, TM::PHYS),
+        ("elemental_damage_taken_%_recouped_as_life", K::LifeRecoup, PERCENT, TM::ELEM),
+        ("x%_of_damage_taken_while_channelling_recouped_as_life", K::LifeRecoup, PERCENT, TM::CHANNEL),
+        ("deflected_hit_damage_taken_%_recouped_as_life", K::DeflectedRecoup, PERCENT, TM::LIFE),
+        ("recoup_%_elemental_damage_as_energy_shield", K::EsRecoup, PERCENT, TM::ELEM),
+    ])?;
+    reg.register_single(
+        "damage_taken_goes_to_life_mana_es_over_4_seconds_%",
+        [K::LifeRecoup, K::ManaRecoup, K::EsRecoup]
+            .map(|k| m(T::Player, k, PERCENT, TM::NONE))
+            .into(),
+    )?;
+    reg.register_single(
+        "x%_of_chaos_damage_from_hits_prevented_recouped_as_life_and_mana",
+        [TM::LIFE, TM::MANA]
+            .map(|pool| m(T::Player, K::PreventedRecoup, PERCENT, TM::CHAOS | pool))
+            .into(),
+    )?;
     let broken = |tag| mflag(T::Player, F::BrokenArmourHits, tag);
     let prefix = "fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to";
     reg.register_single(
@@ -93,6 +117,11 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
     for (name, dt) in types() {
         let req = TM::element_req(dt);
+        #[rustfmt::skip]
+        reg_all(reg, T::Player, &[
+            (&format!("recoup_%_{name}_damage_as_energy_shield"), K::EsRecoup, PERCENT, req),
+            (&format!("{name}_damage_prevented_recouped_as_life_%"), K::PreventedRecoup, PERCENT, req | TM::LIFE),
+        ])?;
         reg.register_single(
             format!("base_{name}_damage_to_deal_per_minute"),
             vec![m(T::SupportedSkill, K::Damage, PER_MINUTE, TM::DOT | req)],

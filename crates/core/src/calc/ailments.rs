@@ -689,8 +689,35 @@ impl super::StageOutputs {
             ("stun", "recovery_mult", K::StunRecovery, T::NONE),
             ("slow", "effect_mult", K::SlowEffectOnSelf, T::NONE),
             ("withered", "effect_mult", K::SelfAilmentEffect, T::WITHER),
+            ("recoup", "recovery_mult", K::RecoupSpeed, T::NONE),
         ] {
             put(name, field, 100. * p.mult(key, tag), 100.);
+        }
+        // A prevented amount and the damage that got through have different denominators.
+        for (pool, key, tag) in [
+            ("life_recoup", K::LifeRecoup, T::LIFE),
+            ("mana_recoup", K::ManaRecoup, T::MANA),
+            ("es_recoup", K::EsRecoup, T::ES),
+        ] {
+            let base = p.base(key, T::NONE);
+            if tag == T::ES {
+                put(pool, "any_taken_pct", base, 0.);
+            }
+            let deflected = p.base(K::DeflectedRecoup, tag);
+            let channel = p.base(key, T::CHANNEL) - base;
+            put(pool, "deflected_bonus_pct", deflected, 0.);
+            put(pool, "channel_bonus_pct", channel, 0.);
+            for (name, dt) in crate::rules_damage::types() {
+                let kind = T::damage_ctx(dt);
+                for (suffix, value, neutral) in [
+                    ("taken", p.base(key, kind), base),
+                    ("prevented", p.base(K::PreventedRecoup, kind | tag), 0.),
+                ] {
+                    if value != neutral {
+                        put(pool, &format!("{name}_{suffix}_pct"), value, neutral);
+                    }
+                }
+            }
         }
         let stun_avoidance = avoidance(K::StunAvoidance, T::NONE);
         put("stun", "avoidance_pct", stun_avoidance, 0.);

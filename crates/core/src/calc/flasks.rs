@@ -137,6 +137,7 @@ struct Rolls {
     on_use: BTreeMap<String, f64>,
     rage_on_expiry: f64,
     free_charm: f64,
+    chaos_recoup: f64,
     capacity: f64,
     cost: f64,
     bloodwell_seconds: f64,
@@ -355,6 +356,9 @@ impl Equipped<'_> {
                 put("free_charm_chance_pct", r.free_charm.min(100.));
             }
             let effect = p.mult(K::CharmUtility, T::CHARM);
+            if r.chaos_recoup > 0. {
+                put("chaos_recoup_pct", r.chaos_recoup * effect);
+            }
             for (i, dst) in [&mut life, &mut mana].into_iter().enumerate() {
                 *dst = r.restore[i] * effect;
                 let pct = r.from_flask[i];

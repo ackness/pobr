@@ -16,7 +16,10 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
         const base = key.replace(/^(ally_|unresisted_)/, "");
         const source = base === "off_hand_avg_hit" ? null : /^(off_hand|thorns)_(.+)$/.exec(base);
         const field = source?.[2] ?? base;
-        const local = t(`local.${field}` as TranslationKey);
+        const damage = /^(physical|fire|cold|lightning|chaos)_(taken_pct|prevented_pct|dot_dps)$/.exec(field);
+        const local = damage
+          ? t(`local.${damage[2]}` as TranslationKey, { type: t(`damage.${damage[1]}` as TranslationKey) })
+          : t(`local.${field}` as TranslationKey);
         let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
         if (source) label = t(source[1] === "thorns" ? "local.thorns" : "local.offHand", { stat: label });
         if (base !== key) label = t(key.startsWith("ally_") ? "local.toAlly" : "local.unresisted", { stat: label });
@@ -72,7 +75,11 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
       },
     ))}
     {section(t("local.self_effects"), Object.entries(report.self_effects ?? {}).map(
-      ([id, stats]) => [id, t(`charm.${id}` as TranslationKey), stats],
+      ([id, stats]) => [
+        id,
+        t(`charm.${id}` as TranslationKey) ?? t(`metric.${id}` as TranslationKey) ?? t(`local.${id}` as TranslationKey) ?? id,
+        stats,
+      ],
     ))}
     {section(t("local.buffs"), Object.entries(report.buff_stats ?? {}).map(
       ([id, stats]) => [id, localizeSkill(id), stats],

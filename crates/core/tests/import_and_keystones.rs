@@ -3003,6 +3003,7 @@ fn local_flask_rolls_and_charm_events_follow_their_own_items() {
         "{first}
 Recover Life equal to 40% of Mana Flask's Recovery Amount when used
 Recover Mana equal to 20% of Life Flask's Recovery Amount when used
+50% of Chaos damage you prevent when Hit Recouped as Life and Mana during effect
 Grants a Frenzy Charge on use"
     );
     let mut linked = import(&cross, Some(&extra));
@@ -3024,6 +3025,8 @@ Grants a Frenzy Charge on use"
     approx(slot1.life, mana.mana * 0.4 * 1.2);
     approx(slot1.mana, life.life * 0.2 * 1.2);
     approx(slot1.on_use["frenzy_charges_per_trigger"], 1.);
+    approx(slot1.on_use["chaos_recoup_pct"], 60.);
+    assert!(!slot6.on_use.contains_key("chaos_recoup_pct"));
     for slot in [slot1, slot6] {
         approx(slot.on_use["free_charm_chance_pct"], 15.);
         assert!(slot.charges_used > 0);

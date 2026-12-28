@@ -128,6 +128,11 @@ impl Equipped<'_> {
             "local_flask_minion_heal_%" if life => r.minion += v,
             "charm_recover_X_life_when_used" if charm => r.restore[0] += v,
             "charm_recover_X_mana_when_used" if charm => r.restore[1] += v,
+            "charm_x%_of_chaos_damage_from_hits_prevented_recouped_as_life_and_mana_during_effect"
+                if charm && v > 0. =>
+            {
+                r.chaos_recoup += v
+            }
             _ if charm
                 && v > 0.
                 && let Some(i) = CROSS_RECOVERY.iter().position(|&s| s == id) =>
