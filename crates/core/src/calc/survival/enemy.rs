@@ -52,7 +52,8 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         snap.vars.insert(V::WitheredStacks, 1.);
     }
     let p = mods.view(TargetSel::Player, snap);
-    let blind = 4. * p.mult(K::BuffDuration, T::BLIND) * snap.debuff_duration;
+    let blind_duration = 4. * p.mult(K::BuffDuration, T::BLIND);
+    let blind = blind_duration * snap.debuff_duration;
     let shock_blinds = p.flag(F::BlindOnShock, T::NONE);
     let aura = p.base(K::PresenceSlow, T::NONE);
     let slow = if snap.has_cond(C::EnemyInPresence) {
@@ -71,13 +72,19 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let exposure =
         p.flag(F::NearbyExposure, T::NONE) || guaranteed(T::EXPOSURE, 4. * snap.debuff_duration);
     let blind_clock = V::SecondsSinceBlindingTarget;
+    let blind_on_hit = |seconds| {
+        snap.within(blind_clock, seconds)
+            || !snap.vars.contains_key(&blind_clock) && guaranteed(T::BLIND, seconds)
+    };
+    // Only Blind inflicted with hits reflects. Enemy expiry never extends it on the player.
+    let reflected =
+        p.flag(F::ReflectBlind, T::BLIND) && blind_on_hit(blind_duration) && !p.immune(T::BLIND);
     for (state, granted) in [
         (
             C::EnemyBlinded,
             p.flag(F::EnemyBlinded, T::NONE)
-                || snap.within(blind_clock, blind)
-                || shock_blinds && snap.within(V::SecondsSinceShockingTarget, blind)
-                || !snap.vars.contains_key(&blind_clock) && guaranteed(T::BLIND, blind),
+                || blind_on_hit(blind)
+                || shock_blinds && snap.within(V::SecondsSinceShockingTarget, blind),
         ),
         (
             C::EnemyDebilitated,
@@ -114,8 +121,12 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
         snap.withered_hits = hits;
     }
+    let blind_penalty = (0.20 * blind_effect).clamp(0., 0.80);
+    if reflected {
+        snap.reflected_blind_penalty = blind_penalty;
+    }
     if snap.has_cond(C::EnemyBlinded) {
-        snap.blind_penalty = (0.20 * blind_effect).clamp(0., 0.80);
+        snap.blind_penalty = blind_penalty;
         if snap.has_cond(C::EnemyInPresence) && snap.var(V::BlindedEnemiesInPresence) < 1. {
             snap.vars.insert(V::BlindedEnemiesInPresence, 1.);
         }

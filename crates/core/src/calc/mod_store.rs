@@ -74,6 +74,7 @@ pub(crate) struct StatSnapshot {
     pub withered_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
+    pub reflected_blind_penalty: f64,
     pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
     pub barrage_repeats: f64,
@@ -764,6 +765,9 @@ impl<'a> ModView<'a> {
             } else if self.flag(FlagId::HexMaster, c) {
                 more *= 2.;
             }
+        }
+        if self.target == TargetSel::Player && matches!(k, ModKey::Accuracy | ModKey::Evasion) {
+            more *= 1. - self.snap.reflected_blind_penalty;
         }
         if self.target == TargetSel::Player && k == ModKey::Damage {
             if c.matches(TagMask::ELEM, TagMask::NONE) {

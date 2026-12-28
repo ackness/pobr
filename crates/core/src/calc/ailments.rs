@@ -563,6 +563,7 @@ impl super::StageOutputs {
     pub(crate) fn self_effects(&self) -> BTreeMap<String, BTreeMap<String, f64>> {
         use {FlagId as F, ModKey as K, TagMask as T};
         let p = self.actors.mods.view(TargetSel::Player, &self.snapshot);
+        let avoidance = |key, ctx| p.base(key, ctx).clamp(0., 100.);
         let mut rows = BTreeMap::<String, BTreeMap<String, f64>>::new();
         let mut put = |name: &str, key: &str, value, neutral| {
             if value != neutral {
@@ -580,7 +581,7 @@ impl super::StageOutputs {
             } else {
                 p.mult(K::SelfAilmentEffect, ctx)
             };
-            let avoid = p.base(K::SelfAilmentAvoidance, ctx).clamp(0., 100.);
+            let avoid = avoidance(K::SelfAilmentAvoidance, ctx);
             put(name, "immune", f64::from(immune), 0.);
             put(name, "duration_mult", 100. * duration, 100.);
             put(name, "effect_mult", 100. * effect, 100.);
@@ -589,31 +590,23 @@ impl super::StageOutputs {
                 (T::BANNER, "removed_on_banner_placement"),
                 (T::WARCRY, "removed_on_warcry"),
             ] {
-                if p.flag(F::RemoveAilment, ctx | event) {
-                    put(name, field, 1., 0.);
-                }
+                let removed = p.flag(F::RemoveAilment, ctx | event);
+                put(name, field, f64::from(removed), 0.);
             }
-            // A reflected application has its own recipient, not the enemy's active stack pool.
+            // Reflection uses the player's mitigation and duration for one application.
             if tag == T::POISON && p.flag(F::ReflectPoison, ctx) {
-                let applies = !immune && avoid < 100. && self.ailments.poison_per_application > 0.;
-                let taken = self.ailments.poison_per_application
-                    * (1. - self.survival.resists[3] / 100.)
-                    * p.incoming_mult(ctx | T::CHAOS | T::DOT)
-                    * effect;
-                put(
-                    name,
-                    "reflected_dps_per_stack",
-                    if applies { taken } else { 0. },
-                    -1.,
-                );
-                if applies {
-                    put(
-                        name,
-                        "reflected_duration_seconds",
-                        self.ailments.poison_duration * duration,
-                        -1.,
-                    );
-                }
+                let poison = self.ailments.poison_per_application;
+                let taken = if !immune && avoid < 100. && poison > 0. {
+                    let seconds = self.ailments.poison_duration * duration;
+                    put(name, "reflected_duration_seconds", seconds, -1.);
+                    poison
+                        * (1. - self.survival.resists[3] / 100.)
+                        * p.incoming_mult(ctx | T::CHAOS | T::DOT)
+                        * effect
+                } else {
+                    0.
+                };
+                put(name, "reflected_dps_per_stack", taken, -1.);
             }
         }
         for (name, tag) in T::OTHER_DEBUFFS {
@@ -622,14 +615,15 @@ impl super::StageOutputs {
         if p.immune(T::CURSE | T::ELEM) {
             put("curse", "elemental_resistance_penalty_mult", 0., 100.);
         }
-        let mult = |k| 100. * p.mult(k, T::NONE);
-        put(
-            "stun",
-            "avoidance_pct",
-            p.base(K::StunAvoidance, T::NONE).clamp(0., 100.),
-            0.,
-        );
-        put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
+        for (name, field, key, tag) in [
+            ("stun", "recovery_mult", K::StunRecovery, T::NONE),
+            ("slow", "effect_mult", K::SlowEffectOnSelf, T::NONE),
+            ("withered", "effect_mult", K::SelfAilmentEffect, T::WITHER),
+        ] {
+            put(name, field, 100. * p.mult(key, tag), 100.);
+        }
+        let stun_avoidance = avoidance(K::StunAvoidance, T::NONE);
+        put("stun", "avoidance_pct", stun_avoidance, 0.);
         let stance = p.flag(F::UnwaveringStance, T::NONE);
         if stance || p.flag(F::CannotBeLightStunned, T::NONE) {
             put("stun", "light_stun_chance_mult", 0., 100.);
@@ -637,13 +631,6 @@ impl super::StageOutputs {
         if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
             put("stun", "heavy_stun_buildup_mult", 35., 100.);
         }
-        put("slow", "effect_mult", mult(K::SlowEffectOnSelf), 100.);
-        put(
-            "withered",
-            "effect_mult",
-            100. * p.mult(K::SelfAilmentEffect, T::WITHER),
-            100.,
-        );
         rows
     }
 }
