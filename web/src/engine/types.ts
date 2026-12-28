@@ -217,6 +217,7 @@ export const COMBAT_CONDS = [
   "has_ally_in_presence",
   "companion_in_presence",
   "pack_commanded",
+  "all_minions_are_companions",
   "hit_enemy_recently",
   "stunned_recently",
   "heavy_stunned_recently",

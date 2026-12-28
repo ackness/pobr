@@ -371,12 +371,8 @@ impl BuffInput {
                     0.
                 },
             );
-            if group.revival_speed > -100. {
-                // One death with an idle revival timer. Subsequent deaths share that timer.
-                put(
-                    "pack_first_revive",
-                    l.death_delay + 8. / (1. + group.revival_speed / 100.),
-                );
+            if let Some(seconds) = mv.first_revive() {
+                put("pack_first_revive", l.death_delay + seconds);
             }
             if l.share > 0.
                 && let Some(n) = survival.companion_hit_taken

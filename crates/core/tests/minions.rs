@@ -251,6 +251,39 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
 }
 
 #[test]
+fn revival_uses_a_native_grant_and_an_explicit_roster_condition() {
+    let Some(pack) = load_pack() else { return };
+    let conditional = "minion_resummon_speed_+%_if_all_active_minions_are_companions";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..passive_build(
+            "speed",
+            &[("minion_resummon_speed_+%", 25.), (conditional, 35.)],
+        )
+    };
+    for (all, speed) in [(false, 1.25), (true, 1.60)] {
+        b.scenario.conditions = all
+            .then_some(pobr_core::ConditionKey::AllMinionsAreCompanions)
+            .into_iter()
+            .collect();
+        let r = eval_pack(&pack, b.clone(), &[MinionDps]);
+        assert_complete(&r);
+        approx(
+            r.buff_stats["WolfPackPlayer"]["pack_first_revive"],
+            8. / speed,
+        );
+        assert!(!r.skill_use.contains_key("minion_first_revive"));
+    }
+    b.active_buffs.clear();
+    b.packets
+        .push(passive_pkt("forged", &[("is_resummoning_minion", 1.)]));
+    let r = eval_pack(&pack, b, &[MinionDps]);
+    assert_rejected_stat(&r, "unmapped_stat_id", "is_resummoning_minion");
+    assert_rejected_stat(&r, "unexecuted_mod_key", conditional);
+    assert!(!r.skill_use.contains_key("minion_first_revive"));
+}
+
+#[test]
 fn companion_groups_keep_links_and_melee_windows_separate() {
     use pobr_core::{ConditionKey::PackCommanded, ScenarioVar as V, SlotKind};
     let Some(pack) = load_pack() else { return };
@@ -477,22 +510,20 @@ fn codex_minion_and_pack_validation_regressions() {
     let rubble = eval_minion(spectre(FORSAKEN_SON, 5));
     approx(rubble.metrics[&MinionDps], 0.0);
 
-    // ForsakenSon skill 1 (MeleeAtAnimationSpeedFire, 40% phys->fire) fails closed with exact
-    //     unexecuted conversion stat AND never pollutes player DPS.
+    // ForsakenSon converts 40% of its physical damage to fire before mitigation.
     let summoned = eval_minion(spectre(FORSAKEN_SON, 1));
+    assert_complete(&summoned);
+    approx(summoned.skill_use["minion_first_revive"], 8.);
     let mut player = physical(1000.);
     player.active_minion = Some((FORSAKEN_SON.into(), 20, 1));
+    let native = complete_metrics(eval_minion(player.clone()))[&MinionDps];
+    assert!(native > 0.);
+    // Summon Spectre grants a separate 25% more minion damage modifier.
+    approx(summoned.metrics[&MinionDps], 1.25 * native);
     player.scenario.enemy_resists = [0.0, 75.0, 0.0, 0.0, 0.0];
-    let with_player = eval_pack(&pack, player, &[CombinedDps, MinionDps]);
-    for report in [&summoned, &with_player] {
-        assert_rejected_stat(
-            report,
-            "unexecuted_mod_key",
-            "active_skill_base_physical_damage_%_to_convert_to_fire",
-        );
-    }
-    approx(with_player.metrics[&CombinedDps], 1000.0);
-    assert!(with_player.metrics[&MinionDps] > 0.0);
+    let with_player = complete_metrics(eval_pack(&pack, player, &[CombinedDps, MinionDps]));
+    approx(with_player[&CombinedDps], 1000.);
+    approx(with_player[&MinionDps], 0.7 * native);
 
     // Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
     for mid in ["Missing", "", "Raised"] {
@@ -542,16 +573,29 @@ fn codex_minion_and_pack_validation_regressions() {
     approx(slower.metrics[&MinionDps], base_dps * 1.10);
     assert_reason(&slower, "unexecuted_mod_key");
 
-    // deals_no_damage skill + minion + SupportAddedChaosDamagePlayer
-    // must fail closed with unexecuted_mod_key (both Verisium & Spectre).
-    for sk in ["VerisiumManifestationPlayer", "SummonSpectrePlayer"] {
+    // Each eligible actor gains 20% of its own hit as chaos. A pure summoning
+    // skill still deals no damage, and chaos resistance only reduces the gain.
+    for sk in [
+        "VerisiumManifestationPlayer",
+        "SummonSpectrePlayer",
+        "MeleePlayer",
+    ] {
         let mut build = with_archer(sk);
-        build.linked_supports = vec!["SupportAddedChaosDamagePlayer".into()];
-        assert_rejected_stat(
-            &eval_minion(build),
-            "unexecuted_mod_key",
-            "non_skill_base_all_damage_%_to_gain_as_chaos",
-        );
+        build.weapons = vec![main_hand(1000., 1., 0.)];
+        let metrics = [CombinedDps, MinionDps];
+        let base = complete_metrics(eval_pack(&pack, build.clone(), &metrics));
+        assert_eq!(base[&CombinedDps] > 0., sk == "MeleePlayer");
+        assert!(base[&MinionDps] > 0.);
+        build
+            .linked_supports
+            .push("SupportAddedChaosDamagePlayer".into());
+        for (res, factor) in [(0., 1.2), (50., 1.1)] {
+            build.scenario.enemy_resists[4] = res;
+            let linked = complete_metrics(eval_pack(&pack, build.clone(), &metrics));
+            for id in metrics {
+                approx(linked[&id], base[&id] * factor);
+            }
+        }
     }
 
     // Support matching ONLY minion (AnchoriteMother Spell) must NOT leak
@@ -598,23 +642,14 @@ fn codex_minion_and_pack_validation_regressions() {
         assert_reason(&r_bad, "unknown_minion_level_scaling");
     }
 
-    // Dual-matching support (MeleePlayer + SkeletonArcher both have Hit)
-    // must fail closed when minion side does not execute ConvertOrGain / DamageMax.
-    for (sup_id, want_stat) in [
-        (
-            "SupportAddedChaosDamagePlayer",
-            "non_skill_base_all_damage_%_to_gain_as_chaos",
-        ),
-        (
-            "SupportHeftPlayer",
-            "support_heft_maximum_physical_damage_+%_final",
-        ),
-    ] {
-        let mut build = with_archer("MeleePlayer");
-        build.linked_supports = vec![sup_id.into()];
-        let r_dual = eval_pack(&pack, build, &[CombinedDps, MinionDps]);
-        assert_rejected_stat(&r_dual, "unexecuted_mod_key", want_stat);
-    }
+    // A modifier to the maximum roll still needs an actual minion damage range.
+    let mut heft = with_archer("MeleePlayer");
+    heft.linked_supports.push("SupportHeftPlayer".into());
+    assert_rejected_stat(
+        &eval_pack(&pack, heft, &[CombinedDps, MinionDps]),
+        "unexecuted_mod_key",
+        "support_heft_maximum_physical_damage_+%_final",
+    );
 
     // Minion elemental damage respects enemy_exposures identically to enemy_resists.
     let eval_exp = |res, exp| {

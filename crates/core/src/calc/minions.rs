@@ -8,6 +8,14 @@ use super::{ActorInputs, BuildSpec};
 use crate::rules::{FlagId, ModKey, TagMask, TargetSel};
 use crate::types::DamageType;
 
+impl super::ModView<'_> {
+    /// Time from one death with an idle timer. Later deaths share the same timer.
+    pub(super) fn first_revive(self) -> Option<f64> {
+        let speed = self.mult(ModKey::RevivalSpeed, TagMask::MINION);
+        (speed > 0.).then_some(8. / speed)
+    }
+}
+
 /// Baseline stats for an active Minion or Companion actor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

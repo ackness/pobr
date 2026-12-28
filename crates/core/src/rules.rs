@@ -351,6 +351,7 @@ pub enum ConditionKey {
     HasAllyInPresence,
     CompanionInPresence,
     PackCommanded,
+    AllMinionsAreCompanions,
     WhileManaLeeching,
     HitEnemyRecently,
     StunnedRecently,
@@ -914,6 +915,7 @@ pub enum ModKey {
     DeflectionFromEvasion,
     DeflectionFromArmour,
     DeflectedDamagePct,
+    RevivalSpeed,
     ArmourToStunThreshold,
     EvasionToAilmentThreshold,
     ManaBeforeLife,
@@ -1205,6 +1207,7 @@ impl ModKey {
                 self,
                 Self::Damage
                     | Self::Speed
+                    | Self::RevivalSpeed
                     | Self::Life
                     | Self::LifeRegen
                     | Self::LifeRegenPct

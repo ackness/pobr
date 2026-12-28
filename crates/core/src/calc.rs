@@ -26,7 +26,7 @@ pub use minions::MinionSpec;
 pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
 pub use projectiles::{Arrow, ProjectilePath};
 
-use crate::plugins::companions::{PACKLEADER, PackOrder};
+use crate::plugins::companions::{PACKLEADER, PackOrder, RevivalSource};
 use crate::plugins::{Action, PostHitInput, SkillUse, run_post_hit_plugin};
 use crate::resolve::UnsupLog;
 use crate::rules::{
@@ -451,6 +451,7 @@ pub(crate) struct ResolvedBuild {
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
     pub pack_order: Option<PackOrder>,
+    revival: Option<RevivalSource>,
     charge_types: TagMask,
     regulation: bool,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
@@ -658,6 +659,11 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
     let mut skill_use = std::mem::take(&mut snap.skill_use);
+    if matches!(resolved.revival, Some(RevivalSource::Active))
+        && let Some(seconds) = actors.mods.view(TargetSel::Minion, &snap).first_revive()
+    {
+        skill_use.insert("minion_first_revive".into(), seconds);
+    }
     actors
         .mods
         .view(TargetSel::AlliesInPresence, &snap)
@@ -902,6 +908,10 @@ fn stage1_resolve(
 ) -> ResolvedBuild {
     let mut action = None;
     let mut pack_order = None;
+    let mut revival = buffs
+        .iter()
+        .any(|b| b.pack.is_some())
+        .then_some(RevivalSource::Pack);
     let mut empowered = false;
     let (mut effects, mut post_hit, mut gate, mut seen) = (
         Vec::new(),
@@ -971,13 +981,15 @@ fn stage1_resolve(
             .filter(|_| pkt_flags == PKT_PLAYER)
             .map_or_default(|i| flasks[i].bind_group(&pkt.slots));
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
-            if stat.stat_id == "minion_resummon_speed_+%" && pkt_flags == PKT_PLAYER {
-                let mut applied = false;
-                for group in buffs.iter_mut().filter_map(|b| b.pack.as_mut()) {
-                    group.revival_speed += stat.value;
-                    applied = true;
-                }
-                return applied;
+            if stat.stat_id == "is_resummoning_minion"
+                && stat.value == 1.
+                && pkt_flags & PKT_ACTIVE != 0
+                && ["CreatesMinion", "Persistent"]
+                    .iter()
+                    .all(|t| crate::resolve::has_ci(&build.active_skill_types, t))
+            {
+                revival = Some(RevivalSource::Active);
+                return true;
             }
             if stat.stat_id == PACKLEADER
                 && stat.value == 1.
@@ -1039,6 +1051,7 @@ fn stage1_resolve(
         post_hit,
         action,
         pack_order,
+        revival,
         charge_types: buffs
             .iter()
             .fold(action.map_or(TagMask::NONE, Action::charges), |k, b| {
@@ -1287,6 +1300,7 @@ fn stage2_actor_inputs(
                                 .any(|w| w.slot == *slot && w.base_range_dm > 0)
                     }
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
+                    ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
                     ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
                     ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
                         // A recipient-independent grant is calculable without a selected minion.
@@ -1498,7 +1512,9 @@ fn stage2_actor_inputs(
                     rally_ratios.push(eff / 100.0);
                 }
             }
-            EffectOp::ConvertOrGain { target, req, .. } => {
+            EffectOp::ConvertOrGain {
+                target, req, tags, ..
+            } => {
                 let actor = match target {
                     TargetSel::Minion | TargetSel::AlliesInPresence
                         if (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE =>
@@ -1506,6 +1522,24 @@ fn stage2_actor_inputs(
                         TargetSel::Minion
                     }
                     TargetSel::Enemy if to_p && !to_m && *req == TagMask::NONE => TargetSel::Enemy,
+                    TargetSel::Player | TargetSel::SupportedSkill
+                        if to_m
+                            && is_src
+                            && build.packet_targets.contains_key(&bound.instance_id.0)
+                            && tags.is_empty()
+                            && (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE
+                            && build
+                                .minion
+                                .as_ref()
+                                .is_some_and(|m| !m.deals_no_damage && !m.is_secondary) =>
+                    {
+                        // Only a native target match proves which actors own the hit.
+                        mods.add_conversion(TargetSel::Minion, &bound.op, roll, true);
+                        if !to_p || build.deals_no_damage {
+                            continue;
+                        }
+                        TargetSel::Player
+                    }
                     _ if check_hit(hit_p_ok(*target, *req)) => TargetSel::Player,
                     _ => continue,
                 };

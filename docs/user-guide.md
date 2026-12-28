@@ -125,7 +125,9 @@ Intimidate and Consecrated Ground each apply once even if several sources overla
 
 **Minion average hit** measures one hit. **Minion APS** includes speed modifiers and cooldown limits. Multiply the two for **Minion DPS**. For example, 234.6 damage every 1.5 seconds gives 156.4 DPS.
 
-For **Packleader**, set the number of melee attacks used in the last four seconds and the four seconds before that. Both windows count toward damage. Only the recent window or **Pack ordered to attack** lets the pack attack. In **Calcs**, each pack shows its full complement, time between first and last summon, per-member stats and time to revive after a single loss with an idle timer. These group estimates exclude special attacks and do not add to the player's DPS.
+For **Packleader**, set the number of melee attacks used in the last four seconds and the four seconds before that. Both windows count toward damage. Only the recent window or **Pack ordered to attack** lets the pack attack. In **Calcs**, each pack shows its full complement, time between first and last summon and per-member stats. These group estimates exclude special attacks and do not add to the player's DPS.
+
+The revival time for a pack or a selected reviving minion assumes a single death with an idle timer. Enable **All active minions are companions** only if the entire active roster meets that condition. Selecting a companion alone does not establish it.
 
 For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage the supported pack can take from a hit. It defaults to a full pack. The report uses one unblocked, undeflected hit after mitigation. Recoup is the base amount recovered over time. It does not increase the maximum survivable hit.
 

@@ -6,9 +6,14 @@ use crate::{
     TagMask,
 };
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RevivalSource {
+    Active,
+    Pack,
+}
+
 pub(crate) struct CompanionPack {
     pub size: f64,
-    pub revival_speed: f64,
     pub span: f64,
     pub member: MinionSpec,
 }
@@ -48,7 +53,6 @@ impl CompanionPack {
         stats.remove(interval);
         Some(Self {
             size,
-            revival_speed: 0.,
             member: MinionSpec::from_variety(variety, level),
             span: (size - 1.) * delay / 1000.,
         })

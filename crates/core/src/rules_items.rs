@@ -762,7 +762,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_attack_and_cast_speed_+%", K::Speed, INC, TM::MINION),
         ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION),
         ("minion_movement_speed_+%", K::MovementSpeed, INC, TM::MINION | TM::MOVE),
-        ("minion_resummon_speed_+%", K::Unmodeled, INC, TM::MINION),
+        ("minion_resummon_speed_+%", K::RevivalSpeed, INC, TM::MINION),
         ("minion_skill_area_of_effect_+%", K::AreaOfEffect, INC, TM::MINION),
         ("minion_hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::MINION),
         ("minion_base_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT),
@@ -773,6 +773,9 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
         ("temporary_minion_limit_+", K::Unmodeled, FLAT, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
+    ])?;
+    reg.register_single("minion_resummon_speed_+%_if_all_active_minions_are_companions", vec![
+        mc(T::Minion, K::RevivalSpeed, M::Inc, U::PercentPoints, TM::MINION, C::AllMinionsAreCompanions),
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
         .map(|key| modifier(T::Minion, key, MORE, TM::MINION, TM::NONE, ValueExpr::Const(20.), vec![])).into())?;
