@@ -1251,6 +1251,14 @@ fn stage2_actor_inputs(
                         }
                     }
                     ModKey::RerollCritLoss => (1.0..=100.0).contains(&-slot_v(0)),
+                    ModKey::ExpendedCharmManaPct => {
+                        !is_src
+                            && (1.0..=100.0).contains(&slot_v(0))
+                            && build
+                                .equipped_bases
+                                .iter()
+                                .any(|(s, _)| *s == SlotKind::Charm)
+                    }
                     ModKey::Flag(FlagId::CannotConsumeInfusion) => {
                         is_src
                             && slot_v(0) == 1.

@@ -445,8 +445,9 @@ pub(super) fn evaluate_survival(
     let mut uses = flasks::Uses::default();
     let v = mods.view(TargetSel::Player, &snap);
     for item in items {
-        item.settle(v, &snap, build.scenario.charm_event, gate, &mut uses);
+        item.settle(v, &snap, gate, &mut uses);
     }
+    uses.trigger_charms(v, build.scenario.charm_event, gate);
     uses.reports.sort_unstable_by_key(|f| f.base_index);
     snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
     let v = mods.view(TargetSel::Player, &snap);

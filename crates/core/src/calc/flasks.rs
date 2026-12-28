@@ -1,9 +1,11 @@
 //! Per-item flask and charm settlement. Local rolls never enter the character's ModStore.
 mod bind;
+mod charm;
 mod constant;
 
 use bind::CROSS_RECOVERY;
 pub(super) use bind::bind_use;
+pub use charm::CharmEvent;
 use constant::LifeEffect;
 pub(super) use constant::apply_reverie;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,45 +19,6 @@ use crate::{
     ConditionKey, CoverageGate, FlagId, FlaskProps, GamePack, ModKey as K, ScenarioVar as V,
     SlotKind, StatSlot, TagMask as T,
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CharmEvent {
-    Freeze,
-    Bleed,
-    Poison,
-    Ignite,
-    Shock,
-    Stun,
-    Slow,
-    FireHit,
-    ColdHit,
-    LightningHit,
-    ChaosHit,
-    RareOrUniqueKill,
-    Curse,
-}
-
-impl CharmEvent {
-    fn from_stat(id: &str) -> Option<Self> {
-        Some(match id {
-            "local_flask_use_on_affected_by_freeze" => Self::Freeze,
-            "local_flask_use_on_affected_by_bleed" => Self::Bleed,
-            "local_flask_use_on_affected_by_poison" => Self::Poison,
-            "local_flask_use_on_affected_by_ignite" => Self::Ignite,
-            "local_flask_use_on_affected_by_shock" => Self::Shock,
-            "local_flask_use_on_stunned" => Self::Stun,
-            "local_flask_use_on_affected_by_slow" => Self::Slow,
-            "local_flask_use_on_fire_damage_taken" => Self::FireHit,
-            "local_flask_use_on_cold_damage_taken" => Self::ColdHit,
-            "local_flask_use_on_lightning_damage_taken" => Self::LightningHit,
-            "local_flask_use_on_chaos_damage_taken" => Self::ChaosHit,
-            "local_flask_use_on_killing_rare_or_unique_enemy" => Self::RareOrUniqueKill,
-            "local_charm_trigger_when_cursed" => Self::Curse,
-            _ => return None,
-        })
-    }
-}
 
 /// A single use from full charges, or continuous recovery when use is forbidden.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -222,7 +185,6 @@ impl Equipped<'_> {
         self,
         p: ModView<'_>,
         snap: &StatSnapshot,
-        event: Option<CharmEvent>,
         gate: &mut CoverageGate,
         uses: &mut Uses,
     ) {
@@ -315,18 +277,19 @@ impl Equipped<'_> {
             gate.modeled_slots = gate.modeled_slots.saturating_sub(r.count);
             return;
         }
-        let mut on_use = if uses_from_full > 0 {
-            r.on_use
-        } else {
-            BTreeMap::new()
-        };
+        let usable = uses_from_full > 0
+            || (charm
+                && !disabled
+                && p.base(K::ExpendedCharmManaPct, T::CHARM) > 0.
+                && snap.max_mana > 0.);
+        let mut on_use = if usable { r.on_use } else { BTreeMap::new() };
         let mut put = |name: &str, value| {
             *on_use.entry(name.to_owned()).or_default() += value;
         };
         let (mut life, mut mana) = (life, mana);
         if !charm {
             uses.recovery[usize::from(base.mana > 0)].push(life + mana);
-        } else if uses_from_full > 0 {
+        } else if usable {
             if r.free_charm > 0. {
                 put("free_charm_chance_pct", r.free_charm.min(100.));
             }
@@ -355,7 +318,7 @@ impl Equipped<'_> {
                 }
             }
         }
-        if uses_from_full > 0 {
+        if usable {
             let room = (snap.max_rage - snap.var(V::Rage)).max(0.);
             if r.rage > 0. {
                 put("rage_on_use", if charm { room } else { room.min(r.rage) });
@@ -494,7 +457,7 @@ impl Equipped<'_> {
                 seconds
             },
             trigger: r.trigger,
-            triggered: uses_from_full > 0 && event.is_some() && event == r.trigger,
+            triggered: false,
         });
     }
 }

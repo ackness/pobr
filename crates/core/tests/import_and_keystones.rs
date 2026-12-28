@@ -2745,6 +2745,77 @@ Implicits: 0
 }
 
 #[test]
+fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
+    use pobr_core::{CharmEvent, ScenarioVar as V};
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let roll = "Rarity: NORMAL\nThawing Charm\nImplicits: 1\nUsed when you become Frozen";
+    let items = item_set_xml(
+        &[roll, roll],
+        &equipped_slots(&[("Charm 1", 1), ("Charm 6", 2)]),
+    );
+    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MaxMana]);
+    b.scenario.charm_event = Some(CharmEvent::Freeze);
+    set_var(&mut b, V::ExpendedCharmSlot, 6.);
+    let normal = eval(&b);
+    assert_complete(&normal);
+    assert!(normal.flasks[0].triggered && !normal.flasks[1].triggered);
+    let full = normal.flasks[1].uses_from_full;
+    assert!(full > 0);
+
+    b.allocated_passives.push(18280);
+    let unknown = eval(&b);
+    let cost = unknown.metrics[&MaxMana] * 0.2;
+    assert_reason(&unknown, "missing_scenario_input:missing_mana_pct");
+    assert!(!unknown.flasks[1].triggered);
+    let mut blood = b.clone();
+    add_stat(&mut blood, "blood", "keystone_blood_magic", 1.);
+    let empty = eval(&blood);
+    assert_complete(&empty);
+    assert_eq!(empty.metrics[&MaxMana], 0.);
+    assert!(!empty.flasks[1].triggered);
+    b.scenario.charm_event = Some(CharmEvent::Ignite);
+    let other = eval(&b);
+    assert_complete(&other);
+    assert!(other.flasks.iter().all(|f| !f.triggered));
+    b.scenario.charm_event = Some(CharmEvent::Freeze);
+    for (missing, paid) in [(0., true), (80., true), (81., false)] {
+        set_var(&mut b, V::MissingManaPct, missing);
+        let report = eval(&b);
+        assert_complete(&report);
+        let [first, last] = report.flasks.as_slice() else {
+            panic!()
+        };
+        assert!(first.triggered && !first.on_use.contains_key("mana_spent"));
+        assert_eq!((last.triggered, last.uses_from_full), (paid, full));
+        approx(last.on_use["mana_if_expended"], cost);
+        if paid {
+            approx(last.on_use["mana_spent"], cost);
+        } else {
+            approx(last.on_use["mana_shortfall"], cost * 0.05);
+            assert!(!last.on_use.contains_key("mana_spent"));
+        }
+    }
+    for slot in [2., 6.5, 7.] {
+        set_var(&mut b, V::ExpendedCharmSlot, slot);
+        assert_reason(&eval(&b), "invalid_event_input");
+    }
+    set_var(&mut b, V::ExpendedCharmSlot, 6.);
+    set_var(&mut b, V::MissingManaPct, 0.);
+    add_stat(&mut b, "disabled", "cannot_use_charms", 1.);
+    let blocked = eval(&b);
+    assert_complete(&blocked);
+    assert!(
+        blocked
+            .flasks
+            .iter()
+            .all(|f| !f.triggered && f.on_use.is_empty())
+    );
+}
+
+#[test]
 fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     use pobr_core::CharmEvent;
     let Some((pack, dec)) = load_pack() else {

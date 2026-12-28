@@ -23,8 +23,9 @@ import { ENEMY_DAMAGE, ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from ".
 import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
 
-const stackLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
+const fieldLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
   khatal_stacks: 8, purple_flames: 10, sacrificial_flames: 3, withered_stacks: 10,
+  expended_charm_slot: 6,
 };
 
 const conditionGroups = [
@@ -281,7 +282,7 @@ export function ScenarioPanel() {
               {visibleVars.map((key) => {
                 const optional = hasExplicitZero(key);
                 const percent = key.endsWith("_pct");
-                const max = percent ? 100 : stackLimits[key];
+                const max = percent ? 100 : fieldLimits[key];
                 return (
                   <label key={key} className={`rounded-app-sm px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
                     isSet(key) ? "bg-accent/50 ring-1 ring-primary/40" : "bg-surface-raised/55"
