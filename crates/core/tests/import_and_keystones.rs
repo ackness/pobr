@@ -12,8 +12,8 @@ use common::{
 use std::sync::{Arc, LazyLock};
 
 use pobr_core::{
-    BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, EvalReport, GamePack,
-    ImportedBuild, MetricId, ScenarioInput, ScenarioVar, Session, SlotKind, SourceDomain,
+    BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, EvalReport, FlaskReport,
+    GamePack, ImportedBuild, MetricId, ScenarioInput, ScenarioVar, Session, SlotKind, SourceDomain,
     SourceInstanceId, SourcePacket, export_build_code, import_build_code,
 };
 
@@ -102,6 +102,12 @@ fn lightning_bolt<const N: usize>(buffs: [&str; N]) -> BuildSpec {
         active_buffs: buffs.map(level_20).into(),
         ..skill("LightningBoltPlayer", 20)
     }
+}
+
+const COMMUNION: &str = "SupportAtzirisCommunionPlayer";
+
+fn communion_group(buff: &str) -> (String, u16, Vec<String>) {
+    (buff.into(), 20, vec![COMMUNION.into()])
 }
 
 fn buff_links(links: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -1120,22 +1126,22 @@ fn codex_import_fail_closed_regressions() {
     assert!(!eval_build(without_pack, &[MaxLife]).complete);
 
     // A bad weapon and anoint must leave the valid magic flask intact.
-    let xml_bad_base = warrior_items(&item_set_xml(
-        &[
-            &item_roll("NORMAL", &["Imaginary Crossbow"], &[]),
-            "Rarity: RARE
+    let crossbow = item_roll("NORMAL", &["Imaginary Crossbow"], &[]);
+    let amulet = "Rarity: RARE
 Test Amulet
 Amber Amulet
 Implicits: 1
-Allocates MissingNotable",
-            &item_roll(
-                "MAGIC",
-                &["Seething Ultimate Life Flask of the Abundant"],
-                &[],
-            ),
-        ],
-        &equipped_slots(&[("Weapon 1", 1), ("Amulet", 2), ("Flask 1", 3)]),
-    ));
+Allocates MissingNotable";
+    let flask = item_roll(
+        "MAGIC",
+        &["Seething Ultimate Life Flask of the Abundant"],
+        &[],
+    );
+    let xml_bad_base = warrior_items(&gear_xml(&[
+        ("Weapon 1", &crossbow),
+        ("Amulet", amulet),
+        ("Flask 1", &flask),
+    ]));
     let bad_base = import(&xml_bad_base);
     assert!(bad_base.weapons.is_empty());
     assert!(
@@ -1158,19 +1164,12 @@ Allocates MissingNotable",
     let xml_conflux = witch_skills(&[&named_bolt, &named_gem("Elemental Conflux", conflux_id, 20)]);
     let conflux = import(&xml_conflux);
     assert!(conflux.active_buffs.contains(&level_20(conflux_id)));
+    let conflux_stat = "skill_elemental_conflux_active_element_damage_+%_final";
     let rep = eval_dps(conflux.clone());
-    assert_rejected_stat(
-        &rep,
-        "missing_scenario_input:conflux_element",
-        "skill_elemental_conflux_active_element_damage_+%_final",
-    );
+    assert_rejected_stat(&rep, "missing_scenario_input:conflux_element", conflux_stat);
     let mut invalid = conflux;
     set_var(&mut invalid, ScenarioVar::ConfluxElement, 5.);
-    assert_rejected_stat(
-        &eval_dps(invalid),
-        "invalid_event_input",
-        "skill_elemental_conflux_active_element_damage_+%_final",
-    );
+    assert_rejected_stat(&eval_dps(invalid), "invalid_event_input", conflux_stat);
 
     let baseline = rep.metrics[&CombinedDps];
     assert!(baseline > 0.);
@@ -1290,7 +1289,7 @@ Allocates MissingNotable",
             &item_roll("NORMAL", &["Iron Greaves", "Armour: 57"], &[]),
             &ruby("Test Jewel"),
         ],
-        &equipped_slots(&[("Helmet", 1)]),
+        &single_slot("Helmet", 1),
     );
     // Level 50 Witch, 7 Strength. The level-one pools already include one increment.
     let witch_life = 630.;
@@ -1878,7 +1877,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
             ),
             &item_roll("NORMAL", &["Exceptional Ornate Plate", "Armour: 500"], &[]),
         ],
-        &equipped_slots(&[("Body Armour", 2)]),
+        &single_slot("Body Armour", 2),
     );
     let rep = checked(eval_xml(&xml_pfx, &[MaxLife, Armour]));
     approx(rep.metrics[&MaxLife], witch_life + 20. * 1.5);
@@ -1924,7 +1923,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     let session = data.session(ice);
     for (gem, reason) in [
         ("LightningBoltPlayer", "non_support_linked_skill"),
-        ("SupportAtzirisCommunionPlayer", "unmodeled_buff_support"),
+        (COMMUNION, "unmodeled_buff_support"),
         ("SupportAddedChaosDamagePlayer", "unmodeled_buff_support"),
         ("SupportVoranasSiege", "unmodeled_buff_support"),
     ] {
@@ -2270,7 +2269,7 @@ fn wave4_atziri_low_life_demon_form_breach_ingenuity_radius_jewels_and_tri_color
     let Some(data) = imports() else { return };
 
     // Reserve Life with four buffs and equip a mirrored ring plus three jewel colours.
-    let communion = |buff| supported_gems(buff, None, "SupportAtzirisCommunionPlayer");
+    let communion = |buff| supported_gems(buff, None, COMMUNION);
     let tree = r#"<Tree activeSpec="1"><Spec nodes="32763,52216,32683,19955">
         <Sockets>
           <Socket nodeId="32763" itemId="5"/>
@@ -2550,18 +2549,17 @@ fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect(
     let config = r#"<Config activeConfigSet="1"><ConfigSet id="1">
         <Input name="multiplierTailwind" number="8"/>
       </ConfigSet></Config>"#;
-    let items = item_set_xml(
-        &[
-            &item_roll("RARE", &["Test Bow", "Warmonger Bow"], &[]),
-            &item_roll(
-                "RARE",
-                &["Test Wand", "Withered Wand"],
-                &["+100 to maximum Mana"],
-            ),
-            &life_roll("Test Amulet", "Jade Amulet", 100),
-        ],
-        &equipped_slots(&[("Weapon 1", 1), ("Weapon 2", 2), ("Amulet", 3)]),
+    let bow = item_roll("RARE", &["Test Bow", "Warmonger Bow"], &[]);
+    let wand = item_roll(
+        "RARE",
+        &["Test Wand", "Withered Wand"],
+        &["+100 to maximum Mana"],
     );
+    let items = gear_xml(&[
+        ("Weapon 1", &bow),
+        ("Weapon 2", &wand),
+        ("Amulet", &life_roll("Test Amulet", "Jade Amulet", 100)),
+    ]);
     let xml = build_xml(90, "Ranger", &[&tree, &skills, config, &items]);
     let build = data.xml(&xml).build;
     // Mystic Attunement adds 25% to the amulet. Arcane Archery halves the wand's bonus.
@@ -2851,6 +2849,11 @@ const THAWING: &str = "Rarity: NORMAL\nThawing Charm\nImplicits: 1\nUsed when yo
 const LIFE_FLASK: &str = "Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0";
 const MANA_FLASK: &str = "Rarity: NORMAL\nUltimate Mana Flask\nImplicits: 0";
 
+#[track_caller]
+fn expect_flask(report: &EvalReport, matches: impl Fn(&FlaskReport) -> bool) -> &FlaskReport {
+    report.flasks.iter().find(|f| matches(f)).unwrap()
+}
+
 #[test]
 fn bounty_pays_each_item_once_for_the_skill_that_killed() {
     let Some(data) = imports() else { return };
@@ -2955,18 +2958,18 @@ fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     let eval = |b: &BuildSpec| data.eval(b.clone(), &[FlaskRecoveryMult]);
     let r = checked(eval(&b));
     assert_eq!(r.flasks.len(), 3);
-    let life = r.flasks.iter().find(|f| f.life > 0.0).unwrap();
+    let life = expect_flask(&r, |f| f.life > 0.0);
     approx(life.life, 920.0 * 1.2 * 1.2);
     approx(life.duration_seconds, 2.0);
     assert_eq!(
         (life.max_charges, life.charges_used, life.uses_from_full),
         (90, 8, 11)
     );
-    let mana = r.flasks.iter().find(|f| f.mana > 0.0).unwrap();
+    let mana = expect_flask(&r, |f| f.mana > 0.0);
     approx(mana.mana, 341.0);
     approx(mana.duration_seconds, 3.0);
     approx(r.metrics[&FlaskRecoveryMult], 100.0);
-    let charm = r.flasks.iter().find(|f| f.trigger.is_some()).unwrap();
+    let charm = expect_flask(&r, |f| f.trigger.is_some());
     approx(charm.duration_seconds, 3.6);
     assert!(!charm.triggered);
 
@@ -3003,13 +3006,8 @@ Grants a Frenzy Charge on use"
     ));
     set_var(&mut linked, ScenarioVar::Rage, 28.);
     let projected = checked(data.eval(linked.clone(), &[CharmLifeRecovery, CharmManaRecovery]));
-    let [slot1, slot6] = [1, 6].map(|slot| {
-        projected
-            .flasks
-            .iter()
-            .find(|f| f.charm_slot == Some(slot))
-            .unwrap()
-    });
+    let [slot1, slot6] =
+        [1, 6].map(|slot| expect_flask(&projected, |f| f.charm_slot == Some(slot)));
     approx(projected.flasks[life.base_index].on_use["rage_on_use"], 2.);
     approx(slot1.life, mana.mana * 0.4 * 1.2);
     approx(slot1.mana, life.life * 0.2 * 1.2);
@@ -3117,12 +3115,12 @@ Grants a Frenzy Charge on use"
             activate(&mut use_flask, ConditionKey::HasAllyInPresence);
         }
         let r = checked(data.eval(use_flask.clone(), &[GuardPool, CombinedDps]));
-        let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
+        let f = expect_flask(&r, |f| f.base_id == mana.base_id);
         approx(f.life, 34.1);
         assert_eq!(r.metrics[&CombinedDps], 0.);
         approx(f.on_use["ally_mana"], f.mana * share);
         approx(f.on_use["ally_life"], f.life * share);
-        let lf = r.flasks.iter().find(|f| f.base_id == life.base_id).unwrap();
+        let lf = expect_flask(&r, |f| f.base_id == life.base_id);
         approx(lf.on_use["ward_recovered"], 0.15 * lf.life);
         approx(
             f.on_use["expected_uses_from_full"],
@@ -3220,7 +3218,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         let r = checked(run(b));
         approx(r.metrics[&GuardPool], 0.);
         approx(r.metrics[&ChaosRes], if mult > 0. { 20. } else { 0. });
-        let life = r.flasks.iter().find(|f| f.base_id == life_id).unwrap();
+        let life = expect_flask(&r, |f| f.base_id == life_id);
         assert_eq!(life.uses_from_full, 0);
         assert_eq!((life.instant_pct, life.life, life.mana), (0., 0., 0.));
         assert!(life.on_use.is_empty());
@@ -3231,7 +3229,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         } else {
             assert!(life.continuous.is_empty());
         }
-        let mana = r.flasks.iter().find(|f| f.mana > 0.).unwrap();
+        let mana = expect_flask(&r, |f| f.mana > 0.);
         approx(mana.mana, 310.);
         approx(mana.on_use["ally_mana"], 155.);
         assert!(mana.uses_from_full > 0);
@@ -3318,8 +3316,8 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
         add_stat(&mut build, "str", "additional_strength", strength);
         let r = checked(data.eval(build, &[SelfImmunityCount]));
         approx(r.metrics[&SelfImmunityCount], 0.);
-        let life = &r.flasks.iter().find(|f| f.life > 0.).unwrap().on_use;
-        let mana = &r.flasks.iter().find(|f| f.mana > 0.).unwrap().on_use;
+        let life = &expect_flask(&r, |f| f.life > 0.).on_use;
+        let mana = &expect_flask(&r, |f| f.mana > 0.).on_use;
         for ((_, effects), (target, other)) in
             cleanses.into_iter().zip([(life, mana), (mana, life)])
         {
@@ -3511,28 +3509,22 @@ fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
     let Some(pack) = load_pack() else { return };
     let chosen = "AscendancyLeylinesPlayer";
     let normal = "LeylinesPlayer";
-    let convert = "SupportAtzirisCommunionPlayer";
-    let clarity = "SupportClarityPlayer";
     for (skill, extra, life) in [
         (chosen, false, 1000.),
         (chosen, true, 934.),
         (normal, true, 736.),
     ] {
-        let links = if extra {
-            vec![convert, clarity]
-        } else {
-            vec![convert]
-        };
+        let mut group = communion_group(skill);
+        let links = &mut group.2;
+        if extra {
+            links.push("SupportClarityPlayer".into());
+        }
         let b = BuildSpec {
             allocated_passives: vec![15622],
             passive_variant_overrides: vec![(15622, 53147)],
             active_buffs: vec![level_20(chosen), level_20(normal)],
-            active_buff_supports: links.iter().map(|&s| (skill.into(), s.into())).collect(),
-            life_reserved_groups: vec![(
-                skill.into(),
-                20,
-                links.into_iter().map(String::from).collect(),
-            )],
+            active_buff_supports: links.iter().map(|s| (skill.into(), s.clone())).collect(),
+            life_reserved_groups: vec![group],
             ..Default::default()
         };
         let r = checked(eval_pack(&pack, b, &[LifeBeforeHit]));
@@ -3664,13 +3656,7 @@ fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency()
     assert_reason(&run(&b), "requires_lord_of_the_wilds");
     b.allocated_passives.push(61942);
     b.life_reserved_groups = ["GhostDancePlayer", "GrimFeastPlayer"]
-        .map(|id| {
-            (
-                id.to_owned(),
-                20,
-                vec!["SupportAtzirisCommunionPlayer".into()],
-            )
-        })
+        .map(communion_group)
         .into();
     let lord = checked(run(&b));
     approx(lord.metrics[&Spirit], 125.5);
@@ -3743,8 +3729,7 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
     // Pack-backed groups replace precomputed percentages.
     let id = "GhostDancePlayer";
     b.active_buffs.push(level_20(id));
-    b.life_reserved_groups
-        .push((id.into(), 20, vec!["SupportAtzirisCommunionPlayer".into()]));
+    b.life_reserved_groups.push(communion_group(id));
     let run = |b: &BuildSpec| {
         checked(eval_pack(
             &pack,
@@ -3791,11 +3776,8 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
     approx(plan.metrics[&LifeBeforeHit], 910.);
     approx(plan.buff_stats[id]["reservation_efficiency_mult"], 110.);
     approx(plan.buff_stats[id]["reservation_amount_mult"], 50.);
-    b.life_reserved_groups.push((
-        "GrimFeastPlayer".into(),
-        20,
-        vec!["SupportAtzirisCommunionPlayer".into()],
-    ));
+    b.life_reserved_groups
+        .push(communion_group("GrimFeastPlayer"));
     // Both are persistent buffs, but only Ghost Dance receives non-minion efficiency.
     approx(run(&b).metrics[&LifeBeforeHit], 810.);
     add_stat(
@@ -4227,8 +4209,9 @@ fn charges_keep_their_type_source_and_recipient() {
         return;
     };
     let (frenzy, drain) = ("CombatFrenzyPlayer", "ChargeRegulationPlayer");
+    let barrier = "MagmaBarrierPlayer";
     let mut b = BuildSpec {
-        active_buffs: [frenzy, drain, "MagmaBarrierPlayer"].map(level_20).into(),
+        active_buffs: [frenzy, drain, barrier].map(level_20).into(),
         active_buff_qualities: [frenzy, drain].map(level_20).into(),
         active_buff_supports: buff_links(&[(frenzy, "SupportChargeProfusionPlayerTwo")]),
         ..passive_build(
@@ -4260,7 +4243,7 @@ fn charges_keep_their_type_source_and_recipient() {
         &[
             (frenzy, "frenzy_charges_per_trigger", 1.65),
             (frenzy, "random_charges_per_trigger", 0.15),
-            ("MagmaBarrierPlayer", "endurance_charges_per_trigger", 1.05),
+            (barrier, "endurance_charges_per_trigger", 1.05),
             (drain, "charge_drain_seconds", 12.4),
             (drain, "expected_charge_drain", 0.9),
         ],
@@ -4295,11 +4278,7 @@ fn charges_keep_their_type_source_and_recipient() {
         &[
             (frenzy, "ally_power_charges_per_trigger", 1.65),
             (frenzy, "ally_random_charges_per_trigger", 0.15),
-            (
-                "MagmaBarrierPlayer",
-                "ally_frenzy_charges_per_trigger",
-                1.05,
-            ),
+            (barrier, "ally_frenzy_charges_per_trigger", 1.05),
             (drain, "expected_charge_drain", 0.9),
         ],
     );
@@ -4584,9 +4563,9 @@ fn tattooed_runes_follow_the_active_set_and_the_passive() {
     );
     let metrics = &[MaxLife, LightningRes];
     let mut s = data.session(b);
-    let base = checked(s.eval(metrics)).metrics;
+    let base = complete_metrics(s.eval(metrics));
     s.apply_patch(&BuildPatch::AllocatePassive { graph_id: 39552 });
-    let active = checked(s.eval(metrics)).metrics;
+    let active = complete_metrics(s.eval(metrics));
     approx(active[&MaxLife] - base[&MaxLife], 48.);
     approx(active[&LightningRes] - base[&LightningRes], 25.);
     s.apply_patch(&BuildPatch::DeallocatePassive { graph_id: 39552 });
