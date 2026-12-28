@@ -49,7 +49,6 @@ pub(in crate::calc) fn apply_reverie(
     // PoB's active Life Flask checkbox also sets recent-use flags.
     snap.conditions.remove(&C::UsedLifeFlaskRecently);
     snap.vars.remove(&V::SecondsSinceLifeFlaskUse);
-    snap.vars.remove(&V::SecondsSinceLifeFlaskEnd);
     if !snap.has_cond(C::UsedManaFlaskRecently) && !snap.has_cond(C::DuringManaFlask) {
         snap.conditions.remove(&C::DuringFlask);
     }

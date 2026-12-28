@@ -1,11 +1,9 @@
 //! Per-item flask and charm settlement. Local rolls never enter the character's ModStore.
 mod bind;
-mod charm;
 mod constant;
 
 use bind::CROSS_RECOVERY;
 pub(super) use bind::bind_use;
-pub use charm::CharmEvent;
 use constant::LifeEffect;
 pub(super) use constant::apply_reverie;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +17,47 @@ use crate::{
     ConditionKey, CoverageGate, FlagId, FlaskProps, GamePack, ModKey as K, ScenarioVar as V,
     SlotKind, StatSlot, TagMask as T,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CharmEvent {
+    Freeze,
+    Bleed,
+    Poison,
+    Ignite,
+    Shock,
+    Stun,
+    Slow,
+    FireHit,
+    ColdHit,
+    LightningHit,
+    ChaosHit,
+    RareOrUniqueKill,
+    Curse,
+}
+
+impl CharmEvent {
+    fn from_stat(id: &str) -> Option<Self> {
+        if id == "local_charm_trigger_when_cursed" {
+            return Some(Self::Curse);
+        }
+        Some(match id.strip_prefix("local_flask_use_on_")? {
+            "affected_by_freeze" => Self::Freeze,
+            "affected_by_bleed" => Self::Bleed,
+            "affected_by_poison" => Self::Poison,
+            "affected_by_ignite" => Self::Ignite,
+            "affected_by_shock" => Self::Shock,
+            "stunned" => Self::Stun,
+            "affected_by_slow" => Self::Slow,
+            "fire_damage_taken" => Self::FireHit,
+            "cold_damage_taken" => Self::ColdHit,
+            "lightning_damage_taken" => Self::LightningHit,
+            "chaos_damage_taken" => Self::ChaosHit,
+            "killing_rare_or_unique_enemy" => Self::RareOrUniqueKill,
+            _ => return None,
+        })
+    }
+}
 
 /// A single use from full charges, or continuous recovery when use is forbidden.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,7 +136,6 @@ struct Rolls {
     count: usize,
     on_use: BTreeMap<String, f64>,
     rage_on_expiry: f64,
-    expiry: Option<crate::plugins::flasks::WardGuard>,
     free_charm: f64,
     capacity: f64,
     cost: f64,
@@ -210,10 +248,11 @@ impl Equipped<'_> {
     pub(super) fn settle(
         self,
         p: ModView<'_>,
-        snap: &StatSnapshot,
+        event: Option<CharmEvent>,
         gate: &mut CoverageGate,
         uses: &mut Uses,
     ) {
+        let snap = p.snap;
         let base = self.base;
         let r = self.rolls;
         let charm = self.slot == SlotKind::Charm;
@@ -303,11 +342,7 @@ impl Equipped<'_> {
             gate.modeled_slots = gate.modeled_slots.saturating_sub(r.count);
             return;
         }
-        let usable = uses_from_full > 0
-            || (charm
-                && !disabled
-                && p.base(K::ExpendedCharmManaPct, T::CHARM) > 0.
-                && snap.max_mana > 0.);
+        let usable = uses_from_full > 0;
         let mut on_use = if usable { r.on_use } else { BTreeMap::new() };
         let mut put = |name: &str, value| {
             *on_use.entry(name.to_owned()).or_default() += value;
@@ -353,31 +388,7 @@ impl Equipped<'_> {
                 put("rage_on_expiry", room.min(r.rage_on_expiry));
             }
         }
-        if !charm && uses_from_full > 0 {
-            if let Some(grant) = r.expiry {
-                let observed = snap
-                    .vars
-                    .get(&V::WardAtFlaskExpiry)
-                    .copied()
-                    .filter(|&v| v >= 0.);
-                let (loss, guard) = grant.exchange(observed.unwrap_or(snap.ward));
-                put("ward_loss_on_expiry", loss);
-                put("guard_on_expiry", guard);
-                put("guard_duration_seconds", grant.seconds);
-                // A flask can finish early. Only an observed end and pre-loss amount
-                // activate the guard. The current pool already reflects the loss.
-                if snap.within(V::SecondsSinceLifeFlaskEnd, grant.seconds) {
-                    if observed.is_some() {
-                        uses.guard = uses.guard.max(guard);
-                    } else {
-                        gate.unsupported.log0(
-                            "scenario",
-                            "ward_at_flask_expiry",
-                            V::WardAtFlaskExpiry.missing(),
-                        );
-                    }
-                }
-            }
+        if !charm && usable {
             let recovery = (life + mana) / 100.;
             if r.minion > 0. {
                 put("minion_life", recovery * r.minion);
@@ -446,7 +457,7 @@ impl Equipped<'_> {
                 put(removed, recovery * r.removed);
             }
         }
-        if r.share > 0. && uses_from_full > 0 {
+        if r.share > 0. && usable {
             let present = snap.has_cond(ConditionKey::HasAllyInPresence);
             for (key, value) in [("ally_life", life), ("ally_mana", mana)] {
                 if value > 0. {
@@ -484,7 +495,7 @@ impl Equipped<'_> {
                 seconds
             },
             trigger: r.trigger,
-            triggered: false,
+            triggered: usable && event.is_some() && event == r.trigger,
         });
     }
 }

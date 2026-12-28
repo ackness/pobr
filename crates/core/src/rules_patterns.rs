@@ -24,7 +24,9 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
             .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
-    } else if id.contains("_triggers_")
+    } else if id.ends_with("_when_flask_effect_ends")
+        || id.ends_with("_to_activate_expended_charms")
+        || id.contains("_triggers_")
         || (id.starts_with("trigger_") || id.contains("_trigger_"))
             && (id.contains("_on_") || id.contains("_when_") || id.contains("_after_"))
     {

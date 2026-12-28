@@ -77,22 +77,6 @@ pub(super) const CROSS_RECOVERY: [&str; 2] = [
 ];
 
 impl Equipped<'_> {
-    pub(in crate::calc) fn bind_group(
-        &mut self,
-        packet: &crate::SourcePacket,
-    ) -> &'static [&'static str] {
-        use crate::plugins::flasks::WardGuard;
-        if self.base.life > 0
-            && self.rolls.expiry.is_none()
-            && let Some(grant) = WardGuard::read(packet)
-        {
-            self.rolls.expiry = Some(grant);
-            self.rolls.count += WardGuard::STATS.len();
-            return &WardGuard::STATS;
-        }
-        &[]
-    }
-
     pub(in crate::calc) fn bind(&mut self, slot: &StatSlot) -> bool {
         let (id, v) = (slot.stat_id.as_str(), slot.value);
         let r = &mut self.rolls;

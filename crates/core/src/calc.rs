@@ -1010,9 +1010,6 @@ fn stage1_resolve(
         let item = flasks.iter().position(|f| {
             f.slot == slot && f.id == pkt.provenance.entity_id && f.charm == pkt.provenance.charm
         });
-        let group = item
-            .filter(|_| pkt_flags == PKT_PLAYER)
-            .map_or_default(|i| flasks[i].bind_group(pkt));
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
             if stat.stat_id == Shade::LIFE
                 && pkt_flags & PKT_ACTIVE != 0
@@ -1044,8 +1041,7 @@ fn stage1_resolve(
                 return true;
             }
             pkt_flags & PKT_PLAYER != 0
-                && (group.contains(&stat.stat_id.as_str())
-                    || item.is_some_and(|i| flasks[i].bind(stat))
+                && (item.is_some_and(|i| flasks[i].bind(stat))
                     || flasks::bind_use(flasks, stat, targets_corpses)
                     || ((stat.stat_id.starts_with("can_only_spawn_")
                         || matches!(
@@ -1296,14 +1292,6 @@ fn stage2_actor_inputs(
                             && build.skill_level.is_some()
                             && build.can_hit()
                             && crate::resolve::has_ci(&build.active_skill_types, "Hit")
-                    }
-                    ModKey::ExpendedCharmManaPct => {
-                        !is_src
-                            && (1.0..=100.0).contains(&slot_v(0))
-                            && build
-                                .equipped_bases
-                                .iter()
-                                .any(|(s, _)| *s == SlotKind::Charm)
                     }
                     ModKey::Flag(FlagId::CannotConsumeInfusion) => {
                         is_src

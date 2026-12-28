@@ -121,7 +121,7 @@ The game pack includes per-base data from `Flasks` and `ComponentCharges`. A mis
 
 On a Sceptre, supply the displayed Spirit as one `base_spirit` stat, even when it is zero. Set the packet's `provenance.entity_id` to the equipped base ID. This value includes local rolls. Keep global Spirit modifiers on their own sources.
 
-Set `scenario.vars.expended_charm_slot` to an equipped charm slot (1–6) to test insufficient charges. A trigger paid with Mana uses `missing_mana_pct` before recovery. Each flask or charm's optional `kill_charges` maps the killing skill ID to the immediate and additional four-second grants from one kill, starting empty.
+Each flask or charm's optional `kill_charges` maps the killing skill ID to the immediate and additional four-second grants from one kill, starting empty.
 
 ### Observed events and minions
 

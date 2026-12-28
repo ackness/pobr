@@ -206,9 +206,7 @@ Lord of the Wilds lets you pair a Talisman with a non-unique Sceptre. Import the
 
 For Bounty, first check the base charges under the linked skill. Each flask and charm shows its own gain from one kill with that skill and the additional gain four seconds later. The preview starts empty, applies each item's charge gain modifiers and assumes no spending between grants.
 
-With Mind Phylacteries, each charm shows the Mana needed when charges run out. Choose a charm event, enter the slot with insufficient charges and set **Missing mana (%)**. Enter 0 for full Mana. A matching charm reports the Mana spent or the shortfall. This one event leaves full-charge counts and the Mana available for skill previews unchanged.
-
-Flask cleanses happen on use. They do not prevent later applications. A free additional charm use shows its chance without assuming which charm fires. For Olroth's Resolve, the preview shows the exchange if the effect ended now. To include an active Guard, enter both **Seconds since Life Flask effect ended** and **Runic Ward just before flask effect ended**. Keep the current Ward separate from this earlier amount.
+Flask cleanses happen on use. They do not prevent later applications. A free additional charm use shows its chance without assuming which charm fires. Effects that need the slot's prior charge balance or Ward at flask expiry appear under **Complex to model**. They never add a Mana payment or Guard to a full-charge preview.
 
 With **Reverie**, life flasks have no usable charges. Non-unique life flasks show continuous recovery per second in their own rows. This recovery applies only to you, cannot be instant and does not trigger on-use effects. A native build can supply the flask’s rarity in `flask_unique`, keyed by equipped base ID. Unknown or conflicting rarity leaves the effect unresolved.
 

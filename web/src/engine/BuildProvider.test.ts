@@ -526,7 +526,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
   for (const key of [
     "seconds_since_enemy_hit_you",
-    "ward_at_flask_expiry",
+    "missing_mana_pct",
     "reserved_nightguard",
     "damage_blocked",
     "barkskin_es_lost",

@@ -312,9 +312,6 @@ const variables = {
     "距上次使用生命药剂（秒）",
     "距上次使用生命藥劑（秒）",
   ],
-  seconds_since_life_flask_end: ["Seconds since Life Flask effect ended", "生命药剂效果结束后经过的秒数", "生命藥劑效果結束後經過的秒數"],
-  ward_at_flask_expiry: ["Runic Ward just before flask effect ended", "药剂效果结束前的符文结界", "藥劑效果結束前的符文保護", observed],
-  expended_charm_slot: ["Charm slot with insufficient charges (1–6)", "充能不足的咒符槽位（1–6）", "充能不足的護符欄位（1–6）", { max: 6 }],
   seconds_since_mana_flask_use: [
     "Since mana flask use (s)",
     "距上次使用魔力药剂（秒）",

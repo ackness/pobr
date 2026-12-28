@@ -2886,67 +2886,6 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
 }
 
 #[test]
-fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
-    use pobr_core::{CharmEvent, ScenarioVar as V};
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
-    let mut b = gear(&pack, &dec, &[("Charm 1", THAWING), ("Charm 6", THAWING)]);
-    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MaxMana]);
-    b.scenario.charm_event = Some(CharmEvent::Freeze);
-    set_var(&mut b, V::ExpendedCharmSlot, 6.);
-    let normal = checked(eval(&b));
-    assert!(normal.flasks[0].triggered && !normal.flasks[1].triggered);
-    let full = normal.flasks[1].uses_from_full;
-    assert!(full > 0);
-
-    b.allocated_passives.push(18280);
-    let unknown = eval(&b);
-    let cost = unknown.metrics[&MaxMana] * 0.2;
-    assert_reason(&unknown, "missing_scenario_input:missing_mana_pct");
-    assert!(!unknown.flasks[1].triggered);
-    let mut blood = b.clone();
-    add_stat(&mut blood, "blood", "keystone_blood_magic", 1.);
-    let empty = checked(eval(&blood));
-    assert_eq!(empty.metrics[&MaxMana], 0.);
-    assert!(!empty.flasks[1].triggered);
-    b.scenario.charm_event = Some(CharmEvent::Ignite);
-    let other = checked(eval(&b));
-    assert!(other.flasks.iter().all(|f| !f.triggered));
-    b.scenario.charm_event = Some(CharmEvent::Freeze);
-    for (missing, paid) in [(0., true), (80., true), (81., false)] {
-        set_var(&mut b, V::MissingManaPct, missing);
-        let report = checked(eval(&b));
-        let [first, last] = report.flasks.as_slice() else {
-            panic!()
-        };
-        assert!(first.triggered && !first.on_use.contains_key("mana_spent"));
-        assert_eq!((last.triggered, last.uses_from_full), (paid, full));
-        approx(last.on_use["mana_if_expended"], cost);
-        if paid {
-            approx(last.on_use["mana_spent"], cost);
-        } else {
-            approx(last.on_use["mana_shortfall"], cost * 0.05);
-            assert!(!last.on_use.contains_key("mana_spent"));
-        }
-    }
-    for slot in [2., 6.5, 7.] {
-        set_var(&mut b, V::ExpendedCharmSlot, slot);
-        assert_reason(&eval(&b), "invalid_event_input");
-    }
-    set_var(&mut b, V::ExpendedCharmSlot, 6.);
-    set_var(&mut b, V::MissingManaPct, 0.);
-    add_stat(&mut b, "disabled", "cannot_use_charms", 1.);
-    let blocked = checked(eval(&b));
-    assert!(
-        blocked
-            .flasks
-            .iter()
-            .all(|f| !f.triggered && f.on_use.is_empty())
-    );
-}
-
-#[test]
 fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     use pobr_core::CharmEvent;
     let Some((pack, dec)) = load_pack() else {
@@ -3408,10 +3347,8 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
 }
 
 #[test]
-fn olroth_exchanges_observed_ward_at_expiry_only() {
-    use ScenarioVar::{
-        MissingWardPct, SecondsSinceLifeFlaskEnd, SecondsSinceLifeFlaskUse, WardAtFlaskExpiry,
-    };
+fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
+    use pobr_core::CharmEvent;
     let Some((pack, dec)) = load_pack() else {
         return;
     };
@@ -3423,33 +3360,38 @@ fn olroth_exchanges_observed_ward_at_expiry_only() {
             "200% of that amount as Guard for 10 seconds",
         ],
     );
-    let mut b = gear(&pack, &dec, &[("Flask 1", &item)]);
+    let mut b = gear(&pack, &dec, &[("Flask 1", &item), ("Charm 6", THAWING)]);
+    b.allocated_passives.push(18280);
     add_stat(&mut b, "ward", "base_maximum_ward", 800.);
-    set_var(&mut b, MissingWardPct, 25.);
-    set_var(&mut b, SecondsSinceLifeFlaskUse, 4.);
-    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[GuardPool, MaxWard]);
-    let preview = checked(run(&b));
-    approx(preview.metrics[&GuardPool], 0.);
-    let row = &preview.flasks[0].on_use;
-    approx(row["ward_loss_on_expiry"], 300.);
-    approx(row["guard_on_expiry"], 600.);
-    approx(row["guard_duration_seconds"], 10.);
-    set_var(&mut b, SecondsSinceLifeFlaskEnd, 0.);
-    assert_reason(&run(&b), "missing_scenario_input:ward_at_flask_expiry");
-    set_var(&mut b, WardAtFlaskExpiry, 500.);
-    for (time, guard) in [(0., 500.), (9.99, 500.), (10., 0.)] {
-        set_var(&mut b, SecondsSinceLifeFlaskEnd, time);
-        let r = checked(run(&b));
-        approx(r.metrics[&GuardPool], guard);
-        approx(r.skill_use["ward_before_hit"], 600.);
-    }
+    set_var(&mut b, ScenarioVar::MissingWardPct, 25.);
+    set_var(&mut b, ScenarioVar::SecondsSinceLifeFlaskUse, 4.);
     let index = b.packets.iter().position(|p| p.slots.len() == 3).unwrap();
     let last = b.packets[index].slots.pop().unwrap();
-    for extra in [vec![], vec![last.clone(), last]] {
-        b.packets[index].slots.extend(extra);
-        let partial = run(&b);
-        assert_reason(&partial, "unmapped_stat_id");
-        assert!(!partial.flasks[0].on_use.contains_key("guard_on_expiry"));
+    b.scenario.charm_event = Some(CharmEvent::Freeze);
+    for count in 2..=4 {
+        let r = eval_pack(&pack, b.clone(), &[GuardPool, MaxWard]);
+        assert_rejected_stat(
+            &r,
+            "complex_mechanic",
+            "drain_%_max_mana_to_activate_expended_charms",
+        );
+        assert_eq!(r.coverage_gate.unsupported.len(), count + 1);
+        assert!(
+            r.coverage_gate
+                .unsupported
+                .iter()
+                .all(|u| u.reason == "complex_mechanic")
+        );
+        approx(r.metrics[&GuardPool], 0.);
+        approx(r.metrics[&MaxWard], 800.);
+        approx(r.skill_use["ward_before_hit"], 600.);
+        let [flask, charm] = r.flasks.as_slice() else {
+            panic!()
+        };
+        assert!(flask.life > 0. && !flask.on_use.contains_key("guard_on_expiry"));
+        assert!(charm.uses_from_full > 0 && !charm.on_use.contains_key("mana_spent"));
+        assert!(charm.triggered);
+        b.packets[index].slots.push(last.clone());
     }
 }
 
