@@ -299,16 +299,17 @@ fn local_mod(
         && set.constant(super::OVERKILL) > 0.
         && matches!(target, T::Player | T::SupportedSkill)
     {
-        let ctx = skill_types_to_mask(&set.skill_types)
-            | TagMask::IGNITE
-            | TagMask::AILMENT
-            | TagMask::DAMAGING_AILMENT;
-        if !ctx.matches(*req, *exc)
-            || !matches!(
-                key,
-                K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotIgnite)
-            )
-        {
+        // The linked hit multiplier and the fixed overkill Ignite have separate scopes.
+        let scope = match key {
+            K::HitDamage if *target == T::SupportedSkill && *mode == M::More => {
+                skill_elem_mask(&set.skill_types)
+            }
+            K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotIgnite) => {
+                TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT
+            }
+            _ => return None,
+        };
+        if !(skill_types_to_mask(&set.skill_types) | scope).matches(*req, *exc) {
             return None;
         }
         T::Player

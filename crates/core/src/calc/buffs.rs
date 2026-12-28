@@ -445,7 +445,7 @@ impl BuffInput {
             let hit = l.mods.view(TargetSel::Player, snap);
             put(
                 "supported_elemental_hit_mult",
-                100.0 * hit.mult(K::Damage, tags),
+                100.0 * hit.mult(K::Damage, tags) * hit.more(K::HitDamage, tags),
             );
         }
         if let Some(costs) = &self.costs {
