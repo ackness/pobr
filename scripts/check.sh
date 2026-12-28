@@ -2,6 +2,8 @@
 # The same gate runs in source checkouts and on release tags.
 set -euo pipefail
 
+bash -n install.sh
+bash -n scripts/pages.sh
 cargo fmt --all --check
 cargo fetch --locked
 cargo clippy --locked --workspace --all-targets -- -D warnings

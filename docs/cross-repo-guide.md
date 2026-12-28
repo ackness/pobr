@@ -32,7 +32,7 @@ The archive digest identifies the full delivery. The projection digest in `facts
 2. On a review branch, run `mise run data:adopt -- data/1.0.1.2.2-2` (replacing the tag with the target revision). This downloads and validates the candidate before updating the lock. Repeating the current tag only re-verifies the existing pin.
 3. Review the lock diff. For a schema change, also update the exact model revision in Cargo, the lockfile, installer checks and affected readers. A text-only update can keep the same model.
 4. Run `mise run check`. Compare the previous and proposed packs on the same builds. Check numeric results, coverage, translated clipboard lines and workspace restoration. Keep real builds and reports private.
-5. Merge the reviewed change through the usual PR gate. The application [release process](../RELEASING.md) controls production deployment separately.
+5. Merge the reviewed change through the usual PR gate. Run the [manual Release](../RELEASING.md#deploy-the-website) from `master` when the updated website should go live.
 
 The [review workflow](../.github/workflows/patch-sync-pr.yml) accepts a manual tag or a `pobr-data-published` repository dispatch with `tag` and `sha256`. It uploads a lock patch when the pin changes. Only a dispatch with the repository's `POBR_PATCH_PR_TOKEN` configured can also open a PR. No workflow automatically merges it.
 
