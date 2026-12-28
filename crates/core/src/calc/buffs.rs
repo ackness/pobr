@@ -212,7 +212,8 @@ impl BuffInput {
             }
             let explosion = pack.skill_set(&set.effect_id, 1)?;
             let level = pack.find_skill_level(&set.effect_id, 1, level.level)?;
-            let radius = *crate::resolve::buff_stats(explosion, level, quality).get(radius_id)?;
+            let radius =
+                *crate::resolve::skill_stats(explosion, Some(level), quality).get(radius_id)?;
             (radius > 0.).then_some(radius)
         });
         let duration = stat("base_skill_effect_duration");

@@ -333,7 +333,7 @@ impl<'a> ResolveCtx<'a> {
                     | "generic_ongoing_triggerer_is_invocation_skill"
             )
         });
-        let stats = super::buff_stats(owner, base, i64::from(bonus.quality(g.quality)));
+        let stats = super::skill_stats(owner, Some(base), i64::from(bonus.quality(g.quality)));
         if let Some(&v) = stats.get("energy_generated_+%") {
             slots.push(super::global_slot("energy_generated_+%", v));
         }

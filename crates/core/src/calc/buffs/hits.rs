@@ -50,7 +50,7 @@ impl Hit {
         let set = raw.set?;
         let source = if has("NonWeaponAttack") && has("Herald") {
             use crate::resolve::MAIN_HAND_UNARMED_STATS as BASE;
-            let params = crate::resolve::buff_stats(set, raw.level, quality);
+            let params = crate::resolve::skill_stats(set, Some(raw.level), quality);
             if has_ci(&set.implicit_stats, "always_ignite") {
                 let fire = *params.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
                 let threshold = stats.remove(super::OVERKILL)?;

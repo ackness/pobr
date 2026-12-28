@@ -2536,8 +2536,7 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         item_armour_overrides: vec![armour_override(Shield, shield_id, 1000.0, 25.0)],
         ..skill(id, 20)
     };
-    // Quality injection: ShieldWallPlayer Q20 grants +40% more damage (`shield_wall_damage_+%_final_when_slammed`),
-    // gated on explicit `ConditionKey::ShieldWallSlammed` (default false).
+    // Quality adds 40 points to the wall's own 100% more damage when destroyed.
     let sw_base = |quality: u16, slammed: bool| {
         let mut b = with_shield("ShieldWallPlayer");
         b.skill_quality = quality;
@@ -2587,7 +2586,37 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
     approx(wall_hit(20, false), base);
     let slammed = wall_hit(0, true);
     approx(slammed, base * 2.0);
-    approx(wall_hit(20, true), slammed * 1.4);
+    approx(wall_hit(20, true), base * 2.4);
+    let mut separate = sw_base(20, true);
+    add_stat(
+        &mut separate,
+        "other",
+        "shield_wall_damage_+%_final_when_slammed",
+        40.,
+    );
+    approx(
+        checked(hit(separate)).metrics[&MainHandAvgHit],
+        base * 2.4 * 1.4,
+    );
+
+    for (id, index, radius) in [
+        ("BallLightningPlayer", 0, 22.),
+        ("FirestormPlayer", 0, 12.),
+        ("FirestormPlayer", 1, 17.),
+        ("FrostBombPlayer", 0, 31.), // 24 base + 7 from gem level.
+    ] {
+        let mut b = skill(id, 20);
+        b.skill_set_index = index;
+        b.skill_quality = 20;
+        approx(
+            hit(b).active_skill_stats["active_skill_base_area_of_effect_radius"].0,
+            radius,
+        );
+    }
+    let mut ice = skill("IceShotPlayer", 20);
+    common::equip_bow(&mut ice);
+    ice.skill_quality = 20;
+    approx(hit(ice).skill_use["chill_effect_mult"], 180.);
 
     // ShieldBlockPlayer off-hand damage comes from `constant_stats` (`per_5_shield_armour`).
     let block_hit = hit(with_shield("ShieldBlockPlayer")).metrics[&MainHandAvgHit];

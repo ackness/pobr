@@ -1611,9 +1611,6 @@ impl BindingRegistry {
             None
         }
     }
-    pub(crate) fn coupled(&self, id: &str) -> bool {
-        self.coupled.contains(id)
-    }
 
     pub(crate) fn grants_player_buff(&self, id: &str) -> bool {
         self.owner_grants.contains(id)
@@ -1717,7 +1714,7 @@ impl BindingRegistry {
             } else if bind(slot) {
                 gate.modeled_slots += 1;
             } else {
-                if self.coupled(&slot.stat_id) {
+                if self.coupled.contains(&slot.stat_id) {
                     paired
                         .entry(&slot.stat_id)
                         .or_default()

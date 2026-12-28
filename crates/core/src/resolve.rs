@@ -284,8 +284,7 @@ fn stat_of(
     s: Option<&crate::pack::SkillStatSetRecord>,
     id: &str,
 ) -> f64 {
-    r.stat(id)
-        .unwrap_or_else(|| s.map_or(0., |s| s.constant(id)))
+    r.stat(id).unwrap_or_default() + s.map_or(0., |s| s.constant(id))
 }
 
 pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
@@ -309,10 +308,10 @@ fn spell_base_ranges(
         .chain(r.level_stats.iter().map(|(id, v)| (id, f64::from(*v))))
     {
         if let Some((i, upper)) = spell_channel(id) {
-            (if upper { &mut maxs } else { &mut mins })[i] = value;
+            (if upper { &mut maxs } else { &mut mins })[i] += value;
         }
     }
-    (mins, std::array::from_fn(|i| maxs[i].max(mins[i])))
+    (mins, std::array::from_fn(|i| f64::max(maxs[i], mins[i])))
 }
 
 pub(crate) struct DamageRow<'a> {
@@ -353,15 +352,45 @@ pub(crate) fn damage_row<'a>(
     }
 }
 
+// A native parameter has one value per skill part. Its base, level and quality add
+// before binding. Bonuses from other skill parts and links keep their own sources.
+pub(crate) fn skill_stats<'a>(
+    ss: &'a crate::SkillStatSetRecord,
+    level: Option<&'a crate::SkillLevelRecord>,
+    q: i64,
+) -> BTreeMap<&'a str, f64> {
+    let mut all_stats = BTreeMap::<&str, f64>::new();
+    for (k, v) in ss
+        .constant_stats
+        .iter()
+        .map(|(k, v)| (k.as_str(), *v))
+        .chain(
+            level
+                .into_iter()
+                .flat_map(|r| &r.level_stats)
+                .map(|(k, v)| (k.as_str(), f64::from(*v))),
+        )
+        .chain(ss.quality(q))
+    {
+        *all_stats.entry(k).or_insert(0.0) += v;
+    }
+    all_stats
+}
+
 fn collect_skill_slots(
     set: &crate::pack::SkillStatSetRecord,
     level: Option<&crate::SkillLevelRecord>,
 ) -> Vec<StatSlot> {
-    let lv_stats = level.map_or(&[][..], |r| r.level_stats.as_slice());
-    set.constant_stats
-        .iter()
-        .map(|(k, v)| (k.as_str(), *v))
-        .chain(lv_stats.iter().map(|(k, v)| (k.as_str(), f64::from(*v))))
+    skill_slots(set, level, skill_stats(set, level, 0))
+}
+
+fn skill_slots(
+    set: &crate::SkillStatSetRecord,
+    level: Option<&crate::SkillLevelRecord>,
+    stats: BTreeMap<&str, f64>,
+) -> Vec<StatSlot> {
+    stats
+        .into_iter()
         .filter(|&(s, value)| {
             if set.is_support {
                 // Drop only the exact display copy of the native linked cooldown.
@@ -726,29 +755,6 @@ fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
         .filter(|s| s.stat_id == id)
         .map(|s| s.value)
         .sum()
-}
-
-pub(crate) fn buff_stats<'a>(
-    ss: &'a crate::SkillStatSetRecord,
-    lv_rec: &'a crate::SkillLevelRecord,
-    q: i64,
-) -> BTreeMap<&'a str, f64> {
-    let mut all_stats = BTreeMap::<&str, f64>::new();
-    for (k, v) in ss
-        .constant_stats
-        .iter()
-        .map(|(k, v)| (k.as_str(), *v))
-        .chain(
-            lv_rec
-                .level_stats
-                .iter()
-                .map(|(k, v)| (k.as_str(), f64::from(*v))),
-        )
-        .chain(ss.quality(q))
-    {
-        *all_stats.entry(k).or_insert(0.0) += v;
-    }
-    all_stats
 }
 
 fn single_grant<'a>(
@@ -1646,19 +1652,28 @@ impl<'a> ResolveCtx<'a> {
                 out.active_buff_qualities.push((eid.to_owned(), q));
                 return;
             }
-            let mut slots = collect_skill_slots(set, Some(rec));
+            let q = i64::from(q);
+            let mut stats = skill_stats(set, Some(rec), q);
             // Secondary explosion rows carry quality, but the cast owns the base corpse count.
             let corpses = crate::plugins::CORPSES;
-            if rec.set_index != 0
-                && has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
-                && !slots.iter().any(|s| s.stat_id == corpses)
-                && let Some(primary) = pack.find_skill_level(eid, 0, rec.level)
-            {
-                let count = stat_of(primary, pack.primary_skill_set(eid), corpses);
-                if count > 0. {
-                    slots.push(global_slot(corpses, count));
+            if skill_stat(corpses) == 0. {
+                if rec.set_index != 0
+                    && has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
+                    && let Some(primary) = pack.find_skill_level(eid, 0, rec.level)
+                    && let count = stat_of(primary, owner, corpses)
+                    && count > 0.
+                {
+                    *stats.entry(corpses).or_default() += count;
+                } else if let Some(value) = stats.remove(corpses) {
+                    u.log(
+                        format!("active_skill:{eid}:{level}"),
+                        corpses,
+                        value,
+                        "missing_primary_skill_parameters",
+                    );
                 }
             }
+            let mut slots = skill_slots(set, Some(rec), stats);
             if let Some(grant) = self.forge.filter(|grant| grant.skill == eid) {
                 slots.retain(|s| s.stat_id != Cadigan::MARKER);
                 slots.push(global_slot(
@@ -1683,8 +1698,7 @@ impl<'a> ResolveCtx<'a> {
                 && stat_of(lv, Some(dot), "base_chaos_damage_to_deal_per_minute") > 0.
             {
                 out.spell_dmg_applies_to_dot = true;
-                slots.extend(collect_skill_slots(dot, Some(lv)));
-                slots.extend(dot.quality(i64::from(q)).map(|(id, v)| global_slot(id, v)));
+                slots.extend(skill_slots(dot, Some(lv), skill_stats(dot, Some(lv), q)));
             }
             if let Some(rate) = &mut out.fixed_trigger_rate
                 && let Some(i) = slots
@@ -1762,23 +1776,6 @@ impl<'a> ResolveCtx<'a> {
                 let duration = "poison_duration_is_skill_duration";
                 if has_ci(&psec.implicit_stats, duration) {
                     slots.push(global_slot(duration, 1.));
-                }
-            }
-            for (id, value) in set.quality(i64::from(q)) {
-                // A tuple has one input per field, including quality on that field.
-                if let Some(slot) = slots.iter_mut().find(|s| s.stat_id == id)
-                    && (self.registry.coupled(id) || id == corpses)
-                {
-                    slot.value += value;
-                } else if id == corpses {
-                    u.log(
-                        format!("active_skill:{eid}:{level}"),
-                        id,
-                        value,
-                        "missing_primary_skill_parameters",
-                    );
-                } else {
-                    slots.push(global_slot(id, value));
                 }
             }
             if let Some(effect) = crate::calc::buffs::debuff(set, |id| {
@@ -2534,7 +2531,7 @@ impl<'a> ResolveCtx<'a> {
                     self.emit_skill(id, support, player, Some(PKT_PLAYER));
                 }
             }
-            let mut all_stats = buff_stats(ss, lv_rec, q);
+            let mut all_stats = skill_stats(ss, Some(lv_rec), q);
             let grant = bonus
                 .granted
                 .filter(|(_, local)| !local.is_empty())
@@ -2544,7 +2541,7 @@ impl<'a> ResolveCtx<'a> {
                 });
             if let Some((set, mut local)) = grant {
                 if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
-                    let mut stats = buff_stats(set, level, q);
+                    let mut stats = skill_stats(set, Some(level), q);
                     // Parent quality can modify the entity created by its only grant.
                     if Shade::source(set, pack) {
                         all_stats.retain(|id, v| {
