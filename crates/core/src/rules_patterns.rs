@@ -176,7 +176,7 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
 }
 
 // A step belongs to the source state. The receiving actor is chosen by the base stat.
-fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
+pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
     use crate::rules::ScenarioVar as V;
     let (stem, tail) = id.rsplit_once("_per_")?;
     let (div, unit) = match tail.split_once('_') {
@@ -187,6 +187,19 @@ fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
         _ => (1., tail),
     };
     let tag = match unit {
+        "level" | "levels" => {
+            let base = match stem {
+                "life" => "base_maximum_life",
+                "mana" => "base_maximum_mana",
+                "energy_shield" => "base_maximum_energy_shield",
+                "spirit_+" => "base_spirit",
+                "local_hand_wraps_evasion_rating" => "local_base_evasion_rating",
+                "local_hand_wraps_energy_shield" => "local_energy_shield",
+                "local_hand_wraps_ward" => "local_ward",
+                _ => stem,
+            };
+            return Some((base, per(StatRef::Level, div)));
+        }
         "strength" | "str" => per(StatRef::Strength, div),
         "dexterity" | "dex" => per(StatRef::Dexterity, div),
         "intelligence" | "int" => per(StatRef::Intelligence, div),
@@ -312,10 +325,14 @@ fn try_condition_suffix(
             "damage_+%",
             Cond(C::EnemyBlinded | C::EnemyFrozen | C::EnemyHindered | C::EnemyFullLife, false),
         ) => Some(TagMask::NONE),
-        _ if stat_id[stem.len()..].starts_with("_vs_") => stem
-            .strip_suffix("_damage_+%")
-            .and_then(crate::DamageType::from_name)
-            .map(TagMask::element_req),
+        _ if stat_id
+            .strip_prefix(stem)
+            .is_some_and(|s| s.starts_with("_vs_")) =>
+        {
+            stem.strip_suffix("_damage_+%")
+                .and_then(crate::DamageType::from_name)
+                .map(TagMask::element_req)
+        }
         _ => None,
     };
     if let Some(req) = hit_scope {

@@ -2322,6 +2322,37 @@ fn ward_only_absorbs_lethal_damage_and_recovery_does_not_inflate_capacity() {
 }
 
 #[test]
+fn level_steps_feed_item_defences_before_quality_and_global_increases() {
+    let Some(pack) = load_pack() else { return };
+    let slot = SlotKind::Armour;
+    for (suffix, evasion, ward) in [("", 36., 0.), ("Verisium", 24., 12.)] {
+        let id = format!("Metadata/Items/Armours/Gloves/FourGlovesDexIntAscendancy{suffix}");
+        let mut b = passive_build(
+            "tree",
+            &[
+                ("global_armour_evasion_energy_shield_+%", 50.),
+                ("maximum_life_per_10_levels", 7.),
+                ("life_per_level", 2.),
+            ],
+        );
+        b.equipped_bases.push((slot, id.clone()));
+        for (level, shown) in [(20, [0.; 4]), (21, [0.; 4]), (21, [0., evasion, 12., 0.])] {
+            b.level = level;
+            b.item_armour_overrides = vec![ArmourOverride(slot, id.clone(), shown, 0., 20.)];
+            let m = complete_metrics(eval_pack(
+                &pack,
+                b.clone(),
+                &[Evasion, MaxEs, MaxWard, MaxLife],
+            ));
+            approx(m[&Evasion], evasion * 1.5);
+            approx(m[&MaxEs], 18.);
+            approx(m[&MaxWard], ward);
+            approx(m[&MaxLife], 1014. + 2. * f64::from(level));
+        }
+    }
+}
+
+#[test]
 fn local_defences_and_printed_totals_feed_the_same_shield() {
     let Some(pack) = load_pack() else { return };
     let id = "Metadata/Items/Armours/Shields/FourShieldStr6EndgameVerisium";
@@ -4111,6 +4142,8 @@ fn combat_mechanics_are_never_presentation_metadata() {
         "support_last_gasp_duration_ms",
         "local_ring_duplicate_other_ring",
         "damage_+%_per_0_strength",
+        "local_hand_wraps_energy_shield_per_2_levels",
+        "maximum_life_per_0_levels",
         "maximum_life_per_100_max_life",
         "base_strength_per_10_dexterity",
         "aura_melee_physical_damage_+%_per_10_strength",

@@ -50,13 +50,24 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn channels(id: &str) -> Option<&'static [usize]> {
+pub(crate) fn channels(id: &str) -> Option<(&'static [usize], Option<f64>)> {
     if !id.starts_with("local_") {
         return None;
     }
+    let (id, step) = match crate::rules_patterns::step_suffix(id) {
+        Some((
+            base,
+            crate::ModTag::PerStat {
+                stat: crate::StatRef::Level,
+                div,
+                ..
+            },
+        )) => (base, Some(div)),
+        _ => (id, None),
+    };
     LOCAL
         .iter()
-        .find_map(|&(key, fields)| (key == id).then_some(fields))
+        .find_map(|&(key, fields)| (key == id).then_some((fields, step)))
 }
 
 pub(crate) fn record_base(
@@ -263,19 +274,21 @@ impl ResolveCtx<'_> {
                         out.resolved_slots += 1;
                         return false;
                     }
-                    let Some(fields) = channels(&s.stat_id) else {
+                    let Some((fields, step)) = channels(&s.stat_id) else {
                         return true;
                     };
                     if !s.value.is_finite() || (base.armour.is_none() && fields != [4]) {
                         return true;
                     }
-                    let dst = if s.stat_id.ends_with("_+%") {
+                    let dst = if s.stat_id.contains("_+%") {
                         &mut inc
                     } else {
                         &mut flat
                     };
+                    let value =
+                        step.map_or(1., |div| (f64::from(out.level) / div).floor()) * s.value;
                     for &i in fields {
-                        dst[i] += s.value;
+                        dst[i] += value;
                     }
                     out.resolved_slots += 1;
                     false

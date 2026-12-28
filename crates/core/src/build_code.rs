@@ -798,8 +798,9 @@ pub(crate) fn is_redundant_local_header_stat(
 ) -> bool {
     (matches!(spirit, [v] if *v > 0.) && matches!(s, "local_spirit_+%" | "local_spirit"))
         || def.is_some_and(|d| {
-            equipment::channels(s)
-                .is_some_and(|fields| fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.)))
+            equipment::channels(s).is_some_and(|(fields, _)| {
+                fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.))
+            })
         })
 }
 
