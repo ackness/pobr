@@ -4,9 +4,9 @@
 
 pub mod common;
 use common::{
-    activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_values,
-    assert_values_eps, checked, complete_metrics, equip_armour, eval_build, eval_pack, link_buff,
-    load_pack, passive_build, passive_pkt, set_var,
+    activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_reason,
+    assert_values, assert_values_eps, checked, complete_metrics, equip_armour, eval_build,
+    eval_pack, link_buff, load_pack, passive_build, passive_pkt, set_var,
 };
 
 use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
@@ -46,15 +46,13 @@ fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
         (160., [77., 30., 30., 0.]),
         (300., [77., 77., 77., 0.]),
     ] {
-        let mut b = passive_build(
-            "resists",
-            &[
-                ("base_fire_damage_resistance_%", fire),
-                ("base_maximum_fire_damage_resistance_%", 2.),
-                ("base_resist_all_elements_%", 10.),
-                ("minion_fire_damage_resistance_%", 20.),
-            ],
-        );
+        let resists = [
+            ("base_fire_damage_resistance_%", fire),
+            ("base_maximum_fire_damage_resistance_%", 2.),
+            ("base_resist_all_elements_%", 10.),
+            ("minion_fire_damage_resistance_%", 20.),
+        ];
+        let mut b = passive_build("resists", &resists);
         b.scenario.base_resistance_penalty = -60.;
         b.allocated_passives = vec![57959, 48537];
         let keys = [FireRes, ColdRes, LightningRes, ChaosRes];
@@ -65,74 +63,68 @@ fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
 
 #[test]
 fn low_resistance_and_life_conversion_use_the_character_resistance() {
-    let mut b = passive_build(
-        "resists",
-        &[
-            ("base_resist_all_elements_%", 50.),
-            ("lightning_resistance_does_not_apply_to_lighting_damage", 1.),
-            (
-                "x%_of_armour_applies_to_elemental_damage_per_elemental_resistance_below_50%",
-                20.,
-            ),
-            ("base_chaos_damage_resistance_%", 50.),
-            ("you_are_cursed_with_despair", 1.),
-            (
-                "maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance",
-                1.,
-            ),
-        ],
-    );
+    let resists = [
+        ("base_resist_all_elements_%", 50.),
+        ("lightning_resistance_does_not_apply_to_lighting_damage", 1.),
+        (
+            "x%_of_armour_applies_to_elemental_damage_per_elemental_resistance_below_50%",
+            20.,
+        ),
+        ("base_chaos_damage_resistance_%", 50.),
+        ("you_are_cursed_with_despair", 1.),
+        (
+            "maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance",
+            1.,
+        ),
+    ];
+    let mut b = passive_build("resists", &resists);
     b.base_armour = 10_000.;
     // Despair leaves 20% chaos resistance. Ignoring lightning mitigation does not lower the stat.
-    assert_values(
-        b,
-        [
-            (MaxLife, 800.),
-            (Armour, 10_400.),
-            (ChaosRes, 20.),
-            (FireMaxHit, 1600.),
-            (LightningMaxHit, 800.),
-        ],
-    );
+    let expected = [
+        (MaxLife, 800.),
+        (Armour, 10_400.),
+        (ChaosRes, 20.),
+        (FireMaxHit, 1600.),
+        (LightningMaxHit, 800.),
+    ];
+    assert_values(b, expected);
 }
 
 #[test]
 fn armour_grants_use_equipped_totals_before_character_multipliers() {
     let Some(pack) = load_pack() else { return };
     let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
-    let mut b = passive_build(
-        "gear",
-        &[
-            (
-                "allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items",
-                25.,
-            ),
-            (
-                "base_body_armour_permyriad_to_gain_as_physical_thorns_damage",
-                500.,
-            ),
-            ("thorns_damage_+%", 20.),
-            ("add_%_base_armour_on_equipment_to_stun_threshold", 25.),
-            ("evasion_rating_%_to_gain_as_ailment_threshold", 25.),
-            (
-                "gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds",
-                10.,
-            ),
-            ("global_armour_evasion_energy_shield_+%", 50.),
-            ("vivisection_armour_evasion_energy_shield_+%_final", -20.),
-            ("vivisection_spirit_+%_final", -15.),
-            ("base_spirit", 100.),
-            ("double_evasion_rating_while_sprinting", 1.),
-            (
-                "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
-                -300.,
-            ),
-            (
-                "movement_speed_+%_if_all_equipped_armour_items_grant_evasion",
-                5.,
-            ),
-        ],
-    );
+    let gear = [
+        (
+            "allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items",
+            25.,
+        ),
+        (
+            "base_body_armour_permyriad_to_gain_as_physical_thorns_damage",
+            500.,
+        ),
+        ("thorns_damage_+%", 20.),
+        ("add_%_base_armour_on_equipment_to_stun_threshold", 25.),
+        ("evasion_rating_%_to_gain_as_ailment_threshold", 25.),
+        (
+            "gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds",
+            10.,
+        ),
+        ("global_armour_evasion_energy_shield_+%", 50.),
+        ("vivisection_armour_evasion_energy_shield_+%_final", -20.),
+        ("vivisection_spirit_+%_final", -15.),
+        ("base_spirit", 100.),
+        ("double_evasion_rating_while_sprinting", 1.),
+        (
+            "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
+            -300.,
+        ),
+        (
+            "movement_speed_+%_if_all_equipped_armour_items_grant_evasion",
+            5.,
+        ),
+    ];
+    let mut b = passive_build("gear", &gear);
     b.base_armour = 100.;
     b.skip_base_implicits = true;
     assert_values(b.clone(), [(MovementSpeed, 100.), (EsRechargeDelay, 4.)]);
@@ -163,10 +155,20 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     let worn = complete_metrics(eval_pack(&pack, plates, &[CombinedDps, ThornsDamage]));
     approx(worn[&CombinedDps], 225.);
     approx(worn[&ThornsDamage], 44.);
-    b.packets.push(passive_pkt("separate", &[
-        ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", 5.),
-        ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", 10.),
-    ]));
+    add_passives(
+        &mut b,
+        "separate",
+        &[
+            (
+                "allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items",
+                5.,
+            ),
+            (
+                "allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items",
+                10.,
+            ),
+        ],
+    );
     activate(&mut b, ConditionKey::Sprinting);
     equip_armour(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
@@ -221,13 +223,11 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
 
 #[test]
 fn the_strongest_guard_only_protects_while_active() {
-    let mut b = passive_build(
-        "stun",
-        &[
-            ("gain_X_guard_on_stun", 66.),
-            ("gain_X_guard_on_heavy_stun", 300.),
-        ],
-    );
+    let stun_mods = [
+        ("gain_X_guard_on_stun", 66.),
+        ("gain_X_guard_on_heavy_stun", 300.),
+    ];
+    let mut b = passive_build("stun", &stun_mods);
     set_physical_hit(&mut b, 600.);
     let run = |b| complete_metrics(eval_build(b, &[GuardPool, PhysMaxHit]));
     activate(&mut b, ConditionKey::HeavyStunnedEnemyRecently);
@@ -241,14 +241,12 @@ fn the_strongest_guard_only_protects_while_active() {
 #[test]
 fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
     let Some(pack) = load_pack() else { return };
-    let mut b = passive_build(
-        "pools",
-        &[
-            ("base_spirit", 100.),
-            ("maximum_darkness", 5.),
-            ("base_fire_damage_resistance_%", 50.),
-        ],
-    );
+    let pools = [
+        ("base_spirit", 100.),
+        ("maximum_darkness", 5.),
+        ("base_fire_damage_resistance_%", 50.),
+    ];
+    let mut b = passive_build("pools", &pools);
     b.allocated_passives.push(14793);
     b.level = 99;
     b.base_es = 200.;
@@ -344,16 +342,14 @@ fn nightguard_uses_the_current_reserved_amount_and_active_guard() {
 
 #[test]
 fn ailment_and_freeze_thresholds_keep_their_own_pools() {
-    let mut b = passive_build(
-        "thresholds",
-        &[
-            ("add_%_maximum_energy_shield_to_stun_threshold", 50.),
-            ("add_%_maximum_energy_shield_to_ailment_threshold", 25.),
-            ("add_%_maximum_energy_shield_to_freeze_threshold", 10.),
-            ("ailment_threshold_+%", 20.),
-            ("freeze_threshold_+%", 50.),
-        ],
-    );
+    let thresholds = [
+        ("add_%_maximum_energy_shield_to_stun_threshold", 50.),
+        ("add_%_maximum_energy_shield_to_ailment_threshold", 25.),
+        ("add_%_maximum_energy_shield_to_freeze_threshold", 10.),
+        ("ailment_threshold_+%", 20.),
+        ("freeze_threshold_+%", 50.),
+    ];
+    let mut b = passive_build("thresholds", &thresholds);
     b.base_life = 2000.;
     b.base_es = 400.;
     b.base_mana = 800.;
@@ -365,14 +361,12 @@ fn ailment_and_freeze_thresholds_keep_their_own_pools() {
         1.,
     );
     for (state, stun, ailment) in [(b, 2200., 1320.), (mana, 2400., 1440.)] {
-        assert_values(
-            state,
-            [
-                (StunThreshold, stun),
-                (AilmentThreshold, ailment),
-                (FreezeThreshold, (ailment + 40.) * 1.5),
-            ],
-        );
+        let expected = [
+            (StunThreshold, stun),
+            (AilmentThreshold, ailment),
+            (FreezeThreshold, (ailment + 40.) * 1.5),
+        ];
+        assert_values(state, expected);
     }
 }
 
@@ -414,16 +408,14 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
 #[test]
 fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate() {
     let Some(pack) = load_pack() else { return };
-    let mut b = passive_build(
-        "protection",
-        &[
-            ("base_cannot_be_chilled_or_frozen", 1.),
-            ("base_cannot_be_ignited", 0.),
-            ("immune_to_hinder", 1.),
-            ("cannot_be_inflicted_by_corrupted_blood", 1.),
-            ("elemental_resistance_cannot_be_lowered_by_curses", 1.),
-        ],
-    );
+    let protections = [
+        ("base_cannot_be_chilled_or_frozen", 1.),
+        ("base_cannot_be_ignited", 0.),
+        ("immune_to_hinder", 1.),
+        ("cannot_be_inflicted_by_corrupted_blood", 1.),
+        ("elemental_resistance_cannot_be_lowered_by_curses", 1.),
+    ];
+    let mut b = passive_build("protection", &protections);
     b.allocated_passives = vec![64770, 34617, 58894, 56388, 56112, 42347];
     add_stat(&mut b, "overlap", "base_cannot_be_frozen", 1.);
     activate(&mut b, ConditionKey::BannerPlanted);
@@ -461,18 +453,16 @@ fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate()
 #[test]
 fn overlapping_immunities_keep_their_own_conditions() {
     use ConditionKey::*;
-    let mut b = passive_build(
-        "gear",
-        &[
-            ("base_cannot_be_chilled_or_frozen", 1.),
-            ("cannot_be_shocked_or_ignited_while_moving", 1.),
-            (
-                "immune_to_elemental_ailments_while_you_have_arcane_surge",
-                1.,
-            ),
-            ("cannot_be_poisoned_while_bleeding", 1.),
-        ],
-    );
+    let immunities = [
+        ("base_cannot_be_chilled_or_frozen", 1.),
+        ("cannot_be_shocked_or_ignited_while_moving", 1.),
+        (
+            "immune_to_elemental_ailments_while_you_have_arcane_surge",
+            1.,
+        ),
+        ("cannot_be_poisoned_while_bleeding", 1.),
+    ];
+    let mut b = passive_build("gear", &immunities);
     for (state, count) in [
         (DodgeRolledRecently, 2.),
         (Sprinting, 4.),
@@ -550,17 +540,15 @@ fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
 #[test]
 fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
     use ConditionKey::*;
-    let b = passive_build(
-        "stun",
-        &[
-            (
-                "cannot_be_light_stunned_if_you_have_been_stunned_recently",
-                1.,
-            ),
-            ("cannot_be_light_stunned_while_attacking", 1.),
-            ("cannot_be_light_stunned_while_channelling", 1.),
-        ],
-    );
+    let stun_mods = [
+        (
+            "cannot_be_light_stunned_if_you_have_been_stunned_recently",
+            1.,
+        ),
+        ("cannot_be_light_stunned_while_attacking", 1.),
+        ("cannot_be_light_stunned_while_channelling", 1.),
+    ];
+    let b = passive_build("stun", &stun_mods);
     for event in [
         BeenHitRecently,
         StunnedRecently,
@@ -580,15 +568,13 @@ fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
 
 #[test]
 fn avoiding_stuns_does_not_change_the_damage_threshold() {
-    let b = passive_build(
-        "avoid",
-        &[
-            ("base_avoid_stun_%", 20.),
-            ("avoid_stun_%_while_channelling", 50.),
-            ("avoid_stun_%_for_4_seconds_on_kill", 40.),
-            ("stun_threshold_+%_while_channelling", 25.),
-        ],
-    );
+    let avoidance = [
+        ("base_avoid_stun_%", 20.),
+        ("avoid_stun_%_while_channelling", 50.),
+        ("avoid_stun_%_for_4_seconds_on_kill", 40.),
+        ("stun_threshold_+%_while_channelling", 25.),
+    ];
+    let b = passive_build("avoid", &avoidance);
     for (channel, age, avoid, threshold) in [
         (false, 5., 20., 1000.),
         (true, 4., 70., 1250.),
@@ -607,15 +593,13 @@ fn avoiding_stuns_does_not_change_the_damage_threshold() {
 #[test]
 fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
     use pobr_core::ScenarioVar::IncomingCritBonus;
-    let mut b = passive_build(
-        "armour",
-        &[
-            ("defend_with_%_armour_against_critical_strikes", 200.),
-            ("defend_with_%_armour_against_ranged_attacks", 120.),
-            ("base_self_critical_strike_multiplier_-%", 50.),
-            ("base_enemy_critical_strike_chance_+%_against_self", 30.),
-        ],
-    );
+    let armour_mods = [
+        ("defend_with_%_armour_against_critical_strikes", 200.),
+        ("defend_with_%_armour_against_ranged_attacks", 120.),
+        ("base_self_critical_strike_multiplier_-%", 50.),
+        ("base_enemy_critical_strike_chance_+%_against_self", 30.),
+    ];
+    let mut b = passive_build("armour", &armour_mods);
     b.base_armour = 10_000.;
     set_physical_hit(&mut b, 1000.);
     let run = |b| eval_build(b, &[Armour, CritDamageReduction, Ehp, FireMaxHit]);
@@ -664,15 +648,13 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
 
 #[test]
 fn defence_conditions_use_current_es_and_the_final_life_pool() {
-    let mut b = passive_build(
-        "shield",
-        &[
-            ("additional_strength", 50.),
-            ("stun_threshold_+_per_strength", 3.),
-            ("recover_%_of_maximum_life_on_block", 4.),
-            ("defend_with_%_armour_while_you_have_energy_shield", 180.),
-        ],
-    );
+    let shield_mods = [
+        ("additional_strength", 50.),
+        ("stun_threshold_+_per_strength", 3.),
+        ("recover_%_of_maximum_life_on_block", 4.),
+        ("defend_with_%_armour_while_you_have_energy_shield", 180.),
+    ];
+    let mut b = passive_build("shield", &shield_mods);
     b.base_es = 100.;
     b.base_armour = 1000.;
     for (missing, armour) in [(99., 1800.), (100., 1000.)] {
@@ -763,14 +745,12 @@ fn physical_overwhelm_floors_effective_pdr_at_zero() {
 #[test]
 fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
     // Base 25% + 5% additional = 30%, * (1 + 20% inc) = 36%.
-    let mut b = passive_build(
-        "blk",
-        &[
-            ("additional_block_%", 5.0),
-            ("block_chance_+%", 20.0),
-            ("block_chance_+%_while_surrounded", 50.0),
-        ],
-    );
+    let block_mods = [
+        ("additional_block_%", 5.0),
+        ("block_chance_+%", 20.0),
+        ("block_chance_+%_while_surrounded", 50.0),
+    ];
+    let mut b = passive_build("blk", &block_mods);
     b.base_block_chance = 25.0;
     assert_values_eps(b.clone(), [(BlockChance, 36.0, 1e-9)]);
 
@@ -783,15 +763,13 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
 fn life_and_mana_regen_scaling() {
     // Life: (600/min = 10/s flat + 1000 * 120%/min = 20/s) * (1 + 50% inc) = 45/s.
     // Mana: inherent 4%/s * 1000 = 40/s * (1 + 25% inc) = 50/s.
-    let mut build = passive_build(
-        "regen",
-        &[
-            ("base_life_regeneration_rate_per_minute", 600.0),
-            ("life_regeneration_rate_per_minute_%", 120.0),
-            ("life_regeneration_rate_+%", 50.0),
-            ("mana_regeneration_rate_+%", 25.0),
-        ],
-    );
+    let regen_mods = [
+        ("base_life_regeneration_rate_per_minute", 600.0),
+        ("life_regeneration_rate_per_minute_%", 120.0),
+        ("life_regeneration_rate_+%", 50.0),
+        ("mana_regeneration_rate_+%", 25.0),
+    ];
+    let mut build = passive_build("regen", &regen_mods);
     build.base_life = 1000.0;
     build.base_mana = 1000.0;
     assert_values(build, [(LifeRegen, 45.0), (ManaRegen, 50.0)]);
@@ -800,18 +778,16 @@ fn life_and_mana_regen_scaling() {
 #[test]
 fn recovery_needs_a_life_state_and_separates_rate_from_instant_events() {
     use pobr_core::ScenarioVar::*;
-    let mut b = passive_build(
-        "recovery",
-        &[
-            ("base_life_regeneration_rate_per_minute", 600.),
-            ("life_recovery_rate_+%_per_5%_missing_life", 3.),
-            ("missing_life_%_gained_as_life_before_hit", 25.),
-            (
-                "recover_%_maximum_life_over_10_seconds_on_reaching_low_life_once_per_30_seconds",
-                100.,
-            ),
-        ],
-    );
+    let recovery = [
+        ("base_life_regeneration_rate_per_minute", 600.),
+        ("life_recovery_rate_+%_per_5%_missing_life", 3.),
+        ("missing_life_%_gained_as_life_before_hit", 25.),
+        (
+            "recover_%_maximum_life_over_10_seconds_on_reaching_low_life_once_per_30_seconds",
+            100.,
+        ),
+    ];
+    let mut b = passive_build("recovery", &recovery);
     let metrics = [LifeRegen, LifeBeforeHit, PhysMaxHit, LifeOnReachingLowLife];
     let run = |b: &BuildSpec| eval_build(b.clone(), &metrics);
     assert_eq!(run(&b).coverage_gate.unsupported.len(), 2);
@@ -834,23 +810,21 @@ fn recovery_needs_a_life_state_and_separates_rate_from_instant_events() {
 #[test]
 fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
     use pobr_core::ScenarioVar::*;
-    let mut b = passive_build(
-        "defences",
-        &[
-            ("has_alternating_damage_taken_+%_final", 1.),
-            ("chaos_damage_taken_over_time_+%", 20.),
-            ("energy_shield_recharge_rate_+%", 50.),
-            (
-                "energy_shield_recharge_rate_+%_per_5%_missing_energy_shield",
-                3.,
-            ),
-            ("energy_shield_delay_-%", 50.),
-            ("energy_shield_recharge_starts_X_ms_sooner", 1000.),
-            ("dodge_roll_travel_distance_+_while_surrounded", 6.),
-            ("consecrated_ground_while_stationary_radius", 25.),
-            ("charm_create_consecrated_ground_when_used", 1.),
-        ],
-    );
+    let defences = [
+        ("has_alternating_damage_taken_+%_final", 1.),
+        ("chaos_damage_taken_over_time_+%", 20.),
+        ("energy_shield_recharge_rate_+%", 50.),
+        (
+            "energy_shield_recharge_rate_+%_per_5%_missing_energy_shield",
+            3.,
+        ),
+        ("energy_shield_delay_-%", 50.),
+        ("energy_shield_recharge_starts_X_ms_sooner", 1000.),
+        ("dodge_roll_travel_distance_+_while_surrounded", 6.),
+        ("consecrated_ground_while_stationary_radius", 25.),
+        ("charm_create_consecrated_ground_when_used", 1.),
+    ];
+    let mut b = passive_build("defences", &defences);
     b.scenario
         .vars
         .extend([(MissingEnergyShieldPct, 14.), (NearbyEnemies, 5.)]);
@@ -1008,21 +982,17 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
 
 #[test]
 fn flask_recovery_rate_is_independent_of_amount_and_resource() {
-    let build = passive_build(
-        "rates",
-        &[
-            ("flask_mana_recovery_rate_+%", 20.0),
-            ("flask_recovery_speed_+%", 10.0),
-            ("flask_life_to_recover_+%", 35.0),
-        ],
-    );
-    assert_values_eps(
-        build,
-        [
-            (FlaskRecoveryMult, 135.0, 1e-9),
-            (FlaskManaRecoveryMult, 100.0, 1e-9),
-            (FlaskLifeRecoveryRateMult, 110.0, 1e-9),
-            (FlaskManaRecoveryRateMult, 130.0, 1e-9),
-        ],
-    );
+    let rates = [
+        ("flask_mana_recovery_rate_+%", 20.0),
+        ("flask_recovery_speed_+%", 10.0),
+        ("flask_life_to_recover_+%", 35.0),
+    ];
+    let build = passive_build("rates", &rates);
+    let expected = [
+        (FlaskRecoveryMult, 135.0, 1e-9),
+        (FlaskManaRecoveryMult, 100.0, 1e-9),
+        (FlaskLifeRecoveryRateMult, 110.0, 1e-9),
+        (FlaskManaRecoveryRateMult, 130.0, 1e-9),
+    ];
+    assert_values_eps(build, expected);
 }

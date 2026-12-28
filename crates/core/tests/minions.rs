@@ -3,7 +3,7 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    add_stat, approx, assert_reason, assert_rejected_stat, assert_values, checked,
+    add_passives, add_stat, approx, assert_reason, assert_rejected_stat, assert_values, checked,
     complete_metrics, eval_build, eval_pack, level_20, link_buff, link_main_support, load_pack,
     main_hand, passive_build, passive_pkt, physical, set_var, skill_pkt,
 };
@@ -65,15 +65,13 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     let mut steps = build.clone();
     steps.base_life = 999.;
     steps.base_chaos_dot_dps = 100.;
-    steps.packets.push(passive_pkt(
-        "steps",
-        &[
-            ("maximum_life_per_10_dexterity", 1.),
-            ("minion_damage_+%_per_100_max_life", 1.),
-            ("minion_critical_strike_chance_+%_per_100_max_life", 2.),
-            ("damage_over_time_+%_per_100_max_life", 3.),
-        ],
-    ));
+    let attribute_steps = [
+        ("maximum_life_per_10_dexterity", 1.),
+        ("minion_damage_+%_per_100_max_life", 1.),
+        ("minion_critical_strike_chance_+%_per_100_max_life", 2.),
+        ("damage_over_time_+%_per_100_max_life", 3.),
+    ];
+    add_passives(&mut steps, "steps", &attribute_steps);
     for (dex, life, n) in [(9., 999., 9.), (10., 1000., 10.)] {
         let mut b = steps.clone();
         add_stat(&mut b, "attribute", "base_dexterity", dex);
@@ -83,17 +81,15 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         approx(r.skill_use["chaos_dot_dps"], 100. + 3. * n);
     }
 
-    build.packets.push(passive_pkt(
-        "minion-companion",
-        &[
-            ("minion_damage_+%", 50.0),
-            ("companion_damage_+%", 50.0),
-            ("companion_maximum_life_+%", 40.0),
-            ("minion_attack_and_cast_speed_+%", 20.0),
-            ("minion_elemental_resistance_%", 80.0),
-            ("minion_hit_damage_immobilisation_multiplier_+%", 20.),
-        ],
-    ));
+    let companion_mods = [
+        ("minion_damage_+%", 50.0),
+        ("companion_damage_+%", 50.0),
+        ("companion_maximum_life_+%", 40.0),
+        ("minion_attack_and_cast_speed_+%", 20.0),
+        ("minion_elemental_resistance_%", 80.0),
+        ("minion_hit_damage_immobilisation_multiplier_+%", 20.),
+    ];
+    add_passives(&mut build, "minion-companion", &companion_mods);
     let report = checked(eval_build(build.clone(), metrics));
     for kind in ["stun", "pin", "freeze", "electrocute"] {
         approx(
@@ -116,33 +112,41 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     use pobr_core::ConditionKey::{CompanionInPresence, HasAllyInPresence};
     build.minion.as_mut().unwrap().skill_types = vec!["Attack".into()];
     build.weapons = vec![main_hand(100., 1., 0.)];
-    build.packets.push(passive_pkt(
-        "presence",
-        &[
-            ("damage_+%_while_in_presence_of_companion", 10.),
-            ("attack_damage_+%_while_ally_in_presence", 20.),
-            (
-                "companion_damage_increases_and_reductions_also_affects_you",
-                1.,
-            ),
-            ("allies_in_presence_life_regeneration_rate_per_minute", 600.),
-            (
-                "allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%",
-                60.,
-            ),
-        ],
-    ));
+    let presence_mods = [
+        ("damage_+%_while_in_presence_of_companion", 10.),
+        ("attack_damage_+%_while_ally_in_presence", 20.),
+        (
+            "companion_damage_increases_and_reductions_also_affects_you",
+            1.,
+        ),
+        ("allies_in_presence_life_regeneration_rate_per_minute", 600.),
+        (
+            "allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%",
+            60.,
+        ),
+    ];
+    add_passives(&mut build, "presence", &presence_mods);
     let mut solo = build.clone();
     solo.minion = None;
     solo.base_mana = 500.;
-    solo.packets.push(passive_pkt("share", &[
-        ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", 3.),
-        ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", 2.),
-        ("allies_in_presence_mana_regeneration_rate_+%", 50.),
-        ("you_and_allies_in_presence_cast_speed_+%", 15.),
-        ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
-        ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
-    ]));
+    add_passives(
+        &mut solo,
+        "share",
+        &[
+            (
+                "allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life",
+                3.,
+            ),
+            (
+                "allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
+                2.,
+            ),
+            ("allies_in_presence_mana_regeneration_rate_+%", 50.),
+            ("you_and_allies_in_presence_cast_speed_+%", 15.),
+            ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
+            ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
+        ],
+    );
     let r = assert_values(solo, [(LifeRegen, 0.)]);
     for (k, v) in [
         ("ally_life_regen", 50.),
@@ -192,24 +196,20 @@ fn native_element_resists_and_caps_follow_the_minion_only() {
         ("cold", 78. + 78. + 73.),
         ("lightning", 78. * 3.),
     ] {
-        b.packets.push(passive_pkt(
-            element,
-            &[
-                (&format!("minion_{element}_damage_resistance_%"), 20.),
-                (
-                    &format!("minion_base_maximum_{element}_damage_resistance_%"),
-                    3.,
-                ),
-            ],
-        ));
-        assert_values(
-            b.clone(),
-            [
-                (MinionElemResist, total / 3.),
-                (MinionChaosResist, 35.),
-                (FireRes, 0.),
-            ],
-        );
+        let resists: &[(&str, f64)] = &[
+            (&format!("minion_{element}_damage_resistance_%"), 20.),
+            (
+                &format!("minion_base_maximum_{element}_damage_resistance_%"),
+                3.,
+            ),
+        ];
+        add_passives(&mut b, element, resists);
+        let expected = [
+            (MinionElemResist, total / 3.),
+            (MinionChaosResist, 35.),
+            (FireRes, 0.),
+        ];
+        assert_values(b.clone(), expected);
     }
 }
 
@@ -241,13 +241,11 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
         check(&build, gain, gain, gain > 0.);
     }
     build.scenario.vars.clear();
-    build.packets.push(passive_pkt(
-        "unborn",
-        &[
-            ("have_unholy_might", 1.),
-            ("base_unholy_might_granted_magnitude_+%", 32.),
-        ],
-    ));
+    let unholy_might = [
+        ("have_unholy_might", 1.),
+        ("base_unholy_might_granted_magnitude_+%", 32.),
+    ];
+    add_passives(&mut build, "unborn", &unholy_might);
     check(&build, 42., 42., true);
     build.allocated_passives.remove(0);
     build.packets.pop();
@@ -289,13 +287,11 @@ fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
     approx(base.skill_use["casts_per_wardbound"], 6.);
     assert!(base.metrics[&MinionDps] > 0.);
     b.skill_quality = 20;
-    b.packets.push(passive_pkt(
-        "temporary",
-        &[
-            ("temporary_minion_limit_+", 2.),
-            ("base_ward_cost_efficiency_+%", 100.),
-        ],
-    ));
+    let temporary_mods = [
+        ("temporary_minion_limit_+", 2.),
+        ("base_ward_cost_efficiency_+%", 100.),
+    ];
+    add_passives(&mut b, "temporary", &temporary_mods);
     for (ward, count) in [(29., 0.), (30., 1.), (88., 1.), (89., 2.), (2400., 26.)] {
         let mut build = b.clone();
         add_stat(&mut build, "ward", "base_maximum_ward", ward * 2.);
@@ -324,18 +320,16 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         }),
         ..physical(100.)
     };
-    b.packets.push(passive_pkt(
-        "pet",
-        &[
-            (
-                "minions_deal_%_of_physical_damage_as_additional_chaos_damage",
-                20.,
-            ),
-            ("minions_have_%_chance_to_inflict_wither_on_hit", 10.),
-            ("companion_chance_to_poison_on_hit_%", 15.),
-            ("companion_onslaught_on_kill_%", 50.),
-        ],
-    ));
+    let minion_mods = [
+        (
+            "minions_deal_%_of_physical_damage_as_additional_chaos_damage",
+            20.,
+        ),
+        ("minions_have_%_chance_to_inflict_wither_on_hit", 10.),
+        ("companion_chance_to_poison_on_hit_%", 15.),
+        ("companion_onslaught_on_kill_%", 50.),
+    ];
+    add_passives(&mut b, "pet", &minion_mods);
     b.scenario.enemy_resists[4] = 50.;
     for (pet, cold) in [(false, false), (true, false), (true, true)] {
         let m = b.minion.as_mut().unwrap();
@@ -345,14 +339,12 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         if cold {
             m.damage_type = Some(pobr_core::DamageType::Cold);
         }
-        let r = assert_values(
-            b.clone(),
-            [
-                (MinionDps, if cold { 200. } else { 220. }),
-                (CombinedDps, 100.),
-                (PoisonChance, 0.),
-            ],
-        );
+        let expected = [
+            (MinionDps, if cold { 200. } else { 220. }),
+            (CombinedDps, 100.),
+            (PoisonChance, 0.),
+        ];
+        let r = assert_values(b.clone(), expected);
         approx(r.skill_use["minion_wither_on_hit_pct"], 10.);
         assert_eq!(
             r.skill_use.get("companion_onslaught_on_kill_pct").copied(),
@@ -515,15 +507,13 @@ fn shades_use_the_creating_skills_level_links_and_duration() {
     approx(stats["shade_duration_seconds"], 6.);
     approx(stats["shade_limit"], 3.);
     b.active_buff_qualities.push(level_20(owner));
-    b.packets.push(passive_pkt(
-        "shades",
-        &[
-            ("shade_maximum_life_+%", 25.),
-            ("shade_duration_+%", 30.),
-            ("skill_effect_duration_+%", 10.),
-            ("base_number_of_shades_limit_+", 2.),
-        ],
-    ));
+    let shade_mods = [
+        ("shade_maximum_life_+%", 25.),
+        ("shade_duration_+%", 30.),
+        ("skill_effect_duration_+%", 10.),
+        ("base_number_of_shades_limit_+", 2.),
+    ];
+    add_passives(&mut b, "shades", &shade_mods);
     for support in [
         "SupportResilientShadesPlayerTwo",
         "SupportIncreaseLimitPlayerTwo",

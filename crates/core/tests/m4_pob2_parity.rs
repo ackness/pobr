@@ -24,14 +24,12 @@ fn pob2_golden_crit_multiplier_and_static_average() {
         ..Default::default()
     };
     // (1 - 0.1) * 1 + 0.1 * 2.25 = 1.125
-    assert_values_eps(
-        build.clone(),
-        [
-            (CritChance, 0.10, 1e-9),
-            (CritMult, 2.25, 1e-9),
-            (MainHandAvgHit, 1.125, 1e-9),
-        ],
-    );
+    let expected = [
+        (CritChance, 0.10, 1e-9),
+        (CritMult, 2.25, 1e-9),
+        (MainHandAvgHit, 1.125, 1e-9),
+    ];
+    assert_values_eps(build.clone(), expected);
 
     // Zero crit chance -> never forces crits, avg hit stays 1.0.
     let mut zero_crit = build;
@@ -70,16 +68,14 @@ fn pob2_golden_defence_no_armour_and_capped_res_and_pdr() {
             ("base_physical_damage_reduction_%", 200.0),
         ],
     ));
-    assert_values_eps(
-        capped,
-        [
-            (FireRes, 75.0, 1e-9),
-            (ChaosRes, 75.0, 1e-9),
-            (PhysMaxHit, 600.0, 1e-6),
-            (FireMaxHit, 240.0, 1e-6),
-            (ChaosMaxHit, 240.0, 1e-6),
-        ],
-    );
+    let expected = [
+        (FireRes, 75.0, 1e-9),
+        (ChaosRes, 75.0, 1e-9),
+        (PhysMaxHit, 600.0, 1e-6),
+        (FireMaxHit, 240.0, 1e-6),
+        (ChaosMaxHit, 240.0, 1e-6),
+    ];
+    assert_values_eps(capped, expected);
 }
 
 #[test]
@@ -138,15 +134,13 @@ fn pob2_golden_defence_es_pool_max_res_and_stacked_damage_taken() {
         },
         ..Default::default()
     };
-    assert_values_eps(
-        build,
-        [
-            (FireRes, 90.0, 1e-9),
-            (PhysMaxHit, 600.0, 1e-6),
-            (FireMaxHit, 6000.0, 1e-4),
-            (ChaosMaxHit, 4500.0, 1e-4),
-        ],
-    );
+    let expected = [
+        (FireRes, 90.0, 1e-9),
+        (PhysMaxHit, 600.0, 1e-6),
+        (FireMaxHit, 6000.0, 1e-4),
+        (ChaosMaxHit, 4500.0, 1e-4),
+    ];
+    assert_values_eps(build, expected);
 }
 
 #[test]
@@ -190,14 +184,12 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
         )],
         ..Default::default()
     };
-    assert_values_eps(
-        attr_build,
-        [
-            (MaxLife, 600.0, 1e-9),
-            (MaxMana, 260.0, 1e-9),
-            (CombinedAps, 1.65, 1e-9),
-        ],
-    );
+    let expected = [
+        (MaxLife, 600.0, 1e-9),
+        (MaxMana, 260.0, 1e-9),
+        (CombinedAps, 1.65, 1e-9),
+    ];
+    assert_values_eps(attr_build, expected);
 }
 
 #[test]
@@ -240,6 +232,10 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
 
     // 3. Life regen: 1000 life * (120%/min = 2%/s) * (1 + 50% inc) = 30/s.
     //    Evade vs lvl 90 monster accuracy (2821): 95 * 5000 / (5000 + 4 * 2821) = 29.169737%.
+    let regen_mods = [
+        ("life_regeneration_rate_per_minute_%", 120.0),
+        ("life_regeneration_rate_+%", 50.0),
+    ];
     let regen_build = BuildSpec {
         base_life: 1000.0,
         base_evasion: 5000.0,
@@ -247,13 +243,7 @@ fn pob2_golden_conversion_conservation_penetration_and_survival_regen() {
             enemy_accuracy: Some(2821.0),
             ..Default::default()
         },
-        ..passive_build(
-            "reg",
-            &[
-                ("life_regeneration_rate_per_minute_%", 120.0),
-                ("life_regeneration_rate_+%", 50.0),
-            ],
-        )
+        ..passive_build("reg", &regen_mods)
     };
     assert_values(
         regen_build,

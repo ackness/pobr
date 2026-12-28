@@ -4,10 +4,11 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_rejected,
-    assert_rejected_stat, assert_values, assert_values_eps, checked, complete_metrics, eval_build,
-    eval_pack, item_pkt, level_20, link_buff, link_main_support, load_pack, local_roll, main_hand,
-    nonlocal_pkt, passive_build, passive_pkt, physical, set_var, skill, skill_pkt, spell,
+    activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_reason,
+    assert_rejected, assert_rejected_stat, assert_values, assert_values_eps, checked,
+    complete_metrics, eval_build, eval_pack, item_pkt, level_20, link_buff, link_main_support,
+    load_pack, local_roll, main_hand, nonlocal_pkt, passive_build, passive_pkt, physical, set_var,
+    skill, skill_pkt, spell,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -173,15 +174,13 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)])],
         ..hit.clone()
     };
-    let r_ci = assert_values(
-        ci,
-        [
-            (MaxLife, 1.0),
-            (ChaosRes, 100.0),
-            (ChaosEsAbsorbed, 0.0),
-            (ChaosLifeTaken, 0.0),
-        ],
-    );
+    let expected = [
+        (MaxLife, 1.0),
+        (ChaosRes, 100.0),
+        (ChaosEsAbsorbed, 0.0),
+        (ChaosLifeTaken, 0.0),
+    ];
+    let r_ci = assert_values(ci, expected);
     approx(r_ci.self_effects["bleed"]["immune"], 1.);
 
     // EB includes flat ES mods; IR includes flat Evasion mods; MoM halves mana regen and absorbs hit.
@@ -280,16 +279,14 @@ Implicits: 1
 #[test]
 fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_rules() {
     // 1200 base life, 5% Life->ES (= 60 base ES), +25% inc ES -> 1140 Life, 75 ES.
+    let life_to_es = [
+        ("maximum_life_%_to_convert_to_maximum_energy_shield", 5.0),
+        ("maximum_energy_shield_+%", 25.0),
+    ];
     let conv = BuildSpec {
         base_life: 1200.0,
         base_es: 0.0,
-        ..passive_build(
-            "l2e",
-            &[
-                ("maximum_life_%_to_convert_to_maximum_energy_shield", 5.0),
-                ("maximum_energy_shield_+%", 25.0),
-            ],
-        )
+        ..passive_build("l2e", &life_to_es)
     };
     assert_values(conv, [(MaxLife, 1140.0), (MaxEs, 75.0)]);
 
@@ -441,10 +438,17 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
     approx(hits.metrics[&PoisonDps], 0.);
     approx(hits.metrics[&IgniteDps], 0.);
     approx(hits.metrics[&CombinedDps], 260.);
-    w_build.packets.push(passive_pkt("entry", &[
-        ("inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence", 8.),
-        ("withered_effect_on_self_+%", -50.),
-    ]));
+    add_passives(
+        &mut w_build,
+        "entry",
+        &[
+            (
+                "inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence",
+                8.,
+            ),
+            ("withered_effect_on_self_+%", -50.),
+        ],
+    );
     for (n, time, hit) in [
         (0., 0., 206.),
         (2., 4., 212.),
@@ -1831,25 +1835,21 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     assert!(passive_metric(59596, EsOnBlock) > 0.0);
 
     // Disabling charms must override an active charm event.
+    let charm_mods = [
+        ("charm_defend_with_double_armour_during_effect", 1.0),
+        ("charm_gain_onslaught_during_effect", 1.0),
+        ("life_recovery_from_flasks_also_recovers_energy_shield", 1.0),
+    ];
     let mut charm = BuildSpec {
         base_armour: 1000.0,
-        ..passive_build(
-            "w3_charm",
-            &[
-                ("charm_defend_with_double_armour_during_effect", 1.0),
-                ("charm_gain_onslaught_during_effect", 1.0),
-                ("life_recovery_from_flasks_also_recovers_energy_shield", 1.0),
-            ],
-        )
+        ..passive_build("w3_charm", &charm_mods)
     };
-    assert_values(
-        charm.clone(),
-        [
-            (Armour, 1000.0),
-            (MovementSpeed, 100.0),
-            (FlaskEsRecoveryMult, 100.0),
-        ],
-    );
+    let expected = [
+        (Armour, 1000.0),
+        (MovementSpeed, 100.0),
+        (FlaskEsRecoveryMult, 100.0),
+    ];
+    assert_values(charm.clone(), expected);
     activate(&mut charm, ConditionKey::CharmActive);
     assert_values(charm.clone(), [(Armour, 2000.0), (MovementSpeed, 110.0)]);
     add_stat(&mut charm, "disabled", "cannot_use_charms", 1.);
@@ -1956,16 +1956,14 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
     assert_eq!(b.skill_level, original.skill_level);
     b.scenario.apply_crit_average = false;
     b.scenario.base_resistance_penalty = 0.;
-    b.packets.push(passive_pkt(
-        "levels",
-        &[
-            ("all_skill_gem_level_+", 1.),
-            ("aura_skill_gem_level_+", 1.),
-            ("strength_skill_gem_level_+", 1.),
-            ("corrupted_skill_gem_level_+", 1.),
-            ("all_skill_gem_quality_+", 5.),
-        ],
-    ));
+    let gem_levels = [
+        ("all_skill_gem_level_+", 1.),
+        ("aura_skill_gem_level_+", 1.),
+        ("strength_skill_gem_level_+", 1.),
+        ("corrupted_skill_gem_level_+", 1.),
+        ("all_skill_gem_quality_+", 5.),
+    ];
+    add_passives(&mut b, "levels", &gem_levels);
     let r = checked(data.eval(b, &[MainHandAvgHit, LightningRes, ManaRemnantGain]));
     approx(r.metrics[&MainHandAvgHit], 297.5); // level 20 (17 + support + global + corruption)
     approx(r.metrics[&LightningRes], 43.); // level 20, 5 quality without the other group’s support
@@ -2143,14 +2141,12 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     let mut evasive = poison.clone();
     evasive.scenario.enemy_evasion = Some(50_000.);
     evasive.scenario.enemy_ailment_threshold = Some(100.);
-    evasive.packets.push(passive_pkt(
-        "on_hit",
-        &[
-            ("all_damage_can_shock", 1.),
-            ("all_damage_can_ignite", 1.),
-            ("bleed_on_hit_with_attacks_%", 100.),
-        ],
-    ));
+    let on_hit = [
+        ("all_damage_can_shock", 1.),
+        ("all_damage_can_ignite", 1.),
+        ("bleed_on_hit_with_attacks_%", 100.),
+    ];
+    add_passives(&mut evasive, "on_hit", &on_hit);
     let cloud = data.eval(
         evasive,
         &[MainHandAvgHit, PoisonDps, IgniteDps, ShockChance, BleedDps],
@@ -2160,13 +2156,11 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
         approx(cloud.metrics[&id], 0.);
     }
     let mut extended = poison;
-    extended.packets.push(passive_pkt(
-        "duration",
-        &[
-            ("poison_duration_+%_per_poison_applied_recently", 10.),
-            ("skill_effect_duration_+%", 20.),
-        ],
-    ));
+    let duration_mods = [
+        ("poison_duration_+%_per_poison_applied_recently", 10.),
+        ("skill_effect_duration_+%", 20.),
+    ];
+    add_passives(&mut extended, "duration", &duration_mods);
     set_var(&mut extended, ScenarioVar::PoisonsAppliedRecently, 12.);
     link_main_support(&mut extended, "SupportSwiftAfflictionPlayerTwo");
     let r = data.eval(extended, &[PoisonDps]);
@@ -2747,17 +2741,15 @@ fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
     let xml = build_xml(80, "Witch", &[&socket_tree(41263, &[3]), &items]);
     let mut b = data.xml(&xml).build;
     assert_eq!(b.scenario.vars[&ScenarioVar::CorruptedItems], 1.);
-    b.packets.push(passive_pkt(
-        "equipped",
-        &[
-            ("base_spirit", 100.),
-            ("spirit_+%_per_equipped_corrupted_item", 1.),
-            (
-                "base_chaos_damage_resistance_%_per_equipped_corrupted_item",
-                2.,
-            ),
-        ],
-    ));
+    let gear_mods = [
+        ("base_spirit", 100.),
+        ("spirit_+%_per_equipped_corrupted_item", 1.),
+        (
+            "base_chaos_damage_resistance_%_per_equipped_corrupted_item",
+            2.,
+        ),
+    ];
+    add_passives(&mut b, "equipped", &gear_mods);
     let r = checked(data.eval(b, &[Spirit, ChaosRes]));
     approx(r.metrics[&Spirit], 101.);
     approx(r.metrics[&ChaosRes], 2.);
@@ -2765,9 +2757,7 @@ fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
 
 #[test]
 fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         // Three Spirit rewards, Candlemass, Flame Core and a small resistance passive.
         allocated_passives: vec![14354, 46213, 55625, 17386, 49123, 53123, 41263],
@@ -2866,13 +2856,11 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
     b.skill_level = Some(level_20(main));
     b.active_buffs = [linked, other].map(level_20).into();
     b.active_buff_supports = buff_links(&[(linked, support)]);
-    b.packets.push(passive_pkt(
-        "gain",
-        &[
-            ("life_flask_charges_gained_+%", 20.),
-            ("charm_charges_gained_+%", 30.),
-        ],
-    ));
+    let charge_gain = [
+        ("life_flask_charges_gained_+%", 20.),
+        ("charm_charges_gained_+%", 30.),
+    ];
+    add_passives(&mut b, "gain", &charge_gain);
     let eval = |b: &BuildSpec| data.eval(b.clone(), &[CombinedDps]);
     let missing = eval(&b);
     assert_reason(&missing, "missing_scenario_input:enemy_blood_loss");
@@ -2984,18 +2972,16 @@ Recover Mana equal to 20% of Life Flask's Recovery Amount when used
 Grants a Frenzy Charge on use"
     );
     let mut linked = import(&cross, Some(&extra));
-    linked.packets.push(passive_pkt(
-        "uses",
-        &[
-            ("charm_effect_+%", 20.),
-            (
-                "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges",
-                15.,
-            ),
-            ("rage_gained_on_life_flask_use", 8.),
-            ("mana_recovery_from_flasks_also_recovers_life_%", 25.),
-        ],
-    ));
+    let charm_mods = [
+        ("charm_effect_+%", 20.),
+        (
+            "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges",
+            15.,
+        ),
+        ("rage_gained_on_life_flask_use", 8.),
+        ("mana_recovery_from_flasks_also_recovers_life_%", 25.),
+    ];
+    add_passives(&mut linked, "uses", &charm_mods);
     set_var(&mut linked, ScenarioVar::Rage, 28.);
     let projected = checked(data.eval(linked.clone(), &[CharmLifeRecovery, CharmManaRecovery]));
     let [slot1, slot6] =
@@ -3089,18 +3075,16 @@ Grants a Frenzy Charge on use"
     }
     let mut use_flask = b.clone();
     use_flask.skill_level = Some(level_20("AlchemistsBoonPlayer"));
-    use_flask.packets.push(passive_pkt(
-        "on_use",
-        &[
-            ("flasks_%_chance_to_not_consume_charges", 20.),
-            ("mana_recovery_from_flasks_also_recovers_life_%", 10.),
-            ("life_recovery_from_flasks_also_recovers_ward_%", 15.),
-            (
-                "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
-                100.,
-            ),
-        ],
-    ));
+    let on_use = [
+        ("flasks_%_chance_to_not_consume_charges", 20.),
+        ("mana_recovery_from_flasks_also_recovers_life_%", 10.),
+        ("life_recovery_from_flasks_also_recovers_ward_%", 15.),
+        (
+            "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+            100.,
+        ),
+    ];
+    add_passives(&mut use_flask, "on_use", &on_use);
     for (time, guard, share) in [(0., 341., 0.), (4., 0., 0.34)] {
         set_var(&mut use_flask, ScenarioVar::SecondsSinceManaFlaskUse, time);
         if time > 0. {
@@ -3148,7 +3132,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
     ];
     let import = |life: &str| {
         let mut b = data.gear(&[("Flask 1", life), ("Flask 2", MANA_FLASK)]);
-        b.packets.push(passive_pkt("reverie", &stats));
+        add_passives(&mut b, "reverie", &stats);
         b.scenario.base_resistance_penalty = 0.;
         activate(&mut b, ConditionKey::HasAllyInPresence);
         set_var(&mut b, ScenarioVar::SecondsSinceLifeFlaskUse, 0.);
@@ -3292,16 +3276,14 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
             add_stat(&mut b, effect, &key, 1.);
         }
     }
-    b.packets.push(passive_pkt(
-        "expiry",
-        &[
-            ("life_flask_effects_are_not_removed_at_full_life", 1.),
-            (
-                "gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength",
-                21.,
-            ),
-        ],
-    ));
+    let expiry_mods = [
+        ("life_flask_effects_are_not_removed_at_full_life", 1.),
+        (
+            "gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength",
+            21.,
+        ),
+    ];
+    add_passives(&mut b, "expiry", &expiry_mods);
     set_var(&mut b, ScenarioVar::Rage, 20.);
     for strength in [199., 200.] {
         let mut build = b.clone();
@@ -3399,9 +3381,7 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
 #[test]
 fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
     use pobr_core::ScenarioVar::{SecondsSinceManaFlaskUse, SkillLifeCost};
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let id = "Metadata/Items/Flasks/FourFlaskManaUnique1";
     let mut item = nonlocal_pkt(
         "bloodwell",
@@ -3445,9 +3425,7 @@ fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
 
 #[test]
 fn remnant_generation_is_not_an_attack_or_a_pickup() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let id = "MetaRemnantsOfKalguurPlayer";
     let mut b = BuildSpec {
         skill_quality: 20,
@@ -3602,10 +3580,11 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
         let sceptre =
             format!("Rarity: RARE\nTest\nOmen Sceptre\nSpirit: {spirit}\nImplicits: 0\n{roll}");
         let mut b = data.gear(&[(hand, &sceptre)]);
-        b.packets.push(passive_pkt(
+        add_passives(
+            &mut b,
             "other",
             &[("base_spirit", 100.), ("spirit_+%", 20.)],
-        ));
+        );
         let r = checked(data.eval(b, &[Spirit]));
         approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
     }
@@ -3674,19 +3653,17 @@ fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency()
 
 #[test]
 fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
-    let mut b = passive_build(
-        "groups",
-        &[
-            ("reservation_efficiency_+%_of_non_minion_skills", 10.),
-            ("reservation_efficiency_+%_of_minion_skills", 20.),
-            ("reservation_efficiency_+%_of_aura_skills", 30.),
-            ("reservation_efficiency_+%_of_herald_skills", 40.),
-            ("reservation_efficiency_+%_of_companion_skills", 50.),
-            ("reservation_efficiency_+%_of_meta_skills", 60.),
-            ("totem_reservation_efficiency_+%", 15.),
-            ("curse_aura_skills_reservation_efficiency_+%", 25.),
-        ],
-    );
+    let reservation_mods = [
+        ("reservation_efficiency_+%_of_non_minion_skills", 10.),
+        ("reservation_efficiency_+%_of_minion_skills", 20.),
+        ("reservation_efficiency_+%_of_aura_skills", 30.),
+        ("reservation_efficiency_+%_of_herald_skills", 40.),
+        ("reservation_efficiency_+%_of_companion_skills", 50.),
+        ("reservation_efficiency_+%_of_meta_skills", 60.),
+        ("totem_reservation_efficiency_+%", 15.),
+        ("curse_aura_skills_reservation_efficiency_+%", 25.),
+    ];
+    let mut b = passive_build("groups", &reservation_mods);
     for (types, efficiency) in [
         ("Minion", 120.),
         ("Companion Minion", 170.),
@@ -3715,9 +3692,7 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
         )
     };
     assert_values(b.clone(), [(LifeBeforeHit, 799.)]);
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     // Pack-backed groups replace precomputed percentages.
     let id = "GhostDancePlayer";
     b.active_buffs.push(level_20(id));
@@ -3789,9 +3764,7 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
 
 #[test]
 fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let curse = "TemporalChainsPlayer";
     let plating = "ScavengedPlatingPlayer";
     let ghost = "GhostDancePlayer";
@@ -3951,9 +3924,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
 
 #[test]
 fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let trinity = "TrinityPlayer";
     let mut b = lightning_bolt([trinity]);
     b.active_buff_qualities.push(level_20(trinity));
@@ -4077,9 +4048,7 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
 
 #[test]
 fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let weak = "ElementalWeaknessPlayer";
     let mut b = BuildSpec {
         active_buff_supports: buff_links(&[(weak, "SupportCursedGroundPlayer")]),
@@ -4132,9 +4101,7 @@ fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
 
 #[test]
 fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let (ice, storm, frost) = (
         "HeraldOfIcePlayer",
         "HeraldOfThunderPlayer",
@@ -4204,30 +4171,26 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
 
 #[test]
 fn charges_keep_their_type_source_and_recipient() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let (frenzy, drain) = ("CombatFrenzyPlayer", "ChargeRegulationPlayer");
     let barrier = "MagmaBarrierPlayer";
+    let charge_mods = [
+        ("chance_to_gain_1_more_frenzy_charge_%", 20.),
+        ("chance_to_gain_1_more_charge_%", 5.),
+        ("power_charge_duration_+%", 20.),
+        ("charge_skip_consume_chance_%", 10.),
+        ("add_power_charge_on_critical_strike_%", 40.),
+        ("chance_to_grant_power_charge_to_nearby_allies_on_hit_%", 8.),
+        (
+            "gain_a_power_charge_when_you_consume_an_elemental_infusion",
+            1.,
+        ),
+    ];
     let mut b = BuildSpec {
         active_buffs: [frenzy, drain, barrier].map(level_20).into(),
         active_buff_qualities: [frenzy, drain].map(level_20).into(),
         active_buff_supports: buff_links(&[(frenzy, "SupportChargeProfusionPlayerTwo")]),
-        ..passive_build(
-            "charges",
-            &[
-                ("chance_to_gain_1_more_frenzy_charge_%", 20.),
-                ("chance_to_gain_1_more_charge_%", 5.),
-                ("power_charge_duration_+%", 20.),
-                ("charge_skip_consume_chance_%", 10.),
-                ("add_power_charge_on_critical_strike_%", 40.),
-                ("chance_to_grant_power_charge_to_nearby_allies_on_hit_%", 8.),
-                (
-                    "gain_a_power_charge_when_you_consume_an_elemental_infusion",
-                    1.,
-                ),
-            ],
-        )
+        ..passive_build("charges", &charge_mods)
     };
     set_var(&mut b, ScenarioVar::PowerCharges, 3.);
     let eval = |b| eval_pack(&pack, b, &[ChargeGenChance, SkillDuration]);
@@ -4285,9 +4248,7 @@ fn charges_keep_their_type_source_and_recipient() {
 
 #[test]
 fn only_our_active_curse_prevents_enemy_shield_recharge() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let mut b = physical(100.);
     b.allocated_passives.push(59214);
     activate(&mut b, ConditionKey::EnemyCursed);
@@ -4302,13 +4263,18 @@ fn only_our_active_curse_prevents_enemy_shield_recharge() {
 
 #[test]
 fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let ghost = "GhostDancePlayer";
     let reservation = "BlinkReservationPlayer";
     let dancer = "WindDancerPlayer";
     let banner = "WarBannerPlayer";
+    let presence_mods = [
+        ("presence_area_+%", 20.),
+        ("unique_double_presence_radius", 1.),
+        ("self_elemental_status_duration_-%", 20.),
+        ("base_avoid_chill_%", 35.),
+        ("chill_effectiveness_on_self_+%", -25.),
+    ];
     let mut b = BuildSpec {
         active_buffs: [ghost, reservation, dancer, banner].map(level_20).into(),
         active_buff_qualities: vec![level_20(reservation)],
@@ -4324,16 +4290,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
             (dancer, "SupportMaimPlayer"),
             (banner, "SupportDaressosPassionPlayer"),
         ]),
-        ..passive_build(
-            "presence",
-            &[
-                ("presence_area_+%", 20.),
-                ("unique_double_presence_radius", 1.),
-                ("self_elemental_status_duration_-%", 20.),
-                ("base_avoid_chill_%", 35.),
-                ("chill_effectiveness_on_self_+%", -25.),
-            ],
-        )
+        ..passive_build("presence", &presence_mods)
     };
     activate(&mut b, ConditionKey::BannerPlanted);
     set_var(&mut b, ScenarioVar::WindDancerStacks, 2.);
@@ -4420,9 +4377,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
 #[test]
 fn timed_buffs_require_their_own_events_and_do_not_stack_with_forced_conditions() {
     use ScenarioVar::{KhatalStacks, SecondsSinceEnemyEnteredPresence};
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let ghost = "GhostDancePlayer";
     let mana = "ManaRemnantsPlayer";
     let mut b = BuildSpec {
@@ -4461,9 +4416,7 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
     use ScenarioVar::{
         SecondsSinceFreezingMarkActivated as Freeze, SecondsSinceVoltaicMarkActivated as Shock,
     };
-    let Some(pack) = load_pack() else {
-        return;
-    };
+    let Some(pack) = load_pack() else { return };
     let (ice, volt) = ("FreezingMarkPlayer", "VoltaicMarkPlayer");
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, ArmourBreakAmount]);
     let mut b = common::physical(100.);

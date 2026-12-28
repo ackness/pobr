@@ -74,8 +74,12 @@ pub fn skill(id: &str, level: u16) -> BuildSpec {
     }
 }
 
+pub fn add_passives(build: &mut BuildSpec, id: &str, stats: &[(&str, f64)]) {
+    build.packets.push(passive_pkt(id, stats));
+}
+
 pub fn add_stat(build: &mut BuildSpec, id: &str, stat: &str, value: f64) {
-    build.packets.push(passive_pkt(id, &[(stat, value)]));
+    add_passives(build, id, &[(stat, value)]);
 }
 
 pub fn link_buff(build: &mut BuildSpec, buff: &str, support: &str) {

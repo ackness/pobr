@@ -80,14 +80,12 @@ fn cold_ailments_use_distinct_damage_pools_and_only_one_copy_per_type() {
                 ("hit_damage_immobilisation_multiplier_+%", 20.),
             ],
         );
-        let r = assert_values(
-            b,
-            [
-                (MainHandAvgHit, 500.),
-                (FreezeBuildup, freeze * 1.2),
-                (FreezeDuration, 4. * 1.5 * 0.6),
-            ],
-        );
+        let expected = [
+            (MainHandAvgHit, 500.),
+            (FreezeBuildup, freeze * 1.2),
+            (FreezeDuration, 4. * 1.5 * 0.6),
+        ];
+        let r = assert_values(b, expected);
         approx(r.skill_use["freeze_buildup_hit"], freeze * 1.2);
         approx(r.skill_use["chill_magnitude_hit"], chill);
     }
@@ -109,23 +107,20 @@ fn cold_ailments_use_distinct_damage_pools_and_only_one_copy_per_type() {
 #[test]
 fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     use pobr_core::ConditionKey::*;
-    let mut b = spell_build(
-        &[Physical, Lightning],
-        100.,
-        &[
-            ("hit_damage_immobilisation_multiplier_+%", 20.),
-            ("hit_damage_stun_multiplier_+%", 30.),
-            ("hit_damage_pin_multiplier_+%", 10.),
-            ("hit_damage_freeze_multiplier_+%", 25.),
-            (
-                "hit_damage_electrocute_multiplier_+%_vs_shocked_enemies",
-                50.,
-            ),
-            ("electrocute_duration_+%", 20.),
-            ("pin_duration_+%", 50.),
-            ("electrocuted_enemy_damage_taken_+%", 20.),
-        ],
-    );
+    let buildup_and_duration = [
+        ("hit_damage_immobilisation_multiplier_+%", 20.),
+        ("hit_damage_stun_multiplier_+%", 30.),
+        ("hit_damage_pin_multiplier_+%", 10.),
+        ("hit_damage_freeze_multiplier_+%", 25.),
+        (
+            "hit_damage_electrocute_multiplier_+%_vs_shocked_enemies",
+            50.,
+        ),
+        ("electrocute_duration_+%", 20.),
+        ("pin_duration_+%", 50.),
+        ("electrocuted_enemy_damage_taken_+%", 20.),
+    ];
+    let mut b = spell_build(&[Physical, Lightning], 100., &buildup_and_duration);
     let keys = [StunBuildup, FreezeBuildup, SkillDuration, MainHandAvgHit];
     let run = |b| eval_build(b, &keys);
     let off = run(b.clone());
@@ -178,21 +173,19 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
 #[test]
 fn rage_uses_one_cap_and_culling_uses_the_actual_enemy_rarity() {
     use pobr_core::{ConditionKey::*, ScenarioVar::Rage};
-    let mut b = weapon_build(
-        100.,
-        &[
-            ("kill_enemy_on_hit_if_under_10%_life", 1.),
-            ("maximum_rage", 10.),
-            ("rage_decay_speed_+%", -20.),
-            ("rage_loss_delay_ms_+", 1000.),
-            ("rage_loss_delay_recovery_rate_+%", 100.),
-            ("stun_threshold_+%_per_rage", 2.),
-            (
-                "support_rage_attack_speed_+%_while_not_at_maximum_rage",
-                10.,
-            ),
-        ],
-    );
+    let rage_mods = [
+        ("kill_enemy_on_hit_if_under_10%_life", 1.),
+        ("maximum_rage", 10.),
+        ("rage_decay_speed_+%", -20.),
+        ("rage_loss_delay_ms_+", 1000.),
+        ("rage_loss_delay_recovery_rate_+%", 100.),
+        ("stun_threshold_+%_per_rage", 2.),
+        (
+            "support_rage_attack_speed_+%_while_not_at_maximum_rage",
+            10.,
+        ),
+    ];
+    let mut b = weapon_build(100., &rage_mods);
     for (rarity, threshold, rage, speed) in [(EnemyRare, 0.1, 41., 1.), (EnemyMagic, 0.2, 39., 1.1)]
     {
         b.scenario.conditions = [rarity].into();
@@ -268,18 +261,15 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
 
 #[test]
 fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
-    let mut b = spell_build(
-        &[Fire],
-        100.,
-        &[
-            ("ignite_shock_chill_duration_+%", -40.),
-            (
-                "unique_boots_secondary_ground_ignite_while_moving_base_fire_damage_%_of_life",
-                20.,
-            ),
-            ("cannot_use_charms", 1.),
-        ],
-    );
+    let duration_mods = [
+        ("ignite_shock_chill_duration_+%", -40.),
+        (
+            "unique_boots_secondary_ground_ignite_while_moving_base_fire_damage_%_of_life",
+            20.,
+        ),
+        ("cannot_use_charms", 1.),
+    ];
+    let mut b = spell_build(&[Fire], 100., &duration_mods);
     b.scenario.enemy_ailment_threshold = Some(1.);
     for (age, damage) in [(7.99, 40.), (8., 20.)] {
         set_var(
@@ -369,18 +359,15 @@ fn critical_magnitude_adds_to_the_same_ailment_only_on_critical_hits() {
         (50., 0., 500., 0.3),
         (100., 100., 1200., 0.6),
     ] {
-        let mut b = spell_build(
-            &[Fire, Lightning],
-            1000.,
-            &[
-                ("base_chance_to_ignite_%", 100.),
-                ("base_chance_to_shock_%", 100.),
-                ("ailment_effect_+%", inc),
-                ("critical_hit_damaging_ailment_effect_+%", 100.),
-                ("shock_effect_+%_with_critical_strikes", 50.),
-                ("non_damaging_ailment_effect_+%_with_critical_strikes", 50.),
-            ],
-        );
+        let ailment_chances = [
+            ("base_chance_to_ignite_%", 100.),
+            ("base_chance_to_shock_%", 100.),
+            ("ailment_effect_+%", inc),
+            ("critical_hit_damaging_ailment_effect_+%", 100.),
+            ("shock_effect_+%_with_critical_strikes", 50.),
+            ("non_damaging_ailment_effect_+%_with_critical_strikes", 50.),
+        ];
+        let mut b = spell_build(&[Fire, Lightning], 1000., &ailment_chances);
         let spell = b.spell_base.as_mut().unwrap();
         spell.base_crit_pct = crit;
         spell.base_cast_rate = 0.2;
@@ -397,15 +384,12 @@ fn critical_magnitude_adds_to_the_same_ailment_only_on_critical_hits() {
 
 #[test]
 fn ignite_scales_with_base_chance_effect_faster_burn_and_enemy_res() {
-    let mut b = spell_build(
-        &[Fire],
-        1000.,
-        &[
-            ("base_chance_to_ignite_%", 50.0),
-            ("base_ignite_effect_+%", 100.0),
-            ("faster_burn_%", 50.0),
-        ],
-    );
+    let ignite_mods = [
+        ("base_chance_to_ignite_%", 50.0),
+        ("base_ignite_effect_+%", 100.0),
+        ("faster_burn_%", 50.0),
+    ];
+    let mut b = spell_build(&[Fire], 1000., &ignite_mods);
     // 1000 * 0.20 * 2.0 (effect) * 1.5 (faster burn) * 0.5 (chance) = 300.0
     let boosted = eval_all(b.clone()).metrics;
     approx(boosted[&IgniteChance], 0.50);
@@ -425,13 +409,11 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
 
     // An on-hit roll can aggravate an existing bleed, not the new one.
     use pobr_core::ConditionKey::{BleedAggravated, EnemyMoving};
-    let mut bleed = weapon_build(
-        1000.,
-        &[
-            BLEED_ON_ATTACK,
-            ("base_aggravate_bleeding_on_attack_hit_chance_%", 100.),
-        ],
-    );
+    let aggravation = [
+        BLEED_ON_ATTACK,
+        ("base_aggravate_bleeding_on_attack_hit_chance_%", 100.),
+    ];
+    let mut bleed = weapon_build(1000., &aggravation);
     for (conditions, dps) in [
         (&[][..], 300.),
         (&[EnemyMoving], 600.),
@@ -444,14 +426,12 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         approx(r.metrics[&BleedDuration], 8.);
         approx(r.skill_use["aggravate_on_hit_pct"], 100.);
     }
-    let mut aged = weapon_build(
-        1000.,
-        &[
-            BLEED_ON_ATTACK,
-            ("aggravate_bleeding_older_than_ms_on_hit", 1000.),
-            ("base_aggravate_bleeding_when_inflicted_chance_%", 50.),
-        ],
-    );
+    let aggravation = [
+        BLEED_ON_ATTACK,
+        ("aggravate_bleeding_older_than_ms_on_hit", 1000.),
+        ("base_aggravate_bleeding_when_inflicted_chance_%", 50.),
+    ];
+    let mut aged = weapon_build(1000., &aggravation);
     for (age, chance) in [(1., None), (1.01, Some(&100.))] {
         set_var(&mut aged, pobr_core::ScenarioVar::EnemyBleedAge, age);
         let r = eval_all(aged.clone());
@@ -502,14 +482,12 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
 
 #[test]
 fn poison_sources_distinguish_hits_gas_and_spread() {
-    let b = weapon_build(
-        100.,
-        &[
-            ("global_bleed_on_hit", 1.),
-            ("global_poison_on_hit", 1.),
-            ("poisons_you_inflict_can_stack_infintely", 1.),
-        ],
-    );
+    let ailment_flags = [
+        ("global_bleed_on_hit", 1.),
+        ("global_poison_on_hit", 1.),
+        ("poisons_you_inflict_can_stack_infintely", 1.),
+    ];
+    let b = weapon_build(100., &ailment_flags);
     assert_values(b, [(BleedChance, 1.), (PoisonChance, 1.), (PoisonDps, 80.)]);
     let Some(pack) = load_pack() else { return };
     let part = |id, index, mods: &[(&str, f64)]| {
@@ -551,29 +529,25 @@ fn poison_sources_distinguish_hits_gas_and_spread() {
 #[test]
 fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
     use pobr_core::ScenarioVar::{PoisonStacksOnEnemy, PoisonStacksOnSelf};
-    let mut b = weapon_build(
-        100.,
-        &[
-            POISON_ON_HIT,
-            ("poison_reflected_to_self", 1.),
-            ("chaos_damage_resistance_%_per_poison_stack", 10.),
-            ("damage_+%_per_poison_up_to_75%", 30.),
-            ("movement_speed_+%_per_poison_up_to_50%", 20.),
-            ("self_poison_duration_+%", -25.),
-        ],
-    );
+    let reflected_poison = [
+        POISON_ON_HIT,
+        ("poison_reflected_to_self", 1.),
+        ("chaos_damage_resistance_%_per_poison_stack", 10.),
+        ("damage_+%_per_poison_up_to_75%", 30.),
+        ("movement_speed_+%_per_poison_up_to_50%", 20.),
+        ("self_poison_duration_+%", -25.),
+    ];
+    let mut b = weapon_build(100., &reflected_poison);
     b.scenario.enemy_resists[Chaos.idx()] = 50.;
     set_var(&mut b, PoisonStacksOnEnemy, 9.);
     for (count, hit, speed, taken) in [(0., 100., 100., 20.), (3., 175., 150., 24.5)] {
         set_var(&mut b, PoisonStacksOnSelf, count);
-        let r = assert_values(
-            b.clone(),
-            [
-                (MainHandAvgHit, hit),
-                (PoisonDps, hit * 0.1),
-                (MovementSpeed, speed),
-            ],
-        );
+        let expected = [
+            (MainHandAvgHit, hit),
+            (PoisonDps, hit * 0.1),
+            (MovementSpeed, speed),
+        ];
+        let r = assert_values(b.clone(), expected);
         approx(r.self_effects["poison"]["reflected_dps_per_stack"], taken);
         approx(r.self_effects["poison"]["reflected_duration_seconds"], 3.);
     }
@@ -627,15 +601,13 @@ fn current_actions_are_distinct_from_recent_actions() {
 #[test]
 fn self_curses_respect_magnitude_and_immunity() {
     for (immune, res, hit) in [(0., -22., 110.), (1., 0., 100.)] {
-        let b = weapon_build(
-            100.,
-            &[
-                ("you_are_cursed_with_despair", 1.),
-                ("curse_effect_on_self_+%", -25.),
-                ("damage_+%_per_active_curse_on_self", 10.),
-                ("immune_to_curses", immune),
-            ],
-        );
+        let curse_mods = [
+            ("you_are_cursed_with_despair", 1.),
+            ("curse_effect_on_self_+%", -25.),
+            ("damage_+%_per_active_curse_on_self", 10.),
+            ("immune_to_curses", immune),
+        ];
+        let b = weapon_build(100., &curse_mods);
         assert_values(b, [(ChaosRes, res), (MainHandAvgHit, hit)]);
     }
 }
@@ -644,15 +616,13 @@ fn self_curses_respect_magnitude_and_immunity() {
 fn curse_time_only_changes_slowed_recipients() {
     let Some(pack) = load_pack() else { return };
     let chains = "TemporalChainsPlayer";
-    let mut base = weapon_build(
-        100.,
-        &[
-            POISON_ON_HIT,
-            ("poison_reflected_to_self", 1.),
-            ("base_elemental_status_ailment_duration_+%", 25.),
-            ("enemies_chaos_resistance_%_while_cursed", -3.),
-        ],
-    );
+    let ailment_mods = [
+        POISON_ON_HIT,
+        ("poison_reflected_to_self", 1.),
+        ("base_elemental_status_ailment_duration_+%", 25.),
+        ("enemies_chaos_resistance_%_while_cursed", -3.),
+    ];
+    let mut base = weapon_build(100., &ailment_mods);
     base.active_buffs = vec![level_20("ElementalWeaknessPlayer"), level_20(chains)];
     let overrides = [
         ("number_of_additional_curses_allowed", 1.),
