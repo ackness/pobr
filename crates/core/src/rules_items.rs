@@ -56,6 +56,7 @@ pub(crate) fn percent(stat: SR) -> Tag {
 // Pair aggregation with the usual native unit. Keep exceptional units explicit.
 pub(crate) const INC: (M, U) = (M::Inc, U::PercentPoints);
 pub(crate) const MORE: (M, U) = (M::More, U::PercentPoints);
+pub(crate) const OVERRIDE_PCT: (M, U) = (M::Override, U::PercentPoints);
 pub(crate) const PERCENT: (M, U) = (M::Base, U::PercentPoints);
 pub(crate) const FLAT: (M, U) = (M::Base, U::Flat);
 pub(crate) const FLAG: (M, U) = (M::Flag, U::Flat);
@@ -242,7 +243,8 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("damage_taken_goes_to_life_mana_es_over_4_seconds_%", K::LifeRecoup, PERCENT, TM::NONE),
         ("deflected_hit_damage_taken_%_recouped_as_life", K::LifeRecoup, PERCENT, TM::PHYS),
         ("base_self_critical_strike_multiplier_-%", K::CritDamageReduction, PERCENT, TM::NONE),
-        ("defend_with_%_armour_against_critical_strikes", K::CritDamageReduction, PERCENT, TM::NONE),
+        ("defend_with_%_armour_against_critical_strikes", K::ArmourDefendPct, OVERRIDE_PCT, TM::CRITICAL),
+        ("defend_with_%_armour_against_ranged_attacks", K::ArmourDefendPct, OVERRIDE_PCT, TM::ATTACK | TM::PROJECTILE),
         ("stun_threshold_+", K::StunThreshold, FLAT, TM::NONE),
         ("stun_threshold_+%", K::StunThreshold, INC, TM::NONE),
         ("ailment_threshold_+", K::AilmentThreshold, FLAT, TM::NONE),
@@ -253,7 +255,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("cannot_be_light_stunned", K::Flag(F::CannotBeLightStunned), FLAG, TM::NONE),
         ("chaos_damage_taken_over_time_+%", K::DamageTaken, INC, TM::CHAOS | TM::DOT),
         ("curse_effect_on_self_+%", K::CurseEffectOnSelf, INC, TM::NONE),
-        ("base_enemy_critical_strike_chance_+%_against_self", K::CritDamageReduction, PERCENT, TM::NONE),
+        ("base_enemy_critical_strike_chance_+%_against_self", K::EnemyCritChance, INC, TM::NONE),
         ("life_lost_%_per_minute_nonlethal", K::LifeRegenPct, (M::Base, U::NegatedPercent), TM::NONE),
         ("oracle_maximum_life_+%_final", K::Life, MORE, TM::NONE),
         ("oracle_maximum_mana_+%_final", K::Mana, MORE, TM::NONE),
@@ -334,7 +336,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("attack_speed_+%", K::Speed, INC, TM::ATTACK),
         ("critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
         ("additional_base_critical_strike_chance", K::BaseCritChance, PERMYRIAD, TM::NONE),
-        ("attack_crit_chance_override_%", K::BaseCritChance, (M::Override, U::PercentPoints), TM::ATTACK),
+        ("attack_crit_chance_override_%", K::BaseCritChance, OVERRIDE_PCT, TM::ATTACK),
         ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance, PERMYRIAD, TM::SPELL),
         ("accuracy_rating", K::Accuracy, FLAT, TM::NONE),
         ("accuracy_range_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),

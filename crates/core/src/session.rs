@@ -660,11 +660,7 @@ define_metrics!(
     AilmentThreshold = out.survival.ailment_threshold,
     FreezeThreshold = out.survival.freeze_threshold,
     MaxRage = out.snapshot.max_rage,
-    CritDamageReduction = if player.flag(crate::FlagId::NoExtraCritDamageTaken, T::NONE) {
-        100.
-    } else {
-        pct(K::CritDamageReduction, T::NONE)
-    },
+    CritDamageReduction = 100. * (1. - player.incoming_crit_bonus_mult()),
     LifeRecoup = amount(K::LifeRecoup, T::PHYS),
     ManaRecoup = amount(K::ManaRecoup, T::NONE),
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),

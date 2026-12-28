@@ -462,6 +462,67 @@ fn avoiding_stuns_does_not_change_the_damage_threshold() {
 }
 
 #[test]
+fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
+    use pobr_core::ScenarioVar::IncomingCritBonus;
+    let mut b = passive_build(
+        "armour",
+        &[
+            ("defend_with_%_armour_against_critical_strikes", 200.),
+            ("defend_with_%_armour_against_ranged_attacks", 120.),
+            ("base_self_critical_strike_multiplier_-%", 50.),
+            ("base_enemy_critical_strike_chance_+%_against_self", 30.),
+        ],
+    );
+    b.base_armour = 10_000.;
+    b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    let run = |b| eval_build(b, &[Armour, CritDamageReduction, Ehp, FireMaxHit]);
+    for (projectile, bonus, armour, multiplier) in [
+        (false, None, 10_000., 1.),
+        (true, None, 12_000., 1.),
+        (false, Some(0.), 20_000., 1.),
+        (false, Some(100.), 20_000., 1.5),
+    ] {
+        let mut state = b.clone();
+        if projectile {
+            activate(&mut state, ConditionKey::IncomingProjectileAttack);
+        }
+        if let Some(value) = bonus {
+            set_var(&mut state, IncomingCritBonus, value);
+        }
+        let r = checked(run(state));
+        approx(r.metrics[&Armour], armour);
+        approx(r.metrics[&CritDamageReduction], 50.);
+        approx(r.skill_use["enemy_crit_chance_mult"], 130.);
+        approx(r.metrics[&FireMaxHit], 1000. / multiplier);
+        let hit = 1000. * multiplier;
+        approx(
+            r.metrics[&Ehp],
+            1000. * (1. + armour / (10. * hit)) / multiplier,
+        );
+    }
+    set_var(&mut b, IncomingCritBonus, -1.);
+    assert_reason(&run(b.clone()), "invalid_event_input");
+    set_var(&mut b, IncomingCritBonus, 100.);
+    let mut both = b.clone();
+    activate(&mut both, ConditionKey::IncomingProjectileAttack);
+    for _ in 0..2 {
+        let r = run(both.clone());
+        assert_reason(&r, "unverified_armour_overlap");
+        approx(r.metrics[&Armour], 20_000.);
+        both.packets[0].slots.reverse();
+    }
+    add_stat(
+        &mut b,
+        "safe",
+        "self_take_no_extra_damage_from_critical_strikes",
+        1.,
+    );
+    let r = checked(run(b));
+    approx(r.metrics[&CritDamageReduction], 100.);
+    approx(r.metrics[&Ehp], 3000.);
+}
+
+#[test]
 fn defence_conditions_use_current_es_and_the_final_life_pool() {
     let mut b = passive_build(
         "shield",

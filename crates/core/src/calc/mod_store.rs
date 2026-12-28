@@ -894,6 +894,44 @@ impl<'a> ModView<'a> {
         self.for_skill(&EMPTY)
     }
 
+    pub(crate) fn incoming_crit_bonus_mult(self) -> f64 {
+        if self.flag(FlagId::NoExtraCritDamageTaken, TagMask::NONE) {
+            return 0.;
+        }
+        (1. - self.base(ModKey::CritDamageReduction, TagMask::NONE) / 100.).max(0.)
+    }
+
+    pub(super) fn defence_armour(self, ctx: TagMask, gate: &mut crate::CoverageGate) -> (f64, f64) {
+        use crate::resolve::UnsupLog;
+        let double = if self.flag(FlagId::DefendWithDoubleArmour, ctx) {
+            1.
+        } else {
+            (self.base(ModKey::DoubleArmourChance, ctx) / 100.).clamp(0., 1.)
+        };
+        let mut best = None::<f64>;
+        let mut overlap = false;
+        let factors = self
+            .entries(ModKey::ArmourDefendPct, ctx)
+            .filter_map(|m| self.entry_value(m))
+            .map(|pct| pct / 100.);
+        for value in factors {
+            overlap |= best.is_some_and(|previous| previous != value);
+            best = Some(best.map_or(value, |n| n.max(value)));
+        }
+        // Absolute defence values describe the same hit. Preview the strongest,
+        // but do not certify a stacking rule the client text doesn't specify.
+        if overlap || double > 0. && best.is_some_and(|v| v != 2.) {
+            gate.unsupported
+                .log0("defence", "armour", "unverified_armour_overlap");
+        }
+        let factor = best.unwrap_or(1.).max(0.);
+        if double == 1. {
+            (factor.max(2.), 0.)
+        } else {
+            (factor, double)
+        }
+    }
+
     pub(crate) fn incoming_mult(self, ctx: TagMask) -> f64 {
         let scale = self.mult(ModKey::DamageTaken, ctx);
         if self.flag(FlagId::RunicInflux, TagMask::NONE) {

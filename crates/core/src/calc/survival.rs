@@ -403,14 +403,23 @@ pub(super) fn evaluate_survival(
             (v_def.eval(K::Evasion, none, build.base_evasion) + eva_b).max(0.0),
         )
     };
-    let double = if v_def.flag(F::DefendWithDoubleArmour, none) {
-        1.
-    } else {
-        (v_def.base(K::DoubleArmourChance, none) / 100.).clamp(0., 1.)
-    };
-    let defend = v_def.agg(K::ArmourDefendPct, none).3.unwrap_or(100.);
-    let armour = armour_raw * (defend.max(0.) / 100.) * if double == 1. { 2. } else { 1. };
-    (snap.armour, snap.evasion) = (armour, evasion);
+    let mut incoming_tags = none;
+    if snap.has_cond(ConditionKey::IncomingProjectileAttack) {
+        incoming_tags |= TM::PROJECTILE | TM::ATTACK;
+    }
+    let mut crit = 1.;
+    if let Some(&bonus) = snap.vars.get(&crate::ScenarioVar::IncomingCritBonus) {
+        if bonus.is_finite() && bonus >= 0. {
+            incoming_tags |= TM::CRITICAL;
+            crit += bonus / 100. * v_def.incoming_crit_bonus_mult();
+        } else {
+            gate.unsupported
+                .log0("scenario", "incoming_crit_bonus", "invalid_event_input");
+        }
+    }
+    let (defend, double) = v_def.defence_armour(incoming_tags, gate);
+    let armour = armour_raw * defend;
+    (snap.armour, snap.evasion) = (armour_raw, evasion);
 
     // Upfront costs depend on settled pools and feed both flasks and hit damage.
     if let Some(costs) = &build.skill_costs {
@@ -583,7 +592,7 @@ pub(super) fn evaluate_survival(
     });
     let enemy = mods.view(TargetSel::Enemy, &snap);
     let enemy_conv = enemy.conversions(none, false);
-    let dealt = enemy.mult(K::Damage, none).max(0.);
+    let dealt = enemy.mult(K::Damage, none).max(0.) * crit;
     let incoming = |base: [f64; 5]| {
         enemy_conv
             .as_ref()
@@ -753,7 +762,7 @@ pub(super) fn evaluate_survival(
     };
     let deflect_ev_pct = v.eval(K::DeflectionFromEvasion, none, 0.0).max(0.0);
     let deflect_arm_pct = v.eval(K::DeflectionFromArmour, none, 0.0).max(0.0);
-    let deflect_rating = evasion * deflect_ev_pct / 100.0 + armour * deflect_arm_pct / 100.0;
+    let deflect_rating = evasion * deflect_ev_pct / 100.0 + armour_raw * deflect_arm_pct / 100.0;
     let deflect_red = (0.40 + v.eval(K::DeflectedDamagePct, none, 0.0) / 100.0).clamp(0.0, 0.90);
     let block_dmg_taken = (v.eval(K::BlockDamageTakenPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let deflect_mult = eff_enemy_acc
@@ -777,8 +786,8 @@ pub(super) fn evaluate_survival(
         let incoming = incoming(dmg);
         let (mut nc, mut ch) = split_hit(incoming, 1.);
         // Average post-mitigation hits, not armour. Max-hit remains a guaranteed threshold.
-        if double > 0. && double < 1. {
-            let (nc2, ch2) = split_hit(incoming, 2.);
+        if double > 0. && defend > 0. && defend < 2. {
+            let (nc2, ch2) = split_hit(incoming, 2. / defend);
             nc += (nc2 - nc) * double;
             ch += (ch2 - ch) * double;
         }

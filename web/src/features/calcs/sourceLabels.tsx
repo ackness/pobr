@@ -33,6 +33,7 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   unmodeled_alternate_tree: ["Jewel changes to the passive tree are not simulated", "尚未模拟该珠宝对天赋树的改写", "尚未模擬此珠寶對天賦樹的改寫"],
   unmodeled_nightguard_mana_order: ["Nightguard excluded when mana also takes damage before life", "魔力先于生命承伤时，暂不计入夜卫防护", "魔力先於生命承受傷害時，暫不計入夜禦防護"],
   invalid_event_input: ["Invalid event amount or elapsed time", "事件数值或经过的时间无效", "事件數值或經過的時間無效"],
+  unverified_armour_overlap: ["Multiple armour defence values apply. Preview uses the highest.", "多种护甲防御比例同时生效，暂按最高值预览", "多種護甲防禦比例同時生效，暫以最高值預覽"],
   unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
   unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
   ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],

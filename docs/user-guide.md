@@ -213,6 +213,8 @@ Wildwood Empowerment grants each distinct passive bonus once. Unique charms and 
 
 Enter **Incoming hit before mitigation** by damage type under **Config → Inspect Enemy Stats**. EHP and maximum hit apply enemy damage modifiers and extra damage within Presence before your mitigation. Extra damage counts once. Chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.
 
+Enter the incoming damage before the critical bonus. Leave **Incoming critical damage bonus** blank for an ordinary hit. Entering zero still tests defences against critical hits. Select **Incoming hit is a projectile attack** for attacks only. When different armour defence percentages apply to the same hit, the preview uses the highest and reports the unverified overlap.
+
 For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
 
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.

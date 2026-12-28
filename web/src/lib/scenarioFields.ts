@@ -111,6 +111,7 @@ const combat = {
 } satisfies Record<string, Labels>;
 
 const enemy = {
+  incoming_projectile_attack: ["Incoming hit is a projectile attack", "受到的是投射物攻击", "受到的是投射物攻擊"],
   enemy_magic: ["Magic enemy", "魔法敌人", "魔法敵人"],
   enemy_rare: ["Rare enemy", "稀有敌人", "稀有敵人"],
   enemy_rare_or_unique: ["Enemy Rare / Unique", "稀有/传奇敌人", "稀有/傳奇敵人"],
@@ -260,6 +261,7 @@ const variables = {
   enemy_bleed_age: ["Age of existing bleed (s)", "敌人已有流血的经过时间（秒）", "敵人現有流血的經過時間（秒）"],
   blocks_last_ten_seconds: ["Blocks in the last 10 s", "过去 10 秒格挡次数", "過去 10 秒格擋次數"],
   damage_blocked: ["Damage prevented by the last block", "上次格挡阻止的伤害", "上次格擋阻止的傷害", observed],
+  incoming_crit_bonus: ["Incoming critical damage bonus (%, blank for a normal hit)", "受到的暴击伤害加成（%，普通击中留空）", "受到的暴擊傷害加成（%，一般擊中留空）", observed],
   seconds_since_block: ["Seconds since last block", "距上次格挡的秒数", "距上次格擋的秒數"],
   seconds_since_enemy_entered_presence: [
     "Since enemy entered your presence (s)",
