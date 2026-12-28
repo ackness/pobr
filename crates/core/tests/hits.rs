@@ -3871,6 +3871,65 @@ fn blind_on_hit_does_not_grant_stolen_sight_until_a_blinded_enemy_is_nearby() {
 }
 
 #[test]
+fn shocking_this_target_applies_blind_for_its_own_duration() {
+    let mut b = physical_with(
+        100.,
+        "blind",
+        &[
+            ("blind_on_shock_inflicted", 1.),
+            ("blind_duration_+%", 25.),
+            ("mana_regeneration_rate_+%_if_enemy_shocked_recently", 100.),
+            ("enemies_you_blind_have_critical_strike_chance_+%", -30.),
+        ],
+    );
+    let run = |b: &BuildSpec| {
+        let r = eval_build(b.clone(), &[BlindChance, ManaRegen]);
+        assert_complete(&r);
+        approx(r.skill_use["blind_on_shock_seconds"], 5.);
+        approx(r.metrics[&BlindChance], 0.);
+        r
+    };
+    b.scenario.conditions.extend([
+        ConditionKey::EnemyShocked,
+        ConditionKey::ShockedEnemyRecently,
+    ]);
+    assert!(!run(&b).skill_use.contains_key("enemy_crit_chance_mult"));
+    b.scenario.conditions.clear();
+    for (age, active) in [(0., true), (4.99, true), (5., false)] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceShockingTarget, age);
+        let r = run(&b);
+        approx(r.metrics[&ManaRegen], if age < 4. { 24. } else { 12. });
+        assert_eq!(
+            r.skill_use.get("enemy_crit_chance_mult").copied(),
+            active.then_some(70.)
+        );
+    }
+}
+
+#[test]
+fn apex_applies_slow_potency_and_rarity_once_within_presence() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = passive_build("slow", &[("base_debuff_slow_magnitude_+%", 20.)]);
+    b.allocated_passives.push(49049);
+    for (distance, rarity, slow) in [
+        (40., None, 24.),
+        (41., None, 0.),
+        (12., Some(ConditionKey::EnemyRare), 16.8),
+        (30., Some(ConditionKey::EnemyUnique), 12.),
+    ] {
+        b.scenario.enemy_distance = Some(distance);
+        b.scenario.conditions = rarity.into_iter().collect();
+        let r = eval_pack(&pack, b.clone(), &[SlowPotency]);
+        assert_complete(&r);
+        approx(r.metrics[&SlowPotency], 120.);
+        approx(r.skill_use["presence_slow_pct"], slow);
+        assert!(!r.skill_use.contains_key("hinder_slow_pct"));
+    }
+}
+
+#[test]
 fn target_debuffs_start_after_the_event_and_use_independent_durations() {
     use {ConditionKey as C, ScenarioVar as V};
     let stats = [

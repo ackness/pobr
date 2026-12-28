@@ -470,6 +470,7 @@ pub enum ScenarioVar {
     SecondsSinceMarkActivation,
     SecondsSinceHitOnTarget,
     SecondsSinceBlindingTarget,
+    SecondsSinceShockingTarget,
     SecondsSinceImmobilisingTarget,
     SecondsSinceStealthBroken,
     SecondsSinceGlorySkill,
@@ -835,6 +836,7 @@ pub enum FlagId {
     Conduit,
     ChargeCycle,
     LoseRageAtMaximum,
+    BlindOnShock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1141,6 +1143,7 @@ pub enum ModKey {
     ArmourBreakDuration,
     SlowPotency,
     HinderMagnitude,
+    PresenceSlow,
     OnHitChance,
     KnockbackDistance,
     KnockbackLimit,

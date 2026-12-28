@@ -65,6 +65,7 @@ export const SCENARIO_VARS = [
   "seconds_since_mark_activation",
   "seconds_since_hit_on_target",
   "seconds_since_blinding_target",
+  "seconds_since_shocking_target",
   "seconds_since_immobilising_target",
   "seconds_since_stealth_broken",
   "seconds_since_glory_skill",

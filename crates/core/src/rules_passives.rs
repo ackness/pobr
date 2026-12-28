@@ -165,6 +165,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("impale_magnitude_+%", K::Unmodeled, INC, TM::PHYS),
         ("blind_effect_+%", K::BlindEffect, INC, TM::BLIND),
         ("blind_duration_+%", K::BuffDuration, INC, TM::BLIND),
+        ("blind_on_shock_inflicted", K::Flag(F::BlindOnShock), FLAG, TM::NONE),
+        ("ascendancy_chronomancer_apex_of_the_moment_base_slow_aura_value", K::PresenceSlow, (M::Base, U::NegatedPercent), TM::NONE),
         ("abyssal_wasting_effect_+%", K::BuffEffect, INC, TM::WASTING),
         ("base_debuff_slow_magnitude_+%", K::SlowPotency, INC, TM::NONE),
         // Defences, thresholds, deflection, block, recovery, flasks, reservation, costs (Family 3)

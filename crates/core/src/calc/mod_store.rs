@@ -432,6 +432,8 @@ impl StatSnapshot {
                         >= (5.0 + self.surrounded_offset).max(1.0)
             }
             C::HasCharge => V::CHARGES.into_iter().any(|v| self.var(v) >= 1.),
+            // A shock on this target proves a recent shock. Other targets can also qualify.
+            C::ShockedEnemyRecently => has(cond) || self.within(V::SecondsSinceShockingTarget, 4.),
             C::HasRage => self
                 .vars
                 .get(&ScenarioVar::Rage)

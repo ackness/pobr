@@ -583,6 +583,7 @@ export const messages = {
   "var.skill_life_cost": ["Upfront skill life cost", "技能预付生命消耗", "技能預付生命消耗"],
   "var.seconds_since_hit_on_target": ["Since your last hit on this target (s)", "你上次击中该目标后（秒）", "你上次擊中該目標後（秒）"],
   "var.seconds_since_blinding_target": ["Since you blinded this target (s)", "你使该目标致盲后（秒）", "你使該目標致盲後（秒）"],
+  "var.seconds_since_shocking_target": ["Since you shocked this target (s)", "你使该目标感电后（秒）", "你使該目標感電後（秒）"],
   "var.mountain_teachings": ["Mountain’s Teachings stacks", "山之教诲层数", "山嶺教誨層數"],
   "var.seconds_since_mountain_teaching": ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   "var.seconds_since_immobilising_target": ["Since you immobilised this target (s)", "你定身该目标后（秒）", "你定身該目標後（秒）"],
@@ -1823,6 +1824,8 @@ export const messages = {
   "local.hinder_on_hit_pct": ["Hinder chance on hit", "击中缓速几率", "擊中阻礙機率"],
   "local.hinder_duration_seconds": ["Hinder duration (s)", "缓速持续时间（秒）", "阻礙持續時間（秒）"],
   "local.blind_duration_seconds": ["Blind duration (s)", "致盲持续时间（秒）", "致盲持續時間（秒）"],
+  "local.blind_on_shock_seconds": ["Blind duration on Shock (s)", "感电时致盲的持续时间（秒）", "感電時致盲的持續時間（秒）"],
+  "local.presence_slow_pct": ["Slow from Presence", "存在范围内的减速幅度", "存在範圍內的緩速幅度"],
   "local.cast_time_seconds": ["Cast time (s)", "施法时间（秒）", "施放時間（秒）"],
   "local.slow_magnitude_pct": [
     "Slow before enemy modifiers",

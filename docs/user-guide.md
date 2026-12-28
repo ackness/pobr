@@ -117,6 +117,8 @@ Use **Ally in your Presence** for an allied target in range. **Companion in your
 
 In **Config**, leave an elapsed time blank until the event occurs. Enter `0` for an event now. With Abyssal Wasting on hit, leave **Since your last hit on this target** blank to inspect the first hit. Enter a value under six seconds for a subsequent hit. Blind affects both the enemy’s accuracy and its evasion.
 
+For Blind on Shock, enter **Since you shocked this target (s)**. An existing Shock could have come from another player. Blind uses its own duration even after Shock expires. **Slow from Presence** shows Apex of the Moment after distance, slow magnitude and enemy rarity are applied.
+
 Enter elapsed seconds in **Config** when you know when an event last happened. This overrides its **Recently** checkbox. The four-second window ends at 4.0 seconds. A longer eight-second bonus can still apply. Mark **Shocked an enemy recently** only for your own shock. The enemy’s current ailments can come from other sources. **Missing energy shield (%)** controls conditions that check remaining shield.
 
 Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.

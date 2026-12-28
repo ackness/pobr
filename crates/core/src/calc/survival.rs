@@ -1,6 +1,8 @@
 //! Stage 2 survival & defence calculations (runs BEFORE offence so `StatSnapshot` feeds
 //! `PerStat` / `InvPerStat` / `StatThresh` offence & exposure scaling in one immutable pass).
 
+mod enemy;
+
 use crate::resolve::UnsupLog;
 use crate::rules::{ConditionKey, FlagId, ModKey, TagMask, TargetSel};
 use crate::types::{DamageType, SlotKind};
@@ -210,7 +212,7 @@ pub(super) fn evaluate_survival(
     if immune || despair && snap.var(curses) < 1. {
         snap.vars.insert(curses, f64::from(despair));
     }
-    settle_enemy(&mut snap, mods, build.can_hit());
+    enemy::settle(&mut snap, mods, build.can_hit());
     let v0 = mods.view(TargetSel::Player, &snap);
     let [
         has_ci,
@@ -891,156 +893,4 @@ pub(super) fn evaluate_survival(
         snap,
         uses.reports,
     )
-}
-
-// A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
-fn settle_enemy(snap: &mut StatSnapshot, mods: &super::mod_store::ModStore, can_hit: bool) {
-    use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
-    // Slowing a target's timers by 75% quadruples elapsed duration.
-    snap.debuff_duration = mods
-        .view(TargetSel::Enemy, snap)
-        .mult(K::EnemyExpiry, T::NONE)
-        .max(0.25)
-        .recip();
-    let p = mods.view(TargetSel::Player, snap);
-    let limit = crate::resolve::curse_limit(
-        p.base(K::CurseLimit, T::CURSE),
-        p.flag(F::HexMaster, T::NONE),
-    );
-    if snap.has_cond(C::EnemyArmourBroken) {
-        let types = [T::FIRE, T::COLD, T::LIGHTNING, T::CHAOS]
-            .into_iter()
-            .filter(|&t| p.flag(F::BrokenArmourHits, t))
-            .fold(T::PHYS, T::union);
-        let effect = p.mult(K::BrokenArmourEffect, T::NONE);
-        let sunder = if snap.has_cond(C::EnemyArmourSundered) {
-            p.base(K::BrokenArmourEffect, T::NONE).max(25.)
-        } else {
-            0.
-        };
-        snap.broken_hits = (types, (25. * effect).floor() + (sunder * effect).floor());
-    }
-    let p = mods.view(TargetSel::Player, snap);
-    let collect = p.flag(F::CollectOnStealthBreak, T::NONE);
-    let radius = super::area_radius(40., p.presence_area());
-    let wasting = p.flag(F::WastingOnHit, T::NONE);
-    let penalty = 50. * p.mult(K::BuffEffect, T::WASTING).max(0.);
-    let wasting_time = 6. * snap.debuff_duration;
-    let active = wasting && snap.within(V::SecondsSinceHitOnTarget, wasting_time);
-    // Undistanced encounters use the in-Presence target. Distance overrides that assumption.
-    snap.set_condition(
-        C::EnemyInPresence,
-        snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
-    );
-    if active {
-        snap.conditions.insert(C::EnemyWasting);
-    }
-    if snap.var(V::WitheredStacks) == 0.
-        && mods
-            .view(TargetSel::Player, snap)
-            .flag(F::WitherOnEntry, T::NONE)
-    {
-        snap.vars.insert(V::WitheredStacks, 1.);
-    }
-    let p = mods.view(TargetSel::Player, snap);
-    let blind = 4. * p.mult(K::BuffDuration, T::BLIND) * snap.debuff_duration;
-    let hinder = if snap.has_cond(C::EnemyHindered) || p.flag(F::EnemyHindered, T::NONE) {
-        30.
-    } else {
-        p.base(K::HinderMagnitude, T::NONE)
-    } * p.mult(K::SlowPotency, T::HINDER)
-        * super::enemy_debuff_mult(&snap.conditions);
-    let guaranteed =
-        |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
-    let exposure =
-        p.flag(F::NearbyExposure, T::NONE) || guaranteed(T::EXPOSURE, 4. * snap.debuff_duration);
-    let blind_clock = V::SecondsSinceBlindingTarget;
-    for (state, granted) in [
-        (
-            C::EnemyBlinded,
-            p.flag(F::EnemyBlinded, T::NONE)
-                || snap.within(blind_clock, blind)
-                || !snap.vars.contains_key(&blind_clock) && guaranteed(T::BLIND, blind),
-        ),
-        (
-            C::EnemyDebilitated,
-            guaranteed(T::DEBILITATE, snap.debuff_duration)
-                || p.flag(F::WarcryDebilitate, T::NONE)
-                    && snap.within(V::SecondsSinceWarcryHit, snap.debuff_duration),
-        ),
-        (C::EnemyLowLife, p.flag(F::EnemyCountsAsLowLife, T::NONE)),
-        (C::EnemyHindered, hinder > 0.),
-        (C::EnemyIntimidated, p.flag(F::Intimidate, T::NONE)),
-    ] {
-        if granted {
-            snap.conditions.insert(state);
-        }
-    }
-    snap.global_exposure = exposure;
-    let p = mods.view(TargetSel::Player, snap);
-    let regen = p.mult_with_inc(
-        K::EnemyLifeRegen,
-        T::NONE,
-        if active { -penalty } else { 0. },
-    );
-    let crit = p.mult(K::EnemyCritChance, T::NONE);
-    let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
-    let no_recharge = p.flag(F::EnemyCannotRechargeEs, T::NONE);
-    let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
-    let blind_effect = p.mult(K::BlindEffect, T::BLIND);
-    let stacks = snap.var(V::WitheredStacks);
-    if stacks > 0. {
-        let hits = [T::CHAOS, T::FIRE]
-            .into_iter()
-            .filter(|&t| p.flag(F::WitheredHits, t))
-            .fold(T::NONE, T::union);
-        snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
-        snap.withered_hits = hits;
-    }
-    if snap.has_cond(C::EnemyBlinded) {
-        snap.blind_penalty = (0.20 * blind_effect).clamp(0., 0.80);
-        if snap.has_cond(C::EnemyInPresence) && snap.var(V::BlindedEnemiesInPresence) < 1. {
-            snap.vars.insert(V::BlindedEnemiesInPresence, 1.);
-        }
-    }
-    if snap.var(V::BlindedEnemiesInPresence) >= 1. {
-        snap.stolen_sight = blind_effect;
-    }
-    if snap.has_cond(C::EnemyIntimidated) {
-        snap.intimidate_pct = intimidate;
-    }
-    let row = &mut snap.skill_use;
-    if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
-        row.insert("curse_limit".into(), limit as f64);
-    }
-    if collect {
-        row.insert("stealth_pickup_radius_m".into(), radius);
-    }
-    if snap.enemy_distance.is_some() || radius != 4. {
-        row.insert("presence_radius_m".into(), radius);
-    }
-    if hinder > 0. {
-        row.insert("hinder_slow_pct".into(), hinder);
-    }
-    if wasting {
-        row.insert("abyssal_wasting_seconds".into(), wasting_time);
-        row.insert("abyssal_wasting_regen_reduction_pct".into(), penalty);
-    }
-    if cannot_inflict {
-        row.insert("enemy_cannot_inflict_elemental_ailments".into(), 1.);
-    }
-    if no_recharge {
-        row.insert("enemy_es_recharge_mult".into(), 0.);
-    }
-    if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
-        row.insert("blind_duration_seconds".into(), blind);
-    }
-    for (name, multiplier) in [
-        ("enemy_life_regen_mult", regen),
-        ("enemy_crit_chance_mult", crit),
-    ] {
-        if multiplier != 1. {
-            row.insert(name.into(), 100. * multiplier.max(0.));
-        }
-    }
 }
