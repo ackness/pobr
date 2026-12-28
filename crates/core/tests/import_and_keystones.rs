@@ -2763,6 +2763,35 @@ fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
 }
 
 #[test]
+fn granted_slots_follow_passive_changes_and_survive_export() {
+    use BuildPatch::{AllocatePassive as Add, DeallocatePassive as Remove};
+    let Some(data) = imports() else { return };
+    let coin = "Prospero's Coin";
+    let items = gear_xml(&[
+        ("Ring 3", &life_roll("Ring", "Gold Ring", 20)),
+        ("Prospero's Coin 1", &life_roll("One", coin, 7)),
+        ("Prospero's Coin 2", &life_roll("Two", coin, 9)),
+    ]);
+    let xml = build_xml(80, "Shadow", &[EMPTY_TREE, &items]);
+    let (b, restored) = data.round_trip(&encode_pob_xml(&xml));
+    assert_eq!(restored.meta.unwrap().slot_item_ids.len(), 3);
+    for build in [b, restored.build] {
+        let mut session = data.session(build);
+        let life = |s: &Session| checked(s.eval(&[MaxLife])).metrics[&MaxLife];
+        let base = life(&session);
+        for (patch, bonus) in [
+            (Add { graph_id: 1053 }, 16.),
+            (Add { graph_id: 34785 }, 36.),
+            (Remove { graph_id: 1053 }, 20.),
+            (Remove { graph_id: 34785 }, 0.),
+        ] {
+            session.apply_patch(&patch);
+            approx(life(&session), base + bonus);
+        }
+    }
+}
+
+#[test]
 fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
     let Some(data) = imports() else { return };
     let gear = "Rarity: NORMAL\nJade Amulet\nImplicits: 0\nTwice Corrupted";

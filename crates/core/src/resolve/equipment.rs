@@ -7,6 +7,18 @@ use crate::{
     AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, TagMask, TargetSel, UnitKind,
 };
 
+pub(crate) const COINS: &str = "/AssassinCoins/";
+pub(super) const RING_GRANT: &str = "enable_ring_slot_3";
+pub(super) const COIN_GRANT: &str = "has_ascendancy_assassin_contracts";
+
+pub(crate) fn required_grant(p: &SourcePacket) -> Option<&'static str> {
+    match p.domain.slot() {
+        S::Jewellery if p.provenance.ring == Some(3) => Some(RING_GRANT),
+        S::Jewel if p.provenance.entity_id.contains(COINS) => Some(COIN_GRANT),
+        _ => None,
+    }
+}
+
 const KEYS: [K; 5] = [
     K::Armour,
     K::Evasion,

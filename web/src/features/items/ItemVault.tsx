@@ -151,7 +151,7 @@ export function ItemVault({
             const slot = paper && PAPER_SLOT_MAP.get(paper);
             const slotLabel = binding?.node
               ? t("tree.jewelSocketTitle", { id: binding.node })
-              : slot && t(slot.labelKey);
+              : slot ? t(slot.labelKey) : item.importedSlot;
             const previewMods = [...item.explicits, ...item.implicits]
               .filter(Boolean)
               .slice(0, 2)

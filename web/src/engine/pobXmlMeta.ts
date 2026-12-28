@@ -62,6 +62,8 @@ export interface ParsedItemMeta {
   modLines?: ParsedModLine[];
   rawText: string;
   assignedSlot?: PaperSlotId;
+  /** Original binding for an equipped item outside the paper doll and passive tree. */
+  importedSlot?: string;
 }
 
 export interface WeaponSetHandSlots {

@@ -174,7 +174,7 @@ function validPacket(p: SourcePacket) {
 function validItem(item: ParsedItemMeta) {
   return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
-    optionalText(item.sockets) && optionalMap(item.requirements, Number.isFinite) &&
+    optionalText(item.sockets) && optionalText(item.importedSlot) && optionalMap(item.requirements, Number.isFinite) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&

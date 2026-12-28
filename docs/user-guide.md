@@ -77,6 +77,8 @@ In **Tree → N-Point Route**, choose a metric and **Refund** to compare connect
 
 PoBR counts socketed Runes and Idols separately. **Runic Meridians** activates the five Rune-only sockets saved in the active item set. These Runes count toward your total. Refunding the passive keeps the selections and removes their bonuses. **Wisdom of the Maji** unlocks Bonded bonuses on equipment. Refunding it removes them unless you enable the manual override in **Config**.
 
+**Unfurled Finger** enables the third ring and **Prospero's Blade** enables two Coins. Refunding a passive keeps the items in the saved build and removes their stat bonuses. PoB2 export also keeps equipment jewel sockets and Coin slots outside the paper doll.
+
 Campaign rewards stay outside small passive bonuses and jewel radii. PoB2 import counts each corrupted piece of active gear once. Jewels in the tree or in equipment sockets do not count as equipped items.
 
 In **Tree → Jewels**, Prism of Belief follows the named gem when you switch skills. On Mageblood, duplicate Legacies raise the effect of every distinct Legacy. Each grants its bonus once. Each Affinity unlocks one bonus per equipped item with a matching modifier tag. Two matching rolls on one item count once. When the tags are uncertain, Calcs flags the selection and only includes confirmed bonuses. Reimport older builds to recover the gem name and Affinity selections.

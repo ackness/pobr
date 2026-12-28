@@ -200,6 +200,10 @@ fn has_tree_refs(build: &BuildSpec) -> bool {
         || !build.socketed_jewels.is_empty()
         || !build.socketed_jewel_anoints.is_empty()
         || !build.radius_jewel_grants.is_empty()
+        || build
+            .packets
+            .iter()
+            .any(|p| equipment::required_grant(p).is_some())
 }
 
 pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
@@ -1430,6 +1434,7 @@ impl<'a> ResolveCtx<'a> {
         }
 
         let mut has_tw = false;
+        let mut grants = BTreeSet::new();
         for gid in unique {
             let Some((eff_id, is_ov)) = definition(gid) else {
                 continue;
@@ -1461,8 +1466,14 @@ impl<'a> ResolveCtx<'a> {
             let slots = node
                 .stats
                 .iter()
-                .filter(|(k, _)| {
-                    let resolved = (k == SOCKET || k == ZAROKH) && position.is_jewel_socket
+                .filter(|(k, value)| {
+                    let grant = *value == 1
+                        && matches!(k.as_str(), equipment::RING_GRANT | equipment::COIN_GRANT);
+                    if grant {
+                        grants.insert(k.as_str());
+                    }
+                    let resolved = grant
+                        || (k == SOCKET || k == ZAROKH) && position.is_jewel_socket
                         || forge.is_some() && Cadigan::STATS.contains(&k.as_str());
                     self.out.resolved_slots += usize::from(resolved);
                     !resolved && k != SMALL
@@ -1480,6 +1491,10 @@ impl<'a> ResolveCtx<'a> {
             );
         }
 
+        // Keep the imported slots intact so a passive change can reactivate their rolls.
+        self.out
+            .packets
+            .retain(|p| equipment::required_grant(p).is_none_or(|k| grants.contains(k)));
         let mut attr_slots = Vec::new();
         let unique_choices = dedup_node_overrides(
             self.out

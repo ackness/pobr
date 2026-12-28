@@ -217,14 +217,13 @@ pub(crate) fn import_build_xml(
         &mut meta,
     )?;
     let mut seen_item_ids = BTreeSet::new();
-    let (equipped_slots, slot_jewels, squire_slots, equip_jewels, active_flasks) =
-        parse_equipped_slots(
-            active_item_set,
-            eff_ws,
-            &mut meta.slot_item_ids,
-            &mut seen_item_ids,
-            &mut unsup,
-        );
+    let (equipped_slots, slot_jewels, squire_slots, active_flasks) = parse_equipped_slots(
+        active_item_set,
+        eff_ws,
+        &mut meta.slot_item_ids,
+        &mut seen_item_ids,
+        &mut unsup,
+    );
     // Spec.nodes contains all allocations. Only the effective weapon set contributes to evaluation.
     if let Some(spec) = spec {
         let mut inactive = BTreeSet::new();
@@ -263,12 +262,21 @@ pub(crate) fn import_build_xml(
                 None
             }
         };
+    // Socketed jewels can grant bonuses but do not count as equipped corrupted items.
+    let mut grand_spectrums = 0usize;
+    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
+    let mut record_color = |line: &str| match line.trim().rsplit(' ').next() {
+        Some("Ruby") => ruby = true,
+        Some("Emerald") => emerald = true,
+        Some("Sapphire") => sapphire = true,
+        _ => {}
+    };
     let mut corrupted_items = 0usize;
     for (slot, base_pat, id, position) in equipped_slots {
         let Some((raw, mut hdr)) = get_item(&id, "slot_item", sink.unsupported) else {
             continue;
         };
-        if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
+        if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm | SlotKind::Jewel) {
             corrupted_items += 1;
         }
         let equipped = sink.resolve_base(raw, &hdr, false, format!("slot_base:{id}"));
@@ -279,6 +287,10 @@ pub(crate) fn import_build_xml(
                 continue;
             }
             hdr.socket_class = Some(base.item_class);
+        } else if slot == SlotKind::Jewel {
+            if base_pat == equipment::COINS || pack.is_some() {
+                continue;
+            }
         } else if pack.is_none() {
             build.base_armour += hdr.def[0];
             build.base_evasion += hdr.def[1];
@@ -304,7 +316,12 @@ pub(crate) fn import_build_xml(
                 conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
         }
-        equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
+        if slot != SlotKind::Jewel {
+            equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
+        } else if base_pat == "/Jewels/" {
+            grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+            raw.lines().take(5).for_each(&mut record_color);
+        }
         let pkt_start = build.packets.len();
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
@@ -347,30 +364,6 @@ pub(crate) fn import_build_xml(
         }
         sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr)?;
     }
-    // Socketed jewels can grant bonuses but do not count as equipped corrupted items.
-    let mut grand_spectrums = 0usize;
-    let mut get_jewel = |id: &str, prefix: &str, u: &mut Vec<UnsupportedEntry>| {
-        let (raw, hdr) = get_item(id, prefix, u)?;
-        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
-        Some((raw, hdr))
-    };
-    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
-    let mut record_color = |line: &str| match line.trim().rsplit(' ').next() {
-        Some("Ruby") => ruby = true,
-        Some("Emerald") => emerald = true,
-        Some("Sapphire") => sapphire = true,
-        _ => {}
-    };
-    for (slot, id) in equip_jewels {
-        let Some((raw, hdr)) = get_jewel(&id, "equip_jewel", sink.unsupported) else {
-            continue;
-        };
-        if slot == SlotKind::Jewel {
-            raw.lines().take(5).for_each(&mut record_color);
-        }
-        sink.decode_item(&mut build, ItemSource::Equipped(slot), &id, raw, &hdr)?;
-    }
-
     let mut seen_sockets = BTreeMap::new();
     let tree_sockets = spec
         .into_iter()
@@ -401,7 +394,7 @@ pub(crate) fn import_build_xml(
         }
         seen_sockets.insert(nid, id.clone());
         let Some((raw, mut hdr)) =
-            get_jewel(&id, &format!("socket_jewel_item:{nid}"), sink.unsupported)
+            get_item(&id, &format!("socket_jewel_item:{nid}"), sink.unsupported)
         else {
             continue;
         };
@@ -423,6 +416,7 @@ pub(crate) fn import_build_xml(
         } else {
             raw.lines().take(5).for_each(&mut record_color);
         }
+        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
         sink.decode_item(&mut build, ItemSource::TreeJewel(nid), &id, raw, &hdr)?;
     }
     // XML order determines packet IDs. Publish the unique sockets in node order.
@@ -848,6 +842,12 @@ pub(crate) const SLOTS: &[SlotSpec] = {
         (&["Arm 1", "Arm 2"], None, S::Jewellery, "/Incursion/Arm"),
         (&["Leg 1", "Leg 2"], None, S::Jewellery, "/Incursion/Leg"),
         (
+            &["Prospero's Coin 1", "Prospero's Coin 2"],
+            None,
+            S::Jewel,
+            equipment::COINS,
+        ),
+        (
             &["Flask 1", "Flask 2", "Flask 3", "Flask 4", "Flask 5"],
             None,
             S::Flask,
@@ -865,9 +865,14 @@ pub(crate) const SLOTS: &[SlotSpec] = {
 };
 
 fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
-    SLOTS
-        .iter()
-        .find_map(|&(names, ws, k, pat)| names.contains(&name).then_some((ws, k, pat)))
+    let socket = name.rsplit_once(" Jewel Socket ");
+    let host = socket.map_or(name, |(host, _)| host);
+    let &(_, ws, kind, pat) = SLOTS.iter().find(|(names, ..)| names.contains(&host))?;
+    if let Some((_, n)) = socket {
+        n.parse::<std::num::NonZeroU8>().ok()?;
+        return (kind != SlotKind::Jewel).then_some((ws, SlotKind::Jewel, "/Jewels/"));
+    }
+    Some((ws, kind, pat))
 }
 
 pub(crate) fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> bool {
@@ -892,20 +897,9 @@ fn parse_squire_slot(name: &str) -> Option<SlotKind> {
     })
 }
 
-fn is_equip_jewel_or_coin_slot(name: &str) -> Option<SlotKind> {
-    if name.contains(" Jewel Socket ") {
-        Some(SlotKind::Jewel)
-    } else if name.starts_with("Prospero's Coin") {
-        Some(SlotKind::Charm)
-    } else {
-        None
-    }
-}
-
 type EquippedSlots = (
     Vec<(SlotKind, &'static str, String, Option<u8>)>,
     Vec<(Option<u32>, String)>,
-    Vec<(SlotKind, String)>,
     Vec<(SlotKind, String)>,
     BTreeSet<String>,
 );
@@ -947,8 +941,7 @@ fn parse_equipped_slots(
             unsup.log0(format!("slot_dup:{n}"), n, "duplicate_equip_slot");
         }
     }
-    let (mut slots, mut jewels, mut squire, mut eq_jewels) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut slots, mut jewels, mut squire) = (Vec::new(), Vec::new(), Vec::new());
     for (n, id) in raw_slots {
         if let Some(rest) = n.strip_prefix("Jewel ") {
             jewels.push((rest.trim().parse::<u32>().ok(), id));
@@ -972,13 +965,11 @@ fn parse_equipped_slots(
         } else if let Some(s) = parse_squire_slot(n) {
             bindings.insert(n.to_owned(), id.clone());
             squire.push((s, id));
-        } else if let Some(s) = is_equip_jewel_or_coin_slot(n) {
-            eq_jewels.push((s, id));
         } else {
             unsup.log0(format!("slot_unk:{n}:{id}"), n, "unknown_equip_slot");
         }
     }
-    (slots, jewels, squire, eq_jewels, active_flasks)
+    (slots, jewels, squire, active_flasks)
 }
 
 fn parse_attribute_overrides(

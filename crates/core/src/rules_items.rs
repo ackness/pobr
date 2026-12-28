@@ -1058,7 +1058,6 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_unique_jewel_nearby_disconnected_passives_can_be_allocated",
         "local_jewel_variable_ring_radius_value",
         "ignore_attribute_requirements_for_gloves",
-        "enable_ring_slot_3",
         "phylactery_can_only_contain_non_unique_jewel",
         "cannot_use_non_normal_body_armour",
         "local_requirements_%_to_convert_to_intelligence",
