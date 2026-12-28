@@ -1161,6 +1161,13 @@ impl<'a> ResolveCtx<'a> {
                 .map_or(0., |(_, v)| f64::from(*v))
         };
         let bonus_pct: f64 = unique.iter().map(|&id| bonus(id, SMALL)).sum();
+        // Campaign rewards have graph coordinates but are not passive tree skills.
+        let tree_skill = |n: &crate::PassiveNodeRecord| {
+            !n.is_keystone
+                && !n.is_jewel_socket
+                && n.ascendancy.is_none()
+                && !n.id.starts_with("QuestFlagRewardPassive")
+        };
         // Effect modifiers also scale anointed nodes. Flat grants count allocated nodes only.
         let mut radius_bonus = BTreeMap::<u32, f64>::new();
         let mut rj_slots = Vec::new();
@@ -1192,11 +1199,7 @@ impl<'a> ResolveCtx<'a> {
                 let Some(node) = pack.passive(gid) else {
                     continue;
                 };
-                if node.is_keystone
-                    || node.is_jewel_socket
-                    || node.ascendancy.is_some()
-                    || node.is_notable != notable_only
-                {
+                if !tree_skill(node) || node.is_notable != notable_only {
                     continue;
                 }
                 let Some((nx, ny)) = node.pos else {
@@ -1243,11 +1246,8 @@ impl<'a> ResolveCtx<'a> {
             has_tw |= has_s("display_travellers_wisdom_extra_attribute_options");
             // The position owns size and radius, even if a class replaces its stats.
             let position = pack.passive(gid).unwrap_or(node);
-            let scalable = !is_ov
-                && position.ascendancy.is_none()
-                && !position.is_keystone
-                && !position.is_jewel_socket
-                && !has_s("display_passive_attribute_text");
+            let scalable =
+                !is_ov && tree_skill(position) && !has_s("display_passive_attribute_text");
             let mult = if scalable {
                 let small = if position.is_notable { 0. } else { bonus_pct };
                 let radius = radius_bonus.get(&gid).copied().unwrap_or_default();

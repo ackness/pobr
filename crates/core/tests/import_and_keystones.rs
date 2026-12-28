@@ -2713,6 +2713,40 @@ fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
 }
 
 #[test]
+fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let mut b = BuildSpec {
+        // Three Spirit rewards, Candlemass, Flame Core and a small resistance passive.
+        allocated_passives: vec![14354, 46213, 55625, 17386, 49123, 53123, 41263],
+        ..Default::default()
+    };
+    let check = |b: &BuildSpec, res, life| {
+        let r = eval_pack(&pack, b.clone(), &[Spirit, FireRes, ColdRes, MaxLife]);
+        assert_complete(&r);
+        approx(r.metrics[&Spirit], 100.);
+        approx(r.metrics[&FireRes], 10. + res);
+        approx(r.metrics[&ColdRes], res);
+        approx(r.metrics[&MaxLife], 1020. + life);
+    };
+    check(&b, 3., 0.);
+    b.allocated_passives.push(30115);
+    check(&b, 4., 0.);
+    b.radius_jewel_grants.extend([
+        (
+            41263,
+            u16::MAX,
+            false,
+            "local_jewel_small_passive_in_radius_effect_+%".into(),
+            50.,
+        ),
+        (41263, u16::MAX, false, "base_maximum_life".into(), 5.),
+    ]);
+    check(&b, 6., 5.);
+}
+
+#[test]
 fn campaign_choices_only_replace_matched_lines_and_preserve_diagnostics() {
     let Some((pack, dec)) = load_pack() else {
         return;
