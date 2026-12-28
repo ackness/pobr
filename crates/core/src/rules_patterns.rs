@@ -24,18 +24,31 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
             .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
-    } else if id.ends_with("_lost_to_enemy_hits")
-        || id.ends_with("_damage_blocked_on_block")
-        || id.ends_with("_when_flask_effect_ends")
-        || id.ends_with("_to_activate_expended_charms")
-        || id.contains("_triggers_")
-        || (id.starts_with("trigger_") || id.contains("_trigger_"))
-            && (id.contains("_on_") || id.contains("_when_") || id.contains("_after_"))
-    {
+    } else if requires_history(id) {
         "complex_mechanic"
     } else {
         fallback
     }
+}
+
+fn requires_history(id: &str) -> bool {
+    let repeated = id.contains("_every_") && id.contains("_seconds_while_")
+        || id.contains("_per_second_ever_");
+    let previous_hits = id.ends_with("_youve_been_hit_with_recently")
+        || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
+        || id.ends_with("_lost_to_enemy_hits")
+        || id.ends_with("_damage_blocked_on_block");
+    let spent_resources =
+        id.ends_with("_when_flask_effect_ends") || id.ends_with("_to_activate_expended_charms");
+    let triggered = id.contains("_triggers_")
+        || id.contains("_triggered_on_")
+        || id.contains("_hits_trigger_")
+        || id.starts_with("consume_") && id.contains("_to_trigger_")
+        || (id.starts_with("trigger_") || id.contains("_trigger_"))
+            && ["_on_", "_when_", "_after_", "_once_every_"]
+                .iter()
+                .any(|p| id.contains(p));
+    repeated || previous_hits || spent_resources || triggered
 }
 
 /// Protected fail-closed canaries and unmodeled test stats (NEVER pattern-matched).

@@ -4686,7 +4686,12 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
     let Some(pack) = load_pack() else { return };
     let belt = "gain_rare_monster_mods_on_kill_ms";
     let quiver = "each_arrow_fired_gains_random_perdandus_prefix";
-    let trigger = "supported_skill_triggers_living_lightning_on_dealing_lightning_damage";
+    let deferred = [
+        "supported_skill_triggers_living_lightning_on_dealing_lightning_damage",
+        "consume_armour_break_to_trigger_battershout_explosion",
+        "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence",
+        "evasion_rating_+_per_50_lightning_damage_taken_from_enemy_hits_recently",
+    ];
     let mut b = physical(100.);
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
     b.scenario.apply_crit_average = true;
@@ -4694,8 +4699,10 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
     b.packets = vec![
         jewellery("belt", &[(belt, 1.), ("damage_+%", 25.)]),
         item_pkt("quiver", SlotKind::Quiver, &[(quiver, 1., false)]),
-        passive_pkt("trigger", &[(trigger, 1.)]),
+        passive_pkt("events", &deferred.map(|stat| (stat, 1.))),
     ];
+    // A monster nearby now gives no elapsed time or number of previous hits.
+    set_var(&mut b, ScenarioVar::NearbyRareOrUniqueEnemies, 1.);
     // Existing saves can still contain explicit rolls. They cannot resolve a random effect.
     for arrow in [
         None,
@@ -4716,11 +4723,13 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
             &[CombinedDps, CombinedAps, ProjectileChains, StunBuildup],
         );
         assert_eq!(r.coverage_gate.modeled_slots, 1);
-        assert_eq!(r.coverage_gate.unsupported.len(), 3);
+        assert_eq!(r.coverage_gate.unsupported.len(), deferred.len() + 2);
         for id in [belt, quiver] {
             assert_rejected_stat(&r, "in_game_random_effect", id);
         }
-        assert_rejected_stat(&r, "complex_mechanic", trigger);
+        for id in deferred {
+            assert_rejected_stat(&r, "complex_mechanic", id);
+        }
         approx(r.metrics[&CombinedDps], 150.);
         approx(r.metrics[&CombinedAps], 1.);
         approx(r.metrics[&ProjectileChains], 0.);
