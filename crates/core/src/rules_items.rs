@@ -913,7 +913,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour", K::AilmentThreshold, FLAT, TM::NONE, percent(SR::BootsMinArmourEvasion)),
         ("gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds", K::GuardPool, FLAT, TM::NONE, percent(SR::EquippedArmour)),
         ("combo_finisher_damage_+%_up_to_40%", K::Damage, INC, TM::NONE, Tag::PerVar { var: V::Combo, div: 1., cap: Some(40.) }),
-        ("projectile_damage_+%_per_power_charge", K::Damage, INC, TM::PROJECTILE, Tag::per_var(V::PowerCharges, 1.0)),
         ("chaos_damage_resistance_%_per_poison_stack", K::Resist, PERCENT, TM::CHAOS, Tag::per_var(V::PoisonStacksOnSelf, 1.0)),
         ("damage_+%_per_poison_up_to_75%", K::Damage, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(75.0) }),
         ("movement_speed_+%_per_poison_up_to_50%", K::MovementSpeed, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(50.0) }),

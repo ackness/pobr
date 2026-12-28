@@ -250,6 +250,7 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
     }
     for id in [
         "lightning_arrow_damage_+%",
+        "lightning_strike_damage_+%_final_per_power_charge",
         "fire_trap_damage_+%",
         "lightning_spear_spear_damage_+%_final",
         "melee_damage_+%_with_unknown_while_surrounded",
@@ -257,6 +258,9 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         "damage_+%_with_weapons_skills",
         "projectile_damage_+%_with_claw_or_dagger",
         "damage_+%_with_daggers_against_unverified_enemies",
+        "non_skill_cold_damage_%_to_convert_to_cold",
+        "non_skill_cold_damage_%_to_convert_to_chaos_with_unknown_skills",
+        "non_skill_cold_damage_%_to_convert_to_chaos_vs_unknown_enemies",
     ] {
         let r = eval_build(passive_build("named", &[(id, 50.)]), &[MainHandAvgHit]);
         assert_rejected_stat(&r, "unmapped_stat_id", id);
@@ -332,24 +336,32 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
     );
     assert_hit(over, 100.0);
 
-    // Half the physical pool moves in the skill phase. Each element then contributes
-    // to chaos once, while the remaining physical and original chaos stay put.
-    let elemental = BuildSpec {
-        spell_base: Some(spell(&DamageType::ALL, 100.)),
-        ..passive_build(
-            "elemental",
-            &[
-                (SKILL_PHYS_TO_FIRE, 50.),
-                (
-                    "non_skill_base_elemental_damage_%_to_convert_to_chaos",
-                    100.,
-                ),
-                ("elemental_damage_+%", 300.),
-                ("chaos_damage_+%", 100.),
-            ],
-        )
-    };
-    assert_hit(elemental, 50. + 450. * 2.);
+    // Start with 100 per type. Move half the physical pool to fire before global conversion.
+    for (transfer, hit) in [
+        ("elemental_damage_%_to_convert_to_chaos", 50. + 450. * 2.),
+        (
+            "elemental_damage_%_to_gain_as_chaos",
+            50. + 350. * 4. + 450. * 2.,
+        ),
+        (
+            "non_chaos_damage_%_to_gain_as_chaos",
+            50. + 350. * 4. + 500. * 2.,
+        ),
+    ] {
+        let b = BuildSpec {
+            spell_base: Some(spell(&DamageType::ALL, 100.)),
+            ..passive_build(
+                "elemental",
+                &[
+                    (SKILL_PHYS_TO_FIRE, 50.),
+                    (&format!("non_skill_base_{transfer}"), 100.),
+                    ("elemental_damage_+%", 300.),
+                    ("chaos_damage_+%", 100.),
+                ],
+            )
+        };
+        assert_hit(b, hit);
+    }
 }
 
 #[test]
@@ -608,6 +620,21 @@ fn form_gains_follow_the_actor_and_do_not_imply_a_recent_change() {
         animal.active_skill_types = vec!["Shapeshift".into(), form.into()];
         assert_hit(animal.clone(), hit);
     }
+    // A new combination of source, destination, delivery and condition uses the same stages.
+    let gain = "non_skill_cold_damage_%_to_gain_as_chaos_with_strike_skills_vs_frozen_enemies";
+    let mut b = physical_with(
+        100.,
+        "strike",
+        &[
+            (gain, 25.),
+            ("non_skill_base_physical_damage_%_to_convert_to_cold", 80.),
+        ],
+    );
+    assert_hit(b.clone(), 100.);
+    activate(&mut b, EnemyFrozen);
+    assert_hit(b.clone(), 100.);
+    b.active_skill_types.push("Strike".into());
+    assert_hit(b, 120.);
 }
 
 #[test]
@@ -2974,17 +3001,22 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     let siege = hit_and_poison(poison.clone());
     approx(siege[&MainHandAvgHit], deadly[&MainHandAvgHit] * 1.25);
     approx(siege[&PoisonDps], deadly[&PoisonDps]);
-    activate(&mut poison, ConditionKey::EnemyUnique);
-    poison.packets.push(passive_pkt(
-        "increases",
-        &[
-            ("damage_+%", 100.),
-            ("hit_damage_+%_vs_unique_enemies", 50.),
-        ],
-    ));
-    let increased = hit_and_poison(poison);
-    approx(increased[&MainHandAvgHit], siege[&MainHandAvgHit] * 2.5);
-    approx(increased[&PoisonDps], siege[&PoisonDps] * 2.);
+    use ConditionKey::*;
+    for (condition, bonus) in [
+        (EnemyUnique, "hit_damage_+%_vs_unique_enemies"),
+        (EnemyIgnited, "physical_damage_+%_vs_ignited_enemies"),
+        (EnemyPoisoned, "physical_damage_+%_vs_poisoned_enemies"),
+    ] {
+        let mut b = poison.clone();
+        activate(&mut b, condition);
+        b.packets.push(passive_pkt(
+            "increases",
+            &[("damage_+%", 100.), (bonus, 50.)],
+        ));
+        let increased = hit_and_poison(b);
+        approx(increased[&MainHandAvgHit], siege[&MainHandAvgHit] * 2.5);
+        approx(increased[&PoisonDps], siege[&PoisonDps] * 2.);
+    }
 
     // 2. Ignoring positive elemental resistance applies only to actual crits.
     let mut crit_ign = physical_with(
@@ -4381,6 +4413,41 @@ fn maximum_rage_resets_the_pool_independently_of_the_charge_preview() {
     approx(run(&b).skill_use["ally_random_charges_per_max_rage"], 0.);
     activate(&mut b, ConditionKey::HasAllyInPresence);
     approx(run(&b).skill_use["ally_random_charges_per_max_rage"], 1.);
+}
+
+#[test]
+fn charge_scaling_preserves_the_base_operation_and_precedes_the_expiry_check() {
+    use ScenarioVar::{EnduranceCharges, PowerCharges, SecondsSinceHitTaken};
+    let mut b = physical_with(
+        100.,
+        "charges",
+        &[
+            ("damage_+%_per_power_charge", 5.),
+            ("damage_taken_goes_to_mana_%", 7.),
+            ("damage_taken_goes_to_mana_%_per_power_charge", 10.),
+            (
+                "unique_gain_onslaught_when_hit_duration_ms_per_endurance_charge",
+                1000.,
+            ),
+        ],
+    );
+    b.scenario.incoming_chaos_hit = 100.;
+    for (n, age, aps) in [(0., 0., 1.), (1., 1., 1.), (2., 1.99, 1.2), (2., 2., 1.)] {
+        b.scenario.vars.extend([
+            (PowerCharges, n),
+            (EnduranceCharges, n),
+            (SecondsSinceHitTaken, age),
+        ]);
+        assert_metrics(
+            b.clone(),
+            [
+                (MainHandAvgHit, 100. + n * 5.),
+                (MainHandAps, aps),
+                (ManaRecoup, 7.),
+                (ChaosLifeTaken, 100. - n * 10.),
+            ],
+        );
+    }
 }
 
 #[test]

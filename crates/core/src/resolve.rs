@@ -289,10 +289,7 @@ pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
         Some(t) => (t, false),
         None => (source.strip_prefix("spell_maximum_base_")?, true),
     };
-    Some((
-        crate::DamageType::NAMES.iter().position(|&s| s == kind)?,
-        upper,
-    ))
+    Some((crate::DamageType::from_name(kind)?.idx(), upper))
 }
 
 fn spell_base_ranges(

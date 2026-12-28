@@ -130,7 +130,10 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             "base" | "global" | "skill" | "skills" | "active" | "with" | "and" | "of" | "your"
             | "for" => {}
             "attack" | "attacks" => t |= TM::ATTACK,
-            "strike" | "strikes" => t |= TM::STRIKE,
+            // An element before "Strike" may name a skill rather than restrict a hit.
+            "strike" | "strikes" if t == TM::NONE || t == TM::MELEE || t == TM::ATTACK => {
+                t |= TM::STRIKE
+            }
             "spell" | "spells" | "cast" => t |= TM::SPELL,
             "melee" => t |= TM::MELEE,
             "projectile" | "projectiles" => t |= TM::PROJECTILE,
@@ -148,13 +151,8 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             "shapeshift" => t |= TM::SHAPESHIFT,
             "triggered" | "trigger" => t |= TM::TRIGGERED,
             "aura" | "auras" => t |= TM::AURA,
-            "physical" => t |= TM::PHYS,
-            "fire" => t |= TM::FIRE,
-            "cold" => t |= TM::COLD,
-            "lightning" => t |= TM::LIGHTNING,
-            "chaos" => t |= TM::CHAOS,
             "elemental" => t |= TM::ELEM,
-            _ => return None,
+            _ => t |= TM::element_req(crate::DamageType::from_name(word)?),
         }
     }
     // A weapon qualifier restricts attacks. "spell_bow" instead means while wielding.
@@ -164,8 +162,7 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
     Some(t)
 }
 
-/// Condition-suffix decomposition: strips a known PoE2 condition suffix, looks up the base
-/// stat in `single`, and gates every modifier or conversion on the same condition.
+/// Apply a condition or per-stack scaling to the whole underlying effect.
 fn try_condition_suffix(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
@@ -215,6 +212,15 @@ fn try_condition_suffix(
         (&["_while_totem_active"], Cond(C::TotemActive, false)),
         (&["_while_ally_in_presence"], Cond(C::HasAllyInPresence, false)),
         (&["_vs_chilled_enemies"], Cond(C::EnemyChilled, false)),
+        (&["_vs_dazed_enemies"], Cond(C::EnemyDazed, false)),
+        (&["_vs_poisoned_enemies"], Cond(C::EnemyPoisoned, false)),
+        (&["_if_used_from_readied"], Cond(C::UsedFromReadied, false)),
+        (&["_with_skills_that_have_consumed_frenzy_charges"], ModTag::at_least(V::FrenzyChargesOnUse, 1.)),
+        (&["_per_power_charge"], ModTag::per_var(V::PowerCharges, 1.)),
+        (&["_per_endurance_charge"], ModTag::per_var(V::EnduranceCharges, 1.)),
+        (&["_per_frenzy_charge"], ModTag::per_var(V::FrenzyCharges, 1.)),
+        (&["_per_sacrificial_flame"], ModTag::per_var(V::SacrificialFlames, 1.)),
+        (&["_per_rage"], ModTag::per_var(V::Rage, 1.)),
         (&["_vs_ignited_enemies"], Cond(C::EnemyIgnited, false)),
         (&["_against_enemies_on_high_alert"], Cond(C::EnemyHighAlert, false)),
         (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
@@ -254,14 +260,28 @@ fn try_condition_suffix(
             .map(|stem| (stem, tag))
     })?;
 
+    // The client restricts single-type damage against a target to Hits.
+    // Broader scopes such as melee physical damage keep their own wording.
+    if stat_id[stem.len()..].starts_with("_vs_")
+        && let Some(kind) = stem.strip_suffix("_damage_+%")
+        && let Some(element) = crate::DamageType::from_name(kind)
+    {
+        let hit = m(
+            TargetSel::Player,
+            ModKey::HitDamage,
+            INC,
+            TagMask::element_req(element),
+        );
+        return qualified(vec![hit], tag);
+    }
     let lookup = |k: &str| {
         single
             .get(k)
             .cloned()
-            .or_else(|| damage_with(k))
+            .or_else(|| scoped_damage(k))
             .or_else(|| numeric(k))
     };
-    let mut ops = lookup(stem)
+    let ops = lookup(stem)
         .or_else(|| lookup(&format!("base_{stem}")))
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
@@ -277,7 +297,10 @@ fn try_condition_suffix(
                 _ => return None,
             })
         })?;
+    qualified(ops, tag)
+}
 
+fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
     for op in &mut ops {
         match op {
             EffectOp::Mod {
@@ -285,7 +308,12 @@ fn try_condition_suffix(
                 ..
             } => return None,
             EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => {
-                tags.push(tag.clone())
+                // Per-stack duration scales the window before checking its clock.
+                if matches!(tag, ModTag::PerVar { .. }) {
+                    tags.insert(0, tag.clone());
+                } else {
+                    tags.push(tag.clone());
+                }
             }
             _ => return None,
         }
@@ -315,23 +343,22 @@ pub(crate) fn resolve_pattern_stat(
     if stat_id.ends_with(['%', '+']) || stat_id.ends_with("_final") {
         numeric(stat_id)
     } else {
-        damage_with(stat_id).or_else(|| try_condition_suffix(stat_id, single))
+        scoped_damage(stat_id).or_else(|| try_condition_suffix(stat_id, single))
     }
 }
 
 // A weapon after "with" restricts the delivering hand. A skill family only
 // restricts the skill. Keep both qualifiers when there is also a condition.
-fn damage_with(id: &str) -> Option<Vec<EffectOp>> {
+fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
     use TagMask as T;
-    let (damage, scope) = id.split_once("_with_")?;
-    let delivery = match damage {
-        "damage_+%" => T::NONE,
-        "attack_damage_+%" => T::ATTACK,
-        "melee_damage_+%" => T::MELEE,
-        "projectile_damage_+%" => T::PROJECTILE,
-        _ => return None,
+    let Some((damage, scope)) = id.split_once("_with_") else {
+        return crate::rules_damage::damage_transfer(id, T::NONE);
     };
     let req = match scope {
+        "attacks" | "empowered_attacks" => T::ATTACK,
+        "spells" => T::SPELL,
+        "strike_skills" => T::STRIKE,
+        "bear_skills" => T::BEAR,
         "shield_skills" => T::SHIELD_SKILL,
         "herald_skills" => T::HERALD,
         "channelling_skills" => T::CHANNEL,
@@ -346,12 +373,22 @@ fn damage_with(id: &str) -> Option<Vec<EffectOp>> {
             weapon_tag(weapon)? | T::ATTACK
         }
     };
-    Some(vec![m(
-        TargetSel::Player,
-        ModKey::Damage,
-        INC,
-        delivery | req,
-    )])
+    let ops = match damage {
+        "damage_+%" => vec![m(TargetSel::Player, ModKey::Damage, INC, req)],
+        _ if let Some(prefix) = damage.strip_suffix("_damage_+%") => {
+            let tags = strict_prefix_tags(prefix)?;
+            if (tags | req).matches(T::SPELL | T::ATTACK, T::NONE) {
+                return None;
+            }
+            vec![m(TargetSel::Player, ModKey::Damage, INC, req | tags)]
+        }
+        _ => crate::rules_damage::damage_transfer(damage, req)?,
+    };
+    if scope == "empowered_attacks" {
+        qualified(ops, &ConditionKey::EmpoweredAttack.into())
+    } else {
+        Some(ops)
+    }
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
@@ -385,6 +422,7 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         ("_critical_hit_damage_+%", K::CritMult, M::Inc, TM::NONE),
         ("_critical_hit_damage_bonus_+%", K::CritMult, M::Inc, TM::NONE),
         ("_accuracy_rating_+%", K::Accuracy, M::Inc, TM::NONE),
+        ("_hit_damage_+%", K::HitDamage, M::Inc, TM::NONE),
         ("_damage_+%", K::Damage, M::Inc, TM::NONE),
         ("_damage_+%_final", K::Damage, M::More, TM::NONE),
     ];

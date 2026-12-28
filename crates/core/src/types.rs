@@ -24,6 +24,13 @@ impl DamageType {
     pub const fn idx(self) -> usize {
         self as usize
     }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .position(|&s| s == name)
+            .map(|i| Self::ALL[i])
+    }
 }
 
 /// Supported locales for clipboard decoding and display keys.

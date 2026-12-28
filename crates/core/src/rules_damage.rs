@@ -200,92 +200,57 @@ fn gain(target: T, req: TM, from: Option<D>, to: D, tags: Vec<Tag>) -> EffectOp 
     transfer(target, req, from, to, true, tags, None)
 }
 
-fn convert(target: T, req: TM, from: D, to: D) -> EffectOp {
-    transfer(target, req, Some(from), to, false, vec![], None)
+/// Skill conversion runs before global conversion. Gains read the settled pool
+/// once, so an elemental gain can include the destination itself.
+pub(crate) fn damage_transfer(id: &str, req: TM) -> Option<Vec<EffectOp>> {
+    let (source, action) = id.split_once("_damage_%_to_")?;
+    let (target, source) = [
+        ("non_skill_base_", T::Player),
+        ("non_skill_", T::Player),
+        ("base_", T::Player),
+        ("active_skill_base_", T::SupportedSkill),
+        ("active_skill_", T::SupportedSkill),
+        ("skill_", T::SupportedSkill),
+    ]
+    .into_iter()
+    .find_map(|(prefix, target)| Some((target, source.strip_prefix(prefix)?)))?;
+    let (op, dest) = action.rsplit_once('_')?;
+    let is_gain = match op {
+        "gain_as" => true,
+        "convert_to" => false,
+        _ => return None,
+    };
+    let to = D::from_name(dest)?;
+    let effect = |from| transfer(target, req, from, to, is_gain, vec![], None);
+    let sources: &[D] = match source {
+        "all" if is_gain => return Some(vec![effect(None)]),
+        "non_chaos" if is_gain => &D::ALL[..D::Chaos.idx()],
+        "elemental" => &ELEMENTS,
+        _ => &[D::from_name(source)?],
+    };
+    let ops: Vec<_> = sources
+        .iter()
+        .copied()
+        .filter(|&from| is_gain || from != to)
+        .map(|from| effect(Some(from)))
+        .collect();
+    (!ops.is_empty()).then_some(ops)
 }
 
 fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
-    reg.register_single(
-        "non_skill_base_elemental_damage_%_to_convert_to_chaos",
-        ELEMENTS
-            .map(|from| convert(T::Player, TM::NONE, from, D::Chaos))
-            .into(),
-    )?;
-    reg.register_single(
-        "non_skill_physical_damage_%_to_convert_to_fire_with_bear_skills",
-        vec![convert(T::Player, TM::BEAR, D::Physical, D::Fire)],
-    )?;
-    reg.register_single(
-        "non_skill_lightning_damage_%_to_convert_to_chaos_with_attacks",
-        vec![convert(T::Player, TM::ATTACK, D::Lightning, D::Chaos)],
-    )?;
-    for (dest, to) in types() {
-        for (src, from) in types() {
-            if from == to {
-                continue;
-            }
-            let suffix = format!("{src}_damage_%_to_convert_to_{dest}");
-            for (target, prefixes) in [
-                (
-                    T::SupportedSkill,
-                    ["active_skill_base_", "active_skill_", "skill_"],
-                ),
-                (T::Player, ["base_", "non_skill_base_", "non_skill_"]),
-            ] {
-                for prefix in prefixes {
-                    reg.register_single(
-                        format!("{prefix}{suffix}"),
-                        vec![convert(target, TM::NONE, from, to)],
-                    )?;
-                }
-            }
-            if from != D::Chaos && to != D::Physical {
-                reg.register_single(
-                    format!("non_skill_base_{src}_damage_%_to_gain_as_{dest}"),
-                    vec![gain(T::Player, TM::NONE, Some(from), to, vec![])],
-                )?;
-            }
-        }
-        let all = format!("non_skill_base_all_damage_%_to_gain_as_{dest}");
-        for (suffix, req, tags) in [
-            ("", TM::NONE, vec![]),
-            ("_with_attacks", TM::ATTACK, vec![]),
+    for (name, to) in types().filter(|&(_, d)| d != D::Physical) {
+        for (prefix, target) in [
+            ("companion_%_damage_as_", T::Minion),
             (
-                "_with_skills_that_have_consumed_frenzy_charges",
-                TM::NONE,
-                vec![Tag::at_least(V::FrenzyChargesOnUse, 1.)],
-            ),
-            (
-                "_with_empowered_attacks",
-                TM::ATTACK,
-                vec![Tag::Cond(C::EmpoweredAttack, false)],
+                "allies_in_presence_non_skill_base_all_damage_%_to_gain_as_",
+                T::AlliesInPresence,
             ),
         ] {
             reg.register_single(
-                format!("{all}{suffix}"),
-                vec![gain(T::Player, req, None, to, tags)],
+                format!("{prefix}{name}"),
+                vec![gain(target, TM::NONE, None, to, vec![])],
             )?;
         }
-        if to == D::Physical {
-            continue;
-        }
-        #[rustfmt::skip]
-        let gains = [
-            (format!("{all}_with_spells"), T::Player, TM::SPELL, None),
-            (format!("active_skill_base_all_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, None),
-            (format!("active_skill_base_physical_damage_%_to_gain_as_{dest}"), T::SupportedSkill, TM::NONE, Some(D::Physical)),
-            (format!("companion_%_damage_as_{dest}"), T::Minion, TM::NONE, None),
-            (format!("allies_in_presence_{all}"), T::AlliesInPresence, TM::NONE, None),
-        ];
-        for (id, target, req, from) in gains {
-            reg.register_single(id, vec![gain(target, req, from, to, vec![])])?;
-        }
-        reg.register_single(
-            format!("non_skill_base_elemental_damage_%_to_gain_as_{dest}"),
-            ELEMENTS
-                .map(|from| gain(T::Player, TM::NONE, Some(from), to, vec![]))
-                .into(),
-        )?;
     }
     // A random element contributes one third to each expected hit channel.
     // The three-element grant gives the full amount to each channel.
@@ -352,10 +317,6 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
         ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),
         ("minions_deal_%_of_physical_damage_as_additional_chaos_damage", T::Minion, TM::MINION, Some(D::Physical), D::Chaos, vec![]),
         ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyHeavyStunned)),
-        ("non_skill_base_physical_damage_%_to_gain_as_cold_vs_dazed_enemies", T::Player, TM::NONE, Some(D::Physical), D::Cold, when(C::EnemyDazed)),
-        ("non_skill_cold_damage_%_to_gain_as_fire_vs_frozen_enemies", T::Player, TM::NONE, Some(D::Cold), D::Fire, when(C::EnemyFrozen)),
-        ("non_skill_physical_damage_%_to_gain_as_fire_per_rage", T::Player, TM::NONE, Some(D::Physical), D::Fire, vec![Tag::per_var(V::Rage, 1.)]),
-        ("non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame", T::Player, TM::NONE, None, D::Fire, vec![Tag::per_var(V::SacrificialFlames, 1.)]),
     ];
     for (id, target, req, from, to, tags) in gains {
         reg.register_single(id, vec![gain(target, req, from, to, tags)])?;

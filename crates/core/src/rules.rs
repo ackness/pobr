@@ -722,7 +722,7 @@ impl ModTag {
         }
     }
 
-    pub(crate) fn per_var(var: ScenarioVar, div: f64) -> Self {
+    pub(crate) const fn per_var(var: ScenarioVar, div: f64) -> Self {
         Self::PerVar {
             var,
             div,
