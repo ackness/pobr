@@ -287,6 +287,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "weapons",
     "weapon_quality",
     "flask_quality",
+    "flask_unique",
     "dual_wield_mode",
     "equipped_bases",
     "item_armour_overrides",

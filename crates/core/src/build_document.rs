@@ -327,7 +327,12 @@ impl BuildMeta {
             if self.items.iter().any(|(s, _)| s == slot) {
                 continue;
             }
-            let mut raw = format!("Rarity: NORMAL\n{}\nBase Type Id: {id}", base.name);
+            let rarity = if *kind == SlotKind::Flask && b.flask_unique.get(id) == Some(&true) {
+                "UNIQUE"
+            } else {
+                "NORMAL"
+            };
+            let mut raw = format!("Rarity: {rarity}\n{}\nBase Type Id: {id}", base.name);
             if kind.is_weapon() {
                 writeln!(
                     raw,

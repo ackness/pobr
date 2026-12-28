@@ -227,7 +227,6 @@ pub struct BuildSpec {
     pub import_unsupported: Vec<crate::rules::UnsupportedEntry>,
     pub flask_quality: BTreeMap<String, u16>,
     /// Header rarity survives removal of the last explicit modifier.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub flask_unique: BTreeMap<String, bool>,
     pub weapon_quality: [f64; 2],
     pub dual_wield_mode: DualWieldMode,

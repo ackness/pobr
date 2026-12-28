@@ -3246,6 +3246,43 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         &["{tags:flask}20% increased Amount Recovered"],
     );
     let run = |b| eval_pack(&pack, b, &[GuardPool, ChaosRes, LifeRegen]);
+    // A native build may have the equipped base and rarity without the original clipboard text.
+    for rarity in [Some(false), Some(true), None] {
+        let mut native = import(&white);
+        if let Some(unique) = rarity {
+            native.flask_unique.insert(life_id.into(), unique);
+        } else {
+            native.flask_unique.clear();
+        }
+        let code = export_build_code(
+            BuildDocument {
+                build: native.clone(),
+                meta: Default::default(),
+            },
+            &pack,
+            None,
+            &dec,
+        )
+        .unwrap();
+        if rarity == Some(true) {
+            let raw = pobr_core::decode_build_code(&code).unwrap().raw_items;
+            assert!(
+                raw.iter()
+                    .any(|s| s.contains(life_id) && s.contains("Rarity: UNIQUE"))
+            );
+        }
+        let restored = import_build_code(&code, Some(&pack), Some(&dec))
+            .unwrap()
+            .build;
+        assert_eq!(restored.flask_unique, native.flask_unique);
+        let r = run(restored);
+        if rarity.is_none() {
+            assert_reason(&r, "missing_flask_rarity");
+        } else {
+            assert_complete(&r);
+        }
+        assert_eq!(r.flasks, run(native).flasks);
+    }
     for (item, mult) in [(&white, 1.), (&magic, 1.2), (&unique, 0.)] {
         let mut b = import(item);
         assert_eq!(b.flask_unique[life_id], mult == 0.);
