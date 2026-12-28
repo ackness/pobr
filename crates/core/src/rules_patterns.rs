@@ -205,6 +205,13 @@ fn try_condition_suffix(
         (&["_against_full_life_enemies", "_vs_enemies_on_full_life"], Cond(C::EnemyFullLife, false)),
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
+        (&["_while_archon"], Cond(C::ArchonActive, false)),
+        (&["_while_bleeding"], Cond(C::WhileBleeding, false)),
+        (&["_if_helmet_grants_higher_armour_than_evasion"], Cond(C::HelmetArmourGtEvasion, false)),
+        (&["_if_helmet_grants_higher_evasion_than_armour"], Cond(C::HelmetEvasionGtArmour, false)),
+        (&["_if_majority_red_supports_socketed"], Cond(C::MajorityRedSupports, false)),
+        (&["_if_majority_green_supports_socketed"], Cond(C::MajorityGreenSupports, false)),
+        (&["_if_majority_blue_supports_socketed"], Cond(C::MajorityBlueSupports, false)),
         (&["_while_leeching"], Cond(C::WhileLeeching, false)),
         (&["_while_life_leeching"], Cond(C::WhileLifeLeeching, false)),
         (&["_while_energy_shield_leeching"], Cond(C::WhileEsLeeching, false)),
@@ -229,7 +236,7 @@ fn try_condition_suffix(
         (&["_when_not_sprinting"], Cond(C::Sprinting, true)),
         (&["_while_sprinting"], Cond(C::Sprinting, false)),
         (&["_while_active_blocking"], Cond(C::RaisingShield, false)),
-        (&["_while_dodge_rolling"], Cond(C::DodgeRolling, false)),
+        (&["_while_dodge_rolling", "_during_dodge_roll"], Cond(C::DodgeRolling, false)),
         (&["_if_been_heavy_stunned_recently"], Cond(C::HeavyStunnedRecently, false)),
         (&["_vs_shocked_enemies"], Cond(C::EnemyShocked, false)),
         (&["_if_you_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, false)),
@@ -320,6 +327,8 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
             lookup(match stem {
+                "immune_to_freeze_chill" => "base_immune_to_cold_ailments",
+                "cannot_be_shocked_or_ignited" => "immune_to_ignite_and_shock",
                 "penetrate_elemental_resistance_%" => "base_penetrate_elemental_resistances_%",
                 "movement_speed_+%" => "base_movement_velocity_+%",
                 "area_of_effect_+%" => "base_skill_area_of_effect_+%",

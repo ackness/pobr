@@ -228,7 +228,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("buff_time_passed_+%_only_buff_category", K::SkillDuration, INC, TM::NONE),
         ("recover_%_maximum_life_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::LIFE),
         ("recover_%_maximum_mana_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::MANA),
-        ("remove_all_damaging_ailments_when_you_place_a_banner", K::SelfImmunity, FLAT, TM::NONE),
         // Executed persistent buff stats routed from resolve_active_buffs
         ("scavenged_plating_thorns_minimum_physical_damage", K::Thorns, FLAT, TM::THORNS),
         ("scavenged_plating_thorns_maximum_physical_damage", K::Thorns, FLAT, TM::THORNS),
@@ -256,9 +255,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("chronomancer_damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE),
         ("physical_attack_damage_taken_+", K::DamageTaken, FLAT, TM::PHYS),
         ("local_spirit", K::Spirit, FLAT, TM::NONE),
-        ("base_cannot_be_chilled_or_frozen", K::SelfImmunity, FLAT, TM::CHILL | TM::FREEZE),
-        ("immune_to_poison", K::SelfImmunity, FLAT, TM::POISON),
-        ("body_armour_grants_unaffected_by_damaging_ailments", K::SelfImmunity, FLAT, TM::DAMAGING_AILMENT),
         ("skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK),
         ("energy_shield_from_helmet_+%", K::SlotEsPct, PERCENT, TM::HELMET),
         ("elemental_damage_taken_%_recouped_as_life", K::LifeRecoup, PERCENT, TM::NONE),
@@ -302,7 +298,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("has_alternating_damage_taken_+%_final", F::RunicInflux),
         ("companion_damage_increases_and_reductions_also_affects_you", F::CompanionDamageToPlayer),
         ("additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate", F::ManaRegenToEsRecharge),
-        ("keystone_chaos_inoculation", F::ChaosInoculation),
         ("keystone_eldritch_battery", F::EldritchBattery),
         ("keystone_iron_reflexes", F::IronReflexes),
         ("keystone_blood_magic", F::BloodMagic),
@@ -334,6 +329,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     for (id, flag) in flags {
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE)])?;
     }
+    reg.register_single(
+        "keystone_chaos_inoculation",
+        vec![
+            mflag(T::Player, F::ChaosInoculation, TM::NONE),
+            m(T::Player, K::SelfImmunity, FLAT, TM::BLEED),
+        ],
+    )?;
     reg.register_single(
         "keystone_darkness",
         vec![
@@ -402,7 +404,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("hit_damage_electrocute_multiplier_+%_vs_shocked_enemies", K::Buildup, INC, TM::ELECTROCUTE, C::EnemyShocked),
         ("shock_chance_+%_vs_electrocuted_enemies", K::AilmentChance, INC, TM::SHOCK, C::EnemyElectrocuted),
         ("number_of_additional_poison_stacks_while_dual_wielding", K::PoisonStackLimit, FLAT, TM::NONE, C::DualWielding),
-        ("armour_+%_while_bleeding", K::Armour, INC, TM::NONE, C::WhileBleeding),
         ("attack_speed_while_dual_wielding_+%", K::Speed, INC, TM::ATTACK, C::DualWielding),
         ("accuracy_rating_while_dual_wielding_+%", K::Accuracy, INC, TM::ATTACK, C::DualWielding),
         ("damage_vs_shocked_enemies_+%", K::HitDamage, INC, TM::NONE, C::EnemyShocked),
@@ -462,10 +463,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("titan_damage_+%_final_against_heavy_stunned_enemies", K::Damage, MORE, TM::NONE, C::EnemyHeavyStunned),
         ("damage_with_hits_is_lucky_vs_heavy_stunned_enemies", K::Flag(F::LuckyDamage), FLAG, TM::NONE, C::EnemyHeavyStunned),
         ("life_flask_recovery_amount_%_to_recover_instantly_while_on_low_life", K::FlaskInstantPct, PERCENT, TM::FLASK | TM::LIFE, C::OnLowLife),
-        ("immune_to_shock_while_archon", K::SelfImmunity, FLAT, TM::SHOCK, C::ArchonActive),
-        ("immune_to_freeze_chill_while_archon", K::SelfImmunity, FLAT, TM::CHILL | TM::FREEZE, C::ArchonActive),
-        ("immune_to_ignite_while_archon", K::SelfImmunity, FLAT, TM::IGNITE, C::ArchonActive),
-        ("immune_to_bleeding_while_archon", K::SelfImmunity, FLAT, TM::BLEED, C::ArchonActive),
         ("energy_shield_recharge_rate_+%_while_affected_by_archon", K::EsRechargeRate, INC, TM::NONE, C::ArchonActive),
         ("energy_shield_delay_-%_while_affected_by_archon", K::EsRechargeDelay, (M::Inc, U::NegatedPercent), TM::NONE, C::ArchonActive),
         ("gain_X_guard_on_stun", K::GuardPool, FLAT, TM::NONE, C::StunnedEnemyRecently),

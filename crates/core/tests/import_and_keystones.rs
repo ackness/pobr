@@ -129,8 +129,9 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("z", &[("keystone_chaos_inoculation", 0.0)])],
         ..hit.clone()
     };
-    let r0 = eval_build(ci_zero, &[MaxLife]);
+    let r0 = checked(eval_build(ci_zero, &[MaxLife, SelfImmunityCount]));
     approx(r0.metrics[&MaxLife], 500.0);
+    approx(r0.metrics[&SelfImmunityCount], 0.);
 
     // CI active: MaxLife = 1, ChaosRes = 100, chaos hit deals 0 ES/life loss.
     hit.scenario.incoming_chaos_hit = 100.0;
@@ -139,11 +140,15 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         packets: vec![passive_pkt("ci", &[("keystone_chaos_inoculation", 1.0)])],
         ..hit.clone()
     };
-    let r_ci = eval_build(ci, &[MaxLife, ChaosRes, ChaosEsAbsorbed, ChaosLifeTaken]);
+    let r_ci = checked(eval_build(
+        ci,
+        &[MaxLife, ChaosRes, ChaosEsAbsorbed, ChaosLifeTaken],
+    ));
     approx(r_ci.metrics[&MaxLife], 1.0);
     approx(r_ci.metrics[&ChaosRes], 100.0);
     approx(r_ci.metrics[&ChaosEsAbsorbed], 0.0);
     approx(r_ci.metrics[&ChaosLifeTaken], 0.0);
+    approx(r_ci.self_effects["bleed"]["immune"], 1.);
 
     // EB includes flat ES mods; IR includes flat Evasion mods; MoM halves mana regen and absorbs hit.
     let conv = BuildSpec {

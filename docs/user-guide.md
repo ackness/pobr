@@ -218,7 +218,7 @@ For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP 
 
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.
 
-The **Debuffs on you** section separates duration, magnitude and avoidance for each affected ailment. Neutral modifiers are omitted.
+**Debuffs on you** lists duration, magnitude and avoidance alongside each immunity and cleanse. **Ailment immunities** counts each ailment once, even when several sources prevent it. An ailment can still apply with zero effect while you are **Unaffected**. A cleanse removes existing ailments when triggered. Neutral modifiers are omitted.
 
 ### Curses, banners and marks
 

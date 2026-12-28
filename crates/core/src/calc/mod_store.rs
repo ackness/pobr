@@ -1008,4 +1008,19 @@ impl<'a> ModView<'a> {
         self.entries(ModKey::Flag(f), c)
             .any(|e| self.entry_value(e).is_some_and(|v| v != 0.0))
     }
+
+    pub(super) fn immune(self, ctx: TagMask) -> bool {
+        self.entries(ModKey::SelfImmunity, ctx)
+            .any(|e| self.entry_value(e).is_some_and(|v| v > 0.))
+    }
+
+    pub(super) fn ailment_immunities(self) -> TagMask {
+        let mut immune = TagMask::NONE;
+        for (_, tag) in TagMask::AILMENTS {
+            if self.immune(tag.ailment_ctx()) {
+                immune |= tag;
+            }
+        }
+        immune
+    }
 }

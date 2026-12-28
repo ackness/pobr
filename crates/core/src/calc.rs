@@ -546,6 +546,7 @@ pub(crate) struct Rates {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AilmentsDot {
+    pub self_immunities: TagMask,
     pub ignite_dps: f64,
     pub ignite_mult: f64,
     pub ignite_chance: f64,

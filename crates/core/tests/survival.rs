@@ -362,6 +362,108 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
 }
 
 #[test]
+fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = passive_build(
+        "protection",
+        &[
+            ("base_cannot_be_chilled_or_frozen", 1.),
+            ("base_cannot_be_ignited", 0.),
+            ("immune_to_hinder", 1.),
+            ("cannot_be_inflicted_by_corrupted_blood", 1.),
+            ("elemental_resistance_cannot_be_lowered_by_curses", 1.),
+        ],
+    );
+    b.allocated_passives = vec![64770, 34617, 58894, 56388, 56112];
+    add_stat(&mut b, "overlap", "base_cannot_be_frozen", 1.);
+    activate(&mut b, ConditionKey::BannerPlanted);
+    let run = |b| checked(eval_pack(&pack, b, &[SelfImmunityCount]));
+    let r = run(b.clone());
+    approx(r.metrics[&SelfImmunityCount], 3.);
+    approx(
+        r.self_effects["curse"]["elemental_resistance_penalty_mult"],
+        0.,
+    );
+    for kind in [
+        "chill",
+        "freeze",
+        "electrocute",
+        "corrupted_blood",
+        "hinder",
+        "exposure",
+    ] {
+        approx(r.self_effects[kind]["immune"], 1.);
+    }
+    for kind in ["ignite", "bleed", "poison"] {
+        let row = &r.self_effects[kind];
+        assert!(!row.contains_key("immune"));
+        approx(row["removed_on_banner_placement"], 1.);
+        assert_eq!(row.contains_key("removed_on_warcry"), kind == "ignite");
+    }
+    activate(&mut b, ConditionKey::Shapeshifted);
+    let r = run(b);
+    approx(r.metrics[&SelfImmunityCount], 4.);
+    approx(r.self_effects["maim"]["immune"], 1.);
+    approx(r.self_effects["bleed"]["immune"], 1.);
+}
+
+#[test]
+fn overlapping_immunities_keep_their_own_conditions() {
+    use ConditionKey::*;
+    let mut b = passive_build(
+        "gear",
+        &[
+            ("base_cannot_be_chilled_or_frozen", 1.),
+            ("cannot_be_shocked_or_ignited_while_moving", 1.),
+            (
+                "immune_to_elemental_ailments_while_you_have_arcane_surge",
+                1.,
+            ),
+            ("cannot_be_poisoned_while_bleeding", 1.),
+        ],
+    );
+    for (state, count) in [
+        (DodgeRolledRecently, 2.),
+        (Sprinting, 4.),
+        (ArcaneSurge, 5.),
+        (WhileBleeding, 6.),
+    ] {
+        activate(&mut b, state);
+        assert_values(b.clone(), [(SelfImmunityCount, count, 1e-6)]);
+    }
+    let unknown = "immune_to_bleeding_while_unknown";
+    add_stat(&mut b, "unknown", unknown, 1.);
+    let r = eval_build(b, &[SelfImmunityCount]);
+    common::assert_rejected_stat(&r, "unmapped_stat_id", unknown);
+    approx(r.metrics[&SelfImmunityCount], 6.);
+}
+
+#[test]
+fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        allocated_passives: vec![23362, 10169],
+        base_armour: 100.,
+        ..Default::default()
+    };
+    activate(&mut b, ConditionKey::DodgeRolledRecently);
+    activate(&mut b, ConditionKey::WhileBleeding);
+    let r = checked(eval_pack(&pack, b.clone(), &[SelfImmunityCount, Armour]));
+    approx(r.metrics[&Armour], 150.);
+    approx(r.self_effects["bleed"]["effect_mult"], 0.);
+    approx(r.self_effects["chill"]["effect_mult"], 75.);
+    assert!(!r.self_effects.contains_key("poison"));
+    add_stat(&mut b, "protection", "unaffected_by_damaging_ailments", 1.);
+    activate(&mut b, ConditionKey::DodgeRolling);
+    let r = checked(eval_pack(&pack, b, &[SelfImmunityCount]));
+    approx(r.metrics[&SelfImmunityCount], 0.);
+    for kind in ["chill", "ignite", "bleed", "poison"] {
+        approx(r.self_effects[kind]["effect_mult"], 0.);
+    }
+    assert!(!r.self_effects.contains_key("freeze"));
+}
+
+#[test]
 fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
     use ConditionKey::*;
     let b = passive_build(
