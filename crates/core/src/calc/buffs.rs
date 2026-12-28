@@ -65,6 +65,8 @@ impl LocalBonuses {
 pub(super) mod debuff;
 mod hits;
 mod links;
+pub(crate) use debuff::{debuff, debuff_input};
+pub(crate) use links::curse_ground;
 pub(super) mod marks;
 mod remnants;
 
@@ -151,7 +153,7 @@ impl BuffInput {
                 .is_some();
         let manual = local.aura_curse.is_none();
         let costs = (manual && level.has_cost()).then(|| {
-            let mut costs = level.costs();
+            let mut costs = super::SkillCosts::from(level);
             stats.retain(|id, v| !costs.bind(id, *v));
             costs
         });
@@ -160,7 +162,7 @@ impl BuffInput {
             stats.insert(marks::GROUND, 1.);
         }
         let n = stats.len();
-        let debuff = set.debuff(|id| stats.get(id).copied().unwrap_or_default());
+        let debuff = debuff(set, |id| stats.get(id).copied().unwrap_or_default());
         if let Some(d) = debuff {
             stats.retain(|id, _| !d.params().0.contains(id));
         }
@@ -220,7 +222,7 @@ impl BuffInput {
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage_per_charge,
             spell,
-            charge_kind: set.charge_kind(),
+            charge_kind: spell::charge_kind(set),
             charge_interval,
             grant,
             demon_loss_per_minute,

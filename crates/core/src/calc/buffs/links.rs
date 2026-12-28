@@ -26,18 +26,16 @@ impl Ground {
     }
 }
 
-impl SkillStatSetRecord {
-    pub(crate) fn curse_ground(&self) -> Option<Ground> {
-        let flag = |stat| self.implicit_stats.iter().any(|id| id == stat);
-        let limit = self.constant(ZONES);
-        if limit < 1. || limit.fract() != 0. || !flag(GROUND) {
-            return None;
-        }
-        let max = self.constant(PER_ZONE);
-        let seconds = self.constant(INTERVAL) / 1000.;
-        let spawns = (flag(SPAWN) && max > 0. && seconds > 0.).then_some((max, seconds));
-        Some(Ground { limit, spawns })
+pub(crate) fn curse_ground(set: &SkillStatSetRecord) -> Option<Ground> {
+    let flag = |stat| set.implicit_stats.iter().any(|id| id == stat);
+    let limit = set.constant(ZONES);
+    if limit < 1. || limit.fract() != 0. || !flag(GROUND) {
+        return None;
     }
+    let max = set.constant(PER_ZONE);
+    let seconds = set.constant(INTERVAL) / 1000.;
+    let spawns = (flag(SPAWN) && max > 0. && seconds > 0.).then_some((max, seconds));
+    Some(Ground { limit, spawns })
 }
 
 impl LocalBonuses {
@@ -73,7 +71,7 @@ impl LocalBonuses {
         use super::{RECOUP, SHARE};
         if has_ci(&owner.skill_types, "AppliesCurse")
             && self.ground.is_none()
-            && let Some(g) = support.curse_ground()
+            && let Some(g) = curse_ground(support)
         {
             let n = slots.len();
             slots.retain(|s| match s.stat_id.as_str() {
@@ -365,10 +363,10 @@ fn local_mod(
             (K::MovementPenalty, M::Inc | M::More) => has("UsableWhileMoving"),
             (K::Speed, M::Inc | M::More) => can_cast(set),
             (K::Flag(F::CannotConsumeCharges), M::Flag) if value == 1. => {
-                set.charge_kind() != TagMask::NONE
+                super::spell::charge_kind(set) != TagMask::NONE
             }
             (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
-                set.charge_kind() != TagMask::NONE
+                super::spell::charge_kind(set) != TagMask::NONE
             }
             (K::SlowPotency, M::Inc) => {
                 has("AppliesCurse")
@@ -388,7 +386,7 @@ fn local_mod(
             }
             _ => false,
         }) && (ctx
-            | set.charge_kind()
+            | super::spell::charge_kind(set)
             | TagMask::ECHO
             | TagMask::IGNITE
             | TagMask::FREEZE

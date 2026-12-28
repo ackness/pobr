@@ -1,25 +1,17 @@
 //! A target can carry one mark. Activating it grants a separate, timed player buff.
 use super::{BTreeMap, BuffInput, K, ModStore, StatSnapshot, TargetSel};
-use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V, SkillStatSetRecord};
+use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V};
 
 pub(super) const GROUND: &str = "support_trigger_shocked_ground_on_mark_activate";
 const DURATION: &str = "base_secondary_skill_effect_duration";
 const LIMIT: &str = "number_of_marks_allowed_per_type";
-const PER_ENEMY: &str = "skill_wolf_mark_damage_taken_+%_per_nearby_enemy";
+use pobr_data_model::skills::{FREEZING_MARK, VOLTAIC_MARK, WOLF_MARK as PER_ENEMY};
 const CAP: &str = "skill_wolf_mark_damage_taken_+%_cap";
 #[rustfmt::skip]
 const MARKS: [(&str, &str, D, V); 2] = [
-    ("freezing_mark_damage_buff_damage_%_to_gain_as_cold", "freezing_mark_hit_damage_freeze_multiplier_+%_final", D::Cold, V::SecondsSinceFreezingMarkActivated),
-    ("thaumaturgist_mark_damage_buff_damage_%_to_gain_as_lightning", "thaumaturgist_mark_hit_damage_electrocute_multiplier_+%", D::Lightning, V::SecondsSinceVoltaicMarkActivated),
+    (FREEZING_MARK, "freezing_mark_hit_damage_freeze_multiplier_+%_final", D::Cold, V::SecondsSinceFreezingMarkActivated),
+    (VOLTAIC_MARK, "thaumaturgist_mark_hit_damage_electrocute_multiplier_+%", D::Lightning, V::SecondsSinceVoltaicMarkActivated),
 ];
-
-impl SkillStatSetRecord {
-    pub(crate) fn supported_mark(&self) -> bool {
-        self.skill_types.iter().any(|t| t == "Mark")
-            && (self.constant(PER_ENEMY) > 0.
-                || MARKS.iter().any(|&(id, ..)| self.constant(id) > 0.))
-    }
-}
 
 #[derive(Default, Debug, Clone, Copy)]
 pub(crate) struct Mark {

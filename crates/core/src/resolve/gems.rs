@@ -115,7 +115,7 @@ pub(super) fn route_grant(
         );
         return Vec::new();
     };
-    b.fixed_trigger_rate = source.curse_ground().and_then(|g| g.spawn_rate());
+    b.fixed_trigger_rate = crate::calc::buffs::curse_ground(source).and_then(|g| g.spawn_rate());
     if !b.active_buffs.iter().any(|(bf, _)| bf == host) {
         return Vec::new();
     }

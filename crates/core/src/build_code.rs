@@ -15,7 +15,7 @@ use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
-use crate::resolve::{PktLog, UnsupLog, global_slot};
+use crate::resolve::{PktLog, UnsupLog, equipment, global_slot};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
 
@@ -270,7 +270,8 @@ pub(crate) fn import_build_xml(
                 continue;
             }
             hdr.socket_class = Some(base.item_class);
-            base.record_defences(
+            equipment::record_defences(
+                base,
                 &mut build.item_armour_overrides,
                 slot,
                 hdr.def,
@@ -307,7 +308,7 @@ pub(crate) fn import_build_xml(
             build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
         }
         let pkt_start = build.packets.len();
-        let dslot = equipped.map_or(slot, |base| base.mod_slot(slot));
+        let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
         let packets = &mut build.packets[pkt_start..];
         if let Some(base) = equipped {
@@ -455,7 +456,7 @@ pub(crate) fn import_build_xml(
     let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
     build.import_unsupported.append(&mut unsup);
     if let Some(pack) = pack {
-        pack.item_bonuses(&mut build, true);
+        equipment::item_bonuses(pack, &mut build, true);
     }
     if let Some(extra) = native {
         crate::build_export::restore_inputs(&mut build, &extra.text)?;
@@ -589,7 +590,7 @@ impl<'a> ItemDecodeSink<'a> {
                         if let Some(m) = mods.get_mut(li) {
                             packet.provenance.mod_tags = m.tags.take();
                             if let Some(pack) = self.pack {
-                                pack.scale_item(packet, m.pct, false);
+                                equipment::scale_item(pack, packet, m.pct, false);
                             }
                         }
                         if slot == SlotKind::Jewel || packet.provenance.mod_tags.is_none() {
@@ -793,7 +794,7 @@ impl<'a> ItemDecodeSink<'a> {
 pub(crate) fn is_redundant_local_header_stat(s: &str, def: Option<[f64; 4]>, spirit: f64) -> bool {
     (spirit > 0. && matches!(s, "local_spirit_+%" | "local_spirit"))
         || def.is_some_and(|d| {
-            crate::resolve::equipment::channels(s)
+            equipment::channels(s)
                 .is_some_and(|fields| fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.)))
         })
 }
@@ -1181,7 +1182,10 @@ fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &Game
                     .as_ref()
                     .is_some_and(|tags| tags.split(',').any(|t| t.trim() == tag))
                 && let LineDecode::Resolved(dst) = line
-                && dst.slots.iter().any(|s| pack.scalable(&s.stat_id))
+                && dst
+                    .slots
+                    .iter()
+                    .any(|s| equipment::scalable(pack, &s.stat_id))
             {
                 m.pct += stat.value;
                 applied = true;

@@ -2,9 +2,7 @@
 use super::{BTreeMap, BuffInput, K, ModStore, StatSnapshot, TagMask as T, TargetSel, UnsupLog};
 use crate::{CoverageGate, FlagId, ScenarioVar as V, SkillStatSetRecord};
 
-const TEMPEST: &str = "mana_tempest_effects_linger_X_ms";
-const POWER: &str = "elemental_power_buff_base_duration_ms";
-const SIGIL: &str = "circle_of_power_max_stages";
+use pobr_data_model::skills::{POWER, SIGIL, TEMPEST};
 const SOURCES: [(V, &str); 4] = [
     (V::SecondsSinceInsideManaTempest, TEMPEST),
     (V::SecondsSincePinnacleOfPower, POWER),
@@ -12,21 +10,13 @@ const SOURCES: [(V, &str); 4] = [
     (V::RestorationStages, SIGIL),
 ];
 
-impl SkillStatSetRecord {
-    pub(crate) fn spell_buff(&self) -> bool {
-        self.constant_stats
-            .iter()
-            .any(|(id, v)| *v > 0. && matches!(id.as_str(), TEMPEST | POWER | SIGIL))
-    }
-
-    pub(super) fn charge_kind(&self) -> T {
-        if self.constant(POWER) > 0. {
-            T::POWER
-        } else if self.constant(super::BARRAGE_PER_CHARGE) > 0. {
-            T::FRENZY
-        } else {
-            T::NONE
-        }
+pub(super) fn charge_kind(set: &SkillStatSetRecord) -> T {
+    if set.constant(POWER) > 0. {
+        T::POWER
+    } else if set.constant(super::BARRAGE_PER_CHARGE) > 0. {
+        T::FRENZY
+    } else {
+        T::NONE
     }
 }
 

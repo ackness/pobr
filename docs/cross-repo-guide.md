@@ -1,32 +1,39 @@
-# Data ownership and updates
+# Runtime data and upgrades
 
-Start from an application checkout. You do not need a local game installation or sibling repositories to build the locked version.
+[Developer guide](developer-guide.md) · [PoBR Data](https://github.com/ackness/pobr-data) · [Release guide](../RELEASING.md)
 
-| Owner | Published input | Consumer |
-| --- | --- | --- |
-| [RePoE](https://github.com/ackness/repoe) | `facts/<patch>-<n>` and `art/<patch>-<n>` | Native client tables, stat descriptions and WebP atlases |
-| [China locale](https://github.com/ackness/poe2-zh-cn-stats) | `locale/<patch>-<m>` built against a specific facts digest | Chinese names, templates and display text |
-| PoBR | [Active facts and locale](../pipeline/data.lock.json) and [art](../web/art.lock.json) | Pack compiler, simulation rules, editors, adapters and release archives |
+## Choose the matching files
 
-Keep realm and display language separate. The international ruleset and canonical IDs stay fixed when the player switches language. Use the client data for mechanics. A saved output or another calculator provides a comparison, never a production data source.
+| You are using | Get the data from |
+| --- | --- |
+| A downloaded CLI | [The same application release](../README.md#download-the-cli). Extract its `pobr-data-v<version>.tar.gz` next to the executable. |
+| A downloaded Web app | [The Web archive](../web/README.md#run-the-release-candidate). It already includes the runtime. |
+| This source tree | Run `mise run data:prepare` to install the ZIP selected by [the runtime lock](../pipeline/data.lock.json). |
 
-## Reproduce the locked build
+An application version, a client patch and a data revision are three separate identifiers. For example, `data/1.0.1.2.2-2` is revision 2 for international patch `1.0.1.2.2`. Even on the same patch, files from different builds can carry different projection digests.
 
-Run `mise run data:prepare` from the root. [The verifier](../scripts/prepare-data.py) checks owner, tag, asset name, target, size, SHA-256, archive members and the locale's source facts. Cached ZIPs live in `.cache/data-import-downloads/` under their digest. With a built release compiler and cached inputs, run `mise exec -- python3 -I scripts/prepare-data.py --offline` to disallow input downloads.
+[PoBR Data](https://github.com/ackness/pobr-data#runtime-contract) extracts international client values and assembles the language packs, workbench catalogs and verified art. It matches official China-realm text to international IDs. The international ruleset stays fixed across display languages. PoBR imports characters, evaluates rules and plans changes. Cargo pins the shared [Rust model](https://github.com/ackness/pobr-data/tree/main/crates/model) separately so that both repositories agree on the file format.
 
-Each compile uses a fresh directory. It builds the game pack, three locale packs, UI catalog and [browser dictionaries](../web/scripts/build-catalogs.py) before promoting generated files to `web/public/data/`. Keep generated files out of Git. The [developer guide](developer-guide.md) covers the test environment.
-
-## Review a new patch
-
-1. Confirm published owner tags and `SHA256SUMS`. [The review workflow](../.github/workflows/patch-sync-pr.yml) accepts the locale repository's `pobr-locale-published` dispatch. A manual run needs the patch, full facts tag and full locale tag. It only creates a review artifact when the pair changes.
-2. On an upstream notification, the existing `POBR_PATCH_PR_TOKEN` lets the workflow open a review PR for `pipeline/data.lock.v3.json`. Without it, apply the downloaded `data-lock.patch` in a clean worktree after reviewing it. The manual trigger always stops at the patch. To reproduce locally, use the commands below.
-3. Review the candidate hashes, input versions and catalog counts. The candidate compiles separately. The application and normal test suite keep using the active lock. Review changes in stats, skill levels, native IDs and localized descriptions before approving the candidate.
-4. After the review PR merges, use a separate adoption branch. Run `mise run data:adopt -- "art/$PATCH-$ART_SEQUENCE"` with the published matching atlas. The command rebuilds the candidate and promotes the review file to the active lock. Review the removal of the pending file, the active lock and any art changes. Run `mise run check` and the private build comparison before merging. Leave application version changes to the [release PR](../RELEASING.md).
+## Use the pinned data
 
 ```sh
-mise exec -- cargo build --locked --release -p pobr-pack
-mise exec -- python3 -I scripts/prepare-data.py --review \
-  "${PATCH:?}" "${FACTS_TAG:?}" "${LOCALE_TAG:?}"
+mise run data:prepare
+mise exec -- python3 -I scripts/prepare-data.py --offline
+mise exec -- cargo run --locked -p pobr -- doctor --pack web/public/data/game-pack.json
 ```
 
-For a same-patch art-only correction, verify the newer published tag and update only the art lock. Never repoint a published tag. If an owner digest differs, stop and investigate the release before changing a lock. A blocked download or challenge requires investigation without retries or workarounds.
+[The installer](../scripts/prepare-data.py) downloads the locked ZIP from `ackness/pobr-data`, verifies its SHA-256, extracts it with path and size bounds, and validates pack, catalog, atlas and locale identities in staging before promoting the entire set to `web/public/data/`. Keep personal files outside this generated directory. The offline command revalidates the cached ZIP and fails if it is missing or damaged.
+
+The archive digest identifies the full delivery. The projection digest in `facts_sha256` binds each locale and the catalog to the game pack. Keep native IDs and the international ruleset fixed when changing languages. Report extraction or translation issues to [the data repository](https://github.com/ackness/pobr-data/issues) with a native ID and a minimal example.
+
+## Review a new revision
+
+1. Inspect the [published release](https://github.com/ackness/pobr-data/releases), its input locks and checksum list. Use a newer patch or a higher revision on the same patch. Never repoint a released tag.
+2. On a review branch, run `mise run data:adopt -- data/1.0.1.2.2-2` (replacing the tag with the target revision). This downloads and validates the candidate before updating the lock. Repeating the current tag only re-verifies the existing pin.
+3. Review the lock diff. For a schema change, also update the exact model revision in Cargo, the lockfile, installer checks and affected readers. A text-only update can keep the same model.
+4. Run `mise run check`. Compare the previous and proposed packs on the same builds. Check numeric results, coverage, translated clipboard lines and workspace restoration. Keep real builds and reports private.
+5. Merge the reviewed change through the usual PR gate. The application [release process](../RELEASING.md) controls production deployment separately.
+
+The [review workflow](../.github/workflows/patch-sync-pr.yml) accepts a manual tag or a `pobr-data-published` repository dispatch with `tag` and `sha256`. It uploads a lock patch when the pin changes. Only a dispatch with the repository's `POBR_PATCH_PR_TOKEN` configured can also open a PR. No workflow automatically merges it.
+
+Old releases keep their original inputs and compilers. Use the instructions at the corresponding Git tag to reproduce them.

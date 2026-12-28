@@ -183,10 +183,16 @@ describe("catalog index, RPN, and localization", () => {
         },
         monsters: {},
         support_texts: {},
-        templates: { "#% increased maximum life": "生命上限提高 {0}%" },
+        templates: {
+          "#% increased maximum life": "生命上限提高 {0}%",
+          "# to # damage": "{1} 至 {0} 伤害",
+          "# to mana": "魔力 {0:+d}",
+        },
       },
       "zh-TW": null,
     };
+    expect(translateModLine("2 to 9 damage", "zh-CN", disp)).toBe("9 至 2 伤害");
+    expect(translateModLine("12 to Mana", "zh-CN", disp)).toBe("魔力 +12");
     expect(
       translateDisplayName("Seething Ultimate Life Flask of the Abundant", "zh-CN", disp),
     ).toBe("充足之沸腾的终极生命药剂");

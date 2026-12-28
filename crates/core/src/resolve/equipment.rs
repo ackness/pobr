@@ -59,31 +59,29 @@ pub(crate) fn channels(id: &str) -> Option<&'static [usize]> {
         .find_map(|&(key, fields)| (key == id).then_some(fields))
 }
 
-impl BaseItemRecord {
-    pub(crate) fn record_defences(
-        &self,
-        out: &mut Vec<ArmourOverride>,
-        slot: S,
-        def: [f64; 4],
-        ward: f64,
-        quality: f64,
-    ) {
-        if ward > 0. || self.armour.is_some() && (quality > 0. || def.iter().any(|&v| v > 0.)) {
-            out.push(ArmourOverride(slot, self.id.clone(), def, ward, quality));
-        }
+pub(crate) fn record_defences(
+    base: &BaseItemRecord,
+    out: &mut Vec<ArmourOverride>,
+    slot: S,
+    def: [f64; 4],
+    ward: f64,
+    quality: f64,
+) {
+    if ward > 0. || base.armour.is_some() && (quality > 0. || def.iter().any(|&v| v > 0.)) {
+        out.push(ArmourOverride(slot, base.id.clone(), def, ward, quality));
     }
+}
 
-    pub(crate) fn mod_slot(&self, slot: S) -> S {
-        if slot != S::WeaponOff {
-            return slot;
-        }
-        match self.id.rsplit('/').nth(1) {
-            Some("Quivers") => S::Quiver,
-            Some("Shields") => S::Shield,
-            Some("Foci" | "Focii") => S::Armour,
-            Some("Sceptres") => S::Jewellery,
-            _ => slot,
-        }
+pub(crate) fn mod_slot(base: &BaseItemRecord, slot: S) -> S {
+    if slot != S::WeaponOff {
+        return slot;
+    }
+    match base.id.rsplit('/').nth(1) {
+        Some("Quivers") => S::Quiver,
+        Some("Shields") => S::Shield,
+        Some("Foci" | "Focii") => S::Armour,
+        Some("Sceptres") => S::Jewellery,
+        _ => slot,
     }
 }
 
@@ -112,8 +110,8 @@ impl ResolveCtx<'_> {
             let mut flat = [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from);
             let mut inc = [0.; 5];
             let mut share = 0.;
-            let kind = base.mod_slot(slot);
-            let unique = gear.iter().filter(|(s, b)| b.mod_slot(*s) == kind).count() == 1;
+            let kind = mod_slot(base, slot);
+            let unique = gear.iter().filter(|(s, b)| mod_slot(b, *s) == kind).count() == 1;
             out.packets.retain_mut(|p| {
                 let src = p.domain.slot();
                 let id = &p.provenance.entity_id;
@@ -282,101 +280,97 @@ fn reflect_ring(build: &mut BuildSpec, preview: bool) {
     packets.extend(copies);
 }
 
-impl GamePack {
-    pub(crate) fn scalable(&self, id: &str) -> bool {
-        self.stats
-            .binary_search_by(|row| row.id.as_str().cmp(id))
-            .is_ok_and(|i| !self.stats[i].unscalable)
-    }
+pub(crate) fn scalable(pack: &GamePack, id: &str) -> bool {
+    pack.stats
+        .binary_search_by(|row| row.id.as_str().cmp(id))
+        .is_ok_and(|i| !pack.stats[i].unscalable)
+}
 
-    pub(crate) fn scale_item(&self, packet: &mut SourcePacket, pct: f64, preview: bool) {
-        if pct == 0. {
-            return;
-        }
-        if preview {
-            packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
-        }
-        for s in &mut packet.slots {
-            if self.scalable(&s.stat_id) {
-                let v = s.value * (100. + pct).max(0.) / 100.;
-                s.value = if s.value.fract() == 0. { v.trunc() } else { v };
-            }
+pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, preview: bool) {
+    if pct == 0. {
+        return;
+    }
+    if preview {
+        packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
+    }
+    for s in &mut packet.slots {
+        if scalable(pack, &s.stat_id) {
+            let v = s.value * (100. + pct).max(0.) / 100.;
+            s.value = if s.value.fract() == 0. { v.trunc() } else { v };
         }
     }
+}
 
-    pub(crate) fn item_bonuses(&self, build: &mut BuildSpec, preview: bool) {
-        reflect_ring(build, preview);
-        let (mut rings, mut amulet, mut quiver, mut archery) = ([0.; 3], 0., 0., false);
-        let mut effect = |stat: &str, v: f64| {
-            match stat {
-                "equipped_ring1_effect_of_bonuses_+%" => rings[0] += v,
-                "equipped_ring2_effect_of_bonuses_+%" => rings[1] += v,
-                "equipped_rings_effect_of_bonuses_+%" => rings[2] += v,
-                "equipped_amulet_effect_of_bonuses_+%" => amulet += v,
-                "equipped_jewellery_effect_of_bonuses_+%" => {
-                    rings[2] += v;
-                    amulet += v;
-                }
-                "keystone_arcane_archery" if v == 1. => archery = true,
-                "quiver_mod_effect_+%" => quiver += v,
-                _ => return false,
+pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool) {
+    reflect_ring(build, preview);
+    let (mut rings, mut amulet, mut quiver, mut archery) = ([0.; 3], 0., 0., false);
+    let mut effect = |stat: &str, v: f64| {
+        match stat {
+            "equipped_ring1_effect_of_bonuses_+%" => rings[0] += v,
+            "equipped_ring2_effect_of_bonuses_+%" => rings[1] += v,
+            "equipped_rings_effect_of_bonuses_+%" => rings[2] += v,
+            "equipped_amulet_effect_of_bonuses_+%" => amulet += v,
+            "equipped_jewellery_effect_of_bonuses_+%" => {
+                rings[2] += v;
+                amulet += v;
             }
-            true
-        };
-        if preview {
-            for id in &build.allocated_passives {
-                if let Some(node) = self.passive(*id) {
-                    for (stat, v) in &node.stats {
-                        effect(stat, f64::from(*v));
-                    }
+            "keystone_arcane_archery" if v == 1. => archery = true,
+            "quiver_mod_effect_+%" => quiver += v,
+            _ => return false,
+        }
+        true
+    };
+    if preview {
+        for id in &build.allocated_passives {
+            if let Some(node) = pack.passive(*id) {
+                for (stat, v) in &node.stats {
+                    effect(stat, f64::from(*v));
                 }
             }
         }
-        build.packets.retain_mut(|p| {
-            if p.slots.is_empty()
-                || p.instance_id.is_squire()
-                || matches!(p.domain, SourceDomain::Skill { .. })
-            {
-                return true;
-            }
-            p.slots.retain(|s| {
-                let applied = effect(&s.stat_id, s.value);
-                build.resolved_slots += usize::from(applied && !preview);
-                preview || !applied
-            });
-            !p.slots.is_empty()
+    }
+    build.packets.retain_mut(|p| {
+        if p.slots.is_empty()
+            || p.instance_id.is_squire()
+            || matches!(p.domain, SourceDomain::Skill { .. })
+        {
+            return true;
+        }
+        p.slots.retain(|s| {
+            let applied = effect(&s.stat_id, s.value);
+            build.resolved_slots += usize::from(applied && !preview);
+            preview || !applied
         });
-        if rings == [0.; 3] && amulet == 0. && quiver == 0. && !archery {
-            return;
+        !p.slots.is_empty()
+    });
+    if rings == [0.; 3] && amulet == 0. && quiver == 0. && !archery {
+        return;
+    }
+    let off_quiver = quiver != 0.
+        && build
+            .equipped_bases
+            .iter()
+            .any(|(s, id)| *s == S::WeaponOff && id.contains("/Quivers/"));
+    for p in &mut build.packets {
+        if p.instance_id.is_squire() {
+            continue;
         }
-        let off_quiver = quiver != 0.
-            && build
-                .equipped_bases
-                .iter()
-                .any(|(s, id)| *s == S::WeaponOff && id.contains("/Quivers/"));
-        for p in &mut build.packets {
-            if p.instance_id.is_squire() {
-                continue;
+        let item = &p.provenance;
+        let pct = match p.domain.slot() {
+            S::Jewellery if item.ring.is_some() || item.entity_id.contains("/Rings/") => {
+                rings[2]
+                    + match item.ring {
+                        Some(1) => rings[0],
+                        Some(2) => rings[1],
+                        _ => 0.,
+                    }
             }
-            let item = &p.provenance;
-            let pct = match p.domain.slot() {
-                S::Jewellery if item.ring.is_some() || item.entity_id.contains("/Rings/") => {
-                    rings[2]
-                        + match item.ring {
-                            Some(1) => rings[0],
-                            Some(2) => rings[1],
-                            _ => 0.,
-                        }
-                }
-                S::Jewellery if item.entity_id.contains("/Amulets/") => amulet,
-                S::Quiver => quiver,
-                S::WeaponOff if off_quiver => quiver,
-                S::WeaponMain | S::WeaponOff if archery && item.entity_id.contains("/Wands/") => {
-                    -50.
-                }
-                _ => continue,
-            };
-            self.scale_item(p, pct, preview);
-        }
+            S::Jewellery if item.entity_id.contains("/Amulets/") => amulet,
+            S::Quiver => quiver,
+            S::WeaponOff if off_quiver => quiver,
+            S::WeaponMain | S::WeaponOff if archery && item.entity_id.contains("/Wands/") => -50.,
+            _ => continue,
+        };
+        scale_item(pack, p, pct, preview);
     }
 }

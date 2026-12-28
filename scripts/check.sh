@@ -7,10 +7,8 @@ cargo fetch --locked
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked -p pobr-wasm --target wasm32-unknown-unknown
 RUSTFLAGS="--remap-path-prefix=$HOME=build --remap-path-prefix=$PWD=source" \
-  CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p pobr -p pobr-pack
-if [[ -f pipeline/data.lock.v3.json ]]; then
-  python3 -I scripts/prepare-data.py --check-review "$@"
-fi
+  CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p pobr
+python3 -I scripts/test-data.py
 python3 -I scripts/prepare-data.py "$@"
 
 export POBR_NEXT_PACK="$PWD/web/public/data/game-pack.json"
@@ -33,12 +31,12 @@ pnpm --dir web install --frozen-lockfile
 bun test packages/sdk/src/index.test.ts apps/worker/src/index.test.ts
 (
   cd web
-  pnpm exec tsc --strict --noEmit --target ES2022 --module NodeNext --allowImportingTsExtensions \
+  pnpm exec tsc --ignoreConfig --strict --noEmit --target ES2022 --module NodeNext --allowImportingTsExtensions \
     ../packages/sdk/src/index.ts ../apps/worker/src/index.ts
   bun test
   pnpm run build
 )
-python3 -I .githooks/scan-hygiene.py files target/release/pobr target/release/pobr-pack web/public/data web/dist
+python3 -I .githooks/scan-hygiene.py files target/release/pobr web/public/data web/dist
 tag="v$(python3 -I scripts/release.py version)"
 out="$PWD/target/delivery"
 mkdir -p "$out"

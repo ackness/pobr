@@ -204,6 +204,10 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     jewel.slots = read("+2 to Level of all Spark Skills", LocaleCode::En);
     assert_eq!(jewel.slots, read("所有电球技能等级 +2", LocaleCode::ZhCn));
     assert_eq!(jewel.slots, read("全部電球技能+2等級", LocaleCode::ZhTw));
+    let affinity = read("Grants Greater Fulmination Affinity", LocaleCode::En);
+    for label in ["獲得高階雷霆親和", "獲得高階雷鳴親和"] {
+        assert_eq!(affinity, read(label, LocaleCode::ZhTw));
+    }
     let metric = MetricId::MainHandAvgHit;
     let eval = |id, n, packets| {
         let b = BuildSpec {

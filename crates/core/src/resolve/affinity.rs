@@ -4,29 +4,27 @@ use super::{
 };
 use crate::pack::Affinities;
 
-impl Affinities {
-    fn bounds(&self, packet: &SourcePacket) -> [u32; 2] {
-        if let Some(tags) = &packet.provenance.mod_tags {
-            let mask = tags
-                .split(',')
-                .filter_map(|s| self.tags.get(s.trim()))
-                .fold(0, |a, b| a | b);
-            return [mask; 2];
-        }
-        packet
-            .slots
-            .iter()
-            .filter_map(|s| self.modifiers.get(&s.stat_id))
-            .filter_map(|groups| match packet.provenance.unique {
-                Some(unique) => groups[usize::from(unique)],
-                None => groups
-                    .iter()
-                    .flatten()
-                    .copied()
-                    .reduce(|[a, b], [c, d]| [a & c, b | d]),
-            })
-            .fold([0; 2], |[a, b], [lo, hi]| [a | lo, b | hi])
+fn bounds(rules: &Affinities, packet: &SourcePacket) -> [u32; 2] {
+    if let Some(tags) = &packet.provenance.mod_tags {
+        let mask = tags
+            .split(',')
+            .filter_map(|s| rules.tags.get(s.trim()))
+            .fold(0, |a, b| a | b);
+        return [mask; 2];
     }
+    packet
+        .slots
+        .iter()
+        .filter_map(|s| rules.modifiers.get(&s.stat_id))
+        .filter_map(|groups| match packet.provenance.unique {
+            Some(unique) => groups[usize::from(unique)],
+            None => groups
+                .iter()
+                .flatten()
+                .copied()
+                .reduce(|[a, b], [c, d]| [a & c, b | d]),
+        })
+        .fold([0; 2], |[a, b], [lo, hi]| [a | lo, b | hi])
 }
 
 #[derive(Default)]
@@ -55,7 +53,7 @@ impl ResolveCtx<'_> {
                 && let Some(base) = self.pack.base_item(id)
             {
                 equipped
-                    .entry((base.mod_slot(*slot), id))
+                    .entry((super::equipment::mod_slot(base, *slot), id))
                     .or_insert_with(Equipped::default)
                     .copies += 1;
             }
@@ -66,7 +64,7 @@ impl ResolveCtx<'_> {
             if let Some(piece) = equipped.get_mut(&key)
                 && !p.instance_id.is_squire()
             {
-                let [lo, hi] = self.pack.affinities.bounds(p);
+                let [lo, hi] = bounds(&self.pack.affinities, p);
                 let item = piece.tags.entry(src.ring).or_default();
                 item[0] |= lo;
                 item[1] |= hi;

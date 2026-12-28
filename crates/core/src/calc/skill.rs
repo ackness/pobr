@@ -14,15 +14,11 @@ pub struct SkillCosts {
     bound: usize,
 }
 
-impl SkillLevelRecord {
-    pub(crate) fn has_cost(&self) -> bool {
-        self.base_mana_cost > 0 || !self.other_costs.is_empty()
-    }
-
-    pub(crate) fn costs(&self) -> SkillCosts {
-        SkillCosts {
-            mana: self.base_mana_cost,
-            other: self.other_costs.clone(),
+impl From<&SkillLevelRecord> for SkillCosts {
+    fn from(level: &SkillLevelRecord) -> Self {
+        Self {
+            mana: level.base_mana_cost,
+            other: level.other_costs.clone(),
             ..Default::default()
         }
     }
@@ -612,7 +608,11 @@ impl ModView<'_> {
         Cooldown {
             uses,
             recovery,
-            seconds: (seconds > 0. && recovery > 0.).then(|| seconds / recovery),
+            seconds: if seconds > 0. && recovery > 0. {
+                Some(seconds / recovery)
+            } else {
+                None
+            },
             life_per_second: self.snap.max_life * self.base(K::LifeOnCooldown, ctx) / 100.,
         }
     }

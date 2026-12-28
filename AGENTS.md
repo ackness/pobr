@@ -12,12 +12,12 @@ obsolete rules instead of appending history.
   boundary supports all international-realm client locales AND official China-realm
   (`zh-CN`) translations (tracking `realm` separately from `locale`; switching
   locale never changes calculated numbers or internal IDs).
-- Published tags (`facts/*`, `art/*`, `locale/*`, `v*`) are immutable; fix
+- Published tags (`data/*`, `facts/*`, `art/*`, `locale/*`, `v*`) are immutable; fix
   forward with a new sequence. Push, PR, merge, tag, and release each require
   explicit user authorization.
 
 ## Modern Rust Conventions (MSRV 1.100, Edition 2024)
-- Follow stable Rust 1.93–1.100 idioms: `edition = "2024"`, `rust-version = "1.100"`,
+- Use stable Rust 1.101 with Rust 1.100 compatible idioms: `edition = "2024"`, `rust-version = "1.100"`,
   workspace `[lints.cargo] unused_dependencies = "deny"`, `.cargo/config.toml`
   `warnings = "deny"` and `global-min-publish-age = "3 days"`.
 - Prefer std over tiny crates: `std::fmt::from_fn`, `std::fmt::NumBuffer`,
@@ -29,8 +29,9 @@ obsolete rules instead of appending history.
   `planner`, `wasm`, or `cli`.
 
 ## Architecture Boundaries (Hard)
-- **Three-repo DAG**: `repoe` (neutral facts) -> `locale` (translations, zero
-  Rust/PoBR dependency) and `{repoe, locale, rules}` -> `pobr`. No reverse deps.
+- **Dependency direction**: `pobr` consumes the published runtime and the
+  commit-pinned Rust model from `ackness/pobr-data`. The data repository owns
+  extraction, official translations, catalogs and packaging. No reverse dependency.
 - **Data trust**: download into a fresh empty dir, verify locked SHA-256 and
   bounds-checked extraction (reject path traversal/symlinks) before promoting
   to the digest-addressed cache. Never derive production rules/data from PoB2.
@@ -38,8 +39,8 @@ obsolete rules instead of appending history.
   consult the official PoE2 Wiki, `poe2db.tw`, `11wonder/poe2-foundry`, and PoB2
   algorithms as conceptual/oracle references only—then adapt cleanly into
   `pobr-core`'s own typed stages and primitives.
-- **`crates/pack`**: compiles locked `facts + rules` into one immutable
-  `game-pack`. Zero `compat_seed`, zero PoB2 production files.
+- **`pipeline/data.lock.json`**: one immutable release per patch revision.
+  Validate and install it as a unit. Keep data compilation out of the application.
 - **`crates/core`**: immutable staged calc pipeline + 4-layer rule engine
   (`SourcePacket -> Binding -> Effect -> plugins`) + 3-locale clipboard decoder
   + minimal PoB Build Code codec + `evalBatch`.

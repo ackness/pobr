@@ -73,7 +73,7 @@ impl crate::ScenarioInput {
     }
 }
 
-pub(crate) const DEMON_DAMAGE: &str = "demon_form_spell_damage_+%_final_per_stack";
+pub(crate) use pobr_data_model::skills::{DEMON_DAMAGE, has_ci};
 const DIRECT_BUFF_STATS: &str = concat!(
     "recovery_from_flasks_applies_to_allies_in_presence_%|",
     "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
@@ -162,10 +162,6 @@ pub(crate) const MAIN_HAND_UNARMED_STATS: [&str; 10] = [
 pub(crate) fn rate_from_ms(ms: impl Into<f64>) -> f64 {
     let m = ms.into();
     if m > 0.0 { 1000.0 / m } else { 1.0 }
-}
-
-pub(crate) fn has_ci(xs: &[String], k: &str) -> bool {
-    xs.iter().any(|x| x.eq_ignore_ascii_case(k))
 }
 
 pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
@@ -791,8 +787,11 @@ fn life_reservation(
     if !has_ci(&set.skill_types, "Minion") {
         eff += stat("reservation_efficiency_+%_of_non_minion_skills");
     }
-    (spirit > 0. && convert > 0. && eff > -100.)
-        .then(|| spirit * convert * mult / (1. + eff / 100.))
+    if spirit > 0. && convert > 0. && eff > -100. {
+        Some(spirit * convert * mult / (1. + eff / 100.))
+    } else {
+        None
+    }
 }
 
 pub(crate) fn curse_limit(extra: f64, hex_master: bool) -> usize {
@@ -866,14 +865,12 @@ fn is_player_jewel(p: &SourcePacket) -> bool {
     p.domain.slot() == SlotKind::Jewel && !p.instance_id.is_squire()
 }
 
-impl crate::pack::PassiveNodeRecord {
-    fn is_voices_socket(&self) -> bool {
-        self.is_jewel_socket && self.id.starts_with("voices_jewel_slot")
-    }
+fn is_voices_socket(node: &crate::pack::PassiveNodeRecord) -> bool {
+    node.is_jewel_socket && node.id.starts_with("voices_jewel_slot")
+}
 
-    fn is_sinister_socket(&self) -> bool {
-        self.is_voices_socket() || self.stats.iter().any(|(s, _)| s == ZAROKH)
-    }
+fn is_sinister_socket(node: &crate::pack::PassiveNodeRecord) -> bool {
+    is_voices_socket(node) || node.stats.iter().any(|(s, _)| s == ZAROKH)
 }
 
 fn valid_sockets<T>(
@@ -1084,7 +1081,7 @@ impl<'a> ResolveCtx<'a> {
             let sockets: BTreeSet<_> = pack
                 .jewel_slots
                 .iter()
-                .filter_map(|&(_, id)| pack.passive(id)?.is_voices_socket().then_some(id))
+                .filter_map(|&(_, id)| is_voices_socket(pack.passive(id)?).then_some(id))
                 .take(count)
                 .collect();
             if sockets.len() == count {
@@ -1125,7 +1122,7 @@ impl<'a> ResolveCtx<'a> {
                     .log(i, s, f64::from(id), "unknown_passive_graph_id");
             }
         }
-        let sinister = |gid| pack.passive(gid).is_some_and(|n| n.is_sinister_socket());
+        let sinister = |gid| pack.passive(gid).is_some_and(is_sinister_socket);
         let mut allocated_set = BTreeSet::new();
         let mut unique: Vec<u32> = self
             .out
@@ -1133,7 +1130,7 @@ impl<'a> ResolveCtx<'a> {
             .iter()
             .copied()
             .filter(|&id| {
-                !pack.passive(id).is_some_and(|n| n.is_voices_socket()) && allocated_set.insert(id)
+                !pack.passive(id).is_some_and(is_voices_socket) && allocated_set.insert(id)
             })
             .collect();
         let j_ok = valid_sockets(pack, &self.out.socketed_jewels, "socket_jewel", self.unsup);
@@ -1398,7 +1395,7 @@ impl<'a> ResolveCtx<'a> {
                 strip_stat_sum(&mut pkts, VOICES);
                 let pct = bonus(gid, SOCKET);
                 for p in &mut pkts {
-                    pack.scale_item(p, pct, false);
+                    equipment::scale_item(pack, p, pct, false);
                 }
             }
             self.out.packets.extend(pkts);
@@ -1541,7 +1538,7 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         crate::augments::apply(self.out, pack, self.unsup);
-        pack.item_bonuses(self.out, false);
+        equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
         if !self.out.equipped_bases.is_empty() {
             self.resolve_defences(&gear);
@@ -1818,7 +1815,7 @@ impl<'a> ResolveCtx<'a> {
                     slots.push(global_slot(id, value));
                 }
             }
-            if let Some(effect) = set.debuff(|id| {
+            if let Some(effect) = crate::calc::buffs::debuff(set, |id| {
                 slots
                     .iter()
                     .filter(|s| s.stat_id == id)
@@ -1830,7 +1827,7 @@ impl<'a> ResolveCtx<'a> {
                 out.resolved_slots += n - slots.len();
                 out.skill_debuff = Some(effect);
             }
-            let mut costs = rec.costs();
+            let mut costs = crate::calc::SkillCosts::from(rec);
             slots.retain(|s| !costs.bind(&s.stat_id, s.value));
             out.skill_costs = Some(costs);
             let id = format!("active_skill:{eid}:{level}");
@@ -2227,7 +2224,7 @@ impl<'a> ResolveCtx<'a> {
 
     // A selected attack uses its main links. Other attacks enter only for an observed target state.
     fn project_effect(&self, set: &crate::SkillStatSetRecord) -> bool {
-        set.debuff_input().is_none_or(|v| {
+        crate::calc::buffs::debuff_input(set).is_none_or(|v| {
             self.out.scenario.vars.contains_key(&v)
                 && self
                     .out

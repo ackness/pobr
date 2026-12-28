@@ -1,5 +1,5 @@
 /**
- * Lean visual art atlas loader for `repoe-art-manifest/v1` WebP sprite sheets.
+ * Load the WebP sprite sheets shipped with the runtime data.
  * Serves both React `<ArtSprite>` components (items/skills/gems) and Canvas2D passive tree rendering.
  */
 

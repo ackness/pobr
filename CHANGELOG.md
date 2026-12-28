@@ -4,6 +4,17 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
+- Follow the [CLI guide](docs/cli.md) and the [Arc Witch example](docs/examples/arc.txt) to reproduce a calculation and preview a passive route in the Web app.
+- [中文首页](README.zh-CN.md)提供 CLI 直链、下载校验步骤和电弧女巫示例，可在命令行计算后到网页预览天赋路线。
+
+- Equipping a jewel from the vault recognizes 46 older Traditional Chinese Affinity names while keeping the official client names for display.
+- 从物品库重新装备珠宝时，仍能识别 46 个繁中亲和旧名称，界面继续使用客户端官方用词。
+
+### Breaking changes
+
+- Source builds use one [PoBR Data](https://github.com/ackness/pobr-data) archive. Run `mise run data:prepare` after updating. The compiler now lives in the data repository. New CLI archives target Linux x86-64 and ARM64. Existing RC downloads remain available.
+- 源码构建改用统一数据包。更新后请运行 `mise run data:prepare`。编译器已移入数据仓库。后续 CLI 归档面向 Linux x86-64 和 ARM64，已发布的 RC 文件仍可下载。
+
 ## [0.2.0-rc.1] - 2026-12-27
 
 This is the first release candidate for the rewritten PoBR workbench. It runs locally. The stable website stays on its current deployment. Try a copy of your build and check the coverage report before comparing damage.
