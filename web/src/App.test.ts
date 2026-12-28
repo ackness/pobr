@@ -33,7 +33,7 @@ if (isMainThread) {
   const withBuild = workerData === "live stats and retry";
   const links = workerData === "scenario links" ? [
     ["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"],
-    ["calcs.tabCoverage", "conflux_element"],
+    ["calcs.tabCoverage", "conflux_element"], ["calcs.tabCoverage", "nearby_enemies"],
   ] as const : null;
   const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]'].map(missing);
   const unsupported = links ? [
@@ -189,6 +189,7 @@ if (isMainThread) {
       });
       expect(window.location.hash).toBe(href);
       expect(focusedLabel()).toContain(en[`var.${field}`]);
+      if (field === "nearby_enemies") expect(focused().getAttribute("step")).toBe("1");
     }
     await setValue(en["scenario.searchConfig"], "rage");
     await clickMain(formatMessage("en", "scenario.filterActive", { count: 0 }));
@@ -202,6 +203,7 @@ if (isMainThread) {
     expect(stored()).toBe(before);
     for (const [label, read] of [
       [en["var.missing_life_pct"], () => scenario().vars.missing_life_pct],
+      [en["var.nearby_enemies"], () => scenario().vars.nearby_enemies],
       [en["scenario.enemyArmour"], () => scenario().enemy_armour],
     ] as const) {
       await setValue(label, "0");

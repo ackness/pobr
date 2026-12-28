@@ -329,7 +329,15 @@ fn damage_with(id: &str) -> Option<Vec<EffectOp>> {
         "herald_skills" => T::HERALD,
         "channelling_skills" => T::CHANNEL,
         "invocated_spells" => T::INVOCATION | T::SPELL,
-        _ => weapon_tag(scope.trim_suffix("_skills"))? | T::ATTACK,
+        _ => {
+            // Native forms are plural weapons ("spears") or singular skills ("bow_skills").
+            let weapon = match scope.strip_suffix("_skills") {
+                Some(noun) if !noun.ends_with('s') => noun,
+                None if scope.ends_with('s') => scope,
+                _ => return None,
+            };
+            weapon_tag(weapon)? | T::ATTACK
+        }
     };
     Some(vec![m(
         TargetSel::Player,

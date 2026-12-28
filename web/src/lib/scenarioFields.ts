@@ -1,9 +1,10 @@
 // IDs and input semantics are locale independent. Property order is the panel order.
 type Labels = [english: string, simplified: string, traditional: string];
-type Options = { keepZero?: boolean; max?: number };
+type Options = { keepZero?: boolean; max?: number; step?: number };
 type Field = [...Labels, options?: Options];
 
 const observed = { keepZero: true };
+const count = { ...observed, step: 1 };
 
 const player = {
   on_full_life: ["On Full Life", "满血时", "滿血時"],
@@ -166,7 +167,7 @@ const variables = {
   seconds_since_rare_heavy_stun: ["First attack after heavy stunning a rare or unique (s)", "重晕稀有或传奇敌人后至首次攻击（秒）", "重暈稀有或傳奇敵人後至首次攻擊（秒）"],
   seconds_since_parry_consumed: ["First Strike or Slam after consuming Parried (s)", "消耗被招架后至首次打击或猛击（秒）", "消耗受招架後至首次打擊或重擊（秒）"],
   missing_companion_life_pct: ["Missing pack life (%)", "兽群已损失生命（%）", "獸群已損失生命（%）"],
-  persistent_minion_types_in_presence: ["Distinct persistent minion types in your Presence", "存在范围内的常驻召唤生物种类数", "存在範圍內的永久召喚物種類數", observed],
+  persistent_minion_types_in_presence: ["Distinct persistent minion types in your Presence", "存在范围内的常驻召唤生物种类数", "存在範圍內的永久召喚物種類數", count],
   normal_kills_during_skill: [
     "Normal enemies killed this use",
     "本次技能击杀普通敌人数",
@@ -214,14 +215,14 @@ const variables = {
   seconds_since_mountain_teaching: ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   scavenged_plating_stacks: ["Scavenged Plating", "拾荒护甲层数", "拾荒護甲層數"],
   trinity_resonance: ["Trinity Resonance", "三相共鸣", "三相共鳴"],
-  nearby_enemies: ["Enemies within 3 m", "3 米内的敌人数量", "3 公尺內的敵人數量", observed],
-  marked_target_enemies: ["Enemies of marked target within 6 m", "印记目标 6 米内的敌对单位数", "印記目標 6 公尺內的敵對單位數", observed],
+  nearby_enemies: ["Enemies within 3 m", "3 米内的敌人数量", "3 公尺內的敵人數量", count],
+  marked_target_enemies: ["Enemies of marked target within 6 m", "印记目标 6 米内的敌对单位数", "印記目標 6 公尺內的敵對單位數", count],
   nearby_rare_or_unique_enemies: ["Nearby Rare or Unique Enemies", "附近稀有或传奇敌人数量", "附近稀有或傳奇敵人數量"],
   nearby_secondary_enemies: [
     "Other enemies in splash radius",
     "溅射范围内的其他敌人数",
     "擴散範圍內的其他敵人數",
-    observed,
+    count,
   ],
   socketed_runes: ["Socketed Runes", "已镶嵌符文数", "已鑲嵌符文數"],
   socketed_idols: ["Socketed Idols", "已镶嵌雕像数", "已鑲嵌魔偶數"],
@@ -375,7 +376,7 @@ const variables = {
   seconds_since_lightning_infusion: ["Since Lightning Infusion pickup (s)", "距拾取闪电灌注（秒）", "距拾取閃電灌注（秒）"],
   purple_flames: ["Purple Flame stacks (0–10)", "紫焰层数（0–10）", "紫炎層數（0–10）", { max: 10 }],
   sacrificial_flames: ["Sacrificial Flames before use (0–3)", "使用前的奉献之焰层数（0–3）", "使用前的獻祭之火層數（0–3）", { max: 3 }],
-  frost_bomb_pulses: ["Frost Bomb pulses after initial Exposure", "寒霜爆初始曝露后的脉冲数", "寒霜爆初始曝曬後的脈衝數", observed],
+  frost_bomb_pulses: ["Frost Bomb pulses after initial Exposure", "寒霜爆初始曝露后的脉冲数", "寒霜爆初始曝曬後的脈衝數", count],
   seconds_since_rod_attached: ["Seconds since Electrocuting Arrow attached", "电殛箭附着后经过的秒数", "電極箭矢附著後經過的秒數"],
   seconds_since_inside_mana_tempest: ["Seconds since leaving Mana Tempest (0 inside)", "离开魔力风暴后的秒数（场内填 0）", "離開魔力暴風後的秒數（範圍內填 0）"],
   seconds_since_pinnacle_of_power: ["Seconds since using Pinnacle of Power", "施放力量巅峰后经过的秒数", "施放力量巔峰後經過的秒數"],
@@ -455,7 +456,7 @@ export function variableOptions(key: string) {
   const optional = key.startsWith("seconds_since_") || key.startsWith("trigger_") ||
     key.endsWith("_motes") || !!options?.keepZero;
   const percent = key.endsWith("_pct");
-  return { optional, max: percent ? 100 : options?.max, step: optional || percent ? "any" : 1 };
+  return { optional, max: percent ? 100 : options?.max, step: options?.step ?? (optional || percent ? "any" : 1) };
 }
 
 export function variableIsSet(key: string, value: number | undefined) {

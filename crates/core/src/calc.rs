@@ -1166,8 +1166,9 @@ fn stage2_actor_inputs(
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
         let roll = match &bound.op {
             EffectOp::Mod { expr, tags, .. } | EffectOp::ConvertOrGain { expr, tags, .. } => {
-                if tags.contains(&ModTag::Cond(ConditionKey::NoNearbyEnemies, false))
-                    && let Err(reason) = init_snap.no_nearby_enemies()
+                if let Some(reason) = tags
+                    .iter()
+                    .find_map(|tag| init_snap.nearby_count_error(tag))
                 {
                     reject(reason);
                     continue;

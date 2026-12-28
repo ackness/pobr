@@ -278,17 +278,20 @@ impl StatSnapshot {
             .filter(|v| *v >= 0. && v.fract() == 0.)
     }
 
-    // A positive Surrounded flag rules out an empty area even without a count.
-    pub(super) fn no_nearby_enemies(&self) -> Result<bool, &'static str> {
-        if self.conditions.contains(&ConditionKey::WhileSurrounded) {
-            return Ok(false);
-        }
+    pub(super) fn nearby_count_error(&self, tag: &ModTag) -> Option<&'static str> {
+        use ConditionKey as C;
+        let ModTag::Cond(cond @ (C::WhileSurrounded | C::NoNearbyEnemies), _) = tag else {
+            return None;
+        };
+        // Surrounded rules out an empty area. Only an observed zero proves it is empty.
         let key = ScenarioVar::NearbyEnemies;
-        match self.count(key) {
-            Some(n) => Ok(n == 0.),
-            None if self.vars.contains_key(&key) => Err("invalid_event_input"),
-            None => Err("missing_scenario_input:nearby_enemies"),
+        if self.conditions.contains(&C::WhileSurrounded) || self.count(key).is_some() {
+            return None;
         }
+        if self.vars.contains_key(&key) {
+            return Some("invalid_event_input");
+        }
+        (*cond == C::NoNearbyEnemies).then_some("missing_scenario_input:nearby_enemies")
     }
 
     pub(super) fn ward_recovery(&self, amount: f64) -> f64 {
@@ -440,11 +443,14 @@ impl StatSnapshot {
             C::HelmetEvasionGtArmour => {
                 self.helmet_evasion > self.helmet_armour && self.helmet_evasion > 0.0
             }
-            C::NoNearbyEnemies => self.no_nearby_enemies().unwrap_or(false),
+            C::NoNearbyEnemies => {
+                !has(C::WhileSurrounded) && self.count(V::NearbyEnemies) == Some(0.)
+            }
             C::WhileSurrounded => {
                 has(C::WhileSurrounded)
-                    || self.var(ScenarioVar::NearbyEnemies)
-                        >= (5.0 + self.surrounded_offset).max(1.0)
+                    || self
+                        .count(V::NearbyEnemies)
+                        .is_some_and(|n| n >= (5.0 + self.surrounded_offset).max(1.0))
             }
             C::HasCharge => V::CHARGES.into_iter().any(|v| self.var(v) >= 1.),
             // A shock on this target proves a recent shock. Other targets can also qualify.

@@ -171,9 +171,13 @@ fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
     let mut forced = b.clone();
     activate(&mut forced, WhileSurrounded);
     approx(hit(&forced, "Projectile"), 7.);
-    for n in [-1., 0.5] {
+    for n in [-1., 0.5, 5.5] {
         set_var(&mut b, NearbyEnemies, n);
-        assert_reason(&run(&b, "Projectile"), "invalid_event_input");
+        for kind in ["Projectile", "Melee"] {
+            let r = run(&b, kind);
+            assert_reason(&r, "invalid_event_input");
+            approx(r.metrics[&MainHandAvgHit], 7.);
+        }
     }
     for (count, melee, projectile) in [(0., 1., 1.4), (1., 1., 1.), (4., 1., 1.), (5., 1.75, 1.)] {
         set_var(&mut b, NearbyEnemies, count);
@@ -249,6 +253,8 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         "fire_trap_damage_+%",
         "lightning_spear_spear_damage_+%_final",
         "melee_damage_+%_with_unknown_while_surrounded",
+        "melee_damage_+%_with_spears_skills",
+        "damage_+%_with_weapons_skills",
         "projectile_damage_+%_with_claw_or_dagger",
         "damage_+%_with_daggers_against_unverified_enemies",
     ] {
@@ -2231,6 +2237,10 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
         "surr",
         &[("attack_damage_+%_while_surrounded", 100.0)],
     );
+    set_var(&mut surr, ScenarioVar::NearbyEnemies, 5.5);
+    let invalid = eval_build(surr.clone(), &[MainHandAvgHit]);
+    assert_reason(&invalid, "invalid_event_input");
+    approx(invalid.metrics[&MainHandAvgHit], 100.);
     set_var(&mut surr, ScenarioVar::NearbyEnemies, 1.0);
     assert_hit(surr.clone(), 100.0);
 
