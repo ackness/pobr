@@ -312,6 +312,7 @@ export function setPaperSlotBase(
   if (old) {
     current.splice(old.index, 1);
     delete next.flask_quality?.[old.baseId];
+    delete next.flask_unique?.[old.baseId];
     if (next.item_armour_overrides) {
       next.item_armour_overrides = next.item_armour_overrides.filter(([s, id]) => s !== old.slot || id !== old.baseId);
     }
@@ -407,6 +408,9 @@ export function replaceSlotItem(
   }
   if (baseId && (engineSlot === "flask" || (engineSlot === "charm" && !slots.length)) && quality > 0) {
     (result.flask_quality ??= {})[baseId] = quality;
+  }
+  if (baseId && engineSlot === "flask" && item.unique != null) {
+    (result.flask_unique ??= {})[baseId] = item.unique;
   }
   if (item.omitted) {
     (result.import_unsupported ??= []).push({

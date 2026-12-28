@@ -175,17 +175,24 @@ pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
 
 pub(crate) fn attach_item(
     qualities: &mut BTreeMap<String, u16>,
+    rarities: &mut BTreeMap<String, bool>,
     packets: &mut [SourcePacket],
     base: &BaseItemRecord,
     quality: u16,
-    charm: Option<(u8, Option<bool>)>,
+    charm: Option<u8>,
+    unique: Option<bool>,
 ) {
     if base.flask.is_some() && quality > 0 && (charm.is_none() || packets.is_empty()) {
         qualities.insert(base.id.clone(), quality);
     }
+    if base.flask.is_some_and(|f| f.life > 0 || f.mana > 0)
+        && let Some(unique) = unique
+    {
+        rarities.insert(base.id.clone(), unique);
+    }
     for packet in packets {
         packet.provenance.entity_id.clone_from(&base.id);
-        packet.provenance.charm = charm.map(|(slot, unique)| crate::types::CharmSource {
+        packet.provenance.charm = charm.map(|slot| crate::types::CharmSource {
             slot,
             quality,
             unique,
@@ -235,6 +242,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
             .iter()
             .any(|p| p.provenance.augments.is_some())
         || !build.flask_quality.is_empty()
+        || !build.flask_unique.is_empty()
         || build.skill_level.is_some()
         || !build.socketed_skills.is_empty()
         || !build.socketed_supports.is_empty()
@@ -477,6 +485,16 @@ pub(crate) fn resolve_build_with_pack(
     ctx.out.supports.retain(|s| keep(&s.packet.instance_id));
     equipment::restore_rolls(ctx.out, ctx.unsup);
     ctx.support_colours();
+    for id in ctx.out.flask_unique.keys() {
+        if !ctx
+            .out
+            .equipped_bases
+            .iter()
+            .any(|(slot, base)| *slot == SlotKind::Flask && base == id)
+        {
+            ctx.unsup.log0("flask_unique", id, "orphan_flask_rarity");
+        }
+    }
     for id in ctx.out.flask_quality.keys() {
         if !ctx
             .out

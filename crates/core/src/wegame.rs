@@ -720,13 +720,15 @@ pub fn import_wegame_json(
         if let Some(base) = base {
             crate::resolve::attach_item(
                 &mut build.flask_quality,
+                &mut build.flask_unique,
                 &mut build.packets[start..],
                 base,
                 quality as u16,
                 item["x"]
                     .as_u64()
                     .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
-                    .map(|x| ((x - 1) as u8, unique)),
+                    .map(|x| (x - 1) as u8),
+                unique,
             );
         }
     }

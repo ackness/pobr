@@ -796,6 +796,7 @@ pub enum FlagId {
     CannotBreakArmour,
     SunderDuration,
     FlaskAlwaysActive,
+    ConstantLifeFlasks,
     NoInherentManaRegen,
     SpiritDoesNotExist,
     ArcaneSurgeToLifeRegen,

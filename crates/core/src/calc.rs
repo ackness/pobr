@@ -226,6 +226,9 @@ pub struct BuildSpec {
     pub socketed_jewel_anoints: Vec<(u32, Vec<u32>)>,
     pub import_unsupported: Vec<crate::rules::UnsupportedEntry>,
     pub flask_quality: BTreeMap<String, u16>,
+    /// Header rarity survives removal of the last explicit modifier.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub flask_unique: BTreeMap<String, bool>,
     pub weapon_quality: [f64; 2],
     pub dual_wield_mode: DualWieldMode,
     pub weapons: Vec<WeaponSpec>,
@@ -369,6 +372,7 @@ impl Default for BuildSpec {
             socketed_jewel_anoints: Vec::new(),
             import_unsupported: Vec::new(),
             flask_quality: BTreeMap::new(),
+            flask_unique: BTreeMap::new(),
             weapon_quality: [0.0, 0.0],
             dual_wield_mode: DualWieldMode::Alternating,
             attack_base: None,

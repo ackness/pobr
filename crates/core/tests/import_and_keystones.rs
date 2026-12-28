@@ -2991,6 +2991,118 @@ Grants a Frenzy Charge on use",
 }
 
 #[test]
+fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let life_id = "Metadata/Items/Flasks/FourFlaskLife9";
+    let mana = item_roll("NORMAL", &["Ultimate Mana Flask"], &[]);
+    let import =
+        |life: &str| {
+            let items = item_set_xml(
+                &[life, &mana],
+                &equipped_slots(&[("Flask 1", 1), ("Flask 2", 2)]),
+            );
+            let mut b =
+                import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+            b.packets.push(passive_pkt("reverie", &[
+            ("non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you", 1.),
+            ("unique_body_armour_life_flask_life_recovery_+%_final", -50.),
+            ("chaos_resistance_+_while_using_flask", 20.),
+            ("recovery_from_flasks_applies_to_allies_in_presence_%", 50.),
+            ("life_recovery_from_flasks_also_recovers_mana_%", 25.),
+            ("remove_bleed_on_life_flask_use", 1.),
+            ("gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use", 100.),
+        ]));
+            b.scenario.base_resistance_penalty = 0.;
+            activate(&mut b, ConditionKey::HasAllyInPresence);
+            set_var(&mut b, ScenarioVar::SecondsSinceLifeFlaskUse, 0.);
+            b
+        };
+    let white = item_roll("NORMAL", &["Ultimate Life Flask"], &[]);
+    let unique = item_roll("UNIQUE", &["Test", "Ultimate Life Flask"], &[]);
+    let magic = item_roll(
+        "MAGIC",
+        &["Ultimate Life Flask"],
+        &["{tags:flask}20% increased Amount Recovered"],
+    );
+    let run = |b| eval_pack(&pack, b, &[GuardPool, ChaosRes, LifeRegen]);
+    for (item, mult) in [(&white, 1.), (&magic, 1.2), (&unique, 0.)] {
+        let mut b = import(item);
+        assert_eq!(b.flask_unique[life_id], mult == 0.);
+        let mut rolls = item_pkt(
+            "instant",
+            SlotKind::Flask,
+            &[
+                ("local_flask_recovers_instantly", 1., true),
+                (
+                    "local_flask_removes_%_of_life_recovery_from_mana_on_use",
+                    15.,
+                    true,
+                ),
+            ],
+        );
+        rolls.provenance.entity_id = life_id.into();
+        b.packets.push(rolls);
+        let r = run(b);
+        assert_complete(&r);
+        approx(r.metrics[&GuardPool], 0.);
+        approx(r.metrics[&ChaosRes], if mult > 0. { 20. } else { 0. });
+        let life = r.flasks.iter().find(|f| f.base_id == life_id).unwrap();
+        assert_eq!(life.uses_from_full, 0);
+        assert_eq!((life.instant_pct, life.life, life.mana), (0., 0., 0.));
+        assert!(life.on_use.is_empty());
+        if mult > 0. {
+            let rate = 920. * mult * 0.5 / 3.;
+            approx(life.continuous["flask_life_per_second"], rate);
+            approx(life.continuous["flask_mana_per_second"], rate * 0.25);
+        } else {
+            assert!(life.continuous.is_empty());
+        }
+        let mana = r.flasks.iter().find(|f| f.mana > 0.).unwrap();
+        approx(mana.mana, 310.);
+        approx(mana.on_use["ally_mana"], 155.);
+        assert!(mana.uses_from_full > 0);
+        assert!(mana.continuous.is_empty());
+    }
+
+    let mut unknown = import(&white);
+    let mut conflicting = unknown.clone();
+    let mut packet = item_pkt(
+        "conflict",
+        SlotKind::Flask,
+        &[("local_max_charges_+%", 20., true)],
+    );
+    packet.provenance.entity_id = life_id.into();
+    packet.provenance.unique = Some(true);
+    conflicting.packets.push(packet);
+    let r = run(conflicting);
+    assert_reason(&r, "conflicting_flask_rarity");
+    approx(r.metrics[&ChaosRes], 0.);
+    assert!(r.flasks.iter().all(|f| f.continuous.is_empty()));
+    unknown.flask_unique.clear();
+    let r = run(unknown);
+    assert_reason(&r, "missing_flask_rarity");
+    approx(r.metrics[&ChaosRes], 0.);
+    assert!(r.flasks.iter().all(|f| f.continuous.is_empty()));
+
+    let mut b = import(&unique);
+    activate(&mut b, ConditionKey::UsedManaFlaskRecently);
+    activate(&mut b, ConditionKey::DuringFlask);
+    approx(run(b).metrics[&ChaosRes], 20.);
+
+    let mut session = Session::open_with_pack(import(&white), pack.clone()).unwrap();
+    let index = session
+        .build()
+        .equipped_bases
+        .iter()
+        .position(|(_, id)| id == life_id)
+        .unwrap();
+    session.apply_patch(&BuildPatch::UnequipBaseAt { index });
+    assert!(!session.build().flask_unique.contains_key(life_id));
+}
+
+#[test]
 fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
     let Some((pack, dec)) = load_pack() else {
         return;

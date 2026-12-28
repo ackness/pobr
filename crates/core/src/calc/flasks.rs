@@ -1,8 +1,11 @@
 //! Per-item flask and charm settlement. Local rolls never enter the character's ModStore.
 mod bind;
+mod constant;
 
 use bind::CROSS_RECOVERY;
 pub(super) use bind::bind_use;
+use constant::LifeEffect;
+pub(super) use constant::apply_reverie;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -54,7 +57,7 @@ impl CharmEvent {
     }
 }
 
-/// A single use, starting full. This does not assume any uptime in the damage calculation.
+/// A single use from full charges, or continuous recovery when use is forbidden.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FlaskReport {
     pub base_index: usize,
@@ -74,6 +77,8 @@ pub struct FlaskReport {
     pub triggered: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_use: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub continuous: BTreeMap<String, f64>,
 }
 
 #[derive(Default)]
@@ -140,6 +145,7 @@ pub(super) struct Equipped<'a> {
     pub(super) charm: Option<CharmSource>,
     base: FlaskProps,
     quality: u16,
+    life_effect: LifeEffect,
     rolls: Rolls,
 }
 
@@ -200,6 +206,7 @@ pub(super) fn equipped<'a>(
                 base,
                 quality,
                 charm,
+                life_effect: LifeEffect::Normal,
                 rolls: Rolls::default(),
             });
         }
@@ -253,7 +260,8 @@ impl Equipped<'_> {
         } else {
             charges(f64::from(local) * p.mult(K::ChargesUsed, tags))
         };
-        let disabled = charm && p.flag(FlagId::CannotUseCharms, T::NONE);
+        let blocked = self.life_effect != LifeEffect::Normal;
+        let disabled = blocked || charm && p.flag(FlagId::CannotUseCharms, T::NONE);
         let uses_from_full = if disabled {
             0
         } else {
@@ -269,7 +277,11 @@ impl Equipped<'_> {
         };
         let duration = p.mult(K::ItemDuration, tags);
         let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
-        let instant_pct = (r.instant + p.base(K::FlaskInstantPct, tags)).clamp(0.0, 100.0);
+        let instant_pct = if blocked {
+            0.
+        } else {
+            (r.instant + p.base(K::FlaskInstantPct, tags)).clamp(0.0, 100.0)
+        };
         let instant = instant_pct / 100.0;
         let over_time = duration * p.mult(K::RecoveryRate, tags);
         let amount = quality * factor(r.recovery) * (instant + (1.0 - instant) * over_time);
@@ -446,20 +458,28 @@ impl Equipped<'_> {
                 }
             }
         }
+        let continuous = if self.life_effect == LifeEffect::Constant {
+            constant::recovery(p, snap, life / seconds, r.transfer, r.ward)
+        } else {
+            BTreeMap::new()
+        };
         uses.reports.push(FlaskReport {
             base_index: self.index,
             charm_slot: self.charm.map(|c| c.slot),
             base_id: self.id.to_owned(),
             max_charges,
-            charges_used,
+            charges_used: if blocked { 0 } else { charges_used },
             uses_from_full,
             charge_gain_mult: gain * 100.0,
             charges_per_minute,
             on_use,
-            life,
+            continuous,
+            life: if blocked { 0. } else { life },
             mana,
             instant_pct,
-            duration_seconds: if r.bloodwell_seconds > 0. {
+            duration_seconds: if blocked {
+                0.
+            } else if r.bloodwell_seconds > 0. {
                 r.bloodwell_seconds
             } else if instant_pct == 100.0 {
                 0.0

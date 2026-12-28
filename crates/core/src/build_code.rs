@@ -314,12 +314,12 @@ pub(crate) fn import_build_xml(
         if let Some(base) = equipped {
             crate::resolve::attach_item(
                 &mut build.flask_quality,
+                &mut build.flask_unique,
                 packets,
                 base,
                 hdr.quality as u16,
-                position
-                    .filter(|_| slot == SlotKind::Charm)
-                    .map(|pos| (pos, hdr.unique)),
+                position.filter(|_| slot == SlotKind::Charm),
+                hdr.unique,
             );
         }
         if base_pat == "/Rings/" {

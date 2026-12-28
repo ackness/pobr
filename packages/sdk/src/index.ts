@@ -233,6 +233,7 @@ export interface FlaskReport {
   trigger: CharmEvent | null;
   triggered: boolean;
   on_use?: Record<string, number>;
+  continuous?: Record<string, number>;
 }
 
 export interface EvalReport {

@@ -113,13 +113,16 @@ describe("equipment comparison", () => {
     controller.abort();
     await expect(late).rejects.toThrow();
   });
-  test("replacing a white flask keeps its own quality and clears the old base", () => {
+  test("replacing a white flask keeps its own quality and rarity and clears the old base", () => {
     const old = "Metadata/Items/Flasks/FourFlaskLife1";
     const baseId = "Metadata/Items/Flasks/FourFlaskLife9";
     const build = equipped(["flask", old]);
     build.flask_quality = { [old]: 10 };
-    const next = replaceSlotItem(build, "flask1", undefined, undefined, whiteItem(baseId, 20));
+    build.flask_unique = { [old]: true };
+    const next = replaceSlotItem(build, "flask1", undefined, undefined, { ...whiteItem(baseId, 20), unique: false });
     expect(next.flask_quality).toEqual({ [baseId]: 20 });
+    expect(next.flask_unique).toEqual({ [baseId]: false });
+    expect(build.flask_unique).toEqual({ [old]: true });
     expect(build.flask_quality).toEqual({ [old]: 10 });
   });
   test("the sixth charm retains its own slot and quality on duplicate bases", () => {

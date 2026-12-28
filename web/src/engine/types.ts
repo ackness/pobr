@@ -355,6 +355,7 @@ export interface BuildSpec {
   skill_base_multiplier?: number | null;
   skill_attack_speed_multiplier?: number | null;
   flask_quality?: Record<string, number>;
+  flask_unique?: Record<string, boolean>;
   weapon_quality?: [number, number];
   [key: string]: unknown;
 }

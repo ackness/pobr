@@ -109,7 +109,7 @@ pub(super) fn evaluate_survival(
     build: &BuildSpec,
     actors: &ActorInputs,
     mut snap: StatSnapshot,
-    items: Vec<flasks::Equipped<'_>>,
+    mut items: Vec<flasks::Equipped<'_>>,
     buffs: &[BuffInput],
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
@@ -181,6 +181,12 @@ pub(super) fn evaluate_survival(
     };
     snap.always_low_life = all_ll;
     snap.flask_always_active = flk_alw;
+    if mods
+        .view(TargetSel::Player, &snap)
+        .flag(F::ConstantLifeFlasks, none)
+    {
+        flasks::apply_reverie(build, &mut items, &mut snap, gate);
+    }
     snap.full_mana_on_low_mana = fm_ll;
     if ci_flag {
         snap.conditions.insert(ConditionKey::OnFullLife);

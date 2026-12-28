@@ -1807,6 +1807,10 @@ export const messages = {
   "local.reservation_efficiency_mult": ["Reservation efficiency", "保留效率", "保留效用"],
   "local.life_loss_per_second": ["Life lost per second", "每秒损失生命", "每秒損失生命"],
   "local.net_life_per_second": ["Net life per second", "每秒生命净变化", "每秒生命淨變化"],
+  "local.flask_life_per_second": ["Life recovered per second by flask", "药剂每秒回复生命", "藥劑每秒回復生命"],
+  "local.flask_mana_per_second": ["Mana recovered per second by flask", "药剂每秒回复魔力", "藥劑每秒回復魔力"],
+  "local.flask_ward_per_second": ["Runic Ward recovered per second by flask", "药剂每秒回复符文结界", "藥劑每秒回復符文保護"],
+  "local.flask_es_per_second": ["Energy Shield recovered per second by flask", "药剂每秒回复能量护盾", "藥劑每秒回復能量護盾"],
   "local.cooldown_after_form_seconds": [
     "Cooldown after leaving form (s)",
     "退出形态后冷却（秒）",

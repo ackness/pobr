@@ -179,6 +179,8 @@ For life reservations, each group uses its own gem quality and rounds up separat
 
 Flask cleanses happen on use. They do not prevent later applications. A free additional charm use shows its chance without assuming which charm fires. For Olroth's Resolve, the preview shows the exchange if the effect ended now. To include an active Guard, enter both **Seconds since Life Flask effect ended** and **Runic Ward just before flask effect ended**. Keep the current Ward separate from this earlier amount.
 
+With **Reverie**, life flasks have no usable charges. Non-unique life flasks show continuous recovery per second in their own rows. This recovery applies only to you, cannot be instant and does not trigger on-use effects. A native build can supply the flask’s rarity in `flask_unique`, keyed by equipped base ID. Unknown or conflicting rarity leaves the effect unresolved.
+
 Wildwood Empowerment grants each distinct passive bonus once. Unique charms and ordinary versions of the same base grant different bonuses. A disabled charm can still grant a passive bonus. A chance on kill is reported separately from an active buff. Enter the age of an ignited trail under the target to compare that ground effect with the strongest active Ignite.
 
 Enter **Incoming hit before mitigation** by damage type under **Config → Inspect Enemy Stats**. EHP and maximum hit apply enemy damage modifiers and extra damage within Presence before your mitigation. Extra damage counts once. Chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.

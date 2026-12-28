@@ -425,6 +425,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                 let base = build.equipped_bases.remove(*index);
                 if !build.equipped_bases.contains(&base) {
                     build.flask_quality.remove(&base.1);
+                    build.flask_unique.remove(&base.1);
                     build
                         .item_armour_overrides
                         .retain(|r| r.0 != base.0 || r.1 != base.1);
@@ -476,6 +477,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                     let old = &mut build.equipped_bases[*idx].1;
                     if old != base_id {
                         build.flask_quality.remove(old);
+                        build.flask_unique.remove(old);
                         build
                             .item_armour_overrides
                             .retain(|r| r.0 != *slot || r.1 != *old);
@@ -494,6 +496,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.equipped_bases.retain(|(s, id)| {
                 if s == slot {
                     build.flask_quality.remove(id);
+                    build.flask_unique.remove(id);
                 }
                 s != slot
             });
