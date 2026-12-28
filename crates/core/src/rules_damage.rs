@@ -85,6 +85,14 @@ fn ailment_flags(list: &str, flag: F, req: TM) -> Option<Vec<EffectOp>> {
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
+    for (prefix, scope, target) in [("", "global", T::Player), ("local_", "local", T::SelfItem)] {
+        #[rustfmt::skip]
+        reg_all(reg, target, &[
+            (&format!("{prefix}apply_X_armour_break_on_hit"), K::ArmourBreakAmount, FLAT, TM::NONE),
+            (&format!("{scope}_apply_X_armour_break_on_crit"), K::ArmourBreakAmount, FLAT, TM::CRITICAL),
+            (&format!("{prefix}armour_break_damage_%_dealt_as_armour_break"), K::ArmourBreakFromDamage, PERCENT, TM::NONE),
+        ])?;
+    }
     // Speed changes the recovery window, never the fraction of a hit recovered.
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
@@ -119,6 +127,8 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         let req = TM::element_req(dt);
         #[rustfmt::skip]
         reg_all(reg, T::Player, &[
+            (&format!("armour_break_{name}_damage_%_dealt_as_armour_break"), K::ArmourBreakFromDamage, PERCENT, req),
+            (&format!("{name}_damage_%_dealt_as_armour_break"), K::ArmourBreakFromDamage, PERCENT, req),
             (&format!("recoup_%_{name}_damage_as_energy_shield"), K::EsRecoup, PERCENT, req),
             (&format!("{name}_damage_prevented_recouped_as_life_%"), K::PreventedRecoup, PERCENT, req | TM::LIFE),
         ])?;

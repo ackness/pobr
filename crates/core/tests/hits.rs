@@ -534,6 +534,47 @@ fn low_life_rerolls_deflection_only_for_average_mitigation() {
 }
 
 #[test]
+fn armour_break_uses_each_hands_mitigated_hit_and_critical_roll() {
+    let stats = [
+        (SKILL_PHYS_TO_FIRE, 50.),
+        ("armour_break_damage_%_dealt_as_armour_break", 10.),
+        ("armour_break_fire_damage_%_dealt_as_armour_break", 20.),
+        (
+            "armour_break_amount_+%_vs_enemies_affected_by_ailments",
+            30.,
+        ),
+        ("armour_break_+%_on_critical_strikes", 50.),
+        ("armour_break_taken_+%", -25.),
+    ];
+    let mut b = physical_with(200., "break", &stats);
+    b.weapons[0].base_crit_pct = 50.;
+    b.weapons.push(weapon(WeaponOff, 200., 200.));
+    let flat = "local_apply_X_armour_break_on_hit";
+    b.packets.push(local_roll("local", WeaponOff, flat, 10.));
+    b.scenario.enemy_resists[1] = 50.;
+    b.scenario.apply_crit_average = true;
+    activate(&mut b, ConditionKey::EnemyBleeding);
+    let run = |b| checked(eval_build(b, &[ArmourBreakAmount, MainHandAvgHit]));
+    let r = run(b.clone());
+    // 100 Physical + 50 Fire breaks 15 + 10 Armour before multipliers.
+    approx(r.metrics[&ArmourBreakAmount], 130.);
+    approx(r.self_effects["armour_break"]["effect_mult"], 75.);
+    approx(r.skill_use["critical_armour_break_mult"], 180.);
+    approx(
+        r.skill_use["armour_break_on_hit"],
+        (25. * 1.3 + 50. * 1.8) / 2.,
+    );
+    approx(r.skill_use["off_hand_armour_break_on_hit"], 35. * 1.3);
+    add_stat(&mut b, "block", "cannot_break_armour", 1.);
+    let blocked = run(b);
+    approx(blocked.metrics[&ArmourBreakAmount], 0.);
+    approx(blocked.metrics[&MainHandAvgHit], 225.);
+    for key in ["armour_break_on_hit", "off_hand_armour_break_on_hit"] {
+        assert!(!blocked.skill_use.contains_key(key));
+    }
+}
+
+#[test]
 fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
     let Some(pack) = load_pack() else { return };
     let leech = [

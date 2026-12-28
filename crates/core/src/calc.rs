@@ -1190,6 +1190,8 @@ pub(crate) struct LocalWeaponMods {
     accuracy: f64,
     bleed_chance: f64,
     physical_leech: [f64; 2],
+    armour_break: [f64; 2],
+    break_from_damage: f64,
     pen: [f64; 5],
     no_phys: bool,
     always_hit: bool,
@@ -1441,7 +1443,13 @@ fn stage2_actor_inputs(
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
                     }
-                    ModKey::PhysicalLeech if *t == TargetSel::SelfItem => !is_squire_pkt,
+                    ModKey::PhysicalLeech
+                    | ModKey::ArmourBreakAmount
+                    | ModKey::ArmourBreakFromDamage
+                        if *t == TargetSel::SelfItem =>
+                    {
+                        !is_squire_pkt
+                    }
                     ModKey::MeleeRange if *t == TargetSel::SelfItem => {
                         !is_squire_pkt
                             && build
@@ -1610,6 +1618,10 @@ fn stage2_actor_inputs(
                             ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
                             ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
                             ModKey::LocalBleedChance => lw.bleed_chance += ev,
+                            ModKey::ArmourBreakAmount => {
+                                lw.armour_break[usize::from(*req == TagMask::CRITICAL)] += ev
+                            }
+                            ModKey::ArmourBreakFromDamage => lw.break_from_damage += ev,
                             ModKey::PhysicalLeech => {
                                 lw.physical_leech
                                     [usize::from((*req & TagMask::MANA) != TagMask::NONE)] += ev
@@ -2168,7 +2180,9 @@ fn stage3_hand_hits(
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
         let hit = resolve_5elem_hit(build, actors, snap, w, damage, mult, None);
-        p.on_damage(damage, w, &hit.dealt, row);
+        if build.can_hit() {
+            p.on_damage(damage, w, &hit.dealt, row);
+        }
         HandHit {
             slot: w.slot,
             hit,

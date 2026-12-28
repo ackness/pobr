@@ -319,6 +319,7 @@ fn local_mod(
                     | F::AlwaysHit
                     | F::CannotCrit
                     | F::StunToPin
+                    | F::CannotBreakArmour
                     | F::DealNoElementalDamage
                     | F::DealNoChaosDamage,
                 ),
@@ -345,7 +346,8 @@ fn local_mod(
             (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) if *req == TagMask::CHILL => {}
             (K::Buildup | K::AilmentDuration, M::Inc | M::More)
                 if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
-            (K::Damage | K::HitDamage, M::Inc | M::More)
+            (K::Damage | K::HitDamage | K::ArmourBreakAmount, M::Inc | M::More)
+            | (K::ArmourBreakAmount | K::ArmourBreakFromDamage, M::Base)
             | (K::DamageMax, M::More)
             | (K::Penetration, M::Base)
                 if crate::DamageType::ALL

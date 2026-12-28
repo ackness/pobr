@@ -324,6 +324,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_inspiration_cost_+%_final", K::Cost, MORE, TM::NONE),
         ("blood_magic_skill_life_cost_+%_final", K::Cost, MORE, TM::LIFE),
         ("support_increased_armour_break_armour_break_amount_+%_final", K::ArmourBreakAmount, MORE, TM::NONE),
+        ("armour_breaker_armour_break_amount_+%_final", K::ArmourBreakAmount, MORE, TM::NONE),
         ("support_blasphemy_curse_effect_+%_final", K::Unmodeled, MORE, TM::NONE),
         ("support_buffed_heralds_buff_effect_+%_final", K::Unmodeled, MORE, TM::NONE),
         ("support_totem_life_+%_final", K::Life, MORE, TM::TOTEM),

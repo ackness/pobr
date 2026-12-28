@@ -1214,6 +1214,8 @@ pub enum ModKey {
     ChillDamage,
     EnemyThreshold,
     ArmourBreakAmount,
+    ArmourBreakFromDamage,
+    ArmourBreakTaken,
     BrokenArmourEffect,
     ArmourBreakDuration,
     SlowPotency,
@@ -1348,7 +1350,6 @@ impl ModKey {
                     | Self::AilmentEffect
                     | Self::Buildup
                     | Self::ChillDamage
-                    | Self::ArmourBreakAmount
                     | Self::SlowPotency
                     | Self::CooldownRecovery
                     | Self::DamageTaken

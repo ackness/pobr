@@ -250,6 +250,7 @@ fn try_condition_suffix(
         (&["_vs_shocked_enemies"], Cond(C::EnemyShocked, false)),
         (&["_vs_electrocuted_enemies"], Cond(C::EnemyElectrocuted, false)),
         (&["_vs_maimed_enemies"], Cond(C::EnemyMaimed, false)),
+        (&["_vs_enemies_affected_by_ailments"], Cond(C::EnemyAffectedByAilment, false)),
         (&["_vs_marked_enemies"], Cond(C::EnemyMarked, false)),
         (&["_against_pinned_enemies"], Cond(C::EnemyPinned, false)),
         (&["_if_you_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, false)),

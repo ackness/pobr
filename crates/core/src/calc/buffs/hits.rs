@@ -206,6 +206,14 @@ impl BuffInput {
                 let own = local.view(TargetSel::Player, snap);
                 sources = p.controls(tags, eligible, true, row);
                 let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
+                if affects(K::ArmourBreakAmount, T::NONE)
+                    || affects(K::Flag(crate::FlagId::CannotBreakArmour), T::NONE)
+                {
+                    row.insert(
+                        "armour_break_amount".into(),
+                        100. * p.armour_break_mult(tags),
+                    );
+                }
                 if affects(K::AilmentDuration, T::FREEZE) {
                     row.insert(
                         "freeze_duration_seconds".into(),

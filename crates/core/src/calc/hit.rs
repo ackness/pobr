@@ -232,6 +232,42 @@ impl super::ModView<'_> {
         }
     }
 
+    pub(crate) fn armour_break_mult(self, ctx: T) -> f64 {
+        if self.flag(F::CannotBreakArmour, ctx) {
+            return 0.;
+        }
+        self.mult(K::ArmourBreakAmount, ctx) * (1. + self.snap.mark.armour_break / 100.)
+    }
+
+    // Break from damage uses the hit the enemy took. It cannot change that same hit.
+    fn armour_break(
+        self,
+        ctx: T,
+        local: &super::LocalWeaponMods,
+        dealt: &DamageTaken,
+    ) -> (f64, Option<f64>) {
+        let [normal, critical] = [ctx, ctx | T::CRITICAL].map(|tags| self.armour_break_mult(tags));
+        let shares = DamageType::ALL.map(|dt| {
+            (self.base(K::ArmourBreakFromDamage, ctx | T::damage_ctx(dt)) + local.break_from_damage)
+                / 100.
+        });
+        let [base, bonus] = local.armour_break;
+        let flat = |tags| base + self.base(K::ArmourBreakAmount, tags);
+        let amounts = [flat(ctx), flat(ctx | T::CRITICAL) + bonus];
+        let mut amount = 0.;
+        for roll in dealt.rolls() {
+            let i = usize::from(roll.critical.is_some());
+            let scaled: f64 = roll
+                .hit
+                .iter()
+                .zip(shares)
+                .map(|(hit, pct)| hit * pct)
+                .sum();
+            amount += roll.weight * (amounts[i] + scaled) * [normal, critical][i];
+        }
+        (amount, (critical != normal).then_some(100. * critical))
+    }
+
     pub(super) fn on_damage(
         self,
         ctx: T,
@@ -249,6 +285,13 @@ impl super::ModView<'_> {
         } else {
             ""
         };
+        let (amount, critical) = self.armour_break(ctx, &hand.lw, dealt);
+        if amount > 0. {
+            row.insert(format!("{source}armour_break_on_hit"), amount);
+        }
+        if let Some(mult) = critical {
+            row.insert(format!("{source}critical_armour_break_mult"), mult);
+        }
         let loss = self.base(K::BloodLossOnHit, ctx);
         if loss > 0. {
             row.insert(

@@ -656,11 +656,7 @@ define_metrics!(
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
     StunBuildup = player.buildup(skill, T::STUN),
     FreezeBuildup = out.freeze_buildup,
-    ArmourBreakAmount = if player.flag(crate::FlagId::CannotBreakArmour, skill) {
-        0.
-    } else {
-        mult(K::ArmourBreakAmount, skill) * (1. + out.snapshot.mark.armour_break / 100.)
-    },
+    ArmourBreakAmount = 100. * player.armour_break_mult(skill),
     SlowPotency = player.eval(K::SlowPotency, skill, 100.),
     MaimChance = chance(T::MAIM),
     BlindChance = chance(T::BLIND),

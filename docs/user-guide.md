@@ -312,6 +312,8 @@ For Combustion, enter seconds since killing a foe ignited by the linked skill. I
 
 Whispers of Doom permits one more curse and doubles the activation delay. Temporal Chains extends enemy ailments only while applied. It leaves reflected poisons on you unchanged. Slow magnitude is shown before enemy modifiers. When the base value is unavailable, the panel can show a multiplier alone.
 
+**Armour break multiplier** applies to ordinary hits. The skill details show a separate critical multiplier when it differs. Armour break per hit combines flat amounts with percentages of the damage dealt after mitigation. Each weapon uses its own rolls. This potential amount does not change enemy armour for that same hit. Set armour already removed in **Config** when comparing later hits.
+
 ### Ailments and damage over time
 
 Ignite, Bleeding and Poison use the hit after your damage modifiers and before enemy mitigation. A modifier to damage with hits changes this starting value once.

@@ -690,6 +690,7 @@ impl super::StageOutputs {
             ("slow", "effect_mult", K::SlowEffectOnSelf, T::NONE),
             ("withered", "effect_mult", K::SelfAilmentEffect, T::WITHER),
             ("recoup", "recovery_mult", K::RecoupSpeed, T::NONE),
+            ("armour_break", "effect_mult", K::ArmourBreakTaken, T::NONE),
         ] {
             put(name, field, 100. * p.mult(key, tag), 100.);
         }
