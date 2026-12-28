@@ -9,7 +9,7 @@ use crate::rules::{
 };
 use crate::rules_items::{
     FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, m, mflag, modifier, mt,
-    per, percent, reg_all, reg_conditions, reg_tagged,
+    per, percent, reg_all, reg_tagged,
 };
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -24,14 +24,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("gem_barrier_green_grants_physical_damage_reduction_rating_+%", K::Armour, V::DexterityMotes),
     ];
     for (id, key, var) in motes {
-        let op = mt(
-            T::Player,
-            key,
-            M::Inc,
-            U::PercentPoints,
-            TM::NONE,
-            vec![Tag::per_var(var, 1.)],
-        );
+        let op = mt(T::Player, key, INC, TM::NONE, vec![Tag::per_var(var, 1.)]);
         reg.register_input(id, var, op)?;
     }
     for (action, mask) in [
@@ -46,13 +39,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     ] {
         reg.register_single(
             format!("movement_speed_penalty_+%_while_performing_{action}"),
-            vec![m(
-                T::Player,
-                K::MovementPenalty,
-                M::Inc,
-                U::PercentPoints,
-                mask,
-            )],
+            vec![m(T::Player, K::MovementPenalty, INC, mask)],
         )?;
     }
     for (kind, tag) in [
@@ -67,7 +54,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     ] {
         reg.register_single(
             format!("melee_range_+_with_{kind}"),
-            vec![m(T::Player, K::MeleeRange, M::Base, U::Flat, tag)],
+            vec![m(T::Player, K::MeleeRange, FLAT, tag)],
         )?;
     }
     #[rustfmt::skip]
@@ -358,23 +345,24 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("collect_all_remnants_in_presence_when_losing_stealth", F::CollectOnStealthBreak),
     ];
     for (id, flag) in flags {
-        reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE, vec![])])?;
+        reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE)])?;
     }
     reg.register_single(
         "keystone_darkness",
         vec![
-            mflag(T::Player, F::SpiritDoesNotExist, TM::NONE, vec![]),
-            mflag(T::Player, F::Nightguard, TM::NONE, vec![]),
+            mflag(T::Player, F::SpiritDoesNotExist, TM::NONE),
+            mflag(T::Player, F::Nightguard, TM::NONE),
         ],
     )?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
     let surge = |event| {
-        mflag(
+        mt(
             T::Player,
-            F::GrantArcaneSurge,
+            K::Flag(F::GrantArcaneSurge),
+            FLAG,
             TM::NONE,
-            vec![Tag::Cond(C::Within(event, 8), false)],
+            vec![C::Within(event, 8).into()],
         )
     };
     reg.register_input(
@@ -412,7 +400,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         )],
     )?;
     #[rustfmt::skip]
-    reg_conditions(reg, T::Player, &[
+    reg_tagged(reg, T::Player, &[
+        ("no_self_critical_strike_multiplier_if_red_support_count_highest", K::Flag(F::NoExtraCritDamageTaken), FLAG, TM::NONE, C::MostSupports(V::RedSupportsSocketed)),
         ("mana_regeneration_rate_+%_if_enemy_shocked_recently", K::ManaRegen, INC, TM::NONE, C::ShockedEnemyRecently),
         ("elemental_damage_+%_if_enemy_chilled_recently", K::Damage, INC, TM::ELEM, C::ChilledEnemyRecently),
         ("elemental_damage_+%_if_enemy_ignited_recently", K::Damage, INC, TM::ELEM, C::IgnitedEnemyRecently),
@@ -510,23 +499,23 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
         "keystone_withering_disintegration",
         vec![
-            mflag(T::Player, F::WitheredHits, TM::CHAOS, vec![]),
-            mflag(T::Player, F::DealNoDot, TM::NONE, vec![]),
+            mflag(T::Player, F::WitheredHits, TM::CHAOS),
+            mflag(T::Player, F::DealNoDot, TM::NONE),
         ],
     )?;
-    reg.register_single(
-        "withered_enemies_deal_+%_damage",
-        vec![mt(
-            T::Enemy,
+    reg_tagged(
+        reg,
+        T::Enemy,
+        &[(
+            "withered_enemies_deal_+%_damage",
             K::Damage,
-            M::Inc,
-            U::PercentPoints,
+            INC,
             TM::NONE,
-            vec![Tag::per_var(V::WitheredStacks, 1.)],
+            Tag::per_var(V::WitheredStacks, 1.),
         )],
     )?;
     #[rustfmt::skip]
-    reg_conditions(reg, T::Enemy, &[
+    reg_tagged(reg, T::Enemy, &[
         ("freeze_applies_cold_resistance_+", K::EnemyResist, PERCENT, TM::COLD, C::EnemyFrozen),
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
@@ -556,8 +545,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         vec![mt(
             T::Player,
             K::EsRechargeDelay,
-            M::Base,
-            U::Milliseconds,
+            MILLISECONDS,
             TM::NONE,
             vec![positive_stat(SR::LowestItemEs), Tag::Scale(-1.)],
         )],
@@ -567,23 +555,13 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         vec![mt(
             T::Player,
             K::Evasion,
-            M::More,
-            U::PercentPoints,
+            MORE,
             TM::NONE,
             vec![Tag::Cond(C::Sprinting, false), Tag::Scale(100.)],
         )],
     )?;
     let five = |v| Tag::at_least(v, 5.);
-    let max_res = |mask, tags| {
-        vec![mt(
-            T::Player,
-            K::MaxResist,
-            M::Base,
-            U::PercentPoints,
-            mask,
-            tags,
-        )]
-    };
+    let max_res = |mask, tags| vec![mt(T::Player, K::MaxResist, PERCENT, mask, tags)];
     for ((name, colour, element), var) in [
         ("fire", "red", TM::FIRE),
         ("lightning", "green", TM::LIGHTNING),
@@ -607,8 +585,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         mt(
             T::Player,
             K::RecoveryRate,
-            M::Inc,
-            U::PercentPoints,
+            INC,
             TM::LIFE,
             vec![Tag::per_var(V::MissingLifePct, 5.)],
         ),
@@ -619,8 +596,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         m(
             T::Player,
             K::MissingLifeRecoveredBeforeHit,
-            M::Base,
-            U::PercentPoints,
+            PERCENT,
             TM::NONE,
         ),
     )?;
@@ -636,8 +612,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             mt(
                 T::Player,
                 key,
-                M::Base,
-                U::PerMinute,
+                PER_MINUTE,
                 TM::NONE,
                 vec![percent(stat), Tag::Cond(C::Within(pickup, 4), false)],
             ),
@@ -741,7 +716,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     ];
     for (id, key, req, var, div, cap) in per_var {
         let tag = Tag::PerVar { var, div, cap };
-        let op = mt(T::Player, key, M::Inc, U::PercentPoints, req, vec![tag]);
+        let op = mt(T::Player, key, INC, req, vec![tag]);
         reg.register_single(id, vec![op])?;
     }
     // Both slots must come from the same packet. A lone value or cap stays unsupported.
@@ -779,19 +754,13 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("strength", "intelligence", K::Strength, K::Intelligence),
         ("dexterity", "intelligence", K::Dexterity, K::Intelligence),
     ] {
-        reg.register_single(
-            format!("{a}_and_{b}_+%"),
-            [first, second]
-                .map(|key| m(T::Player, key, M::Inc, U::PercentPoints, TM::NONE))
-                .into(),
-        )?;
-        for prefix in ["base", "additional"] {
-            reg.register_single(
-                format!("{prefix}_{a}_and_{b}"),
-                [first, second]
-                    .map(|key| m(T::Player, key, M::Base, U::Flat, TM::NONE))
-                    .into(),
-            )?;
+        for (id, kind) in [
+            (format!("{a}_and_{b}_+%"), INC),
+            (format!("base_{a}_and_{b}"), FLAT),
+            (format!("additional_{a}_and_{b}"), FLAT),
+        ] {
+            let pair = [first, second].map(|key| m(T::Player, key, kind, TM::NONE));
+            reg.register_single(id, pair.into())?;
         }
     }
 
@@ -799,45 +768,41 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
     let defences = [K::Armour, K::Evasion, K::EnergyShield];
     #[rustfmt::skip]
     let groups = [
-        ("sacred_ground_armour_evasion_energy_shield_+%_final_per_stage", &defences[..], M::More, TM::NONE, Some(Tag::per_var(V::RestorationStages, 1.))),
-        ("global_armour_evasion_energy_shield_+%", &defences[..], M::Inc, TM::NONE, None),
-        ("vivisection_armour_evasion_energy_shield_+%_final", &defences, M::More, TM::NONE, None),
-        ("maximum_life_mana_and_energy_shield_+%", &[K::Life, K::Mana, K::EnergyShield], M::Inc, TM::NONE, None),
-        ("stun_and_ailment_threshold_+%_while_surrounded", &[K::StunThreshold, K::AilmentThreshold], M::Inc, TM::NONE, Some(Tag::Cond(C::WhileSurrounded, false))),
-        ("hand_wraps_evasion_rating_and_energy_shield_+%_final", &defences[1..], M::More, TM::NONE, None),
-        ("all_attributes_+%", &attributes[..], M::Inc, TM::NONE, None),
-        ("evasion_and_physical_damage_reduction_rating_+%", &[K::Evasion, K::Armour], M::Inc, TM::NONE, None),
-        ("shield_armour_evasion_energy_shield_+%", &[K::SlotArmourPct, K::SlotEvasionPct, K::SlotEsPct], M::Base, TM::SHIELD, None),
-        ("witchhunter_armour_evasion_+%_final", &defences[..2], M::More, TM::NONE, None),
-        ("armour_evasion_+%_while_leeching", &defences[..2], M::Inc, TM::NONE, Some(Tag::Cond(C::WhileLeeching, false))),
-        ("armour_and_evasion_on_low_life_+%", &defences[..2], M::Inc, TM::NONE, Some(Tag::Cond(C::OnLowLife, false))),
-        ("charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges", &defences, M::More, TM::NONE, Some(positive(V::EnduranceCharges))),
-        ("global_armour_evasion_energy_shield_while_in_presence_of_companion_+%", &defences, M::Inc, TM::NONE, Some(Tag::Cond(C::CompanionInPresence, false))),
+        ("sacred_ground_armour_evasion_energy_shield_+%_final_per_stage", &defences[..], MORE, TM::NONE, Some(Tag::per_var(V::RestorationStages, 1.))),
+        ("global_armour_evasion_energy_shield_+%", &defences[..], INC, TM::NONE, None),
+        ("vivisection_armour_evasion_energy_shield_+%_final", &defences, MORE, TM::NONE, None),
+        ("maximum_life_mana_and_energy_shield_+%", &[K::Life, K::Mana, K::EnergyShield], INC, TM::NONE, None),
+        ("stun_and_ailment_threshold_+%_while_surrounded", &[K::StunThreshold, K::AilmentThreshold], INC, TM::NONE, Some(Tag::Cond(C::WhileSurrounded, false))),
+        ("hand_wraps_evasion_rating_and_energy_shield_+%_final", &defences[1..], MORE, TM::NONE, None),
+        ("all_attributes_+%", &attributes[..], INC, TM::NONE, None),
+        ("evasion_and_physical_damage_reduction_rating_+%", &[K::Evasion, K::Armour], INC, TM::NONE, None),
+        ("shield_armour_evasion_energy_shield_+%", &[K::SlotArmourPct, K::SlotEvasionPct, K::SlotEsPct], PERCENT, TM::SHIELD, None),
+        ("witchhunter_armour_evasion_+%_final", &defences[..2], MORE, TM::NONE, None),
+        ("armour_evasion_+%_while_leeching", &defences[..2], INC, TM::NONE, Some(Tag::Cond(C::WhileLeeching, false))),
+        ("armour_and_evasion_on_low_life_+%", &defences[..2], INC, TM::NONE, Some(Tag::Cond(C::OnLowLife, false))),
+        ("charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges", &defences, MORE, TM::NONE, Some(positive(V::EnduranceCharges))),
+        ("global_armour_evasion_energy_shield_while_in_presence_of_companion_+%", &defences, INC, TM::NONE, Some(Tag::Cond(C::CompanionInPresence, false))),
     ];
-    for (id, keys, mode, req, tag) in groups {
+    for (id, keys, kind, req, tag) in groups {
         let tags = tag.as_slice();
         let ops = keys
             .iter()
-            .map(|&key| mt(T::Player, key, mode, U::PercentPoints, req, tags.to_vec()))
+            .map(|&key| mt(T::Player, key, kind, req, tags.to_vec()))
             .collect();
         reg.register_single(id, ops)?;
     }
     #[rustfmt::skip]
     let pairs = [
-        ("attack_and_cast_speed_+%", K::Speed, M::Inc, [TM::ATTACK, TM::SPELL]),
-        ("fire_and_cold_damage_resistance_%", K::Resist, M::Base, [TM::FIRE, TM::COLD]),
-        ("fire_and_lightning_damage_resistance_%", K::Resist, M::Base, [TM::FIRE, TM::LIGHTNING]),
-        ("cold_and_lightning_damage_resistance_%", K::Resist, M::Base, [TM::COLD, TM::LIGHTNING]),
-        ("additional_maximum_all_resistances_%", K::MaxResist, M::Base, [TM::ELEM, TM::CHAOS]),
-        ("non_damaging_ailment_effect_+%", K::AilmentEffect, M::Inc, [TM::CHILL, TM::SHOCK]),
-        ("non_damaging_ailment_effect_+%_with_critical_strikes", K::AilmentEffect, M::Inc, [TM::CHILL | TM::CRITICAL, TM::SHOCK | TM::CRITICAL]),
+        ("attack_and_cast_speed_+%", K::Speed, INC, [TM::ATTACK, TM::SPELL]),
+        ("fire_and_cold_damage_resistance_%", K::Resist, PERCENT, [TM::FIRE, TM::COLD]),
+        ("fire_and_lightning_damage_resistance_%", K::Resist, PERCENT, [TM::FIRE, TM::LIGHTNING]),
+        ("cold_and_lightning_damage_resistance_%", K::Resist, PERCENT, [TM::COLD, TM::LIGHTNING]),
+        ("additional_maximum_all_resistances_%", K::MaxResist, PERCENT, [TM::ELEM, TM::CHAOS]),
+        ("non_damaging_ailment_effect_+%", K::AilmentEffect, INC, [TM::CHILL, TM::SHOCK]),
+        ("non_damaging_ailment_effect_+%_with_critical_strikes", K::AilmentEffect, INC, [TM::CHILL | TM::CRITICAL, TM::SHOCK | TM::CRITICAL]),
     ];
-    for (id, key, mode, pair) in pairs {
-        reg.register_single(
-            id,
-            pair.map(|req| m(T::Player, key, mode, U::PercentPoints, req))
-                .into(),
-        )?;
+    for (id, key, kind, pair) in pairs {
+        reg.register_single(id, pair.map(|req| m(T::Player, key, kind, req)).into())?;
     }
     Ok(())
 }
@@ -858,24 +823,9 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     ];
     for (id, key, tag, cond) in guaranteed {
         let mut tags = vec![Tag::Scale(100.)];
-        if let Some(c) = cond {
-            tags.push(Tag::Cond(c, false));
-        }
-        reg.register_single(
-            id,
-            vec![mt(T::Player, key, M::Base, U::PercentPoints, tag, tags)],
-        )?;
+        tags.extend(cond.map(Tag::from));
+        reg.register_single(id, vec![mt(T::Player, key, PERCENT, tag, tags)])?;
     }
-    reg.register_single(
-        "no_self_critical_strike_multiplier_if_red_support_count_highest",
-        vec![mflag(
-            T::Player,
-            F::NoExtraCritDamageTaken,
-            TM::NONE,
-            vec![Tag::Cond(C::MostSupports(V::RedSupportsSocketed), false)],
-        )],
-    )?;
-
     let fixed = |key, kind, req, value, tags| {
         modifier(
             T::Player,
@@ -900,17 +850,6 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
-    let efficiency = |tag, exc, kind, value| {
-        modifier(
-            T::Player,
-            K::ReservationEfficiency,
-            kind,
-            tag,
-            exc,
-            value,
-            vec![],
-        )
-    };
     let skill = reservation::SCOPES
         .map(|(scope, tag)| (format!("reservation_efficiency_+%_of_{scope}_skills"), tag));
     let resources = [
@@ -921,9 +860,19 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     let pools =
         resources.map(|(name, tag)| (format!("base_{name}_reservation_efficiency_+%"), tag));
     for (id, tag) in skill.into_iter().chain(pools) {
-        reg.register_single(id, vec![efficiency(tag, TM::NONE, INC, ValueExpr::Slot(0))])?;
+        reg.register_single(id, vec![m(T::Player, K::ReservationEfficiency, INC, tag)])?;
     }
-    let non_minion_efficiency = |kind, value| efficiency(TM::NONE, TM::MINION, kind, value);
+    let non_minion_efficiency = |kind, value| {
+        modifier(
+            T::Player,
+            K::ReservationEfficiency,
+            kind,
+            TM::NONE,
+            TM::MINION,
+            value,
+            vec![],
+        )
+    };
     reg.register_single(
         "reservation_efficiency_+%_of_non_minion_skills",
         vec![non_minion_efficiency(INC, ValueExpr::Slot(0))],
@@ -939,45 +888,34 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
         "keystone_oasis",
         vec![
-            mflag(T::Player, F::CannotUseCharms, TM::NONE, vec![]),
+            mflag(T::Player, F::CannotUseCharms, TM::NONE),
             fixed(K::FlaskRecovery, MORE, TM::FLASK, 30., vec![]),
         ],
     )?;
-    reg.register_single(
-        "boosted_skills_grant_onslaught_on_killing_blow_for_x_ms",
-        [(K::Speed, 20.), (K::MovementSpeed, 10.)]
-            .map(|(key, value)| {
-                fixed(
-                    key,
-                    INC,
-                    TM::NONE,
-                    value,
-                    vec![
-                        Tag::Cond(C::Boosted, false),
-                        Tag::Cond(C::KilledRecently, false),
-                    ],
-                )
-            })
-            .into(),
-    )?;
-    reg.register_single(
-        "you_have_stolen_sight_while_blind_enemy_in_your_presence",
-        [
-            (K::Accuracy, MORE, 20.),
-            (K::Evasion, MORE, 20.),
-            (K::CritChance, INC, 30.),
-        ]
-        .map(|(key, kind, value)| {
-            fixed(
-                key,
-                kind,
-                TM::NONE,
-                value,
-                vec![Tag::BuffGrant(SR::StolenSightEffect)],
-            )
-        })
-        .into(),
-    )?;
+    let on_kill = [C::Boosted.into(), C::KilledRecently.into()];
+    let sight = [Tag::BuffGrant(SR::StolenSightEffect)];
+    for (id, effects, tags) in [
+        (
+            "boosted_skills_grant_onslaught_on_killing_blow_for_x_ms",
+            &[(K::Speed, INC, 20.), (K::MovementSpeed, INC, 10.)][..],
+            &on_kill[..],
+        ),
+        (
+            "you_have_stolen_sight_while_blind_enemy_in_your_presence",
+            &[
+                (K::Accuracy, MORE, 20.),
+                (K::Evasion, MORE, 20.),
+                (K::CritChance, INC, 30.),
+            ],
+            &sight,
+        ),
+    ] {
+        let ops = effects
+            .iter()
+            .map(|&(key, kind, value)| fixed(key, kind, TM::NONE, value, tags.to_vec()))
+            .collect();
+        reg.register_single(id, ops)?;
+    }
     let tailwind = [
         (K::Speed, TM::ATTACK, 2.),
         (K::Speed, TM::SPELL, 2.),
@@ -985,17 +923,12 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         (K::Evasion, TM::NONE, 10.),
     ]
     .map(|(key, req, value)| {
-        fixed(
-            key,
-            INC,
-            req,
-            value,
-            vec![Tag::PerVar {
-                var: V::TailwindStacks,
-                div: 1.0,
-                cap: Some(10.0 * value),
-            }],
-        )
+        let tag = Tag::PerVar {
+            var: V::TailwindStacks,
+            div: 1.,
+            cap: Some(10. * value),
+        };
+        fixed(key, INC, req, value, vec![tag])
     });
     reg.register_single("gain_tailwind_stack_on_skill_use", tailwind.into())
 }

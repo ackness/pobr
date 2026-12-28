@@ -117,32 +117,18 @@ impl super::ModView<'_> {
         armour: f64,
         row: &mut std::collections::BTreeMap<String, f64>,
     ) {
-        use {ModKey as K, TagMask as T};
         let mut put = |name: &str, value, default| {
             if value != default {
                 row.insert(name.into(), value);
             }
         };
-        put("ally_armour", armour + self.base(K::Armour, T::NONE), 0.);
-        put("ally_evasion", self.base(K::Evasion, T::NONE), 0.);
         put("ally_unholy_might_gain_pct", self.unholy_might_gain(), 0.);
-        put("ally_mana_regen", self.base(K::ManaRegen, T::NONE), 0.);
-        put("ally_rage_per_second", self.base(K::RageRegen, T::NONE), 0.);
-        put(
-            "ally_stun_threshold_mult",
-            100. * self.mult(K::StunThreshold, T::NONE),
-            100.,
-        );
-        put(
-            "ally_ailment_threshold_mult",
-            100. * self.mult(K::AilmentThreshold, T::NONE),
-            100.,
-        );
-        for &(_, key, (mode, _), tag, name) in crate::rules_items::PRESENCE {
+        for (key, mode, tag, name) in crate::rules_items::presence_fields() {
             if mode == crate::AggMode::Inc {
                 put(name, self.mult(key, tag) * 100., 100.);
             } else {
-                put(name, self.base(key, tag), 0.);
+                let local = if key == ModKey::Armour { armour } else { 0. };
+                put(name, self.base(key, tag) + local, 0.);
             }
         }
     }

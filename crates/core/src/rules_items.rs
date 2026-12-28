@@ -29,28 +29,16 @@ pub(crate) fn modifier(
     }
 }
 
-pub(crate) fn m(target: T, key: K, mode: M, unit: U, req: TM) -> EffectOp {
-    mt(target, key, mode, unit, req, Vec::new())
+pub(crate) fn m(target: T, key: K, kind: (M, U), req: TM) -> EffectOp {
+    mt(target, key, kind, req, vec![])
 }
 
-pub(crate) fn mt(target: T, key: K, mode: M, unit: U, req: TM, tags: Vec<Tag>) -> EffectOp {
-    modifier(
-        target,
-        key,
-        (mode, unit),
-        req,
-        TM::NONE,
-        ValueExpr::Slot(0),
-        tags,
-    )
+pub(crate) fn mt(target: T, key: K, kind: (M, U), req: TM, tags: Vec<Tag>) -> EffectOp {
+    modifier(target, key, kind, req, TM::NONE, ValueExpr::Slot(0), tags)
 }
 
-pub(crate) fn mc(target: T, key: K, mode: M, unit: U, req: TM, cond: C) -> EffectOp {
-    mt(target, key, mode, unit, req, vec![Tag::Cond(cond, false)])
-}
-
-pub(crate) fn mflag(target: T, flag: F, req: TM, tags: Vec<Tag>) -> EffectOp {
-    mt(target, K::Flag(flag), M::Flag, U::Flat, req, tags)
+pub(crate) fn mflag(target: T, flag: F, req: TM) -> EffectOp {
+    m(target, K::Flag(flag), FLAG, req)
 }
 
 pub(crate) fn per(stat: SR, div: f64) -> Tag {
@@ -107,30 +95,19 @@ pub(crate) fn reg_all(
     target: T,
     rows: &[(&str, K, (M, U), TM)],
 ) -> Result<(), String> {
-    for &(id, key, (mode, unit), req) in rows {
-        reg.register_single(id, vec![m(target, key, mode, unit, req)])?;
+    for &(id, key, kind, req) in rows {
+        reg.register_single(id, vec![m(target, key, kind, req)])?;
     }
     Ok(())
 }
 
-pub(crate) fn reg_conditions(
+pub(crate) fn reg_tagged<G: Clone + Into<Tag>>(
     reg: &mut BindingRegistry,
     target: T,
-    rows: &[Field<'_, C>],
+    rows: &[Field<'_, G>],
 ) -> Result<(), String> {
-    for &(id, key, (mode, unit), req, cond) in rows {
-        reg.register_single(id, vec![mc(target, key, mode, unit, req, cond)])?;
-    }
-    Ok(())
-}
-
-pub(crate) fn reg_tagged(
-    reg: &mut BindingRegistry,
-    target: T,
-    rows: &[Field<'_, Tag>],
-) -> Result<(), String> {
-    for (id, key, (mode, unit), req, tag) in rows.iter().cloned() {
-        reg.register_single(id, vec![mt(target, key, mode, unit, req, vec![tag])])?;
+    for (id, key, kind, req, tag) in rows.iter().cloned() {
+        reg.register_single(id, vec![mt(target, key, kind, req, vec![tag.into()])])?;
     }
     Ok(())
 }
@@ -172,13 +149,7 @@ fn register_glory(reg: &mut BindingRegistry) -> Result<(), String> {
     for &(event, key) in POWER_EVENTS {
         reg.register_single(
             format!("active_skill_generates_mp_%_glory_per_{event}"),
-            vec![m(
-                T::Player,
-                K::Glory(key),
-                M::Base,
-                U::PercentPoints,
-                TM::NONE,
-            )],
+            vec![m(T::Player, K::Glory(key), PERCENT, TM::NONE)],
         )?;
     }
     #[rustfmt::skip]
@@ -195,8 +166,8 @@ fn register_glory(reg: &mut BindingRegistry) -> Result<(), String> {
         ("banners_gain_X_glory_per_second", G::Second, FLAT, TM::BANNER),
         ("skill_glory_gain_per_2_seconds", G::TwoSeconds, FLAT, TM::NONE),
     ];
-    for (id, stat, (mode, unit), req) in rows {
-        reg.register_single(id, vec![m(T::Player, K::Glory(stat), mode, unit, req)])?;
+    for (id, stat, kind, req) in rows {
+        reg.register_single(id, vec![m(T::Player, K::Glory(stat), kind, req)])?;
     }
     Ok(())
 }
@@ -290,7 +261,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
     ])?;
     reg.register_single(
         "elemental_ailment_types_apply_damage_taken_+%",
-        vec![mt(T::Enemy, K::EnemyDamageTaken, M::Inc, U::PercentPoints, TM::NONE, vec![Tag::per_var(V::EnemyElementalAilments, 1.0)])],
+        vec![mt(T::Enemy, K::EnemyDamageTaken, INC, TM::NONE, vec![Tag::per_var(V::EnemyElementalAilments, 1.0)])],
     )
 }
 
@@ -328,7 +299,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_life_gain_per_target", K::GainOnHit, FLAT, TM::ATTACK | TM::LIFE),
         ("local_weapon_daze_chance_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::DAZE),
     ])?;
-    reg_conditions(reg, T::SelfItem, &[
+    reg_tagged(reg, T::SelfItem, &[
         ("local_cold_penetration_%_vs_frozen_enemies", K::Penetration, PERCENT, TM::COLD, C::EnemyFrozen),
         ("local_display_socketed_gems_damage_+%_final_while_on_low_life", K::Unmodeled, MORE, TM::NONE, C::OnLowLife),
     ])
@@ -346,9 +317,9 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ])?;
     }
     reg.register_single("ignite_shock_chill_duration_+%", [TM::IGNITE,TM::SHOCK,TM::CHILL]
-        .map(|tag| m(T::Player,K::AilmentDuration,M::Inc,U::PercentPoints,tag)).into())?;
+        .map(|tag| m(T::Player,K::AilmentDuration,INC,tag)).into())?;
     reg.register_single("physical_damage_from_hits_also_contributes_to_chill_and_freeze", [TM::CHILL, TM::FREEZE]
-        .map(|kind| mflag(T::Player, F::Contributes, kind | TM::PHYS, vec![])).into())?;
+        .map(|kind| mflag(T::Player, F::Contributes, kind | TM::PHYS)).into())?;
     reg_all(reg, T::Player, &[
         ("damage_+%", K::Damage, INC, TM::NONE),
         ("elemental_damage_with_attack_skills_+%", K::Damage, INC, TM::ATTACK | TM::ELEM),
@@ -584,7 +555,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
             (&format!("generate_x_charges_for_{name}_flasks_per_minute"), K::ChargesPerMinute, FLAT, tag),
         ])?;
     }
-    let spirit = m(T::Player, K::CharmSpiritDuration, M::Base, U::Flat, TM::CHARM);
+    let spirit = m(T::Player, K::CharmSpiritDuration, FLAT, TM::CHARM);
     for name in ["stag", "cat", "ox", "wolf", "bear", "boar", "fox", "monkey", "owl", "primate", "rabbit", "serpent"] {
         reg.register_single(format!("charm_possesed_by_{name}_spirit_for_x_seconds_when_used"),vec![spirit.clone()])?;
     }
@@ -605,7 +576,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         }
     }
     reg.register_single("leech_also_recovers_based_on_chaos_damage_as_well",
-        [TM::LIFE, TM::MANA, TM::ES].map(|r| mflag(T::Player, F::Contributes, r | TM::CHAOS, vec![])).into())?;
+        [TM::LIFE, TM::MANA, TM::ES].map(|r| mflag(T::Player, F::Contributes, r | TM::CHAOS)).into())?;
     reg_all(reg, T::Player, &[
         ("local_spirit_+%", K::Spirit, INC, TM::NONE),
         ("base_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE),
@@ -729,8 +700,8 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     reg.register_single(
         "resolute_technique",
         vec![
-            mflag(T::Player, F::AlwaysHit, TM::NONE, vec![]),
-            mflag(T::Player, F::CannotCrit, TM::NONE, vec![]),
+            mflag(T::Player, F::AlwaysHit, TM::NONE),
+            mflag(T::Player, F::CannotCrit, TM::NONE),
         ],
     )
 }
@@ -738,7 +709,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
 // A single definition drives both binding and per-recipient projections.
 type PresenceGrant = Field<'static, &'static str>;
 #[rustfmt::skip]
-pub(crate) const PRESENCE: &[PresenceGrant] = &[
+const PRESENCE: &[PresenceGrant] = &[
     ("allies_in_presence_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE, "ally_life_regen"),
     ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE, "ally_life_regen_pct"),
     ("allies_in_presence_mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE, "ally_mana_regen_mult"),
@@ -754,6 +725,31 @@ pub(crate) const PRESENCE: &[PresenceGrant] = &[
     ("allies_in_presence_glory_generation_+%", K::GloryGen, INC, TM::BANNER, "ally_glory_gen_mult"),
     ("allies_in_presence_all_ailment_duration_on_self_+%", K::SelfAilmentDuration, INC, TM::AILMENT, "ally_self_ailment_duration_mult"),
 ];
+
+/// Only grant channels with a per-recipient result count as executed.
+pub(crate) fn presence_fields() -> impl Iterator<Item = (K, M, TM, &'static str)> {
+    PRESENCE
+        .iter()
+        .map(|&(_, key, (mode, _), tag, name)| (key, mode, tag, name))
+        .chain([
+            (K::Armour, M::Base, TM::NONE, "ally_armour"),
+            (K::Evasion, M::Base, TM::NONE, "ally_evasion"),
+            (K::ManaRegen, M::Base, TM::NONE, "ally_mana_regen"),
+            (K::RageRegen, M::Base, TM::NONE, "ally_rage_per_second"),
+            (
+                K::StunThreshold,
+                M::Inc,
+                TM::NONE,
+                "ally_stun_threshold_mult",
+            ),
+            (
+                K::AilmentThreshold,
+                M::Inc,
+                TM::NONE,
+                "ally_ailment_threshold_mult",
+            ),
+        ])
+}
 
 #[rustfmt::skip]
 fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -782,20 +778,20 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
     ])?;
     reg.register_single("temporary_minion_limit_+", vec![
-        m(T::Player, K::ExtraLimit, M::Base, U::Flat, TM::MINION),
+        m(T::Player, K::ExtraLimit, FLAT, TM::MINION),
     ])?;
     let types = V::PersistentMinionTypesInPresence;
     reg.register_input("minion_commanded_skill_damage_+%_per_different_persistent_minion_in_presence",
-        types, mt(T::Minion, K::Damage, M::Inc, U::PercentPoints, TM::MINION | TM::COMMAND, vec![Tag::per_var(types, 1.)]))?;
-    reg.register_single("minion_resummon_speed_+%_if_all_active_minions_are_companions", vec![
-        mc(T::Minion, K::RevivalSpeed, M::Inc, U::PercentPoints, TM::MINION, C::AllMinionsAreCompanions),
+        types, mt(T::Minion, K::Damage, INC, TM::MINION | TM::COMMAND, vec![Tag::per_var(types, 1.)]))?;
+    reg_tagged(reg, T::Minion, &[
+        ("minion_resummon_speed_+%_if_all_active_minions_are_companions", K::RevivalSpeed, INC, TM::MINION, C::AllMinionsAreCompanions),
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
         .map(|key| modifier(T::Minion, key, MORE, TM::MINION, TM::NONE, ValueExpr::Const(20.), vec![])).into())?;
-    for &(id, key, (mode, unit), tag, _) in PRESENCE {
-        let grant = m(T::AlliesInPresence, key, mode, unit, tag);
+    for &(id, key, kind, tag, _) in PRESENCE {
+        let grant = m(T::AlliesInPresence, key, kind, tag);
         if key == K::Speed || (key == K::Resist && tag == TM::CHAOS) {
-            reg.register_single(format!("you_and_{id}"), vec![m(T::Player, key, mode, unit, tag), grant.clone()])?;
+            reg.register_single(format!("you_and_{id}"), vec![m(T::Player, key, kind, tag), grant.clone()])?;
         }
         reg.register_single(id, vec![grant])?;
     }
@@ -804,18 +800,16 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE),
     ])?;
     reg.register_single("allies_in_presence_stun_and_ailment_threshold_+%", [K::StunThreshold, K::AilmentThreshold]
-        .map(|key| m(T::AlliesInPresence, key, M::Inc, U::PercentPoints, TM::NONE)).into())?;
+        .map(|key| m(T::AlliesInPresence, key, INC, TM::NONE)).into())?;
     reg.register_single("companions_gain_your_strength", vec![
         modifier(T::Minion, K::Strength, FLAT, TM::MINION, TM::NONE, ValueExpr::Const(1.), vec![per(SR::Strength, 1.)]),
     ])?;
-    let share = |key, stat| mt(T::AlliesInPresence, key, M::Base, U::PercentPoints, TM::NONE, vec![percent(stat)]);
+    let share = |key, stat| mt(T::AlliesInPresence, key, PERCENT, TM::NONE, vec![percent(stat)]);
     reg.register_single("allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items", vec![
         share(K::Armour, SR::EquippedArmour), share(K::Evasion, SR::EquippedEvasion),
     ])?;
-    reg.register_single("allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently", vec![
-        mc(T::AlliesInPresence, K::RageRegen, M::Base, U::PerMinute, TM::NONE, C::GainedRageRecently),
-    ])?;
     reg_tagged(reg, T::AlliesInPresence, &[
+        ("allies_in_presence_regenerate_X_rage_per_minute_if_you_gained_rage_recently", K::RageRegen, PER_MINUTE, TM::NONE, C::GainedRageRecently.into()),
         ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", K::Armour, PERCENT, TM::NONE, percent(SR::EquippedArmour)),
         ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", K::Evasion, PERCENT, TM::NONE, percent(SR::EquippedEvasion)),
         ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%", K::LifeRegen, PER_MINUTE, TM::NONE, percent(SR::MaxLife)),
@@ -829,7 +823,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     reg.register_single("treat_frozen_enemy_monster_resistances_as_inverted", vec![
         modifier(T::Player, K::InvertResChance, PERCENT, TM::ELEM, TM::NONE, ValueExpr::Const(100.), vec![Tag::Cond(C::EnemyFrozen, false)]),
     ])?;
-    reg_conditions(reg, T::Player, &[
+    reg_tagged(reg, T::Player, &[
         ("charm_gain_onslaught_during_effect", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::CharmActive),
         ("gain_onslaught_for_4_seconds_on_minion_death", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::Within(V::SecondsSinceMinionDeath, 4)),
         ("gain_onslaught_for_4_seconds_after_sprinting_for_at_least_4_seconds", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::Within(V::SecondsSinceLongSprint, 4)),

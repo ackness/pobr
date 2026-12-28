@@ -42,7 +42,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         let ops = channels
             .iter()
             .map(|&i| {
-                crate::rules_items::m(TargetSel::SelfItem, KEYS[i], mode, unit, TagMask::NONE)
+                crate::rules_items::m(TargetSel::SelfItem, KEYS[i], (mode, unit), TagMask::NONE)
             })
             .collect();
         reg.register_single(id, ops)?;

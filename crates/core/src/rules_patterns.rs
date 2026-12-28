@@ -344,6 +344,6 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         } else {
             T::Player
         };
-        Some(vec![m(owner, key, mode, U::PercentPoints, req | tags)])
+        Some(vec![m(owner, key, (mode, U::PercentPoints), req | tags)])
     })
 }

@@ -1,11 +1,10 @@
 //! Closed families shared by items, passives, active skills and supports.
 
 use crate::rules::{
-    AggMode as M, BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F,
-    ModKey as K, ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T,
-    UnitKind as U, ValueExpr,
+    BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
+    ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
-use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, per, reg_all};
+use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, modifier, mt, per, reg_all};
 use crate::types::DamageType as D;
 
 pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
@@ -17,7 +16,7 @@ const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
-    let broken = |tag| mflag(T::Player, F::BrokenArmourHits, tag, vec![]);
+    let broken = |tag| mflag(T::Player, F::BrokenArmourHits, tag);
     let prefix = "fully_broken_armour_and_sundered_armour_you_inflict_also_applies_to";
     reg.register_single(
         format!("{prefix}_cold_and_lightning_damage"),
@@ -28,20 +27,14 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         if dt != D::Lightning {
             reg.register_single(
                 format!("{name}_dot_multiplier_+"),
-                vec![m(T::Player, K::Unmodeled, M::Base, U::PercentPoints, req)],
+                vec![m(T::Player, K::Unmodeled, PERCENT, req)],
             )?;
         }
         if dt == D::Physical {
             continue;
         }
         let split = format!("local_weapon_implicit_hidden_%_base_damage_is_{name}");
-        let op = m(
-            T::SelfItem,
-            K::LocalBaseSplit(dt),
-            M::Base,
-            U::PercentPoints,
-            TM::ATTACK,
-        );
+        let op = m(T::SelfItem, K::LocalBaseSplit(dt), PERCENT, TM::ATTACK);
         reg.register_single(split, vec![op])?;
         #[rustfmt::skip]
         reg_all(reg, T::Player, &[
@@ -70,7 +63,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             reg.register_single(
                 format!("{name}_and_chaos_damage_resistance_%"),
                 [req, TM::CHAOS]
-                    .map(|mask| m(T::Player, K::Resist, M::Base, U::PercentPoints, mask))
+                    .map(|mask| m(T::Player, K::Resist, PERCENT, mask))
                     .into(),
             )?;
         }
@@ -78,18 +71,20 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
         "physical_damage_from_hits_%_taken_as_random_element",
         ELEMENTS
-            .map(|dt| EffectOp::Mod {
-                target: T::Player,
-                key: K::PhysTakenAs,
-                mode: M::Base,
-                unit: U::PercentPoints,
-                req: TM::element_req(dt),
-                exc: TM::NONE,
-                expr: ValueExpr::Scale {
+            .map(|dt| {
+                let share = ValueExpr::Scale {
                     slot: 0,
-                    factor: 1.0 / 3.0,
-                },
-                tags: vec![],
+                    factor: 1. / 3.,
+                };
+                modifier(
+                    T::Player,
+                    K::PhysTakenAs,
+                    PERCENT,
+                    TM::element_req(dt),
+                    TM::NONE,
+                    share,
+                    vec![],
+                )
             })
             .into(),
     )
@@ -339,7 +334,16 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
         ("minions_have_unholy_might", T::Minion, vec![]),
     ];
     for (id, target, tags) in grants {
-        reg.register_single(id, vec![mflag(target, F::GrantUnholyMight, TM::NONE, tags)])?;
+        reg.register_single(
+            id,
+            vec![mt(
+                target,
+                K::Flag(F::GrantUnholyMight),
+                FLAG,
+                TM::NONE,
+                tags,
+            )],
+        )?;
     }
     #[rustfmt::skip]
     let gains = [

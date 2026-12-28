@@ -705,6 +705,12 @@ pub enum ModTag {
     },
 }
 
+impl From<ConditionKey> for ModTag {
+    fn from(condition: ConditionKey) -> Self {
+        Self::Cond(condition, false)
+    }
+}
+
 impl ModTag {
     pub(crate) const fn at_least(var: ScenarioVar, val: f64) -> Self {
         Self::VarThresh {
@@ -1223,18 +1229,9 @@ impl ModKey {
                 Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist | Self::EnemyExpiry
             ),
             TargetSel::AlliesInPresence => {
-                matches!(
-                    self,
-                    Self::ManaRegen
-                        | Self::Flag(FlagId::GrantUnholyMight)
-                        | Self::Armour
-                        | Self::Evasion
-                        | Self::RageRegen
-                        | Self::StunThreshold
-                        | Self::AilmentThreshold
-                ) || crate::rules_items::PRESENCE
-                    .iter()
-                    .any(|&(_, key, (m, _), tag, _)| (self, mode, req) == (key, m, tag))
+                self == Self::Flag(FlagId::GrantUnholyMight)
+                    || crate::rules_items::presence_fields()
+                        .any(|(key, m, tag, _)| (self, mode, req) == (key, m, tag))
             }
             TargetSel::Minion if matches!(self, Self::Flag(FlagId::Contributes)) => {
                 req.0 & (TagMask::FREEZE.0 | TagMask::CHILL.0) != 0

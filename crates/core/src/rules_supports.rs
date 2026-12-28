@@ -6,8 +6,8 @@ use crate::rules::{
     TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::rules_items::{
-    FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, reg_all,
-    reg_conditions, reg_tagged,
+    FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, m, mflag, modifier, mt,
+    per, percent, reg_all, reg_tagged,
 };
 use crate::types::DamageType as D;
 
@@ -94,8 +94,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         let op = mt(
             target,
             K::Flag(flag),
-            M::Flag,
-            unit,
+            (M::Flag, unit),
             req,
             vec![Tag::During(since)],
         );
@@ -107,8 +106,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         vec![mt(
             T::BuffOwner,
             K::CooldownRecovery,
-            M::Inc,
-            U::PercentPoints,
+            INC,
             TM::NONE,
             vec![
                 Tag::Scale(5.),
@@ -131,11 +129,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ];
     for (damage, cost, req, to, stat, scale) in mana_buffs {
         let mut tags = scale.clone();
-        tags.push(Tag::PerStat {
-            stat,
-            div: 100.,
-            cap: None,
-        });
+        tags.push(per(stat, 100.));
         let gain = EffectOp::ConvertOrGain {
             target: T::Player,
             req,
@@ -153,23 +147,17 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             reg.register_single(damage, vec![gain])?;
         }
         let mut tags = scale;
-        tags.push(Tag::PercentStat {
-            stat: SR::MaxMana,
-            cap: None,
-        });
-        reg.register_single(
-            cost,
-            vec![EffectOp::Mod {
-                target: T::Player,
-                key: K::BaseCost,
-                mode: M::Base,
-                unit: U::Permyriad,
-                req: req | TM::MANA,
-                exc: TM::CHANNEL,
-                expr: ValueExpr::Slot(0),
-                tags,
-            }],
-        )?;
+        tags.push(percent(SR::MaxMana));
+        let op = modifier(
+            T::Player,
+            K::BaseCost,
+            PERMYRIAD,
+            req | TM::MANA,
+            TM::CHANNEL,
+            ValueExpr::Slot(0),
+            tags,
+        );
+        reg.register_single(cost, vec![op])?;
     }
     // Keep this list closed. Even "elemental" and "gem_elemental" require different tags.
     #[rustfmt::skip]
@@ -190,7 +178,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         (TM::TRAP, &["trap"]),
     ];
     for &(req, names) in damage {
-        let op = m(T::SupportedSkill, K::Damage, M::More, U::PercentPoints, req);
+        let op = m(T::SupportedSkill, K::Damage, MORE, req);
         for name in names {
             reg.register_single(format!("support_{name}_damage_+%_final"), vec![op.clone()])?;
         }
@@ -345,17 +333,17 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         reg.register_single(
             format!("support_{a}_and_{b}_damage_+%_final"),
             [first, second]
-                .map(|req| m(T::SupportedSkill, K::Damage, M::More, U::PercentPoints, req))
+                .map(|req| m(T::SupportedSkill, K::Damage, MORE, req))
                 .into(),
         )?;
     }
 
     #[rustfmt::skip]
-    reg_conditions(reg, T::BuffOwner, &[
+    reg_tagged(reg, T::BuffOwner, &[
         ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", K::Damage, INC, TM::ATTACK, C::OnLowLife),
     ])?;
     #[rustfmt::skip]
-    reg_conditions(reg, T::Player, &[
+    reg_tagged(reg, T::Player, &[
         ("damage_+%_while_affected_by_a_herald", K::Damage, INC, TM::NONE, C::AffectedByHerald),
         ("evasion_rating_+%_if_have_not_been_hit_recently", K::Evasion, INC, TM::NONE, C::NotHitRecently),
         ("fire_damage_+%_while_affected_by_herald_of_ash", K::Damage, INC, TM::FIRE, C::AffectedByHeraldAsh),
@@ -365,7 +353,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_attack_speed_+%_final_while_dual_wielding", K::Speed, MORE, TM::ATTACK, C::DualWielding),
     ])?;
     #[rustfmt::skip]
-    reg_conditions(reg, T::SupportedSkill, &[
+    reg_tagged(reg, T::SupportedSkill, &[
         ("empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::InvertResChance, PERCENT, TM::ELEM, C::EmpoweredAttack),
         ("support_executioner_damage_+%_final_while_on_low_life", K::Damage, MORE, TM::NONE, C::OnLowLife),
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::Damage, MORE, TM::NONE, C::EnemyLowLife),
@@ -386,7 +374,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("attack_damage_is_lucky_if_surrounded", K::Flag(F::LuckyDamage), FLAG, TM::ATTACK, C::WhileSurrounded),
     ])?;
     #[rustfmt::skip]
-    reg_conditions(reg, T::Enemy, &[
+    reg_tagged(reg, T::Enemy, &[
         ("electrocuted_enemy_damage_taken_+%", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyElectrocutedByYou),
         ("frozen_monsters_take_increased_damage", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyFrozen),
     ])?;
@@ -396,8 +384,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         mt(
             T::SupportedSkill,
             K::ExtraVolleyChance(8),
-            M::Base,
-            U::PercentPoints,
+            PERCENT,
             TM::SPELL,
             vec![Tag::per_var(V::Wildshards, 1.)],
         ),
@@ -438,14 +425,14 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             if sources.matches(tag, TM::NONE) {
                 reg.register_single(
                     format!("{prefix}{element}_damage_can_{verb}"),
-                    vec![mflag(T::Player, F::Contributes, kind | tag, vec![])],
+                    vec![mflag(T::Player, F::Contributes, kind | tag)],
                 )?;
             }
         }
         let all = if kind == TM::PIN { "base_all" } else { "all" };
         reg.register_single(
             format!("{all}_damage_can_{verb}"),
-            vec![mflag(T::Player, F::Contributes, kind, vec![])],
+            vec![mflag(T::Player, F::Contributes, kind)],
         )?;
     }
     #[rustfmt::skip]
@@ -463,7 +450,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("cannot_pin", F::CannotBuild, TM::PIN),
     ];
     for (id, flag, req) in flags {
-        reg.register_single(id, vec![mflag(T::Player, flag, req, vec![])])?;
+        reg.register_single(id, vec![mflag(T::Player, flag, req)])?;
     }
     // Support & active-skill implicit restriction/behavior flags.
     for &(id, flag) in &[
@@ -487,20 +474,20 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("cannot_cause_bleeding", F::CannotBleed),
         ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
     ] {
-        reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE, vec![])])?;
+        reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
     }
     for id in [
         "cannot_inflict_elemental_ailments",
         "active_skill_never_freeze_shock_ignite",
     ] {
         let mut flags = vec![
-            mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE, vec![]),
-            mflag(T::SupportedSkill, F::CannotShock, TM::NONE, vec![]),
-            mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![]),
-            mflag(T::SupportedSkill, F::CannotBuild, TM::ELECTROCUTE, vec![]),
+            mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE),
+            mflag(T::SupportedSkill, F::CannotShock, TM::NONE),
+            mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE),
+            mflag(T::SupportedSkill, F::CannotBuild, TM::ELECTROCUTE),
         ];
         if id == "cannot_inflict_elemental_ailments" {
-            flags.push(mflag(T::SupportedSkill, F::CannotBuild, TM::CHILL, vec![]));
+            flags.push(mflag(T::SupportedSkill, F::CannotBuild, TM::CHILL));
         }
         reg.register_single(id, flags)?;
     }
