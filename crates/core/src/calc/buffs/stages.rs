@@ -107,6 +107,16 @@ impl Cycle {
 }
 
 impl BuffInput {
+    // Sum only enemy-hit losses whose individual buffs are still active.
+    pub(in crate::calc) fn barkskin_armour(&self, snap: &super::StatSnapshot) -> Option<f64> {
+        let pct = self.barkskin?;
+        if snap.equipped_armour <= 0. || snap.max_es <= 0. {
+            return Some(0.);
+        }
+        let lost = *snap.vars.get(&V::BarkskinEsLost)?;
+        (lost >= 0. && lost.is_finite()).then(|| (lost * pct / 100.).min(snap.equipped_armour))
+    }
+
     pub(crate) fn cap_stages(
         &mut self,
         b: &mut BuildSpec,

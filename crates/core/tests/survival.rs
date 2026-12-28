@@ -107,6 +107,59 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
 }
 
 #[test]
+fn barkskin_caps_active_hit_losses_before_character_armour_modifiers() {
+    use pobr_core::{ArmourOverride, ScenarioVar as V, SlotKind};
+    let Some(pack) = load_pack() else { return };
+    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
+    let id = "BarkskinPlayer";
+    let mut b = passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)]);
+    b.base_armour = 100.;
+    b.base_es = 1000.;
+    b.skip_base_implicits = true;
+    b.equipped_bases.push((SlotKind::Armour, body.into()));
+    b.item_armour_overrides.push(ArmourOverride(
+        SlotKind::Armour,
+        body.into(),
+        [400., 0., 0., 0.],
+        0.,
+        0.,
+    ));
+    b.active_buffs.push((id.into(), 20));
+    b.active_buff_supports
+        .push((id.into(), "ProlongedDurationSupportPlayerTwo".into()));
+    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, PhysMaxHit]);
+    let missing = run(&b);
+    assert_reason(&missing, "missing_scenario_input:barkskin_es_lost");
+    approx(missing.metrics[&Armour], 750.);
+    approx(missing.buff_stats[id]["duration_seconds"], 8.1);
+    approx(missing.buff_stats[id]["armour_limit"], 400.);
+    b.scenario.vars.insert(V::MissingEnergyShieldPct, 50.);
+    for (loss, added) in [(0., 0.), (200., 124.), (1000., 400.)] {
+        b.scenario.vars.insert(V::BarkskinEsLost, loss);
+        let r = run(&b);
+        assert_complete(&r);
+        approx(r.buff_stats[id]["armour_gained"], added);
+        approx(r.metrics[&Armour], (500. + added) * 1.5);
+        assert_eq!(
+            r.metrics[&PhysMaxHit] > missing.metrics[&PhysMaxHit],
+            added > 0.
+        );
+    }
+    b.scenario.vars.insert(V::BarkskinEsLost, -1.);
+    assert_reason(&run(&b), "invalid_event_input");
+    b.active_buff_qualities.push((id.into(), 20));
+    b.scenario.vars.insert(V::BarkskinEsLost, 100.);
+    let quality = run(&b);
+    assert_complete(&quality);
+    approx(quality.buff_stats[id]["armour_gained"], 77.);
+    b.equipped_bases.clear();
+    b.item_armour_overrides.clear();
+    let none = run(&b);
+    assert_complete(&none);
+    approx(none.metrics[&Armour], 150.);
+}
+
+#[test]
 fn defence_conditions_use_current_es_and_the_final_life_pool() {
     let mut b = passive_build(
         "shield",

@@ -123,6 +123,7 @@ export const SCENARIO_VARS = [
   "seconds_since_low_life_recovery",
   "missing_mana_pct",
   "missing_energy_shield_pct",
+  "barkskin_es_lost",
   "seconds_since_runic_influx",
 ] as const;
 

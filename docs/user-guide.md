@@ -173,6 +173,8 @@ For a spell buff, enter the observed state in **Config**. Clearing its field rem
 
 ### Survival and recovery
 
+For **Barkskin**, check its duration in **Calcs**. Enter the total Energy Shield lost to enemy hits during that interval, including losses you have since recovered. Enter 0 if no hits qualify. The skill grants up to the Armour on your equipped armour items before character modifiers apply.
+
 Runic Ward protects against lethal damage. **Missing Runic Ward (%)** changes the amount available before a hit. It defaults to a full pool. With **Standing on a Leyline** and Ward remaining, **Calcs** shows the drain as a negative rate. Ward recovery stops until you leave the Leyline or it dissipates at zero Ward, ending the damage bonus.
 
 **Leech** in **Calcs** shows one successful hit at its average roll, separately for each hand. The engine applies mitigation, limits the whole hit to 40,000 damage for leech, then applies the enemy's leech resistance. Critical hits have their own cap check. Without an enemy level, amounts are labeled before resistance. Faster leech shortens the duration. Amounts describe one instance, so they do not add to passive regeneration. Select the resource you are already leeching in **Config** for conditional bonuses.

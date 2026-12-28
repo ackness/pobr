@@ -527,6 +527,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   for (const key of [
     "seconds_since_enemy_hit_you",
     "ward_at_flask_expiry",
+    "barkskin_es_lost",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",
     "rage",

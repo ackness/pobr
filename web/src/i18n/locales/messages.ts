@@ -631,6 +631,7 @@ export const messages = {
     "符文湧動已持續（秒）",
   ],
   "var.missing_energy_shield_pct": ["Missing energy shield (%)", "已损失能量护盾（%）", "已損失能量護盾（%）"],
+  "var.barkskin_es_lost": ["Energy Shield lost to enemy hits within Barkskin duration", "树肤术持续时间内因敌人击中损失的能量护盾", "木質外膚持續時間內因敵人擊中而損失的能量護盾"],
   "var.missing_life_pct": ["Missing unreserved life (%)", "已损失的未保留生命（%）", "已損失的未保留生命（%）"],
   "var.seconds_since_low_life_recovery": [
     "Since last low-life recovery (s)",
@@ -2327,6 +2328,9 @@ export const messages = {
   "local.max_dexterity_motes": ["Maximum Dexterity Motes", "敏捷层数上限", "敏捷層數上限"],
   "local.max_intelligence_motes": ["Maximum Intelligence Motes", "智慧层数上限", "智慧層數上限"],
   "local.max_stacks": ["Maximum stacks", "层数上限", "層數上限"],
+  "local.armour_per_es_lost_pct": ["Energy Shield loss gained as Armour", "按护盾损失获得护甲的比例", "依護盾損失獲得護甲的比例"],
+  "local.armour_limit": ["Maximum Armour from this skill", "此技能提供的护甲上限", "此技能提供的護甲上限"],
+  "local.armour_gained": ["Armour before character modifiers", "角色加成前获得的护甲", "角色加成前獲得的護甲"],
   "local.time_to_max_stacks_seconds": ["Time from empty to full stacks (s)", "从零到满层（秒）", "從零到滿層（秒）"],
   "local.stack_interval_seconds": ["Time per stack (s)", "每层间隔（秒）", "每層間隔（秒）"],
   "local.storm_hits": ["Attack hits that call down bolts", "可引雷的攻击击中次数", "可引雷的攻擊擊中次數"],

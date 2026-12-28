@@ -282,6 +282,7 @@ export const hasExplicitZero = (key: string) =>
     "demon_flame_stacks",
     "metres_moved_during_skill",
     "ward_at_flask_expiry",
+    "barkskin_es_lost",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",
     "rage",

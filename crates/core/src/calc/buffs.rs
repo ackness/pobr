@@ -10,6 +10,7 @@ use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask
 const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
+const BARKSKIN: &str = "barkskin_armour_to_gain_as_%_of_energy_shield_lost_to_enemy_hits";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
         && ![
@@ -108,6 +109,7 @@ pub(crate) struct BuffInput {
     uses: u16,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
+    barkskin: Option<f64>,
     interval: Option<f64>,
     cycle: Option<Cycle>,
     cry: Option<warcry::Warcry>,
@@ -239,6 +241,7 @@ impl BuffInput {
             local,
             costs,
             duration,
+            barkskin: duration.and_then(|_| stats.remove(BARKSKIN)),
             interval,
             cycle,
             cry,
@@ -523,6 +526,22 @@ impl BuffInput {
             }
         }
         let duration = p.duration_mult(tags);
+        if let Some(pct) = self.barkskin {
+            put("armour_per_es_lost_pct", pct);
+            put("armour_limit", snap.equipped_armour);
+            if let Some(added) = self.barkskin_armour(snap) {
+                put("armour_gained", added);
+                gate.modeled_slots += 1;
+            } else {
+                let var = crate::ScenarioVar::BarkskinEsLost;
+                let reason = if snap.vars.contains_key(&var) {
+                    "invalid_event_input".into()
+                } else {
+                    var.missing()
+                };
+                gate.unsupported.log(&self.id, BARKSKIN, pct, reason);
+            }
+        }
         if l.ally_guard > 0. {
             let ally = snap.has_cond(crate::ConditionKey::HasAllyInPresence);
             put("ally_guard", if ally { snap.max_life / 10. } else { 0. });

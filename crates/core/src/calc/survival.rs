@@ -385,6 +385,10 @@ pub(super) fn evaluate_survival(
         slot_bonus(K::SlotEvasionPct, K::Evasion, 1, &snap),
     );
     let v_def = mods.view(TargetSel::Player, &snap);
+    extra_base_armour += buffs
+        .iter()
+        .filter_map(|b| b.barkskin_armour(&snap))
+        .fold(0., f64::max);
     let base_arm_total = build.base_armour + extra_base_armour;
     let (armour_raw, evasion) = if has_ir {
         let ir = base_arm_total + (build.base_evasion + v_def.base(K::Evasion, none)).max(0.0);

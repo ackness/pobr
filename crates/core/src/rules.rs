@@ -523,6 +523,7 @@ pub enum ScenarioVar {
     MissingCompanionLifePct,
     SecondsSinceLowLifeRecovery,
     MissingEnergyShieldPct,
+    BarkskinEsLost,
     SelfCurses,
 }
 
