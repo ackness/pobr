@@ -9,7 +9,31 @@ use common::{
     set_var,
 };
 
-use pobr_core::{BuildSpec, ConditionKey, MetricId::*};
+use pobr_core::{ArmourOverride, BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
+
+const BODY_ARMOUR: &str = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
+
+fn equip_armour(b: &mut BuildSpec, slot: SlotKind, id: &str, values: [f64; 4]) {
+    b.equipped_bases.push((slot, id.into()));
+    b.item_armour_overrides
+        .push(ArmourOverride(slot, id.into(), values, 0., 0.));
+}
+
+fn stun_effect(report: &EvalReport, field: &str) -> Option<f64> {
+    report.self_effects.get("stun")?.get(field).copied()
+}
+
+fn with_condition(base: &BuildSpec, condition: ConditionKey, active: bool) -> BuildSpec {
+    let mut state = base.clone();
+    if active {
+        activate(&mut state, condition);
+    }
+    state
+}
+
+fn set_physical_hit(b: &mut BuildSpec, damage: f64) {
+    b.scenario.enemy_hit_damage = Some([damage, 0., 0., 0., 0.]);
+}
 
 fn evasion_build(base_evasion: f64, accuracy: Option<f64>) -> BuildSpec {
     let mut build = BuildSpec {
@@ -66,22 +90,21 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
     );
     b.base_armour = 10_000.;
     // Despair leaves 20% chaos resistance. Ignoring lightning mitigation does not lower the stat.
-    let m = complete_metrics(eval_build(
+    assert_values(
         b,
-        &[MaxLife, Armour, ChaosRes, FireMaxHit, LightningMaxHit],
-    ));
-    approx(m[&MaxLife], 800.);
-    approx(m[&Armour], 10_400.);
-    approx(m[&ChaosRes], 20.);
-    approx(m[&FireMaxHit], 1600.);
-    approx(m[&LightningMaxHit], 800.);
+        [
+            (MaxLife, 800., 1e-6),
+            (Armour, 10_400., 1e-6),
+            (ChaosRes, 20., 1e-6),
+            (FireMaxHit, 1600., 1e-6),
+            (LightningMaxHit, 800., 1e-6),
+        ],
+    );
 }
 
 #[test]
 fn armour_grants_use_equipped_totals_before_character_multipliers() {
-    use pobr_core::{ArmourOverride, SlotKind};
     let Some(pack) = load_pack() else { return };
-    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
     let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
     let mut b = passive_build(
         "gear",
@@ -122,12 +145,12 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         b.clone(),
         [(MovementSpeed, 100., 1e-6), (EsRechargeDelay, 4., 1e-6)],
     );
-    let equip = |b: &mut BuildSpec, slot, id: &str, values| {
-        b.equipped_bases.push((slot, id.into()));
-        b.item_armour_overrides
-            .push(ArmourOverride(slot, id.into(), values, 0., 0.));
-    };
-    equip(&mut b, SlotKind::Armour, body, [400., 200., 100., 0.]);
+    equip_armour(
+        &mut b,
+        SlotKind::Armour,
+        BODY_ARMOUR,
+        [400., 200., 100., 0.],
+    );
     // Each row compares the chest alone with the shield and sprinting active.
     let cases = [
         (Armour, 600., 744.),
@@ -154,7 +177,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", 10.),
     ]));
     activate(&mut b, ConditionKey::Sprinting);
-    equip(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
+    equip_armour(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
     for (metric, chest, both) in cases {
         approx(solo.metrics[&metric], chest);
@@ -168,28 +191,20 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
 
 #[test]
 fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
-    use pobr_core::{ArmourOverride, ScenarioVar as V, SlotKind};
+    use pobr_core::ScenarioVar as V;
     let Some(pack) = load_pack() else { return };
     let id = "BarkskinPlayer";
-    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
     let mut b = BuildSpec {
         base_armour: 100.,
         base_es: 1000.,
         skip_base_implicits: true,
-        equipped_bases: vec![(SlotKind::Armour, body.into())],
-        item_armour_overrides: vec![ArmourOverride(
-            SlotKind::Armour,
-            body.into(),
-            [400., 0., 0., 0.],
-            0.,
-            0.,
-        )],
         allocated_passives: vec![60095],
         active_buffs: vec![common::level_20(id)],
         ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
     };
+    equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
     link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
-    b.scenario.enemy_hit_damage = Some([600., 0., 0., 0., 0.]);
+    set_physical_hit(&mut b, 600.);
     let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, GuardPool]);
     let before = run(&b);
     assert_eq!(before.coverage_gate.unsupported.len(), 2);
@@ -215,22 +230,21 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
 
 #[test]
 fn the_strongest_guard_only_protects_while_active() {
-    let mut b = BuildSpec::default();
-    b.scenario.enemy_hit_damage = Some([600., 0., 0., 0., 0.]);
-    let run = |b: &BuildSpec| checked(eval_build(b.clone(), &[GuardPool, PhysMaxHit]));
-    b.packets.push(passive_pkt(
+    let mut b = passive_build(
         "stun",
         &[
             ("gain_X_guard_on_stun", 66.),
             ("gain_X_guard_on_heavy_stun", 300.),
         ],
-    ));
+    );
+    set_physical_hit(&mut b, 600.);
+    let run = |b| complete_metrics(eval_build(b, &[GuardPool, PhysMaxHit]));
     activate(&mut b, ConditionKey::HeavyStunnedEnemyRecently);
-    let pending = run(&b);
-    approx(pending.metrics[&GuardPool], 300.);
-    approx(pending.metrics[&PhysMaxHit], 1000.);
+    let pending = run(b.clone());
+    approx(pending[&GuardPool], 300.);
+    approx(pending[&PhysMaxHit], 1000.);
     activate(&mut b, ConditionKey::GuardActive);
-    approx(run(&b).metrics[&PhysMaxHit], 1300.);
+    approx(run(b)[&PhysMaxHit], 1300.);
 }
 
 #[test]
@@ -250,23 +264,18 @@ fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
     b.base_ward = 100.;
     b.scenario.enemy_hit_damage = Some([0., 500., 0., 0., 50.]);
     b.scenario.incoming_chaos_hit = 1200.;
-    let run = |b: &BuildSpec| {
-        eval_pack(
-            &pack,
-            b.clone(),
-            &[
-                Spirit,
-                PhysMaxHit,
-                FireMaxHit,
-                ChaosMaxHit,
-                ChaosEsAbsorbed,
-                ChaosLifeTaken,
-                GuardPool,
-                Ehp,
-            ],
-        )
-    };
-    let r = checked(run(&b));
+    let metrics = [
+        Spirit,
+        PhysMaxHit,
+        FireMaxHit,
+        ChaosMaxHit,
+        ChaosEsAbsorbed,
+        ChaosLifeTaken,
+        GuardPool,
+        Ehp,
+    ];
+    let run = |b| checked(eval_pack(&pack, b, &metrics));
+    let r = run(b.clone());
     approx(r.metrics[&Spirit], 0.);
     approx(r.metrics[&GuardPool], 0.);
     approx(r.skill_use["max_darkness"], 35.);
@@ -282,8 +291,8 @@ fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
     b.level = 10;
     add_stat(&mut b, "repeat", "keystone_darkness", 1.);
     b.scenario.chaos_no_double_es_loss = true;
-    b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
-    let r = checked(run(&b));
+    set_physical_hit(&mut b, 500.);
+    let r = run(b);
     approx(r.skill_use["max_nightguard"], 200.);
     approx(r.skill_use["nightguard_reserved_by_hit"], 200.);
     approx(r.metrics[&Ehp], 1500.);
@@ -304,7 +313,7 @@ fn nightguard_uses_the_current_reserved_amount_and_active_guard() {
         ConditionKey::GuardActive,
     ]);
     b.scenario.incoming_chaos_hit = 400.;
-    b.scenario.enemy_hit_damage = Some([150., 0., 0., 0., 0.]);
+    set_physical_hit(&mut b, 150.);
     let run = |b: &BuildSpec| eval_build(b.clone(), &[PhysMaxHit, ChaosLifeTaken, Spirit]);
     for (reserved, available) in [(300., 0.), (250., 50.), (150., 150.), (0., 300.)] {
         set_var(&mut b, ReservedNightguard, reserved);
@@ -357,17 +366,16 @@ fn ailment_and_freeze_thresholds_keep_their_own_pools() {
     b.base_life = 2000.;
     b.base_es = 400.;
     b.base_mana = 800.;
-    for (mana, stun, ailment) in [(false, 2200., 1320.), (true, 2400., 1440.)] {
-        if mana {
-            add_stat(
-                &mut b,
-                "will",
-                "keystone_add_mana_to_thresholds_instead_of_energy_shield",
-                1.,
-            );
-        }
+    let mut mana = b.clone();
+    add_stat(
+        &mut mana,
+        "will",
+        "keystone_add_mana_to_thresholds_instead_of_energy_shield",
+        1.,
+    );
+    for (state, stun, ailment) in [(b, 2200., 1320.), (mana, 2400., 1440.)] {
         assert_values(
-            b.clone(),
+            state,
             [
                 (StunThreshold, stun, 1e-6),
                 (AilmentThreshold, ailment, 1e-6),
@@ -389,12 +397,9 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
         (true, false, 120.),
         (true, true, 155.),
     ] {
-        let mut state = b.clone();
+        let mut state = with_condition(&b, ConditionKey::Sprinting, sprint);
         if stance {
             state.allocated_passives.push(14540);
-        }
-        if sprint {
-            activate(&mut state, ConditionKey::Sprinting);
         }
         let r = checked(eval_pack(
             &pack,
@@ -404,15 +409,12 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
         approx(r.metrics[&EvadeChance], 47.5);
         approx(r.metrics[&StunThreshold], 1000.);
         approx(r.metrics[&MovementSpeed], speed);
-        let stun = |field: &str| {
-            r.self_effects
-                .get("stun")
-                .and_then(|row| row.get(field))
-                .copied()
-        };
-        assert_eq!(stun("light_stun_chance_mult"), stance.then_some(0.));
         assert_eq!(
-            stun("heavy_stun_buildup_mult"),
+            stun_effect(&r, "light_stun_chance_mult"),
+            stance.then_some(0.)
+        );
+        assert_eq!(
+            stun_effect(&r, "heavy_stun_buildup_mult"),
             (stance && sprint).then_some(35.)
         );
     }
@@ -514,11 +516,8 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
         (3.99, false, Some(0.), 61., 100.),
         (3.99, true, Some(1.), 50., 70.),
     ] {
-        let mut b = b.clone();
+        let mut b = with_condition(&b, ConditionKey::OnFullLife, full);
         set_var(&mut b, SecondsSinceBlindingTarget, age);
-        if full {
-            activate(&mut b, ConditionKey::OnFullLife);
-        }
         if let Some(pct) = missing {
             set_var(&mut b, pobr_core::ScenarioVar::MissingLifePct, pct);
         }
@@ -582,17 +581,16 @@ fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
         activate(&mut state, event);
         let r = checked(eval_build(state, &[SelfImmunityCount]));
         approx(r.metrics[&SelfImmunityCount], 0.);
-        let chance = r
-            .self_effects
-            .get("stun")
-            .and_then(|row| row.get("light_stun_chance_mult"));
-        assert_eq!(chance.copied(), (event != BeenHitRecently).then_some(0.));
+        assert_eq!(
+            stun_effect(&r, "light_stun_chance_mult"),
+            (event != BeenHitRecently).then_some(0.)
+        );
     }
 }
 
 #[test]
 fn avoiding_stuns_does_not_change_the_damage_threshold() {
-    let mut b = passive_build(
+    let b = passive_build(
         "avoid",
         &[
             ("base_avoid_stun_%", 20.),
@@ -606,14 +604,9 @@ fn avoiding_stuns_does_not_change_the_damage_threshold() {
         (true, 4., 70., 1250.),
         (true, 3.9, 100., 1250.),
     ] {
-        if channel {
-            activate(&mut b, ConditionKey::Channelling);
-        }
-        set_var(&mut b, pobr_core::ScenarioVar::SecondsSinceKill, age);
-        let r = checked(eval_build(
-            b.clone(),
-            &[StunThreshold, SelfAilmentAvoidance],
-        ));
+        let mut state = with_condition(&b, ConditionKey::Channelling, channel);
+        set_var(&mut state, pobr_core::ScenarioVar::SecondsSinceKill, age);
+        let r = checked(eval_build(state, &[StunThreshold, SelfAilmentAvoidance]));
         approx(r.metrics[&StunThreshold], threshold);
         approx(r.metrics[&SelfAilmentAvoidance], 0.);
         approx(r.self_effects["stun"]["avoidance_pct"], avoid);
@@ -633,7 +626,7 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
         ],
     );
     b.base_armour = 10_000.;
-    b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    set_physical_hit(&mut b, 1000.);
     let run = |b| eval_build(b, &[Armour, CritDamageReduction, Ehp, FireMaxHit]);
     for (projectile, bonus, armour, multiplier) in [
         (false, None, 10_000., 1.),
@@ -641,10 +634,7 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
         (false, Some(0.), 20_000., 1.),
         (false, Some(100.), 20_000., 1.5),
     ] {
-        let mut state = b.clone();
-        if projectile {
-            activate(&mut state, ConditionKey::IncomingProjectileAttack);
-        }
+        let mut state = with_condition(&b, ConditionKey::IncomingProjectileAttack, projectile);
         if let Some(value) = bonus {
             set_var(&mut state, IncomingCritBonus, value);
         }
@@ -916,7 +906,7 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
     b.allocated_passives = vec![56162, 60964];
     b.base_es = 200.;
     b.scenario.incoming_chaos_hit = 500.;
-    b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    set_physical_hit(&mut b, 500.);
     for (rage, pct) in [(0., 25.), (30., 40.), (110., 75.)] {
         set_var(&mut b, Rage, rage);
         let r = checked(eval_pack(
@@ -972,28 +962,26 @@ fn mountain_teachings_check_the_whole_mitigated_hit_before_damage_taken() {
 #[test]
 fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     // Absent enemy_hit_damage fails honestly for Ehp, while WorstMaxHit stays complete.
-    let mut no_hit = BuildSpec {
+    let with_es = BuildSpec {
         base_life: 1000.0,
         base_es: 200.0,
         ..Default::default()
     };
+    let mut no_hit = with_es.clone();
     no_hit.scenario.base_resistance_penalty = -60.0;
     let r_miss = eval_build(no_hit, &[Ehp, WorstMaxHit]);
     assert_reason(&r_miss, "missing_enemy_hit_damage");
     // Elemental pool = 1200 at -60% res -> 1200 / 1.6 = 750.0 (Chaos has 0% campaign penalty -> 1100).
     approx(r_miss.metrics[&WorstMaxHit], 750.0);
 
-    let incoming_hit = |damage| {
-        let mut b = BuildSpec {
-            base_life: 1000.0,
-            ..Default::default()
-        };
-        b.scenario.enemy_hit_damage = Some(damage);
+    let incoming_hit = |damage, evasion, accuracy| {
+        let mut b = evasion_build(evasion, accuracy);
+        b.base_life = 1000.0;
+        set_physical_hit(&mut b, damage);
         b
     };
     // enemy_hit_damage present but evasion > 0 with missing enemy_accuracy fails honestly.
-    let mut eva_no_acc = incoming_hit([500.0, 0.0, 0.0, 0.0, 0.0]);
-    eva_no_acc.base_evasion = 1000.0;
+    let eva_no_acc = incoming_hit(500.0, 1000.0, None);
     let r_ea = eval_build(eva_no_acc, &[Ehp]);
     assert_reason(&r_ea, "missing_enemy_accuracy");
 
@@ -1002,11 +990,9 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     // Pure phys hit of 1000 -> armour DR = 0.5 -> taken = 500 -> raw_ehp = 2000.
     // hit_through = (1 - 0.475) * (1 - 0.20) = 0.525 * 0.80 = 0.42.
     // EHP = 2000 / 0.42 = 4761.9047619...
-    let mut phys_ehp = incoming_hit([1000.0, 0.0, 0.0, 0.0, 0.0]);
+    let mut phys_ehp = incoming_hit(1000.0, 4000.0, Some(1000.0));
     phys_ehp.base_armour = 10_000.0;
-    phys_ehp.base_evasion = 4000.0;
     phys_ehp.base_block_chance = 20.0;
-    phys_ehp.scenario.enemy_accuracy = Some(1000.0);
     let base = complete_metrics(eval_build(phys_ehp.clone(), &[Ehp, PhysMaxHit]));
     approx(base[&Ehp], 2000.0 / 0.42);
 
@@ -1028,13 +1014,12 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     // Mixed fire + chaos with chaos pool ES half-effectiveness:
     // Life 1000, ES 200 -> full_pool 1200, chaos_pool 1100.
     // Hit [0, 600, 0, 0, 550] at 0% res -> drain = 600/1200 + 550/1100 = 1.0 -> raw EHP = 1150.
-    let mut mixed_ehp = incoming_hit([0.0, 600.0, 0.0, 0.0, 550.0]);
-    mixed_ehp.base_es = 200.0;
+    let mut mixed_ehp = with_es;
+    mixed_ehp.scenario.enemy_hit_damage = Some([0.0, 600.0, 0.0, 0.0, 550.0]);
     assert_values(mixed_ehp, [(Ehp, 1150.0, 1e-6)]);
 
     // Invalid negative scenario inputs fail honestly.
-    let mut bad = incoming_hit([-1.0, 0.0, 0.0, 0.0, 0.0]);
-    bad.scenario.enemy_accuracy = Some(-5.0);
+    let bad = incoming_hit(-1.0, 0., Some(-5.0));
     let rb = eval_build(bad, &[Ehp]);
     assert_reason(&rb, "invalid_enemy_accuracy");
     assert_reason(&rb, "invalid_enemy_hit_damage");

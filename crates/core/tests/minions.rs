@@ -3,13 +3,21 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    add_stat, approx, assert_complete, assert_reason, assert_rejected_stat, assert_values, checked,
+    add_stat, approx, assert_reason, assert_rejected_stat, assert_values, checked,
     complete_metrics, eval_build, eval_pack, level_20, link_buff, link_main_support, load_pack,
     main_hand, passive_build, passive_pkt, physical, set_var, skill_pkt,
 };
 use pobr_core::{BuildSpec, MetricId, MinionSpec, SupportSpec};
 
 const GORE_CHARGER: &str = "Metadata/Monsters/GoreCharger/GoreCharger";
+
+fn explicit_minion(base_damage: f64, base_aps: f64) -> MinionSpec {
+    MinionSpec {
+        base_damage,
+        base_aps,
+        ..Default::default()
+    }
+}
 
 fn monster(id: &str, level: u16, skill: u8) -> BuildSpec {
     BuildSpec {
@@ -18,17 +26,22 @@ fn monster(id: &str, level: u16, skill: u8) -> BuildSpec {
     }
 }
 
+fn monster_with_skill(id: &str, level: u16, index: u8, skill: &str) -> BuildSpec {
+    BuildSpec {
+        skill_level: Some((skill.into(), level)),
+        ..monster(id, level, index)
+    }
+}
+
 #[test]
 fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     let mut build = BuildSpec {
         base_life: 1000.0,
         minion: Some(MinionSpec {
-            base_damage: 100.0,
-            base_aps: 1.5,
             base_life: 2000.0,
             base_crit_pct: 10.0,
             base_elem_resist: 20.0,
-            ..Default::default()
+            ..explicit_minion(100.0, 1.5)
         }),
         ..Default::default()
     };
@@ -175,7 +188,11 @@ fn native_element_resists_and_caps_follow_the_minion_only() {
         }),
         ..Default::default()
     };
-    for (i, element) in ["fire", "cold", "lightning"].into_iter().enumerate() {
+    for (element, total) in [
+        ("fire", 78. + 72. + 73.),
+        ("cold", 78. + 78. + 73.),
+        ("lightning", 78. * 3.),
+    ] {
         b.packets.push(passive_pkt(
             element,
             &[
@@ -186,11 +203,10 @@ fn native_element_resists_and_caps_follow_the_minion_only() {
                 ),
             ],
         ));
-        let expected = [78. + 72. + 73., 78. + 78. + 73., 78. * 3.][i] / 3.;
         assert_values(
             b.clone(),
             [
-                (MinionElemResist, expected, 1e-6),
+                (MinionElemResist, total / 3., 1e-6),
                 (MinionChaosResist, 35., 1e-6),
                 (FireRes, 0., 1e-6),
             ],
@@ -243,8 +259,7 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
 #[test]
 fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
     let Some(pack) = load_pack() else { return };
-    let mut build = monster(GORE_CHARGER, 12, 1);
-    build.skill_level = Some(("SummonBeastPlayer".into(), 12));
+    let mut build = monster_with_skill(GORE_CHARGER, 12, 1, "SummonBeastPlayer");
     build.scenario.enemy_level = Some(82);
     let base = eval_pack(&pack, build.clone(), &[MinionMaxLife, MinionDps, MinionAps]).metrics;
     // Lv12 -> minion_lvl 24 -> ally_life 1135 * 1.70 = 1929.5
@@ -267,10 +282,9 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
 #[test]
 fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
     let Some(pack) = load_pack() else { return };
-    let mut b = monster("Wardbound", 20, 1);
-    b.skill_level = Some(level_20("WardboundMinionsPlayer"));
-    let run = |b| eval_pack(&pack, b, &[MinionDps, SkillDurationSec]);
-    let base = checked(run(b.clone()));
+    let mut b = monster_with_skill("Wardbound", 20, 1, "WardboundMinionsPlayer");
+    let run = |b| checked(eval_pack(&pack, b, &[MinionDps, SkillDurationSec]));
+    let base = run(b.clone());
     approx(base.skill_use["ward_cost"], 59.);
     approx(base.skill_use["wardbound_limit"], 24.);
     approx(base.skill_use["casts_per_wardbound"], 6.);
@@ -287,7 +301,7 @@ fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
         let mut build = b.clone();
         add_stat(&mut build, "ward", "base_maximum_ward", ward * 2.);
         set_var(&mut build, pobr_core::ScenarioVar::MissingWardPct, 50.);
-        let r = checked(run(build));
+        let r = run(build);
         approx(r.skill_use["ward_cost"], 30.);
         approx(r.skill_use["wardbound_limit"], 26.);
         approx(r.skill_use["wardbound_summoned"], count);
@@ -305,11 +319,9 @@ fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
 fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
     let mut b = BuildSpec {
         minion: Some(MinionSpec {
-            base_damage: 100.,
-            base_aps: 2.,
             damage_type: Some(pobr_core::DamageType::Physical),
             skill_types: vec!["Attack".into()],
-            ..Default::default()
+            ..explicit_minion(100., 2.)
         }),
         ..physical(100.)
     };
@@ -356,8 +368,7 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
 #[test]
 fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
     let Some(pack) = load_pack() else { return };
-    let mut djinn = monster("WaterDjinn", 20, 2);
-    djinn.skill_level = Some(level_20("SummonWaterDjinnPlayer"));
+    let mut djinn = monster_with_skill("WaterDjinn", 20, 2, "SummonWaterDjinnPlayer");
     let run = |b| eval_pack(&pack, b, &[MinionAvgHit, MinionAps]);
     let base = run(djinn.clone());
     approx(1. / base.metrics[&MinionAps], 152. * 0.033);
@@ -401,8 +412,7 @@ fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
 #[test]
 fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     let Some(pack) = load_pack() else { return };
-    let mut b = monster("WaterDjinn", 20, 2);
-    b.skill_level = Some(level_20("SummonWaterDjinnPlayer"));
+    let mut b = monster_with_skill("WaterDjinn", 20, 2, "SummonWaterDjinnPlayer");
     let run = |b| eval_pack(&pack, b, &[MinionAvgHit, MainHandAvgHit]);
     let base = run(b.clone());
     let cold = base.metrics[&MinionAvgHit];
@@ -597,7 +607,7 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
         approx(r.buff_stats["WolfPackPlayer"]["minion_elem_resist"], 30.);
     }
     b.skill_level = Some(level_20(wolf));
-    b.linked_supports = vec!["SupportRomirasRequitalPlayer".into()];
+    link_main_support(&mut b, "SupportRomirasRequitalPlayer");
     b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
     let share = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[PhysMaxHit, LifeRegen]);
     let protected = checked(share(&b));
@@ -639,13 +649,11 @@ fn codex_minion_and_pack_validation_regressions() {
     // minion_attack_speed_+% requires ATTACK and must NOT boost a spell minion.
     let spell_minion = BuildSpec {
         minion: Some(MinionSpec {
-            base_damage: 100.0,
-            base_aps: 1.0,
             base_life: 1000.0,
             base_crit_pct: 0.0,
             damage_type: Some(pobr_core::DamageType::Fire),
             is_spell: true,
-            ..Default::default()
+            ..explicit_minion(100.0, 1.0)
         }),
         ..passive_build("mas", &[("minion_attack_speed_+%", 50.0)])
     };
@@ -738,15 +746,16 @@ fn codex_minion_and_pack_validation_regressions() {
     let Some(pack) = load_pack() else { return };
     let eval_minion = |build| eval_pack(&pack, build, &[MinionDps]);
     let eval_with_speed = |build| eval_pack(&pack, build, &[MinionDps, MinionAps]);
+    let actors = [CombinedDps, MinionDps];
+    let eval_actors = |build| eval_pack(&pack, build, &actors);
     let z_id = pack
         .monster_varieties
         .iter()
         .find(|v| v.id.contains("RaisedZombie"))
         .map_or(GORE_CHARGER, |v| v.id.as_str());
-    let mut zombie = monster(z_id, 20, 1);
-    zombie.skill_level = Some(level_20("RaiseZombiePlayer"));
+    let mut zombie = monster_with_skill(z_id, 20, 1, "RaiseZombiePlayer");
     let base = eval_with_speed(zombie.clone()).metrics;
-    zombie.linked_supports = vec!["SupportMeleePhysicalDamagePlayer".into()];
+    link_main_support(&mut zombie, "SupportMeleePhysicalDamagePlayer");
     let boosted = eval_with_speed(zombie.clone()).metrics;
     approx(boosted[&MinionAps], base[&MinionAps] * 0.90);
     assert!(boosted[&MinionDps] > base[&MinionDps] * 1.15);
@@ -755,10 +764,7 @@ fn codex_minion_and_pack_validation_regressions() {
     let brutality = eval_minion(zombie);
     approx(brutality.metrics[&MinionDps], base[&MinionDps] * 1.30);
 
-    let spectre = |id: &str, skill| BuildSpec {
-        skill_level: Some(level_20("SummonSpectrePlayer")),
-        ..monster(id, 20, skill)
-    };
+    let spectre = |id, index| monster_with_skill(id, 20, index, "SummonSpectrePlayer");
 
     // Empty minion ID -> unknown_minion_variety; ambiguous prefix "Raised" -> ambiguous_minion_variety.
     for (mid, want) in [
@@ -782,18 +788,14 @@ fn codex_minion_and_pack_validation_regressions() {
     // Summon Spectre grants a separate 25% more minion damage modifier.
     approx(summoned.metrics[&MinionDps], 1.25 * native);
     player.scenario.enemy_resists = [0.0, 75.0, 0.0, 0.0, 0.0];
-    let with_player = complete_metrics(eval_pack(&pack, player, &[CombinedDps, MinionDps]));
+    let with_player = complete_metrics(eval_actors(player));
     approx(with_player[&CombinedDps], 1000.);
     approx(with_player[&MinionDps], 0.7 * native);
 
     // Explicit `minion` + `active_minion` conflict fails closed even for bad IDs.
     for mid in ["Missing", "", "Raised"] {
         let mut build = monster(mid, 20, 1);
-        build.minion = Some(MinionSpec {
-            base_damage: 100.0,
-            base_aps: 2.0,
-            ..Default::default()
-        });
+        build.minion = Some(explicit_minion(100.0, 2.0));
         assert_reason(&eval_minion(build), "conflicting_minion_spec");
     }
 
@@ -810,7 +812,7 @@ fn codex_minion_and_pack_validation_regressions() {
     // AnchoriteMother skill 4 + SupportControlledDestructionPlayer honors global_cannot_crit.
     let anchorite = |crit_avg| {
         let mut build = spectre(ANCHORITE_MOTHER, 4);
-        build.linked_supports = vec!["SupportControlledDestructionPlayer".into()];
+        link_main_support(&mut build, "SupportControlledDestructionPlayer");
         build.scenario.apply_crit_average = crit_avg;
         build
     };
@@ -821,13 +823,10 @@ fn codex_minion_and_pack_validation_regressions() {
 
     // SkeletonArcherPlayerSummoned skill 1 + SupportProjectileDecelerationPlayer applies +10% projectile More
     //     while honestly flagging unexecuted projectile speed More.
-    let with_archer = |skill| BuildSpec {
-        skill_level: Some(level_20(skill)),
-        ..monster(SKELETON_ARCHER, 20, 1)
-    };
+    let with_archer = |skill| monster_with_skill(SKELETON_ARCHER, 20, 1, skill);
     let mut archer = with_archer("SummonSpectrePlayer");
     let base_dps = eval_minion(archer.clone()).metrics[&MinionDps];
-    archer.linked_supports = vec!["SupportProjectileDecelerationPlayer".into()];
+    link_main_support(&mut archer, "SupportProjectileDecelerationPlayer");
     let slower = eval_minion(archer);
     approx(slower.metrics[&MinionDps], base_dps * 1.10);
     assert_reason(&slower, "unexecuted_mod_key");
@@ -841,15 +840,14 @@ fn codex_minion_and_pack_validation_regressions() {
     ] {
         let mut build = with_archer(sk);
         build.weapons = vec![main_hand(1000., 1., 0.)];
-        let metrics = [CombinedDps, MinionDps];
-        let base = complete_metrics(eval_pack(&pack, build.clone(), &metrics));
+        let base = complete_metrics(eval_actors(build.clone()));
         assert_eq!(base[&CombinedDps] > 0., sk == "MeleePlayer");
         assert!(base[&MinionDps] > 0.);
         link_main_support(&mut build, "SupportAddedChaosDamagePlayer");
         for (res, factor) in [(0., 1.2), (50., 1.1)] {
             build.scenario.enemy_resists[4] = res;
-            let linked = complete_metrics(eval_pack(&pack, build.clone(), &metrics));
-            for id in metrics {
+            let linked = complete_metrics(eval_actors(build.clone()));
+            for id in actors {
                 approx(linked[&id], base[&id] * factor);
             }
         }
@@ -875,8 +873,7 @@ fn codex_minion_and_pack_validation_regressions() {
         build.scenario.enemy_resists = res;
         build
     };
-    let g0 = eval_with_speed(goblin([0.0; 5]));
-    assert_complete(&g0);
+    let g0 = checked(eval_with_speed(goblin([0.0; 5])));
     approx(
         g0.active_skill_stats["minion:spell_maximum_action_distance_+%"].0,
         -50.0,
@@ -903,7 +900,7 @@ fn codex_minion_and_pack_validation_regressions() {
     let mut heft = with_archer("MeleePlayer");
     link_main_support(&mut heft, "SupportHeftPlayer");
     assert_rejected_stat(
-        &eval_pack(&pack, heft, &[CombinedDps, MinionDps]),
+        &eval_actors(heft),
         "unexecuted_mod_key",
         "support_heft_maximum_physical_damage_+%_final",
     );
@@ -913,28 +910,25 @@ fn codex_minion_and_pack_validation_regressions() {
         let mut build = goblin(res);
         build.skill_level = Some(level_20("LightningBoltPlayer"));
         build.scenario.enemy_exposures = exp;
-        complete_metrics(eval_pack(&pack, build, &[CombinedDps, MinionDps]))
+        complete_metrics(eval_actors(build))
     };
+    let lightning = [0.0, 0.0, 0.0, -20.0, 0.0];
     let e_base = eval_exp([0.0; 5], [0.0; 5]);
-    let e_res = eval_exp([0.0, 0.0, 0.0, -20.0, 0.0], [0.0; 5]);
-    let e_exp = eval_exp([0.0; 5], [0.0, 0.0, 0.0, -20.0, 0.0]);
-    approx(e_exp[&CombinedDps], e_res[&CombinedDps]);
-    approx(e_exp[&MinionDps], e_res[&MinionDps]);
+    let e_res = eval_exp(lightning, [0.0; 5]);
+    let e_exp = eval_exp([0.0; 5], lightning);
+    for id in actors {
+        approx(e_exp[&id], e_res[&id]);
+    }
     assert!(e_exp[&MinionDps] > e_base[&MinionDps] * 1.05);
 
     let eval_mastery =
-        |base: BuildSpec, id: &str, instance: &str, stat: &str, metrics: &[MetricId]| {
-            let linked = BuildSpec {
-                linked_supports: vec![id.into()],
-                ..base.clone()
-            };
-            let explicit = BuildSpec {
-                supports: vec![SupportSpec {
-                    id: id.into(),
-                    packet: skill_pkt(instance, id, &[(stat, 1.0)]),
-                }],
-                ..base
-            };
+        |mut explicit: BuildSpec, id: &str, instance: &str, stat: &str, metrics: &[MetricId]| {
+            let mut linked = explicit.clone();
+            link_main_support(&mut linked, id);
+            explicit.supports.push(SupportSpec {
+                id: id.into(),
+                packet: skill_pkt(instance, id, &[(stat, 1.0)]),
+            });
             [linked, explicit].map(|build| complete_metrics(eval_pack(&pack, build, metrics)))
         };
 
