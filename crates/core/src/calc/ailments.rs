@@ -614,6 +614,12 @@ impl super::StageOutputs {
             }
         }
         let mult = |k| 100. * p.mult(k, T::NONE);
+        put(
+            "stun",
+            "avoidance_pct",
+            p.base(K::StunAvoidance, T::NONE).clamp(0., 100.),
+            0.,
+        );
         put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
         put("slow", "effect_mult", mult(K::SlowEffectOnSelf), 100.);
         put(

@@ -157,6 +157,8 @@ Choose a skill form to calculate that part of the attack. For strike combination
 
 Shapeshifting skills activate **Currently shapeshifted**. Select **Changed to animal form recently** only for the first four seconds after a change. A dodge roll and a recent roll are also separate conditions.
 
+Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. A bonus based on Item Armour uses equipped items before character modifiers. A bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Debuffs on you**.
+
 For **Raise Shield**, enter seconds since blocking with the raised shield to see the remaining Shield Bash window. The skill breakdown shows its Light Stun threshold and the chance to avoid Heavy Stun buildup while raised. These figures describe a blockable hit during that action. They do not assume permanent blocking in the character’s defences. Lightning Arrow uses the nearby secondary enemy count to show how many extra targets it can reach without adding those hits to single-target DPS.
 
 **Ancestral Boost** describes the selected use. A blank timer means the linked support is ready. Set seconds since the last boost to model a use during its interval. Count prior self-used Slams for every-second-use effects. Enter time since a rare or unique heavy stun only for the next attack. For Ancestral Advantage, enter time since the last qualifying consumption of Parried only on the next Strike or Slam. Sources do not stack. Strike echoes are listed separately because they can land on other targets. The DPS estimate uses the selected state throughout.

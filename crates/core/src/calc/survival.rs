@@ -833,15 +833,13 @@ pub(super) fn evaluate_survival(
         } else {
             (4.0 - vu.base(K::EsRechargeDelay, none)).max(0.) / es_delay_speed
         };
-    let arm_to_stun = armour * vu.eval(K::ArmourToStunThreshold, none, 0.0).max(0.0) / 100.0;
-    let stun_threshold = vu
-        .eval(K::StunThreshold, none, max_life + arm_to_stun)
-        .max(0.0)
-        * if has_us { 2.0 } else { 1.0 };
-    let ev_to_ailment = evasion * vu.eval(K::EvasionToAilmentThreshold, none, 0.0).max(0.0) / 100.0;
-    let ailment_threshold = vu
-        .eval(K::AilmentThreshold, none, max_life + ev_to_ailment)
-        .max(0.0);
+    let extra = |pool: f64, key| pool * vu.eval(key, none, 0.).max(0.) / 100.;
+    let stun_base = max_life + extra(snap.equipped_armour, K::ArmourToStunThreshold);
+    let stun_threshold =
+        vu.eval(K::StunThreshold, none, stun_base).max(0.0) * if has_us { 2.0 } else { 1.0 };
+    // PlayerAilmentThresholdLifeFactor applies only to life, before other grants.
+    let ailment_base = max_life * 0.5 + extra(evasion, K::EvasionToAilmentThreshold);
+    let ailment_threshold = vu.eval(K::AilmentThreshold, none, ailment_base).max(0.);
     let freeze_threshold = vu
         .eval(K::FreezeThreshold, TM::FREEZE, ailment_threshold)
         .max(0.0);

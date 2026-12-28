@@ -216,7 +216,7 @@ fn try_condition_suffix(
         (&["_if_have_stunned_an_enemy_recently"], Cond(C::StunnedEnemyRecently, false)),
         (&["_vs_stunned_enemies"], Cond(C::EnemyStunned, false)),
         (&["_if_you_have_hit_an_enemy_recently", "_if_enemy_hit_recently"], Cond(C::HitEnemyRecently, false)),
-        (&["_if_enemy_killed_recently"], Cond(C::KilledRecently, false)),
+        (&["_if_enemy_killed_recently", "_for_4_seconds_on_kill"], Cond(C::KilledRecently, false)),
         (&["_if_used_mana_flask_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceManaFlaskUse, 8), false)),
         (&["_if_consumed_endurance_charge_recently"], Cond(C::ConsumedEnduranceChargeRecently, false)),
         (&["_if_consumed_power_charge_in_past_8_seconds"], Cond(C::Within(V::SecondsSincePowerChargeConsumed, 8), false)),

@@ -978,6 +978,7 @@ pub enum ModKey {
     SelfAilmentDuration,
     SelfAilmentEffect,
     StunRecovery,
+    StunAvoidance,
     SlowEffectOnSelf,
     SelfAilmentAvoidance,
     SelfImmunity,

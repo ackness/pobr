@@ -38,6 +38,8 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
                 500.,
             ),
             ("thorns_damage_+%", 20.),
+            ("add_%_base_armour_on_equipment_to_stun_threshold", 25.),
+            ("evasion_rating_%_to_gain_as_ailment_threshold", 25.),
             (
                 "gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds",
                 10.,
@@ -73,6 +75,8 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     let cases = [
         (Armour, 600., 744.),
         (Evasion, 240., 480.),
+        (StunThreshold, 1100., 1130.),
+        (AilmentThreshold, 560., 620.),
         (GuardPool, 40., 52.),
         (EsRechargeDelay, 3.7, 4.),
         (MovementSpeed, 96. * 1.05, 93.),
@@ -316,6 +320,71 @@ fn barkskin_caps_active_hit_losses_before_character_armour_modifiers() {
     b.item_armour_overrides.clear();
     let none = checked(run(&b));
     approx(none.metrics[&Armour], 150.);
+}
+
+#[test]
+fn ailment_and_freeze_thresholds_keep_their_own_pools() {
+    let mut b = passive_build(
+        "thresholds",
+        &[
+            ("add_%_maximum_energy_shield_to_stun_threshold", 50.),
+            ("add_%_maximum_energy_shield_to_ailment_threshold", 25.),
+            ("add_%_maximum_energy_shield_to_freeze_threshold", 10.),
+            ("ailment_threshold_+%", 20.),
+            ("freeze_threshold_+%", 50.),
+        ],
+    );
+    b.base_life = 2000.;
+    b.base_es = 400.;
+    b.base_mana = 800.;
+    for (mana, stun, ailment) in [(false, 2200., 1320.), (true, 2400., 1440.)] {
+        if mana {
+            add_stat(
+                &mut b,
+                "will",
+                "keystone_add_mana_to_thresholds_instead_of_energy_shield",
+                1.,
+            );
+        }
+        assert_values(
+            b.clone(),
+            [
+                (StunThreshold, stun, 1e-6),
+                (AilmentThreshold, ailment, 1e-6),
+                (FreezeThreshold, (ailment + 40.) * 1.5, 1e-6),
+            ],
+        );
+    }
+}
+
+#[test]
+fn avoiding_stuns_does_not_change_the_damage_threshold() {
+    let mut b = passive_build(
+        "avoid",
+        &[
+            ("base_avoid_stun_%", 20.),
+            ("avoid_stun_%_while_channelling", 50.),
+            ("avoid_stun_%_for_4_seconds_on_kill", 40.),
+            ("stun_threshold_+%_while_channelling", 25.),
+        ],
+    );
+    for (channel, age, avoid, threshold) in [
+        (false, 5., 20., 1000.),
+        (true, 4., 70., 1250.),
+        (true, 3.9, 100., 1250.),
+    ] {
+        if channel {
+            activate(&mut b, ConditionKey::Channelling);
+        }
+        set_var(&mut b, pobr_core::ScenarioVar::SecondsSinceKill, age);
+        let r = checked(eval_build(
+            b.clone(),
+            &[StunThreshold, SelfAilmentAvoidance],
+        ));
+        approx(r.metrics[&StunThreshold], threshold);
+        approx(r.metrics[&SelfAilmentAvoidance], 0.);
+        approx(r.self_effects["stun"]["avoidance_pct"], avoid);
+    }
 }
 
 #[test]

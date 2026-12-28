@@ -628,7 +628,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("movement_speed_+%_if_all_equipped_armour_items_grant_evasion", K::MovementSpeed, INC, TM::NONE, positive_stat(SR::LowestItemEvasion)),
         ("defend_with_%_armour_while_you_have_energy_shield", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, positive_stat(SR::CurrentEsPct)),
         ("add_%_maximum_energy_shield_to_ailment_threshold", K::AilmentThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
-        ("add_%_maximum_energy_shield_to_freeze_threshold", K::AilmentThreshold, PERCENT, TM::FREEZE, percent(SR::ThresholdEsPool)),
+        ("add_%_maximum_energy_shield_to_freeze_threshold", K::FreezeThreshold, PERCENT, TM::FREEZE, percent(SR::MaxEs)),
         ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::Evasion)),
         ("attack_maximum_added_lightning_damage_%_of_maximum_mana", K::DamageMax, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
         ("damage_+%_with_shield_skills_per_2%_attack_block", K::Damage, INC, TM::SHIELD_SKILL, per(SR::BlockChance, 2.0)),

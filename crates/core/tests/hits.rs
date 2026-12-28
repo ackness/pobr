@@ -1559,11 +1559,11 @@ fn channelling_grants_defence_before_the_first_damage_increment() {
         let m = complete_metrics(eval_pack(&pack, state, &metrics));
         metrics.map(|k| m[&k])
     };
-    assert_eq!(run(b.clone()), [100., 1000., 1000.]);
+    assert_eq!(run(b.clone()), [100., 1000., 500.]);
     b.active_skill_types.push("Channel".into());
-    assert_eq!(run(b.clone()), [100., 1500., 2000.]);
+    assert_eq!(run(b.clone()), [100., 1500., 1000.]);
     set_var(&mut b, ScenarioVar::ChannellingSeconds, 1.);
-    assert_eq!(run(b), [120., 1500., 2000.]);
+    assert_eq!(run(b), [120., 1500., 1000.]);
 }
 
 #[test]
