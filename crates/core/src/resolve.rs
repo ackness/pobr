@@ -176,33 +176,6 @@ pub(crate) fn global_slot(stat_id: impl Into<String>, value: f64) -> StatSlot {
     }
 }
 
-pub(crate) fn attach_item(
-    qualities: &mut BTreeMap<String, u16>,
-    rarities: &mut BTreeMap<String, bool>,
-    packets: &mut [SourcePacket],
-    base: &BaseItemRecord,
-    quality: u16,
-    charm: Option<u8>,
-    unique: Option<bool>,
-) {
-    if base.flask.is_some() && quality > 0 && (charm.is_none() || packets.is_empty()) {
-        qualities.insert(base.id.clone(), quality);
-    }
-    if base.flask.is_some_and(|f| f.life > 0 || f.mana > 0)
-        && let Some(unique) = unique
-    {
-        rarities.insert(base.id.clone(), unique);
-    }
-    for packet in packets {
-        packet.provenance.entity_id.clone_from(&base.id);
-        packet.provenance.charm = charm.map(|slot| crate::types::CharmSource {
-            slot,
-            quality,
-            unique,
-        });
-    }
-}
-
 pub(crate) trait PktLog {
     fn push_src(&mut self, id: String, domain: SourceDomain, slots: Vec<StatSlot>);
 }

@@ -136,11 +136,11 @@ export const BONDED_PREFIX = /^(?:Bonded:|(?:纽带|羁绊|羈絆)[:：])\s*/i;
 
 export function equipmentRolls(item: ParsedItemMeta) {
   const values: [number, number, number, number, number] = [0, 0, 0, 0, 0];
-  let spirit: number | undefined;
+  const spirit: number[] = [];
   for (const { label, value } of item.properties ?? []) {
     const i = propertyIndex.get(label.toLowerCase());
     const n = Number.parseFloat(value.replaceAll(",", ""));
-    if (/^(Spirit|精魂)$/i.test(label) && Number.isSafeInteger(n) && n >= 0) spirit = n;
+    if (/^(Spirit|精魂)$/i.test(label) && Number.isSafeInteger(n) && n >= 0) spirit.push(n);
     if (i != null && Number.isFinite(n) && n > 0) values[i] = n;
   }
   const runes = item.runes?.filter((name) => name && name !== "None");

@@ -59,16 +59,51 @@ pub(crate) fn channels(id: &str) -> Option<&'static [usize]> {
         .find_map(|&(key, fields)| (key == id).then_some(fields))
 }
 
-pub(crate) fn record_defences(
-    base: &BaseItemRecord,
-    out: &mut Vec<ArmourOverride>,
+pub(crate) fn record_base(
+    build: &mut BuildSpec,
     slot: S,
+    base: Option<&BaseItemRecord>,
     def: [f64; 4],
     ward: f64,
     quality: f64,
 ) {
+    if slot.is_weapon() && quality > 0. {
+        build.weapon_quality[usize::from(slot == S::WeaponOff)] = quality;
+    }
+    let Some(base) = base else { return };
+    build.equipped_bases.push((slot, base.id.clone()));
     if ward > 0. || base.armour.is_some() && (quality > 0. || def.iter().any(|&v| v > 0.)) {
-        out.push(ArmourOverride(slot, base.id.clone(), def, ward, quality));
+        build
+            .item_armour_overrides
+            .push(ArmourOverride(slot, base.id.clone(), def, ward, quality));
+    }
+}
+
+pub(crate) fn attach_item(
+    build: &mut BuildSpec,
+    first: usize,
+    base: &BaseItemRecord,
+    quality: f64,
+    charm: Option<u8>,
+    unique: Option<bool>,
+) {
+    let packets = &mut build.packets[first..];
+    let quality = quality as u16;
+    if base.flask.is_some() && quality > 0 && (charm.is_none() || packets.is_empty()) {
+        build.flask_quality.insert(base.id.clone(), quality);
+    }
+    if base.flask.is_some_and(|f| f.life > 0 || f.mana > 0)
+        && let Some(unique) = unique
+    {
+        build.flask_unique.insert(base.id.clone(), unique);
+    }
+    for packet in packets {
+        packet.provenance.entity_id.clone_from(&base.id);
+        packet.provenance.charm = charm.map(|slot| crate::types::CharmSource {
+            slot,
+            quality,
+            unique,
+        });
     }
 }
 
@@ -91,7 +126,7 @@ const SPIRIT: &str = "base_spirit";
 pub(crate) fn spirit_packet(
     source: String,
     slot: S,
-    value: f64,
+    values: Vec<f64>,
     unique: Option<bool>,
 ) -> SourcePacket {
     SourcePacket {
@@ -100,7 +135,11 @@ pub(crate) fn spirit_packet(
             slot,
             is_local_section: false,
         },
-        slots: vec![super::global_slot(SPIRIT, value)],
+        // Preserve duplicate properties for the same validation as native packets.
+        slots: values
+            .into_iter()
+            .map(|v| super::global_slot(SPIRIT, v))
+            .collect(),
         provenance: super::Provenance {
             unique,
             ..Default::default()

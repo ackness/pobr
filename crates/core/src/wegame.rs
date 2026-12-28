@@ -168,17 +168,15 @@ fn leading_f64(raw: &str) -> Option<f64> {
     s[..end].parse().ok()
 }
 
+fn property_values(item: &Value, kind: u64) -> impl Iterator<Item = f64> {
+    array_field(item, "properties")
+        .iter()
+        .filter(move |prop| prop["type"].as_u64() == Some(kind))
+        .filter_map(|prop| leading_f64(prop["values"][0][0].as_str()?))
+}
+
 fn prop_nums<const N: usize>(item: &Value, kinds: [u64; N]) -> [Option<f64>; N] {
-    let mut values = [None; N];
-    for prop in array_field(item, "properties") {
-        if let Some(kind) = prop["type"].as_u64()
-            && let Some(i) = kinds.iter().position(|&n| n == kind)
-            && values[i].is_none()
-        {
-            values[i] = prop["values"][0][0].as_str().and_then(leading_f64);
-        }
-    }
-    values
+    kinds.map(|kind| property_values(item, kind).next())
 }
 
 fn support_granted_level_bonus(item: &Value) -> u16 {
@@ -207,7 +205,7 @@ struct WeGameImport<'a> {
     passive_by_name: BTreeMap<&'a str, u32>,
     passive_by_id: BTreeMap<&'a str, u32>,
     jewel_slot_gid: BTreeMap<u32, u32>,
-    unsupported: &'a mut Vec<UnsupportedEntry>,
+    unsupported: Vec<UnsupportedEntry>,
     decoded: usize,
     unmatched: usize,
 }
@@ -217,7 +215,6 @@ impl<'a> WeGameImport<'a> {
         pack: &'a GamePack,
         zh_cn: Option<&'a LocalePack>,
         decoder: &'a ClipboardDecoder,
-        unsupported: &'a mut Vec<UnsupportedEntry>,
     ) -> Self {
         let mut import = Self {
             pack,
@@ -230,7 +227,7 @@ impl<'a> WeGameImport<'a> {
                 .map(|p| (p.id.as_str(), p.graph_id))
                 .collect(),
             jewel_slot_gid: pack.jewel_slots.iter().copied().collect(),
-            unsupported,
+            unsupported: Vec::new(),
             decoded: 0,
             unmatched: 0,
         };
@@ -330,7 +327,7 @@ impl<'a> WeGameImport<'a> {
         lines: impl IntoIterator<Item = &'s str>,
         slot: SlotKind,
         prefix: &str,
-        (has_augments, spirit): (bool, f64),
+        (has_augments, spirit): (bool, &[f64]),
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
@@ -572,7 +569,7 @@ pub fn import_wegame_json(
         .allocated_passives
         .extend(&meta.weapon_set_nodes[usize::from(active_ws - 1)]);
 
-    let mut import = WeGameImport::new(pack, zh_cn, decoder, &mut build.import_unsupported);
+    let mut import = WeGameImport::new(pack, zh_cn, decoder);
     for (gid_str, ov) in &share.talent_tree.skill_overrides {
         let Ok(gid) = gid_str.parse::<u32>() else {
             continue;
@@ -602,7 +599,7 @@ pub fn import_wegame_json(
             array_field(ov, "stats").iter().filter_map(Value::as_str),
             SlotKind::Jewellery,
             &format!("wg_override:{gid}"),
-            (false, 0.),
+            (false, &[]),
             &mut build.packets,
             &mut Vec::new(),
         )?;
@@ -629,21 +626,18 @@ pub fn import_wegame_json(
         }
         let mod_slot = base.map_or(slot, |b| equipment::mod_slot(b, slot));
         // The last four values are armour, evasion, energy shield and block in build order.
-        let props = prop_nums(item, [6, 25, 16, 17, 18, 15]);
-        let [quality, spirit, defences @ ..] = props.map(Option::unwrap_or_default);
+        let [quality, defences @ ..] =
+            prop_nums(item, [6, 16, 17, 18, 15]).map(Option::unwrap_or_default);
         let sceptre = base.is_some_and(|b| b.id.contains("/Sceptres/"));
+        let mut displayed = property_values(item, 25);
+        let spirit: Vec<_> = if sceptre {
+            displayed.collect()
+        } else {
+            displayed.next().filter(|&v| v > 0.).into_iter().collect()
+        };
         if inv != "Chakra" {
-            if let Some(b) = base {
-                build.equipped_bases.push((slot, b.id.clone()));
-                equipment::record_defences(
-                    b,
-                    &mut build.item_armour_overrides,
-                    slot,
-                    defences,
-                    0.,
-                    quality,
-                );
-            } else {
+            equipment::record_base(&mut build, slot, base, defences, 0., quality);
+            if base.is_none() {
                 import.unsupported.log0(
                     format!("wg_base:{i}:{inv}"),
                     base_name,
@@ -655,9 +649,7 @@ pub fn import_wegame_json(
         if !utility && item["corrupted"] == true {
             corrupted_items += 1;
         }
-        if quality > 0. && slot.is_weapon() {
-            build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = quality;
-        }
+
         let mut runes = Vec::new();
         for (si, sub) in array_field(item, "socketedItems").iter().enumerate() {
             if sub["frameType"] == 4 || sub["frameTypeId"] == "Gem" {
@@ -670,7 +662,7 @@ pub fn import_wegame_json(
                     item_mods(sub).into_iter().flatten(),
                     SlotKind::Jewel,
                     &format!("wg_gear_jewel:{i}:{si}"),
-                    (false, 0.),
+                    (false, &[]),
                     &mut build.packets,
                     &mut build.allocated_passives,
                 )?;
@@ -693,7 +685,7 @@ pub fn import_wegame_json(
                 mods,
                 mod_slot,
                 &format!("wg_item:{i}:{inv}{suffix}"),
-                (!runes.is_empty(), spirit),
+                (!runes.is_empty(), &spirit),
                 &mut build.packets,
                 &mut build.allocated_passives,
             )?;
@@ -709,7 +701,7 @@ pub fn import_wegame_json(
             p.provenance.augments = Some(Box::new(crate::Augments::new(runes)));
         }
         if let Some(base) = base {
-            if inv != "Chakra" && (spirit > 0. || sceptre && props[1].is_some()) {
+            if inv != "Chakra" && !spirit.is_empty() {
                 build.packets.push(equipment::spirit_packet(
                     format!("wg_spirit:{i}:{inv}"),
                     mod_slot,
@@ -717,18 +709,11 @@ pub fn import_wegame_json(
                     unique,
                 ));
             }
-            crate::resolve::attach_item(
-                &mut build.flask_quality,
-                &mut build.flask_unique,
-                &mut build.packets[start..],
-                base,
-                quality as u16,
-                item["x"]
-                    .as_u64()
-                    .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
-                    .map(|x| (x - 1) as u8),
-                unique,
-            );
+            let charm = item["x"]
+                .as_u64()
+                .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
+                .map(|x| (x - 1) as u8);
+            equipment::attach_item(&mut build, start, base, quality, charm, unique);
         }
     }
     if corrupted_items > 0 {
@@ -785,7 +770,7 @@ pub fn import_wegame_json(
             lines,
             SlotKind::Jewel,
             &format!("wg_tree_jewel:{gid}"),
-            (false, 0.),
+            (false, &[]),
             packets,
             anoints,
         )?;
@@ -864,6 +849,7 @@ pub fn import_wegame_json(
         })
         .map(|(i, _)| i + 1);
     let counts = (import.decoded, import.unmatched);
+    build.import_unsupported = import.unsupported;
     meta.project_skills(&mut build, Some(pack), best, true);
     let main = build.skill_level.as_ref().map_or_default(|g| g.0.clone());
     build.allocated_passives.sort_unstable();

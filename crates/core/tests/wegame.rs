@@ -164,6 +164,15 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
     assert!((rep.metrics[&LightningRes] - (-38.0)).abs() < 1e-6);
     assert!(rep.metrics[&BlockChance] >= 28.0);
     assert!(rep.metrics[&CombinedDps] > 0.0);
+    let mut duplicate: serde_json::Value = serde_json::from_str(sample).unwrap();
+    let props = duplicate["equipments"][0]["properties"]
+        .as_array_mut()
+        .unwrap();
+    props.push(props[1].clone());
+    let imp = import_wegame_json(&duplicate.to_string(), &pack, Some(&zh), &dec).unwrap();
+    let r = common::eval_pack(&pack, imp.build, &[Spirit]);
+    common::assert_reason(&r, "invalid_sceptre_spirit");
+    assert_eq!(r.metrics[&Spirit], 0.);
 }
 
 #[test]

@@ -115,13 +115,14 @@ describe("equipment comparison", () => {
   });
   test("sceptre Spirit stays with the weapon, including an explicit zero", async () => {
     const baseId = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre4";
-    for (const [label, amount] of [["Spirit", 157], ["精魂", 0]] as const) {
-      const item = parseEquipmentText("1", `Rarity: NORMAL\nOmen Sceptre\n${label}: ${amount}\nImplicits: 0`);
+    for (const [label, amounts] of [["Spirit", [157]], ["精魂", [0]], ["Spirit", [115, 150]]] as const) {
+      const header = amounts.map((n) => `${label}: ${n}`).join("\n");
+      const item = parseEquipmentText("1", `Rarity: NORMAL\nOmen Sceptre\n${header}\nImplicits: 0`);
       const decoded = await decodeEquipment({ ...engine(), async decodeItemText() { return []; } }, "weapon2", item, baseId, "en");
       const equipped = replaceSlotItem(createBlankBuild(), "weapon2", undefined, undefined, decoded);
       expect(equipped.packets?.at(-1)).toMatchObject({
         provenance: { entity_id: baseId, unique: false },
-        slots: [{ stat_id: "base_spirit", value: amount, is_local: false }],
+        slots: amounts.map((value) => ({ stat_id: "base_spirit", value, is_local: false })),
       });
       const cleared = replaceSlotItem(equipped, "weapon2", undefined, undefined, whiteItem(baseId));
       expect(cleared.packets).toEqual([]);

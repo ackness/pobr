@@ -3668,22 +3668,24 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
         approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
     }
     let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
+    let check = |mut b: BuildSpec, reason| {
+        add_stat(&mut b, "other", "base_spirit", 100.);
+        let r = eval_pack(&pack, b, &[Spirit]);
+        assert_reason(&r, reason);
+        approx(r.metrics[&Spirit], 100.);
+    };
     let mut b = gear(&pack, &dec, &[("Weapon 2", raw)]);
-    add_stat(&mut b, "other", "base_spirit", 100.);
-    let r = eval_pack(&pack, b.clone(), &[Spirit]);
-    assert_reason(&r, "missing_sceptre_spirit");
-    approx(r.metrics[&Spirit], 100.);
-    let p = &mut b.packets[0];
-    for value in [115., 150.] {
-        p.slots.push(pobr_core::StatSlot {
-            stat_id: "base_spirit".into(),
-            value,
-            is_local: false,
-        });
-    }
-    let r = eval_pack(&pack, b, &[Spirit]);
-    assert_reason(&r, "invalid_sceptre_spirit");
-    approx(r.metrics[&Spirit], 100.);
+    check(b.clone(), "missing_sceptre_spirit");
+    let values = [("base_spirit", 115.), ("base_spirit", 150.)];
+    b.packets[0]
+        .slots
+        .extend(passive_pkt("duplicates", &values).slots);
+    check(b, "invalid_sceptre_spirit");
+    let duplicate = raw.replace("Implicits:", "Spirit: 115\nSpirit: 150\nImplicits:");
+    check(
+        gear(&pack, &dec, &[("Weapon 2", &duplicate)]),
+        "invalid_sceptre_spirit",
+    );
 }
 
 #[test]

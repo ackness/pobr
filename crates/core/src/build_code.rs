@@ -65,7 +65,7 @@ struct ItemHeaderInfo {
     unique: Option<bool>,
     def: [f64; 4],
     ward: f64,
-    spirit: Option<u32>,
+    spirit: Vec<f64>,
     quality: f64,
     corrupted: bool,
     catalyst: String,
@@ -270,15 +270,6 @@ pub(crate) fn import_build_xml(
                 continue;
             }
             hdr.socket_class = Some(base.item_class);
-            equipment::record_defences(
-                base,
-                &mut build.item_armour_overrides,
-                slot,
-                hdr.def,
-                hdr.ward,
-                hdr.quality,
-            );
-            build.equipped_bases.push((slot, base.id.clone()));
         } else if pack.is_none() {
             build.base_armour += hdr.def[0];
             build.base_evasion += hdr.def[1];
@@ -304,36 +295,24 @@ pub(crate) fn import_build_xml(
                 conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
         }
-        if hdr.quality > 0.0 && slot.is_weapon() {
-            build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
-        }
+        equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
         let pkt_start = build.packets.len();
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
-        if equipped.is_some_and(|b| b.id.contains("/Sceptres/"))
-            && let Some(spirit) = hdr.spirit
-        {
+        if equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty() {
             build.packets.push(equipment::spirit_packet(
                 format!("import_item_{id}_spirit"),
                 dslot,
-                f64::from(spirit),
+                hdr.spirit,
                 hdr.unique,
             ));
         }
-        let packets = &mut build.packets[pkt_start..];
         if let Some(base) = equipped {
-            crate::resolve::attach_item(
-                &mut build.flask_quality,
-                &mut build.flask_unique,
-                packets,
-                base,
-                hdr.quality as u16,
-                position.filter(|_| slot == SlotKind::Charm),
-                hdr.unique,
-            );
+            let charm = position.filter(|_| slot == SlotKind::Charm);
+            equipment::attach_item(&mut build, pkt_start, base, hdr.quality, charm, hdr.unique);
         }
         if base_pat == "/Rings/" {
-            for packet in packets {
+            for packet in &mut build.packets[pkt_start..] {
                 packet.provenance.ring = position;
             }
         }
@@ -600,11 +579,7 @@ impl<'a> ItemDecodeSink<'a> {
                     if let Some((h, _)) = item {
                         let def = h.socket_class.is_none().then_some(h.def);
                         cand.slots.retain(|s| {
-                            !is_redundant_local_header_stat(
-                                &s.stat_id,
-                                def,
-                                f64::from(h.spirit.unwrap_or_default()),
-                            )
+                            !is_redundant_local_header_stat(&s.stat_id, def, &h.spirit)
                         });
                     }
                     if let Some(packet) =
@@ -816,8 +791,12 @@ impl<'a> ItemDecodeSink<'a> {
     }
 }
 
-pub(crate) fn is_redundant_local_header_stat(s: &str, def: Option<[f64; 4]>, spirit: f64) -> bool {
-    (spirit > 0. && matches!(s, "local_spirit_+%" | "local_spirit"))
+pub(crate) fn is_redundant_local_header_stat(
+    s: &str,
+    def: Option<[f64; 4]>,
+    spirit: &[f64],
+) -> bool {
+    (matches!(spirit, [v] if *v > 0.) && matches!(s, "local_spirit_+%" | "local_spirit"))
         || def.is_some_and(|d| {
             equipment::channels(s)
                 .is_some_and(|fields| fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.)))
@@ -1085,7 +1064,11 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Energy Shield" => info.def[2] = parse_val(v),
             "Block Chance" => info.def[3] = parse_val(v),
             "Ward" | "Runic Ward" => info.ward = parse_val(v),
-            "Spirit" => info.spirit = v.split_whitespace().next().and_then(|n| n.parse().ok()),
+            "Spirit" => {
+                if let Ok(value) = v.split_whitespace().next().unwrap_or("").parse::<u32>() {
+                    info.spirit.push(f64::from(value));
+                }
+            }
             "Rarity" => {
                 info.unique = match v {
                     "UNIQUE" | "RELIC" => Some(true),
