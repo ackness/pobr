@@ -476,6 +476,8 @@ pub enum ScenarioVar {
     SecondsSincePowerChargeConsumed,
     SecondsSinceFrenzyChargeConsumed,
     SecondsSinceLifeFlaskUse,
+    SecondsSinceLifeFlaskEnd,
+    WardAtFlaskExpiry,
     SecondsSinceManaFlaskUse,
     SecondsSinceSpendingMaxMana,
     SecondsSinceArchonLost,

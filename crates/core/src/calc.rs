@@ -967,6 +967,9 @@ fn stage1_resolve(
         let item = flasks.iter().position(|f| {
             f.slot == slot && f.id == pkt.provenance.entity_id && f.charm == pkt.provenance.charm
         });
+        let group = item
+            .filter(|_| pkt_flags == PKT_PLAYER)
+            .map_or_default(|i| flasks[i].bind_group(&pkt.slots));
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
             if stat.stat_id == "minion_resummon_speed_+%" && pkt_flags == PKT_PLAYER {
                 let mut applied = false;
@@ -988,7 +991,8 @@ fn stage1_resolve(
                 return true;
             }
             pkt_flags & PKT_PLAYER != 0
-                && (item.is_some_and(|i| flasks[i].bind(stat))
+                && (group.contains(&stat.stat_id.as_str())
+                    || item.is_some_and(|i| flasks[i].bind(stat))
                     || flasks::bind_use(flasks, stat)
                     || ((stat.stat_id.starts_with("can_only_spawn_")
                         || matches!(

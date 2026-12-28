@@ -2837,6 +2837,10 @@ Grants a Frenzy Charge on use",
         "uses",
         &[
             ("charm_effect_+%", 20.),
+            (
+                "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges",
+                15.,
+            ),
             ("rage_gained_on_life_flask_use", 8.),
             ("mana_recovery_from_flasks_also_recovers_life_%", 25.),
         ],
@@ -2859,6 +2863,10 @@ Grants a Frenzy Charge on use",
     approx(slot1.life, mana.mana * 0.4 * 1.2);
     approx(slot1.mana, life.life * 0.2 * 1.2);
     approx(slot1.on_use["frenzy_charges_per_trigger"], 1.);
+    for slot in [slot1, slot6] {
+        approx(slot.on_use["free_charm_chance_pct"], 15.);
+        assert!(slot.charges_used > 0);
+    }
     assert_eq!((slot6.life, slot6.mana), (0., 0.));
     approx(projected.metrics[&CharmLifeRecovery], slot1.life);
     approx(projected.metrics[&CharmManaRecovery], slot1.mana);
@@ -2980,6 +2988,133 @@ Grants a Frenzy Charge on use",
     let duplicate = eval(&b);
     assert!(duplicate.flasks.iter().all(|f| f.base_id != life.base_id));
     assert_rejected(&duplicate, |u| u.stat_id == "local_max_charges_+%");
+}
+
+#[test]
+fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let life = item_roll(
+        "UNIQUE",
+        &["Test", "Ultimate Life Flask"],
+        &[
+            "Effect is not removed when Unreserved Life is Filled",
+            "Cannot be Used manually",
+            "Used when you release a skill with Perfect Timing",
+            "Skills have 110% longer Perfect Timing window during effect",
+        ],
+    );
+    let mana = item_roll("NORMAL", &["Ultimate Mana Flask"], &[]);
+    let items = item_set_xml(
+        &[&life, &mana],
+        &equipped_slots(&[("Flask 1", 1), ("Flask 2", 2)]),
+    );
+    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    b.class_name.clear();
+    b.packets.push(passive_pkt(
+        "cleanse",
+        &[
+            ("remove_bleed_on_life_flask_use", 1.),
+            ("remove_corrupted_blood_on_life_flask_use", 1.),
+            ("remove_poison_on_life_flask_use", 1.),
+            ("remove_chill_on_mana_flask_use", 1.),
+            ("remove_shock_on_mana_flask_use", 1.),
+            ("remove_ignite_on_mana_flask_use", 1.),
+            ("remove_curse_on_mana_flask_use", 1.),
+            ("life_flask_effects_are_not_removed_at_full_life", 1.),
+            (
+                "gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength",
+                21.,
+            ),
+        ],
+    ));
+    set_var(&mut b, ScenarioVar::Rage, 20.);
+    for strength in [199., 200.] {
+        let mut build = b.clone();
+        add_stat(&mut build, "str", "additional_strength", strength);
+        let r = eval_pack(&pack, build, &[SelfImmunityCount]);
+        assert_complete(&r);
+        approx(r.metrics[&SelfImmunityCount], 0.);
+        let life = &r.flasks.iter().find(|f| f.life > 0.).unwrap().on_use;
+        let mana = &r.flasks.iter().find(|f| f.mana > 0.).unwrap().on_use;
+        for key in [
+            "removes_bleed",
+            "removes_corrupted_blood",
+            "removes_poison",
+            "persists_at_full_life",
+            "does_not_queue",
+            "cannot_use_manually",
+            "used_on_perfect_timing",
+        ] {
+            approx(life[key], 1.);
+            assert!(!mana.contains_key(key));
+        }
+        for key in [
+            "removes_chill",
+            "removes_shock",
+            "removes_ignite",
+            "removes_curse",
+        ] {
+            approx(mana[key], 1.);
+            assert!(!life.contains_key(key));
+        }
+        approx(life["perfect_timing_window_mult"], 210.);
+        assert_eq!(
+            life.get("rage_on_expiry"),
+            (strength == 200.).then_some(&10.)
+        );
+    }
+}
+
+#[test]
+fn olroth_exchanges_observed_ward_at_expiry_only() {
+    use ScenarioVar::{
+        MissingWardPct, SecondsSinceLifeFlaskEnd, SecondsSinceLifeFlaskUse, WardAtFlaskExpiry,
+    };
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let item = item_roll(
+        "UNIQUE",
+        &["Olroth's Resolve", "Ultimate Life Flask"],
+        &[
+            "Lose 50% of current Runic Ward when Effect ends to gain",
+            "200% of that amount as Guard for 10 seconds",
+        ],
+    );
+    let xml = build_xml(80, "Witch", &[EMPTY_TREE, &equipped_item("Flask 1", &item)]);
+    let mut b = import_xml(&xml, &pack, &dec).build;
+    add_stat(&mut b, "ward", "base_maximum_ward", 800.);
+    set_var(&mut b, MissingWardPct, 25.);
+    set_var(&mut b, SecondsSinceLifeFlaskUse, 4.);
+    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[GuardPool, MaxWard]);
+    let preview = run(&b);
+    assert_complete(&preview);
+    approx(preview.metrics[&GuardPool], 0.);
+    let row = &preview.flasks[0].on_use;
+    approx(row["ward_loss_on_expiry"], 300.);
+    approx(row["guard_on_expiry"], 600.);
+    approx(row["guard_duration_seconds"], 10.);
+    set_var(&mut b, SecondsSinceLifeFlaskEnd, 0.);
+    assert_reason(&run(&b), "missing_scenario_input:ward_at_flask_expiry");
+    set_var(&mut b, WardAtFlaskExpiry, 500.);
+    for (time, guard) in [(0., 500.), (9.99, 500.), (10., 0.)] {
+        set_var(&mut b, SecondsSinceLifeFlaskEnd, time);
+        let r = run(&b);
+        assert_complete(&r);
+        approx(r.metrics[&GuardPool], guard);
+        approx(r.skill_use["ward_before_hit"], 600.);
+    }
+    b.packets
+        .iter_mut()
+        .find(|p| p.slots.len() == 3)
+        .unwrap()
+        .slots
+        .pop();
+    let partial = run(&b);
+    assert_reason(&partial, "unmapped_stat_id");
+    assert!(!partial.flasks[0].on_use.contains_key("guard_on_expiry"));
 }
 
 #[test]

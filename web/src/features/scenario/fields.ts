@@ -72,6 +72,8 @@ export const SCENARIO_VARS = [
   "seconds_since_power_charge_consumed",
   "seconds_since_frenzy_charge_consumed",
   "seconds_since_life_flask_use",
+  "seconds_since_life_flask_end",
+  "ward_at_flask_expiry",
   "seconds_since_mana_flask_use",
   "seconds_since_spending_max_mana",
   "seconds_since_archon_lost",
