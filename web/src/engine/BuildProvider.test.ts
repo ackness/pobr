@@ -523,11 +523,17 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
   expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
-  const elapsed = "seconds_since_enemy_hit_you";
-  await edit(tabs.a.setScenarioVar, elapsed, 0);
-  expect(tabs.a.build.scenario?.vars?.[elapsed]).toBe(0);
-  await edit(tabs.a.setScenarioVar, elapsed);
-  expect(tabs.a.build.scenario?.vars?.[elapsed]).toBeUndefined();
+  for (const key of [
+    "seconds_since_enemy_hit_you",
+    "ward_at_flask_expiry",
+    "persistent_minion_types_in_presence",
+    "nearby_secondary_enemies",
+  ]) {
+    await edit(tabs.a.setScenarioVar, key, 0);
+    expect(tabs.a.build.scenario?.vars?.[key]).toBe(0);
+    await edit(tabs.a.setScenarioVar, key);
+    expect(tabs.a.build.scenario?.vars?.[key]).toBeUndefined();
+  }
 
   if (!isPob) return;
   const secondGroup = tabs.a.skillGroups[1].id;
