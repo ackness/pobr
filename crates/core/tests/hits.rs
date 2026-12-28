@@ -2020,7 +2020,15 @@ fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
         eval_pack(
             &pack,
             b,
-            &[MainHandAvgHit, StunThreshold, MeleeRange, StunBuildup],
+            &[
+                MainHandAvgHit,
+                MainHandAps,
+                OffHandAps,
+                CombinedAps,
+                StunThreshold,
+                MeleeRange,
+                StunBuildup,
+            ],
         )
     };
     let base = run(b.clone());
@@ -2042,6 +2050,9 @@ fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
     }
     approx(base.metrics[&MeleeRange], 14.);
     approx(base.metrics[&StunBuildup], 700.);
+    assert!(base.metrics[&CombinedAps] > 0.);
+    approx(base.metrics[&MainHandAps], base.metrics[&CombinedAps]);
+    approx(base.metrics[&OffHandAps], 0.);
     assert!(!row.contains_key("shield_bash_window_remaining_seconds"));
     activate(&mut b, ConditionKey::BlockedRecently);
     assert_eq!(run(b.clone()).metrics, base.metrics);
