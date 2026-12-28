@@ -2461,6 +2461,64 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
 }
 
 #[test]
+fn thorns_combine_ranges_and_mitigate_each_critical_outcome_outside_skill_dps() {
+    let mut b = physical(100.);
+    b.scenario.apply_crit_average = true;
+    b.scenario.enemy_armour = Some(1250.);
+    b.scenario.enemy_resists[3] = 40.;
+    let keys = [ThornsDamage, CombinedDps];
+    let baseline = checked(eval_build(b.clone(), &keys)).metrics[&CombinedDps];
+    let rolls = [
+        ("thorns_minimum_base_physical_damage", 60.),
+        ("thorns_maximum_base_physical_damage", 140.),
+        ("thorns_maximum_base_lightning_damage", 30.),
+        ("thorns_minimum_base_lightning_damage", 10.),
+        ("thorns_damage_+%", 25.),
+        ("base_thorns_critical_strike_chance", 1000.),
+        ("base_thorns_critical_strike_multiplier_+", 50.),
+        ("thorns_damage_has_%_chance_to_ignore_armour", 50.),
+        ("base_life_leech_from_all_thorns_damage_permyriad", 1000.),
+        ("melee_attack_deal_thorns_damage_chance_%_on_hit", 30.),
+    ];
+    b.packets.push(passive_pkt("spikes", &rolls));
+    let normal = 125. * (1. - 0.5 / 2.) + 15.;
+    let crit = 312.5 * (1. - 0.5 / 3.5) + 37.5;
+    let expected = 0.9 * normal + 0.1 * crit;
+    let r = assert_metrics(
+        b.clone(),
+        [(ThornsDamage, expected), (CombinedDps, baseline)],
+    );
+    approx(r.skill_use["thorns_crit_chance"], 0.1);
+    approx(r.skill_use["thorns_on_hit_pct"], 30.);
+    approx(r.skill_use["unresisted_thorns_life_leech"], expected * 0.1);
+    b.spell_base = Some(spell(&[DamageType::Cold], 50.));
+    add_stat(&mut b, "spell", "spell_damage_+%", 100.);
+    let r = assert_metrics(b, [(ThornsDamage, expected), (CombinedDps, 100.)]);
+    assert!(!r.skill_use.contains_key("thorns_on_hit_pct"));
+    // A partial range and reflected damage cannot supply an independent Thorns hit.
+    let reflect = "physical_damage_to_return_to_melee_attacker";
+    let partial = passive_build("partial", &[rolls[0], (reflect, 150.)]);
+    let r = eval_build(partial, &[ThornsDamage]);
+    assert_unsupported_stats(&r, &[rolls[0].0, reflect]);
+    approx(r.metrics[&ThornsDamage], 0.);
+}
+
+#[test]
+fn scavenged_plating_scales_both_endpoints_by_capped_stacks() {
+    let Some(pack) = load_pack() else { return };
+    let plating = "ScavengedPlatingPlayer";
+    let mut b = physical(100.);
+    b.active_buffs.push(level_20(plating));
+    link_buff(&mut b, plating, "SupportThornskinPlayerTwo");
+    for (stacks, effective) in [(0., 0.), (3.9, 3.), (20., 10.)] {
+        set_var(&mut b, ScenarioVar::ScavengedPlatingStacks, stacks);
+        let r = checked(eval_pack(&pack, b.clone(), &[ThornsDamage, CombinedDps]));
+        approx(r.metrics[&ThornsDamage], (43. + 64.) / 2. * effective * 1.7);
+        approx(r.metrics[&CombinedDps], 100.);
+    }
+}
+
+#[test]
 fn secondary_hits_use_their_own_range_and_require_a_rate_only_for_events() {
     let Some(pack) = load_pack() else { return };
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CritChance, HitDps]);

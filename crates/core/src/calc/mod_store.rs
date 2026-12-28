@@ -641,6 +641,9 @@ impl ModStore {
     }
 }
 
+pub(super) static NO_LINKS: std::sync::LazyLock<ModStore> =
+    std::sync::LazyLock::new(ModStore::default);
+
 /// Ergonomic read-only projection of `ModStore` bound to a fixed `(TargetSel, &StatSnapshot)`.
 #[derive(Clone, Copy)]
 pub(crate) struct ModView<'a> {
@@ -913,8 +916,7 @@ impl<'a> ModView<'a> {
     }
 
     pub(super) fn global(self) -> Self {
-        static EMPTY: std::sync::LazyLock<ModStore> = std::sync::LazyLock::new(ModStore::default);
-        self.for_skill(&EMPTY)
+        self.for_skill(&NO_LINKS)
     }
 
     pub(crate) fn incoming_crit_bonus_mult(self) -> f64 {

@@ -1156,6 +1156,7 @@ pub enum ModKey {
     AccuracyPerCritBonus,
     Penetration,
     IgnorePhysDrChance,
+    IgnoreArmourChance,
     EnemyDamageTaken,
     EnemyResist,
     InvertResChance,

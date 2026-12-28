@@ -14,10 +14,11 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
     const rows = groups.flatMap(([id, name, stats]) => {
       const entries = Object.entries(stats).flatMap(([key, value]) => {
         const base = key.replace(/^(ally_|unresisted_)/, "");
-        const field = base === "off_hand_avg_hit" ? base : base.replace(/^off_hand_/, "");
+        const source = base === "off_hand_avg_hit" ? null : /^(off_hand|thorns)_(.+)$/.exec(base);
+        const field = source?.[2] ?? base;
         const local = t(`local.${field}` as TranslationKey);
         let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
-        if (field !== base) label = t("local.offHand", { stat: label });
+        if (source) label = t(source[1] === "thorns" ? "local.thorns" : "local.offHand", { stat: label });
         if (base !== key) label = t(key.startsWith("ally_") ? "local.toAlly" : "local.unresisted", { stat: label });
         const text = typeof value === "string" ? value : local
           ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")

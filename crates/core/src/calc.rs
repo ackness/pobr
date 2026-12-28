@@ -599,6 +599,7 @@ pub(crate) struct StageOutputs {
     pub survival: Survival,
     pub minion: MinionSummary,
     pub hit_dps: f64,
+    pub thorns_damage: f64,
     pub melee_range: f64,
     pub combined_dps: f64,
 }
@@ -808,6 +809,7 @@ pub(crate) fn evaluate_pipeline(
     let average =
         std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
     let player = actors.mods.view(TargetSel::Player, &snap);
+    let thorns_damage = actors.thorns(build, &snap, ctx, &mut skill_use);
     // Chilling fields supply a magnitude without a hit or Freeze buildup.
     player.chill(ctx, build.chill_basis, "", &mut skill_use);
     let main = player.controls(
@@ -968,6 +970,7 @@ pub(crate) fn evaluate_pipeline(
         survival,
         minion,
         hit_dps,
+        thorns_damage,
         combined_dps,
     }
 }
@@ -2109,9 +2112,12 @@ fn resolve_5elem_hit(
         if dt == DamageType::Physical {
             let phys_res = 1. - build.scenario.enemy_resists[i].clamp(-200., 90.) / 100.;
             let ignore = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.) / 100.).clamp(0., 1.);
+            let bypass = (p.base(ModKey::IgnoreArmourChance, dt_ctx) / 100.).clamp(0., 1.);
             dealt.settle(dt, e, dt_ctx, |mult, _| {
                 let v = roll * mult + hand.unscalable_phys;
-                v * (1. - snap.enemy_pdr(v) * (1. - ignore)) * phys_res
+                // Ignoring armour preserves other physical reduction, including Crush.
+                let pdr = snap.enemy_pdr(v) * (1. - bypass) + snap.enemy_pdr(0.) * bypass;
+                v * (1. - pdr * (1. - ignore)) * phys_res
             });
         } else {
             let res = p.target_resist(e, build, skill_ctx, dt);

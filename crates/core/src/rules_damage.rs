@@ -151,6 +151,14 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
     };
     for (name, dt) in types() {
         let suffix = format!("added_{name}_damage");
+        pair(
+            "thorns_",
+            &format!("base_{name}_damage"),
+            T::Player,
+            TM::THORNS,
+            dt,
+            vec![],
+        )?;
         for (prefix, target) in [
             ("local_", T::SelfItem),
             ("attack_", T::Player),
@@ -182,7 +190,8 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     let ranges = [
-        ("thorns_", "base_physical_damage", T::Player, TM::THORNS, D::Physical, vec![]),
+        ("scavenged_plating_thorns_", "physical_damage", T::Player, TM::THORNS, D::Physical, vec![Tag::per_var(V::ScavengedPlatingStacks, 1.)]),
+        ("thorns_", "fire_damage_per_100_life", T::Player, TM::THORNS, D::Fire, vec![per(SR::MaxLife, 100.)]),
         ("", "added_cold_damage_per_frenzy_charge", T::Player, TM::NONE, D::Cold, vec![Tag::per_var(V::FrenzyCharges, 1.)]),
         ("", "added_fire_damage_if_blocked_recently", T::Player, TM::NONE, D::Fire, vec![Tag::Cond(C::BlockedRecently, false)]),
         ("skill_buff_grants_jagged_edge_melee_attack_", "added_physical_damage", T::Player, TM::ATTACK | TM::MELEE, D::Physical, vec![Tag::per_var(V::JaggedEdges, 1.)]),

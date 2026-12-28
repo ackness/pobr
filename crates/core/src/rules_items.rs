@@ -498,7 +498,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("warcry_empowers_next_x_melee_attacks", K::ExertedAttacks, FLAT, TM::WARCRY),
         ("skill_additional_fissure_chance_%", K::FissureChance, PERCENT, TM::FISSURE),
         ("number_of_additional_fissures", K::ExtraFissures, FLAT, TM::FISSURE),
-        ("physical_damage_to_return_to_melee_attacker", K::Thorns, FLAT, TM::THORNS),
         ("enemies_explode_on_kill", K::Unmodeled, FLAG, TM::NONE),
         ("explode_burning_enemies_for_10%_life_as_fire_on_kill_chance_%", K::Unmodeled, PERCENT, TM::FIRE),
         ("explode_enemies_for_10%_life_as_physical_on_kill_chance_%", K::Unmodeled, PERCENT, TM::PHYS),

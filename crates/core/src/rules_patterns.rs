@@ -545,6 +545,7 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
             (K::ExtraLimit, "orb") => TM::ORB,
             (K::ExtraLimit, "storm") => TM::STORM,
             (K::ExtraLimit, scope) => strict_prefix_tags(scope)?,
+            (K::Damage | K::CritChance, "thorns") if !prefix.starts_with("support_") => TM::THORNS,
             _ => strict_prefix_tags(prefix)?,
         };
         // Aura damage grants have recipients. A skill tag alone cannot express them.

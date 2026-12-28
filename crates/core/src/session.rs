@@ -674,7 +674,7 @@ define_metrics!(
     KnockbackDistanceMult = mult(K::KnockbackDistance, skill),
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,
-    ThornsDamage = amount(K::Thorns, T::THORNS),
+    ThornsDamage = out.thorns_damage,
     ReservationEfficiency = mult(
         K::ReservationEfficiency,
         crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT

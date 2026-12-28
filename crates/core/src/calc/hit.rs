@@ -4,6 +4,51 @@
 
 use super::{DamageType, FlagId as F, ModKey as K, TagMask as T};
 
+impl super::ActorInputs {
+    /// One Thorns hit has its own base and no weapon, skill links or assumed event rate.
+    pub(super) fn thorns(
+        &self,
+        build: &super::BuildSpec,
+        snap: &super::StatSnapshot,
+        skill: T,
+        row: &mut std::collections::BTreeMap<String, f64>,
+    ) -> f64 {
+        let player = self.mods.view(super::TargetSel::Player, snap);
+        let chance = player.chance_on_hit(skill, T::THORNS);
+        if chance > 0. && build.can_hit() {
+            row.insert("thorns_on_hit_pct".into(), 100. * chance);
+        }
+        let p = player.global();
+        let base = DamageType::ALL.map(|dt| p.base(K::Thorns, T::element_req(dt)));
+        if base.iter().all(|&d| d <= 0.)
+            && !self.global_added_ranges.iter().any(|e| {
+                e.req == T::THORNS
+                    && !e.skill_only
+                    && super::eval_tags(e.max, &e.tags, snap).is_some_and(|v| v > 0.)
+            })
+        {
+            return 0.;
+        }
+        let source = super::SettledWeapon {
+            base_min: base,
+            base_max: base,
+            ..Default::default()
+        };
+        let hit = super::resolve_5elem_hit(
+            build,
+            self,
+            snap,
+            &source,
+            T::THORNS,
+            1.,
+            Some(&super::mod_store::NO_LINKS),
+        );
+        row.insert("thorns_crit_chance".into(), hit.crit_chance);
+        p.on_damage(T::THORNS, &source, &hit.dealt, row);
+        hit.avg_hit
+    }
+}
+
 /// Keep separate damage vectors until armour and per-hit recovery caps have been applied.
 #[derive(Debug, Clone, Default)]
 struct Roll {
@@ -164,7 +209,9 @@ impl super::ModView<'_> {
         if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
             return;
         }
-        let off = if hand.slot == super::SlotKind::WeaponOff {
+        let source = if ctx == T::THORNS {
+            "thorns_"
+        } else if hand.slot == super::SlotKind::WeaponOff {
             "off_hand_"
         } else {
             ""
@@ -172,7 +219,7 @@ impl super::ModView<'_> {
         let loss = self.base(K::BloodLossOnHit, ctx);
         if loss > 0. {
             row.insert(
-                format!("{off}blood_loss_on_hit"),
+                format!("{source}blood_loss_on_hit"),
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
@@ -212,16 +259,17 @@ impl super::ModView<'_> {
             }) * effectiveness
                 * self.leech_mult(pool)
                 / 100.;
-            row.insert(format!("{prefix}{off}{key}_leech"), amount);
+            row.insert(format!("{prefix}{source}{key}_leech"), amount);
             let speed = self.mult(K::LeechRate, pool);
             if speed > 0. && amount > 0. {
-                row.insert(format!("{key}_leech_seconds"), 1. / speed);
+                let timing = if ctx == T::THORNS { source } else { "" };
+                row.insert(format!("{timing}{key}_leech_seconds"), 1. / speed);
                 if self.flag(F::RetainLeech, pool) {
-                    row.insert(format!("{prefix}{off}retained_life_leech"), amount);
+                    row.insert(format!("{prefix}{source}retained_life_leech"), amount);
                 }
                 if self.flag(F::OverflowLeech, pool) {
                     row.insert(
-                        format!("{prefix}{off}leech_overflow"),
+                        format!("{prefix}{source}leech_overflow"),
                         amount.min(self.snap.max_life * 0.5),
                     );
                 }
