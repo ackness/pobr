@@ -3585,6 +3585,69 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
 }
 
 #[test]
+fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
+    let mut b = passive_build(
+        "groups",
+        &[
+            ("reservation_efficiency_+%_of_non_minion_skills", 10.),
+            ("reservation_efficiency_+%_of_minion_skills", 20.),
+            ("reservation_efficiency_+%_of_aura_skills", 30.),
+            ("reservation_efficiency_+%_of_herald_skills", 40.),
+            ("reservation_efficiency_+%_of_companion_skills", 50.),
+            ("reservation_efficiency_+%_of_meta_skills", 60.),
+        ],
+    );
+    for (types, efficiency) in [
+        ("Minion", 120.),
+        ("Companion Minion", 170.),
+        ("Herald", 150.),
+        ("Aura Meta", 200.),
+        ("Triggered", 110.),
+        ("Aura Minion", 150.),
+    ] {
+        b.active_skill_types = types.split_whitespace().map(str::to_owned).collect();
+        assert_values(b.clone(), [(ReservationEfficiency, efficiency, 1e-6)]);
+    }
+}
+
+#[test]
+fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group() {
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    let id = "GhostDancePlayer";
+    let mut b = BuildSpec {
+        base_life: 1001.,
+        active_buffs: vec![level_20(id)],
+        life_reserved_groups: vec![(id.into(), 20, vec!["SupportAtzirisCommunionPlayer".into()])],
+        ..passive_build(
+            "non-minion",
+            &[("reservation_efficiency_+%_of_non_minion_skills", 10.)],
+        )
+    };
+    let run = |b: &BuildSpec| {
+        let r = eval_pack(&pack, b.clone(), &[LifeBeforeHit, ReservationEfficiency]);
+        assert_complete(&r);
+        r
+    };
+    let before = run(&b);
+    approx(before.metrics[&LifeBeforeHit], 820.);
+    b.allocated_passives.push(15044);
+    let plan = run(&b);
+    approx(plan.metrics[&ReservationEfficiency], 110.);
+    approx(plan.metrics[&LifeBeforeHit], 910.);
+    approx(plan.buff_stats[id]["reservation_efficiency_mult"], 110.);
+    approx(plan.buff_stats[id]["reservation_amount_mult"], 50.);
+    b.life_reserved_groups.push((
+        "GrimFeastPlayer".into(),
+        20,
+        vec!["SupportAtzirisCommunionPlayer".into()],
+    ));
+    // Both are persistent buffs, but only Ghost Dance receives non-minion efficiency.
+    approx(run(&b).metrics[&LifeBeforeHit], 810.);
+}
+
+#[test]
 fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     let Some(pack) = common::load_pack() else {
         return;

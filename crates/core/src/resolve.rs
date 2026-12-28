@@ -6,6 +6,7 @@
 mod affinity;
 pub(crate) mod equipment;
 pub(crate) mod gems;
+pub(crate) mod reservation;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -604,7 +605,7 @@ pub(crate) fn resolve_build_with_pack(
         for group @ (id, level, _) in &b.life_reserved_groups {
             let waived = ctx.forge.is_some_and(|grant| grant.skill == id);
             if let Some(pct) =
-                life_reservation(b, registry, pack, group, gems.for_group(id), waived)
+                reservation::life(b, registry, pack, group, gems.for_group(id), waived)
             {
                 b.life_reservations.push(pct);
             } else {
@@ -742,82 +743,6 @@ fn other_supports_required(id: &str) -> Option<usize> {
         "one_other_support" => Some(1),
         "two_other_supports" => Some(2),
         _ => None,
-    }
-}
-
-// A reservation belongs to its gem group. Its quality cannot raise the efficiency of another group.
-fn life_reservation(
-    build: &BuildSpec,
-    registry: &crate::BindingRegistry,
-    pack: &GamePack,
-    (id, level, links): &(String, u16, Vec<String>),
-    mut bonus: gems::Bonus,
-    waived: bool,
-) -> Option<f64> {
-    let set = pack.primary_skill_set(id)?;
-    let mut added_spirit = 0.;
-    let mut convert = 0.;
-    let mut mult = 1.;
-    let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
-        build.skill_quality
-    } else {
-        build
-            .active_buff_qualities
-            .iter()
-            .find(|(k, _)| k == id)
-            .map_or(0, |(_, v)| *v)
-    };
-    for link in links {
-        let s = pack.primary_skill_set(link)?;
-        if !s.is_support {
-            if has_ci(&s.skill_types, "AppliesCurse") {
-                added_spirit +=
-                    set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
-            }
-            continue;
-        }
-        convert += s.life_reservation_per_spirit();
-        let lv = pack.skill_level_slice(link, 0).first()?;
-        added_spirit += f64::from(lv.spirit_reservation);
-        if lv.reservation_multiplier > 0 {
-            mult *= f64::from(lv.reservation_multiplier) / 100.;
-        }
-        for (k, v) in &s.constant_stats {
-            if let Some(kind) = registry.gem_selector(k) {
-                bonus.add(kind, *v as i32, set, false);
-            }
-        }
-    }
-    let base = bonus.record(pack, id, 0, *level)?.spirit_reservation;
-    if base <= 0 && added_spirit <= 0. {
-        return None;
-    }
-    let spirit = added_spirit + if waived { 0. } else { f64::from(base) };
-    let stat = |key| packet_sum(&build.packets, key);
-    let mut eff =
-        stat("base_reservation_efficiency_+%") + stat("base_life_reservation_efficiency_+%");
-    eff += set
-        .quality(i64::from(bonus.quality(quality)))
-        .filter(|(k, _)| *k == "base_reservation_efficiency_+%")
-        .map(|(_, v)| v)
-        .sum::<f64>();
-    for (ty, stat_id) in [
-        ("Herald", "reservation_efficiency_+%_of_herald_skills"),
-        ("Aura", "reservation_efficiency_+%_of_aura_skills"),
-        ("Meta", "reservation_efficiency_+%_of_meta_skills"),
-        ("Minion", "reservation_efficiency_+%_of_minion_skills"),
-    ] {
-        if has_ci(&set.skill_types, ty) {
-            eff += stat(stat_id);
-        }
-    }
-    if !has_ci(&set.skill_types, "Minion") {
-        eff += stat("reservation_efficiency_+%_of_non_minion_skills");
-    }
-    if spirit >= 0. && convert > 0. && eff > -100. {
-        Some(spirit * convert * mult / (1. + eff / 100.))
-    } else {
-        None
     }
 }
 
@@ -2657,6 +2582,9 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if has_ci(&owner.skill_types, "HasReservation") {
+                local.reservation = Some(reservation::tags(&owner.skill_types));
+            }
             if self.forge.is_some_and(|grant| grant.skill == eff)
                 && all_stats.remove(Cadigan::MARKER).is_some()
             {

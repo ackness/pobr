@@ -689,7 +689,10 @@ define_metrics!(
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,
     ThornsDamage = amount(K::Thorns, T::THORNS),
-    ReservationEfficiency = mult(K::ReservationEfficiency, T::NONE),
+    ReservationEfficiency = mult(
+        K::ReservationEfficiency,
+        crate::resolve::reservation::tags(&build.active_skill_types)
+    ),
     FlaskRecoveryMult = player.flask_recovery(life_flask) * 100.,
     FlaskManaRecoveryMult = player.flask_recovery(mana_flask) * 100.,
     FlaskLifeRecoveryRateMult = mult(K::FlaskRecoveryRate, life_flask),

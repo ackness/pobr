@@ -137,6 +137,8 @@ impl TagMask {
     pub const INVOCATION: Self = Self(1 << 108);
     pub const CRITICAL: Self = Self(1 << 109);
     pub const UNHOLY_MIGHT: Self = Self(1 << 110);
+    pub const META: Self = Self(1 << 111);
+    pub const PERSISTENT_BUFF: Self = Self(1 << 112);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
         ("chill", Self::CHILL),
@@ -1024,6 +1026,7 @@ pub enum ModKey {
     DelayedLifeLoss,
     BuffRecovery,
     ReservationEfficiency,
+    ReservationAmount,
     RageWhenHit,
     RageRegen,
     MaxRageOnGain,

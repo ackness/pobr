@@ -1,6 +1,7 @@
 //! Passive tree & global defence/offence stat bindings using orthogonal `ModKey + TagMask + ModTag`.
 //! Zero per-stat calc branches; `PerStat`/`InvPerStat`/`StatThresh` handle all cross-stat scaling.
 
+use crate::resolve::reservation;
 use crate::rules::{
     AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
@@ -191,11 +192,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("energy_shield_gained_on_block", K::BlockRecovery, FLAT, TM::ES),
         ("flask_recovery_amount_%_to_recover_instantly", K::FlaskInstantPct, PERCENT, TM::FLASK),
         ("base_spirit_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
-        ("reservation_efficiency_+%_of_herald_skills", K::ReservationEfficiency, INC, TM::NONE),
-        ("reservation_efficiency_+%_of_meta_skills", K::ReservationEfficiency, INC, TM::TRIGGERED),
-        ("reservation_efficiency_+%_of_companion_skills", K::ReservationEfficiency, INC, TM::MINION),
-        ("reservation_efficiency_+%_of_aura_skills", K::ReservationEfficiency, INC, TM::AURA),
-        ("reservation_efficiency_+%_of_non_minion_skills", K::ReservationEfficiency, INC, TM::NONE),
         ("gain_arcane_surge_for_8_seconds_after_spending_100%_of_maximum_mana", K::UseThreshold, PERCENT, TM::MANA),
         ("base_life_cost_efficiency_+%", K::CostEfficiency, INC, TM::LIFE),
         ("base_mana_cost_-%", K::Cost, (M::Inc, U::NegatedPercent), TM::MANA),
@@ -271,7 +267,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("body_armour_grants_x_physical_damage_taken_%_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("cold_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("lightning_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
-        ("tactician_spirit_reservation_+%_final_for_permanent_buffs", K::ReservationEfficiency, MORE, TM::NONE),
+        (reservation::BUFF_RESERVATION, K::ReservationAmount, MORE, TM::PERSISTENT_BUFF),
         ("deadeye_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("movement_speed_penalty_+%_while_raising_shield", K::MovementPenalty, INC, TM::ACTIVE_BLOCK),
         ("marked_enemy_accuracy_rating_+%", K::Evasion, (M::Inc, U::NegatedPercent), TM::MARK),
@@ -897,6 +893,23 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
+    reg_all(
+        reg,
+        T::Player,
+        &reservation::SCOPES.map(|(_, tag, id)| (id, K::ReservationEfficiency, INC, tag)),
+    )?;
+    reg.register_single(
+        reservation::NON_MINION,
+        vec![modifier(
+            T::Player,
+            K::ReservationEfficiency,
+            INC,
+            TM::NONE,
+            TM::MINION,
+            ValueExpr::Slot(0),
+            vec![],
+        )],
+    )?;
     reg.register_single(
         "keystone_oasis",
         vec![

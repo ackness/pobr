@@ -1835,6 +1835,7 @@ export const messages = {
   "local.slower_expiry_pct": ["Slower expiry of other effects", "其他效果消退减缓", "其他效果消退減緩"],
   "local.blind_effect_mult": ["Blind magnitude", "致盲强度", "致盲幅度"],
   "local.reservation_efficiency_mult": ["Reservation efficiency", "保留效率", "保留效用"],
+  "local.reservation_amount_mult": ["Reservation before efficiency", "计入效率前的保留量倍率", "計入效用前的保留量倍率"],
   "local.life_loss_per_second": ["Life lost per second", "每秒损失生命", "每秒損失生命"],
   "local.net_life_per_second": ["Net life per second", "每秒生命净变化", "每秒生命淨變化"],
   "local.flask_life_per_second": ["Life recovered per second by flask", "药剂每秒回复生命", "藥劑每秒回復生命"],

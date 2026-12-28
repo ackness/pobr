@@ -37,6 +37,7 @@ pub(crate) struct LocalBonuses {
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
+    pub(crate) reservation: Option<TagMask>,
     death_delay: f64,
     ally_guard: f64,
     share: f64,
@@ -426,11 +427,16 @@ impl BuffInput {
                 put(&key, value);
             }
         }
-        if self.reservation_inc != 0. {
-            put(
-                "reservation_efficiency_mult",
-                100. * p.mult_with_inc(K::ReservationEfficiency, tags, self.reservation_inc),
-            );
+        if self.reservation_inc != 0. || l.reservation.is_some() {
+            let owner = l.reservation.unwrap_or(tags);
+            let efficiency = p.mult_with_inc(K::ReservationEfficiency, owner, self.reservation_inc);
+            if self.reservation_inc != 0. || efficiency != 1. {
+                put("reservation_efficiency_mult", 100. * efficiency);
+            }
+            let amount = p.mult(K::ReservationAmount, owner);
+            if amount != 1. {
+                put("reservation_amount_mult", 100. * amount);
+            }
         }
         if let Some(change) = self.movement {
             put(
