@@ -455,40 +455,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             duration(K::AilmentDuration, TM::DAMAGING_AILMENT, TM::NONE),
         ],
     )?;
-    // The native grammar uses "base_" for pin, electrocution and poison.
-    #[rustfmt::skip]
-    let contributions = [
-        ("pin", TM::PIN, "base_", TM::PHYS | TM::FIRE | TM::COLD | TM::LIGHTNING | TM::CHAOS),
-        ("electrocute", TM::ELECTROCUTE, "base_", TM::PHYS | TM::FIRE | TM::COLD | TM::LIGHTNING | TM::CHAOS),
-        ("poison", TM::POISON, "base_", TM::FIRE | TM::COLD | TM::LIGHTNING),
-        ("freeze", TM::FREEZE, "", TM::PHYS | TM::FIRE | TM::LIGHTNING | TM::CHAOS),
-        ("shock", TM::SHOCK, "", TM::PHYS | TM::FIRE | TM::COLD | TM::CHAOS),
-        ("ignite", TM::IGNITE, "", TM::COLD | TM::LIGHTNING),
-    ];
-    for (verb, kind, prefix, sources) in contributions {
-        for (element, dt) in crate::rules_damage::types() {
-            let tag = TM::element_req(dt);
-            if sources.matches(tag, TM::NONE) {
-                reg.register_single(
-                    format!("{prefix}{element}_damage_can_{verb}"),
-                    vec![mflag(T::Player, F::Contributes, kind | tag)],
-                )?;
-            }
-        }
-        let all = if kind == TM::PIN { "base_all" } else { "all" };
-        reg.register_single(
-            format!("{all}_damage_can_{verb}"),
-            vec![mflag(T::Player, F::Contributes, kind)],
-        )?;
-    }
     #[rustfmt::skip]
     let flags = [
         ("support_pin_physical_damage_can_pin", F::Contributes, TM::PHYS | TM::PIN),
-        ("base_chaos_damage_can_ignite", F::Contributes, TM::CHAOS | TM::IGNITE),
-        ("all_damage_can_chill", F::Contributes, TM::CHILL),
-        ("all_attack_damage_can_electrocute", F::Contributes, TM::ELECTROCUTE | TM::ATTACK),
-        ("all_projectile_damage_can_pin", F::Contributes, TM::PIN | TM::PROJECTILE),
-        ("all_spell_damage_can_pin", F::Contributes, TM::PIN | TM::SPELL),
         ("final_strike_is_ancestrally_boosted", F::AncestralReady, TM::FINAL_STRIKE),
         ("repeat_last_step_of_combo_attack", F::RepeatFinalStrike, TM::NONE),
         ("cannot_stun", F::CannotBuild, TM::STUN),
@@ -516,7 +485,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("never_freeze", F::CannotFreeze),
         ("never_ignite", F::CannotIgnite),
         ("never_shock", F::CannotShock),
-        ("lightning_damage_cannot_shock", F::CannotShock),
         ("cannot_cause_bleeding", F::CannotBleed),
         ("cannot_poison", F::CannotPoison),
         ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),

@@ -327,15 +327,17 @@ fn local_mod(
                 ),
                 M::Flag,
             ) if value == 1. => {}
-            (K::Flag(F::Contributes | F::StunToPin | F::CannotBuild), M::Flag)
-                if value == 1.
-                    && (*key == K::Flag(F::StunToPin)
-                        || (*req
-                            & (TagMask::PIN
-                                | TagMask::ELECTROCUTE
-                                | TagMask::CHILL
-                                | TagMask::FREEZE))
-                            != TagMask::NONE) => {}
+            (
+                K::Flag(F::Contributes | F::CannotContribute | F::StunToPin | F::CannotBuild),
+                M::Flag,
+            ) if value == 1.
+                && (*key == K::Flag(F::StunToPin)
+                    || (*req
+                        & (TagMask::PIN
+                            | TagMask::ELECTROCUTE
+                            | TagMask::CHILL
+                            | TagMask::FREEZE))
+                        != TagMask::NONE) => {}
             (K::PhysicalLeech | K::HitLeech, M::Base)
                 if (ctx | TagMask::LIFE | TagMask::MANA).matches(*req, *exc) => {}
             (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag)

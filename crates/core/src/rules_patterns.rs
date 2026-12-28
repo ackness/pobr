@@ -459,6 +459,7 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
     use TagMask as T;
     let Some((damage, scope)) = id.split_once("_with_") else {
         return crate::rules_damage::damage_transfer(id, T::NONE)
+            .or_else(|| crate::rules_damage::contribution(id))
             .or_else(|| crate::rules_damage::damage_taken_as(id));
     };
     if damage == "melee_range_+" {

@@ -105,6 +105,46 @@ fn cold_ailments_use_distinct_damage_pools_and_only_one_copy_per_type() {
 }
 
 #[test]
+fn damage_contributions_exclude_only_the_named_source() {
+    let mut b = spell_build(
+        &DamageType::ALL,
+        100.,
+        &[
+            ("global_bleed_on_hit", 1.),
+            ("elemental_damage_can_inflict_bleeding", 1.),
+            ("fire_damage_can_inflict_bleeding", 1.),
+            POISON_ON_HIT,
+            ("physical_damage_cannot_poison", 1.),
+            ("all_damage_can_chill", 1.),
+            ("cold_damage_cannot_chill", 1.),
+            ("physical_damage_can_ignite_freeze_shock", 1.),
+            ("lightning_damage_cannot_shock", 1.),
+        ],
+    );
+    b.scenario.enemy_ailment_threshold = Some(1000.);
+    let r = eval_all(b);
+    approx(r.metrics[&BleedDps], 400. * 0.3);
+    approx(r.metrics[&PoisonDps], 100. * 0.2);
+    approx(r.metrics[&ShockChance], 0.025);
+    approx(r.metrics[&IgniteChance], 0.04);
+    approx(r.skill_use["chill_magnitude_hit"], 400.);
+    approx(r.skill_use["freeze_buildup_hit"], 200.);
+    let mut b = weapon_build(
+        100.,
+        &[
+            ("deal_no_elemental_damage", 1.),
+            ("physical_damage_can_shock", 1.),
+        ],
+    );
+    b.scenario.enemy_ailment_threshold = Some(1000.);
+    assert_values(b, [(ShockChance, 0.025), (ShockEffect, 0.2)]);
+    let unknown = "physical_damage_can_ignite_freeze_unknown";
+    let r = eval_build(weapon_build(100., &[(unknown, 1.)]), &[]);
+    common::assert_rejected_stat(&r, "unmapped_stat_id", unknown);
+    assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+}
+
+#[test]
 fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     use pobr_core::ConditionKey::*;
     let buildup_and_duration = [

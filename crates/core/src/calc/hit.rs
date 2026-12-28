@@ -157,7 +157,7 @@ impl super::ModView<'_> {
             T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::LIFE | T::MANA | T::ES => T::PHYS,
+            T::LIFE | T::MANA | T::ES | T::BLEED => T::PHYS,
             T::FREEZE | T::IGNITE | T::SHOCK
                 if self.snap.pinnacle > 0. && !ctx.matches(T::MINION, T::NONE) =>
             {
@@ -174,10 +174,11 @@ impl super::ModView<'_> {
             .into_iter()
             .zip(hit)
             .filter_map(|(dt, amount)| {
-                let tag = T::element_req(dt);
+                let tags = ctx | kind | T::damage_ctx(dt);
                 (amount > 0.
-                    && (native.matches(tag, T::NONE)
-                        || self.flag(F::Contributes, ctx | kind | tag)))
+                    && (native.matches(T::element_req(dt), T::NONE)
+                        || self.flag(F::Contributes, tags))
+                    && !self.flag(F::CannotContribute, tags))
                 .then_some(amount)
             })
             .sum()

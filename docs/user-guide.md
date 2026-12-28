@@ -320,6 +320,8 @@ Bleeding on monsters lasts eight seconds by default and deals 30% of the physica
 
 Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. Shock chance, Chill magnitude and buildup use damage after enemy mitigation. The breakdown shows the damage contributing to Freeze and Chill separately, including the selected minion’s hit. A poison cloud that simulates a hit solely for Poison cannot trigger other on-hit effects. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
 
+Each damage type contributes once per ailment, even if several modifiers allow it. Excluding Lightning damage from Shock chance still lets eligible Physical damage count. A skill that cannot Shock blocks every source. Extra damage types that contribute to Bleeding or Poison increase its magnitude without granting a chance to inflict it.
+
 **Withered stacks** increase damage taken over time, up to 10 stacks. Withering Disintegration also raises chaos hit damage taken and prevents your own damage over time. Your minions keep their own restrictions.
 
 **Decay** is a resource on the target. **Calcs** separates the selected skill’s Decay per hit or per second from Chaos damage over time. For a sustained consumer, enter **Decay per second from other sources** or select **Enemy always has Decay**. The extra damage applies for the fraction of consumption covered, capped at 100%. This estimate assumes one consumer on one target.

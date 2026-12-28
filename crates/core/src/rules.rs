@@ -835,6 +835,7 @@ pub enum FlagId {
     CannotFreeze,
     CannotBuild,
     Contributes,
+    CannotContribute,
     CannotLeech,
     ElementalLeech,
     LeechToEs,
@@ -1290,8 +1291,13 @@ impl ModKey {
                     || crate::rules_items::presence_fields()
                         .any(|(key, m, tag, _)| (self, mode, req) == (key, m, tag))
             }
-            TargetSel::Minion if matches!(self, Self::Flag(FlagId::Contributes)) => {
-                req.0 & (TagMask::FREEZE.0 | TagMask::CHILL.0) != 0
+            TargetSel::Minion
+                if matches!(
+                    self,
+                    Self::Flag(FlagId::Contributes | FlagId::CannotContribute)
+                ) =>
+            {
+                req & (TagMask::FREEZE | TagMask::CHILL | TagMask::POISON) != TagMask::NONE
             }
             TargetSel::Minion if self == Self::OnHitChance => {
                 req.matches(TagMask::WITHER, TagMask::NONE)

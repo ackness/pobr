@@ -326,7 +326,7 @@ pub(super) fn compute_ailments_dot(
     let (cannot_ignite, cannot_bleed, cannot_shock) = (
         flag(FlagId::CannotIgnite) || prohibited(DamageType::Fire),
         !build.can_hit() || flag(FlagId::CannotBleed) || prohibited(DamageType::Physical),
-        flag(FlagId::CannotShock) || flag(FlagId::DealNoElementalDamage),
+        flag(FlagId::CannotShock),
     );
     // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
     if build.can_hit() {
@@ -464,7 +464,7 @@ pub(super) fn compute_ailments_dot(
         }
         let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
-        let bld_hit = h.hit.damaging_hit[0];
+        let bld_hit = contribution(TagMask::BLEED, h.hit.damaging_hit);
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
             let dps = bld_hit / factor * bleed_rate * magnitude(bleed, q) * bld_f * phys_res * dt_m;
             hit_bld = hit_bld.max(dps * hb_ch);

@@ -15,6 +15,49 @@ pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
 
 pub(crate) const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 
+/// A source can contribute to several ailments. Reject the whole list on an unknown qualifier.
+pub(crate) fn contribution(id: &str) -> Option<Vec<EffectOp>> {
+    let (source, rule) = id.split_once("_damage_")?;
+    let req = match source.trim_prefix("base_") {
+        "all" => TM::NONE,
+        "elemental" => TM::ELEM,
+        "all_attack" => TM::ATTACK,
+        "all_projectile" => TM::PROJECTILE,
+        "all_spell" => TM::SPELL,
+        name => TM::element_req(D::from_name(name)?),
+    };
+    let (flag, list) = if let Some(list) = rule.strip_prefix("cannot_") {
+        (F::CannotContribute, list)
+    } else {
+        let list = rule
+            .strip_prefix("can_")
+            .or_else(|| rule.strip_prefix("from_hits_also_contributes_to_"))
+            .or_else(|| {
+                rule.strip_prefix("also_contributes_to_flammability_")
+                    .filter(|s| s.starts_with("ignite_"))
+            })?;
+        (F::Contributes, list)
+    };
+    let list = if list == "inflict_bleeding" {
+        "bleed"
+    } else {
+        list
+    };
+    let (head, end) = list
+        .rsplit_once("_and_")
+        .map_or((list, None), |(a, b)| (a, Some(b)));
+    head.split('_')
+        .chain(end)
+        .map(|name| {
+            let kind = match name {
+                "pin" => TM::PIN,
+                _ => TM::AILMENTS.iter().find(|(k, _)| *k == name)?.1,
+            };
+            Some(mflag(T::Player, flag, req | kind))
+        })
+        .collect()
+}
+
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
     register_conversions(reg)?;
