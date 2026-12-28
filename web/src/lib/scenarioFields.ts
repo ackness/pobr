@@ -270,6 +270,7 @@ const variables = {
     "該敵人上次擊中你後（秒）",
   ],
   seconds_since_kill: ["Seconds since a kill", "击杀后经过的秒数", "擊殺後經過的秒數"],
+  seconds_since_boosted_kill: ["Since a killing blow with a Boosted skill (s)", "距上次用受加持技能击杀（秒）", "距上次用受強化技能擊殺（秒）"],
   seconds_since_long_sprint: ["Seconds since ending a sprint of at least 4 s", "冲刺至少 4 秒并结束后经过的秒数", "衝刺至少 4 秒並結束後經過的秒數"],
   seconds_since_mark_activation: ["Seconds since a Mark activated", "印记生效后经过的秒数", "印記生效後經過的秒數"],
   seconds_since_hit_on_target: ["Since your last hit on this target (s)", "你上次击中该目标后（秒）", "你上次擊中該目標後（秒）"],

@@ -141,14 +141,6 @@ impl StatSnapshot {
         if conditions.contains(&ConditionKey::MeleeHitEnemyRecently) {
             conditions.insert(ConditionKey::MeleeHitRecently);
         }
-        for &(event, flag) in RECENT {
-            if let Some(t) = build.scenario.vars.get(&event) {
-                conditions.remove(&flag);
-                if (0.0..4.).contains(t) {
-                    conditions.insert(flag);
-                }
-            }
-        }
         use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
         let remaining = build.scenario.remaining_armour();
         if remaining != Ok(0.) {
@@ -161,7 +153,7 @@ impl StatSnapshot {
             .base_pool_level
             .map_or(0., |base| level - f64::from(base));
         let (max_life, max_mana) = BuildSpec::grow_pools(build.base_life, build.base_mana, delta);
-        Self {
+        let mut snap = Self {
             constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
             leech_resistance: build
@@ -182,7 +174,14 @@ impl StatSnapshot {
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
             ..Default::default()
+        };
+        for &(event, flag) in RECENT {
+            let recent = snap.within(event, 4.);
+            if recent || snap.vars.contains_key(&event) {
+                snap.set_condition(flag, recent);
+            }
         }
+        snap
     }
 
     pub(crate) fn stat(&self, stat: StatRef) -> f64 {
@@ -309,9 +308,25 @@ impl StatSnapshot {
     }
 
     pub(crate) fn within(&self, clock: ScenarioVar, seconds: f64) -> bool {
-        self.vars
-            .get(&clock)
-            .is_some_and(|t| (0.0..seconds).contains(t))
+        use ScenarioVar as V;
+        let active = |event| {
+            self.vars
+                .get(&event)
+                .is_some_and(|t| (0.0..seconds).contains(t))
+        };
+        // A specific event proves its parent, never the reverse.
+        active(clock)
+            || match clock {
+                V::SecondsSinceKill => [
+                    V::SecondsSinceBoostedKill,
+                    V::SecondsSinceCombustionKill,
+                    V::SecondsSinceSupportedCull,
+                ]
+                .into_iter()
+                .any(active),
+                V::SecondsSinceBlock => active(V::SecondsSinceRaisedShieldBlock),
+                _ => false,
+            }
     }
 
     pub(super) fn enemy_rating(&self, rating: Option<f64>) -> Option<f64> {
@@ -407,7 +422,6 @@ impl StatSnapshot {
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
             C::WhileMoving => has(cond) || has(C::Sprinting) || has(C::DodgeRolling),
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
-            C::BlockedRecently => has(cond) || self.within(V::SecondsSinceRaisedShieldBlock, 4.),
             C::WhileLeeching => {
                 has(cond)
                     || has(C::WhileLifeLeeching)

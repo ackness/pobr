@@ -888,30 +888,24 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             fixed(K::FlaskRecovery, MORE, TM::FLASK, 30., vec![]),
         ],
     )?;
-    let on_kill = [C::Boosted.into(), C::KilledRecently.into()];
-    let sight = [Tag::BuffGrant(SR::StolenSightEffect)];
-    for (id, effects, tags) in [
-        (
-            "boosted_skills_grant_onslaught_on_killing_blow_for_x_ms",
-            &[(K::Speed, INC, 20.), (K::MovementSpeed, INC, 10.)][..],
-            &on_kill[..],
-        ),
-        (
-            "you_have_stolen_sight_while_blind_enemy_in_your_presence",
-            &[
-                (K::Accuracy, MORE, 20.),
-                (K::Evasion, MORE, 20.),
-                (K::CritChance, INC, 30.),
-            ],
-            &sight,
-        ),
-    ] {
-        let ops = effects
-            .iter()
-            .map(|&(key, kind, value)| fixed(key, kind, TM::NONE, value, tags.to_vec()))
-            .collect();
-        reg.register_single(id, ops)?;
-    }
+    let sight = [
+        (K::Accuracy, MORE, 20.),
+        (K::Evasion, MORE, 20.),
+        (K::CritChance, INC, 30.),
+    ]
+    .map(|(key, kind, value)| {
+        fixed(
+            key,
+            kind,
+            TM::NONE,
+            value,
+            vec![Tag::BuffGrant(SR::StolenSightEffect)],
+        )
+    });
+    reg.register_single(
+        "you_have_stolen_sight_while_blind_enemy_in_your_presence",
+        sight.into(),
+    )?;
     let tailwind = [
         (K::Speed, TM::ATTACK, 2.),
         (K::Speed, TM::SPELL, 2.),

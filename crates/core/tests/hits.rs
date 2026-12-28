@@ -3852,7 +3852,12 @@ fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
             ("life_gained_on_attack_hit_vs_cursed_enemies", 3.),
             ("mana_gained_on_attack_hit_vs_cursed_enemies", 5.),
             ("gain_onslaught_for_4_seconds_on_minion_death", 1.),
+            ("damage_+%_if_enemy_killed_recently", 10.),
             ("unique_gain_onslaught_when_hit_duration_ms", 3000.),
+            (
+                "boosted_skills_grant_onslaught_on_killing_blow_for_x_ms",
+                8000.,
+            ),
             ("base_onlsaught_on_hit_%_chance", 20.),
             ("recover_10%_of_maximum_mana_on_skill_use_%", 25.),
         ],
@@ -3860,34 +3865,75 @@ fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
     let local = "local_chance_to_gain_onslaught_on_killing_blow_%";
     b.packets
         .push(item_pkt("local", WeaponMain, &[(local, 25., true)]));
-    let run = |b| eval_build(b, &[LifeGainOnHit, MainHandAps, MovementSpeed]);
-    let first = checked(run(b.clone()));
-    approx(first.metrics[&LifeGainOnHit], 0.);
-    approx(first.metrics[&MainHandAps], 1.);
+    let first = assert_metrics(b.clone(), [(LifeGainOnHit, 0.), (MainHandAps, 1.)]);
     approx(first.skill_use["onslaught_on_hit_pct"], 20.);
     approx(first.skill_use["onslaught_on_kill_pct"], 25.);
     approx(first.skill_use["expected_mana_on_use"], 7.5);
     b.scenario
         .conditions
         .extend([C::EnemyCursed, C::CritRecently]);
-    for (time, speed) in [(0., 1.2), (3.5, 1.2), (4., 1.)] {
-        b.scenario.vars.extend([
-            (V::SecondsSinceMinionDeath, time),
-            (V::SecondsSinceEnemyHitYou, time),
-        ]);
-        let r = run(b.clone());
-        approx(r.metrics[&MainHandAps], speed);
-        approx(
-            r.metrics[&MovementSpeed],
-            if time < 4. { 110. } else { 100. },
+    // A boosted skill now and an unrelated kill do not imply a boosted killing blow.
+    let mut unrelated = b.clone();
+    unrelated
+        .scenario
+        .conditions
+        .extend([C::Boosted, C::KilledRecently]);
+    assert_metrics(unrelated, [(MainHandAps, 1.)]);
+    for (time, boosted, speed, movement, hit) in [
+        (0., None, 1.2, 110., 100.),
+        (3.5, None, 1.2, 110., 100.),
+        (4., None, 1., 100., 100.),
+        (0., Some(0.), 1.2, 110., 110.),
+        (5., Some(4.), 1.2, 110., 100.),
+        (5., Some(7.99), 1.2, 110., 100.),
+        (5., Some(8.), 1., 100., 100.),
+    ] {
+        let mut state = b.clone();
+        set_var(&mut state, V::SecondsSinceMinionDeath, time);
+        set_var(&mut state, V::SecondsSinceEnemyHitYou, time);
+        if let Some(age) = boosted {
+            set_var(&mut state, V::SecondsSinceBoostedKill, age);
+        }
+        let r = assert_metrics(
+            state,
+            [
+                (MainHandAvgHit, hit),
+                (MainHandAps, speed),
+                (MovementSpeed, movement),
+                (LifeGainOnHit, 10.),
+            ],
         );
-        approx(r.metrics[&LifeGainOnHit], 10.);
         approx(r.skill_use["mana_gain_on_hit"], 5.);
     }
     b.spell_base = fire_spell().spell_base;
-    let r = run(b);
+    let r = eval_build(b, &[LifeGainOnHit, MainHandAps, MovementSpeed]);
     approx(r.metrics[&LifeGainOnHit], 0.);
     assert!(!r.skill_use.contains_key("mana_gain_on_hit"));
+}
+
+#[test]
+fn specific_kills_also_trigger_ordinary_kill_windows() {
+    use ScenarioVar::*;
+    let b = physical_with(
+        100.,
+        "kills",
+        &[
+            ("onslaught_buff_duration_on_kill_ms", 6000.),
+            ("damage_+%_if_enemy_killed_recently", 10.),
+        ],
+    );
+    for event in [
+        SecondsSinceKill,
+        SecondsSinceBoostedKill,
+        SecondsSinceCombustionKill,
+        SecondsSinceSupportedCull,
+    ] {
+        for (age, hit, aps) in [(0., 110., 1.2), (4., 100., 1.2), (6., 100., 1.)] {
+            let mut state = b.clone();
+            set_var(&mut state, event, age);
+            assert_metrics(state, [(MainHandAvgHit, hit), (MainHandAps, aps)]);
+        }
+    }
 }
 
 #[test]

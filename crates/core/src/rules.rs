@@ -474,6 +474,7 @@ pub enum ScenarioVar {
     SecondsSinceMaxRageCharge,
     SecondsSinceEnemyHitYou,
     SecondsSinceKill,
+    SecondsSinceBoostedKill,
     SecondsSinceLongSprint,
     SecondsSinceMarkActivation,
     SecondsSinceHitOnTarget,
