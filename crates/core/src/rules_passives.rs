@@ -675,16 +675,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![modifier(T::Player, key, INC, req, TM::NONE, expr, vec![])],
         )?;
     }
-    #[rustfmt::skip]
-    let base_costs = [
-        ("attacks_base_mana_cost_+_%_of_maximum_mana", K::BaseCost, PERCENT, TM::ATTACK | TM::MANA, TM::NONE, vec![percent(SR::MaxMana)]),
-        ("base_life_cost_+_with_non_channelling_spells_%_maximum_life", K::BaseCost, PERCENT, TM::SPELL | TM::LIFE, TM::CHANNEL, vec![percent(SR::MaxLife)]),
-        ("base_mana_cost_+_with_non_channelling_skills", K::Cost, FLAT, TM::MANA, TM::CHANNEL, vec![]),
-    ];
-    for (id, key, kind, req, exc, tags) in base_costs {
-        let op = modifier(T::Player, key, kind, req, exc, ValueExpr::Slot(0), tags);
-        reg.register_single(id, vec![op])?;
-    }
     Ok(())
 }
 

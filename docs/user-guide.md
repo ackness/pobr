@@ -152,7 +152,9 @@ In **Calcs → Attribution**, expand an equipment slot, the passive tree, a supp
 
 ### One action and its costs
 
-**One skill use** separates upfront and ongoing costs. Level-scaling supports and their level-scaling effects copy the socketed gem’s effective level. Other effects keep their own level. In a native build, set `skill_parent` to that gem and keep the granting support linked. Only skills that explicitly scale ongoing cost with attack or cast speed use that modifier. Channelling can delay the first Rage payment. Life and mana use separate efficiency divisors after conversion. Eldritch Battery doubles the remaining mana cost, including ongoing costs. Converted life costs keep their own value. Leave **Upfront skill life cost** blank to calculate it automatically or enter an explicit amount, including zero. The same value drives bonuses based on life spent and flask charge generation.
+**One skill use** separates upfront and ongoing costs. Level-scaling supports and their level-scaling effects copy the socketed gem’s effective level. Other effects keep their own level. In a native build, set `skill_parent` to that gem and keep the granting support linked. Only skills that explicitly scale ongoing costs with attack or cast speed use that modifier. Channelling can delay the first Rage payment.
+
+Conversion and extra costs use the same base amounts. Runic Extraction counts a Mana cost converted to Life once. Each resource then uses its own efficiency and total cost modifiers. Eldritch Battery doubles the remaining Mana cost, including ongoing costs. Leave **Upfront skill life cost** blank to calculate it automatically or enter an explicit amount, including zero. The same value drives bonuses based on Life spent and flask charge generation.
 
 Choose a skill form to calculate that part of the attack. For strike combinations, **Consecutive Final Strikes available** is a limit. Each finisher takes another action. A selected strike reports its own speed and damage, without averaging the rotation.
 

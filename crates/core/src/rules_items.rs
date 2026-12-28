@@ -568,6 +568,9 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
 
 #[rustfmt::skip]
 fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), String> {
+    let non_channel = |key, unit, req, tags| modifier(T::Player, key, unit, req, TM::CHANNEL, ValueExpr::Slot(0), tags);
+    reg.register_single("non_channelling_spells_cost_x%_of_your_energy_shield",
+        vec![non_channel(K::BaseCost, PERCENT, TM::SPELL | TM::ES, vec![percent(SR::MaxEs)])])?;
     reg.register_single("skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply",
         vec![mt(T::Player, K::ResourceLoss, PER_MINUTE, TM::LIFE, vec![Tag::per_var(V::Rage, 1.), percent(SR::MaxLife)])])?;
     for (name, resource, pool, regen) in [
@@ -575,6 +578,16 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("mana", TM::MANA, SR::MaxMana, K::ManaRegen),
     ] {
         let tag = TM::FLASK | resource;
+        // Base costs participate in conversion. Total costs adjust the resulting payment.
+        for (prefix, key) in [("base", K::BaseCost), ("skill", K::Cost)] {
+            let id = format!("{prefix}_{name}_cost_+");
+            reg.register_single(format!("{id}_with_non_channelling_skills"), vec![non_channel(key, FLAT, resource, vec![])])?;
+            reg.register_single(id, vec![m(T::Player, key, FLAT, resource)])?;
+        }
+        for (skills, scope) in [("spells", TM::SPELL), ("attacks", TM::ATTACK)] {
+            let id = format!("base_{name}_cost_+_with_non_channelling_{skills}_%_maximum_{name}");
+            reg.register_single(id, vec![non_channel(K::BaseCost, PERCENT, resource | scope, vec![percent(pool)])])?;
+        }
         // Loss bypasses regeneration and recovery multipliers.
         reg.register_single(format!("{name}_degeneration_%_per_minute_not_in_grace"),
             vec![mt(T::Player, K::ResourceLoss, PER_MINUTE, resource, vec![percent(pool)])])?;
@@ -614,6 +627,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         [TM::LIFE, TM::MANA, TM::ES].map(|r| mflag(T::Player, F::Contributes, r | TM::CHAOS)).into())?;
     reg_all(reg, T::Player, &[
         ("local_spirit_+%", K::Spirit, INC, TM::NONE),
+        ("base_mana_cost_+_with_channelling_skills", K::BaseCost, FLAT, TM::MANA | TM::CHANNEL),
         ("life_regeneration_rate_per_minute_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
         ("base_ward_regeneration_per_minute", K::WardRegen, PER_MINUTE, TM::NONE),
         ("skill_mana_degeneration_per_minute", K::ResourceLoss, PER_MINUTE, TM::MANA),
@@ -940,6 +954,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("life_loss_%_per_minute", K::ResourceLoss, PER_MINUTE, TM::LIFE, percent(SR::MaxLife)),
         ("mana_degeneration_per_minute_%", K::ResourceLoss, PER_MINUTE, TM::MANA, percent(SR::MaxMana)),
         ("mana_regeneration_rate_per_minute_%", K::ManaRegen, PER_MINUTE, TM::NONE, percent(SR::MaxMana)),
+        ("attacks_base_mana_cost_+_%_of_maximum_mana", K::BaseCost, PERCENT, TM::ATTACK | TM::MANA, percent(SR::MaxMana)),
         ("attack_added_chaos_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::CHAOS, percent(SR::MaxLife)),
         ("attack_added_physical_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::PHYS, percent(SR::MaxLife)),
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", K::Damage, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),

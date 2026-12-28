@@ -247,8 +247,10 @@ impl ModView<'_> {
         }
         // Keep ongoing amounts in integer units per minute until the final projection.
         let mut amounts = [[0.; 5]; 2];
-        amounts[0][0] = f64::from(native.mana) + self.base(K::BaseCost, ctx | T::MANA);
-        amounts[0][1] = self.base(K::BaseCost, ctx | T::LIFE);
+        amounts[0][0] = f64::from(native.mana);
+        for (i, resource) in [T::MANA, T::LIFE, T::ES].into_iter().enumerate() {
+            amounts[0][i] += self.base(K::BaseCost, ctx | resource);
+        }
         for (id, value) in &native.other {
             let rate = id.strip_suffix("PerMinute");
             let kind = rate.unwrap_or(id);
@@ -277,18 +279,23 @@ impl ModView<'_> {
         } else {
             (self.base(K::ManaCostToLife, ctx) / 100.).clamp(0., 1.)
         };
-        let extra = self.base(K::ExtraCost, ctx | T::LIFE) / 100.
-            + f64::from(self.flag(F::MatchManaCostWithLife, ctx));
-        for (i, bases) in amounts.into_iter().enumerate() {
+        let extra = self.base(K::ExtraCost, ctx | T::LIFE) / 100.;
+        let match_mana = self.flag(F::MatchManaCostWithLife, ctx);
+        for (i, mut bases) in amounts.into_iter().enumerate() {
             let upfront = i == 0;
             let override_life = life_override.filter(|_| upfront);
             if bases == [0.; 5] && override_life.is_none() {
                 continue;
             }
-            let [mana, life, es, ward, rage] = bases.map(|v| (v * factor + 1e-8).floor());
-            let life = life + (mana * fraction).round() + (mana * extra).round();
+            if match_mana {
+                bases[1] += bases[0].max(0.);
+            }
+            // Conversion and gains read the same base. Neither can feed another gain.
+            let [mana, life, es, ward, rage] = bases.map(|v| (v.max(0.) * factor + 1e-8).floor());
             let ward =
                 ward + ((life + mana) * self.base(K::ExtraCost, ctx | T::WARD) / 100.).round();
+            let life = life + (mana * fraction).round() + (mana * extra).round();
+            let mana = (mana * (1. - fraction) + 1e-8).floor();
             let speed = if upfront || native.speed == T::NONE {
                 1.
             } else {
@@ -311,7 +318,6 @@ impl ModView<'_> {
                     })
                     .max(0.);
                 if resource == T::MANA {
-                    value = (value * (1. - fraction)).floor();
                     if self.flag(F::EldritchBattery, ctx) {
                         value *= 2.;
                     }

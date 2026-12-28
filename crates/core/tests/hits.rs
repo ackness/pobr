@@ -1794,6 +1794,27 @@ fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
         r.metrics[&MainHandAvgHit] - free.metrics[&MainHandAvgHit],
         984. * 0.08,
     );
+
+    // Runic Extraction reads 173 mana once, even when Lifetap converts all of it.
+    let comet = with_support(skill("CometPlayer", 20), "SupportRunicExtractionPlayer");
+    let before = run(comet.clone());
+    approx(before.skill_use["ward_cost"], 35.);
+    let mut partial = comet.clone();
+    add_stat(
+        &mut partial,
+        "split",
+        "base_skill_cost_life_instead_of_mana_%",
+        25.,
+    );
+    add_stat(&mut partial, "eff", "base_mana_cost_efficiency_+%", 20.);
+    let full = with_support(comet, "SupportBloodMagicPlayer");
+    for (b, mana, life) in [(partial, 108., 43.), (full, 0., 173.)] {
+        let r = run(b);
+        assert_same_unsupported(&r, &before);
+        approx(r.skill_use["mana_cost"], mana);
+        approx(r.skill_use["life_cost"], life);
+        approx(r.skill_use["ward_cost"], 35.);
+    }
 }
 
 #[test]
