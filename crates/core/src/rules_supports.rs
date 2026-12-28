@@ -52,6 +52,20 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ancestral_advantage_cooldown_ms", K::ParryBoostCooldown, MILLISECONDS, TM::NONE, None),
         ("ancestral_advantage_duration_ms", K::ParryBoostDuration, MILLISECONDS, TM::NONE, None),
     ])?;
+    reg.register_multi(
+        vec!["support_chanelling_damage_+%_final_per_second_channelling".into(), "support_channelling_damage_cap".into()],
+        vec![modifier(T::SupportedSkill, K::Damage, MORE, TM::CHANNEL, TM::NONE,
+            ValueExpr::CappedPerVar { per_slot: 0, cap_slot: 1, var: V::ChannellingSeconds }, vec![])],
+    )?;
+    // The current Stoicism cap is 20% despite the native stat name.
+    reg.register_multi(
+        vec!["support_no_fear_damage_+%_final_per_second_up_to_30%".into(), "skill_using_no_fear".into()],
+        vec![modifier(T::SupportedSkill, K::Damage, MORE, TM::ATTACK, TM::NONE,
+            ValueExpr::IfEnabled { slot: 0, flag_slot: 1 }, vec![
+                Tag::Cond(C::DodgeRolling, true),
+                Tag::PerVar { var: V::StoicismSeconds, div: 1., cap: Some(20.) },
+            ])],
+    )?;
     let shot = |slot| ValueExpr::Periodic { slot, period_slot: 0, var: V::ShotNumber };
     let mut ids = vec!["support_charged_shots_applies_every_X_shots".into(),
                        "support_charged_shots_%_damage_to_gain_as_lightning".into()];
@@ -355,6 +369,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
+        ("support_steadfast_stun_threshold_+%_final_while_channelling", K::StunThreshold, MORE, TM::NONE, C::Channelling),
+        ("support_steadfast_ailment_threshold_+%_final_while_channelling", K::AilmentThreshold, MORE, TM::NONE, C::Channelling),
         ("empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::InvertResChance, PERCENT, TM::ELEM, C::EmpoweredAttack),
         ("support_executioner_damage_+%_final_while_on_low_life", K::Damage, MORE, TM::NONE, C::OnLowLife),
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::Damage, MORE, TM::NONE, C::EnemyLowLife),

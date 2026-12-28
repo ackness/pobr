@@ -1496,6 +1496,122 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
 }
 
 #[test]
+fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
+    use {ConditionKey as C, ScenarioVar::*};
+    let Some(pack) = load_pack() else { return };
+    let attack = BuildSpec {
+        active_skill_types: ["Attack", "Hit", "Channel"].map(String::from).into(),
+        ..physical(100.)
+    };
+    for (support, clock, rate, cap) in [
+        ("SupportBurgeonPlayer", ChannellingSeconds, 10., 40.),
+        ("SupportBurgeonPlayerTwo", ChannellingSeconds, 20., 40.),
+        ("SupportStoicismPlayer", StoicismSeconds, 4., 20.),
+        ("SupportStoicismPlayerTwo", StoicismSeconds, 5., 20.),
+    ] {
+        let mut b = with_support(attack.clone(), support);
+        assert_pack_hit(&pack, b.clone(), 100.);
+        for (elapsed, bonus) in [
+            (0.9, 0.),
+            (1.9, rate),
+            (cap / rate - 0.1, cap - rate),
+            (cap / rate, cap),
+            (30., cap),
+        ] {
+            set_var(&mut b, clock, elapsed);
+            assert_pack_hit(&pack, b.clone(), 100. + bonus);
+        }
+        // A recent reset still permits building up again. Rolling now resets immediately.
+        set_var(&mut b, clock, 1.);
+        add_stat(
+            &mut b,
+            "travel",
+            "damage_+%_if_used_travel_skill_recently",
+            10.,
+        );
+        for (recent, scale) in [
+            (C::DodgeRolledRecently, 1.),
+            (C::UsedTravelSkillRecently, 1.1),
+        ] {
+            let mut state = b.clone();
+            activate(&mut state, recent);
+            assert_pack_hit(&pack, state, (100. + rate) * scale);
+        }
+        activate(&mut b, C::DodgeRolling);
+        let hit = if clock == StoicismSeconds {
+            100.
+        } else {
+            100. + rate
+        };
+        assert_pack_hit(&pack, b, hit);
+    }
+}
+
+#[test]
+fn channelling_grants_defence_before_the_first_damage_increment() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = physical(100.);
+    for support in ["SupportSteadfastPlayerTwo", "SupportBurgeonPlayerTwo"] {
+        link_main_support(&mut b, support);
+    }
+    let run = |state: BuildSpec| {
+        let metrics = [MainHandAvgHit, StunThreshold, AilmentThreshold];
+        let m = complete_metrics(eval_pack(&pack, state, &metrics));
+        metrics.map(|k| m[&k])
+    };
+    assert_eq!(run(b.clone()), [100., 1000., 1000.]);
+    b.active_skill_types.push("Channel".into());
+    assert_eq!(run(b.clone()), [100., 1500., 2000.]);
+    set_var(&mut b, ScenarioVar::ChannellingSeconds, 1.);
+    assert_eq!(run(b), [120., 1500., 2000.]);
+}
+
+#[test]
+fn linked_damage_needs_its_own_cap_or_enabled_marker() {
+    use ScenarioVar::*;
+    for (rate, parameter, clock, value, hit) in [
+        (
+            "support_chanelling_damage_+%_final_per_second_channelling",
+            "support_channelling_damage_cap",
+            ChannellingSeconds,
+            17.,
+            117.,
+        ),
+        (
+            "support_no_fear_damage_+%_final_per_second_up_to_30%",
+            "skill_using_no_fear",
+            StoicismSeconds,
+            1.,
+            120.,
+        ),
+    ] {
+        let mut b = physical(100.);
+        b.active_skill_types.push("Channel".into());
+        set_var(&mut b, clock, 5.);
+        let mut split = b.clone();
+        add_stat(&mut split, "rate", rate, 10.);
+        add_stat(&mut split, "param", parameter, value);
+        let r = eval_build(split, &[MainHandAvgHit]);
+        assert_unsupported_stats(&r, &[rate, parameter]);
+        approx(r.metrics[&MainHandAvgHit], 100.);
+        for (param, expected) in [(value, hit), (0., 100.)] {
+            let mut state = b.clone();
+            state
+                .packets
+                .push(passive_pkt("pair", &[(parameter, param), (rate, 10.)]));
+            assert_hit(state, expected);
+        }
+        if clock == StoicismSeconds {
+            b.packets
+                .push(passive_pkt("bad", &[(rate, 10.), (parameter, 2.)]));
+            let r = eval_build(b, &[MainHandAvgHit]);
+            assert_unsupported_stats(&r, &[rate, parameter]);
+            approx(r.metrics[&MainHandAvgHit], 100.);
+        }
+    }
+}
+
+#[test]
 fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
     let Some(pack) = load_pack() else { return };
     let mut shot = physical(100.);

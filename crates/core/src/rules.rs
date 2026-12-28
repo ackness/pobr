@@ -352,6 +352,7 @@ pub enum ConditionKey {
     ChangedToAnimalRecently,
     DodgeRolling,
     DodgeRolledRecently,
+    UsedTravelSkillRecently,
     AffectedByDamagingAilment,
     EnemyChilled,
     EnemyHighAlert,
@@ -457,6 +458,8 @@ pub enum ScenarioVar {
     MeleeAttacksUsedRecently,
     PriorMeleeAttacks,
     PriorSlams,
+    ChannellingSeconds,
+    StoicismSeconds,
     SecondsSinceAncestralBoost,
     SecondsSinceRareHeavyStun,
     SecondsSinceCombustionKill,
@@ -1299,6 +1302,10 @@ pub enum ValueExpr {
         slot: usize,
         factor: f64,
     },
+    IfEnabled {
+        slot: usize,
+        flag_slot: usize,
+    },
     Periodic {
         slot: usize,
         period_slot: usize,
@@ -1323,6 +1330,11 @@ impl ValueExpr {
             Self::Slot(i) => get(i),
             Self::Const(c) => c,
             Self::Scale { slot, factor } => get(slot) * factor,
+            Self::IfEnabled { slot, flag_slot } => match get(flag_slot) {
+                1. => get(slot),
+                0. => 0.,
+                _ => return None,
+            },
             Self::Periodic {
                 slot,
                 period_slot,

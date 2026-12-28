@@ -2007,6 +2007,8 @@ Implicits: 0
     <Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="0"/>
     <Input name="useEnduranceCharges" boolean="true"/><Input name="multiplierCurrentManaPercentage" number="63.5"/>
     <Input name="reservedNightguard" number="120"/>
+    <Input name="conditionUsedTravelSkillRecently" boolean="true"/>
+    <Input name="multiplierChannelling" number="1.5"/><Input name="stoicismSeconds" number="0"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let unknown = xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power");
     let (unknown, copy) = round_trip(&encode_pob_xml(&unknown), &pack, &dec);
@@ -2020,15 +2022,18 @@ Implicits: 0
     assert!(sc.conditions.contains(&ConditionKey::BlockedRecently));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     for b in [&build, &reimported.build] {
-        assert!(
-            b.scenario
-                .conditions
-                .contains(&ConditionKey::TriggeredSkillRecently)
-        );
+        for flag in [
+            ConditionKey::TriggeredSkillRecently,
+            ConditionKey::UsedTravelSkillRecently,
+        ] {
+            assert!(b.scenario.conditions.contains(&flag));
+        }
         assert_eq!(b.use_max_charges, [false, false, true]);
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),
             (ScenarioVar::ReservedNightguard, 120.),
+            (ScenarioVar::ChannellingSeconds, 1.5),
+            (ScenarioVar::StoicismSeconds, 0.),
             (ScenarioVar::PowerCharges, 2.),
             (ScenarioVar::FrenzyCharges, 0.),
             (ScenarioVar::EnduranceCharges, 3.),

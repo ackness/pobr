@@ -620,6 +620,11 @@ pub(crate) fn evaluate_pipeline(
     resolved.coverage_gate.unsupported.extend(conflicts);
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
     let mut initial = StatSnapshot::from_build(build, pack);
+    if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
+        || initial.var(ScenarioVar::ChannellingSeconds) > 0.
+    {
+        initial.conditions.insert(ConditionKey::Channelling);
+    }
     buffs::marks::validate(
         &skills.buffs,
         &build.scenario,
@@ -1187,7 +1192,10 @@ fn stage2_actor_inputs(
                     continue;
                 }
                 let Some(v) = expr.eval(&bound.slot_values, |v| init_snap.var(v)) else {
-                    reject("invalid_effect_cycle");
+                    reject(match expr {
+                        crate::rules::ValueExpr::IfEnabled { .. } => "invalid_skill_flag",
+                        _ => "invalid_effect_cycle",
+                    });
                     continue;
                 };
                 v

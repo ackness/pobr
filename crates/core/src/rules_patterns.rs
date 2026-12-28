@@ -212,6 +212,7 @@ fn try_condition_suffix(
         (&["_vs_ignited_enemies"], Cond(C::EnemyIgnited, false)),
         (&["_against_enemies_on_high_alert"], Cond(C::EnemyHighAlert, false)),
         (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
+        (&["_if_used_travel_skill_recently"], Cond(C::UsedTravelSkillRecently, false)),
         (&["_if_have_stunned_an_enemy_recently"], Cond(C::StunnedEnemyRecently, false)),
         (&["_vs_stunned_enemies"], Cond(C::EnemyStunned, false)),
         (&["_if_you_have_hit_an_enemy_recently", "_if_enemy_hit_recently"], Cond(C::HitEnemyRecently, false)),

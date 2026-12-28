@@ -23,6 +23,10 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionSprinting", C::Sprinting),
     ("conditionInDodgeRoll", C::DodgeRolling),
     ("conditionDodgeRolledRecently", C::DodgeRolledRecently),
+    (
+        "conditionUsedTravelSkillRecently",
+        C::UsedTravelSkillRecently,
+    ),
     ("conditionLowLife", C::OnLowLife),
     ("conditionLowMana", C::OnLowMana),
     ("conditionEnemyIgnited", C::EnemyIgnited),
@@ -82,6 +86,8 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionChannelling", C::Channelling),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[
+    ("multiplierChannelling", V::ChannellingSeconds),
+    ("stoicismSeconds", V::StoicismSeconds),
     ("nearbySecondaryEnemyCount", V::NearbySecondaryEnemies),
     ("multiplierArmourBreak", V::EnemyArmourRemoved),
     ("multiplierWitheredStackCount", V::WitheredStacks),
@@ -159,7 +165,7 @@ impl Inputs<'_> {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
                     MANA => (0.0..=100.0).contains(&v),
-                    "reservedNightguard" => v >= 0.,
+                    "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
                         || CHARGES.iter().any(|&(_, name)| key == name) =>
                     {

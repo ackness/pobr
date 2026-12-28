@@ -269,6 +269,8 @@ For **Elemental Conflux**, select the active element or choose **Average bonus**
 
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. Enter Rage before spending. The engine caps it at your maximum and shows inherent loss and its start delay separately from skill costs. Rageforged’s expected remaining Rage includes the chance to avoid spending it.
 
+Selecting a channelling skill activates linked Steadfast immediately. For Burgeon, enter the time spent channelling this use. For Stoicism, count from your last Dodge Roll or Travel skill. Both bonuses start at zero and grow once per full second. While rolling, Stoicism is zero. It can start building again while the roll still counts as recent.
+
 If your gloves remove all Rage at maximum, enter the amount just before the loss. Reaching the cap clears Rage even while the random charge is on cooldown. Enter the time since the last charge from maximum Rage to check this event. Leaving it blank shows only the grant per eligible event and its cooldown. The count excludes extra rolls and does not change the observed charges.
 
 ### Triggers, echoes and cooldowns

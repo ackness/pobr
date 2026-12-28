@@ -40,6 +40,8 @@ const player = {
   ],
   dodge_rolling: ["Dodge rolling", "正在翻滚", "正在翻滾"],
   dodge_rolled_recently: ["Dodge rolled recently", "近期翻滚过", "近期翻滾過"],
+  used_travel_skill_recently: ["Used a Travel skill recently", "近期用过旅行技能", "近期使用過快行技能"],
+  channelling: ["Channelling", "正在引导", "正在引導"],
   while_surrounded: ["While Surrounded", "被包围时", "被包圍時"],
   weapon_set_one: ["Weapon Set 1", "武器组 1", "武器組 1"],
   weapon_set_two: ["Weapon Set 2", "武器组 2", "武器組 2"],
@@ -146,6 +148,8 @@ const enemy = {
 const variables = {
   power_charges: ["Power Charges", "暴击球", "暴擊球"],
   frenzy_charges: ["Frenzy Charges", "狂怒球", "狂怒球"],
+  channelling_seconds: ["Time channelling this skill (s)", "本次技能已引导时间（秒）", "本次技能已引導時間（秒）", observed],
+  stoicism_seconds: ["Time building Stoicism since reset (s)", "坚忍重置后已累积时间（秒）", "堅忍重置後已累積時間（秒）", observed],
   metres_moved_during_skill: [
     "Distance moved this use (m)",
     "本次技能已移动距离（米）",
