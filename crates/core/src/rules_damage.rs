@@ -4,14 +4,16 @@ use crate::rules::{
     BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
-use crate::rules_items::{FLAG, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all};
+use crate::rules_items::{
+    FLAG, FLAT, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all,
+};
 use crate::types::{DamageType as D, SlotKind};
 
 pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
     D::NAMES.into_iter().zip(D::ALL)
 }
 
-const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
+pub(crate) const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 
 pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     register_ranges(reg)?;
@@ -49,6 +51,10 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             (&format!("charm_empowerment_{name}_damage_taken_+%_final"), K::DamageTaken, MORE, req),
         ])?;
         if ELEMENTS.contains(&dt) {
+            reg.register_single(
+                format!("cannot_consume_{name}_infusions"),
+                vec![mflag(T::SupportedSkill, F::CannotConsumeInfusion, req)],
+            )?;
             #[rustfmt::skip]
             reg_all(reg, T::Minion, &[
                 (&format!("minion_{name}_damage_resistance_%"), K::Resist, PERCENT, TM::MINION | req),
@@ -56,6 +62,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             ])?;
             #[rustfmt::skip]
             reg_all(reg, T::Player, &[
+                (&format!("maximum_{name}_infusion_stacks"), K::MaxInfusions, FLAT, req),
                 (&format!("maximum_{name}_damage_resistance_+%"), K::MaxResist, PERCENT, req),
                 (&format!("base_reduce_enemy_{name}_resistance_%"), K::Penetration, PERCENT, req),
                 (&format!("{name}_damage_taken_goes_to_life_over_4_seconds_%"), K::LifeRecoup, PERCENT, req),

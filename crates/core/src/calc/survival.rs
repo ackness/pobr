@@ -452,7 +452,21 @@ pub(super) fn evaluate_survival(
     (snap.armour, snap.evasion) = (armour_raw, evasion);
 
     // Upfront costs depend on settled pools and feed both flasks and hit damage.
-    if let Some(costs) = &build.skill_costs {
+    if let Some(costs) = &build.skill_costs
+        && let Some(tag) = costs.infusion
+        && tag != TM::NONE
+        && mods
+            .view(TargetSel::Player, &snap)
+            .flag(F::CannotConsumeInfusion, tag)
+    {
+        snap.inhibited = true;
+        gate.unsupported.log(
+            "active_skill",
+            "skill_set_index",
+            f64::from(build.skill_set_index),
+            "inhibited_infusion",
+        );
+    } else if let Some(costs) = &build.skill_costs {
         let ctx = super::build_skill_ctx(build, None);
         let var = crate::ScenarioVar::SkillLifeCost;
         let p = mods.view(TargetSel::Player, &snap);

@@ -21,6 +21,60 @@ fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str>
     pack.gem_effects.get(id).map(String::as_str)
 }
 
+pub(super) fn parts<'a>(pack: &'a GamePack, owner: &'a Skill) -> impl Iterator<Item = &'a Skill> {
+    (1..=u8::MAX).map_while(|i| pack.skill_set(&owner.effect_id, i))
+}
+
+/// A consumption flag on the parent describes eligibility. Only an explicitly
+/// infused part spends it. A generic "Infused" role needs one declared element.
+pub(super) fn infusion_part(
+    pack: &GamePack,
+    owner: &Skill,
+    selected: &Skill,
+    slots: &mut Vec<crate::StatSlot>,
+) -> Option<crate::TagMask> {
+    use crate::{DamageType as D, TagMask as T};
+    if !has_ci(&owner.skill_types, "ConsumesInfusion") {
+        return None;
+    }
+    let prefix = owner.set_id.trim_suffix("Player");
+    let element =
+        |id: &str| D::from_name(id.strip_circumfix("active_skill_consumes_a_", "_infusion")?);
+    let declared: Vec<_> = owner
+        .implicit_stats
+        .iter()
+        .filter_map(|s| element(s))
+        .collect();
+    let mut use_tag = None;
+    for part in parts(pack, owner) {
+        let Some(role) = part.set_id.trim_suffix("Player").strip_prefix(prefix) else {
+            continue;
+        };
+        let Some(name) = role
+            .strip_suffix("Infusion")
+            .or_else(|| role.split_once("Infused").map(|p| p.0))
+        else {
+            continue;
+        };
+        let Some(dt) = crate::rules_damage::ELEMENTS.into_iter().find(|&dt| {
+            if name.is_empty() {
+                declared == [dt]
+            } else {
+                name.eq_ignore_ascii_case(D::NAMES[dt.idx()])
+                    && (declared.is_empty() || declared.contains(&dt))
+            }
+        }) else {
+            continue;
+        };
+        slots.retain(|s| s.value != 1. || element(&s.stat_id) != Some(dt));
+        use_tag.get_or_insert(T::NONE);
+        if part.set_index == selected.set_index {
+            use_tag = Some(T::element_req(dt));
+        }
+    }
+    use_tag
+}
+
 /// Only routed melee steps receive the normal or final strike tags.
 pub(super) fn combo_part(
     pack: &GamePack,

@@ -541,7 +541,7 @@ pub(crate) struct SettledWeapon {
     pub base_poison_dps: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct HandHits {
     pub skill_ctx: TagMask,
     pub hands: Vec<HandHit>,
@@ -783,7 +783,7 @@ pub(crate) fn evaluate_pipeline(
         snap.conditions.insert(ConditionKey::EmpoweredAttack);
     }
     let player = actors.mods.view(TargetSel::Player, &snap);
-    player.event_rewards(ctx, build.can_hit(), &mut skill_use);
+    player.event_rewards(ctx, build, &mut skill_use);
     if let Some((id, _)) = &build.skill_level {
         player.kill_charges(id, &mut flasks, &mut skill_use);
     }
@@ -1402,7 +1402,11 @@ fn stage2_actor_inputs(
                     ModKey::Flag(FlagId::CannotConsumeInfusion) => {
                         is_src
                             && slot_v(0) == 1.
-                            && has_mod(ModKey::InfusionUse, TagMask::SPELL, false)
+                            && (build
+                                .skill_costs
+                                .as_ref()
+                                .is_some_and(|c| c.infusion.is_some())
+                                || has_mod(ModKey::InfusionUse, TagMask::SPELL, false))
                     }
                     ModKey::Flag(FlagId::ChainingLightning) => is_src && slot_v(0) == 1.,
                     ModKey::WildshardsPerCast | ModKey::ExtraVolleyChance(8) => {
@@ -2181,6 +2185,12 @@ fn stage3_hand_hits(
     default_ctx: TagMask,
     row: &mut BTreeMap<String, f64>,
 ) -> HandHits {
+    if snap.inhibited {
+        return HandHits {
+            skill_ctx: default_ctx,
+            ..Default::default()
+        };
+    }
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
@@ -2329,7 +2339,11 @@ fn stage4_rates(
     } else {
         scheduled
     };
-    let fixed = build.fixed_trigger_rate.or(triggered);
+    let fixed = snap
+        .inhibited
+        .then_some(0.)
+        .or(build.fixed_trigger_rate)
+        .or(triggered);
     let mut per_hand_aps: Vec<_> = hits
         .hands
         .iter()
@@ -2400,7 +2414,7 @@ fn stage4_rates(
     let echoes = p.echoes(skill_ctx, |k, v| {
         row.insert(k.into(), v);
     });
-    let hit_rate = if triggered.is_some() && combined_aps == 0. {
+    let hit_rate = if snap.inhibited || triggered.is_some() && combined_aps == 0. {
         Some(0.)
     } else {
         build

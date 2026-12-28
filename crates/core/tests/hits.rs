@@ -2123,8 +2123,50 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
     approx(infused.metrics[&MainHandAvgHit], hit * 2.);
     approx(infused.metrics[&ProjectileChains], 15.);
     approx(infused.skill_use["expected_infusions_removed"], 0.75);
-    let inhibited = with_support(b, "SupportLightningInhibitionPlayer");
-    approx(run(&inhibited).metrics[&ProjectileChains], 9.);
+    let inhibited = run(&with_support(b.clone(), "SupportLightningInhibitionPlayer"));
+    approx(inhibited.metrics[&ProjectileChains], 9.);
+    assert!(
+        !inhibited
+            .skill_use
+            .contains_key("expected_infusions_removed")
+    );
+    assert_reason(&inhibited, "complex_mechanic"); // A pickup does not prove a held infusion.
+
+    b.skill_level = Some(level_20("CometPlayer"));
+    let base = checked(run(&b));
+    approx(base.metrics[&MainHandAvgHit], 984.);
+    assert!(!base.skill_use.contains_key("expected_infusions_removed"));
+    let fire = "SupportFireInhibitionPlayer";
+    let cold = "SupportColdInhibitionPlayer";
+    for (id, index, hit, blocked, allowed) in [
+        ("CometPlayer", 1, 1968., fire, cold),
+        ("SparkPlayer", 1, 387.5, cold, fire),
+        ("FirestormPlayer", 1, 142.5, cold, fire),
+        (
+            "FirestormPlayer",
+            2,
+            190.,
+            "SupportLightningInhibitionPlayer",
+            cold,
+        ),
+    ] {
+        b.skill_level = Some(level_20(id));
+        b.skill_set_index = index;
+        let r = run(&with_support(b.clone(), allowed));
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.skill_use["expected_infusions_removed"], 0.75);
+        for link in [blocked, "SupportInfusionInhibitionPlayer"] {
+            let r = eval_pack(
+                &pack,
+                with_support(b.clone(), link),
+                &[CombinedDps, ProjectileCount],
+            );
+            assert_rejected_stat(&r, "inhibited_infusion", "skill_set_index");
+            approx(r.metrics[&CombinedDps], 0.);
+            approx(r.metrics[&ProjectileCount], 0.);
+            assert!(!r.skill_use.contains_key("expected_infusions_removed"));
+        }
+    }
 }
 
 #[test]

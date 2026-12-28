@@ -341,7 +341,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("gain_X_wildshard_stacks_on_cast", K::WildshardsPerCast, FLAT, TM::SPELL),
         ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::NONE),
-        ("cannot_consume_lightning_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::LIGHTNING),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[

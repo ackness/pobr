@@ -272,7 +272,9 @@ The active weapon set determines which support gems count toward colour bonuses.
 
 For Trinity, enter total Affinity in **Trinity Resonance**. Each full 30 grants one damage step, up to 300. The quality speed bonus starts at 250.
 
-For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Retaining an infusion counts as consumption but reduces the expected number removed. The three elemental limits, infusion duration and extra Combo chance have separate metrics.
+For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chains for this cast. For skills with a separate infused part, select that part. Comet’s Fire-Infused hit, for example, consumes one Fire Infusion. An inhibitor that prevents this consumption makes the selected part unavailable. Select the ordinary part to evaluate it instead.
+
+The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Neither establishes that you still hold an infusion, so bonuses requiring one in reserve remain unmodelled. Retention reduces the expected number removed while the skill still counts as consuming the infusion. The three elemental limits, infusion duration and extra Combo chance have separate metrics.
 
 For **Elemental Conflux**, select the active element or choose **Average bonus** to apply one third of the bonus to each element. Leaving it unspecified keeps the effect unresolved. Select **Active element** in the coverage report to jump to this choice.
 

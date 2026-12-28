@@ -41,6 +41,7 @@ fn requires_history(id: &str) -> bool {
         || id.ends_with("_damage_blocked_on_block");
     let spent_resources = id.ends_with("_when_flask_effect_ends")
         || id.ends_with("_to_activate_expended_charms")
+        || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
     let triggered = id.contains("_triggers_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()

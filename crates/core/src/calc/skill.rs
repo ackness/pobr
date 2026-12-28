@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 /// Times and speed modifiers belong to one linked skill, never to the actor's other skills.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkillCosts {
+    /// None for skills without separate infusion parts, NONE for their ordinary part.
+    pub(crate) infusion: Option<T>,
     mana: i32,
     other: Vec<(String, i32)>,
     speed: T,
@@ -363,8 +365,14 @@ impl ModView<'_> {
     }
 
     /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
-    pub(super) fn event_rewards(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
+    pub(super) fn event_rewards(
+        self,
+        ctx: T,
+        build: &super::BuildSpec,
+        row: &mut BTreeMap<String, f64>,
+    ) {
         use crate::ScenarioVar as V;
+        let can_hit = build.can_hit() && !self.snap.inhibited;
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
         // The monster grants these extra charges. Fixed rewards from the killing skill are separate.
         let charges = self.inc(K::EnemyChargesGranted, T::FLASK);
@@ -511,7 +519,14 @@ impl ModView<'_> {
                 },
             );
         }
-        let used = self.base(K::InfusionUse, ctx);
+        let used = build
+            .skill_costs
+            .as_ref()
+            .and_then(|c| c.infusion)
+            .map_or_else(
+                || self.base(K::InfusionUse, ctx),
+                |tag| f64::from(tag != T::NONE && !self.snap.inhibited),
+            );
         if used > 0. {
             let keep = self.base(K::InfusionRetention, ctx).clamp(0., 100.);
             row.insert(

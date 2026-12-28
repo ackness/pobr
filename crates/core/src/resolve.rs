@@ -442,8 +442,7 @@ impl<'a> DamageRow<'a> {
         let mut tags = crate::calc::skill_types_to_mask(&owner.skill_types);
         let Some(set) = self.set else { return tags };
         let native = |id| part_flag(set, Some(owner), id);
-        let parts = || (1..=u8::MAX).map_while(|i| pack.skill_set(&owner.effect_id, i));
-        let other_part = |id| parts().any(|s| has_ci(&s.implicit_stats, id));
+        let other_part = |id| gems::parts(pack, owner).any(|s| has_ci(&s.implicit_stats, id));
         let projectile = native(PROJECTILE_HIT);
         if projectile {
             tags |= T::PROJECTILE;
@@ -462,7 +461,7 @@ impl<'a> DamageRow<'a> {
                 || native("is_source_of_chaining_lightning_damage")
                 || projectile
                     && (set.is_primary && has_ci(&owner.skill_types, "Chains")
-                        || parts().any(|s| {
+                        || gems::parts(pack, owner).any(|s| {
                             s.constant("arc_chain_distance") > 0.
                                 || s.constant("number_of_chains") > 0.
                                 || has_ci(&s.implicit_stats, "projectiles_cannot_split")
@@ -2082,6 +2081,9 @@ impl<'a> ResolveCtx<'a> {
                 out.skill_debuff = Some(effect);
             }
             let mut costs = crate::calc::SkillCosts::from(rec);
+            let before = slots.len();
+            costs.infusion = owner.and_then(|ss| gems::infusion_part(pack, ss, set, &mut slots));
+            out.resolved_slots += before - slots.len();
             slots.retain(|s| !costs.bind(&s.stat_id, s.value));
             out.skill_costs = Some(costs);
             let id = format!("active_skill:{eid}:{level}");
