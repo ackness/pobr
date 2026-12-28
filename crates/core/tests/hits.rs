@@ -3042,6 +3042,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         &[
             ("hit_damage_+%_vs_enemies_affected_by_ailments", 33.),
             ("damage_+%_vs_enemies_affected_by_status_ailments", 12.),
+            ("damage_vs_cursed_enemies_per_enemy_curse_+%", 10.),
         ],
     ));
     activate(&mut afflicted, EnemyPinned); // Immobilisation alone is not an ailment.
@@ -3054,7 +3055,9 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         check(b, 1.45, 1.);
     }
     set_var(&mut afflicted, ScenarioVar::EnemyElementalAilments, 2.);
-    check(afflicted, 1.45, 1.);
+    check(afflicted.clone(), 1.45, 1.);
+    set_var(&mut afflicted, ScenarioVar::CursesOnEnemy, 2.);
+    check(afflicted, 1.65, 1.);
 
     let point_blank = "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases";
     let far_shot = "deadeye_projectile_damage_+%_final_max_as_distance_travelled_increases";

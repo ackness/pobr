@@ -917,7 +917,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("chaos_damage_resistance_%_per_poison_stack", K::Resist, PERCENT, TM::CHAOS, Tag::per_var(V::PoisonStacksOnSelf, 1.0)),
         ("damage_+%_per_poison_up_to_75%", K::Damage, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(75.0) }),
         ("movement_speed_+%_per_poison_up_to_50%", K::MovementSpeed, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(50.0) }),
-        ("damage_vs_cursed_enemies_per_enemy_curse_+%", K::Damage, INC, TM::NONE, Tag::per_var(V::CursesOnEnemy, 1.0)),
+        ("damage_vs_cursed_enemies_per_enemy_curse_+%", K::HitDamage, INC, TM::NONE, Tag::per_var(V::CursesOnEnemy, 1.0)),
         ("attack_added_chaos_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::CHAOS, percent(SR::MaxLife)),
         ("attack_added_physical_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::PHYS, percent(SR::MaxLife)),
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", K::Damage, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
