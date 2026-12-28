@@ -254,6 +254,15 @@ fn write_tree_items(
             .unwrap();
         }
     }
+    for (slot, rune) in &b.rune_slots {
+        write!(
+            slots,
+            r#"<RuneSlot slotName="{}" runeName="{}"/>"#,
+            esc(slot),
+            esc(rune)
+        )
+        .unwrap();
+    }
     xml.push_str(r#"</Sockets></Spec></Tree><Items activeItemSet="1">"#);
     for ((_, raw), id) in m.items.iter().zip(ids) {
         writeln!(xml, "<Item id=\"{}\">\n{}\n</Item>", id.unwrap(), text(raw)).unwrap();

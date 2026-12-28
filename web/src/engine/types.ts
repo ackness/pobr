@@ -206,6 +206,7 @@ export interface BuildSpec {
   passive_variant_overrides?: Array<[number, number]>;
   socketed_jewels?: Array<[number, SourcePacket[]]>;
   socketed_jewel_anoints?: Array<[number, number[]]>;
+  rune_slots?: Array<[string, string]>;
   radius_jewel_grants?: Array<[number, number, boolean, string, number]>;
   life_reserved_groups?: Array<[string, number, string[]]>;
   use_max_charges?: [boolean, boolean, boolean];

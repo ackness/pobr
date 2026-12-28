@@ -75,7 +75,7 @@ To add points, open **Tree → N-Point Route → Add**, set a target metric and 
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 
-Runes and Idols are counted separately from the sockets in your active gear. **Wisdom of the Maji** unlocks Bonded bonuses. Refunding it removes them unless you enable the manual override in **Config**.
+PoBR counts socketed Runes and Idols separately. **Runic Meridians** activates the five Rune-only sockets saved in the active item set. These Runes count toward your total. Refunding the passive keeps the selections and removes their bonuses. **Wisdom of the Maji** unlocks Bonded bonuses on equipment. Refunding it removes them unless you enable the manual override in **Config**.
 
 Campaign rewards stay outside small passive bonuses and jewel radii. PoB2 import counts each corrupted piece of active gear once. Jewels in the tree or in equipment sockets do not count as equipped items.
 

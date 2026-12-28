@@ -168,6 +168,15 @@ pub(crate) fn import_build_xml(
     vault_items.retain(|id, raw| !raw.is_empty() && !duplicates.contains(id.as_str()));
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"))?;
     let mut build = BuildSpec::imported(decoded.level, decoded.class_name);
+    if let Some(set) = active_item_set {
+        for n in set.children("RuneSlot") {
+            if let Some(name) = n.attr("runeName").filter(|s| !matches!(*s, "" | "None")) {
+                build
+                    .rune_slots
+                    .push((n.attr("slotName").unwrap_or_default().into(), name.into()));
+            }
+        }
+    }
     build.allocated_passives = decoded.passive_nodes;
     let spec = root.active_spec()?;
     let native = root.unique_child("PoBR")?;

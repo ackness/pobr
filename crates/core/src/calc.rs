@@ -225,6 +225,9 @@ pub struct BuildSpec {
     pub passive_attribute_choices: Vec<(u32, String)>,
     pub socketed_jewels: Vec<(u32, Vec<SourcePacket>)>,
     pub socketed_jewel_anoints: Vec<(u32, Vec<u32>)>,
+    /// Rune-only sockets on the character, retained even while the passive is refunded.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rune_slots: Vec<(String, String)>,
     pub import_unsupported: Vec<crate::rules::UnsupportedEntry>,
     pub flask_quality: BTreeMap<String, u16>,
     /// Header rarity survives removal of the last explicit modifier.
@@ -370,6 +373,7 @@ impl Default for BuildSpec {
             passive_attribute_choices: Vec::new(),
             socketed_jewels: Vec::new(),
             socketed_jewel_anoints: Vec::new(),
+            rune_slots: Vec::new(),
             import_unsupported: Vec::new(),
             flask_quality: BTreeMap::new(),
             flask_unique: BTreeMap::new(),

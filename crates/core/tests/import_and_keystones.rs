@@ -4520,6 +4520,52 @@ fn predator_mark_counts_the_targets_enemies_only_without_a_socketed_mark() {
 }
 
 #[test]
+fn tattooed_runes_follow_the_active_set_and_the_passive() {
+    let Some(data) = imports() else { return };
+    let items = r#"<Items activeItemSet="2">
+        <ItemSet id="1"><RuneSlot slotName="Helmet Rune #1" runeName="Perfect Body Rune"/></ItemSet>
+        <ItemSet id="2">
+          <RuneSlot slotName="Body Armour Rune #1" runeName="Greater Robust Rune"/>
+          <RuneSlot slotName="Body Armour Rune #2" runeName="Greater Robust Rune"/>
+          <RuneSlot slotName="Gloves Rune #1" runeName="None"/>
+          <RuneSlot slotName="Helmet Rune #1" runeName="Perfect Storm Rune"/>
+        </ItemSet></Items>"#;
+    let xml = build_xml(80, "Monk", &[EMPTY_TREE, items, NO_PENALTY]);
+    let (mut b, restored) = data.round_trip(&encode_pob_xml(&xml));
+    assert_eq!(b.rune_slots, restored.build.rune_slots);
+    add_stat(
+        &mut b,
+        "runes",
+        "resist_all_elements_%_per_socketed_rune",
+        1.,
+    );
+    let metrics = &[MaxLife, LightningRes];
+    let mut s = data.session(b);
+    let base = checked(s.eval(metrics)).metrics;
+    s.apply_patch(&BuildPatch::AllocatePassive { graph_id: 39552 });
+    let active = checked(s.eval(metrics)).metrics;
+    approx(active[&MaxLife] - base[&MaxLife], 48.);
+    approx(active[&LightningRes] - base[&LightningRes], 25.);
+    s.apply_patch(&BuildPatch::DeallocatePassive { graph_id: 39552 });
+    assert_eq!(s.eval(metrics).metrics, base);
+    let mut invalid = restored.build;
+    invalid.allocated_passives.push(39552);
+    for (slot, name) in [
+        ("Helmet Rune #1", "Perfect Storm Rune"),
+        ("Gloves Rune #1", "Soul Core of Atmohua"),
+        ("Boots Rune #1", "Legacy of Briarpatch"),
+        ("Body Armour Rune #3", "Perfect Body Rune"),
+    ] {
+        invalid.rune_slots.push((slot.into(), name.into()));
+    }
+    let r = data.eval(invalid, metrics);
+    assert_eq!(r.coverage_gate.unsupported.len(), 4);
+    assert_reason(&r, "unknown_socket_grants");
+    approx(r.metrics[&LightningRes], 0.);
+    approx(r.metrics[&MaxLife] - base[&MaxLife], 48.);
+}
+
+#[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let Some(data) = imports() else { return };
     let item = |rune: &str, line: &str| {

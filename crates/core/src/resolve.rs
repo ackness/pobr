@@ -222,6 +222,7 @@ fn has_tree_refs(build: &BuildSpec) -> bool {
 pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
     has_tree_refs(build)
         || !build.equipped_bases.is_empty()
+        || !build.rune_slots.is_empty()
         || build
             .packets
             .iter()
