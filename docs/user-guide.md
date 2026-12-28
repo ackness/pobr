@@ -41,7 +41,7 @@ The preview implements part of the PoE2 ruleset. An import can succeed while lea
 Use **Calcs → Coverage Ledger** to see what can change the result.
 
 - **Needs input** links to a shared combat setting, such as current mana.
-- **Cannot model** covers unknown random outcomes such as Headhunter’s stolen modifiers, random shrine buffs and Cadiro’s arrow prefixes.
+- **Cannot model** covers unknown random outcomes such as Headhunter’s stolen modifiers, random shrine buffs, Cadiro’s arrow prefixes and a random element for damage gained or taken.
 - **Complex to model** covers effects that require a sequence of combat events, such as a secondary skill triggered by another hit.
 - **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
 
@@ -242,7 +242,7 @@ Weapon bonuses to critical damage change the base. Percentage increases apply to
 
 A chance to gain Arcane Surge on a critical hit is shown separately. Select **Arcane Surge** after the buff triggers. Its increased cast speed also counts when a support transfers cast speed increases to projectile speed. **Triggered a skill recently** refers to a previous event and does not set a sustained trigger rate.
 
-For a random elemental gain, the average hit gives each element equal weight. Ailment and leech estimates use those mean amounts. Weapon bases include hidden damage. A base conversion splits the physical roll before local modifiers. Quality scales only the remaining physical damage and local physical rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
+Weapon bases include hidden damage. A base conversion splits the physical roll before local modifiers. Quality scales only the remaining physical damage and local physical rolls. For splash, enter only the **other enemies** within the displayed radius. The estimate uses the same defences as the primary target and includes area modifiers. Secondary hit DPS stays separate from the primary result.
 
 ### Charges, warcries and infusions
 

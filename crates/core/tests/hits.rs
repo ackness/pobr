@@ -2594,14 +2594,6 @@ fn codex_audit_regressions() {
     let (normal, slow) = complete_pair(CombinedAps, base, eval_build(cd_base, &[CombinedAps]));
     assert!(slow < normal * 0.55, "cooldown APS: {normal} -> {slow}");
 
-    // #16 Per-socketed-rune random element gain works for 1 and 2 runes (no floor(runes/3)).
-    let gain = "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune";
-    for (runes, expected) in [(1.0, 130.0), (2.0, 160.0)] {
-        let mut rb = physical_with(100.0, "rune", &[(gain, 30.0)]);
-        set_var(&mut rb, ScenarioVar::SocketedRunes, runes);
-        assert_hit(rb, expected);
-    }
-
     let Some(pack) = load_pack() else { return };
     let hit = |build| eval_pack(&pack, build, &[MainHandAvgHit]);
     let dps = |build| eval_pack(&pack, build, &[CombinedDps]);
@@ -4496,6 +4488,35 @@ fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
             (DodgeRollDistanceBonus, 5.0),
         ],
     );
+}
+
+#[test]
+fn random_damage_types_never_become_three_simultaneous_damage_types() {
+    let gain = "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune";
+    let taken = "physical_damage_from_hits_%_taken_as_random_element";
+    let mut b = physical_with(
+        100.,
+        "runes",
+        &[
+            (gain, 30.),
+            (taken, 30.),
+            ("resist_all_elements_%_per_socketed_rune", 10.),
+            (
+                "non_skill_base_all_damage_%_to_gain_as_cold_fire_lightning",
+                10.,
+            ),
+        ],
+    );
+    for runes in [1., 2.] {
+        set_var(&mut b, ScenarioVar::SocketedRunes, runes);
+        let r = eval_build(b.clone(), &[MainHandAvgHit, PhysMaxHit, FireRes]);
+        for id in [gain, taken] {
+            assert_rejected_stat(&r, "in_game_random_effect", id);
+        }
+        approx(r.metrics[&MainHandAvgHit], 130.);
+        approx(r.metrics[&PhysMaxHit], 1000.);
+        approx(r.metrics[&FireRes], 10. * runes);
+    }
 }
 
 #[test]

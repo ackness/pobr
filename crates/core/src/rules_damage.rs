@@ -4,7 +4,7 @@ use crate::rules::{
     BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
-use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, modifier, mt, per, reg_all};
+use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, mt, per, reg_all};
 use crate::types::DamageType as D;
 
 pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
@@ -68,26 +68,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             )?;
         }
     }
-    reg.register_single(
-        "physical_damage_from_hits_%_taken_as_random_element",
-        ELEMENTS
-            .map(|dt| {
-                let share = ValueExpr::Scale {
-                    slot: 0,
-                    factor: 1. / 3.,
-                };
-                modifier(
-                    T::Player,
-                    K::PhysTakenAs,
-                    PERCENT,
-                    TM::element_req(dt),
-                    TM::NONE,
-                    share,
-                    vec![],
-                )
-            })
-            .into(),
-    )
+    Ok(())
 }
 
 fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -252,23 +233,12 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
             )?;
         }
     }
-    // A random element contributes one third to each expected hit channel.
-    // The three-element grant gives the full amount to each channel.
-    #[rustfmt::skip]
-    let elemental = [
-        ("cold_fire_lightning", TM::NONE, vec![]),
-        ("random_element", TM::NONE, vec![Tag::Scale(1. / 3.)]),
-        ("random_element_with_attacks", TM::ATTACK, vec![Tag::Scale(1. / 3.)]),
-        ("random_element_per_socketed_rune", TM::NONE, vec![Tag::per_var(V::SocketedRunes, 1.), Tag::Scale(1. / 3.)]),
-    ];
-    for (suffix, scope, tags) in elemental {
-        reg.register_single(
-            format!("non_skill_base_all_damage_%_to_gain_as_{suffix}"),
-            ELEMENTS
-                .map(|to| gain(T::Player, scope, None, to, tags.clone()))
-                .into(),
-        )?;
-    }
+    reg.register_single(
+        "non_skill_base_all_damage_%_to_gain_as_cold_fire_lightning",
+        ELEMENTS
+            .map(|to| gain(T::Player, TM::NONE, None, to, vec![]))
+            .into(),
+    )?;
     register_named_gains(reg)
 }
 
