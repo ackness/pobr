@@ -25,6 +25,10 @@ fn occupied<T>(sockets: &[(u32, Vec<T>)]) -> impl Iterator<Item = u32> {
 }
 
 impl<'a> Graph<'a> {
+    fn allocatable(n: &PassiveNodeRecord) -> bool {
+        n.is_notable || n.is_keystone || n.is_jewel_socket || !n.stats.is_empty()
+    }
+
     pub fn new(session: &'a Session, scope: TreeScope) -> Result<Self, String> {
         let pack = session.pack().ok_or("tree planning requires a game pack")?;
         // Packs with an official tree can also contain unplaced definitions
@@ -43,7 +47,10 @@ impl<'a> Graph<'a> {
                     && !n.id.starts_with("QuestFlagRewardPassive")
                     && !n.name.starts_with("[DNT")
                     && (n.ascendancy.is_none() || n.ascendancy.as_ref() == asc)
-                    && (scope.class_starts.contains(&n.graph_id) || !n.name.trim().is_empty())
+                    // Statless mastery markers can link several clusters in the client graph.
+                    // Keep real starts and ascendancy routing nodes out of this filter.
+                    && (scope.class_starts.contains(&n.graph_id)
+                        || (!n.name.trim().is_empty() && (n.ascendancy.is_some() || Self::allocatable(n))))
             })
             .map(|n| (n.graph_id, n))
             .collect();
@@ -78,6 +85,7 @@ impl<'a> Graph<'a> {
         let mut protected = scope.protected_ids;
         protected.extend(occupied(&build.socketed_jewels));
         protected.extend(occupied(&build.socketed_jewel_anoints));
+        protected.extend(build.radius_jewel_grants.iter().map(|g| g.0));
         Ok(Self {
             nodes,
             edges,
@@ -153,13 +161,8 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        paths.retain(|id, _| !allocated.contains(id) && self.allocatable(*id));
+        paths.retain(|id, _| !allocated.contains(id) && Self::allocatable(self.nodes[id]));
         paths
-    }
-
-    fn allocatable(&self, id: u32) -> bool {
-        let n = self.nodes[&id];
-        n.is_notable || n.is_keystone || n.is_jewel_socket || !n.stats.is_empty()
     }
 
     pub fn candidates(
@@ -240,7 +243,7 @@ impl<'a> Graph<'a> {
             let cut = &before - &kept;
             if cut.len() > limit
                 || !cut.is_disjoint(&self.protected)
-                || cut.iter().any(|&n| !self.allocatable(n))
+                || cut.iter().any(|n| !Self::allocatable(self.nodes[n]))
             {
                 continue;
             }
