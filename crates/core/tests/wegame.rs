@@ -110,6 +110,7 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
         imp.summary.main_skill
     );
     assert_eq!((imp.build.base_life, imp.build.base_mana), (1096., 390.));
+    assert_eq!(imp.build.base_evasion, 7.);
     assert!(imp.build.has_squire, "Summon Squire detected");
     assert_eq!(
         imp.build.skill_level,

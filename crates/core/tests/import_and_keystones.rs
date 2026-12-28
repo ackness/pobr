@@ -228,7 +228,8 @@ Implicits: 1
 
     let imp = import_xml(xml, &pack, &dec);
     let mut sess = Session::open_with_pack(imp.build, pack).unwrap();
-    let r = sess.eval(&[FireRes, MaxLife]);
+    let r = sess.eval(&[FireRes, MaxLife, Evasion]);
+    approx(r.metrics[&Evasion], 7.);
     // Count the rolled implicit once, with no extra resistance from the base item.
     approx(r.metrics[&FireRes], -36.0);
     let life_with_str = r.metrics[&MaxLife];
@@ -2022,6 +2023,7 @@ Implicits: 0
     assert!(sc.conditions.contains(&ConditionKey::BlockedRecently));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     for b in [&build, &reimported.build] {
+        approx(b.base_evasion, 7.);
         for flag in [
             ConditionKey::TriggeredSkillRecently,
             ConditionKey::UsedTravelSkillRecently,

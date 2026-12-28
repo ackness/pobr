@@ -134,6 +134,7 @@ impl BuildSpec {
             base_life,
             base_mana,
             base_pool_level: Some(level),
+            base_evasion: 7.,
             weapons: Vec::new(),
             skip_base_implicits: true,
             scenario: crate::ScenarioInput {

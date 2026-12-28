@@ -111,7 +111,7 @@ For Virtuous Barrier, `socketed_skills` lists the enabled active gems on this we
 
 ### Character and equipment
 
-Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.
+Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools. New and imported characters start with 7 base Evasion at every level. An explicit `base_evasion` already includes this amount.
 
 For native equipment, attach `provenance.augments.names` to one packet per item using the canonical socketable names. The engine counts each socket by `SoulCoreTypes.Id` and applies Bonded grants before gem levels. Explicit counts override automatic counts. Reimport older builds to recover socket sources.
 

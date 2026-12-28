@@ -120,6 +120,7 @@ describe("blank build, paper-slot mapping, formatters, and PoE2 item parser", ()
     const blank = createBlankBuild("Druid");
     expect(hasBuildContent(blank)).toBe(false);
     expect(blank.level).toBe(1);
+    expect(blank.base_evasion).toBe(7);
     expect(blank.equipped_bases).toEqual([]);
   });
 
