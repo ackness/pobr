@@ -67,7 +67,9 @@ For a trial change, open **Config → What-If Simulator**, stage an operation, a
 
 On an equipment or jewel card, hover over a term with a dotted underline, focus it with Tab or tap it to open the client definition. Press Escape to close it. Affinities show the required modifier tag and the bonus for each matching item count. Terms stay plain when the data pack has no definition or the imported text has more than one possible meaning.
 
-**Tree** shows the current class’s version of each passive. Search and press Enter or Shift+Enter to jump between matches. A click allocates the connected path or warns if the node is unreachable. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
+**Tree** shows the current class’s version of each passive. Select an ascendancy to open its board at the center of the tree. **Focus Ascendancy** returns to it. The free start anchors the first path and costs no point. Search and press Enter or Shift+Enter to jump between matches. A click allocates the connected path or warns if the node is unreachable. Shared paths are gold. Weapon sets keep their numbered badges and line patterns.
+
+In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
 
 When pasting equipment, keep the displayed armour, evasion, energy shield, block and Runic Ward totals. Each supplied total already includes local rolls. Changing the base, quality, runes or modifiers in the editor recalculates defences from the base. Quality increases armour, evasion, energy shield and Runic Ward. On PoB imports, matching catalyst and explicit modifier bonuses add before rounding each raw value. Only tagged prefixes and suffixes receive explicit bonuses. Plain clipboard rolls already include them.
 

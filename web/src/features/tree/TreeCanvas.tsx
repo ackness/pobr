@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { isSameTreePlane } from "../../engine/passiveGraph";
+import { ASC_RADIUS, CELL_SIZE, bounds, radii, treeLayout } from "./treeLayout";
 import type { JewelCircle } from "../../engine/jewelRadius";
 import type { TreePreview } from "./TreeOptimizer";
 import type { UiClass, UiPassiveNode } from "../../engine/types";
@@ -67,7 +67,6 @@ function resolveAscBackgroundKey(className?: string, ascId?: string) {
 
 interface TreeCanvasProps {
   visibleNodes: readonly UiPassiveNode[];
-  passiveById: ReadonlyMap<number, UiPassiveNode>;
   allocated: ReadonlySet<number>;
   paths?: Record<number, number[]>;
   hover: TreeHoverState | null;
@@ -89,43 +88,8 @@ interface TreeCanvasProps {
   onHoverChange: (hover: TreeHoverState | null) => void;
 }
 
-const CELL_SIZE = 450;
-
-const radii: Record<UiPassiveNode["kind"], number> = {
-  class_start: 84,
-  keystone: 64,
-  notable: 48,
-  ascendancy_start: 46,
-  jewel_socket: 44,
-  normal: 28,
-};
-
-function bounds(
-  nodes: readonly UiPassiveNode[],
-  asc?: { minX: number; minY: number; maxX: number; maxY: number } | null,
-) {
-  // Fit the ascendancy medallion alongside the allocated nodes.
-  let minX = asc ? asc.minX - 600 : Infinity;
-  let minY = asc ? asc.minY - 600 : Infinity;
-  let maxX = asc ? asc.maxX + 600 : -Infinity;
-  let maxY = asc ? asc.maxY + 600 : -Infinity;
-  for (const { x, y } of nodes) {
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
-  }
-  return {
-    minX, minY, maxX, maxY,
-    x: (minX + maxX) / 2,
-    y: (minY + maxY) / 2,
-    width: maxX - minX,
-    height: maxY - minY,
-  };
-}
-
 export function TreeCanvas({
-  visibleNodes, passiveById, allocated, paths, hover, hoverPath, attributeFor, searchMatches,
+  visibleNodes: nodes, allocated: spent, paths, hover, hoverPath, attributeFor, searchMatches,
   heatmap, preview, circles, comparison, weaponSetNodes, weaponViewMode,
   exclusiveOnly, filledSockets, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
 }: TreeCanvasProps) {
@@ -141,6 +105,15 @@ export function TreeCanvas({
   const dragRef = useRef<{ start: PointerEvent; camera: typeof camera; moved: boolean } | null>(null);
   const animation = useRef(0);
 
+  const graph = useMemo(() => treeLayout(nodes, activeAscId), [nodes, activeAscId]);
+  const { visibleNodes, passiveById, ascStart } = graph;
+  // Imports omit free starts. They still anchor allocated links and the first hover segment.
+  const allocated = useMemo(() => {
+    const ids = new Set(spent);
+    if (startNode != null) ids.add(startNode);
+    if (ascStart != null) ids.add(ascStart);
+    return ids;
+  }, [spent, startNode, ascStart]);
   const plannedSet = useMemo(() => new Set(preview?.added), [preview]);
   const refunded = useMemo(() => new Set(preview?.removed), [preview]);
 
@@ -155,31 +128,8 @@ export function TreeCanvas({
       }
     }
     for (const id of visibleOwner.keys()) visibleAllocated.add(id);
-    return { visibleOwner, visibleAllocated, dimShared: shared && visibleOwner.size > 0 };
+    return { visibleOwner, visibleAllocated };
   }, [allocated, weaponSetNodes, weaponViewMode, exclusiveOnly]);
-
-  const graph = useMemo(() => {
-    const edges: Array<[UiPassiveNode, UiPassiveNode]> = [];
-    const grid = new Map<string, UiPassiveNode[]>();
-    for (const n of visibleNodes) {
-      const key = `${Math.floor(n.x / CELL_SIZE)},${Math.floor(n.y / CELL_SIZE)}`;
-      const bucket = grid.get(key);
-      if (bucket) bucket.push(n);
-      else grid.set(key, [n]);
-
-      for (const id of n.out ?? []) {
-        if (id <= n.id) continue;
-        const target = passiveById.get(id);
-        if (target && isSameTreePlane(n, target, activeAscId)) edges.push([n, target]);
-      }
-    }
-    const ascendancy = visibleNodes.filter((n) => n.asc);
-    return {
-      edges, grid,
-      bounds: visibleNodes.length ? bounds(visibleNodes) : { x: 0, y: 0, width: 16000, height: 16000 },
-      ascBounds: ascendancy.length ? bounds(ascendancy) : null,
-    };
-  }, [visibleNodes, passiveById, activeAscId]);
 
   // Sample the starting view once so animation frames cannot restart their own transition.
   const moveCamera = useEffectEvent((x: number, y: number, scale = Math.max(camera.scale, 0.2)) => {
@@ -214,21 +164,20 @@ export function TreeCanvas({
     }
     let { x, y, width, height } = graph.bounds;
     let scale = Math.min(w / (width + 2200), h / (height + 2200));
-    if (cameraCmd.kind === "focusAsc" && graph.ascBounds) {
-      ({ x, y, width, height } = graph.ascBounds);
-      scale = Math.min(w / Math.max(1200, width + 900), h / Math.max(1200, height + 900), 0.26);
-    } else if (cameraCmd.kind === "fitBuild") {
+    if (cameraCmd.kind === "focusAsc" && ascStart != null) {
+      const room = Math.min(w - 40, h - 156);
+      return moveCamera(0, 0, Math.max(0.025, Math.min(0.38, room / (2 * ASC_RADIUS))));
+    }
+    if (cameraCmd.kind === "fitBuild") {
       const points = visibleNodes.filter((n) => allocated.has(n.id));
-      const start = startNode && passiveById.get(startNode);
-      if (!points.length && start) points.push(start);
       if (points.length) {
-        ({ x, y, width, height } = bounds(points, graph.ascBounds));
+        ({ x, y, width, height } = bounds(points, ascStart == null ? 0 : ASC_RADIUS));
         const padding = points.length === 1 ? 5200 : 2800;
         scale = Math.max(0.025, Math.min(w / (width + padding), h / (height + padding), 0.24));
       }
     }
     return moveCamera(x, y, scale);
-  }, [cameraCmd, graph, visibleNodes, allocated, passiveById, startNode, size, onHoverChange]);
+  }, [cameraCmd, graph, visibleNodes, allocated, passiveById, ascStart, size, onHoverChange]);
 
   const zoom = useEffectEvent((event: WheelEvent) => {
     if (!event.deltaY) return;
@@ -360,21 +309,18 @@ export function TreeCanvas({
     };
 
     const bgs = manifest?.tree?.backgrounds;
-    if (bgs) {
-      if (className) sprite(bgs[`class${className}:Class0`], 0, 0, 2550, 1240, 0.88);
-      sprite(bgs.MainCircle, 0, 0, 3100, undefined, 0.9);
-
-      const ascKey = resolveAscBackgroundKey(className, activeAscId);
-      if (graph.ascBounds && ascKey) {
-        const { x, y, width, height } = graph.ascBounds;
-        const radius = Math.max(1550, Math.max(width, height) * 0.62 * 1.25);
-        sprite(bgs[ascKey], x, y, radius * 2.12, radius, 0.85);
-        ctx.fillStyle = gradient(x, y, radius * 0.35, radius, "rgba(8, 10, 14, 0.14)", "rgba(8, 10, 14, 0.58)");
-        circle(x, y, radius);
-        ctx.fill();
-        stroke("rgba(216, 182, 111, 0.55)", minPixels(24, 2));
-      }
+    const ascKey = resolveAscBackgroundKey(className, activeAscId);
+    const portrait = ascKey && ascStart != null ? bgs?.[ascKey] : undefined;
+    if (portrait) {
+      sprite(portrait, 0, 0, ASC_RADIUS * 2.12, ASC_RADIUS, 0.82);
+      ctx.fillStyle = gradient(0, 0, 320, ASC_RADIUS, "rgba(8, 10, 14, 0.26)", "rgba(8, 10, 14, 0.58)");
+      circle(0, 0, ASC_RADIUS);
+      ctx.fill();
+      stroke("rgba(216, 182, 111, 0.72)", minPixels(12, 1.8));
+    } else if (className) {
+      sprite(bgs?.[`class${className}:Class0`], 0, 0, 2550, ASC_RADIUS, 0.88);
     }
+    sprite(bgs?.MainCircle, 0, 0, 3100, undefined, 0.9);
 
     const drawCircle = ({ center, radius, inner }: JewelCircle, hypothetical: boolean) => {
       circle(center.x, center.y, radius);
@@ -394,7 +340,7 @@ export function TreeCanvas({
     const dashes = WEAPON_SETS.map(({ dash }) => dash.map(([length, min]) => Math.max(length, min * invScale)));
 
     ctx.lineCap = "round";
-    const { visibleAllocated, visibleOwner, dimShared } = weaponView;
+    const { visibleAllocated, visibleOwner } = weaponView;
     for (const [a, b] of graph.edges) {
       if (outside(a, b)) continue;
 
@@ -412,6 +358,7 @@ export function TreeCanvas({
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
+      if (a.asc) stroke("rgba(8, 10, 14, 0.82)", minPixels(bothAllocated ? 21 : 12, bothAllocated ? 5 : 3.5));
       if (onHover) {
         stroke("#22d3ee", minPixels(17, 3.3), [Math.max(30, 7 * invScale), Math.max(18, 4.5 * invScale)]);
       } else if (bothAllocated && removing) {
@@ -421,10 +368,11 @@ export function TreeCanvas({
       } else if (bothAllocated && owner) {
         stroke(owner.color, minPixels(16, 3.1), dashes[owner.id - 1]);
       } else if (bothAllocated && !crossSet) {
-        if (dimShared) stroke("rgba(216, 182, 111, 0.34)", minPixels(9, 1.6));
-        else stroke("#d8b66f", minPixels(13, 2.5));
+        stroke("#e5c27b", minPixels(13, 2.65));
+      } else if (a.asc) {
+        stroke("#aca89e", minPixels(6, 1.5));
       } else {
-        stroke("rgba(126, 134, 152, 0.25)", minPixels(6, 1));
+        stroke("rgba(126, 134, 152, 0.31)", minPixels(6, 1));
       }
     }
 
@@ -494,7 +442,7 @@ export function TreeCanvas({
         : "#131519";
       fill(n, r, base);
 
-      const drewIcon = showIcons && n.icon && sprite(
+      const drewIcon = showIcons && n.kind !== "ascendancy_start" && n.icon && sprite(
         resolveTreeIcon(manifest, n.icon, isAlloc || isCan || isOnPlan),
         n.x, n.y, r * 1.8, r * 0.88,
       );
@@ -506,12 +454,16 @@ export function TreeCanvas({
 
       if (!drewFrame) {
         const color = ws ? ws.color
-          : isAlloc ? (dimShared ? "rgba(216, 182, 111, 0.45)" : "#d8b66f")
+          : isAlloc ? "#e5c27b"
           : isOnPlan ? "#38bdf8"
           : allocated.has(n.id) ? "rgba(120, 128, 145, 0.35)"
           : isCan ? "#9ba3b4"
           : "#3e424c";
         ring(n, r, color, ws || isAlloc || isOnPlan ? 9 : 5);
+      }
+
+      if (isAlloc && !ws && n.asc) {
+        ring(n, r, "#f5d485", minPixels(6, 1.5));
       }
 
       if (ws) {
@@ -563,6 +515,7 @@ export function TreeCanvas({
     filledSockets,
     className,
     activeAscId,
+    ascStart,
     camera,
   ]);
 

@@ -313,6 +313,7 @@ export function resolveTreeFrame(
         ? "CanAllocate"
         : "Unallocated";
   const keys: string[] = [];
+  if (kind === "ascendancy_start") keys.push("AscendancyStartNode");
   if (isAscendancy) {
     if (kind === "notable") keys.push(`AscendancyFrameNotable${suffix}`);
     else keys.push(`AscendancyFrameNormal${suffix}`);

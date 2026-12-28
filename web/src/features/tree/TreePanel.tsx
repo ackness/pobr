@@ -77,7 +77,7 @@ function readStoredTreeSideWidth(): number {
 export function TreePanel() {
   const { t } = useI18n();
   const {
-    build, catalog, evalReport, ascendancyName, setAscendancyName, setClassName,
+    build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
     localizePassive, localizeAscendancy, translateName, translateMod, displayPacks,
     vaultItems, jewelSocketItemIds, weaponSetNodes, setPassiveNodes, setAttributeChoice,
     planTree, previewWhatIf, notify,
@@ -154,11 +154,7 @@ export function TreePanel() {
   const treeCount = allocated.size - rewards.length;
 
   const classes = catalog?.raw.classes ?? [];
-  const activeClass = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase()) ?? classes[0];
-  const asc = ascendancyName.toLowerCase();
-  const activeAsc = asc ? activeClass?.ascendancies.find((a) =>
-    a.name.toLowerCase() === asc || a.id.toLowerCase() === asc,
-  ) : undefined;
+  const activeClass = selectedClass ?? classes[0];
   const activeAscId = activeAsc?.id;
   const classOption = ({ name, id = name }: { name: string; id?: string }) => (
     <option key={id} value={name}>{localizeAscendancy(id, name)}</option>
@@ -322,7 +318,6 @@ export function TreePanel() {
         {catalog ? (
           <TreeCanvas
             visibleNodes={visibleNodes}
-            passiveById={catalog.passiveById}
             allocated={allocated}
             paths={graph?.paths}
             hover={hover}
