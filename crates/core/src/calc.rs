@@ -626,7 +626,7 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate.unsupported,
     );
     let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial);
-    let (mut survival, mut snap, flasks) = survival::evaluate_survival(
+    let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
         build,
         &actors,
         initial,
@@ -683,7 +683,14 @@ pub(crate) fn evaluate_pipeline(
     // All debuffs are settled. Evaluate secondary hits before the main projectile path.
     for buff in &mut buffs {
         if let Some(row) = buff_stats.get_mut(&buff.id) {
-            controls |= buff.settle_hits(build, &actors, &snap, row, &mut resolved.coverage_gate);
+            controls |= buff.settle_hits(
+                build,
+                &actors,
+                &snap,
+                &mut flasks,
+                row,
+                &mut resolved.coverage_gate,
+            );
         }
     }
     buffs::warcry::empower(
@@ -715,6 +722,9 @@ pub(crate) fn evaluate_pipeline(
     }
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(ctx, build.can_hit(), &mut skill_use);
+    if let Some((id, _)) = &build.skill_level {
+        player.kill_charges(id, &mut flasks, &mut skill_use);
+    }
     snap.impact = player.impact(
         ctx,
         &build.scenario,
@@ -1251,6 +1261,15 @@ fn stage2_actor_inputs(
                         }
                     }
                     ModKey::RerollCritLoss => (1.0..=100.0).contains(&-slot_v(0)),
+                    ModKey::ItemChargesOnKill | ModKey::DelayedItemChargesOnKill => {
+                        is_src
+                            && to_p
+                            && !to_m
+                            && slot_v(0) > 0.
+                            && build.skill_level.is_some()
+                            && build.can_hit()
+                            && crate::resolve::has_ci(&build.active_skill_types, "Hit")
+                    }
                     ModKey::ExpendedCharmManaPct => {
                         !is_src
                             && (1.0..=100.0).contains(&slot_v(0))

@@ -119,6 +119,8 @@ An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, en
 
 The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
 
+Set `scenario.vars.expended_charm_slot` to an equipped charm slot (1–6) to test insufficient charges. A trigger paid with Mana uses `missing_mana_pct` before recovery. Each flask or charm's optional `kill_charges` maps the killing skill ID to the immediate and additional four-second grants from one kill, starting empty.
+
 ### Observed events and minions
 
 To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false,"arrow":"diamond"}`. The optional arrow requires Cadiro’s Gambit. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.

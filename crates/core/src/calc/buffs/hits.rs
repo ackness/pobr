@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 
 use super::{BuffInput, K, LocalBonuses, has_ci, skill_types_to_mask};
 use crate::calc::{
-    ActorInputs, BuildSpec, SettledWeapon, StatSnapshot, resolve_5elem_hit, weapon_context,
+    ActorInputs, BuildSpec, FlaskReport, SettledWeapon, StatSnapshot, resolve_5elem_hit,
+    weapon_context,
 };
 use crate::resolve::{UnsupLog, damage_row, is_no_dmg_set};
 use crate::{
@@ -114,11 +115,16 @@ impl BuffInput {
         build: &BuildSpec,
         actors: &ActorInputs,
         snap: &StatSnapshot,
+        flasks: &mut [FlaskReport],
         row: &mut BTreeMap<String, f64>,
         gate: &mut CoverageGate,
     ) -> T {
         let mut sources = T::NONE;
         let local = &self.local.mods;
+        // A per-kill reward is known even if the damage of this particular hit is not.
+        local
+            .view(TargetSel::Player, snap)
+            .kill_charges(&self.id, flasks, row);
         let mut applied = false;
         let mut reason = None;
         if let Some(Hit { tags, source }) = self.hit.take() {

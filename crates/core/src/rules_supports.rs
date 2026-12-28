@@ -197,6 +197,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
+        ("gain_X_flask_and_charm_charges_on_kill", K::ItemChargesOnKill, FLAT, TM::NONE),
+        ("gain_X_flask_and_charm_charges_after_4_seconds_after_on_kill", K::DelayedItemChargesOnKill, FLAT, TM::NONE),
         ("inflict_exposure_for_x_ms_on_ignite", K::ExposureDuration, MILLISECONDS, TM::IGNITE),
         ("inflict_exposure_for_x_ms_on_shock", K::ExposureDuration, MILLISECONDS, TM::SHOCK),
         ("support_apply_exposure_for_X_ms_on_freeze", K::ExposureDuration, MILLISECONDS, TM::FREEZE),

@@ -355,6 +355,9 @@ fn local_mod(
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost),
             (K::BannerExposure, M::Base) => has("Banner"),
+            (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => {
+                has("Hit") && value > 0.
+            }
             (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
             (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
             (

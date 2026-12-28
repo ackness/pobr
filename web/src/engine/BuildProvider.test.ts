@@ -419,6 +419,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
       base_index: 1, base_id: "Charm", trigger: "freeze", triggered: true,
       max_charges: 40, charges_used: 40, uses_from_full: 1, charges_per_minute: 0,
       charge_gain_mult: 120, duration_seconds: 3, life: 0, mana: 0, instant_pct: 0,
+      kill_charges: { Buff: [6.25, 12.5] },
     }],
     source_stats: {
       "linked_support:0:SupportTest": [
@@ -475,7 +476,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     linked_support_levels: [["SupportTest", 3]],
   });
   expect(tabs.a.evalReport?.metrics.combined_dps).toBe(123.75);
-  for (const text of ["7.21", "145%", "120%", "58%", "31%", en["charm.freeze"]]) {
+  for (const text of ["7.21", "145%", "120%", "58%", "31%", "6.25", "12.5", en["charm.freeze"]]) {
     expect(app.container.textContent).toContain(text);
   }
   await edit(tabs.a.undo);

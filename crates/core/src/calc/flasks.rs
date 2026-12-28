@@ -40,6 +40,9 @@ pub struct FlaskReport {
     pub triggered: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_use: BTreeMap<String, f64>,
+    /// Immediate and additional four-second grant, by killing skill.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kill_charges: BTreeMap<String, [f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub continuous: BTreeMap<String, f64>,
 }
@@ -55,6 +58,29 @@ pub(super) struct Uses {
 }
 
 impl ModView<'_> {
+    pub(super) fn kill_charges(
+        self,
+        skill: &str,
+        flasks: &mut [FlaskReport],
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        let now = self.base(K::ItemChargesOnKill, T::NONE);
+        let later = self.base(K::DelayedItemChargesOnKill, T::NONE);
+        if now == 0. && later == 0. {
+            return;
+        }
+        row.insert("base_charges_on_kill".into(), now);
+        row.insert("base_charges_after_4s".into(), later);
+        // One kill from empty, with no spending between the two grants.
+        for item in flasks {
+            let gain = (item.charge_gain_mult / 100.).max(0.);
+            let cap = f64::from(item.max_charges);
+            let initial = (now * gain).min(cap);
+            item.kill_charges
+                .insert(skill.into(), [initial, (later * gain).min(cap - initial)]);
+        }
+    }
+
     pub(crate) fn flask_recovery(self, tags: T) -> f64 {
         let mana = tags == T::FLASK | T::MANA;
         let regen = if mana && self.flag(FlagId::ManaRegenToManaFlask, T::NONE) {
@@ -443,6 +469,7 @@ impl Equipped<'_> {
             charge_gain_mult: gain * 100.0,
             charges_per_minute,
             on_use,
+            kill_charges: BTreeMap::new(),
             continuous,
             life: if blocked { 0. } else { life },
             mana,

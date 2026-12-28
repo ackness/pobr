@@ -233,6 +233,7 @@ export interface FlaskReport {
   trigger: CharmEvent | null;
   triggered: boolean;
   on_use?: Record<string, number>;
+  kill_charges?: Record<string, [onKill: number, afterFourSeconds: number]>;
   continuous?: Record<string, number>;
 }
 

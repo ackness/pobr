@@ -2752,6 +2752,75 @@ Implicits: 0
 }
 
 #[test]
+fn bounty_pays_each_item_once_for_the_skill_that_killed() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let charm = "Rarity: NORMAL\nThawing Charm\nImplicits: 1\nUsed when you become Frozen";
+    let life = item_roll("NORMAL", &["Ultimate Life Flask"], &[]);
+    let mana = item_roll("NORMAL", &["Ultimate Mana Flask"], &[]);
+    let second = format!("{charm}\n20% increased Charges gained");
+    let items = item_set_xml(
+        &[&life, &mana, charm, &second],
+        &equipped_slots(&[
+            ("Flask 1", 1),
+            ("Flask 2", 2),
+            ("Charm 1", 3),
+            ("Charm 2", 4),
+        ]),
+    );
+    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let (main, linked, other) = (
+        "LightningBoltPlayer",
+        "HeraldOfBloodPlayer",
+        "HeraldOfChayulaPlayer",
+    );
+    let support = "SupportBountyPlayer";
+    b.skill_level = Some(level_20(main));
+    b.active_buffs = [linked, other].map(level_20).into();
+    b.active_buff_supports = buff_links(&[(linked, support)]);
+    b.packets.push(passive_pkt(
+        "gain",
+        &[
+            ("life_flask_charges_gained_+%", 20.),
+            ("charm_charges_gained_+%", 30.),
+        ],
+    ));
+    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[CombinedDps]);
+    let missing = eval(&b);
+    assert_reason(&missing, "missing_scenario_input:enemy_blood_loss");
+    approx(missing.buff_stats[linked]["base_charges_on_kill"], 5.);
+    assert!(!missing.skill_use.contains_key("base_charges_on_kill"));
+    assert!(!missing.buff_stats[other].contains_key("base_charges_on_kill"));
+    set_var(&mut b, ScenarioVar::EnemyBloodLoss, 80.);
+    set_var(&mut b, ScenarioVar::ConsumedDecay, 50.);
+    let report = eval(&b);
+    assert_complete(&report);
+    assert_eq!(report.flasks.len(), 4);
+    for (f, gain) in report.flasks.iter().zip([1.2, 1., 1.3, 1.5]) {
+        let [now, later] = f.kill_charges[linked];
+        approx(now, 5. * gain);
+        approx(later, 10. * gain);
+        assert_eq!(f.kill_charges.len(), 1);
+        approx(f.charges_per_minute, 0.);
+    }
+    b.active_buff_supports.clear();
+    link_main_support(&mut b, support);
+    add_stat(&mut b, "cap", "charm_charges_gained_+%", 500.);
+    let direct = eval(&b);
+    assert_complete(&direct);
+    approx(direct.metrics[&CombinedDps], report.metrics[&CombinedDps]);
+    approx(direct.skill_use["base_charges_after_4s"], 10.);
+    for f in &direct.flasks {
+        assert!(!f.kill_charges.contains_key(linked));
+        if f.charm_slot.is_some() {
+            let [now, later] = f.kill_charges[main];
+            approx(now + later, f64::from(f.max_charges));
+        }
+    }
+}
+
+#[test]
 fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
     use pobr_core::{CharmEvent, ScenarioVar as V};
     let Some((pack, dec)) = load_pack() else {
