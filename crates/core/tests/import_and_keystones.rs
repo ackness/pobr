@@ -1893,6 +1893,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         ("LightningBoltPlayer", "non_support_linked_skill"),
         ("SupportAtzirisCommunionPlayer", "unmodeled_buff_support"),
         ("SupportAddedChaosDamagePlayer", "unmodeled_buff_support"),
+        ("SupportVoranasSiege", "unmodeled_buff_support"),
     ] {
         let report = session.eval_patched(
             &[BuildPatch::LinkSupport {
@@ -4179,17 +4180,28 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
         (ice, "SupportFreezePlayer"),
         (storm, "SupportAddedColdDamagePlayer"),
         (storm, "SupportElectrocutePlayer"),
+        (storm, "SupportVoranasSiege"),
         (frost, "SupportAddedColdDamagePlayer"),
         (frost, "SupportLastingFrostPlayer"),
     ]);
     let r = checked(run(b.clone()));
     assert_eq!(r.metrics, first.metrics);
+    let mult = "supported_elemental_hit_mult";
+    let hit = "main_hand_avg_hit";
+    approx(r.buff_stats[storm][mult], 50.);
+    let mut isolated = b.clone();
+    activate(&mut isolated, ConditionKey::EnemyIsolated);
+    let isolated = checked(run(isolated));
+    let row = &isolated.buff_stats[storm];
+    approx(row[mult], 62.5);
+    approx(row[hit], r.buff_stats[storm][hit] * 1.25);
+    assert_eq!(isolated.buff_stats[ice], r.buff_stats[ice]);
+    assert_eq!(isolated.metrics, r.metrics);
     link_main_support(&mut b, "SupportAddedFireDamagePlayer");
     let main = checked(run(b));
     assert_ne!(main.metrics, r.metrics);
     assert_eq!(main.buff_stats, r.buff_stats);
     approx(r.metrics[&FreezeBuildup], 100.);
-    let hit = "main_hand_avg_hit";
     approx(first.buff_stats[ice][hit], 7.5 * 2.86 * 0.8);
     assert_buff_stats(
         &r,

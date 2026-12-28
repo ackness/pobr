@@ -1178,8 +1178,10 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
         approx(r.buff_stats["WarBannerPlayer"]["banner_exposure_pct"], 20.);
         let ash = &r.buff_stats[herald];
         approx(ash["overkill_threshold_pct"], 20.);
+        approx(ash["supported_elemental_hit_mult"], 60.);
         approx(ash[burn], 54. * 0.2 * 2.5 * 1.3 * hit / 100.);
         approx(ash["ignite_duration_seconds"], 5. / 1.3);
+        assert_unsupported_stats(&r, &["support_ignition_chance_to_ignite_+%_final"]);
     }
     let mut armoured = b.clone();
     add_stat(&mut b, "nearby", "enemies_in_presence_have_exposure", 1.);
