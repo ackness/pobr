@@ -586,6 +586,33 @@ fn avoiding_stuns_does_not_change_the_damage_threshold() {
 }
 
 #[test]
+fn flat_hit_adjustments_follow_the_mitigated_type_and_hit_kind() {
+    let Some(pack) = load_pack() else { return };
+    let taken = [
+        ("base_cold_damage_resistance_%", 50.),
+        ("damage_taken_+%", 25.),
+        ("physical_attack_damage_taken_+", -5.),
+        ("physical_ranged_attack_damage_taken_+", -10.),
+    ];
+    let mut b = passive_build("taken", &taken);
+    b.base_mana = 1000.;
+    b.active_buffs.push(common::level_20("SirensScalesPlayer"));
+    b.scenario.enemy_hit_damage = Some([300., 0., 400., 0., 0.]);
+    // The buff removes 61 from each eligible channel. Cold resistance applies first.
+    for (projectile, extra) in [(false, 0.), (true, 15.)] {
+        let hit = with_condition(&b, ConditionKey::IncomingProjectileAttack, projectile);
+        let expected = [
+            (Ehp, 700_000. / ((239. - extra + 139.) * 1.25)),
+            (PhysMaxHit, 861. + extra),
+            (ColdMaxHit, 1722.),
+            (FireMaxHit, 800.),
+            (ManaRegen, 40. - 1023. / 60.),
+        ];
+        assert_pack_values(&pack, hit, expected);
+    }
+}
+
+#[test]
 fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
     use pobr_core::ScenarioVar::IncomingCritBonus;
     let armour_mods = [

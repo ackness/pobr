@@ -72,6 +72,7 @@ impl crate::ScenarioInput {
                 "generate_x_charges_for_any_flask_per_minute"
             }
             _ if id.starts_with("gem_barrier_")
+                || crate::rules_damage::flat_taken(id).is_some()
                 || is_visual_stat(id)
                 || DIRECT_BUFF_STATS.split('|').any(|k| k == id) =>
             {

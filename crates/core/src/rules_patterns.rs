@@ -532,6 +532,9 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
     use crate::rules_items::{MORE, PERCENT};
     use {ModKey as K, TagMask as TM, TargetSel as T};
+    if let Some(req) = crate::rules_damage::flat_taken(stat_id) {
+        return Some(vec![m(T::Player, K::DamageTaken, FLAT, req)]);
+    }
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
     const TAILS: &[(&str, K, (AggMode, UnitKind), TM)] = &[

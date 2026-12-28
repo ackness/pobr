@@ -15,6 +15,18 @@ pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
 
 pub(crate) const ELEMENTS: [D; 3] = [D::Fire, D::Cold, D::Lightning];
 
+pub(crate) fn flat_taken(id: &str) -> Option<TM> {
+    let stem = id.strip_suffix("_damage_taken_+")?.trim_prefix("skill_");
+    let (element, scope) = stem.split_once('_').unwrap_or((stem, ""));
+    let tags = match scope {
+        "" => TM::NONE,
+        "attack" => TM::ATTACK,
+        "ranged_attack" => TM::PROJECTILE | TM::ATTACK,
+        _ => return None,
+    };
+    Some(TM::element_req(D::from_name(element)?) | tags)
+}
+
 /// A prohibition targets the ailment itself. A source exclusion only filters hit damage.
 pub(crate) fn contribution(id: &str) -> Option<Vec<EffectOp>> {
     if let Some(list) = id.trim_prefix("active_skill_").strip_prefix("never_") {

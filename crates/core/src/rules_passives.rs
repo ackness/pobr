@@ -213,7 +213,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("hits_ignore_enemy_monster_physical_damage_reduction_%_chance", K::IgnorePhysDrChance, PERCENT, TM::PHYS),
         ("elemental_damage_reduction_%_from_evasion_rating", K::ChaosDrFromEvasion, PERCENT, TM::ELEM),
         ("chronomancer_damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE),
-        ("physical_attack_damage_taken_+", K::DamageTaken, FLAT, TM::PHYS),
         ("local_spirit", K::Spirit, FLAT, TM::NONE),
         ("skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK),
         ("energy_shield_from_helmet_+%", K::SlotEsPct, PERCENT, TM::HELMET),

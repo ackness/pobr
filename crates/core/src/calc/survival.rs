@@ -58,13 +58,12 @@ fn phys_dr_with_overwhelm(armour: f64, hit: f64, base_pdr_pct: f64, ovw_pct: f64
     (capped - (ovw_pct / 100.0).clamp(0.0, 1.0)).max(0.0)
 }
 
-fn solve_armoured_max_hit(pool: f64, arm: f64, bp_pct: f64, ovw_pct: f64, dt_mult: f64) -> f64 {
-    if pool <= 0.0 {
+fn solve_armoured_max_hit(pe: f64, arm: f64, bp_pct: f64, ovw_pct: f64) -> f64 {
+    if pe <= 0.0 {
         return 0.0;
     }
     let bp = (bp_pct / 100.0).clamp(0.0, PDR_CAP);
     let ovw = (ovw_pct / 100.0).clamp(0.0, 1.0);
-    let pe = pool / dt_mult.max(1e-9);
     if arm <= 0.0 {
         return pe / (1.0 - (bp - ovw).max(0.0));
     }
@@ -524,10 +523,10 @@ pub(super) fn evaluate_survival(
         resists[2] = 0.;
     }
 
-    let [dt_mult, fire, cold, lightning, chaos] =
-        D::ALL.map(|dt| v.incoming_mult(TM::damage_ctx(dt)).max(1e-9));
-    let elem_taken = [fire, cold, lightning, chaos];
-    let flat_phys_taken = v.base(K::DamageTaken, TM::PHYS);
+    let taken = D::ALL.map(|dt| {
+        let ctx = TM::damage_ctx(dt) | incoming_tags;
+        (v.base(K::DamageTaken, ctx), v.incoming_mult(ctx).max(1e-9))
+    });
     let base_pdr = v.eval(K::PhysDamageReduction, none, 0.0);
     let mom_frac = if has_mom {
         1.0
@@ -661,13 +660,17 @@ pub(super) fn evaluate_survival(
         } else {
             1.
         };
-        let pm = if p > 0. {
-            (phys * dt_mult + flat_phys_taken).max(0.)
-        } else {
-            0.
+        // A flat adjustment applies to its own post-mitigation channel before multipliers.
+        let adjust = |i: usize, amount: f64| {
+            let (flat, factor) = taken[i];
+            if dmg[i] > 0. {
+                (amount + flat).max(0.) * factor
+            } else {
+                0.
+            }
         };
-        let em: f64 = (0..3).map(|i| other[i] * elem_taken[i]).sum();
-        ((pm + em) * mult, other[3] * elem_taken[3] * mult)
+        let elem: f64 = (0..3).map(|i| adjust(i + 1, other[i])).sum();
+        ((adjust(0, phys) + elem) * mult, adjust(4, other[3]) * mult)
     };
     let drain_ratio = |t: f64, p: f64| {
         if t <= 0.0 {
@@ -687,25 +690,21 @@ pub(super) fn evaluate_survival(
         let dt = types.next().unwrap_or(dt);
         if small_hit == 1. && types.next().is_none() {
             let i = dt.idx();
-            if i == 0 {
-                return solve_armoured_max_hit(
-                    (full_pool - flat_phys_taken).max(0.),
-                    phys_arm,
-                    base_pdr,
-                    ovw,
-                    dt_mult,
-                ) / damage[i].max(1e-9);
-            }
+            let (flat, factor) = taken[i];
             let pool = if dt == D::Chaos {
                 chaos_pool
             } else {
                 full_pool
             };
-            let j = i - 1;
-            let rt = (1. - resists[j] / 100.).max(1e-9);
-            let arm = from_armour[j] + from_evasion[j];
-            return solve_armoured_max_hit(pool, arm, 0., 0., elem_taken[j])
-                / (rt * damage[i].max(1e-9));
+            let budget = pool / factor - flat;
+            let hit = if i == 0 {
+                solve_armoured_max_hit(budget, phys_arm, base_pdr, ovw)
+            } else {
+                let j = i - 1;
+                let arm = from_armour[j] + from_evasion[j];
+                solve_armoured_max_hit(budget, arm, 0., 0.) / (1. - resists[j] / 100.).max(1e-9)
+            };
+            return hit / damage[i].max(1e-9);
         }
         let drain = |h: f64| {
             let (nc, ch) = split_hit(damage.map(|v| v * h), 1.);
