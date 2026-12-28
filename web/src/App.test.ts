@@ -33,6 +33,7 @@ if (isMainThread) {
   const withBuild = workerData === "live stats and retry";
   const links = workerData === "scenario links" ? [
     ["calcs.tabCoverage", "stolen_mods"], ["calcs.attribution", "missing_life_pct"],
+    ["calcs.tabCoverage", "conflux_element"],
   ] as const : null;
   const invalid = ["", "unknown", "stolen_mods&value=1", 'missing_life_pct"]'].map(missing);
   const unsupported = links ? [
@@ -175,10 +176,10 @@ if (isMainThread) {
         await clickMain(`${en["calcs.filterLive"]} (1)`);
         expect(queryAll("main tbody tr")).toHaveLength(1);
         expect(document.querySelector('main a[href^="#/config"]')).toBeNull();
-        await clickMain(`${en["calcs.filterInput"]} (${invalid.length + 2})`);
+        await clickMain(`${en["calcs.filterInput"]} (${invalid.length + links.length})`);
       }
       for (const reason of invalid) expect(find("main").textContent).toContain(reason);
-      expect(queryAll('main a[href^="#/config"]')).toHaveLength(2);
+      expect(queryAll('main a[href^="#/config"]')).toHaveLength(links.length);
       const href = `#/config?field=${field}`;
       const link = find(`main a[href="${href}"]`);
       expect(link.textContent).toContain(en[`var.${field}`]);

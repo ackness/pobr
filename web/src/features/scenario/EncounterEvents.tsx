@@ -35,10 +35,10 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
         </NativeSelect>
       </label>
     )}
-    {(sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
+    {(needs("conflux_element") || sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
       <label className="flex items-center gap-3 text-xs text-fg">
-        {localizeSkill(conflux)}
-        <NativeSelect size="sm" value={sc.vars?.conflux_element ?? ""}
+        {localizeSkill(conflux)} · {t("var.conflux_element")}
+        <NativeSelect size="sm" ref={focus("conflux_element")} value={sc.vars?.conflux_element ?? ""}
           onValueChange={(value) => setScenarioVar("conflux_element", Number(value) || undefined)}>
           <option value="">{t("scenario.unknownDrops")}</option>
           {(["scenario.meanBonus", "damage.light", "damage.cold", "damage.fire"] as const).map((label, i) =>

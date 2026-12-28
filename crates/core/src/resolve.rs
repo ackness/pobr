@@ -44,10 +44,12 @@ fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
     }
 }
 
+const CONFLUX_DAMAGE: &str = "skill_elemental_conflux_active_element_damage_+%_final";
+
 impl crate::ScenarioInput {
     fn buff_slot(&self, id: &str, mut value: f64) -> Option<StatSlot> {
         let stat = match id {
-            "skill_elemental_conflux_active_element_damage_+%_final" => {
+            CONFLUX_DAMAGE => {
                 match self.vars.get(&crate::ScenarioVar::ConfluxElement)? {
                     1. => {
                         // Only average the modifier for an explicitly requested uniform cycle.
@@ -2791,6 +2793,13 @@ impl<'a> ResolveCtx<'a> {
                     slots.extend(grants.iter().map(|&dst| global_slot(dst, sc)));
                 } else if let Some(slot) = target.buff_slot(sid, val) {
                     slots.push(slot);
+                } else if sid == CONFLUX_DAMAGE {
+                    let reason = if target.vars.contains_key(&V::ConfluxElement) {
+                        "invalid_event_input".into()
+                    } else {
+                        V::ConfluxElement.missing()
+                    };
+                    u.log(inst.clone(), sid, val, reason);
                 } else if matches!(
                     sid,
                     "secondary_minimum_base_fire_damage" | "secondary_maximum_base_fire_damage"

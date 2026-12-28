@@ -1136,10 +1136,17 @@ Allocates MissingNotable",
     let xml_conflux = witch_skills(&[&named_bolt, &named_gem("Elemental Conflux", conflux_id, 20)]);
     let conflux = import(&xml_conflux);
     assert!(conflux.active_buffs.contains(&level_20(conflux_id)));
-    let rep = eval_dps(conflux);
+    let rep = eval_dps(conflux.clone());
     assert_rejected_stat(
         &rep,
-        "unmodeled_buff_stat",
+        "missing_scenario_input:conflux_element",
+        "skill_elemental_conflux_active_element_damage_+%_final",
+    );
+    let mut invalid = conflux;
+    set_var(&mut invalid, ScenarioVar::ConfluxElement, 5.);
+    assert_rejected_stat(
+        &eval_dps(invalid),
+        "invalid_event_input",
         "skill_elemental_conflux_active_element_damage_+%_final",
     );
 
