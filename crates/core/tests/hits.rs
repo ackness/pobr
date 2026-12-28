@@ -3097,8 +3097,7 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
     assert!(sustained.metrics[&IgniteChance] > single.metrics[&IgniteChance] * 5.0);
     assert!(sustained.metrics[&IgniteDps] > single.metrics[&IgniteDps] * 10.0);
 
-    // 2. Beidat's Gaze/Will/Hand + Pain Attunement (requires BOTH OnLowLife AND BeenHitRecently)
-    //    + Chaos Inoculation automatically implies OnFullLife.
+    // 2. The qualifying hit must occur on Low Life. The bonus survives recovery.
     let mut pa = physical_with(
         100.0,
         "beidat_pa",
@@ -3110,17 +3109,50 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
     );
     pa.base_life = 1200.0;
     pa.base_mana = 100.0;
-    let eval_pa = |build| eval_build(build, &[MaxMana, Spirit, MainHandAvgHit]);
-    let pa00 = eval_pa(pa.clone());
-    activate(&mut pa, ConditionKey::OnLowLife);
-    let pa10 = eval_pa(pa.clone());
-    activate(&mut pa, ConditionKey::BeenHitRecently);
-    let pa11 = checked(eval_pa(pa));
-    approx(pa00.metrics[&MaxMana], 300.0); // 100 + floor(1200/6)
-    approx(pa00.metrics[&Spirit], 48.0); // floor(1200/25)
-    approx(pa00.metrics[&MainHandAvgHit], 100.0);
-    approx(pa10.metrics[&MainHandAvgHit], 100.0);
-    approx(pa11.metrics[&MainHandAvgHit], 120.0);
+    assert_metrics(
+        pa.clone(),
+        [
+            (MaxMana, 300.),
+            (Spirit, 48.),
+            (MainHandAvgHit, 100.),
+            (CritDamageReduction, -50.),
+        ],
+    );
+    let mut low = pa.clone();
+    activate(&mut low, ConditionKey::OnLowLife);
+    assert_hit(low.clone(), 100.);
+    activate(&mut low, ConditionKey::BeenHitRecently);
+    assert_hit(low, 100.);
+    pa.packets.push(passive_pkt(
+        "hit",
+        &[
+            ("unique_gain_onslaught_when_hit_duration_ms", 3000.),
+            ("base_self_critical_strike_multiplier_-%", 50.),
+            ("intimidate_enemies_for_X_seconds_when_they_hit_you", 4.),
+        ],
+    ));
+    use ScenarioVar::{
+        SecondsSinceEnemyHitOnLowLife as LowHit, SecondsSinceEnemyHitYou, SecondsSinceHitTaken,
+    };
+    for (event, time, hit, aps) in [
+        (SecondsSinceHitTaken, 0., 100., 1.2),
+        (SecondsSinceEnemyHitYou, 0., 110., 1.2),
+        (LowHit, 0., 120., 1.2),
+        (LowHit, 3., 120., 1.),
+        (LowHit, 7.99, 120., 1.),
+        (LowHit, 8., 100., 1.),
+    ] {
+        let mut b = pa.clone();
+        set_var(&mut b, event, time);
+        assert_metrics(
+            b,
+            [
+                (MainHandAvgHit, hit),
+                (MainHandAps, aps),
+                (CritDamageReduction, 25.),
+            ],
+        );
+    }
 
     let ci = physical_with(
         100.0,

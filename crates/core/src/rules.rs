@@ -478,6 +478,8 @@ pub enum ScenarioVar {
     SecondsSincePowerChargeGained,
     SecondsSinceMaxRageCharge,
     SecondsSinceEnemyHitYou,
+    SecondsSinceHitTaken,
+    SecondsSinceEnemyHitOnLowLife,
     SecondsSinceKill,
     SecondsSinceBoostedKill,
     SecondsSinceLongSprint,
@@ -1240,6 +1242,9 @@ impl ModKey {
             TargetSel::Shade => crate::rules_items::SHADE_RULES
                 .iter()
                 .any(|&(_, k, (m, _), tag)| (self, mode, req) == (k, m, tag)),
+            TargetSel::Enemy if self == Self::CritMult => {
+                req == TagMask::NONE && matches!(mode, AggMode::Inc | AggMode::More)
+            }
             TargetSel::Enemy => matches!(
                 self,
                 Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist | Self::EnemyExpiry

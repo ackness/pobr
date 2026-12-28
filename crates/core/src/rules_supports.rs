@@ -93,7 +93,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ])?;
     #[rustfmt::skip]
     let windows = [
-        ("unique_gain_onslaught_when_hit_duration_ms", T::Player, F::GrantOnslaught, U::Milliseconds, TM::NONE, V::SecondsSinceEnemyHitYou),
+        ("unique_gain_onslaught_when_hit_duration_ms", T::Player, F::GrantOnslaught, U::Milliseconds, TM::NONE, V::SecondsSinceHitTaken),
         ("onslaught_buff_duration_on_kill_ms", T::Player, F::GrantOnslaught, U::Milliseconds, TM::NONE, V::SecondsSinceKill),
         ("boosted_skills_grant_onslaught_on_killing_blow_for_x_ms", T::Player, F::GrantOnslaught, U::Milliseconds, TM::NONE, V::SecondsSinceBoostedKill),
         ("gain_onslaught_for_x_seconds_when_your_marks_activate", T::Player, F::GrantOnslaught, U::Flat, TM::NONE, V::SecondsSinceMarkActivation),

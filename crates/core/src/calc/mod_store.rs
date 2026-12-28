@@ -87,6 +87,7 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
         (V::SecondsSinceCrit, C::CritRecently),
         (V::SecondsSinceBlock, C::BlockedRecently),
         (V::SecondsSinceKill, C::KilledRecently),
+        (V::SecondsSinceHitTaken, C::BeenHitRecently),
         (V::SecondsSinceCorpseConsumed, C::ConsumedCorpseRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitEnemyRecently),
@@ -325,6 +326,9 @@ impl StatSnapshot {
                 .into_iter()
                 .any(active),
                 V::SecondsSinceBlock => active(V::SecondsSinceRaisedShieldBlock),
+                V::SecondsSinceHitTaken => {
+                    active(V::SecondsSinceEnemyHitYou) || active(V::SecondsSinceEnemyHitOnLowLife)
+                }
                 _ => false,
             }
     }
@@ -393,6 +397,7 @@ impl StatSnapshot {
                 .any(|&v| self.has_cond(C::Within(v, t))),
             C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
             C::BeenHitRecently => has(cond) || has(C::LostGhostShroudRecently),
+            C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
             C::HitEnemyRecently => {
                 has(cond) || has(C::MeleeHitRecently) || self.var(V::HitsDealtRecently) >= 1.
             }
@@ -898,7 +903,9 @@ impl<'a> ModView<'a> {
         if self.flag(FlagId::NoExtraCritDamageTaken, TagMask::NONE) {
             return 0.;
         }
-        (1. - self.base(ModKey::CritDamageReduction, TagMask::NONE) / 100.).max(0.)
+        let reduction = self.base(ModKey::CritDamageReduction, TagMask::NONE);
+        self.for_target(TargetSel::Enemy)
+            .mult_with_inc(ModKey::CritMult, TagMask::NONE, -reduction)
     }
 
     pub(super) fn defence_armour(self, ctx: TagMask, gate: &mut crate::CoverageGate) -> (f64, f64) {

@@ -276,6 +276,8 @@ const variables = {
     "该敌人上次击中你后（秒）",
     "該敵人上次擊中你後（秒）",
   ],
+  seconds_since_hit_taken: ["Since any hit taken (s)", "距上次受到击中（秒）", "距上次受到擊中（秒）"],
+  seconds_since_enemy_hit_on_low_life: ["Since an enemy hit you on Low Life (s)", "低血时被敌人击中后经过的秒数", "低血時被敵人擊中後經過的秒數"],
   seconds_since_kill: ["Seconds since a kill", "击杀后经过的秒数", "擊殺後經過的秒數"],
   seconds_since_boosted_kill: ["Since a killing blow with a Boosted skill (s)", "距上次用受加持技能击杀（秒）", "距上次用受強化技能擊殺（秒）"],
   seconds_since_long_sprint: ["Seconds since ending a sprint of at least 4 s", "冲刺至少 4 秒并结束后经过的秒数", "衝刺至少 4 秒並結束後經過的秒數"],

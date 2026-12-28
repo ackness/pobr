@@ -840,12 +840,25 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         ("charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect", K::EnemyUnluckyDamageChance, PERCENT, TM::CHARM, 100., vec![Tag::Cond(C::CharmActive, false)]),
         ("blind_reflected_to_self", K::Accuracy, MORE, TM::NONE, -20., vec![Tag::Cond(C::EnemyBlinded, false)]),
         ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, PERCENT, TM::NONE, 15., vec![Tag::Cond(C::EnemyCursedByYou, false)]),
-        ("keystone_pain_attunement", K::Damage, MORE, TM::NONE, 20., vec![Tag::Cond(C::OnLowLife, false), Tag::Cond(C::BeenHitRecently, false)]),
         ("gain_accuracy_rating_equal_to_intelligence", K::Accuracy, FLAT, TM::NONE, 1., vec![per(SR::Intelligence, 1.)]),
     ];
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
+    let hit = C::Within(V::SecondsSinceEnemyHitOnLowLife, 8);
+    reg.register_single(
+        "keystone_pain_attunement",
+        vec![
+            mt(
+                T::Player,
+                K::Damage,
+                MORE,
+                TM::NONE,
+                vec![hit.into(), Tag::Scale(20.)],
+            ),
+            mt(T::Enemy, K::CritMult, MORE, TM::NONE, vec![Tag::Scale(50.)]),
+        ],
+    )?;
     let skill = reservation::SCOPES
         .map(|(scope, tag)| (format!("reservation_efficiency_+%_of_{scope}_skills"), tag));
     let resources = [
