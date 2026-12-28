@@ -16,3 +16,7 @@
 
 /version.json
   Cache-Control: no-store
+
+/install-cli.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: no-cache

@@ -46,28 +46,34 @@ def git(*args):
     return subprocess.check_output(["git", "-C", ".", *args], text=True).strip()
 
 
-def eligible(tag, sha):
+def check_tag(tag, sha):
     require(tag == "v" + version() and sha == git("rev-parse", "HEAD"), "Release identity mismatch")
     ref = "refs/tags/" + tag
-    remote = {name: oid for oid, name in (line.split() for line in git("ls-remote", "--tags", "origin", "v*").splitlines())}
+    refs = git("ls-remote", "--tags", "origin", ref, ref + "^{}")
+    remote = {name: oid for oid, name in (line.split() for line in refs.splitlines())}
     require(remote.get(ref) == git("rev-parse", ref) and remote.get(ref + "^{}") == sha,
             "Release tag is missing, lightweight or moved")
     git("merge-base", "--is-ancestor", sha, "origin/master")
-    versions = {tuple(map(int, m.groups())): name for name in remote
-                if (m := re.fullmatch("refs/tags/" + STABLE, name))}
-    return bool(versions) and versions[max(versions)] == ref
+
+
+def check_deployment():
+    branch = "refs/heads/master"
+    require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == branch,
+            "Only a manual Release from master can deploy the website")
+    sha = git("rev-parse", "HEAD")
+    require(sha == os.environ.get("GITHUB_SHA") and git("ls-remote", "--refs", "origin", branch) == f"{sha}\t{branch}",
+            "master has changed. Start a new Release from the current commit")
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
         case ["version"]:
             print(version())
-        case ["tag" | "deploy" as mode]:
+        case ["tag"]:
             tag = os.environ["GITHUB_REF_NAME"]
-            newest = eligible(tag, os.environ["GITHUB_SHA"])
-            if mode == "deploy":
-                require(newest, "Only the highest stable v0 tag may deploy")
-            else:
-                print(notes(tag[1:]))
+            check_tag(tag, os.environ["GITHUB_SHA"])
+            print(notes(tag[1:]))
+        case ["deploy"]:
+            check_deployment()
         case _:
             raise SystemExit("usage: release.py version | tag | deploy")

@@ -4,6 +4,9 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
+- Deploy the checked `master` website from the manual **Release** workflow, including release candidates. Install the CLI and game data on Linux or macOS using the [one-line installer](docs/cli.md#install-on-linux-or-macos).
+- 在 **Release** 中手动上线通过检查的 `master` 网页版本，候选版同样适用。Linux 和 macOS 用户可以在[工作台](https://pobr.win)复制一行命令，安装 CLI 和配套数据。
+
 - Follow the [CLI guide](docs/cli.md) and the [Arc Witch example](docs/examples/arc.txt) to reproduce a calculation and preview a passive route in the Web app.
 - [中文首页](README.zh-CN.md)提供 CLI 直链、下载校验步骤和电弧女巫示例，可在命令行计算后到网页预览天赋路线。
 

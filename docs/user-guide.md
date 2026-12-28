@@ -2,7 +2,7 @@
 
 [Download the CLI](../README.md#download-the-cli) · [Run the RC locally](../web/README.md#run-the-release-candidate) · [简体中文快速入门](../README.zh-CN.md)
 
-Start with the [Arc Witch](examples/arc.txt) or a copy of your own build. These instructions describe the v0.2 workbench. Keep an export of the original character before moving from an older version.
+Open [pobr.win](https://pobr.win) in a browser. Start with the [Arc Witch](examples/arc.txt) or a copy of your own build. These instructions describe the v0.2 workbench. Keep an export of the original character before moving from an older version.
 
 | Task | Where to look |
 | --- | --- |
@@ -18,7 +18,7 @@ Start with the [Arc Witch](examples/arc.txt) or a copy of your own build. These 
 2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Open or drop a single `.build`, `.json` or plain-text `.txt` file. Press Ctrl+Enter or ⌘+Enter to submit pasted text.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
-WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions and **Items** for Squire gear missing from the share.
+WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions. Open **Items → Squire Equipment** to fill in missing Squire gear. The Squire has separate hand, helmet, body, glove and boot slots.
 
 For a first comparison, leave the imported skill selected and pin the result in **Compare**. Change one piece of equipment or one passive route. Check the loss in defences alongside the damage change.
 

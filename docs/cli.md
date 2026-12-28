@@ -2,26 +2,38 @@
 
 [Download the CLI](../README.md#download-the-cli) · [Player guide](user-guide.md) · [Session protocol](developer-guide.md#try-a-session)
 
-Start in the directory containing `pobr` and the extracted data from the same release. If you [built from source](developer-guide.md#toolchain-and-pack-inputs), use `./target/debug/pobr` and the files under `web/public/data/`.
+## Install on Linux or macOS
+
+Use Bash on x86-64 or ARM64. The [installer source](../install.sh) is public. You can also download the script in the workbench on the empty **Overview** page or under **Appearance & Engine**.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
+```
+
+The installer pins the checksum manifest for [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1), checks both downloads and runs `doctor` before activating the CLI. This version has binaries for all four targets. Run `export PATH="$HOME/.pobr/bin:$PATH"` to select the RC in your current shell, including when you have an older version on your PATH. To make that choice permanent, add the same line to your shell profile.
+
+- The workbench offers [install-cli.sh](https://pobr.win/install-cli.sh). Run it without arguments. The RC lives entirely under `~/.pobr/`. Leave v0.1 in place at `~/.local/bin/pobr` or use the original `/install.sh` URL to manage that installation. The two versions have separate launchers and data.
+- Run `~/.pobr/bin/pobr --version` to check the RC directly. Its launcher sets `POBR_PACK` to the bundled game pack unless you already set it. The installer prints the data directory. Keep the three language files with that pack.
+- Running the installer again verifies the installed files. To uninstall the RC, remove its managed launcher and the specific version directory printed at installation. Remove the PATH entry if you added it. Keep your own data and any other versions.
+- For a manual download, use `./pobr` from the directory containing the extracted files and set `export POBR_PACK="$PWD/game-pack.json"`. For a [source build](developer-guide.md#toolchain-and-pack-inputs), use `./target/debug/pobr` with `POBR_PACK="$PWD/web/public/data/game-pack.json"`.
 
 ## Check the installation
 
 ```sh
-./pobr --version
-./pobr doctor --pack game-pack.json
-./pobr --skill list --compact
+pobr --version
+pobr doctor
+pobr --skill list --compact
 ```
 
-The first release candidate reports `0.2.0-rc.1` and patch `1.0.1.2.2`. For help with one command, run `./pobr calc --help` or `./pobr --skill calc`. You can also use `./pobr help calc`.
+The first release candidate reports `0.2.0-rc.1` and patch `1.0.1.2.2`. For help with one command, run `pobr calc --help` or `pobr --skill calc`. You can also use `pobr help calc`.
 
 ## Import and calculate
 
-Save the raw [Arc Witch example](examples/arc.txt) as `arc.txt` alongside the CLI. Replace it with a private PoB2 code later. Reading a file keeps the code out of shell history.
+Save the raw [Arc Witch example](examples/arc.txt) as `arc.txt` in a working directory. Replace it with a private PoB2 code later. Reading a file keeps the code out of shell history.
 
 ```sh
-export POBR_PACK="$PWD/game-pack.json"
-./pobr import-code @arc.txt --locale-pack locale-en.json --compact > arc.json
-./pobr calc -b @arc.json --metrics combined_dps,max_life,fire_res --csv
+pobr import-code @arc.txt --compact > arc.json
+pobr calc -b @arc.json --metrics combined_dps,max_life,fire_res --csv
 ```
 
 ```csv
@@ -42,8 +54,8 @@ This example adds ten Intelligence to a character with 300 base mana. The previe
 ```sh
 build='{"base_mana":300}'
 patch='{"op":"add_packet","packet":{"instance_id":"example","domain":{"kind":"passive"},"slots":[{"stat_id":"base_intelligence","value":10}]}}'
-./pobr what-if -b "$build" --patch "$patch" --metrics max_mana --csv
-./pobr verify -b "$build" --patch "$patch" --metric max_mana --expect up --fail-on-mismatch
+pobr what-if -b "$build" --patch "$patch" --metrics max_mana --csv
+pobr verify -b "$build" --patch "$patch" --metric max_mana --expect up --fail-on-mismatch
 ```
 
 | Goal | Command | What to check |
@@ -51,12 +63,33 @@ patch='{"op":"add_packet","packet":{"instance_id":"example","domain":{"kind":"pa
 | Preview a change | `what-if` | Apply one patch or a JSON array of patches together without modifying the build |
 | Assert a direction | `verify` | Check `up`, `down`, or `same`. With `--fail-on-mismatch`, a mismatch or incomplete result prints the report and exits 2. |
 | Find influential sources | `ablate` | Each delta removes one source from the original build. Effects can overlap, so do not sum them. |
-| Rank replacements | `plan supports`, `plan passives`, `plan bases` | Inspect `baseline_complete` and `incomplete` before trusting `ranked`. Run `./pobr --skill plan` for candidate shapes. |
+| Rank replacements | `plan supports`, `plan passives`, `plan bases` | Inspect `baseline_complete` and `incomplete` before trusting `ranked`. Run `pobr --skill plan` for candidate shapes. |
+
+## Work with an AI agent
+
+A coding assistant with terminal access can call the CLI directly. Start with `pobr --skill list --compact`. Ask the agent to read the relevant topic, such as `pobr --skill plan`, before proposing changes. For example, give it this task along with your local build and candidate files.
+
+> Load arc.json and evaluate my candidate changes against the same enemy and weapon set. Keep fire resistance at or above 75%. Compare Combined DPS and maximum life, show the cost of each improvement, and set aside incomplete results. Show the proposed changes before editing the original.
+
+Give the agent `eval_batch` requests for independent options and `what_if` for the final delta. Use `verify` to test a direction of change. Check numerical thresholds against the actual metrics. The CLI runs offline. An external agent may transmit the inputs it reads, so choose which files to share.
+
+## Check an Archmage quiver
+
+To isolate one modifier, use level 20 Ice Shot and level 20 Archmage at 1,000 maximum mana. Decode the quiver text and add the resulting native stat to the baseline.
+
+```sh
+pobr decode-item --lang en --slot quiver --text 'Benefits granted by Archmage also apply to Attacks' --compact
+b='{"skill_level":["IceShotPlayer",20],"base_mana":1000,"active_buffs":[["ArchmagePlayer",20]]}'
+p='{"op":"add_packet","packet":{"instance_id":"quiver","domain":{"kind":"clipboard","slot":"quiver","locale":"en"},"slots":[{"stat_id":"archmage_affects_attacks","value":1}]}}'
+pobr what-if -b "$b" --patch "$p" --metrics main_hand_avg_hit --csv
+```
+
+The game grants 4% extra lightning damage per 100 maximum mana. Here, ten increments turn a 516 hit into 722.4 when the attack becomes eligible. The [regression test](../crates/core/tests/hits.rs) also checks the related cost. The [PoB2 0.26.0 parser](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/3d6df1a6600976d50131baa5698e606f31e51db5/src/Data/ModCache.lua#L6672) returned no modifiers for this line in our local check. The result is specific to this modifier and version.
 
 ## Automate a session
 
 ```sh
-./pobr --skill session | ./pobr serve --stdio
+pobr --skill session | pobr serve --stdio
 ```
 
 The [four requests](session.ndjson) open a session, simulate the Intelligence change, evaluate the original build and close the session. Expect four JSON lines. The second reports a gain of 20 mana, the third still reports 300. For an agent or script, keep the process open and use the returned `session_id` for subsequent requests.
@@ -68,8 +101,8 @@ The [four requests](session.ndjson) open a session, simulate the Intelligence ch
 ### Inspect a partial result
 
 ```sh
-./pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life
-./pobr calc -b @arc.json --fields source_stats,metrics --compact
+pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life
+pobr calc -b @arc.json --fields source_stats,metrics --compact
 ```
 
 Dotted paths become literal output keys, such as `"metrics.max_life": 1234.0`. Use zero-based indices like `deltas.0.delta`. For a list such as `ablate`, `--fields id,impact` selects fields per row. Coverage and verification verdicts stay in the output. If no path matches a nonempty report, the command exits 2 with empty stdout. Empty lists remain `[]`.

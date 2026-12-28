@@ -8,6 +8,17 @@ export const messages = {
   ],
   "app.reload": ["Reload page", "刷新页面", "重新整理頁面"],
 
+  "cli.install": ["Install PoBR CLI", "安装 PoBR CLI", "安裝 PoBR CLI"],
+  "cli.script": ["Download script", "下载脚本", "下載指令碼"],
+  "cli.copy": ["Copy command", "复制命令", "複製指令"],
+  "cli.hint": [
+    "Run in a terminal to install the CLI and game data for your user account.",
+    "在终端运行即可安装 CLI 和配套游戏数据，无需管理员权限。",
+    "在終端機執行即可安裝 CLI 和配套遊戲資料，無需管理員權限。",
+  ],
+  "cli.copied": ["Copied. Paste into your terminal to install.", "已复制，请粘贴到终端运行。", "已複製，請貼到終端機執行。"],
+  "cli.manual": ["Select the command and copy it manually.", "请选中命令并手动复制。", "請選取指令並手動複製。"],
+
   /* Navigation */
   "nav.overview": ["Overview", "概览", "概覽"],
   "nav.skills": ["Skills", "技能", "技能"],

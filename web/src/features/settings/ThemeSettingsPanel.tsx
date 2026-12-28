@@ -5,6 +5,7 @@ import { normalizeApiBase } from "../../engine/httpAdapter";
 import { useI18n } from "../../i18n";
 import { useTheme } from "../../theme/ThemeProvider";
 import { DEFAULT_THEME_SETTINGS, THEME_OPTIONS, type ThemeSettings } from "../../theme/theme";
+import { CliInstall } from "../../components/shared/CliInstall";
 import { Button } from "../../components/ui/Button";
 import { DialogClose } from "../../components/ui/Dialog";
 import { Field, FieldDescription, FieldLabel, Input } from "../../components/ui/Field";
@@ -160,6 +161,8 @@ export default function ThemeSettingsPanel() {
         )}
       </Field>
 
+      <Separator />
+      <CliInstall />
       <Separator />
       <div className="flex items-center justify-between flex-wrap gap-2">
         <Button variant="ghost" size="sm" onClick={() => update(DEFAULT_THEME_SETTINGS)}>

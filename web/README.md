@@ -2,6 +2,10 @@
 
 [Player guide](../docs/user-guide.md) · [Developer guide](../docs/developer-guide.md) · [Release guide](../RELEASING.md)
 
+## Use the hosted workbench
+
+[Open PoBR](https://pobr.win) to use the latest manually deployed `master` build. Open **Appearance & Engine** to copy the [CLI installation command](../docs/cli.md#install-on-linux-or-macos) or download the script. It also appears below the checklist on an empty **Overview**. Desktop downloads have their own version.
+
 ## Run the release candidate
 
 Download the [Web archive](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-web-v0.2.0-rc.1.tar.gz) and [SHA256SUMS](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/SHA256SUMS) into a new directory. This archive includes the workbench, game data, translations, images and WebAssembly. A local static server is enough to try a pasted build code.
@@ -46,8 +50,10 @@ After an engine change, rebuild WASM. After a data lock change, run `mise run da
 
 ## Hosting
 
-Serve the contents of `web/dist/` at the origin root over HTTPS or local HTTP. Keep `_worker.js`, its two imported modules, `_headers` and `_routes.json` together for Pages. Vite preview mounts the API handlers but does not apply the Pages headers.
+Serve the contents of `web/dist/` at the origin root over HTTPS or local HTTP. Keep `_worker.js`, its two imported modules, `_headers`, `_redirects` and `_routes.json` together for Pages. Vite preview mounts the API handlers but does not apply the Pages headers or redirects.
+
+The workbench downloads the [current installer](../install.sh) from `/install-cli.sh`. A [Pages redirect](public/_redirects) keeps published `curl -fsSL https://pobr.win/install.sh | sh` commands on the original v0.1 installer, including its upgrade, cleanup and uninstall options.
 
 The [finalizer](scripts/finalize.mjs) loads the production bindings, checks the game patch, locale and atlas metadata, evaluates a session and writes `version.json`. Development loads `/data/game-pack.json`. Production uses `/data/game-pack.gz`. The worker accepts gzip bytes or a response already decoded by the host. Serve WASM as `application/wasm`. Revalidate mutable data and WASM URLs on every deployment. Only fingerprinted assets get immutable caching.
 
-After an upgrade, check `/version.json`, import a synthetic code, switch languages and inspect **Calcs**. For a pack mismatch, verify the release checksums and redeploy the entire verified archive.
+After an upgrade, check `/version.json`, import a synthetic code, switch languages and inspect **Calcs**. If the pack does not match the deployed revision, follow the [recovery guide](../RELEASING.md#verify-deployment-and-recover).

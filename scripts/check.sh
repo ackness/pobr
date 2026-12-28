@@ -2,6 +2,17 @@
 # The same gate runs in source checkouts and on release tags.
 set -euo pipefail
 
+for shell in sh bash; do
+  "$shell" -n install.sh
+  "$shell" -s -- --help < install.sh > /dev/null
+  for option in --uninstall --clean --upgrade --unknown; do
+    status=0
+    # No tools or home directory should be needed to reject arguments.
+    env -i PATH=/dev/null "$(command -v "$shell")" -s -- "$option" < install.sh 2>/dev/null || status=$?
+    test "$status" = 2
+  done
+done
+bash -n scripts/pages.sh
 cargo fmt --all --check
 cargo fetch --locked
 cargo clippy --locked --workspace --all-targets -- -D warnings
