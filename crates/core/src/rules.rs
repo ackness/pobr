@@ -658,7 +658,6 @@ pub enum StatRef {
     FocusEs,
     BootsGlovesHelmetReqStr,
     ThresholdEsPool,
-    MinionMaxLife,
     ArchonEffect,
     StolenSightEffect,
 }

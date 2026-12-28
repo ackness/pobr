@@ -47,7 +47,6 @@ pub(crate) struct StatSnapshot {
     pub focus_es: f64,
     pub boots_gloves_helmet_req_str: f64,
     pub indomitable_will: bool,
-    pub minion_max_life: f64,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
     pub always_low_life: bool,
@@ -233,7 +232,6 @@ impl StatSnapshot {
                     self.max_es
                 }
             }
-            S::MinionMaxLife => self.minion_max_life,
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
         }

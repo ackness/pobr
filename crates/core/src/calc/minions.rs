@@ -189,13 +189,9 @@ pub(super) fn evaluate_minion(
     if m.commanded {
         base_ctx |= TagMask::COMMAND;
     }
-    let max_life = m.max_life(actors.mods.view(TargetSel::Minion, snap), base_ctx);
-    let mut msnap = snap.clone();
-    msnap.minion_max_life = max_life;
-    let (mv, ev) = (
-        actors.mods.view(TargetSel::Minion, &msnap),
-        actors.mods.view(TargetSel::Enemy, &msnap),
-    );
+    let mv = actors.mods.view(TargetSel::Minion, snap);
+    let ev = mv.for_target(TargetSel::Enemy);
+    let max_life = m.max_life(mv, base_ctx);
     for (name, kind) in [
         ("stun", TagMask::STUN),
         ("pin", TagMask::PIN),
@@ -281,7 +277,7 @@ pub(super) fn evaluate_minion(
                 amount * m * (1. - snap.enemy_pdr(amount * m)) * phys
             });
         } else {
-            let player = actors.mods.view(TargetSel::Player, &msnap);
+            let player = mv.for_target(TargetSel::Player);
             let res = player.target_resist(ev, build, base_ctx, dt);
             let (normal, critical) = mv.resist_multipliers(ctx, dt, res, local_pen[dt.idx()]);
             dealt.settle(dt, ev, ctx, |m, crit| {

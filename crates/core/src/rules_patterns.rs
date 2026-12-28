@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
 };
-use crate::rules_items::{INC, m};
+use crate::rules_items::{INC, m, per};
 
 /// Classify only unresolved effects. A known probability or a fixed grant can
 /// still have a normal binding, regardless of the item that supplied it.
@@ -162,6 +162,33 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
     Some(t)
 }
 
+// A step belongs to the source state. The receiving actor is chosen by the base stat.
+fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
+    use crate::rules::ScenarioVar as V;
+    let (stem, tail) = id.rsplit_once("_per_")?;
+    let (div, unit) = match tail.split_once('_') {
+        Some((n, unit)) if n.starts_with(|c: char| c.is_ascii_digit()) => (
+            f64::from(n.parse::<std::num::NonZeroU16>().ok()?.get()),
+            unit,
+        ),
+        _ => (1., tail),
+    };
+    let tag = match unit {
+        "strength" | "str" => per(StatRef::Strength, div),
+        "dexterity" | "dex" => per(StatRef::Dexterity, div),
+        "intelligence" | "int" => per(StatRef::Intelligence, div),
+        "of_your_lowest_attribute" => per(StatRef::LowestAttribute, div),
+        "max_life" => per(StatRef::MaxLife, div),
+        "rage" => ModTag::per_var(V::Rage, div),
+        "power_charge" => ModTag::per_var(V::PowerCharges, div),
+        "endurance_charge" => ModTag::per_var(V::EnduranceCharges, div),
+        "frenzy_charge" => ModTag::per_var(V::FrenzyCharges, div),
+        "sacrificial_flame" => ModTag::per_var(V::SacrificialFlames, div),
+        _ => return None,
+    };
+    Some((stem, tag))
+}
+
 /// Apply a condition or per-stack scaling to the whole underlying effect.
 fn try_condition_suffix(
     stat_id: &str,
@@ -217,11 +244,6 @@ fn try_condition_suffix(
         (&["_vs_poisoned_enemies"], Cond(C::EnemyPoisoned, false)),
         (&["_if_used_from_readied"], Cond(C::UsedFromReadied, false)),
         (&["_with_skills_that_have_consumed_frenzy_charges"], ModTag::at_least(V::FrenzyChargesOnUse, 1.)),
-        (&["_per_power_charge"], ModTag::per_var(V::PowerCharges, 1.)),
-        (&["_per_endurance_charge"], ModTag::per_var(V::EnduranceCharges, 1.)),
-        (&["_per_frenzy_charge"], ModTag::per_var(V::FrenzyCharges, 1.)),
-        (&["_per_sacrificial_flame"], ModTag::per_var(V::SacrificialFlames, 1.)),
-        (&["_per_rage"], ModTag::per_var(V::Rage, 1.)),
         (&["_vs_ignited_enemies"], Cond(C::EnemyIgnited, false)),
         (&["_against_enemies_on_high_alert"], Cond(C::EnemyHighAlert, false)),
         (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
@@ -254,11 +276,13 @@ fn try_condition_suffix(
         (&["_if_10_green_supports_socketed"], ModTag::at_least(V::GreenSupportsSocketed, 10.)),
         (&["_if_10_blue_supports_socketed"], ModTag::at_least(V::BlueSupportsSocketed, 10.)),
     ];
-    let (stem, tag) = SUFFIXES.iter().find_map(|(aliases, tag)| {
-        aliases
-            .iter()
-            .find_map(|s| stat_id.strip_suffix(s))
-            .map(|stem| (stem, tag))
+    let (stem, tag) = step_suffix(stat_id).or_else(|| {
+        SUFFIXES.iter().find_map(|(aliases, tag)| {
+            aliases
+                .iter()
+                .find_map(|s| stat_id.strip_suffix(s))
+                .map(|stem| (stem, tag.clone()))
+        })
     })?;
 
     // The client restricts single-type damage against a target to Hits.
@@ -273,7 +297,7 @@ fn try_condition_suffix(
             INC,
             TagMask::element_req(element),
         );
-        return qualified(vec![hit], tag);
+        return qualified(vec![hit], &tag);
     }
     let lookup = |k: &str| {
         single
@@ -295,14 +319,26 @@ fn try_condition_suffix(
                 }
                 "max_rage_+" | "maximum_rage_+" => "maximum_rage",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
+                "evasion_+%" => "evasion_rating_+%",
                 _ => return None,
             })
         })?;
-    qualified(ops, tag)
+    qualified(ops, &tag)
 }
 
 fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
     for op in &mut ops {
+        // Attribute and life steps cannot feed the values used to compute them.
+        if let ModTag::PerStat { stat, .. } = tag
+            && let EffectOp::Mod { key, .. } = op
+            && (matches!(
+                key,
+                ModKey::Strength | ModKey::Dexterity | ModKey::Intelligence | ModKey::AllAttributes
+            ) || *stat == StatRef::MaxLife
+                && !matches!(key, ModKey::Damage | ModKey::CritChance | ModKey::Decay))
+        {
+            return None;
+        }
         match op {
             EffectOp::Mod {
                 key: ModKey::Unmodeled,
@@ -310,7 +346,7 @@ fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
             } => return None,
             EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => {
                 // Per-stack duration scales the window before checking its clock.
-                if matches!(tag, ModTag::PerVar { .. }) {
+                if matches!(tag, ModTag::PerVar { .. } | ModTag::PerStat { .. }) {
                     tags.insert(0, tag.clone());
                 } else {
                     tags.push(tag.clone());
@@ -430,7 +466,10 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
     ];
     TAILS.iter().find_map(|&(suffix, key, mode, req)| {
         let tags = strict_prefix_tags(stat_id.strip_suffix(suffix)?)?;
-        if key == K::SkillDuration && tags == TM::TRAP {
+        // Aura damage grants have recipients. A skill tag alone cannot express them.
+        if key == K::SkillDuration && tags == TM::TRAP
+            || key == K::Damage && tags.matches(TM::AURA, TM::NONE)
+        {
             return None;
         }
         let owner = if stat_id.starts_with("active_skill_") {

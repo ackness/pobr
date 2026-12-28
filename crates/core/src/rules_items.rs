@@ -328,6 +328,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         .map(|kind| mflag(T::Player, F::Contributes, kind | TM::PHYS)).into())?;
     reg_all(reg, T::Player, &[
         ("damage_+%", K::Damage, INC, TM::NONE),
+        ("damage_over_time_+%", K::Damage, INC, TM::DOT),
         ("elemental_damage_with_attack_skills_+%", K::Damage, INC, TM::ATTACK | TM::ELEM),
         ("staff_mod_all_spell_damage_+%_final", K::Damage, MORE, TM::SPELL),
         ("wand_mod_all_spell_damage_+%_final", K::Damage, MORE, TM::SPELL),
@@ -908,7 +909,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("gifts_from_above_consecrated_ground_while_stationary", K::Flag(F::ConsecratedGround), FLAG, TM::NONE, Tag::Cond(C::WhileMoving, true)),
         ("consecrated_ground_while_stationary_radius", K::Flag(F::ConsecratedGround), FLAG, TM::NONE, Tag::Cond(C::WhileMoving, true)),
         ("attack_speed_+%_while_not_on_low_mana", K::Speed, INC, TM::ATTACK, Tag::Cond(C::OnLowMana, true)),
-        ("damage_+%_per_5_of_your_lowest_attribute", K::Damage, INC, TM::NONE, per(SR::LowestAttribute, 5.)),
         ("ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", K::Armour, FLAT, TM::NONE, percent(SR::BodyArmour)),
         ("ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour", K::AilmentThreshold, FLAT, TM::NONE, percent(SR::BootsMinArmourEvasion)),
         ("gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds", K::GuardPool, FLAT, TM::NONE, percent(SR::EquippedArmour)),
@@ -917,8 +917,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("damage_+%_per_poison_up_to_75%", K::Damage, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(75.0) }),
         ("movement_speed_+%_per_poison_up_to_50%", K::MovementSpeed, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(50.0) }),
         ("damage_vs_cursed_enemies_per_enemy_curse_+%", K::Damage, INC, TM::NONE, Tag::per_var(V::CursesOnEnemy, 1.0)),
-        ("decay_inflicted_+%_per_100_max_life", K::Decay, INC, TM::NONE, per(SR::MaxLife, 100.)),
-        ("attack_area_of_effect_+%_per_10_int", K::AreaOfEffect, INC, TM::ATTACK, per(SR::Intelligence, 10.0)),
         ("attack_added_chaos_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::CHAOS, percent(SR::MaxLife)),
         ("attack_added_physical_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::PHYS, percent(SR::MaxLife)),
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", K::Damage, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),

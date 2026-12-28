@@ -48,6 +48,28 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     approx(base[&MinionAps], 1.5);
     approx(base[&MinionElemResist], 20.0);
 
+    // The recipient is the minion. Both step counts use the player's final life.
+    let mut steps = build.clone();
+    steps.base_life = 999.;
+    steps.base_chaos_dot_dps = 100.;
+    steps.packets.push(passive_pkt(
+        "steps",
+        &[
+            ("maximum_life_per_10_dexterity", 1.),
+            ("minion_damage_+%_per_100_max_life", 1.),
+            ("minion_critical_strike_chance_+%_per_100_max_life", 2.),
+            ("damage_over_time_+%_per_100_max_life", 3.),
+        ],
+    ));
+    for (dex, life, n) in [(9., 999., 9.), (10., 1000., 10.)] {
+        let mut b = steps.clone();
+        add_stat(&mut b, "attribute", "base_dexterity", dex);
+        let r = checked(eval_build(b, metrics));
+        approx(r.metrics[&MaxLife], life);
+        approx(r.metrics[&MinionDps], (100. + n) * (1.1 + 0.002 * n) * 1.5);
+        approx(r.skill_use["chaos_dot_dps"], 100. + 3. * n);
+    }
+
     build.packets.push(passive_pkt(
         "minion-companion",
         &[

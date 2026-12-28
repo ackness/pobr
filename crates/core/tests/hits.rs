@@ -3944,6 +3944,10 @@ fn combat_mechanics_are_never_presentation_metadata() {
         "remove_bleed_on_life_flask_use",
         "support_last_gasp_duration_ms",
         "local_ring_duplicate_other_ring",
+        "damage_+%_per_0_strength",
+        "maximum_life_per_100_max_life",
+        "base_strength_per_10_dexterity",
+        "aura_melee_physical_damage_+%_per_10_strength",
         "local_display_unknown_combat_stat",
         "dodge_roll_avoid_damage",
     ];

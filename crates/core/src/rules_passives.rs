@@ -615,7 +615,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("archon_grants_base_critical_strike_multiplier_+", K::CritMult, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("archon_grants_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("add_%_maximum_energy_shield_to_stun_threshold", K::StunThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
-        ("stun_threshold_+_per_strength", K::StunThreshold, FLAT, TM::NONE, per(SR::Strength, 1.)),
         ("recover_%_of_maximum_life_on_block", K::BlockRecovery, PERCENT, TM::LIFE, percent(SR::MaxLife)),
         ("base_body_armour_permyriad_to_gain_as_physical_thorns_damage", K::Thorns, PERMYRIAD, TM::THORNS, percent(SR::BodyArmour)),
         ("movement_speed_+%_if_all_equipped_armour_items_grant_evasion", K::MovementSpeed, INC, TM::NONE, positive_stat(SR::LowestItemEvasion)),
@@ -650,7 +649,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("lose_permilliage_of_life_per_rage_over_4_seconds_instead", K::DelayedLifeLoss, (M::Base, U::Permille), TM::NONE, Tag::PerVar { var: V::Rage, div: 1., cap: Some(50.) }),
         ("gain_%_life_from_body_es", K::Life, PERCENT, TM::NONE, percent(SR::BodyEs)),
         ("unique_body_armour_maximum_energy_shield_override_is_%_of_strength", K::EnergyShield, OVERRIDE_PCT, TM::NONE, percent(SR::Strength)),
-        ("base_life_regeneration_rate_per_minute_per_10_intelligence", K::LifeRegen, PER_MINUTE, TM::NONE, per(SR::Intelligence, 10.0)),
         ("trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant", K::Speed, INC, TM::NONE, Tag::at_least(V::TrinityResonance, 250.0)),
         ("armour_+_from_%_strength_requirements_from_boots_gloves_helmets", K::Armour, FLAT, TM::NONE, percent(SR::BootsGlovesHelmetReqStr)),
         ("armour_+_per_1_spirit", K::Armour, FLAT, TM::NONE, per(SR::Spirit, 1.0)),
@@ -659,8 +657,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("base_maximum_life_%_to_gain_as_maximum_ward", K::Ward, FLAT, TM::NONE, percent(SR::MaxLife)),
         ("mana_%_to_gain_as_armour", K::Armour, FLAT, TM::NONE, percent(SR::MaxMana)),
         ("regenerate_mana_equal_to_x%_of_life_per_minute", K::ManaRegen, PER_MINUTE, TM::NONE, percent(SR::MaxLife)),
-        ("damage_+%_per_15_strength", K::Damage, INC, TM::NONE, per(SR::Strength, 15.0)),
-        ("evasion_+%_per_10_intelligence", K::Evasion, INC, TM::NONE, per(SR::Intelligence, 10.0)),
         ("elemental_resistance_%_per_stackable_unique_jewel", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", K::Cost, MORE, TM::MANA, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Le, val: 0.0 }),
         ("defend_with_%_of_armour_while_not_on_low_energy_shield", K::ArmourDefendPct, OVERRIDE_PCT, TM::NONE, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Gt, val: 35.0 }),
@@ -674,14 +670,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", K::Spirit, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
     ])?;
     #[rustfmt::skip]
-    reg_tagged(reg, T::Minion, &[
-        ("minion_damage_+%_per_100_max_life", K::Damage, INC, TM::MINION, per(SR::MinionMaxLife, 100.)),
-        ("minion_critical_strike_chance_+%_per_100_max_life", K::CritChance, INC, TM::MINION, per(SR::MinionMaxLife, 100.)),
-    ])?;
-
-    #[rustfmt::skip]
     let per_var = [
-        ("physical_damage_+%_per_10_rage", K::Damage, TM::PHYS, V::Rage, 10.0, None),
         ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),
         ("arcane_surge_effect_on_self_+%_per_10%_missing_mana", K::BuffEffect, TM::ARCANE_SURGE, V::MissingManaPct, 10., None),
         ("mana_regeneration_rate_+%_per_10%_missing_mana", K::ManaRegen, TM::NONE, V::MissingManaPct, 10.0, None),
