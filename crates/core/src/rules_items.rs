@@ -1000,8 +1000,18 @@ fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {
 
 fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     const S0: &[&str] = &[
-        "support_pin_spell_pinned_art_variation",
-        "support_scouring_flame_ignite_art_variation",
+        // The connected nodes already contain the flat armour in their own stat packets.
+        "connected_notables_grant_armour_display",
+        "display_passive_attribute_text",
+        "display_travellers_wisdom_extra_attribute_options",
+        "display_can_take_character_start_point",
+        "display_minion_monster_type",
+        "dummy_stat_zarokhs_gift_jewel_slot",
+        "dummy_master_at_arms_warband_required",
+        "dummy_display_cadigans_forge",
+        "dummy_stat_display_nothing",
+        "display_item_can_also_roll_ring_mods",
+        "dummy_display_stat_bejewelled_base",
         "base_item_found_rarity_+%",
         "gold_+%_from_enemies",
         "light_radius_+%",

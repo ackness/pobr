@@ -1,8 +1,7 @@
 //! Compositional orthogonal stat-pattern resolver for PoE2's systematic stat grammar.
 //!
 //! Invoked ONLY when exact `BindingRegistry::single` lookup misses.
-//! Strictly fail-closed: refuses known unmodeled canaries, synthetic/bogus prefixes,
-//! and complex cross-stat scaling terms that require explicit mathematical formulas.
+//! Every modifier must consume its full scope before it can affect a calculation.
 
 use std::collections::BTreeMap;
 
@@ -35,12 +34,14 @@ fn requires_history(id: &str) -> bool {
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
         || id.contains("_per_second_ever_");
     let previous_hits = id.ends_with("_youve_been_hit_with_recently")
+        || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
         || id.ends_with("_lost_to_enemy_hits")
         || id.ends_with("_damage_blocked_on_block");
     let spent_resources =
         id.ends_with("_when_flask_effect_ends") || id.ends_with("_to_activate_expended_charms");
     let triggered = id.contains("_triggers_")
+        || id.strip_circumfix("dummy_display_", "_trigger").is_some()
         || id.contains("_triggered_on_")
         || id.contains("_hits_trigger_")
         || id.starts_with("consume_") && id.contains("_to_trigger_")
@@ -49,42 +50,6 @@ fn requires_history(id: &str) -> bool {
                 .iter()
                 .any(|p| id.contains(p));
     repeated || previous_hits || spent_resources || triggered || id.contains("_until_moved_")
-}
-
-/// Protected fail-closed canaries and unmodeled test stats (NEVER pattern-matched).
-const CANARY_EXACT: &[&str] = &[
-    "local_max_charges_+%",
-    "number_of_additional_projectiles",
-    "ignite_duration_+%",
-    "support_slower_projectiles_projectile_speed_+%_final",
-    "allies_in_presence_accuracy_rating",
-    "allies_in_presence_life_regeneration_rate_per_minute",
-    "base_skill_effect_duration",
-    "hit_damage_electrocute_multiplier_+%",
-    "impale_magnitude_+%",
-    "base_skill_buff_movement_speed_+%_to_apply",
-    "base_skill_buff_damage_+%_final_to_apply",
-    "skill_elemental_conflux_active_element_damage_+%_final",
-    "area_spell_skill_gem_level_+",
-    "base_chance_to_freeze_%",
-    "global_poison_on_hit",
-    "is_resummoning_minion",
-];
-
-fn is_blocked_stat(s: &str) -> bool {
-    CANARY_EXACT.contains(&s)
-        || s.starts_with("unknown_")
-        || s.starts_with("bogus_")
-        || s.starts_with("zzz_")
-        || s.starts_with("missing_")
-        || s.starts_with("imaginary_")
-        || s.starts_with("test_")
-        || s.starts_with("fake_")
-        || s.contains("gem_level_")
-        || s.contains("electrocute")
-        || s.contains("impale")
-        || s.contains("allies_in_presence_")
-        || s.starts_with("support_slower_projectiles_")
 }
 
 fn weapon_tag(word: &str) -> Option<TagMask> {
@@ -408,23 +373,34 @@ fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
     Some(ops)
 }
 
+// "display" alone can still describe a hit sequence or a trigger.
+pub(crate) fn is_visual_stat(id: &str) -> bool {
+    id.ends_with("_art_variation")
+        || id
+            .strip_circumfix("active_skill_display_", "_variation")
+            .is_some()
+        || matches!(
+            id,
+            "hide_minion_frame" | "damage_hit_effect_index" | "mana_globe_is_lava"
+        )
+}
+
 /// Resolves systematic PoE2 stat patterns not explicitly listed in `BindingRegistry::single`.
 pub(crate) fn resolve_pattern_stat(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
 ) -> Option<Vec<EffectOp>> {
-    if is_blocked_stat(stat_id) {
-        return None;
-    }
-
     if let Some(grant) = stat_id.strip_prefix("body_armour_grants_") {
         let ops = base_ops(grant.trim_prefix("x_"), single)?;
         return qualified(ops, &ModTag::Equipped(TagMask::BODY_ARMOUR));
     }
 
     // Structural inputs and presentation markers have no direct stat contribution.
-    if stat_id.starts_with("dummy_")
-        || stat_id.starts_with("display_")
+    if is_visual_stat(stat_id)
+        || stat_id.starts_with("dummy_display_weaponmaster_")
+        // The imported equipment already has its transformed rolls and socket contents.
+        || stat_id.starts_with("dummy_display_stat_rune_")
+        || stat_id.starts_with("display_item_quantity_increases_rewards_")
         || stat_id.starts_with("local_can_only_socket_")
         || stat_id.starts_with("ascendancy_disconnected_passives_")
         || stat_id.starts_with("ascendancy_oracle_can_allocate_")

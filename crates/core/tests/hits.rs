@@ -4392,6 +4392,9 @@ fn combat_mechanics_are_never_presentation_metadata() {
         "base_strength_per_10_dexterity",
         "aura_melee_physical_damage_+%_per_10_strength",
         "local_display_unknown_combat_stat",
+        "display_hits_X_additional_times_while_dual_wielding",
+        "dummy_+_maximum_number_of_blade_pillars_allowed",
+        "ascendancy_gemling_charge_generator_buff_display",
         "dodge_roll_avoid_damage",
     ];
     let mut build = passive_build("combat", &ids.map(|id| (id, 1.0)));
@@ -4406,6 +4409,19 @@ fn combat_mechanics_are_never_presentation_metadata() {
         "lose_all_rage_on_reaching_maximum_rage",
     );
     approx(report.metrics[&MeleeRange], 3.0);
+}
+
+#[test]
+fn display_values_never_duplicate_their_native_grants() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = passive_build("visuals", &[("ice_fragment_art_variation", 1.)]);
+    // The parent describes the grant. Each allocated notable carries its own flat armour.
+    for (node, armour) in [(9988, 0.), (49340, 200.), (60913, 400.)] {
+        b.allocated_passives.push(node);
+        let r = checked(eval_pack(&pack, b.clone(), &[Armour]));
+        approx(r.metrics[&Armour], armour);
+        assert_eq!(r.coverage_gate.no_combat_slots, 3);
+    }
 }
 
 #[test]
@@ -5046,6 +5062,8 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
         "consume_armour_break_to_trigger_battershout_explosion",
         "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence",
         "evasion_rating_+_per_50_lightning_damage_taken_from_enemy_hits_recently",
+        "dummy_display_blueflame_frostflame_trigger",
+        "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
     ];
     let mut b = physical(100.);
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();

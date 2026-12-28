@@ -15,7 +15,7 @@ use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::plugins::{Cadigan, Shade};
 use crate::rules::UnsupportedEntry;
-use crate::rules_patterns::unbound_reason;
+use crate::rules_patterns::{is_visual_stat, unbound_reason};
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
 fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
@@ -68,6 +68,7 @@ impl crate::ScenarioInput {
                 "generate_x_charges_for_any_flask_per_minute"
             }
             _ if id.starts_with("gem_barrier_")
+                || is_visual_stat(id)
                 || DIRECT_BUFF_STATS.split('|').any(|k| k == id) =>
             {
                 id
