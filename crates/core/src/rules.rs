@@ -504,6 +504,7 @@ pub enum ScenarioVar {
     SecondsSinceLightningInfusion,
     SecondsSinceRunicInflux,
     SecondsSinceShieldWallPlaced,
+    SecondsSinceRaisedShieldBlock,
     ShieldWallSegmentDamage,
     MetresMovedDuringSkill,
     NormalKillsDuringSkill,
@@ -1132,6 +1133,8 @@ pub enum ModKey {
     HinderMagnitude,
     OnHitChance,
     KnockbackDistance,
+    KnockbackLimit,
+    LightningArrowTargets,
     WallLength,
     BlindEffect,
     EnemyLifeRegen,
@@ -1343,6 +1346,7 @@ pub enum PluginId {
     PowerStrikes,
     FlameStrikes,
     ShieldWall,
+    RaiseShield,
     Wave,
 }
 

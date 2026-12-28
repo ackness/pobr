@@ -352,6 +352,17 @@ impl ModView<'_> {
     pub(super) fn event_rewards(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
         use crate::ScenarioVar as V;
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
+        let knockback = self.base(K::KnockbackLimit, ctx);
+        if knockback > 0. {
+            row.insert("knockback_distance_limit_m".into(), knockback);
+        }
+        let limit = self.base(K::LightningArrowTargets, ctx);
+        if limit > 0. {
+            row.insert("lightning_arrow_extra_target_limit".into(), limit);
+            if let Some(n) = self.snap.count(V::NearbySecondaryEnemies) {
+                row.insert("lightning_arrow_extra_targets".into(), n.min(limit));
+            }
+        }
         let pool = self.leech_pool(T::LIFE);
         for (kind, event) in [
             (K::BloodLossOnKill, "on_kill"),

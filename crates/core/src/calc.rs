@@ -729,6 +729,7 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         skill_use.get("ward_cost").copied(),
         build.scenario.enemy_ailment_threshold,
+        &survival,
     );
     let hits = stage3_hand_hits(
         build,
@@ -1317,6 +1318,18 @@ fn stage2_actor_inputs(
                     ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
                     ModKey::ExtraLimit if *req == TagMask::MINION => {
                         matches!(resolved.action, Some(Action::Wardbound(_)))
+                    }
+                    ModKey::KnockbackLimit => {
+                        is_src
+                            && slot_v(0) > 0.
+                            && build.can_hit()
+                            && has_mod(ModKey::KnockbackDistance, TagMask::NONE, true)
+                    }
+                    ModKey::LightningArrowTargets => {
+                        pkt_flags & PKT_ACTIVE != 0
+                            && slot_v(0) > 0.
+                            && slot_v(0).fract() == 0.
+                            && ctx.matches(*req, *exc)
                     }
                     ModKey::ExtraLimit => {
                         matches!(resolved.action, Some(Action::Ritual(_) | Action::Bomb(_)))

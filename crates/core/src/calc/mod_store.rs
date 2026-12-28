@@ -390,6 +390,7 @@ impl StatSnapshot {
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
             C::WhileMoving => has(cond) || has(C::Sprinting) || has(C::DodgeRolling),
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
+            C::BlockedRecently => has(cond) || self.within(V::SecondsSinceRaisedShieldBlock, 4.),
             C::WhileLeeching => {
                 has(cond)
                     || has(C::WhileLifeLeeching)

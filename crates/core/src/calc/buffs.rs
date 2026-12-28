@@ -497,6 +497,12 @@ impl BuffInput {
             );
         }
         if self.innate_knockback || l.mods.contains(K::KnockbackDistance) {
+            if l.mods.contains(K::KnockbackLimit) {
+                put(
+                    "knockback_distance_limit_m",
+                    p.base(K::KnockbackLimit, tags),
+                );
+            }
             if self.innate_knockback {
                 put("knockback_chance", 1.);
             }

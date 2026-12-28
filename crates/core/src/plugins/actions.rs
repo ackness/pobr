@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::StatSlot;
-use crate::calc::{ModView, ResolvedBuild, StatSnapshot};
+use crate::calc::{ModView, ResolvedBuild, StatSnapshot, Survival};
 use crate::rules::{
     BindingRegistry, ConditionKey, EffectOp, ModKey as K, PluginId as P, ScenarioVar as V, StageId,
     TagMask as T,
@@ -28,6 +28,18 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         "slice_delay_ms" => ("slice_delay_seconds", Milliseconds),
         "comet_fall_time_ms" => ("impact_delay_seconds", Milliseconds),
         "aftershock_delay_ms" => ("aftershock_delay_seconds", Milliseconds),
+        "cascade_aftershock_spacing_area_%_override" => ("aftershock_spacing_pct", PercentPoints),
+        "cascade_aftershock_angle_offset_override" => ("aftershock_angle_degrees", Flat),
+        "base_minimum_channel_time_ms" => ("minimum_channel_seconds", Milliseconds),
+        "channel_skill_end_animation_duration_override_ms" => {
+            ("channel_release_seconds", Milliseconds)
+        }
+        "active_skill_override_turn_duration_ms" => ("turn_seconds", Milliseconds),
+        "time_freeze_resistance_duration_ms" => ("time_freeze_resistance_seconds", Milliseconds),
+        "skill_lightning_rod_burst_delay_ms_override_on_damaging_lightning_rod" => {
+            ("lightning_rod_burst_delay_seconds", Milliseconds)
+        }
+        "melee_dash_placement_added_range" => ("dash_placement_offset_m", Decimetres),
         "base_melee_dash_range" => ("base_dash_range_m", Decimetres),
         "range_backflip_conditional_distance" => ("backstep_range_m", Decimetres),
         _ => return None,
@@ -59,6 +71,16 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
             }],
         )
     };
+    group(
+        P::RaiseShield,
+        &[
+            "raise_shield_base_retaliation_duration_ms",
+            "active_block_light_stun_threshold_+%_final",
+            "active_skill_heavy_stun_decay_after_action_delay_ms",
+            "active_skill_does_not_decay_heavy_stun_during_action",
+            "always_light_stun",
+        ],
+    )?;
     group(
         P::WardboundMinions,
         &[
@@ -133,6 +155,7 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
 /// Fixed-size arrays are checked at the binding boundary, before any modifiers apply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action {
+    RaiseShield([f64; 5]),
     Wardbound([f64; 3]),
     Bomb([f64; 2]),
     Ritual(f64),
@@ -155,6 +178,7 @@ impl Action {
             )
         }
         let action = match id {
+            P::RaiseShield => Self::RaiseShield(values(slots)?),
             P::WardboundMinions => Self::Wardbound(values(slots)?),
             P::LivingBomb => Self::Bomb(values(slots)?),
             P::ProfaneRitual => Self::Ritual(values::<1>(slots)?[0]),
@@ -168,6 +192,11 @@ impl Action {
         };
         // Require the charge locks, dismemberment and wall segment flags.
         match action {
+            Self::RaiseShield([window, threshold, delay, 1., 1.])
+                if window > 0. && threshold > -100. && delay >= 0. =>
+            {
+                Some(action)
+            }
             Self::Wardbound(values) if values.iter().all(|n| *n >= 1. && n.fract() == 0.) => {
                 Some(action)
             }
@@ -192,7 +221,8 @@ impl Action {
         match self {
             Self::Frenzy(_) => T::FRENZY,
             Self::Power(_) => T::POWER,
-            Self::Wall(_)
+            Self::RaiseShield(_)
+            | Self::Wall(_)
             | Self::Wave(_)
             | Self::Flame(_)
             | Self::Ritual(_)
@@ -218,6 +248,7 @@ impl SkillUse {
         ctx: T,
         ward_cost: Option<f64>,
         ailment_threshold: Option<f64>,
+        survival: &Survival,
     ) -> Self {
         let params = &resolved.active_skill_stats;
         let mut out = Self {
@@ -251,6 +282,35 @@ impl SkillUse {
         let (charges, double, left) = p.charge_use(action.charges());
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
+            Action::RaiseShield([ms, threshold, delay, ..]) => {
+                let window = ms / 1000.;
+                put("shield_bash_window_seconds", window);
+                if let Some(&age) = s
+                    .vars
+                    .get(&V::SecondsSinceRaisedShieldBlock)
+                    .filter(|&&v| v >= 0.)
+                {
+                    put(
+                        "shield_bash_window_remaining_seconds",
+                        (window - age).max(0.),
+                    );
+                }
+                // Raising the shield trades evasion for avoidance of Heavy Stun buildup.
+                if let Some(chance) = survival.evade_chance {
+                    put("raised_heavy_stun_avoidance_pct", chance);
+                }
+                put(
+                    "raised_light_stun_threshold",
+                    survival.stun_threshold * (1. + threshold / 100.),
+                );
+                put("heavy_stun_decay_delay_after_release", delay / 1000.);
+                let cannot_stun = p.flag(crate::FlagId::CannotBuild, ctx | T::STUN);
+                put(
+                    "shield_bash_light_stun_pct",
+                    if cannot_stun { 0. } else { 100. },
+                );
+                return out;
+            }
             Action::Wardbound([base, casts, step]) => {
                 let limit = (base + p.base(K::ExtraLimit, ctx)).max(0.);
                 put("wardbound_limit", limit);

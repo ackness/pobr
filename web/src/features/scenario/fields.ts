@@ -14,6 +14,7 @@ export const SCENARIO_VARS = [
   "magic_kills_during_skill",
   "rare_or_unique_kills_during_skill",
   "seconds_since_shield_wall_placed",
+  "seconds_since_raised_shield_block",
   "shield_wall_segment_damage",
   "endurance_charges",
   "rage",

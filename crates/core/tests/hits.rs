@@ -1644,6 +1644,98 @@ fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
 }
 
 #[test]
+fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        equipped_bases: vec![(Shield, BASIC_SHIELD.into())],
+        item_armour_overrides: vec![armour_override(Shield, BASIC_SHIELD, 1000., 25.)],
+        base_evasion: 4000.,
+        ..skill("ShieldBlockPlayer", 20)
+    };
+    b.scenario.enemy_accuracy = Some(1000.);
+    let run = |b| {
+        eval_pack(
+            &pack,
+            b,
+            &[MainHandAvgHit, StunThreshold, MeleeRange, StunBuildup],
+        )
+    };
+    let base = run(b.clone());
+    let row = &base.skill_use;
+    for (name, value) in [
+        ("minimum_channel_seconds", 0.25),
+        ("channel_release_seconds", 0.035),
+        ("turn_seconds", 0.1),
+        ("shield_bash_window_seconds", 1.),
+        ("shield_bash_light_stun_pct", 100.),
+        ("heavy_stun_decay_delay_after_release", 2.),
+        (
+            "raised_light_stun_threshold",
+            1.5 * base.metrics[&StunThreshold],
+        ),
+        ("raised_heavy_stun_avoidance_pct", 47.5),
+    ] {
+        approx(row[name], value);
+    }
+    approx(base.metrics[&MeleeRange], 14.);
+    approx(base.metrics[&StunBuildup], 700.);
+    assert!(!row.contains_key("shield_bash_window_remaining_seconds"));
+    for (time, remaining) in [(0., 1.), (0.25, 0.75), (1., 0.)] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::SecondsSinceRaisedShieldBlock, time);
+        let r = run(b.clone());
+        approx(
+            r.skill_use["shield_bash_window_remaining_seconds"],
+            remaining,
+        );
+        assert_eq!(r.metrics, base.metrics);
+    }
+    add_stat(&mut b, "no_stun", "cannot_stun", 1.);
+    approx(run(b).skill_use["shield_bash_light_stun_pct"], 0.);
+}
+
+#[test]
+fn lightning_arrow_and_knockback_report_only_their_own_ranges() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = with_support(skill("LightningArrowPlayer", 20), "SupportKnockbackPlayer");
+    b.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
+    ));
+    b.skip_base_implicits = true;
+    let run = |b| {
+        eval_pack(
+            &pack,
+            b,
+            &[MainHandAvgHit, KnockbackChance, KnockbackDistanceMult],
+        )
+    };
+    let first = run(b.clone());
+    approx(first.skill_use["lightning_rod_burst_delay_seconds"], 0.1);
+    approx(first.skill_use["lightning_arrow_extra_target_limit"], 4.);
+    approx(first.skill_use["knockback_distance_limit_m"], 3.);
+    approx(first.metrics[&KnockbackChance], 1.);
+    approx(first.metrics[&KnockbackDistanceMult], 140.);
+    assert!(
+        !first
+            .skill_use
+            .contains_key("lightning_arrow_extra_targets")
+    );
+    for (nearby, arcs) in [(0., 0.), (2., 2.), (10., 4.)] {
+        b.scenario
+            .vars
+            .insert(ScenarioVar::NearbySecondaryEnemies, nearby);
+        let r = run(b.clone());
+        approx(r.skill_use["lightning_arrow_extra_targets"], arcs);
+        approx(r.metrics[&MainHandAvgHit], first.metrics[&MainHandAvgHit]);
+    }
+    let time = run(skill("TimeFreezePlayer", 20));
+    approx(time.skill_use["time_freeze_resistance_seconds"], 30.);
+    assert!(!time.skill_use.contains_key("knockback_distance_limit_m"));
+}
+
+#[test]
 fn living_bomb_limit_and_detonation_threshold_do_not_multiply_one_explosion() {
     let Some(pack) = load_pack() else { return };
     let mut b = skill("LivingBombPlayer", 20);
@@ -2147,6 +2239,8 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     approx(debuff.metrics[&ArmourBreakAmount], 0.);
     approx(debuff.skill_use["last_wave_length_m"], 1.7);
     approx(debuff.skill_use["max_shockwaves_per_wave"], 7.);
+    approx(debuff.skill_use["aftershock_spacing_pct"], 90.);
+    approx(debuff.skill_use["aftershock_angle_degrees"], 60.);
     sunder.scenario.vars.insert(Rage, 30.0);
     let rs0 = hit(sunder.clone());
     let mut sunder = with_support(sunder, "SupportRageforgedPlayerTwo");

@@ -393,7 +393,7 @@ fn local_mod(
             | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => {
                 has("GeneratesRemnants")
             }
-            (K::OnHitChance, M::Base)
+            (K::OnHitChance | K::KnockbackLimit, M::Base)
             | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
             (K::Damage, M::More) => {
                 has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)

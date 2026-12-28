@@ -3966,6 +3966,21 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     };
     activate(&mut b, ConditionKey::BannerPlanted);
     set_var(&mut b, ScenarioVar::WindDancerStacks, 2.);
+    let mut linked = b.clone();
+    linked
+        .active_buff_supports
+        .push((dancer.into(), "SupportKnockbackPlayer".into()));
+    let knockback = eval_pack(&pack, linked, &[KnockbackChance]);
+    assert_complete(&knockback);
+    let gale = &knockback.buff_stats["TriggeredWindDancerPlayer"];
+    approx(gale["knockback_distance_limit_m"], 3.);
+    approx(gale["knockback_distance_mult"], 210.);
+    assert!(
+        !knockback
+            .skill_use
+            .contains_key("knockback_distance_limit_m")
+    );
+    approx(knockback.metrics[&KnockbackChance], 0.);
     let session = Session::open_with_pack(b, pack).unwrap();
     let metrics = &[
         CombinedDps,
