@@ -402,8 +402,8 @@ pub(super) fn compute_ailments_dot(
     let mut poison_per_application: f64 = 0.;
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
-    for (h, &aps) in hits.hands.iter().zip(&rates.per_hand_aps) {
-        let hand_aps = rates.hit_rate.unwrap_or(aps);
+    let hand_aps = rates.hand_hit_rate;
+    for h in &hits.hands {
         let crit_on_hit = if h.hit.hit_chance > 0.0 {
             (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
         } else {
@@ -589,10 +589,9 @@ pub(super) fn compute_ailments_dot(
             let per_hit = p.eval(ModKey::Decay, skill_ctx, 0.);
             if per_hit > 0. {
                 report.insert("decay_per_hit".into(), per_hit);
-                per_second += rates.damage_per_second(
-                    build,
-                    hits.hands.iter().map(|h| per_hit * h.hit.hit_chance),
-                ) * hits.shotgun_mult;
+                per_second += rates
+                    .damage_per_second(hits.hands.iter().map(|h| per_hit * h.hit.hit_chance))
+                    * hits.shotgun_mult;
             }
         }
         if per_second > 0. {

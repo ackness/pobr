@@ -1254,8 +1254,10 @@ Allocates MissingNotable";
         r#"<Gem skillId="TransiencePlayer" level="20" quality="0" enabled="true"/>"#,
         r#"<Gem skillId="TransiencePlayer" level="1" quality="20" enabled="true"/>"#,
     ]);
-    let duplicate = import(&xml_dup_buff);
+    let mut duplicate = import(&xml_dup_buff);
     assert!(duplicate.active_buff_qualities.is_empty());
+    // Elemental Storm needs enough triggering events to reach its cooldown cap.
+    set_var(&mut duplicate, ScenarioVar::TriggerRate, 1.);
     let rep = data.eval(duplicate, &[CombinedAps]);
     assert_rejected_stat(&rep, "conflicting_duplicate_buff", "TransiencePlayer");
     // Level 20 with zero quality gives 17% cooldown recovery.
@@ -2182,12 +2184,21 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
             .iter()
             .any(|(id, _)| id == "DespairPlayer")
     );
-    let run = |b| data.eval(b, &[CombinedAps, MainHandAvgHit, CombinedDps]);
+    let run = |b| {
+        data.eval(
+            b,
+            &[CombinedAps, MainHandAvgHit, CombinedDps, TotalTriggerRate],
+        )
+    };
     let rep_d = run(triggered.clone());
     let curse = &rep_d.buff_stats["DespairPlayer"];
     approx(curse["spawn_limit"], 8.);
     approx(curse["spawn_interval_seconds"], 0.25);
     approx(rep_d.metrics[&CombinedAps], 8.0);
+    approx(rep_d.metrics[&TotalTriggerRate], 8.);
+    let mut observed = triggered.clone();
+    set_var(&mut observed, ScenarioVar::TriggerRate, 3.);
+    approx(run(observed).metrics[&CombinedAps], 3.);
     assert_eq!(triggered.skill_quality, 0);
     let base_hit = rep_d.metrics[&MainHandAvgHit];
     assert!(base_hit > 200.0);

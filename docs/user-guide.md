@@ -288,7 +288,9 @@ If your gloves remove all Rage at maximum, enter the amount just before the loss
 
 ### Triggers, echoes and cooldowns
 
-For a spell socketed in a trigger gem, enter **Observed triggers of this spell per second** in **Config**. Enter 0 for an idle spell. A missing rate keeps DPS incomplete. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. An automatic trigger can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
+For a triggered attack or spell, enter **Observed triggers of this skill per second** in **Config**. Enter 0 for an idle skill. Without an observed or calculated rate, DPS stays incomplete. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. For example, Thunderous Impact needs the number of landings that trigger it each second.
+
+An automatic trigger gem can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
 
 For a spell with echoes, **Average Hit** measures one impact and **Attacks / Casts per Sec** (`combined_aps`) counts casts. **Calcs** shows the echo area separately. Sustained damage assumes a stationary target remains in the area. A chance to echo supplies the expected count when no fixed echoes are granted. A fixed count takes precedence, and a skill with its own pulse rate keeps that rate.
 
@@ -296,7 +298,7 @@ A support can give a skill a cooldown. **Stored skill uses** counts the initial 
 
 **Average Hit** for an explosion or counterattack measures one trigger with that skill’s links. Weapon attacks require a martial weapon. For Herald of Blood, enter the slain enemy’s accumulated Blood Loss in **Config**. For Herald of Chayula, enter the Decay consumed. Neither explosion uses the weapon’s base damage or supplies a repeat rate. Missing amounts leave those hits unresolved.
 
-For Witchtoads, the trigger rate assumes each area is at its limit of activity and every spawn reaches a target. The spawn limit counts simultaneous toads. Herald of Ash shows Ignite DPS per 100 points of overkill. Once the threshold is met, the full overkill amount counts. It stays separate from primary DPS.
+For Witchtoads, the estimated rate assumes each area is at its limit of activity and every spawn reaches a target. An observed rate overrides this estimate. The spawn limit counts simultaneous toads. Herald of Ash shows Ignite DPS per 100 points of overkill. Once the threshold is met, the full overkill amount counts. It stays separate from primary DPS.
 
 For Combustion, enter seconds since killing a foe ignited by the linked skill. Its temporary fire damage applies to attacks. Innervate uses the last Shock or Electrocute from the linked skill. Ice Bite uses its last Freeze, with a longer window against Unique enemies. An explicit timer takes precedence over the Ice Bite checkbox. The elemental hit multiplier only measures linked supports.
 

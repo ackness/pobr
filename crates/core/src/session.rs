@@ -549,22 +549,16 @@ define_metrics!(
         let gain = |resource| on_hit(amount(K::GainOnHit, skill | resource));
         let life_flask = T::FLASK | T::LIFE;
         let mana_flask = T::FLASK | T::MANA;
-        let hand = |slot| {
-            out.hits
-                .hands
-                .iter()
-                .zip(&out.rates.per_hand_aps)
-                .find(|(h, _)| h.slot == slot)
-        };
+        let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
         let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
     },
     CombinedDps = out.combined_dps,
     HitDps = out.hit_dps,
     CombinedAps = out.rates.combined_aps,
-    MainHandAps = main_hand().map_or(0.0, |(_, &aps)| aps),
-    OffHandAps = hand(S::WeaponOff).map_or(0.0, |(_, &aps)| aps),
-    MainHandAvgHit = main_hand().map_or(0.0, |(h, _)| h.hit.avg_hit),
-    OffHandAvgHit = hand(S::WeaponOff).map_or(0.0, |(h, _)| h.hit.avg_hit),
+    MainHandAps = main_hand().map_or(0.0, |_| out.rates.hand_aps),
+    OffHandAps = hand(S::WeaponOff).map_or(0.0, |_| out.rates.hand_aps),
+    MainHandAvgHit = main_hand().map_or(0.0, |h| h.hit.avg_hit),
+    OffHandAvgHit = hand(S::WeaponOff).map_or(0.0, |h| h.hit.avg_hit),
     ProjectileCount = out.hits.projectile_count,
     IgniteMult = out.ailments.ignite_mult,
     IgniteDps = out.ailments.ignite_dps,

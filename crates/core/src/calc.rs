@@ -573,9 +573,9 @@ pub(crate) struct HandHit {
 #[derive(Debug, Clone)]
 pub(crate) struct Rates {
     pub combined_aps: f64,
-    hit_rate: Option<f64>,
+    pub hand_aps: f64,
+    hand_hit_rate: f64,
     pub cooldown: skill::Cooldown,
-    pub per_hand_aps: Vec<f64>,
     pub trigger_rates: BTreeMap<String, f64>,
     pub total_trigger_rate: f64,
 }
@@ -625,22 +625,8 @@ pub(crate) struct StageOutputs {
 }
 
 impl Rates {
-    fn damage_per_second(
-        &self,
-        build: &BuildSpec,
-        hits: impl ExactSizeIterator<Item = f64>,
-    ) -> f64 {
-        if let Some(rate) = self.hit_rate {
-            return hits.sum::<f64>() * rate;
-        }
-        match (hits.len(), build.dual_wield_mode) {
-            (2, DualWieldMode::Alternating) => hits
-                .zip(&self.per_hand_aps)
-                .map(|(hit, rate)| hit * rate)
-                .sum(),
-            (2, DualWieldMode::Simultaneous) => hits.sum::<f64>() * self.combined_aps,
-            _ => hits.into_iter().next().unwrap_or_default() * self.combined_aps,
-        }
+    fn damage_per_second(&self, hits: impl Iterator<Item = f64>) -> f64 {
+        hits.sum::<f64>() * self.hand_hit_rate
     }
 }
 
@@ -869,8 +855,8 @@ pub(crate) fn evaluate_pipeline(
         ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
     let minion =
         minions::evaluate_minion(build, &actors, &snap, resolved.pack_order, &mut skill_use);
-    let hit_dps = rates.damage_per_second(build, hits.hands.iter().map(|h| h.hit.avg_hit))
-        * hits.shotgun_mult;
+    let hit_dps =
+        rates.damage_per_second(hits.hands.iter().map(|h| h.hit.avg_hit)) * hits.shotgun_mult;
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
     skill_use.extend(usage.report(rates.combined_aps, rage_left));
     let mut put = |name: &str, value| {
@@ -913,21 +899,18 @@ pub(crate) fn evaluate_pipeline(
         } else if build.hit_context(ctx).matches(TagMask::AREA, TagMask::NONE) {
             hit_dps
         } else {
-            rates.damage_per_second(
-                build,
-                actors.attack_hands().iter().map(|w| {
-                    resolve_5elem_hit(
-                        build,
-                        &actors,
-                        &snap,
-                        w,
-                        build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
-                        scale,
-                        None,
-                    )
-                    .avg_hit
-                }),
-            )
+            rates.damage_per_second(actors.attack_hands().iter().map(|w| {
+                resolve_5elem_hit(
+                    build,
+                    &actors,
+                    &snap,
+                    w,
+                    build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
+                    scale,
+                    None,
+                )
+                .avg_hit
+            }))
         };
         skill_use.insert("splash_secondary_dps".into(), dps * targets);
     }
@@ -2329,43 +2312,39 @@ fn stage4_rates(
 
     let mut trigger_rates = trigger_budget(&build.triggers);
     let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
-    let scheduled = skill_id.and_then(|id| trigger_rates.get(id)).copied();
-    let event_hit = !hits.hands.is_empty()
-        && skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
+    let scheduled = skill_id
+        .and_then(|id| trigger_rates.get(id))
+        .copied()
+        .or(build.fixed_trigger_rate);
+    // A hit can inherit a weapon or spell's damage without inheriting its use rate.
+    let event_hit = skill_id.is_some()
+        && !hits.hands.is_empty()
         && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
-            || crate::resolve::has_ci(&build.active_skill_types, "Persistent"));
+            || skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
+                && crate::resolve::has_ci(&build.active_skill_types, "Persistent"));
     let triggered = if build.trigger_group.is_some() || event_hit {
         Some(p.trigger_rate(build, skill_ctx, scheduled, row, gate))
     } else {
         scheduled
     };
-    let fixed = snap
-        .inhibited
-        .then_some(0.)
-        .or(build.fixed_trigger_rate)
-        .or(triggered);
-    let mut per_hand_aps: Vec<_> = hits
-        .hands
-        .iter()
-        .map(|h| fixed.unwrap_or_else(|| h.local_aps * speed(h.ctx)))
-        .collect();
-    let mut combined_aps = fixed.unwrap_or_else(|| match per_hand_aps.as_mut_slice() {
+    let fixed = snap.inhibited.then_some(0.).or(triggered);
+    let alternating = hits.hands.len() == 2 && build.dual_wield_mode == DualWieldMode::Alternating;
+    let rate = |h: &HandHit| h.local_aps * speed(h.ctx);
+    let mut combined_aps = fixed.unwrap_or_else(|| match hits.hands.as_slice() {
         [] => build
             .skill_base_cast_rate
             .map_or(0., |r| r * speed(skill_ctx)),
         [mh, oh] => {
-            let (rate, actions) = match build.dual_wield_mode {
-                DualWieldMode::Alternating if *mh > 0. && *oh > 0. => {
-                    (1. / (1. / *mh + 1. / *oh), 2.)
-                }
-                DualWieldMode::Alternating => (0., 2.),
-                DualWieldMode::Simultaneous => ((*mh + *oh) * 0.5, 1.),
-            };
-            *mh = rate;
-            *oh = rate;
-            rate * actions
+            let (main, off) = (rate(mh), rate(oh));
+            if !alternating {
+                (main + off) * 0.5
+            } else if main > 0. && off > 0. {
+                2. / (1. / main + 1. / off)
+            } else {
+                0.
+            }
         }
-        [first, ..] => *first,
+        [first, ..] => rate(first),
     });
 
     let cooldown = p.cooldown(
@@ -2399,11 +2378,7 @@ fn stage4_rates(
         } else if cooldown.uses > 0. {
             eff_aps = 0.;
         }
-        if eff_aps < combined_aps {
-            let ratio = eff_aps / combined_aps;
-            combined_aps = eff_aps;
-            per_hand_aps.iter_mut().for_each(|a| *a *= ratio);
-        }
+        combined_aps = combined_aps.min(eff_aps);
     }
 
     if triggered.is_some()
@@ -2424,11 +2399,13 @@ fn stage4_rates(
     if let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);
     }
+    // Both hands participate once in a cycle, even at a fixed or capped rate.
+    let per_hand = if alternating { 0.5 } else { 1. };
     Rates {
         cooldown,
-        hit_rate,
         combined_aps,
-        per_hand_aps,
+        hand_aps: combined_aps * per_hand,
+        hand_hit_rate: hit_rate.unwrap_or(combined_aps) * per_hand,
         total_trigger_rate: trigger_rates.values().sum(),
         trigger_rates,
     }

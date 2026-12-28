@@ -388,7 +388,7 @@ const variables = {
   restoration_stages: ["Rite of Restoration stages while inside", "恢复圣仪内当前阶段数", "新生之儀範圍內的當前階段數"],
   shot_number: ["Shot number (0 for cycle average)", "第几发（0 为周期平均）", "第幾發（0 為週期平均）"],
   skill_life_cost: ["Upfront skill life cost", "技能预付生命消耗", "技能預付生命消耗", observed],
-  trigger_rate: ["Observed triggers of this spell per second", "此法术每秒实际触发次数", "此法術每秒實際觸發次數"],
+  trigger_rate: ["Observed triggers of this skill per second", "此技能每秒实际触发次数", "此技能每秒實際觸發次數"],
   trigger_events_per_second: ["Energy events per second", "每秒获得能量的事件数", "每秒獲得能量的事件數"],
   trigger_energy_per_event: ["Base energy per event", "每次事件的基础能量", "每次事件的基礎能量"],
   khatal_stacks: [

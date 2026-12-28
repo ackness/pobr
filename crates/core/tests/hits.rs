@@ -2966,13 +2966,6 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
     approx(r.metrics[&AllyInPresenceBonusDamage], 27.);
     approx(r.metrics[&MainHandAvgHit], shown.metrics[&MainHandAvgHit]);
     assert_supported(&r, "mace");
-    let slam = eval_pack(
-        &pack,
-        skill("TriggeredThunderousImpactPlayer", 20),
-        &[CritChance, MainHandAps],
-    );
-    approx(slam.metrics[&CritChance], 0.09);
-    approx(slam.metrics[&MainHandAps], 1.);
     let body = "Metadata/Items/Armours/BodyArmours/FourBodyStr12";
     let share = "local_%_of_item_armour_granted_to_allies_in_presence";
     b.packets
@@ -3225,7 +3218,6 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
         ("ProfaneRitualPlayer", 19, 0., 33754. / 60.),
         ("HollowFocusPlayer", 20, 237., 237.),
         ("BitterDeadPlayer", 20, 398.5, 398.5 / 0.75),
-        ("TriggeredGasCloudPlayer", 20, 779., 779.),
         ("TriggeredManaFlarePlayer", 1, 0., 0.),
         ("TriggeredFrozenVortexPlayer", 1, 0., 0.),
     ] {
@@ -3238,6 +3230,56 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     let missing = hit(skill("SoulforgedArrowsReservationPlayer", 20));
     assert_reason(&missing, "missing_primary_skill_base_multiplier");
     approx(missing.metrics[&MainHandAvgHit], 0.);
+}
+
+#[test]
+fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
+    let Some(pack) = load_pack() else { return };
+    let metrics = [
+        MainHandAvgHit,
+        CritChance,
+        MainHandAps,
+        TotalTriggerRate,
+        CombinedDps,
+    ];
+    for (id, hit, crit) in [
+        ("TriggeredThunderousImpactPlayer", 559.5 * 4.87, 0.09),
+        ("UniqueEarthboundTriggeredSparkPlayer", 113.5, 0.09),
+        ("TriggeredGasCloudPlayer", 779., 0.),
+    ] {
+        let mut b = skill(id, 20);
+        b.weapons = vec![main_hand(100., 3., 0.)];
+        for rate in [None, Some(0.), Some(1.), Some(2.)] {
+            if let Some(value) = rate {
+                set_var(&mut b, ScenarioVar::TriggerRate, value);
+            }
+            let r = eval_pack(&pack, b.clone(), &metrics);
+            assert_eq!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|e| e.reason == "missing_scenario_input:trigger_rate"),
+                rate.is_none()
+            );
+            let aps = rate.unwrap_or_default();
+            for (key, value) in metrics.into_iter().zip([hit, crit, aps, aps, hit * aps]) {
+                approx(r.metrics[&key], value);
+            }
+        }
+    }
+    for (id, hand_rate, scale) in [
+        ("FireTrapPlayer", 1., 4.49),
+        ("BloodstalkerProjectilePlayer", 2., 10.82 * 0.65),
+    ] {
+        let mut b = skill(id, 20);
+        b.weapons = vec![main_hand(100., 3., 0.), weapon(WeaponOff, 60., 60.)];
+        set_var(&mut b, ScenarioVar::TriggerRate, 2.);
+        let r = eval_pack(&pack, b, &[MainHandAps, OffHandAps, HitDps]);
+        for hand in [MainHandAps, OffHandAps] {
+            approx(r.metrics[&hand], hand_rate);
+        }
+        approx(r.metrics[&HitDps], 160. * scale * hand_rate);
+    }
 }
 
 #[test]
