@@ -140,15 +140,34 @@ impl TagMask {
     pub const META: Self = Self(1 << 111);
     pub const PERSISTENT_BUFF: Self = Self(1 << 112);
     pub const SPIRIT: Self = Self(1 << 113);
+    pub const CORRUPTED_BLOOD: Self = Self(1 << 114);
 
-    pub(crate) const AILMENTS: [(&'static str, Self); 6] = [
+    pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
         ("freeze", Self::FREEZE),
         ("ignite", Self::IGNITE),
         ("shock", Self::SHOCK),
+        ("electrocute", Self::ELECTROCUTE),
         ("bleed", Self::BLEED),
         ("poison", Self::POISON),
     ];
+
+    pub(crate) const OTHER_DEBUFFS: [(&'static str, Self); 4] = [
+        ("maim", Self::MAIM),
+        ("hinder", Self::HINDER),
+        ("exposure", Self::EXPOSURE),
+        ("corrupted_blood", Self::CORRUPTED_BLOOD),
+    ];
+
+    pub(crate) fn ailment_ctx(self) -> Self {
+        let category = match self {
+            Self::BLEED | Self::POISON => Self::DAMAGING_AILMENT,
+            Self::IGNITE => Self::DAMAGING_AILMENT | Self::ELEM,
+            Self::CHILL | Self::FREEZE => Self::NON_DAMAGING_AILMENT | Self::ELEM | Self::COLD,
+            _ => Self::NON_DAMAGING_AILMENT | Self::ELEM,
+        };
+        self | Self::AILMENT | category
+    }
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
     pub const UNMODELED_TAGS: Self = Self::OFFERING;
@@ -785,6 +804,8 @@ pub enum FlagId {
     GiantsBlood,
     UnwaveringStance,
     CannotBeLightStunned,
+    UnaffectedByAilment,
+    RemoveAilment,
     ZealotsOath,
     HexMaster,
     NoCurseDelay,
@@ -1192,6 +1213,7 @@ pub enum ModKey {
 impl ModKey {
     pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         if matches!(self, Self::Unmodeled)
+            || (self == Self::SelfImmunity && req == TagMask::NONE)
             || (self == Self::ReservationEfficiency && req.matches(TagMask::MANA, TagMask::NONE))
             || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))

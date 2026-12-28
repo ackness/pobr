@@ -225,6 +225,7 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     let off = run(b.clone());
     approx(off.metrics[&MainHandAvgHit], 400.);
     approx(off.metrics[&FireRes], 0.);
+    approx(off.metrics[&SelfImmunityCount], 0.);
     assert_complete(&off);
     approx(off.skill_use["archon_duration_seconds"], 13.);
     approx(off.skill_use["archon_recovery_seconds"], 16.);
@@ -240,8 +241,12 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     ] {
         approx(r.metrics[&key], value);
     }
+    b.allocated_passives.push(10612);
+    approx(checked(run(b.clone())).metrics[&SelfImmunityCount], 3.);
     set_var(&mut b, SecondsSinceSpendingMaxMana, 13.);
-    approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
+    let expired = run(b.clone());
+    approx(expired.metrics[&MainHandAvgHit], 400.);
+    approx(expired.metrics[&SelfImmunityCount], 0.);
     set_var(&mut b, SecondsSinceSpendingMaxMana, 0.);
     for (age, hit) in [(15.99, 400.), (16., 250.)] {
         set_var(&mut b, SecondsSinceArchonLost, age);
@@ -497,6 +502,30 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
         approx(r.metrics[&PoisonDps], hit * 0.1);
         approx(r.self_effects["poison"]["reflected_dps_per_stack"], taken);
         approx(r.self_effects["poison"]["reflected_duration_seconds"], 3.);
+    }
+}
+
+#[test]
+fn reflected_poison_can_apply_without_dealing_damage() {
+    for (protection, count, applies) in [
+        (("cannot_be_poisoned", 1.), 1., false),
+        (("base_avoid_poison_%", 100.), 0., false),
+        (("base_unaffected_by_poison", 1.), 0., true),
+        (("keystone_chaos_inoculation", 1.), 1., true),
+    ] {
+        let b = weapon_build(
+            100.,
+            &[POISON_ON_HIT, ("poison_reflected_to_self", 1.), protection],
+        );
+        let r = checked(eval_build(b, &[SelfImmunityCount, PoisonDps]));
+        approx(r.metrics[&SelfImmunityCount], count);
+        approx(r.metrics[&PoisonDps], 20.);
+        let row = &r.self_effects["poison"];
+        approx(row["reflected_dps_per_stack"], 0.);
+        assert_eq!(
+            row.get("reflected_duration_seconds").copied(),
+            applies.then_some(4.)
+        );
     }
 }
 
