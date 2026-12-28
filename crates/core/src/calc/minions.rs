@@ -267,7 +267,7 @@ pub(super) fn evaluate_minion(
             continue;
         }
         let amount =
-            base * mv.mult(ModKey::Damage, ctx) * order.filter(|_| pack).map_or(1., |o| o.damage);
+            base * mv.hit_damage_mult(ctx, 0.) * order.filter(|_| pack).map_or(1., |o| o.damage);
         damaging_hit[dt.idx()] = amount * critical;
         if no_mit {
             dealt.settle(dt, ev, ctx, |m, _| amount * m);

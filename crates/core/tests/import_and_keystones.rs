@@ -3938,9 +3938,14 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         (ice, "SupportElementalFocusPlayer"),
         (ice, "SupportExecutePlayerThree"),
     ]));
+    // A hit-only support needs a martial weapon for the Herald's secondary attack.
+    let unarmed = eval(&b);
+    assert_reason(&unarmed, "unmodeled_buff_support");
+    common::equip_bow(&mut b);
     let supported = checked(eval(&b));
     assert_eq!(r.metrics, supported.metrics);
     let hit = "supported_elemental_hit_mult";
+    approx(unarmed.buff_stats[ice][hit], 156.25);
     approx(supported.buff_stats[ice][hit], 156.25);
     assert_eq!(supported.buff_stats[ice]["prevent_elemental_ailments"], 1.0);
     activate(&mut b, ConditionKey::EnemyLowLife);
@@ -4141,14 +4146,10 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
         "ArcticArmourPlayer",
     );
     let mut b = BuildSpec {
-        equipped_bases: vec![(
-            SlotKind::WeaponMain,
-            "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
-        )],
-        skip_base_implicits: true,
         active_buff_qualities: [storm, frost].map(level_20).into(),
         ..lightning_bolt([ice, storm, frost, "WitheringPresencePlayer"])
     };
+    common::equip_bow(&mut b);
     b.scenario.enemy_resists[2] = 20.;
     b.scenario.enemy_evasion = Some(1_000_000.);
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, FreezeBuildup, FreezeDuration]);

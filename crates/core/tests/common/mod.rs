@@ -24,6 +24,14 @@ pub fn physical(damage: f64) -> BuildSpec {
     }
 }
 
+pub fn equip_bow(build: &mut BuildSpec) {
+    build.equipped_bases.push((
+        SlotKind::WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
+    ));
+    build.skip_base_implicits = true;
+}
+
 pub fn passive_build(id: &str, stats: &[(&str, f64)]) -> BuildSpec {
     BuildSpec {
         packets: vec![passive_pkt(id, stats)],

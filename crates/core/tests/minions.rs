@@ -410,6 +410,17 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
 
+    let mut execute = b.clone();
+    link_main_support(&mut execute, "SupportExecutePlayerThree");
+    common::activate(&mut execute, pobr_core::ConditionKey::EnemyLowLife);
+    let hit = run(execute);
+    assert_eq!(
+        hit.coverage_gate.unsupported,
+        base.coverage_gate.unsupported
+    );
+    approx(hit.metrics[&MinionAvgHit], cold * 1.3);
+    approx(hit.metrics[&MainHandAvgHit], 0.);
+
     link_main_support(&mut b, "SupportTulsStillnessPlayer");
     b.scenario.enemy_resists[4] = 50.;
     let r = run(b);

@@ -1283,6 +1283,7 @@ impl ModKey {
             TargetSel::Minion => matches!(
                 self,
                 Self::Damage
+                    | Self::HitDamage
                     | Self::Speed
                     | Self::RevivalSpeed
                     | Self::Life

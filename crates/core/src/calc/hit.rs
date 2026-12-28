@@ -344,6 +344,12 @@ pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
 }
 
 impl super::ModView<'_> {
+    /// Ailments inherit the attacker's pre-mitigation hit. Independent DoTs use Damage alone.
+    pub(super) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
+        let (_, inc, more, _) = self.agg(K::HitDamage, ctx);
+        self.mult_with_inc(K::Damage, ctx, extra_inc + inc) * more.max(0.)
+    }
+
     /// A resistance set by Presence applies to hits, damage over time and allies.
     /// Hit-only penetration and resistance bypass are applied by the caller.
     pub(super) fn target_resist(

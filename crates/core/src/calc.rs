@@ -2014,18 +2014,16 @@ fn resolve_5elem_hit(
         } else {
             (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
         };
-        let (_, dmg_inc, dmg_more, _) = p.agg(ModKey::Damage, dt_ctx);
-        let common = dmg_more * rage_more * skill_base_mult * snap.impact.damage;
+        let common = p.hit_damage_mult(dt_ctx, proj_speed_dmg_inc)
+            * rage_more
+            * skill_base_mult
+            * snap.impact.damage;
         let min = (post_min[i] * common).max(0.);
         let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
         let roll = hit::expected_roll_prob(min, max, luck_frac);
-        // Hit increases share the additive pool but never scale the ailment seed.
-        let inc = 1. + (dmg_inc + proj_speed_dmg_inc) / 100.;
-        damaging_min[i] = min * inc.max(0.);
-        damaging_max[i] = max * inc.max(0.);
-        damaging_hit[i] = roll * inc.max(0.);
-        let (_, hit_inc, hit_more, _) = p.agg(ModKey::HitDamage, dt_ctx);
-        let hit_scaled = roll * (inc + hit_inc / 100.).max(0.) * hit_more * snap.impact.hit;
+        damaging_min[i] = min;
+        damaging_max[i] = max;
+        damaging_hit[i] = roll;
 
         if local.is_none() && build.deals_no_hit_damage {
             continue;
@@ -2034,14 +2032,14 @@ fn resolve_5elem_hit(
             let phys_res = 1. - build.scenario.enemy_resists[i].clamp(-200., 90.) / 100.;
             let ignore = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.) / 100.).clamp(0., 1.);
             dealt.settle(dt, e, dt_ctx, |mult, _| {
-                let v = hit_scaled * mult + hand.unscalable_phys;
+                let v = roll * mult + hand.unscalable_phys;
                 v * (1. - snap.enemy_pdr(v) * (1. - ignore)) * phys_res
             });
         } else {
             let res = p.target_resist(e, build, skill_ctx, dt);
             let (normal, critical) = p.resist_multipliers(dt_ctx, dt, res, hand.lw.pen[i]);
             dealt.settle(dt, e, dt_ctx, |mult, crit| {
-                hit_scaled * mult * if crit { critical } else { normal }
+                roll * mult * if crit { critical } else { normal }
             });
         }
     }

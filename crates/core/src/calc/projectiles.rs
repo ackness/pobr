@@ -68,7 +68,6 @@ pub(crate) struct Impact {
     pub chains: f64,
     extra_volley: f64,
     pub damage: f64,
-    pub hit: f64,
 }
 
 impl Default for Impact {
@@ -77,7 +76,6 @@ impl Default for Impact {
             chains: 0.,
             extra_volley: 0.,
             damage: 1.,
-            hit: 1.,
         }
     }
 }
@@ -167,7 +165,7 @@ impl ModView<'_> {
             impact.damage *= self.more(K::Projectile(P::AfterFork), ctx);
         }
         if path.chained > 0 || path.terrain_chain {
-            impact.hit *= self.more(K::Projectile(P::AfterChain), ctx);
+            impact.damage *= self.more(K::Projectile(P::AfterChain), ctx);
         }
         if path.pierced > 0 {
             impact.damage *= self.more(K::Projectile(P::AfterPierce), ctx);
