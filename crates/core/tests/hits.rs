@@ -236,6 +236,10 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
     assert_pack_hit(&pack, b.clone(), 7. * 1.12);
     b.spell_base = fire_spell().spell_base;
     assert_pack_hit(&pack, b.clone(), 127.);
+    add_stat(&mut b, "dual", "spell_damage_+%_while_dual_wielding", 20.);
+    assert_pack_hit(&pack, b.clone(), 127.); // A wand is not a second martial weapon.
+    b.equipped_bases[1].1 = BASIC_SPEAR.into();
+    assert_pack_hit(&pack, b.clone(), 135.);
     b.equipped_bases = vec![
         (WeaponMain, BASIC_WAND.into()),
         (WeaponOff, BASIC_SHIELD.into()),
@@ -256,6 +260,7 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         "damage_+%_while_wielding_unknown",
         "damage_+%_while_wielding_bow_if_totem_summoned",
         "spell_damage_+%_while_es_full_while_wielding_wand",
+        "spell_damage_+%_while_unverified_while_dual_wielding",
         "minion_damage_+%_while_wielding_wand",
         "totem_damage_+%_while_wielding_wand",
         "non_skill_cold_damage_%_to_convert_to_cold",
