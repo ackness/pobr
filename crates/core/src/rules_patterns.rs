@@ -496,6 +496,7 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
     const TAILS: &[(&str, K, (AggMode, UnitKind), TM)] = &[
+        ("_skill_limit_+", K::ExtraLimit, FLAT, TM::NONE),
         ("_fire_X_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
         ("_number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
         ("_projectile_speed_+%", K::ProjectileSpeed, INC, TM::NONE),
@@ -534,15 +535,23 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         if key == K::Buildup {
             prefix = prefix.trim_suffix("_hit_damage");
         }
-        let tags = strict_prefix_tags(prefix)?;
+        // "Fire Storm" can name a single skill. Only a skill-limit suffix
+        // makes Storm and Orb unambiguous categories here.
+        let support = key == K::ExtraLimit && prefix.starts_with("support_");
+        let tags = match (key, prefix.trim_prefix("support_")) {
+            (K::ExtraLimit, "orb") => TM::ORB,
+            (K::ExtraLimit, "storm") => TM::STORM,
+            (K::ExtraLimit, scope) => strict_prefix_tags(scope)?,
+            _ => strict_prefix_tags(prefix)?,
+        };
         // Aura damage grants have recipients. A skill tag alone cannot express them.
-        if key == K::ExtraProjectiles && tags == TM::NONE
+        if matches!(key, K::ExtraProjectiles | K::ExtraLimit) && tags == TM::NONE
             || key == K::SkillDuration && tags == TM::TRAP
             || key == K::Damage && tags.matches(TM::AURA, TM::NONE)
         {
             return None;
         }
-        let owner = if stat_id.starts_with("active_skill_") {
+        let owner = if support || stat_id.starts_with("active_skill_") {
             T::SupportedSkill
         } else {
             T::Player

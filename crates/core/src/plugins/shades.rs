@@ -34,7 +34,14 @@ impl Shade {
         let duration =
             player.mult_with_inc(K::SkillDuration, ctx, shade.inc(K::SkillDuration, T::NONE));
         let limit = 3. + shade.base(K::ExtraLimit, T::NONE);
-        put("shade_limit", player.skill_limit(ctx, limit));
+        put(
+            "shade_limit",
+            if self.limited {
+                player.skill_limit(ctx, limit)
+            } else {
+                limit.max(0.)
+            },
+        );
         put(
             "shade_max_life",
             shade.eval(K::Life, T::NONE, self.life).max(0.),

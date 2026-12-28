@@ -250,7 +250,7 @@ Weapon bases include hidden damage. A base conversion splits the physical roll b
 
 **Profane Ritual** shows the maximum number of simultaneous rituals and the charges gained per completed ritual. **Bitter Dead** and **Volatile Dead** show the maximum corpses consumed per cast. Corpse Conservation can preserve a corpse after consumption, so it reduces the expected number destroyed without reducing Gorge’s flask charges per corpse. Set the time since your last consumption for recent bonuses. These forecasts do not multiply damage by the number of corpses or rituals.
 
-**Active skill instance limit** counts simultaneous effects of the linked skill. Overabundance can increase the number of active sigils or standards without increasing their stages. For Shield Wall, an extra wall increases the combined length while each segment keeps its own life and hit damage.
+**Active skill instance limit** counts simultaneous effects of the skill, including when you select a secondary hit. Overabundance can increase the number of active sigils or bells. Stages, hits an object can take and hits it can deal have separate limits. None of these counts automatically multiplies hit DPS. For Shield Wall, an extra wall increases the combined length while each segment keeps its own life and hit damage.
 
 **Living Bomb** shows its simultaneous seed limit and the damage needed for detonation as a percentage of the target’s ailment threshold. Enter the enemy ailment threshold to see the damage amount.
 

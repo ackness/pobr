@@ -36,6 +36,7 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         }
         "active_skill_override_turn_duration_ms" => ("turn_seconds", Milliseconds),
         "time_freeze_resistance_duration_ms" => ("time_freeze_resistance_seconds", Milliseconds),
+        "orb_of_storms_maximum_number_of_hits" => ("hits_per_instance", Flat),
         "skill_lightning_rod_burst_delay_ms_override_on_damaging_lightning_rod" => {
             ("lightning_rod_burst_delay_seconds", Milliseconds)
         }
@@ -256,6 +257,13 @@ impl SkillUse {
         let mut put = |id: &str, v: f64| {
             out.stats.insert(id.to_owned(), v);
         };
+        if let Some(limit) = resolved.limit {
+            put("skill_limit", p.skill_limit(ctx, limit));
+        }
+        let hits = p.base(K::ObjectHitLimit, ctx);
+        if hits > 0. {
+            put("object_hit_limit", hits);
+        }
         for (id, &(v, _)) in params {
             if let Some((name, unit)) = detail(id) {
                 put(name, unit.normalize(v));
@@ -300,7 +308,8 @@ impl SkillUse {
                 return out;
             }
             Action::Wardbound([base, casts, step]) => {
-                let limit = p.skill_limit(ctx, base);
+                // This is a temporary minion cap, independent of elemental skill limits.
+                let limit = p.skill_limit(T::MINION, base);
                 put("wardbound_limit", limit);
                 put("casts_per_wardbound", casts);
                 if let Some(cost) = ward_cost {

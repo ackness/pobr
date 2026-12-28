@@ -88,24 +88,6 @@ fn take_stats<const N: usize>(
         .then(|| keys.map(|k| stats.remove(k).unwrap()))
 }
 
-// Only an instance limit declared by the owning skill is eligible. Hit counts,
-// charges and stages can have independent caps on the same skill.
-fn instance_limit_stat(set: &SkillStatSetRecord) -> Option<&str> {
-    if !has_ci(&set.skill_types, "Limit") {
-        return None;
-    }
-    let mut limits = set.constant_stats.iter().filter(|(id, _)| {
-        id.strip_circumfix("base_number_of_", "_allowed")
-            .is_some_and(|kind| !kind.is_empty())
-            || matches!(
-                id.as_str(),
-                "cultural_standard_limit" | "base_maximum_number_of_frost_bombs"
-            )
-    });
-    let (id, value) = limits.next()?;
-    (limits.next().is_none() && *value >= 1. && value.fract() == 0.).then_some(id)
-}
-
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
     limit: Option<f64>,
@@ -144,6 +126,11 @@ pub(crate) struct BuffInput {
 }
 
 impl BuffInput {
+    pub(super) fn accepts_limit(&self, req: TagMask, exc: TagMask) -> bool {
+        (self.limit.is_some() || self.shade.is_some_and(|s| s.limited))
+            && self.tags.matches(req, exc)
+    }
+
     pub fn new(
         set: &SkillStatSetRecord,
         level: &SkillLevelRecord,
@@ -196,7 +183,8 @@ impl BuffInput {
             stats.retain(|id, _| !d.params().0.contains(id));
         }
         stats.retain(|id, v| !local.detail(id, *v, set));
-        let limit = instance_limit_stat(set);
+        let limit =
+            crate::resolve::instance_limit(&set.skill_types, stats.iter().map(|(&k, &v)| (k, v)));
         let spell = spell::Grant::take(stats, limit);
         let limit = limit.and_then(|key| stats.remove(key));
         let cycle = Cycle::take(stats);

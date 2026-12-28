@@ -298,7 +298,7 @@ pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
     Some((crate::DamageType::from_name(kind)?.idx(), upper))
 }
 
-fn base_values<'a>(
+pub(crate) fn base_values<'a>(
     set: Option<&'a crate::SkillStatSetRecord>,
     level: Option<&'a crate::SkillLevelRecord>,
 ) -> impl Iterator<Item = (&'a str, f64)> {
@@ -311,6 +311,45 @@ fn base_values<'a>(
                 .flat_map(|r| &r.level_stats)
                 .map(|(id, v)| (id.as_str(), f64::from(*v))),
         )
+}
+
+// Instance counts, per-target marks, stages and hit counts can coexist.
+// Only one unambiguous positive count on a skill declaring Limit is eligible.
+fn counts_instances(id: &str) -> bool {
+    if let Some((prefix, kind)) = id
+        .strip_suffix("_allowed")
+        .and_then(|s| s.rsplit_once("number_of_"))
+    {
+        return !kind.is_empty()
+            && (matches!(prefix, "" | "base_" | "base_maximum_") || prefix.ends_with("_base_"));
+    }
+    id.ends_with("_max_number_of_storms")
+        || matches!(
+            id.rsplit_once("_base_maximum_number_of_"),
+            Some((_, "storms" | "orbs" | "fissures"))
+        )
+        || matches!(
+            id.rsplit_once("_maximum_active_"),
+            Some((_, "bells" | "mimics"))
+        )
+        || matches!(
+            id,
+            "spike_slam_max_spikes"
+                | "cultural_standard_limit"
+                | "base_maximum_number_of_frost_bombs"
+        )
+}
+
+pub(crate) fn instance_limit<'a>(
+    types: &[String],
+    stats: impl Iterator<Item = (&'a str, f64)>,
+) -> Option<&'a str> {
+    if !has_ci(types, "Limit") {
+        return None;
+    }
+    let mut limits = stats.filter(|(id, _)| counts_instances(id));
+    let (id, value) = limits.next()?;
+    (limits.next().is_none() && value >= 1. && value.fract() == 0.).then_some(id)
 }
 
 fn spell_base_ranges<'a>(stats: impl Iterator<Item = (&'a str, f64)>) -> ([f64; 5], [f64; 5]) {
@@ -1719,33 +1758,32 @@ impl<'a> ResolveCtx<'a> {
             if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
                 out.resolved_slots += 1;
             }
-            // A secondary hit can ignore a cost that still belongs to the skill use.
-            if let Some(row) = primary
-                && set.ignored_stats.iter().any(|id| id == COMBO_COST)
-                && let cost = stat_of(row, owner, COMBO_COST)
-                && cost > 0.
-            {
-                stats.insert(COMBO_COST, cost);
-            }
-            // Secondary explosion rows carry quality, but the cast owns the base corpse count.
+            // A hit can ignore the cast's costs and limits or omit their quality.
+            // Read these from the casting row once, even on a secondary hit.
             let corpses = crate::plugins::CORPSES;
-            if stat_of(rec, selected_set, corpses) == 0. {
-                if has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
-                    && let Some(primary) = primary
-                    && let count = stat_of(primary, owner, corpses)
-                    && count > 0.
-                {
-                    if set.ignored_stats.iter().any(|id| id == corpses) {
-                        *stats.entry(corpses).or_default() += count;
+            let corpse_use = has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
+                && primary.is_some_and(|row| stat_of(row, owner, corpses) > 0.);
+            if let (Some(row), Some(parent)) = (primary, owner)
+                && (corpse_use
+                    || has_ci(&parent.skill_types, "Limit")
+                    || has_ci(&parent.skill_types, "ComboStacking"))
+            {
+                for (id, value) in skill_stats(parent, Some(row), q) {
+                    if id == COMBO_COST || counts_instances(id) || id == corpses && corpse_use {
+                        stats.insert(id, value);
                     }
-                } else if let Some(value) = stats.remove(corpses) {
-                    u.log(
-                        format!("active_skill:{eid}:{level}"),
-                        corpses,
-                        value,
-                        "missing_primary_skill_parameters",
-                    );
                 }
+            }
+            if !corpse_use
+                && stat_of(rec, selected_set, corpses) == 0.
+                && let Some(value) = stats.remove(corpses)
+            {
+                u.log(
+                    format!("active_skill:{eid}:{level}"),
+                    corpses,
+                    value,
+                    "missing_primary_skill_parameters",
+                );
             }
             let mut slots = skill_slots(set, Some(rec), stats);
             if let Some(grant) = self.forge.filter(|grant| grant.skill == eid) {

@@ -143,6 +143,8 @@ impl TagMask {
     pub const CORRUPTED_BLOOD: Self = Self(1 << 114);
     pub const FRAGMENT: Self = Self(1 << 115);
     pub const COMBO: Self = Self(1 << 116);
+    pub const ORB: Self = Self(1 << 117);
+    pub const STORM: Self = Self(1 << 118);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
@@ -1072,6 +1074,7 @@ pub enum ModKey {
     BuffDuration,
     StackLimit,
     ExtraLimit,
+    ObjectHitLimit,
     CorpseRetention,
     OnImmobiliseChance,
     SmallHitTaken,
@@ -1624,6 +1627,10 @@ impl BindingRegistry {
 
     pub(crate) fn grants_player_buff(&self, id: &str) -> bool {
         self.owner_grants.contains(id)
+    }
+
+    pub(crate) fn coupled(&self, id: &str) -> bool {
+        self.coupled.contains(id)
     }
 
     fn index_owner_grants(&mut self, ids: &[String], ops: &[EffectOp]) {

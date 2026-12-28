@@ -317,6 +317,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("base_limit_+", K::ExtraLimit, FLAT, TM::NONE),
+        ("anvil_hit_limit", K::ObjectHitLimit, FLAT, TM::NONE),
+        ("tornado_shot_number_of_hits_allowed", K::ObjectHitLimit, FLAT, TM::NONE),
         ("base_cooldown_speed_+%_final", K::CooldownRecovery, MORE, TM::NONE),
         ("support_cooldown_reduction_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::NONE),
         ("support_inspiration_cost_+%_final", K::Cost, MORE, TM::NONE),

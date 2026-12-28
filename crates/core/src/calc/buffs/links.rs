@@ -361,9 +361,12 @@ fn local_mod(
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost),
             (K::ExtraLimit, M::Base) => {
-                *req == TagMask::NONE
-                    && value.fract() == 0.
-                    && (super::instance_limit_stat(set).is_some()
+                let level = pack.skill_level_slice(&set.effect_id, 0).first();
+                let base = crate::resolve::base_values(Some(set), level);
+                value.fract() == 0.
+                    && *req != TagMask::MINION
+                    && ctx.matches(*req, *exc)
+                    && (crate::resolve::instance_limit(&set.skill_types, base).is_some()
                         || has("Limit") && super::Shade::source(set, pack))
             }
             (K::BannerExposure, M::Base) => has("Banner"),

@@ -459,6 +459,7 @@ pub(crate) struct ResolvedBuild {
     effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
+    pub limit: Option<f64>,
     pub pack_order: Option<PackOrder>,
     pub shade: Option<Shade>,
     revival: Option<RevivalSource>,
@@ -762,11 +763,12 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
     let rage_left = snap.check_requirements(&actors.mods);
+    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let usage = SkillUse::new(
         &resolved,
         actors.mods.view(TargetSel::Player, &snap),
         &snap,
-        ctx,
+        skill_tags,
         skill_use.get("ward_cost").copied(),
         build.scenario.enemy_ailment_threshold,
         &survival,
@@ -838,10 +840,9 @@ pub(crate) fn evaluate_pipeline(
     rates.cooldown.report("interval_seconds", &mut put);
     player.glory(ctx, put);
     if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
-        let tags = ctx | skill_elem_mask(&build.active_skill_types);
         skill_use.insert(
             "opening_movement_speed_pct".into(),
-            player.opening_speed(tags, survival.movement_speed, base),
+            player.opening_speed(skill_tags, survival.movement_speed, base),
         );
     }
     let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
@@ -962,6 +963,7 @@ fn stage1_resolve(
     buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
     let mut action = None;
+    let mut limit = None;
     let targets_corpses =
         crate::resolve::has_ci(&build.active_skill_types, "TargetsDestructibleCorpses");
     let mut pack_order = None;
@@ -1047,7 +1049,20 @@ fn stage1_resolve(
         let item = flasks.iter().position(|f| {
             f.slot == slot && f.id == pkt.provenance.entity_id && f.charm == pkt.provenance.charm
         });
+        let count = (pkt_flags & PKT_ACTIVE != 0)
+            .then(|| {
+                crate::resolve::instance_limit(
+                    &build.active_skill_types,
+                    pkt.slots.iter().map(|s| (s.stat_id.as_str(), s.value)),
+                )
+            })
+            .flatten()
+            .filter(|id| !registry.coupled(id));
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
+            if count == Some(&stat.stat_id) {
+                limit = Some(stat.value);
+                return true;
+            }
             if stat.stat_id == Shade::LIFE
                 && pkt_flags & PKT_ACTIVE != 0
                 && let Some(life) = pkt.unique_value(Shade::LIFE)
@@ -1124,6 +1139,7 @@ fn stage1_resolve(
         effects,
         post_hit,
         action,
+        limit,
         pack_order,
         shade,
         revival,
@@ -1168,6 +1184,11 @@ fn stage2_actor_inputs(
     buffs: &[buffs::BuffInput],
 ) -> ActorInputs {
     let granted_shade = buffs.iter().any(|b| b.shade.is_some());
+    let action_limit = resolved.action.and_then(Action::limit_scope);
+    let limited = resolved.limit.is_some()
+        || resolved.shade.is_some_and(|s| s.limited)
+        || action_limit == Some(TagMask::NONE);
+    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let mut archon = None;
     let mut mods = ModStore::default();
     if let Some(pack) = pack {
@@ -1417,9 +1438,26 @@ fn stage2_actor_inputs(
                     }
                     ModKey::ExtraLimit => {
                         roll.fract() == 0.
-                            && (resolved.action.and_then(Action::limit_scope) == Some(*req)
-                                || *req == TagMask::NONE
-                                    && resolved.shade.is_some_and(|s| s.limited))
+                            && if *req == TagMask::MINION {
+                                action_limit == Some(*req)
+                            } else {
+                                limited && skill_tags.matches(*req, *exc)
+                                    || !is_src
+                                        && *t == TargetSel::Player
+                                        && buffs.iter().any(|b| b.accepts_limit(*req, *exc))
+                            }
+                    }
+                    ModKey::ObjectHitLimit => {
+                        // Spectral bells have their own durability, but the equipment
+                        // modifier explicitly applies to Tempest Bells only.
+                        roll.fract() == 0.
+                            && (pkt_flags & PKT_ACTIVE != 0 && roll > 0.
+                                || !is_src
+                                    && *t == TargetSel::Player
+                                    && crate::resolve::has_ci(
+                                        &build.active_skill_types,
+                                        "IsTempestBell",
+                                    ))
                     }
                     ModKey::CorpseRetention => {
                         matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))
@@ -1789,6 +1827,8 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
             "ComboStacking" => TM::COMBO,
+            "Orb" => TM::ORB,
+            "Storm" => TM::STORM,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,

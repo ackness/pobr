@@ -2207,6 +2207,65 @@ fn lightning_arrow_and_knockback_report_only_their_own_ranges() {
 }
 
 #[test]
+fn active_limits_follow_the_cast_and_never_repeat_the_selected_hit() {
+    let Some(pack) = load_pack() else { return };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    for (skill, index, quality, count, hits) in [
+        ("EarthshatterPlayer", 1, 0, 9., None),
+        ("EarthquakePlayer", 1, 20, 6., None),
+        ("TempestBellPlayer", 1, 0, 3., Some(14.)),
+        ("HollowFocusPlayer", 1, 0, 3., Some(1.)),
+        ("MoltenForgeAnvilPlayer", 1, 20, 1., Some(8.)),
+        ("TornadoShotPlayer", 0, 0, 1., Some(8.)),
+    ] {
+        let mut b = physical(100.);
+        b.skill_level = Some(level_20(skill));
+        b.skill_set_index = index;
+        b.skill_quality = quality;
+        add_stat(&mut b, "bell", "bell_hit_limit", 4.);
+        let base = run(b.clone());
+        approx(base.skill_use["skill_limit"], count);
+        assert_eq!(base.skill_use.get("object_hit_limit").copied(), hits);
+        let linked = run(with_support(b, "SupportIncreaseLimitPlayer"));
+        approx(linked.skill_use["skill_limit"], count + 1.);
+        approx(
+            linked.metrics[&MainHandAvgHit],
+            base.metrics[&MainHandAvgHit],
+        );
+    }
+}
+
+#[test]
+fn limits_follow_skill_types_across_active_and_linked_groups() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = skill("FirestormPlayer", 20);
+    b.active_buffs.push(level_20("FrostBombPlayer"));
+    set_var(&mut b, ScenarioVar::FrostBombPulses, 0.);
+    let stats = [
+        ("orb_skill_limit_+", 1.),
+        ("elemental_skill_limit_+", 2.),
+        ("storm_skill_limit_+", 3.),
+        ("cold_skill_limit_+", 4.),
+        ("unknown_skill_limit_+", 50.),
+        ("fire_storm_damage_+%", 20.),
+    ];
+    b.packets.push(passive_pkt("limits", &stats));
+    let r = eval_pack(&pack, b.clone(), &[]);
+    approx(r.skill_use["skill_limit"], 6.);
+    approx(r.buff_stats["FrostBombPlayer"]["skill_limit"], 8.);
+    assert_rejected_stat(&r, "unmapped_stat_id", "unknown_skill_limit_+");
+    assert_rejected_stat(&r, "unmapped_stat_id", "fire_storm_damage_+%");
+    b.skill_level = Some(level_20("OrbOfStormsPlayer"));
+    let r = eval_pack(&pack, b.clone(), &[]);
+    approx(r.skill_use["skill_limit"], 4.);
+    approx(r.skill_use["hits_per_instance"], 6.);
+    b.skill_level = Some(level_20("WardboundMinionsPlayer"));
+    let r = eval_pack(&pack, b, &[]);
+    approx(r.skill_use["wardbound_limit"], 24.);
+    approx(r.buff_stats["FrostBombPlayer"]["skill_limit"], 8.);
+}
+
+#[test]
 fn instance_limits_belong_to_the_linked_skill_not_its_stages_or_other_groups() {
     let Some(pack) = load_pack() else { return };
     let skills = [
