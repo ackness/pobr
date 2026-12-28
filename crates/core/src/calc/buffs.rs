@@ -88,8 +88,27 @@ fn take_stats<const N: usize>(
         .then(|| keys.map(|k| stats.remove(k).unwrap()))
 }
 
+// Only an instance limit declared by the owning skill is eligible. Hit counts,
+// charges and stages can have independent caps on the same skill.
+fn instance_limit_stat(set: &SkillStatSetRecord) -> Option<&str> {
+    if !has_ci(&set.skill_types, "Limit") {
+        return None;
+    }
+    let mut limits = set.constant_stats.iter().filter(|(id, _)| {
+        id.strip_circumfix("base_number_of_", "_allowed")
+            .is_some_and(|kind| !kind.is_empty())
+            || matches!(
+                id.as_str(),
+                "cultural_standard_limit" | "base_maximum_number_of_frost_bombs"
+            )
+    });
+    let (id, value) = limits.next()?;
+    (limits.next().is_none() && *value >= 1. && value.fract() == 0.).then_some(id)
+}
+
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
+    limit: Option<f64>,
     pub(super) charge_kind: TagMask,
     pub(super) id: String,
     hit: Option<hits::Hit>,
@@ -171,7 +190,9 @@ impl BuffInput {
             stats.retain(|id, _| !d.params().0.contains(id));
         }
         stats.retain(|id, v| !local.detail(id, *v, set));
-        let spell = spell::Grant::take(stats);
+        let limit = instance_limit_stat(set);
+        let spell = spell::Grant::take(stats, limit);
+        let limit = limit.and_then(|key| stats.remove(key));
         let cycle = Cycle::take(stats);
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
@@ -226,6 +247,7 @@ impl BuffInput {
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage_per_charge,
             spell,
+            limit,
             charge_kind: spell::charge_kind(set),
             charge_interval,
             grant,
@@ -407,6 +429,9 @@ impl BuffInput {
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
+        if let Some(base) = self.limit {
+            put("skill_limit", p.skill_limit(tags, base));
+        }
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
             let hit = l.mods.view(TargetSel::Player, snap);
             put(

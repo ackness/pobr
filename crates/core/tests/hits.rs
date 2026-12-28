@@ -1268,6 +1268,17 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
         set_var(&mut b, Pulses, n);
         approx(hit(b.clone()), expected);
     }
+    let before = eval_pack(&pack, b.clone(), &[]);
+    let mut extra = b.clone();
+    link_buff(&mut extra, bomb, "SupportIncreaseLimitPlayer");
+    let r = eval_pack(&pack, extra, &[MainHandAvgHit]);
+    assert_eq!(
+        r.coverage_gate.unsupported,
+        before.coverage_gate.unsupported
+    );
+    approx(before.buff_stats[bomb]["skill_limit"], 1.);
+    approx(r.buff_stats[bomb]["skill_limit"], 2.);
+    approx(r.metrics[&MainHandAvgHit], 128.);
     activate(&mut b, ConditionKey::EnemyUnique);
     approx(hit(b.clone()), 89.);
     b.scenario.enemy_level = Some(73);
@@ -1756,6 +1767,38 @@ fn lightning_arrow_and_knockback_report_only_their_own_ranges() {
     let time = run(skill("TimeFreezePlayer", 20));
     approx(time.skill_use["time_freeze_resistance_seconds"], 30.);
     assert!(!time.skill_use.contains_key("knockback_distance_limit_m"));
+}
+
+#[test]
+fn instance_limits_belong_to_the_linked_skill_not_its_stages_or_other_groups() {
+    let Some(pack) = load_pack() else { return };
+    let skills = [
+        "SigilOfPowerPlayer",
+        "SacredGroundPlayer",
+        "CulturalBannerVaalPlayer",
+    ];
+    let mut b = skill("ProfaneRitualPlayer", 20);
+    b.active_buffs = skills.map(level_20).into();
+    for owner in skills {
+        let mut linked = b.clone();
+        link_buff(&mut linked, owner, "SupportIncreaseLimitPlayerTwo");
+        let r = checked(eval_pack(&pack, linked, &[]));
+        approx(r.skill_use["ritual_limit"], 5.);
+        for id in skills {
+            approx(
+                r.buff_stats[id]["skill_limit"],
+                if id == owner { 2. } else { 1. },
+            );
+        }
+        approx(r.buff_stats[skills[0]]["max_stacks"], 4.);
+    }
+    // Marks are limited per type and target, not by the number of active areas.
+    let mark = "VoltaicMarkPlayer";
+    b.active_buffs.push(level_20(mark));
+    link_buff(&mut b, mark, "SupportIncreaseLimitPlayerTwo");
+    let r = eval_pack(&pack, b, &[]);
+    assert_rejected_stat(&r, "unmodeled_buff_support", "base_limit_+");
+    assert!(!r.buff_stats[mark].contains_key("skill_limit"));
 }
 
 #[test]

@@ -354,6 +354,11 @@ fn local_mod(
                 .skill_level_slice(&set.effect_id, 0)
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost),
+            (K::ExtraLimit, M::Base) => {
+                *req == TagMask::NONE
+                    && value.fract() == 0.
+                    && super::instance_limit_stat(set).is_some()
+            }
             (K::BannerExposure, M::Base) => has("Banner"),
             (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => {
                 has("Hit") && value > 0.

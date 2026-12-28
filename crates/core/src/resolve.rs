@@ -134,7 +134,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "temporal_rift_maximum_snapshots|temporal_rift_snapshot_interval|spell_cast_time_cannot_be_modified|skill_cannot_be_stunned|",
     "wild_beast_energy_per_hit|wild_beast_maximum_energy|",
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
-    "base_cultural_banner_initial_spawned_object_count|cultural_standard_limit|",
+    "base_cultural_banner_initial_spawned_object_count|",
     "active_skill_ignite_proliferation_delay_ms|flamewalker_ignite_proliferation_radius|",
     "active_skill_ignore_setting_aim_stance|",
     "base_osm_duration|empowered_barrage_maximum_cooldown_ms|empower_barrage_cooldown_%_of_attack_time|",

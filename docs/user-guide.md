@@ -245,6 +245,8 @@ For a random elemental gain, the average hit gives each element equal weight. Ai
 
 **Profane Ritual** shows the maximum number of simultaneous rituals and the charges gained per completed ritual. **Bitter Dead** and **Volatile Dead** show the maximum corpses consumed per cast. Corpse Conservation can preserve a corpse after consumption, so it reduces the expected number destroyed without reducing Gorge’s flask charges per corpse. Set the time since your last consumption for recent bonuses. These forecasts do not multiply damage by the number of corpses or rituals.
 
+**Active skill instance limit** counts simultaneous effects of the linked skill. Overabundance can increase the number of active sigils or standards without increasing their stages. For Shield Wall, an extra wall increases the combined length while each segment keeps its own life and hit damage.
+
 **Living Bomb** shows its simultaneous seed limit and the damage needed for detonation as a percentage of the target’s ailment threshold. Enter the enemy ailment threshold to see the damage amount.
 
 For **Charged Shots**, leave the shot number at zero to average the extra damage and mana recovery over one cycle. Enter a shot number starting at 1 for an individual attack. The first tier refunds mana after payment. The cost shown remains the amount needed up front.
