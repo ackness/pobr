@@ -35,19 +35,19 @@ obsolete rules instead of appending history.
 - **Data trust**: download into a fresh empty dir, verify locked SHA-256 and
   bounds-checked extraction (reject path traversal/symlinks) before promoting
   to the digest-addressed cache. Never derive production rules/data from PoB2.
-- **Domain reference sources**: when clarifying PoE2 mechanics or formulas,
-  consult the official PoE2 Wiki, `poe2db.tw`, `11wonder/poe2-foundry`, and PoB2
-  algorithms as conceptual/oracle references only—then adapt cleanly into
-  `pobr-core`'s own typed stages and primitives.
+- **Mechanics and values**: use the locked patch's native data and game text.
+  Check scope, units, timing and caps even when an ID suggests an older value.
+  Use the PoE2 Wiki, `poe2db.tw`, `11wonder/poe2-foundry` and PoB2 for comparison.
+  Investigate differences. Never tune a formula to match a saved build or PoB2.
 - **`pipeline/data.lock.json`**: one immutable release per patch revision.
   Validate and install it as a unit. Keep data compilation out of the application.
 - **`crates/core`**: immutable staged calc pipeline + 4-layer rule engine
   (`SourcePacket -> Binding -> Effect -> plugins`) + 3-locale clipboard decoder
   + minimal PoB Build Code codec + `evalBatch`.
   - Keep internal stages and `ModDb` private.
-  - Entity-specific mechanics belong in explicit `plugins/` registry (pure fn
-    reading one immutable stage, bounded typed output; >100 LOC triggers
-    abstraction review).
+  - Reserve the explicit `plugins/` registry for mechanics that need their own
+    calculation. Each reads one immutable stage and returns a bounded typed
+    result. Review functions over 100 lines for shared behavior.
   - Never mark empty/unmodelled/partial effects as complete; propagate
     `Unsupported`/`Ambiguous` (`coverage_gate`) through core, WASM, and CLI.
   - Enforce pre-allocation size/decompression limits on Build Code, clipboard,
@@ -68,23 +68,40 @@ obsolete rules instead of appending history.
 - **`web/` (TS)**: UI, display formatting/grouping, WeGame/`.build`, Trade URL
   assembly, Cloudflare `_worker.js`. Zero PoE2 math formulas, zero planner mirrors.
 
+## Model modifiers by mechanic
+- Group unsupported cases by the calculation they require. Check existing
+  bindings, effects, consumers and tests before adding code. Apply the same
+  review to earlier implementations and unique items.
+- Decode localized text at import. Bind native data to a target, stat, operation
+  and unit, then compose scope, conditions, scaling, duration and limits as needed.
+  A new combination of known properties should use the existing calculation.
+  Keep rolls and patch values in the data.
+- Avoid per-line, per-item and per-build branches, including lists of full IDs
+  that repeat the same calculation. Keep exact bindings at the boundary when
+  the data is irregular. Isolate only the genuinely distinct part of a mechanic.
+  Preserve differences in stacking, order and rounding. An unknown qualifier,
+  incomplete tuple or missing input must never become an unconditional bonus.
+- Use shared fixtures and compact tables to vary one dimension at a time.
+  Include a new combination, an ineligible case and a hand-checked value.
+  Retain distinct edge cases, tolerances and coverage diagnostics. Use offline
+  comparisons and the 100-build sample for regressions. Report parsing coverage,
+  numerical agreement and independently verified game behavior separately.
+
 ## Code Quality & Anti-Bloat
-- **Reuse before writing**: search first and reuse existing functions, domain
-  concepts, and test harnesses instead of creating parallel helpers or conventions.
+- **Reuse before writing**: prefer existing functions, concepts and test harnesses.
 - **Keep files concise**: split modules by responsibility before a single file
   grows unwieldy (target <=400–500 LOC per logic file; keep pure data tables compact).
 - **Zero dual-track**: clean cutover on every design change; no `legacy`
   fallbacks, shims, or second hand-maintained JSON truth sources.
-- **Prune every change**: before committing, deduplicate and prune touched
-  modules (dead code, unused bindings, redundant branches, stale comments).
+- **Prune every change**: review production and test growth separately.
+  Remove superseded paths and share only identical behavior. Preserve necessary
+  complexity and assertions even when doing so costs lines.
 - **Keep guides current**: update the relevant [user guide](docs/user-guide.md)
   or [developer guide](docs/developer-guide.md) in the same PR as a change to
   documented workflows, interfaces, or setup. Edit the existing section, remove
   superseded instructions, and link to executable examples and command help.
   Keep rollout evidence in the PR and private benchmark files outside Git.
-- **Anti-cement tests**: prefer compact data-driven tables (inline Rust or
-  shared JSON/TOML) and offline black-box Oracle parity. Never snapshot UI prose
-  or assert CI YAML strings.
+- Never snapshot UI prose or assert CI YAML strings.
 
 ## Privacy, Local Files & Hygiene
 - **Zero local paths, usernames, hostnames, secrets, or local overrides** in
