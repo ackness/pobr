@@ -788,6 +788,7 @@ pub enum FlagId {
     CrossbowNoAmmo,
     GiantsBlood,
     UnwaveringStance,
+    CannotBeLightStunned,
     ZealotsOath,
     HexMaster,
     NoCurseDelay,

@@ -1363,6 +1363,8 @@ export const messages = {
   "local.effect_mult": ["Magnitude multiplier", "效果强度倍率", "效果強度倍率"],
   "local.recovery_mult": ["Recovery rate", "恢复速度", "恢復速度"],
   "local.avoidance_pct": ["Chance to avoid", "避免几率", "避免機率"],
+  "local.light_stun_chance_mult": ["Chance to be Light Stunned (multiplier)", "受到轻度眩晕的几率倍率", "受到輕度暈眩的機率倍率"],
+  "local.heavy_stun_buildup_mult": ["Heavy Stun buildup received", "受到的重度眩晕累积倍率", "受到的重度暈眩累積倍率"],
   "local.minion_life": ["Life per minion", "每个召唤物回复的生命", "每個召喚物回復的生命"],
   "local.power_charges_per_trigger": ["Power charges per trigger", "每次触发获得的暴击球", "每次觸發獲得的暴擊球"],
   "local.ritual_limit": ["Maximum active rituals", "同时生效的仪式上限", "同時生效的儀式上限"],

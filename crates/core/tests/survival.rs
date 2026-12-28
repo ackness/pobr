@@ -79,7 +79,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         (AilmentThreshold, 560., 620.),
         (GuardPool, 40., 52.),
         (EsRechargeDelay, 3.7, 4.),
-        (MovementSpeed, 96. * 1.05, 93.),
+        (MovementSpeed, 96. * 1.05, 93. * 1.5),
         (MaxEs, 120., 120.),
         (ThornsDamage, 24., 24.),
         (Spirit, 85., 85.),
@@ -354,6 +354,80 @@ fn ailment_and_freeze_thresholds_keep_their_own_pools() {
                 (FreezeThreshold, (ailment + 40.) * 1.5, 1e-6),
             ],
         );
+    }
+}
+
+#[test]
+fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = evasion_build(4000., Some(1000.));
+    add_stat(&mut b, "boots", "base_movement_velocity_+%", 20.);
+    add_stat(&mut b, "sprint", "sprint_movement_speed_+%", 10.);
+    for (stance, sprint, speed) in [
+        (false, false, 120.),
+        (false, true, 180.),
+        (true, false, 120.),
+        (true, true, 155.),
+    ] {
+        let mut state = b.clone();
+        if stance {
+            state.allocated_passives.push(14540);
+        }
+        if sprint {
+            activate(&mut state, ConditionKey::Sprinting);
+        }
+        let r = checked(eval_pack(
+            &pack,
+            state,
+            &[EvadeChance, StunThreshold, MovementSpeed],
+        ));
+        approx(r.metrics[&EvadeChance], 47.5);
+        approx(r.metrics[&StunThreshold], 1000.);
+        approx(r.metrics[&MovementSpeed], speed);
+        let stun = |field: &str| {
+            r.self_effects
+                .get("stun")
+                .and_then(|row| row.get(field))
+                .copied()
+        };
+        assert_eq!(stun("light_stun_chance_mult"), stance.then_some(0.));
+        assert_eq!(
+            stun("heavy_stun_buildup_mult"),
+            (stance && sprint).then_some(35.)
+        );
+    }
+}
+
+#[test]
+fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
+    use ConditionKey::*;
+    let b = passive_build(
+        "stun",
+        &[
+            (
+                "cannot_be_light_stunned_if_you_have_been_stunned_recently",
+                1.,
+            ),
+            ("cannot_be_light_stunned_while_attacking", 1.),
+            ("cannot_be_light_stunned_while_channelling", 1.),
+        ],
+    );
+    for event in [
+        BeenHitRecently,
+        StunnedRecently,
+        HeavyStunnedRecently,
+        Attacking,
+        Channelling,
+    ] {
+        let mut state = b.clone();
+        activate(&mut state, event);
+        let r = checked(eval_build(state, &[SelfImmunityCount]));
+        approx(r.metrics[&SelfImmunityCount], 0.);
+        let chance = r
+            .self_effects
+            .get("stun")
+            .and_then(|row| row.get("light_stun_chance_mult"));
+        assert_eq!(chance.copied(), (event != BeenHitRecently).then_some(0.));
     }
 }
 

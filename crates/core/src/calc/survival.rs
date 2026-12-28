@@ -733,11 +733,7 @@ pub(super) fn evaluate_survival(
     if v.flag(F::EnemyAccuracyFalloff, none) {
         eff_enemy_acc = eff_enemy_acc.map(|a| v.accuracy_at_range(a, 1.));
     }
-    let evade_chance = if has_us {
-        Some(0.0)
-    } else {
-        compute_evade_chance(evasion, eff_enemy_acc)
-    };
+    let evade_chance = compute_evade_chance(evasion, eff_enemy_acc);
     let (max_blk_base, _, _, max_blk_ov) = v.agg(K::MaxBlock, none);
     let block_cap = max_blk_ov
         .unwrap_or(INHERENT_BLOCK_CHANCE_MAX + max_blk_base)
@@ -820,12 +816,12 @@ pub(super) fn evaluate_survival(
     } else {
         (100. + f64::from(build.armour_movement_bp) / 100.).max(0.)
     };
-    let movement = if snap.has_cond(ConditionKey::Sprinting) {
-        TM::SPRINT
+    let (movement, sprint_bonus) = if snap.has_cond(ConditionKey::Sprinting) {
+        (TM::SPRINT, if has_us { 25. } else { 50. })
     } else {
-        none
+        (none, 0.)
     };
-    let movement_speed = base_speed * vu.mult(K::MovementSpeed, movement);
+    let movement_speed = base_speed * vu.mult_with_inc(K::MovementSpeed, movement, sprint_bonus);
     let es_delay_speed = (1.0 - vu.inc(K::EsRechargeDelay, none) / 100.0).max(0.1);
     let es_recharge_delay =
         if snap.has_cond(ConditionKey::CharmActive) && vu.flag(F::CharmStartsEsRecharge, none) {
@@ -835,8 +831,7 @@ pub(super) fn evaluate_survival(
         };
     let extra = |pool: f64, key| pool * vu.eval(key, none, 0.).max(0.) / 100.;
     let stun_base = max_life + extra(snap.equipped_armour, K::ArmourToStunThreshold);
-    let stun_threshold =
-        vu.eval(K::StunThreshold, none, stun_base).max(0.0) * if has_us { 2.0 } else { 1.0 };
+    let stun_threshold = vu.eval(K::StunThreshold, none, stun_base).max(0.);
     // PlayerAilmentThresholdLifeFactor applies only to life, before other grants.
     let ailment_base = max_life * 0.5 + extra(evasion, K::EvasionToAilmentThreshold);
     let ailment_threshold = vu.eval(K::AilmentThreshold, none, ailment_base).max(0.);

@@ -360,7 +360,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
         ("damage_+%_while_affected_by_a_herald", K::Damage, INC, TM::NONE, C::AffectedByHerald),
-        ("evasion_rating_+%_if_have_not_been_hit_recently", K::Evasion, INC, TM::NONE, C::NotHitRecently),
         ("fire_damage_+%_while_affected_by_herald_of_ash", K::Damage, INC, TM::FIRE, C::AffectedByHeraldAsh),
         ("cold_damage_+%_while_affected_by_herald_of_ice", K::Damage, INC, TM::COLD, C::AffectedByHeraldIce),
         ("lightning_damage_+%_while_affected_by_herald_of_thunder", K::Damage, INC, TM::LIGHTNING, C::AffectedByHeraldThunder),

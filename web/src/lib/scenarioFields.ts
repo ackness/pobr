@@ -42,6 +42,7 @@ const player = {
   dodge_rolled_recently: ["Dodge rolled recently", "近期翻滚过", "近期翻滾過"],
   used_travel_skill_recently: ["Used a Travel skill recently", "近期用过旅行技能", "近期使用過快行技能"],
   channelling: ["Channelling", "正在引导", "正在引導"],
+  attacking: ["Attacking", "正在攻击", "正在攻擊"],
   while_surrounded: ["While Surrounded", "被包围时", "被包圍時"],
   weapon_set_one: ["Weapon Set 1", "武器组 1", "武器組 1"],
   weapon_set_two: ["Weapon Set 2", "武器组 2", "武器組 2"],

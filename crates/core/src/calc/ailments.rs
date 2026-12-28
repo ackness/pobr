@@ -621,6 +621,13 @@ impl super::StageOutputs {
             0.,
         );
         put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
+        let stance = p.flag(FlagId::UnwaveringStance, T::NONE);
+        if stance || p.flag(FlagId::CannotBeLightStunned, T::NONE) {
+            put("stun", "light_stun_chance_mult", 0., 100.);
+        }
+        if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
+            put("stun", "heavy_stun_buildup_mult", 35., 100.);
+        }
         put("slow", "effect_mult", mult(K::SlowEffectOnSelf), 100.);
         put(
             "withered",
