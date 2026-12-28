@@ -289,6 +289,9 @@ impl ModView<'_> {
                     .max(0.);
                 if resource == T::MANA {
                     value = (value * (1. - fraction)).floor();
+                    if self.flag(F::EldritchBattery, ctx) {
+                        value *= 2.;
+                    }
                     if upfront
                         && value > 0.
                         && self

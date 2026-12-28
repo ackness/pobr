@@ -1456,6 +1456,12 @@ fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
     approx(r.skill_use["life_cost"], 83.);
     approx(r.skill_use["mana_cost"], 0.);
     approx(r.buff_stats[curse]["mana_cost"], 61.);
+    let mut battery = b.clone();
+    battery.allocated_passives.push(57513);
+    let doubled = run(battery);
+    approx(doubled.skill_use["life_cost"], 83.);
+    approx(doubled.skill_use["mana_cost"], 0.);
+    approx(doubled.buff_stats[curse]["mana_cost"], 122.);
     set_var(&mut b, ScenarioVar::SkillLifeCost, 0.);
     let free = run(b);
     approx(free.skill_use["life_cost"], 0.);
@@ -1471,7 +1477,7 @@ fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
 fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
     let Some(pack) = load_pack() else { return };
     let curse = "CurseOfRepulsionPlayer";
-    let run = |id| {
+    let run = |id, battery| {
         let mut b = passive_build(
             "speed",
             &[
@@ -1482,15 +1488,26 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
         b.base_life = 1000.;
         b.active_buffs.push(level_20(curse));
         b.skill_level = Some(level_20(id));
+        if battery {
+            add_stat(&mut b, "battery", "keystone_eldritch_battery", 1.);
+        }
         eval_pack(&pack, b, &[MaxLife])
     };
-    let v = run("VolcanoPlayer");
-    approx(v.skill_use["mana_cost"], 73.);
-    approx(v.skill_use["mana_cost_per_second"], 3680. * 1.2 / 60.);
-    approx(v.buff_stats[curse]["ward_cost"], 16.);
-    approx(run("BitterDeadPlayer").skill_use["ward_cost"], 30.);
-    approx(run("ExsanguinatePlayer").skill_use["life_cost"], 50.);
-    let rampage = run("BearRampagePlayer");
+    for (battery, scale) in [(false, 1.), (true, 2.)] {
+        let v = run("VolcanoPlayer", battery);
+        approx(v.skill_use["mana_cost"], 73. * scale);
+        approx(
+            v.skill_use["mana_cost_per_second"],
+            3680. * scale * 1.2 / 60.,
+        );
+        approx(v.buff_stats[curse]["ward_cost"], 16.);
+        approx(run("BitterDeadPlayer", battery).skill_use["ward_cost"], 30.);
+        approx(
+            run("ExsanguinatePlayer", battery).skill_use["life_cost"],
+            50.,
+        );
+    }
+    let rampage = run("BearRampagePlayer", false);
     approx(rampage.skill_use["rage_cost_per_second"], 4.);
     approx(rampage.skill_use["rage_cost_delay_seconds"], 2.5);
 }
