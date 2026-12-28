@@ -35,6 +35,12 @@ pub fn equip_bow(build: &mut BuildSpec) {
     build.skip_base_implicits = true;
 }
 
+pub fn equip_armour(b: &mut BuildSpec, slot: SlotKind, id: &str, values: [f64; 4]) {
+    b.equipped_bases.push((slot, id.into()));
+    b.item_armour_overrides
+        .push(pobr_core::ArmourOverride(slot, id.into(), values, 0., 0.));
+}
+
 pub fn passive_build(id: &str, stats: &[(&str, f64)]) -> BuildSpec {
     BuildSpec {
         packets: vec![passive_pkt(id, stats)],

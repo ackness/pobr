@@ -52,7 +52,6 @@ impl Hit {
             return None;
         }
         let source = if has("NonWeaponAttack") && has("Herald") {
-            use crate::resolve::MAIN_HAND_UNARMED_STATS as BASE;
             let params = &raw.stats;
             if has_ci(&set.implicit_stats, "always_ignite") {
                 let fire = *params.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
@@ -66,12 +65,18 @@ impl Hit {
                 ]
                 .into_iter()
                 .find_map(|(id, var)| Some((id, var, *params.get(id)?)))?;
-                let base = |i: usize| {
-                    std::array::from_fn(|d| {
-                        params.get(BASE[2 * d + i]).copied().unwrap_or_default()
+                let base = |end: &str| {
+                    crate::DamageType::NAMES.map(|kind| {
+                        let key = format!("main_hand_weapon_{end}_{kind}_damage");
+                        params.get(key.as_str()).copied().unwrap_or_default()
                     })
                 };
-                Source::Intrinsic(base(0), base(1), raw.level.intrinsic_crit(), Some(consumed))
+                Source::Intrinsic(
+                    base("minimum"),
+                    base("maximum"),
+                    raw.level.intrinsic_crit(),
+                    Some(consumed),
+                )
             }
         } else if raw.spell_max.iter().any(|&v| v > 0.) {
             stats.retain(|id, _| crate::resolve::spell_channel(id).is_none());

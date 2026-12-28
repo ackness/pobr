@@ -147,28 +147,6 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
     "movement_speed_while_performing_action_locked_duration_%"
 );
-const OFF_HAND_SHIELD_STATS: [&str; 6] = [
-    "off_hand_weapon_minimum_physical_damage",
-    "off_hand_weapon_maximum_physical_damage",
-    "off_hand_minimum_added_physical_damage_per_15_shield_armour",
-    "off_hand_maximum_added_physical_damage_per_15_shield_armour",
-    "off_hand_minimum_added_physical_damage_per_5_shield_armour",
-    "off_hand_maximum_added_physical_damage_per_5_shield_armour",
-];
-
-pub(crate) const MAIN_HAND_UNARMED_STATS: [&str; 10] = [
-    "main_hand_weapon_minimum_physical_damage",
-    "main_hand_weapon_maximum_physical_damage",
-    "main_hand_weapon_minimum_fire_damage",
-    "main_hand_weapon_maximum_fire_damage",
-    "main_hand_weapon_minimum_cold_damage",
-    "main_hand_weapon_maximum_cold_damage",
-    "main_hand_weapon_minimum_lightning_damage",
-    "main_hand_weapon_maximum_lightning_damage",
-    "main_hand_weapon_minimum_chaos_damage",
-    "main_hand_weapon_maximum_chaos_damage",
-];
-
 pub(crate) fn rate_from_ms(ms: impl Into<f64>) -> f64 {
     let m = ms.into();
     if m > 0.0 { 1000.0 / m } else { 1.0 }
@@ -547,8 +525,6 @@ fn skill_slots(
                         .is_none_or(|(ms, _)| ms != value);
             }
             spell_channel(s).is_none()
-                && !OFF_HAND_SHIELD_STATS.contains(&s)
-                && !MAIN_HAND_UNARMED_STATS.contains(&s)
         })
         .map(|(s, v)| global_slot(s, v))
         .chain(
@@ -1682,7 +1658,6 @@ impl<'a> ResolveCtx<'a> {
         let skill_stat = |id: &str| stats.get(id).copied().unwrap_or_default();
         const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
         let weapon_ms = skill_stat(ATTACK_MS);
-        let mh = MAIN_HAND_UNARMED_STATS.map(skill_stat);
         const GAS: &str = "display_fake_attack_hit_gas_poison";
         const BURST: &str = "display_fake_attack_hit_poison";
         let emits = |id| selected_set.is_some_and(|s| has_ci(&s.implicit_stats, id));
@@ -1757,52 +1732,39 @@ impl<'a> ResolveCtx<'a> {
                     );
                 }
             }
-            let attack = |slot, min: f64, max: f64| WeaponSpec {
-                slot,
-                base_phys_min: min,
-                base_phys_max: max.max(min),
-                base_aps: rate_from_ms(if weapon_ms > 0. {
+            let hand = stats
+                .keys()
+                .find_map(|s| crate::rules_damage::intrinsic_attack(s).map(|p| p.0));
+            let missing = match hand {
+                Some(SlotKind::Shield) if !out.has_shield() => Some(("shield", "missing_shield")),
+                None if has_ci(&out.active_skill_types, "NonWeaponAttack")
+                    && !owner.is_some_and(|s| s.projects_buff()) =>
+                {
+                    Some((eid, "missing_intrinsic_attack_base"))
+                }
+                _ => None,
+            };
+            if let Some((source, reason)) = missing {
+                u.log0(format!("active_skill:{eid}:{level}"), source, reason);
+                out.attack_with(None);
+            } else if let Some(slot) = hand {
+                // Range pairs bind like other flat damage. The skill owns the timing and crit.
+                let time = if weapon_ms > 0. {
                     weapon_ms
                 } else if rec.attack_time_ms > 0 {
                     f64::from(rec.attack_time_ms)
                 } else {
                     f64::from(rec.cast_time_ms)
-                }),
-                base_crit_pct: primary
-                    .filter(|_| weapon_ms > 0.)
-                    .unwrap_or(rec)
-                    .intrinsic_crit(),
-                ..Default::default()
-            };
-            let [oh_min, oh_max, s15_min, s15_max, s5_min, s5_max] =
-                OFF_HAND_SHIELD_STATS.map(skill_stat);
-            let (oh_max, s15_max, s5_max) =
-                (oh_max.max(oh_min), s15_max.max(s15_min), s5_max.max(s5_min));
-            if oh_max > 0.0 || s15_max > 0.0 || s5_max > 0.0 {
-                let is_sh = |s: SlotKind, id: &str| {
-                    matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
                 };
-                if !out.equipped_bases.iter().any(|(s, id)| is_sh(*s, id)) {
-                    out.attack_with(None);
-                } else {
-                    let sh_arm: f64 = out
-                        .item_armour_overrides
-                        .iter()
-                        .filter(|item| is_sh(item.0, &item.1))
-                        .map(|item| item.2[0])
-                        .sum();
-                    let (s15, s5) = (
-                        (sh_arm / 15.0).floor().max(0.0),
-                        (sh_arm / 5.0).floor().max(0.0),
-                    );
-                    out.attack_with(Some(attack(
-                        SlotKind::Shield,
-                        oh_min + s15_min * s15 + s5_min * s5,
-                        oh_max + s15_max * s15 + s5_max * s5,
-                    )));
-                }
-            } else if mh.iter().any(|&v| v > 0.) {
-                out.attack_with(Some(attack(SlotKind::WeaponMain, mh[0], mh[1])));
+                out.attack_with(Some(WeaponSpec {
+                    slot,
+                    base_aps: rate_from_ms(time),
+                    base_crit_pct: primary
+                        .filter(|_| rec.intrinsic_crit() == 0.)
+                        .unwrap_or(rec)
+                        .intrinsic_crit(),
+                    ..Default::default()
+                }));
             }
         }
         out.skill_attack_speed_multiplier =
@@ -1924,17 +1886,6 @@ impl<'a> ResolveCtx<'a> {
             });
             if let Some(ms) = hit_interval_ms {
                 out.hit_rate_override = Some(1000.0 / ms);
-            }
-            for (i, e) in ["fire", "cold", "lightning", "chaos"]
-                .into_iter()
-                .enumerate()
-            {
-                let lo = mh[(i + 1) * 2];
-                let hi = mh[(i + 1) * 2 + 1].max(lo);
-                if hi > 0.0 {
-                    slots.push(global_slot(format!("attack_minimum_added_{e}_damage"), lo));
-                    slots.push(global_slot(format!("attack_maximum_added_{e}_damage"), hi));
-                }
             }
             // Companion-only base attributes (e.g. SquireCompanionPlayer's `additional_all_attributes`)
             // belong to the companion via `resolve_squire()`, never the player's own attribute pool.

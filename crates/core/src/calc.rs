@@ -347,6 +347,12 @@ impl BuildSpec {
         self.skill_reload_time_ms = None;
     }
 
+    pub(crate) fn has_shield(&self) -> bool {
+        self.equipped_bases.iter().any(|(slot, id)| {
+            matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
+        })
+    }
+
     pub(crate) fn can_hit(&self) -> bool {
         !self.deals_no_hit_damage && !self.deals_no_damage
     }
@@ -1936,9 +1942,7 @@ fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
             ctx |= TM::MARTIAL_WEAPON;
         }
     }
-    if build.equipped_bases.iter().any(|(s, id)| {
-        matches!(s, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
-    }) {
+    if build.has_shield() {
         ctx |= TM::SHIELD;
     }
     ctx

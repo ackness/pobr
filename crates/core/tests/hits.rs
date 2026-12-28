@@ -8,9 +8,9 @@ use ScenarioVar::{Rage, TailwindStacks};
 use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
     activate, add_stat, approx_strict as approx, assert_complete, assert_reason, assert_rejected,
-    assert_rejected_stat, checked, complete_metrics, eval_build, eval_pack, item_pkt, jewellery,
-    level_20, link_buff, link_main_support, load_pack, local_roll, main_hand, passive_build,
-    passive_pkt, physical, set_var, skill, spell,
+    assert_rejected_stat, checked, complete_metrics, equip_armour, eval_build, eval_pack, item_pkt,
+    jewellery, level_20, link_buff, link_main_support, load_pack, local_roll, main_hand,
+    passive_build, passive_pkt, physical, set_var, skill, spell,
 };
 use pobr_core::{
     ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport, GamePack,
@@ -1026,6 +1026,49 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
             radius,
         );
     }
+}
+
+#[test]
+fn shield_attacks_use_their_own_damage_type_and_defence_steps() {
+    let Some(pack) = load_pack() else { return };
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CritChance]);
+    let cone = (106.5 + 20. * 7.) * 2.54;
+    let spray = (129. + 30. * 6.) * 6.94 * 0.5;
+    for (skill_id, part, armour, evasion, expected) in [
+        ("ShieldThrowPlayer", 0, 314., 151., (24.5 + 31. * 4.) * 1.25),
+        ("ParryPlayer", 0, 0., 150., 30. * 3.5 * 1.71),
+        ("ShieldChargePlayer", 1, 300., 150., cone),
+        // Separate armour and evasion stats each lose their own remainder.
+        ("MagmaSprayPlayer", 0, 314., 164., spray),
+    ] {
+        let mut b = skill(skill_id, 20);
+        b.skill_set_index = part;
+        b.scenario.enemy_resists[DamageType::Fire.idx()] = 50.;
+        let missing = run(b.clone());
+        approx(missing.metrics[&MainHandAvgHit], 0.);
+        assert_reason(&missing, "missing_shield");
+        let shield = if armour == 0. {
+            "Metadata/Items/Armours/Shields/FourShieldDex1"
+        } else {
+            "Metadata/Items/Armours/Shields/FourShieldStrDex1"
+        };
+        equip_armour(&mut b, WeaponOff, shield, [armour, evasion, 0., 25.]);
+        let r = run(b);
+        approx(r.metrics[&MainHandAvgHit], expected);
+        approx(r.metrics[&CritChance], 0.05);
+        assert!(
+            !r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|e| e.stat_id.starts_with("off_hand_"))
+        );
+    }
+    // ShieldSkill alone does not determine the source of the base range.
+    let parry = run(skill("ArcaneParryExplosionPlayer", 20));
+    approx(parry.metrics[&MainHandAvgHit], 117.5 * 3.98);
+    let no_base = run(skill("TriggeredBloodNovaPlayer", 20));
+    approx(no_base.metrics[&MainHandAvgHit], 0.);
+    assert_reason(&no_base, "missing_intrinsic_attack_base");
 }
 
 #[test]
@@ -2750,9 +2793,7 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
     b.packets
         .push(item_pkt("body", SlotKind::Armour, &[(share, 13., true)]));
     assert_rejected_stat(&eval(b.clone()), "unmapped_stat_id", share);
-    b.equipped_bases.push((SlotKind::Armour, body.into()));
-    b.item_armour_overrides
-        .push(armour_override(SlotKind::Armour, body, 1000., 0.));
+    equip_armour(&mut b, SlotKind::Armour, body, [1000., 0., 0., 0.]);
     let granted = eval(b);
     approx(granted.metrics[&Armour], 1360.);
     approx(granted.skill_use["ally_armour"], 130.);

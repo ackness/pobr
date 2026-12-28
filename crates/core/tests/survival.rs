@@ -5,19 +5,13 @@
 pub mod common;
 use common::{
     activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_values,
-    assert_values_eps, checked, complete_metrics, eval_build, eval_pack, link_buff, load_pack,
-    passive_build, passive_pkt, set_var,
+    assert_values_eps, checked, complete_metrics, equip_armour, eval_build, eval_pack, link_buff,
+    load_pack, passive_build, passive_pkt, set_var,
 };
 
-use pobr_core::{ArmourOverride, BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
+use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
 
 const BODY_ARMOUR: &str = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
-
-fn equip_armour(b: &mut BuildSpec, slot: SlotKind, id: &str, values: [f64; 4]) {
-    b.equipped_bases.push((slot, id.into()));
-    b.item_armour_overrides
-        .push(ArmourOverride(slot, id.into(), values, 0., 0.));
-}
 
 fn stun_effect(report: &EvalReport, field: &str) -> Option<f64> {
     report.self_effects.get("stun")?.get(field).copied()

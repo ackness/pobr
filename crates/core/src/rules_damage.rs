@@ -5,7 +5,7 @@ use crate::rules::{
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
 use crate::rules_items::{FLAG, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all};
-use crate::types::DamageType as D;
+use crate::types::{DamageType as D, SlotKind};
 
 pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
     D::NAMES.into_iter().zip(D::ALL)
@@ -73,6 +73,58 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
+/// The hand comes from the damage source, even on skills with the same ShieldSkill tag.
+pub(crate) fn intrinsic_attack(id: &str) -> Option<(SlotKind, EffectOp)> {
+    let (hand, roll) = id.split_once("_hand_")?;
+    let (slot, req) = match hand {
+        "main" => (SlotKind::WeaponMain, TM::ATTACK),
+        "off" => (SlotKind::Shield, TM::ATTACK | TM::SHIELD_SKILL | TM::SHIELD),
+        _ => return None,
+    };
+    let (kind, tags) = if let Some(kind) = roll.strip_circumfix("weapon_minimum_", "_damage") {
+        (kind, vec![])
+    } else {
+        let (stem, tag) = crate::rules_patterns::step_suffix(roll)?;
+        let (
+            SlotKind::Shield,
+            Tag::PerStat {
+                stat: SR::ShieldArmour | SR::ShieldEvasion | SR::ShieldArmourOrEvasion,
+                ..
+            },
+        ) = (slot, &tag)
+        else {
+            return None;
+        };
+        (
+            stem.strip_circumfix("minimum_added_", "_damage")?,
+            vec![tag],
+        )
+    };
+    Some((
+        slot,
+        range(T::SupportedSkill, req, D::from_name(kind)?, tags, None),
+    ))
+}
+
+fn range(
+    target: T,
+    req: TM,
+    element: D,
+    tags: Vec<Tag>,
+    window_ms: Option<BuffWindow>,
+) -> EffectOp {
+    EffectOp::AddDamageRange {
+        target,
+        req,
+        element,
+        tags,
+        exc: TM::NONE,
+        min_slot: 0,
+        max_slot: 1,
+        window_ms,
+    }
+}
+
 fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_multi(
         vec![
@@ -80,37 +132,22 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
             "support_fiery_demise_buff_grant_maximum_added_fire_damage".into(),
             "support_fiery_demise_base_buff_duration".into(),
         ],
-        vec![EffectOp::AddDamageRange {
-            target: T::BuffOwner,
-            req: TM::ATTACK,
-            exc: TM::NONE,
-            element: D::Fire,
-            min_slot: 0,
-            max_slot: 1,
-            window_ms: Some(BuffWindow {
+        vec![range(
+            T::BuffOwner,
+            TM::ATTACK,
+            D::Fire,
+            vec![],
+            Some(BuffWindow {
                 events: vec![V::SecondsSinceCombustionKill],
                 duration_slot: 2,
                 more: None,
                 fallback: None,
             }),
-            tags: vec![],
-        }],
+        )],
     )?;
     let mut pair = |prefix: &str, suffix: &str, target, req, element, tags| {
         let ids = ["minimum", "maximum"].map(|bound| format!("{prefix}{bound}_{suffix}"));
-        reg.register_multi(
-            ids.into(),
-            vec![EffectOp::AddDamageRange {
-                target,
-                req,
-                element,
-                tags,
-                exc: TM::NONE,
-                min_slot: 0,
-                max_slot: 1,
-                window_ms: None,
-            }],
-        )
+        reg.register_multi(ids.into(), vec![range(target, req, element, tags, None)])
     };
     for (name, dt) in types() {
         let suffix = format!("added_{name}_damage");

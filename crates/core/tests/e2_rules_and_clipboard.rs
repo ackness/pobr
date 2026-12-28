@@ -25,6 +25,24 @@ fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
     assert!(!gate.is_complete());
     assert_eq!(gate.unsupported.len(), 1);
     assert_eq!(gate.unsupported[0].stat_id, "unknown_future_stat_xyz");
+
+    // A new element and step size still need both endpoints on the same skill.
+    let roll = |end, step| format!("off_hand_{end}_added_cold_damage_per_{step}_shield_evasion");
+    for (lo, hi, pairs) in [(7, 7, 1), (7, 8, 0), (0, 0, 0)] {
+        let stats = [(roll("maximum", hi), 4.), (roll("minimum", lo), 2.)];
+        let stats = stats.each_ref().map(|(id, v)| (id.as_str(), *v));
+        let packet = common::skill_pkt("skill", "future", &stats);
+        let (effects, gate) = reg.bind_packet(&packet);
+        assert_eq!(effects.len(), pairs);
+        assert_eq!(gate.unsupported.len(), 2 - pairs * 2);
+        assert_eq!(
+            reg.bind_packet(&jewellery("ring", &stats))
+                .1
+                .unsupported
+                .len(),
+            2
+        );
+    }
 }
 
 #[test]

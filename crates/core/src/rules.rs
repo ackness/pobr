@@ -1724,6 +1724,7 @@ impl BindingRegistry {
         let mut paired = BTreeMap::<&str, VecDeque<usize>>::new();
         let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
         let id = &packet.instance_id;
+        let skill = matches!(packet.domain, crate::SourceDomain::Skill { .. });
         let u = &mut gate.unsupported;
         if packet.slots.is_empty() {
             u.log0(id.0.clone(), "", "empty_packet");
@@ -1735,7 +1736,9 @@ impl BindingRegistry {
             } else if bind(slot) {
                 gate.modeled_slots += 1;
             } else {
-                if self.coupled.contains(&slot.stat_id) {
+                if self.coupled.contains(&slot.stat_id)
+                    || skill && slot.stat_id.contains("_maximum_")
+                {
                     paired
                         .entry(&slot.stat_id)
                         .or_default()
@@ -1794,6 +1797,21 @@ impl BindingRegistry {
                         })
                         .collect();
                     emit(ops, slots, u);
+                }
+            }
+        }
+        // Native skill ranges can add whole steps of the shield's local defences.
+        // Leave incomplete or reversed pairs visible to the ordinary diagnostics.
+        if skill && !paired.is_empty() {
+            for i in 0..available.len() {
+                if let Some(lo) = available[i]
+                    && let Some((_, op)) = crate::rules_damage::intrinsic_attack(&lo.stat_id)
+                    && let upper = lo.stat_id.replace("_minimum_", "_maximum_")
+                    && let Some(j) = paired.get_mut(upper.as_str()).and_then(VecDeque::pop_front)
+                    && available[j].is_some_and(|hi| hi.value >= lo.value)
+                {
+                    let pair = [i, j].map(|idx| available[idx].take().unwrap().clone());
+                    emit(&[op], pair.into(), u);
                 }
             }
         }
