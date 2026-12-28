@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::calc::BuildSpec;
+use crate::SlotKind;
+use crate::calc::{BuildSpec, weapon_context};
 use crate::rules::{
     AggMode, ConditionKey, FlagId, ModKey, ModTag, ScenarioVar, StatRef, TagMask, TargetSel,
 };
@@ -169,6 +170,8 @@ impl StatSnapshot {
             armour: build.base_armour,
             evasion: build.base_evasion,
             block_chance: build.base_block_chance,
+            equipped: weapon_context(build, SlotKind::WeaponMain)
+                | weapon_context(build, SlotKind::WeaponOff),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
             dual_wielding: build.weapons.len() >= 2,
             conditions,
