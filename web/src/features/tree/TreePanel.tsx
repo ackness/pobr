@@ -124,11 +124,11 @@ export function TreePanel() {
   const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
   const selection = useMemo(() => {
     const attributes = ([
-      ["str", "var(--color-str)"],
-      ["dex", "var(--color-dex)"],
-      ["int", "var(--color-int)"],
-    ] as const).map(([code, color]) => ({
-      code, color, label: t(`attr.${code}`), short: t(`attr.${code}Short`), count: 0,
+      ["str", "#ef7a68", "var(--color-str)"],
+      ["dex", "#6bc482", "var(--color-dex)"],
+      ["int", "#75b9ef", "var(--color-int)"],
+    ] as const).map(([code, color, cssColor]) => ({
+      code, color, cssColor, label: t(`attr.${code}`), short: t(`attr.${code}Short`), count: 0,
     }));
     const choices = new Map(build.passive_attribute_choices);
     const attributeFor = (id: number) => {
@@ -646,9 +646,9 @@ export function TreePanel() {
                       {t("tree.attrSummary", { count: attrNodes.size })}
                     </div>
                     <div className="grid grid-cols-3 gap-1.5 text-center">
-                      {attributes.map(({ code, label, color, count }) => (
+                      {attributes.map(({ code, label, cssColor, count }) => (
                         <div key={code} className="flex flex-col gap-1 rounded-app-sm bg-surface-raised/60 py-2 px-1.5">
-                          <div className="text-[0.6875rem] font-semibold" style={{ color }}>{label}</div>
+                          <div className="text-[0.6875rem] font-semibold" style={{ color: cssColor }}>{label}</div>
                           <div className="text-sm font-semibold text-fg tabular-nums">{count} (+{count * 5})</div>
                           <Button
                             size="sm"
