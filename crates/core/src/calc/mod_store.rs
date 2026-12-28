@@ -411,6 +411,11 @@ impl StatSnapshot {
             C::EnemyBleeding => {
                 has(cond) || has(C::BleedAggravated) || self.var(V::EnemyBleedAge) > 0.
             }
+            C::EnemyAffectedByAilment => {
+                self.var(V::EnemyElementalAilments) > 0.
+                    || self.has_cond(C::EnemyBleeding)
+                    || has(C::EnemyPoisoned)
+            }
             C::WhilePoisoned => has(cond) || self.var(V::PoisonStacksOnSelf) >= 1.,
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
             C::EnemyElectrocuted => has(cond) || has(C::EnemyElectrocutedByYou),

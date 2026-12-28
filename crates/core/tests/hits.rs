@@ -2956,11 +2956,16 @@ fn doubled_accuracy_still_checks_evasion_and_does_not_stack() {
 fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     // 1. SupportDeadlyPoisonPlayerTwo `-30%` less Hit damage reduces MainHandAvgHit
     //    WITHOUT cutting PoisonDps (ailment base hit uses pre-HitDamage damaging_hit).
-    let mut poison = physical_with(1000.0, "poison_100", &[(POISON_CHANCE, 100.0)]);
+    let mut poison = physical_with(
+        1000.,
+        "ailments",
+        &[(POISON_CHANCE, 100.), ("bleed_on_hit_with_attacks_%", 100.)],
+    );
     poison.skill_can_poison = true;
     set_var(&mut poison, Rage, 20.0);
-    let hit_and_poison = |b| complete_metrics(eval_build(b, &[MainHandAvgHit, PoisonDps]));
-    let base = hit_and_poison(poison.clone());
+    let hit_and_ailments =
+        |b| complete_metrics(eval_build(b, &[MainHandAvgHit, PoisonDps, BleedDps]));
+    let base = hit_and_ailments(poison.clone());
     poison.packets.push(passive_pkt(
         "deadly_poison",
         &[
@@ -2968,7 +2973,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
             ("faster_poison_%_per_current_rage", 1.0),
         ],
     ));
-    let deadly = hit_and_poison(poison.clone());
+    let deadly = hit_and_ailments(poison.clone());
     approx(deadly[&MainHandAvgHit], base[&MainHandAvgHit] * 0.70);
     // Pre-HitDamage poison base unchanged, scaled +20% faster from 20 Rage (Tacati's Ire).
     approx(deadly[&PoisonDps], base[&PoisonDps] * 1.20);
@@ -2980,24 +2985,92 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         "support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies",
         25.,
     );
-    let siege = hit_and_poison(poison.clone());
+    let siege = hit_and_ailments(poison.clone());
     approx(siege[&MainHandAvgHit], deadly[&MainHandAvgHit] * 1.25);
     approx(siege[&PoisonDps], deadly[&PoisonDps]);
+    approx(siege[&BleedDps], 360.); // 1000 physical * 1.2 from Rage * 30% per second.
+    let check = |b, hit, ailments| {
+        let increased = hit_and_ailments(b);
+        approx(increased[&MainHandAvgHit], siege[&MainHandAvgHit] * hit);
+        for id in [PoisonDps, BleedDps] {
+            approx(increased[&id], siege[&id] * ailments);
+        }
+    };
     use ConditionKey::*;
-    for (condition, bonus) in [
-        (EnemyUnique, "hit_damage_+%_vs_unique_enemies"),
-        (EnemyIgnited, "physical_damage_+%_vs_ignited_enemies"),
-        (EnemyPoisoned, "physical_damage_+%_vs_poisoned_enemies"),
+    // Isolate the conditional increase from Shock's own damage taken modifier.
+    set_var(&mut poison, ScenarioVar::EnemyShockEffect, 0.);
+    for (condition, bonus, ailment_mult) in [
+        (EnemyUnique, "hit_damage_+%_vs_unique_enemies", 2.),
+        (EnemyIgnited, "physical_damage_+%_vs_ignited_enemies", 2.),
+        (EnemyPoisoned, "physical_damage_+%_vs_poisoned_enemies", 2.),
+        (EnemyBlinded, "damage_+%_vs_blinded_enemies", 2.),
+        (EnemyFrozen, "damage_+%_vs_frozen_enemies", 2.),
+        (EnemyHindered, "damage_+%_vs_hindered_enemies", 2.),
+        (EnemyIgnited, "damage_+%_vs_burning_enemies", 2.),
+        (EnemyMarked, "damage_+%_against_enemies_marked_by_you", 2.),
+        (EnemyRare, "damage_+%_to_rare_and_unique_enemies", 2.),
+        (EnemyShocked, "damage_vs_shocked_enemies_+%", 2.),
+        (EnemyLowLife, "damage_vs_enemies_on_low_life_+%", 2.),
+        (EnemyFullLife, "damage_+%_vs_enemies_on_full_life", 2.),
+        (EnemyPinned, "hit_damage_+%_against_pinned_enemies", 2.),
+        (EnemyCloseRange, "melee_damage_+%_at_close_range", 2.),
+        (EnemyDazed, "damage_+%_vs_dazed_enemies", 2.5),
+        (EnemyImmobilised, "damage_+%_vs_immobilised_enemies", 2.5),
+        (EnemyFrozen, "melee_damage_+%_vs_frozen_enemies", 2.5),
+        (EnemyIgnited, "melee_damage_+%_vs_burning_enemies", 2.5),
+        (
+            EnemyIgnited,
+            "melee_physical_damage_+%_vs_ignited_enemies",
+            2.5,
+        ),
+        (EnemyRare, "attack_damage_+%_vs_rare_or_unique_enemy", 2.5),
     ] {
         let mut b = poison.clone();
-        activate(&mut b, condition);
         b.packets.push(passive_pkt(
             "increases",
             &[("damage_+%", 100.), (bonus, 50.)],
         ));
-        let increased = hit_and_poison(b);
-        approx(increased[&MainHandAvgHit], siege[&MainHandAvgHit] * 2.5);
-        approx(increased[&PoisonDps], siege[&PoisonDps] * 2.);
+        check(b.clone(), 2., 2.);
+        activate(&mut b, condition);
+        check(b, 2.5, ailment_mult);
+    }
+
+    // Vile Wounds applies once for any ailment. The older "status" ID requires an elemental one.
+    let mut afflicted = poison.clone();
+    afflicted.packets.push(passive_pkt(
+        "target",
+        &[
+            ("hit_damage_+%_vs_enemies_affected_by_ailments", 33.),
+            ("damage_+%_vs_enemies_affected_by_status_ailments", 12.),
+        ],
+    ));
+    activate(&mut afflicted, EnemyPinned); // Immobilisation alone is not an ailment.
+    check(afflicted.clone(), 1., 1.);
+    for var in [ScenarioVar::PoisonStacksOnEnemy, ScenarioVar::EnemyBleedAge] {
+        let mut b = afflicted.clone();
+        set_var(&mut b, var, 2.);
+        check(b.clone(), 1.33, 1.);
+        activate(&mut b, EnemyFrozen);
+        check(b, 1.45, 1.);
+    }
+    set_var(&mut afflicted, ScenarioVar::EnemyElementalAilments, 2.);
+    check(afflicted, 1.45, 1.);
+
+    let point_blank = "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases";
+    let far_shot = "deadeye_projectile_damage_+%_final_max_as_distance_travelled_increases";
+    poison.active_skill_types = vec!["Projectile".into()];
+    poison.packets.push(passive_pkt(
+        "distance",
+        &[
+            (point_blank, 20.),
+            (far_shot, 30.),
+            ("projectile_damage_+%_vs_enemies_within_2m_distance", 50.),
+            ("melee_damage_+%_at_close_range", 40.),
+        ],
+    ));
+    for (distance, hit) in [(20., 1.5 * 1.2), (21., 1.2), (70., 1.3)] {
+        poison.scenario.enemy_distance = Some(distance);
+        check(poison.clone(), hit, 1.);
     }
 
     // 2. Ignoring positive elemental resistance applies only to actual crits.
@@ -3059,7 +3132,6 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     check_barrage(wall, 1.0);
 
     // Point Blank on IceShotPlayer (Projectile) at 2.0m (20 units) gives full +20% more vs 7.0m (70 units).
-    let point_blank = "deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases";
     add_stat(&mut ice_shot, "pb", point_blank, 20.0);
     let pb_hit = |distance| {
         let mut b = ice_shot.clone();

@@ -305,6 +305,8 @@ pub enum ConditionKey {
     #[serde(skip)]
     EnemyPoisoned,
     #[serde(skip)]
+    EnemyAffectedByAilment,
+    #[serde(skip)]
     EnemyWasting,
     EnemyHindered,
     EnemyMaimed,

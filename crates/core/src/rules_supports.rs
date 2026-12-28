@@ -535,8 +535,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     ])?;
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
-        ("deadeye_projectile_damage_+%_final_max_as_distance_travelled_increases", K::Damage, MORE, TM::PROJECTILE, at_range.clone()),
-        ("deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases", K::Damage, MORE, TM::PROJECTILE, Tag::DistanceRamp { near: 35., far: 70., near_mult: 1., far_mult: 0. }),
+        ("deadeye_projectile_damage_+%_final_max_as_distance_travelled_increases", K::HitDamage, MORE, TM::PROJECTILE, at_range.clone()),
+        ("deadeye_projectile_damage_+%_final_max_as_distance_travelled_decreases", K::HitDamage, MORE, TM::PROJECTILE, Tag::DistanceRamp { near: 35., far: 70., near_mult: 1., far_mult: 0. }),
         ("arrow_critical_strike_damage_+%_max_as_distance_travelled_increases", K::CritMult, INC, TM::PROJECTILE | TM::BOW, at_range),
         ("cooldown_recovery_rate_+%_per_different_skill_with_cooldown_used_in_last_8_seconds", K::CooldownRecovery, INC, TM::NONE, Tag::per_var(V::CooldownSkillsUsedLastEightSeconds, 1.)),
         ("hit_damage_+%_per_different_skill_on_cooldown", K::HitDamage, INC, TM::NONE, Tag::per_var(V::SkillsOnCooldown, 1.)),

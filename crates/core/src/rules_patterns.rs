@@ -202,7 +202,7 @@ fn try_condition_suffix(
         (&["_while_moving"], Cond(C::WhileMoving, false)),
         (&["_while_surrounded"], Cond(C::WhileSurrounded, false)),
         (&["_while_there_no_enemies_surrounding_you"], Cond(C::NoNearbyEnemies, false)),
-        (&["_against_full_life_enemies"], Cond(C::EnemyFullLife, false)),
+        (&["_against_full_life_enemies", "_vs_enemies_on_full_life"], Cond(C::EnemyFullLife, false)),
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
         (&["_while_leeching"], Cond(C::WhileLeeching, false)),
@@ -285,19 +285,24 @@ fn try_condition_suffix(
         })
     })?;
 
-    // The client restricts single-type damage against a target to Hits.
-    // Broader scopes such as melee physical damage keep their own wording.
-    if stat_id[stem.len()..].starts_with("_vs_")
-        && let Some(kind) = stem.strip_suffix("_damage_+%")
-        && let Some(element) = crate::DamageType::from_name(kind)
-    {
-        let hit = m(
-            TargetSel::Player,
-            ModKey::HitDamage,
-            INC,
-            TagMask::element_req(element),
+    // These unqualified and single-type increases say "with Hits" in the client.
+    // Melee damage against Frozen enemies and damage against Dazed enemies do not.
+    let hit_scope = match (stem, &tag) {
+        (
+            "damage_+%",
+            Cond(C::EnemyBlinded | C::EnemyFrozen | C::EnemyHindered | C::EnemyFullLife, false),
+        ) => Some(TagMask::NONE),
+        _ if stat_id[stem.len()..].starts_with("_vs_") => stem
+            .strip_suffix("_damage_+%")
+            .and_then(crate::DamageType::from_name)
+            .map(TagMask::element_req),
+        _ => None,
+    };
+    if let Some(req) = hit_scope {
+        return qualified(
+            vec![m(TargetSel::Player, ModKey::HitDamage, INC, req)],
+            &tag,
         );
-        return qualified(vec![hit], &tag);
     }
     qualified(base_ops(stem, single)?, &tag)
 }
