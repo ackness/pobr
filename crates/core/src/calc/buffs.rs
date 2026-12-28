@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use super::{ModStore, StatSnapshot, skill_elem_mask, skill_types_to_mask, survival::Survival};
 use crate::StatSlot;
+use crate::plugins::Shade;
 use crate::plugins::companions::CompanionPack;
 use crate::resolve::{UnsupLog, has_ci};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
@@ -114,6 +115,7 @@ pub(crate) struct BuffInput {
     hit: Option<hits::Hit>,
     debuff: Option<debuff::Debuff>,
     pub(super) pack: Option<CompanionPack>,
+    pub(super) shade: Option<Shade>,
     tags: TagMask,
     local: LocalBonuses,
     barrage_per_charge: Option<f64>,
@@ -185,6 +187,12 @@ impl BuffInput {
             stats.insert(marks::GROUND, 1.);
         }
         let n = stats.len();
+        let shade = stats
+            .get(Shade::LIFE)
+            .and_then(|v| Shade::new(&set.skill_types, *v));
+        if shade.is_some() {
+            stats.remove(Shade::LIFE);
+        }
         let debuff = debuff(set, |id| stats.get(id).copied().unwrap_or_default());
         if let Some(d) = debuff {
             stats.retain(|id, _| !d.params().0.contains(id));
@@ -244,6 +252,7 @@ impl BuffInput {
             hit,
             debuff,
             pack: companions,
+            shade,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage_per_charge,
             spell,
@@ -431,6 +440,9 @@ impl BuffInput {
             .for_skill(&self.local.mods);
         if let Some(base) = self.limit {
             put("skill_limit", p.skill_limit(tags, base));
+        }
+        if let Some(shade) = self.shade {
+            shade.report(p, tags, &mut put);
         }
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
             let hit = l.mods.view(TargetSel::Player, snap);

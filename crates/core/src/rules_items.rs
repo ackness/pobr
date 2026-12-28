@@ -90,10 +90,12 @@ pub(crate) fn bundle(
     reg.register_multi(names, ops)
 }
 
+type ModifierRule<'a> = (&'a str, K, (M, U), TM);
+
 pub(crate) fn reg_all(
     reg: &mut BindingRegistry,
     target: T,
-    rows: &[(&str, K, (M, U), TM)],
+    rows: &[ModifierRule<'_>],
 ) -> Result<(), String> {
     for &(id, key, kind, req) in rows {
         reg.register_single(id, vec![m(target, key, kind, req)])?;
@@ -509,7 +511,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("bell_hit_limit", K::Unmodeled, FLAT, TM::TOTEM),
         ("elemental_skill_limit_+", K::Unmodeled, FLAT, TM::TOTEM),
         ("base_number_of_essence_spirits_allowed", K::Unmodeled, FLAT, TM::MINION),
-        ("base_number_of_shades_limit_+", K::Unmodeled, FLAT, TM::MINION),
         ("local_non_unique_item_explicit_prefix_mod_magnitudes_+%", K::Unmodeled, INC, TM::NONE),
         ("local_rune_effect_+%", K::Unmodeled, INC, TM::NONE),
         ("local_additional_charm_slots", K::Unmodeled, FLAT, TM::CHARM),
@@ -750,7 +751,17 @@ pub(crate) fn presence_fields() -> impl Iterator<Item = (K, M, TM, &'static str)
 }
 
 #[rustfmt::skip]
+pub(crate) const SHADE_RULES: &[ModifierRule<'static>] = &[
+    ("shade_maximum_life_+%", K::Life, INC, TM::NONE),
+    ("shade_duration_+%", K::SkillDuration, INC, TM::NONE),
+    ("base_number_of_shades_limit_+", K::ExtraLimit, FLAT, TM::NONE),
+    ("support_shade_maximum_life_+%_final", K::Life, MORE, TM::NONE),
+    ("support_shade_all_elemental_resistance_%", K::Resist, PERCENT, TM::ELEM),
+];
+
+#[rustfmt::skip]
 fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), String> {
+    reg_all(reg, T::Shade, SHADE_RULES)?;
     reg_all(reg, T::Minion, &[
         ("minion_maximum_life_+%", K::Life, INC, TM::MINION),
         ("minion_damage_+%", K::Damage, INC, TM::MINION),

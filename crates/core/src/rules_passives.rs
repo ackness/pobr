@@ -218,8 +218,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_mana_cost_efficiency_+%_of_command_skills", K::CostEfficiency, INC, TM::MANA | TM::COMMAND),
         ("all_damage_taken_%_as_fire_damage", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance", K::LifeToArmourPerChaosRes, PERCENT, TM::NONE),
-        ("shade_maximum_life_+%", K::Life, INC, TM::MINION),
-        ("shade_duration_+%", K::SkillDuration, INC, TM::MINION),
         ("warcries_have_minimum_10_power", K::Flag(F::WarcryMinimum), FLAG, TM::WARCRY),
         ("warcries_bypass_cooldown", K::Flag(F::FreeWarcry), FLAG, TM::WARCRY),
         ("withered_effect_on_self_+%", K::SelfAilmentEffect, INC, TM::WITHER),

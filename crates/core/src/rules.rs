@@ -205,6 +205,7 @@ pub enum TargetSel {
     Player,
     Enemy,
     Minion,
+    Shade,
     AlliesInPresence,
     SupportedSkill,
     /// A valid linked buff grants this modifier to its owner across skills.
@@ -1227,6 +1228,9 @@ impl ModKey {
             return false;
         }
         match target {
+            TargetSel::Shade => crate::rules_items::SHADE_RULES
+                .iter()
+                .any(|&(_, k, (m, _), tag)| (self, mode, req) == (k, m, tag)),
             TargetSel::Enemy => matches!(
                 self,
                 Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist | Self::EnemyExpiry

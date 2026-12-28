@@ -11,6 +11,8 @@ mod actions;
 pub(crate) mod archon;
 pub(crate) mod companions;
 pub(crate) mod flasks;
+mod shades;
+pub(crate) use shades::Shade;
 pub(crate) mod wildwood;
 pub(crate) use actions::{Action, CORPSES, SkillUse, detail, register_actions};
 

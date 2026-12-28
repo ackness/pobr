@@ -137,6 +137,8 @@ The revival time for a pack or a selected reviving minion assumes a single death
 
 Command damage, speed and cooldown recovery follow the selected monster skill. For damage per persistent minion type in your Presence, count each type once even if several copies are nearby. A blank count leaves this modifier unresolved. Poison, Withered and Onslaught chances describe one eligible minion hit or kill. They do not set your own buffs or the enemy’s Withered stacks.
 
+**Shades** have a base limit of three and last six seconds by default. **Calcs** shows the life of one Shade, its duration, and any elemental resistance bonus for the skill that creates it. A support linked to Scapegoat affects its triggered Shades. The limit does not predict how many survive to echo an attack.
+
 **Wardbound Minions** shows the minimum Ward cost and how much the cast spends. Once you can pay the cost, the cast consumes your current Runic Ward. Each full additional step buys another caster up to the summon limit. The cast limit assumes a fresh group. Its members may expire sooner. Minion DPS still describes one selected minion.
 
 For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage the supported pack can take from a hit. It defaults to a full pack. The report uses one unblocked, undeflected hit after mitigation. Recoup is the base amount recovered over time. It does not increase the maximum survivable hit.

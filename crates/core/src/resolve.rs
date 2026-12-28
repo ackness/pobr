@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::calc::buffs::{BuffInput, LocalBonuses};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
-use crate::plugins::Cadigan;
+use crate::plugins::{Cadigan, Shade};
 use crate::rules::UnsupportedEntry;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
@@ -750,6 +750,16 @@ pub(crate) fn buff_stats<'a>(
         *all_stats.entry(k).or_insert(0.0) += v;
     }
     all_stats
+}
+
+fn single_grant<'a>(
+    pack: &'a GamePack,
+    set: &crate::SkillStatSetRecord,
+) -> Option<&'a crate::SkillStatSetRecord> {
+    let [id] = set.additional_granted_effects.as_slice() else {
+        return None;
+    };
+    pack.primary_skill_set(id).filter(|s| !s.is_support)
 }
 
 #[derive(Default)]
@@ -2246,10 +2256,7 @@ impl<'a> ResolveCtx<'a> {
                     *active |= child;
                 }
             }
-            let child = match buff.additional_granted_effects.as_slice() {
-                [id] => pack.primary_skill_set(id).filter(|s| !s.is_support),
-                _ => None,
-            };
+            let child = single_grant(pack, buff);
             let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
             bonus.local = LocalBonuses::linked(&sets, &eligible, pack);
             let distance = self.out.scenario.enemy_distance.is_some();
@@ -2527,11 +2534,32 @@ impl<'a> ResolveCtx<'a> {
                     self.emit_skill(id, support, player, Some(PKT_PLAYER));
                 }
             }
-            if let Some((set, local)) = bonus.granted
-                && !local.is_empty()
-            {
+            let mut all_stats = buff_stats(ss, lv_rec, q);
+            let grant = bonus
+                .granted
+                .filter(|(_, local)| !local.is_empty())
+                .or_else(|| {
+                    let set = single_grant(pack, ss)?;
+                    Shade::source(set, pack).then(|| (set, LocalBonuses::default()))
+                });
+            if let Some((set, mut local)) = grant {
                 if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
                     let mut stats = buff_stats(set, level, q);
+                    // Parent quality can modify the entity created by its only grant.
+                    if Shade::source(set, pack) {
+                        all_stats.retain(|id, v| {
+                            !crate::rules_items::SHADE_RULES
+                                .iter()
+                                .any(|(key, ..)| key == id)
+                                || !local.bind(
+                                    &global_slot(*id, *v),
+                                    set,
+                                    self.registry,
+                                    pack,
+                                    None,
+                                )
+                        });
+                    }
                     if let Some(input) =
                         BuffInput::new(set, level, q, &mut stats, local, pack, self.registry)
                     {
@@ -2546,7 +2574,6 @@ impl<'a> ResolveCtx<'a> {
                     );
                 }
             }
-            let mut all_stats = buff_stats(ss, lv_rec, q);
             for id in &ss.implicit_stats {
                 if !is_metadata_implicit(id) && !IGNORED_BUFF_STATS.split('|').any(|k| k == id) {
                     all_stats.entry(id).or_insert(1.);

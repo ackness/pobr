@@ -278,7 +278,12 @@ fn local_mod(
     {
         return None;
     }
-    let dst = if set.pack_member.is_some() && matches!(target, T::Minion | T::SupportedSkill) {
+    let dst = if *target == T::Shade
+        && super::Shade::source(set, pack)
+        && key.is_executed_on(*target, *mode, *req)
+    {
+        T::Shade
+    } else if set.pack_member.is_some() && matches!(target, T::Minion | T::SupportedSkill) {
         let ctx = CompanionPack::ATTACK;
         match (key, mode) {
             (K::Life | K::Damage | K::DamageTaken | K::Speed, M::Inc | M::More)
@@ -357,7 +362,8 @@ fn local_mod(
             (K::ExtraLimit, M::Base) => {
                 *req == TagMask::NONE
                     && value.fract() == 0.
-                    && super::instance_limit_stat(set).is_some()
+                    && (super::instance_limit_stat(set).is_some()
+                        || has("Limit") && super::Shade::source(set, pack))
             }
             (K::BannerExposure, M::Base) => has("Banner"),
             (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => {

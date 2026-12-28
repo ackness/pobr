@@ -631,6 +631,11 @@ impl<'a> ModView<'a> {
         }
     }
 
+    /// Change the recipient while retaining the same skill's linked modifiers.
+    pub(crate) fn for_target(self, target: TargetSel) -> Self {
+        Self { target, ..self }
+    }
+
     fn entry_value(self, e: &ModEntry) -> Option<f64> {
         eval_with_links(
             e.val,

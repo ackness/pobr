@@ -27,7 +27,7 @@ pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
 pub use projectiles::{Arrow, ProjectilePath};
 
 use crate::plugins::companions::{PACKLEADER, PackOrder, RevivalSource};
-use crate::plugins::{Action, PostHitInput, SkillUse, run_post_hit_plugin};
+use crate::plugins::{Action, PostHitInput, Shade, SkillUse, run_post_hit_plugin};
 use crate::resolve::UnsupLog;
 use crate::rules::{
     AggMode, BindingRegistry, BoundEffect, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey,
@@ -455,6 +455,7 @@ pub(crate) struct ResolvedBuild {
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
     pub pack_order: Option<PackOrder>,
+    pub shade: Option<Shade>,
     revival: Option<RevivalSource>,
     charge_types: TagMask,
     regulation: bool,
@@ -625,7 +626,7 @@ pub(crate) fn evaluate_pipeline(
         &mut initial,
         &mut resolved.coverage_gate.unsupported,
     );
-    let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial);
+    let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
     let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
         build,
         &actors,
@@ -927,6 +928,7 @@ fn stage1_resolve(
     let targets_corpses =
         crate::resolve::has_ci(&build.active_skill_types, "TargetsDestructibleCorpses");
     let mut pack_order = None;
+    let mut shade = None;
     let mut revival = buffs
         .iter()
         .any(|b| b.pack.is_some())
@@ -1007,6 +1009,14 @@ fn stage1_resolve(
             .filter(|_| pkt_flags == PKT_PLAYER)
             .map_or_default(|i| flasks[i].bind_group(pkt));
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
+            if stat.stat_id == Shade::LIFE
+                && pkt_flags & PKT_ACTIVE != 0
+                && let Some(life) = pkt.unique_value(Shade::LIFE)
+                && let Some(source) = Shade::new(&build.active_skill_types, life)
+            {
+                shade = Some(source);
+                return true;
+            }
             if stat.stat_id == "is_resummoning_minion"
                 && stat.value == 1.
                 && pkt_flags & PKT_ACTIVE != 0
@@ -1077,6 +1087,7 @@ fn stage1_resolve(
         post_hit,
         action,
         pack_order,
+        shade,
         revival,
         charge_types: buffs
             .iter()
@@ -1116,7 +1127,9 @@ fn stage2_actor_inputs(
     pack: Option<&crate::GamePack>,
     ctx: TagMask,
     init_snap: &StatSnapshot,
+    buffs: &[buffs::BuffInput],
 ) -> ActorInputs {
+    let granted_shade = buffs.iter().any(|b| b.shade.is_some());
     let mut archon = None;
     let mut mods = ModStore::default();
     if let Some(pack) = pack {
@@ -1232,6 +1245,10 @@ fn stage2_actor_inputs(
                 tags,
             } => {
                 let applicable = match *k {
+                    _ if *t == TargetSel::Shade => {
+                        (resolved.shade.is_some() || !is_src && granted_shade)
+                            && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
+                    }
                     ModKey::Flag(FlagId::GrantElementalArchon)
                         if to_p && !to_m && slot_v(0) == 1. =>
                     {
@@ -1365,7 +1382,9 @@ fn stage2_actor_inputs(
                     }
                     ModKey::ExtraLimit => {
                         roll.fract() == 0.
-                            && resolved.action.and_then(Action::limit_scope) == Some(*req)
+                            && (resolved.action.and_then(Action::limit_scope) == Some(*req)
+                                || *req == TagMask::NONE
+                                    && resolved.shade.is_some_and(|s| s.limited))
                     }
                     ModKey::CorpseRetention => {
                         matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))

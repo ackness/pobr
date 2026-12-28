@@ -261,6 +261,9 @@ impl SkillUse {
                 put(name, unit.normalize(v));
             }
         }
+        if let Some(shade) = resolved.shade {
+            shade.report(p, ctx, &mut put);
+        }
         if ctx.matches(T::FISSURE, T::NONE) {
             let count = p.base(K::BaseFissures, ctx).max(1.)
                 + p.base(K::ExtraFissures, ctx)

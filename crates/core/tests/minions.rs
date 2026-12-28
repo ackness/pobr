@@ -437,6 +437,81 @@ fn revival_uses_a_native_grant_and_an_explicit_roster_condition() {
 }
 
 #[test]
+fn shades_use_the_creating_skills_level_links_and_duration() {
+    let Some(pack) = load_pack() else { return };
+    let owner = "ScapegoatPlayer";
+    let trigger = "CreateShadeScapegoatPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(owner)],
+        minion: Some(MinionSpec {
+            base_life: 800.,
+            ..Default::default()
+        }),
+        ..passive_build(
+            "life",
+            &[("maximum_life_+%", 20.), ("minion_maximum_life_+%", 40.)],
+        )
+    };
+    let run = |b| eval_pack(&pack, b, &[MaxLife, MinionMaxLife, FireRes]);
+    let base = checked(run(b.clone()));
+    approx(base.metrics[&MaxLife], 1200.);
+    approx(base.metrics[&MinionMaxLife], 1120.);
+    let stats = &base.buff_stats[trigger];
+    approx(stats["shade_max_life"], 1747.);
+    approx(stats["shade_duration_seconds"], 6.);
+    approx(stats["shade_limit"], 3.);
+    b.active_buff_qualities.push(level_20(owner));
+    b.packets.push(passive_pkt(
+        "shades",
+        &[
+            ("shade_maximum_life_+%", 25.),
+            ("shade_duration_+%", 30.),
+            ("skill_effect_duration_+%", 10.),
+            ("base_number_of_shades_limit_+", 2.),
+        ],
+    ));
+    for support in [
+        "SupportResilientShadesPlayerTwo",
+        "SupportIncreaseLimitPlayerTwo",
+    ] {
+        link_buff(&mut b, owner, support);
+    }
+    let linked = checked(run(b.clone()));
+    assert_eq!(linked.metrics, base.metrics);
+    let stats = &linked.buff_stats[trigger];
+    approx(stats["shade_max_life"], 1747. * 1.45 * 1.5);
+    approx(stats["shade_duration_seconds"], 6. * 1.4 * 0.6);
+    approx(stats["shade_limit"], 6.);
+    approx(stats["shade_elemental_resist_bonus_pct"], 30.);
+    assert!(!linked.skill_use.contains_key("shade_limit"));
+
+    // The main skill creates its own Shades and must not inherit the trigger's links.
+    b.skill_level = Some(level_20("ShadowExtractionPlayer"));
+    let both = run(b.clone());
+    assert_eq!(both.buff_stats[trigger], *stats);
+    approx(both.skill_use["shade_max_life"], 1533. * 1.25);
+    approx(both.skill_use["shade_duration_seconds"], 6. * 1.4);
+    approx(both.skill_use["shade_limit"], 5.);
+    assert!(
+        !both
+            .skill_use
+            .contains_key("shade_elemental_resist_bonus_pct")
+    );
+    b.skill_level = None;
+    b.active_buffs.clear();
+    b.active_buff_qualities.clear();
+    b.active_buff_supports.clear();
+    let absent = run(b);
+    for id in [
+        "shade_maximum_life_+%",
+        "shade_duration_+%",
+        "base_number_of_shades_limit_+",
+    ] {
+        assert_rejected_stat(&absent, "unexecuted_mod_key", id);
+    }
+}
+
+#[test]
 fn companion_groups_keep_links_and_melee_windows_separate() {
     use pobr_core::{ConditionKey::PackCommanded, ScenarioVar as V, SlotKind};
     let Some(pack) = load_pack() else { return };
