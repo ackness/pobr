@@ -1644,6 +1644,25 @@ fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
 }
 
 #[test]
+fn living_bomb_limit_and_detonation_threshold_do_not_multiply_one_explosion() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = skill("LivingBombPlayer", 20);
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, SkillDurationSec]);
+    let base = run(b.clone());
+    approx(base.skill_use["living_bomb_limit"], 1.);
+    approx(base.skill_use["bomb_threshold_pct"], 200.);
+    assert!(!base.skill_use.contains_key("bomb_damage_required"));
+    b.scenario.enemy_ailment_threshold = Some(1500.);
+    b.linked_supports.push("SupportIncreaseLimitPlayer".into());
+    let r = run(b);
+    approx(r.skill_use["living_bomb_limit"], 2.);
+    approx(r.skill_use["bomb_damage_required"], 3000.);
+    approx(r.metrics[&MainHandAvgHit], base.metrics[&MainHandAvgHit]);
+    approx(r.metrics[&SkillDurationSec], 7.5);
+    assert_unsupported_stats(&r, &["infusions_have_infinite_pickup_range"]);
+}
+
+#[test]
 fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
     let Some(pack) = load_pack() else { return };
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps, SkillDurationSec]);

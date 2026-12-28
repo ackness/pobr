@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::StatSlot;
-use crate::calc::{ModView, StatSnapshot};
+use crate::calc::{ModView, ResolvedBuild, StatSnapshot};
 use crate::rules::{
     BindingRegistry, ConditionKey, EffectOp, ModKey as K, PluginId as P, ScenarioVar as V, StageId,
     TagMask as T,
@@ -59,6 +59,21 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
             }],
         )
     };
+    group(
+        P::WardboundMinions,
+        &[
+            "base_number_of_wardbound_minions_allowed",
+            "wardbound_minion_maximum_number_of_casts",
+            "wardbound_minions_summon_minion_for_every_X_runic_ward_spent",
+        ],
+    )?;
+    group(
+        P::LivingBomb,
+        &[
+            "living_bomb_base_number_of_bombs_allowed",
+            "living_bomb_damage_threshold_%_of_ailment_threshold",
+        ],
+    )?;
     group(
         P::FrenzyStrikes,
         &[
@@ -118,6 +133,8 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
 /// Fixed-size arrays are checked at the binding boundary, before any modifiers apply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action {
+    Wardbound([f64; 3]),
+    Bomb([f64; 2]),
     Ritual(f64),
     Cores(f64),
     Frenzy([f64; 12]),
@@ -138,6 +155,8 @@ impl Action {
             )
         }
         let action = match id {
+            P::WardboundMinions => Self::Wardbound(values(slots)?),
+            P::LivingBomb => Self::Bomb(values(slots)?),
             P::ProfaneRitual => Self::Ritual(values::<1>(slots)?[0]),
             P::CorpseCores => Self::Cores(values::<1>(slots)?[0]),
             P::FrenzyStrikes => Self::Frenzy(values(slots)?),
@@ -149,6 +168,14 @@ impl Action {
         };
         // Require the charge locks, dismemberment and wall segment flags.
         match action {
+            Self::Wardbound(values) if values.iter().all(|n| *n >= 1. && n.fract() == 0.) => {
+                Some(action)
+            }
+            Self::Bomb([limit, threshold])
+                if limit >= 1. && limit.fract() == 0. && threshold > 0. =>
+            {
+                Some(action)
+            }
             Self::Ritual(n) | Self::Cores(n) if n >= 1. && n.fract() == 0. => Some(action),
             Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
             Self::Power([per, _, 1.]) if per > 0. => Some(action),
@@ -165,9 +192,13 @@ impl Action {
         match self {
             Self::Frenzy(_) => T::FRENZY,
             Self::Power(_) => T::POWER,
-            Self::Wall(_) | Self::Wave(_) | Self::Flame(_) | Self::Ritual(_) | Self::Cores(_) => {
-                T::NONE
-            }
+            Self::Wall(_)
+            | Self::Wave(_)
+            | Self::Flame(_)
+            | Self::Ritual(_)
+            | Self::Cores(_)
+            | Self::Wardbound(_)
+            | Self::Bomb(_) => T::NONE,
         }
     }
 }
@@ -181,12 +212,14 @@ pub(crate) struct SkillUse {
 
 impl SkillUse {
     pub fn new(
-        action: Option<Action>,
-        params: &BTreeMap<String, (f64, crate::StatOrigin)>,
+        resolved: &ResolvedBuild,
         p: ModView<'_>,
         s: &StatSnapshot,
         ctx: T,
+        ward_cost: Option<f64>,
+        ailment_threshold: Option<f64>,
     ) -> Self {
+        let params = &resolved.active_skill_stats;
         let mut out = Self {
             speed: 1.,
             damage: 1.,
@@ -211,11 +244,46 @@ impl SkillUse {
                 put("extra_branches_per_fissure", branches / 100.);
             }
         }
-        let Some(action) = action else { return out };
+        let Some(action) = resolved.action else {
+            return out;
+        };
         let count = |var| s.var(var).max(0.).floor();
         let (charges, double, left) = p.charge_use(action.charges());
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
+            Action::Wardbound([base, casts, step]) => {
+                let limit = (base + p.base(K::ExtraLimit, ctx)).max(0.);
+                put("wardbound_limit", limit);
+                put("casts_per_wardbound", casts);
+                if let Some(cost) = ward_cost {
+                    // The initial payment is modified by cost efficiency. Only surplus
+                    // Ward buys additional casters, at the skill's native step.
+                    let ward = s.ward.floor();
+                    let n = if ward >= cost {
+                        1. + ((ward - cost) / step).floor()
+                    } else {
+                        0.
+                    };
+                    put("ward_spent", if n > 0. { ward } else { 0. });
+                    put("wardbound_summoned", n.min(limit));
+                    put("wardbound_cast_limit", n.min(limit) * casts);
+                }
+                return out;
+            }
+            Action::Bomb([limit, threshold]) => {
+                put(
+                    "living_bomb_limit",
+                    (limit + p.base(K::ExtraLimit, ctx)).max(0.),
+                );
+                put("bomb_threshold_pct", threshold);
+                if let Some(t) = ailment_threshold.filter(|t| *t > 0.) {
+                    put(
+                        "bomb_damage_required",
+                        t * p.mult(K::EnemyThreshold, T::AILMENT) * threshold / 100.,
+                    );
+                }
+                return out;
+            }
             Action::Ritual(limit) | Action::Cores(limit) => {
                 let maximum = if matches!(action, Action::Ritual(_)) {
                     put("ritual_limit", (limit + p.base(K::ExtraLimit, ctx)).max(0.));

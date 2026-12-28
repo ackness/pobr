@@ -723,11 +723,12 @@ pub(crate) fn evaluate_pipeline(
     );
     let rage_left = snap.check_requirements(&actors.mods);
     let usage = SkillUse::new(
-        resolved.action,
-        &resolved.active_skill_stats,
+        &resolved,
         actors.mods.view(TargetSel::Player, &snap),
         &snap,
         ctx,
+        skill_use.get("ward_cost").copied(),
+        build.scenario.enemy_ailment_threshold,
     );
     let hits = stage3_hand_hits(
         build,
@@ -1314,7 +1315,12 @@ fn stage2_actor_inputs(
                     }
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
                     ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
-                    ModKey::ExtraLimit => matches!(resolved.action, Some(Action::Ritual(_))),
+                    ModKey::ExtraLimit if *req == TagMask::MINION => {
+                        matches!(resolved.action, Some(Action::Wardbound(_)))
+                    }
+                    ModKey::ExtraLimit => {
+                        matches!(resolved.action, Some(Action::Ritual(_) | Action::Bomb(_)))
+                    }
                     ModKey::CorpseRetention => {
                         matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))
                     }

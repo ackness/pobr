@@ -251,6 +251,50 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
 }
 
 #[test]
+fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = monster("Wardbound", 20, 1);
+    b.skill_level = Some(level_20("WardboundMinionsPlayer"));
+    let run = |b| eval_pack(&pack, b, &[MinionDps, SkillDurationSec]);
+    let base = run(b.clone());
+    assert_complete(&base);
+    approx(base.skill_use["ward_cost"], 59.);
+    approx(base.skill_use["wardbound_limit"], 24.);
+    approx(base.skill_use["casts_per_wardbound"], 6.);
+    assert!(base.metrics[&MinionDps] > 0.);
+    b.skill_quality = 20;
+    b.packets.push(passive_pkt(
+        "temporary",
+        &[
+            ("temporary_minion_limit_+", 2.),
+            ("base_ward_cost_efficiency_+%", 100.),
+        ],
+    ));
+    for (ward, count) in [(29., 0.), (30., 1.), (88., 1.), (89., 2.), (2400., 26.)] {
+        let mut build = b.clone();
+        build
+            .packets
+            .push(passive_pkt("ward", &[("base_maximum_ward", ward * 2.)]));
+        build
+            .scenario
+            .vars
+            .insert(pobr_core::ScenarioVar::MissingWardPct, 50.);
+        let r = run(build);
+        assert_complete(&r);
+        approx(r.skill_use["ward_cost"], 30.);
+        approx(r.skill_use["wardbound_limit"], 26.);
+        approx(r.skill_use["wardbound_summoned"], count);
+        approx(
+            r.skill_use["ward_spent"],
+            if count > 0. { ward } else { 0. },
+        );
+        approx(r.skill_use["casts_per_wardbound"], 8.);
+        approx(r.skill_use["wardbound_cast_limit"], count * 8.);
+        approx(r.metrics[&MinionDps], base.metrics[&MinionDps]);
+    }
+}
+
+#[test]
 fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
     let mut b = BuildSpec {
         minion: Some(MinionSpec {

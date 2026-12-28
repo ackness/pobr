@@ -131,6 +131,8 @@ The revival time for a pack or a selected reviving minion assumes a single death
 
 Command damage, speed and cooldown recovery follow the selected monster skill. For damage per persistent minion type in your Presence, count each type once even if several copies are nearby. A blank count leaves this modifier unresolved. Poison, Withered and Onslaught chances describe one eligible minion hit or kill. They do not set your own buffs or the enemy’s Withered stacks.
 
+**Wardbound Minions** shows the minimum Ward cost and how much the cast spends. Once you can pay the cost, the cast consumes your current Runic Ward. Each full additional step buys another caster up to the summon limit. The cast limit assumes a fresh group. Its members may expire sooner. Minion DPS still describes one selected minion.
+
 For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage the supported pack can take from a hit. It defaults to a full pack. The report uses one unblocked, undeflected hit after mitigation. Recoup is the base amount recovered over time. It does not increase the maximum survivable hit.
 
 ## Inspect damage and sources
@@ -220,6 +222,8 @@ For a random elemental gain, the average hit gives each element equal weight. Ai
 ### Charges, warcries and infusions
 
 **Profane Ritual** shows the maximum number of simultaneous rituals and the charges gained per completed ritual. **Bitter Dead** and **Volatile Dead** show the maximum corpses consumed per cast. Corpse Conservation can preserve a corpse after consumption, so it reduces the expected number destroyed without reducing Gorge’s flask charges per corpse. Set the time since your last consumption for recent bonuses. These forecasts do not multiply damage by the number of corpses or rituals.
+
+**Living Bomb** shows its simultaneous seed limit and the damage needed for detonation as a percentage of the target’s ailment threshold. Enter the enemy ailment threshold to see the damage amount.
 
 For **Charged Shots**, leave the shot number at zero to average the extra damage and mana recovery over one cycle. Enter a shot number starting at 1 for an individual attack. The first tier refunds mana after payment. The cost shown remains the amount needed up front.
 

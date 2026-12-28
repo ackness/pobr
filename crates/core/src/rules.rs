@@ -1334,6 +1334,8 @@ pub enum StageId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginId {
+    WardboundMinions,
+    LivingBomb,
     ProfaneRitual,
     CorpseCores,
     DarkEffigyTargetCount,

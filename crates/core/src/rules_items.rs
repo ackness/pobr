@@ -778,8 +778,10 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::Unmodeled, PERCENT, TM::MINION),
         ("minion_melee_splash", K::Unmodeled, FLAG, TM::MINION),
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
-        ("temporary_minion_limit_+", K::Unmodeled, FLAT, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
+    ])?;
+    reg.register_single("temporary_minion_limit_+", vec![
+        m(T::Player, K::ExtraLimit, M::Base, U::Flat, TM::MINION),
     ])?;
     let types = V::PersistentMinionTypesInPresence;
     reg.register_input("minion_commanded_skill_damage_+%_per_different_persistent_minion_in_presence",
