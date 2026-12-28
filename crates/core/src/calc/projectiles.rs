@@ -20,7 +20,7 @@ impl ModView<'_> {
         self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.)
     }
 
-    pub(super) fn projectile_speed_inc(self, ctx: T) -> f64 {
+    fn projectile_speed_inc(self, ctx: T) -> f64 {
         let mut inc = self.inc(K::ProjectileSpeed, ctx);
         let transfer = self.base(K::ProjectileSpeedFromCast, ctx);
         if transfer > 0. {
@@ -63,24 +63,41 @@ pub enum Arrow {
 }
 
 /// Per-impact effects. The number of children never multiplies single-target damage.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Impact {
     pub chains: f64,
     extra_volley: f64,
-    pub damage: f64,
-}
-
-impl Default for Impact {
-    fn default() -> Self {
-        Self {
-            chains: 0.,
-            extra_volley: 0.,
-            damage: 1.,
-        }
-    }
+    pub path: Option<ProjectilePath>,
 }
 
 impl ModView<'_> {
+    pub(super) fn projectile_damage(self, ctx: T, primary: bool) -> (f64, f64) {
+        use crate::FlagId as F;
+        let mut inc = if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(F::ProjSpeedToDamage, ctx)
+            || ctx.matches(T::ATTACK | T::BOW, T::NONE) && self.flag(F::ArrowSpeedToBowDamage, ctx)
+        {
+            self.projectile_speed_inc(ctx)
+        } else {
+            0.
+        };
+        let mut more = 1.;
+        // Linked secondary hits do not travel along the main projectile's path.
+        if let Some(path) = self.snap.impact.path.filter(|_| primary) {
+            for (event, occurred) in [
+                (P::AfterPierce, path.pierced > 0),
+                (P::AfterFork, path.forked),
+                (P::AfterChain, path.chained > 0 || path.terrain_chain),
+            ] {
+                if occurred {
+                    let (_, add, factor, _) = self.agg(K::Projectile(event), ctx);
+                    inc += add;
+                    more *= factor.max(0.);
+                }
+            }
+        }
+        (inc, more)
+    }
+
     pub(super) fn impact(
         self,
         ctx: T,
@@ -161,15 +178,7 @@ impl ModView<'_> {
                 .log0("scenario", "projectile", "impossible_projectile_path");
             return impact;
         }
-        if path.forked {
-            impact.damage *= self.more(K::Projectile(P::AfterFork), ctx);
-        }
-        if path.chained > 0 || path.terrain_chain {
-            impact.damage *= self.more(K::Projectile(P::AfterChain), ctx);
-        }
-        if path.pierced > 0 {
-            impact.damage *= self.more(K::Projectile(P::AfterPierce), ctx);
-        }
+        impact.path = Some(path);
         // Conditional chances at this collision, given a valid next target.
         let pierce = if pierce_all || after_fork {
             1.

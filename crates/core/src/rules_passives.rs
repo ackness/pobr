@@ -4,8 +4,8 @@
 use crate::resolve::reservation;
 use crate::rules::{
     AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, FlagId as F, ModKey as K,
-    ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
-    ValueExpr,
+    ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
+    TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::rules_items::{
     FLAG, FLAT, INC, MILLISECONDS, MORE, OVERRIDE_PCT, PER_MINUTE, PERCENT, PERMYRIAD, m, mflag,
@@ -615,6 +615,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("add_%_maximum_energy_shield_to_freeze_threshold", K::FreezeThreshold, PERCENT, TM::FREEZE, percent(SR::MaxEs)),
         ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::Evasion)),
         ("attack_maximum_added_lightning_damage_%_of_maximum_mana", K::DamageMax, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
+        ("projectile_damage_+%_per_pierced_enemy", K::Projectile(P::AfterPierce), INC, TM::NONE, per(SR::TargetsPierced, 1.)),
         ("damage_+%_with_shield_skills_per_2%_attack_block", K::Damage, INC, TM::SHIELD_SKILL, per(SR::BlockChance, 2.0)),
         ("gain_X_max_life_per_8_armour_on_equipped_helmet", K::Life, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("spell_damage_+%_per_100_maximum_mana", K::Damage, INC, TM::SPELL, per(SR::MaxMana, 100.0)),

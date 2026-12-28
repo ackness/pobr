@@ -1970,15 +1970,7 @@ fn resolve_5elem_hit(
     } else {
         1.0 + snap.var(ScenarioVar::Rage) * rage_eff / 100.0
     };
-    let proj_speed_dmg_inc = if (skill_ctx.matches(TagMask::PROJECTILE, TagMask::NONE)
-        && p.flag(FlagId::ProjSpeedToDamage, skill_ctx))
-        || (skill_ctx.matches(TagMask::ATTACK | TagMask::BOW, TagMask::NONE)
-            && p.flag(FlagId::ArrowSpeedToBowDamage, skill_ctx))
-    {
-        p.projectile_speed_inc(skill_ctx)
-    } else {
-        0.0
-    };
+    let (projectile_inc, projectile_more) = p.projectile_damage(skill_ctx, local.is_none());
 
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
     let guaranteed = is_spell || local.is_none() && build.deals_no_hit_damage;
@@ -2021,10 +2013,10 @@ fn resolve_5elem_hit(
         } else {
             (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
         };
-        let common = p.hit_damage_mult(dt_ctx, proj_speed_dmg_inc)
+        let common = p.hit_damage_mult(dt_ctx, projectile_inc)
             * rage_more
             * skill_base_mult
-            * snap.impact.damage;
+            * projectile_more;
         let min = (post_min[i] * common).max(0.);
         let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
         let roll = hit::expected_roll_prob(min, max, luck_frac);

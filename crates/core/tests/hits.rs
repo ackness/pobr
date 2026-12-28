@@ -4258,6 +4258,31 @@ fn projectile_history_gates_secondary_hits() {
     approx(r.metrics[&CombinedDps], 35.);
     add_stat(&mut volleys, "bleed", "bleed_on_hit_with_attacks_%", 100.);
     approx(checked(run(&volleys, path)).metrics[&BleedDps], 35. * 0.30);
+
+    let Some(pack) = load_pack() else { return };
+    let mut spark = skill("SparkPlayer", 20);
+    common::equip_bow(&mut spark);
+    add_stat(&mut spark, "spell", "spell_damage_+%", 30.);
+    let herald = "HeraldOfIcePlayer";
+    spark.active_buffs.push(level_20(herald));
+    let eval = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let before = eval(spark.clone());
+    link_main_support(&mut spark, "SupportPiercePlayerThree");
+    spark.allocated_passives = vec![27999, 45777]; // 5% and 15% increased per pierced enemy.
+    assert_reason(&eval(spark.clone()), "missing_scenario_input:projectile");
+    for (pierced, scale) in [(0, 1.3), (1, 1.5 * 0.8), (2, 1.7 * 0.6), (6, 0.)] {
+        spark.scenario.projectile = Some(ProjectilePath {
+            pierced,
+            ..Default::default()
+        });
+        let r = eval(spark.clone());
+        assert_eq!(
+            r.coverage_gate.unsupported,
+            before.coverage_gate.unsupported
+        );
+        approx(r.metrics[&MainHandAvgHit], 113.5 * scale);
+        assert_eq!(r.buff_stats[herald], before.buff_stats[herald]);
+    }
 }
 
 #[test]

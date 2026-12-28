@@ -240,6 +240,7 @@ impl StatSnapshot {
             }
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
+            S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
         }
     }
 

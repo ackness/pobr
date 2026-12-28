@@ -685,6 +685,7 @@ pub enum StatRef {
     ThresholdEsPool,
     ArchonEffect,
     StolenSightEffect,
+    TargetsPierced,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

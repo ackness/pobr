@@ -532,6 +532,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     };
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
+        ("support_pierce_damage_+%_final_per_pierced_target", K::Projectile(P::AfterPierce), MORE, TM::NONE, per(SR::TargetsPierced, 1.)),
         ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::at_least(V::FrenzyChargesOnUse, 1.)),
         ("spiral_volley_damage_+%_final_per_frenzy_charge_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::per_var(V::FrenzyChargesOnUse, 1.)),
         ("spiral_volley_X_chains_per_frenzy_charge_consumed", K::ProjectileChains, FLAT, TM::PROJECTILE, Tag::per_var(V::FrenzyChargesOnUse, 1.)),
