@@ -84,6 +84,18 @@ obsolete rules instead of appending history.
   for regular combinations. Preserve differences in stacking, order and rounding.
   An unknown qualifier, incomplete tuple or missing input must never become
   an unconditional bonus.
+- PoBR compares builds at a chosen state. Reuse shared scenario inputs for
+  common conditions such as enemy rarity. Avoid simulating a fight or adding
+  switches for individual modifiers.
+  - **Cannot model** (`in_game_random_effect`, 无法建模) covers unknown live
+    outcomes such as Headhunter's stolen modifiers. Never choose a roll for
+    the player. A known chance can still be reported as a chance.
+  - **Complex to model** (`complex_mechanic`, 比较复杂的建模) covers effects
+    needing a sequence of events or numerous dedicated inputs. Defer these
+    effects instead of approximating them or growing the scenario form.
+  - Report both through the coverage gate. Preserve the source and calculate
+    independent modifiers. Keep missing shared inputs, unknown rules and
+    parsing failures distinct from these intentional exclusions.
 - Use shared fixtures and compact tables to vary one dimension at a time.
   Include a new combination, an ineligible case and a hand-checked value.
   Retain distinct edge cases, tolerances and coverage diagnostics. Use offline
