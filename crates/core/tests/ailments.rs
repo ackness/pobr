@@ -330,11 +330,14 @@ fn poe2_threshold_derived_ignite_and_shock_chance_without_explicit_base() {
     ] {
         let mut b = spell_build(&[Fire, Lightning], 1000., stats);
         b.scenario.enemy_ailment_threshold = Some(1000.0);
-        let m = eval_all(b).metrics;
-        approx(m[&IgniteChance], ignite);
-        approx(m[&IgniteDps], dps);
-        approx(m[&ShockChance], shock);
-        approx(m[&ShockEffect], effect);
+        for (rate, expected) in [(1., dps), (0., 0.)] {
+            b.spell_base.as_mut().unwrap().base_cast_rate = rate;
+            let m = eval_all(b.clone()).metrics;
+            approx(m[&IgniteChance], ignite);
+            approx(m[&IgniteDps], expected);
+            approx(m[&ShockChance], shock);
+            approx(m[&ShockEffect], effect);
+        }
     }
 }
 
@@ -574,6 +577,9 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
         approx(r.self_effects["poison"]["reflected_dps_per_stack"], taken);
         approx(r.self_effects["poison"]["reflected_duration_seconds"], 3.);
     }
+    b.weapons[0].base_aps = 0.;
+    let idle = assert_values(b, [(PoisonDps, 0.)]);
+    approx(idle.self_effects["poison"]["reflected_dps_per_stack"], 24.5);
 }
 
 #[test]

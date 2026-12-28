@@ -282,7 +282,7 @@ If your gloves remove all Rage at maximum, enter the amount just before the loss
 
 ### Triggers, echoes and cooldowns
 
-For a spell socketed in a trigger gem, enter **Observed triggers of this spell per second** in **Config**. Enter 0 for an idle spell. If the rate is unknown, the single hit remains visible and the DPS estimate stays incomplete. An automatic trigger can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
+For a spell socketed in a trigger gem, enter **Observed triggers of this spell per second** in **Config**. Enter 0 for an idle spell. A missing rate keeps DPS incomplete. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. An automatic trigger can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
 
 For a spell with echoes, **Average Hit** measures one impact and **Attacks / Casts per Sec** (`combined_aps`) counts casts. **Calcs** shows the echo area separately. Sustained damage assumes a stationary target remains in the area. A chance to echo supplies the expected count when no fixed echoes are granted. A fixed count takes precedence, and a skill with its own pulse rate keeps that rate.
 

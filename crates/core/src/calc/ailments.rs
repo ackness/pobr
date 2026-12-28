@@ -422,7 +422,7 @@ pub(super) fn compute_ailments_dot(
         };
         let factor = magnitude([1., 1.], q);
         let ignite_base = contribution(TagMask::IGNITE, h.hit.damaging_hit);
-        if build.can_hit() && !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
+        if build.can_hit() && !cannot_ignite && ignite_base > 0.0 {
             if build.scenario.apply_crit_average && threshold.is_some() {
                 // Accumulated Flammability affects the chance of each new Ignite.
                 let ign_min = contribution(TagMask::IGNITE, h.hit.damaging_min);
@@ -456,15 +456,10 @@ pub(super) fn compute_ailments_dot(
                     ignite_terms,
                 ));
                 ign_ch = ign_ch.max(ch);
-                hit_ign = hit_ign.max(
-                    ignite_base / factor
-                        * ignite_rate
-                        * magnitude(ignite, q)
-                        * ign_f
-                        * fire_res
-                        * dt_m
-                        * ch,
-                );
+                if hand_aps > 0. {
+                    let per_hit = ignite_base / factor * ignite_rate * magnitude(ignite, q);
+                    hit_ign = hit_ign.max(per_hit * ign_f * fire_res * dt_m * ch);
+                }
             }
         }
         let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
@@ -484,50 +479,49 @@ pub(super) fn compute_ailments_dot(
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
         let uncapped = !gas && (necrotic || h.ignore_poison_cap);
-        let hand_psn =
-            if cannot_poison || prohibited(DamageType::Chaos) || no_dot || hand_aps <= 0.0 {
-                0.0
-            } else if h.base_poison_dps > 0.0 {
-                h.base_poison_dps
-            } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-                let scale = poison_rate * psn_f;
-                let poison_crit = if psn_crit { q / hp_ch } else { q };
-                let mean = psn_hit / factor;
-                poison_per_application =
-                    poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
-                let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
-                let poison_cap = if gas {
-                    1.
-                } else if uncapped {
-                    applications
-                } else {
-                    limit
-                };
-                let source = if build.scenario.apply_crit_average {
-                    let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
-                    // Keep the existing uniform approximation anchored at the Lucky mean.
-                    let lo = (2. * mean - hi).max(0.);
-                    strongest(
-                        applications,
-                        poison_cap,
-                        poison_crit,
-                        [lo, hi],
-                        scales(poison),
-                    )
-                } else {
-                    psn_hit * poison[0]
-                };
-                let per_stack = source * scale * chaos_res * dt_m;
-                let active = applications.min(poison_cap);
-                if per_stack * active > psn_cap_best {
-                    report.insert("poison_duration_seconds".into(), poison_dur);
-                    report.insert("poison_active_stacks".into(), active);
-                    report.insert("poison_dps_per_stack".into(), per_stack);
-                }
-                per_stack * active
+        let hand_psn = if cannot_poison || prohibited(DamageType::Chaos) || no_dot {
+            0.0
+        } else if h.base_poison_dps > 0.0 {
+            h.base_poison_dps * f64::from(hand_aps > 0.)
+        } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
+            let scale = poison_rate * psn_f;
+            let poison_crit = if psn_crit { q / hp_ch } else { q };
+            let mean = psn_hit / factor;
+            poison_per_application =
+                poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
+            let applications = hand_aps.max(0.) * h.hit.hit_chance * hp_ch * poison_dur;
+            let poison_cap = if gas {
+                1.
+            } else if uncapped {
+                applications
             } else {
-                0.0
+                limit
             };
+            let source = if build.scenario.apply_crit_average {
+                let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
+                // Keep the existing uniform approximation anchored at the Lucky mean.
+                let lo = (2. * mean - hi).max(0.);
+                strongest(
+                    applications,
+                    poison_cap,
+                    poison_crit,
+                    [lo, hi],
+                    scales(poison),
+                )
+            } else {
+                psn_hit * poison[0]
+            };
+            let per_stack = source * scale * chaos_res * dt_m;
+            let active = applications.min(poison_cap);
+            if per_stack * active > psn_cap_best {
+                report.insert("poison_duration_seconds".into(), poison_dur);
+                report.insert("poison_active_stacks".into(), active);
+                report.insert("poison_dps_per_stack".into(), per_stack);
+            }
+            per_stack * active
+        } else {
+            0.0
+        };
         if hand_psn > 0.0 {
             if uncapped {
                 psn_uncapped += hand_psn;
@@ -535,7 +529,7 @@ pub(super) fn compute_ailments_dot(
                 psn_cap_best = psn_cap_best.max(hand_psn);
             }
         }
-        if !cannot_shock && hand_aps > 0.0 {
+        if build.can_hit() && !cannot_shock {
             // Threshold and cap apply to each mitigated roll, including critical retries.
             let [normal, critical] = h.hit.dealt.chances(|hit| {
                 let damage = contribution(TagMask::SHOCK, hit);

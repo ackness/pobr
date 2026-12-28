@@ -790,13 +790,13 @@ pub(crate) fn evaluate_pipeline(
         &mut skill_use,
         &mut resolved.coverage_gate,
     );
-    let average = std::array::from_fn(|i| {
-        let dmg = hits
-            .hands
-            .iter()
-            .map(|h| h.hit.dealt.expected(|hit| hit[i]));
-        rates.damage_per_second(build, dmg) / rates.hit_rate.unwrap_or(rates.combined_aps).max(1e-9)
-    });
+    // A single use has a known hit even when its trigger frequency is unknown.
+    let hands_per_use = match build.dual_wield_mode {
+        DualWieldMode::Alternating => 1.,
+        DualWieldMode::Simultaneous => hits.hands.len() as f64,
+    };
+    let average =
+        std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
     let player = actors.mods.view(TargetSel::Player, &snap);
     // Chilling fields supply a magnitude without a hit or Freeze buildup.
     let field_cold = build

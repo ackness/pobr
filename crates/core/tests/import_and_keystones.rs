@@ -4008,6 +4008,9 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
     let r = run(b.clone());
     approx(r.metrics[&MainHandAvgHit], 984.);
     approx(r.metrics[&HitDps], 0.);
+    for key in ["chill_magnitude_hit", "freeze_buildup_hit"] {
+        approx(r.skill_use[key], 984.);
+    }
     assert_reason(&r, "missing_scenario_input:trigger_rate");
     approx(r.metrics[&MetaEnergyGenMult], 202.);
     approx(r.skill_use["max_trigger_energy"], 240.);
@@ -4024,6 +4027,10 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
     let r = run(two);
     approx(r.skill_use["max_trigger_energy"], 350.);
     approx(r.metrics[&HitDps], 0.);
+    approx(
+        r.skill_use["freeze_buildup_hit"],
+        r.metrics[&MainHandAvgHit],
+    );
     assert_no_unsupported_stat(&r, "trigger_rate");
     for (id, factor) in [
         ("MetaCastOnCritPlayer", 0.8),
