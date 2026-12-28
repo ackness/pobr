@@ -141,7 +141,7 @@ impl BuffInput {
                     "main_hand_avg_hit"
                 };
                 row.insert(name.into(), hit.avg_hit);
-                for (sum, damage) in eligible.iter_mut().zip(hit.damaging_hit) {
+                for (sum, damage) in eligible.iter_mut().zip(hit.dealt.by_type()) {
                     *sum += damage;
                 }
                 applied = true;

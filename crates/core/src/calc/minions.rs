@@ -286,7 +286,7 @@ pub(super) fn evaluate_minion(
         }
     }
     let avg_hit = dealt.expected(|v| v.iter().sum());
-    mv.cold_ailments(base_ctx, damaging_hit, "minion_", report);
+    mv.cold_ailments(base_ctx, dealt.by_type(), "minion_", report);
     if avg_hit > 0. {
         let poison = if mv.contribution(base_ctx, TagMask::POISON, damaging_hit) > 0. {
             mv.eval(

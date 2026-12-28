@@ -419,6 +419,7 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
         base.coverage_gate.unsupported
     );
     approx(hit.metrics[&MinionAvgHit], cold * 1.3);
+    approx(hit.skill_use["minion_chill_magnitude_hit"], cold * 1.3 * 3.);
     approx(hit.metrics[&MainHandAvgHit], 0.);
 
     link_main_support(&mut b, "SupportTulsStillnessPlayer");
@@ -434,7 +435,10 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     );
     approx(r.metrics[&MinionAvgHit], cold * 1.2);
     approx(r.skill_use["minion_chill_magnitude_hit"], cold * 3.);
-    approx(r.skill_use["minion_freeze_buildup_hit"], cold * 1.4 * 3.);
+    approx(
+        r.skill_use["minion_freeze_buildup_hit"],
+        cold * (1. + 0.4 * 0.5) * 3.,
+    );
     approx(r.metrics[&MainHandAvgHit], 0.);
 }
 

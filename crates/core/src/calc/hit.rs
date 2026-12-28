@@ -93,11 +93,14 @@ impl DamageTaken {
         self.rolls().map(|r| r.weight * f(r.hit)).sum()
     }
 
-    pub(super) fn chances(&self, f: impl Fn(f64) -> f64) -> [f64; 2] {
+    pub(super) fn by_type(&self) -> [f64; 5] {
+        std::array::from_fn(|i| self.expected(|v| v[i]))
+    }
+
+    pub(super) fn chances(&self, f: impl Fn([f64; 5]) -> f64) -> [f64; 2] {
         let mut chances = [0.; 2];
         for roll in self.rolls() {
-            chances[usize::from(roll.critical.is_some())] +=
-                roll.weight * f(roll.critical.unwrap_or(1.));
+            chances[usize::from(roll.critical.is_some())] += roll.weight * f(roll.hit);
         }
         chances
     }

@@ -2151,9 +2151,23 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     assert_no_unsupported_stat(&rep_pba, "poison_duration_+%");
     let mut evasive = poison.clone();
     evasive.scenario.enemy_evasion = Some(50_000.);
-    let cloud = data.eval(evasive, &[MainHandAvgHit, PoisonDps]);
+    evasive.scenario.enemy_ailment_threshold = Some(100.);
+    evasive.packets.push(passive_pkt(
+        "on_hit",
+        &[
+            ("all_damage_can_shock", 1.),
+            ("all_damage_can_ignite", 1.),
+            ("bleed_on_hit_with_attacks_%", 100.),
+        ],
+    ));
+    let cloud = data.eval(
+        evasive,
+        &[MainHandAvgHit, PoisonDps, IgniteDps, ShockChance, BleedDps],
+    );
     approx(cloud.metrics[&PoisonDps], rep_pba.metrics[&PoisonDps]);
-    approx(cloud.metrics[&MainHandAvgHit], 0.);
+    for id in [MainHandAvgHit, IgniteDps, ShockChance, BleedDps] {
+        approx(cloud.metrics[&id], 0.);
+    }
     let mut extended = poison;
     extended.packets.push(passive_pkt(
         "duration",
@@ -4189,7 +4203,7 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
             (ice, hit, 7.5 * 2.86 * 1.2 * 0.8),
             (storm, hit, 7.5 * 1.22 * (0.5 + 0.25 * 0.8)),
             (frost, hit, 205. * 1.25 * 0.8),
-            (frost, "freeze_buildup_hit", 205. * 1.25 * 3.),
+            (frost, "freeze_buildup_hit", 205. * 1.25 * 0.8 * 3.),
             (frost, "freeze_duration_seconds", 6.),
             (frost, "time_to_max_stacks_seconds", 6. * 0.725),
             (storm, "storm_hits", 5.),

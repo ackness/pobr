@@ -269,7 +269,7 @@ pub(super) fn compute_ailments_dot(
     let (mut eff_bleed_ch, mut eff_poison_ch) = eff_bp(0.0);
     let (cannot_ignite, cannot_bleed, cannot_shock) = (
         flag(FlagId::CannotIgnite) || no_elem,
-        flag(FlagId::CannotBleed),
+        !build.can_hit() || flag(FlagId::CannotBleed),
         flag(FlagId::CannotShock) || no_elem,
     );
     // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
@@ -357,7 +357,7 @@ pub(super) fn compute_ailments_dot(
         };
         let factor = magnitude([1., 1.], q);
         let ignite_base = contribution(TagMask::IGNITE, h.hit.damaging_hit);
-        if !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
+        if build.can_hit() && !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
             if build.scenario.apply_crit_average && threshold.is_some() {
                 // PoE2 1.0 sustained Ignite: cumulative Flammability over BaseFlammabilityDuration
                 // (8s), plus strongest-active-Ignite roll selection & over-stacking crit probability
@@ -461,17 +461,21 @@ pub(super) fn compute_ailments_dot(
                 psn_cap_best = psn_cap_best.max(hand_psn);
             }
         }
-        let shk_base = contribution(TagMask::SHOCK, h.hit.damaging_hit);
-        if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
-            let shock_chance = |mult| {
-                chance(buildup(
-                    shk_base / factor * mult,
-                    threshold,
-                    c.shock_chance_multiplier,
-                    shock_terms,
-                ))
-            };
-            let [normal, critical] = h.hit.dealt.chances(shock_chance);
+        if !cannot_shock && hand_aps > 0.0 {
+            // Threshold and cap apply to each mitigated roll, including critical retries.
+            let [normal, critical] = h.hit.dealt.chances(|hit| {
+                let damage = contribution(TagMask::SHOCK, hit);
+                if damage > 0. {
+                    chance(buildup(
+                        damage,
+                        threshold,
+                        c.shock_chance_multiplier,
+                        shock_terms,
+                    ))
+                } else {
+                    0.
+                }
+            });
             let ch = normal + critical;
             shk_ch = shk_ch.max(ch);
             if ch > 0. {

@@ -157,7 +157,8 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
         .conditions
         .extend([EnemyShocked, EnemyElectrocutedByYou]);
     let r = run(b);
-    approx(r.skill_use["electrocute_buildup_hit"], 170.);
+    approx(r.skill_use["electrocute_buildup_hit"], 140. * 1.7);
+    approx(r.skill_use["pin_buildup_hit"], 140. * 1.6);
     approx(r.metrics[&MainHandAvgHit], 280.);
     let Some(pack) = load_pack() else { return };
     let mut b = spell_build(

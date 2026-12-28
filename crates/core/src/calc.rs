@@ -515,7 +515,6 @@ pub(crate) struct HandHits {
     pub hands: Vec<HandHit>,
     pub projectile_count: f64,
     pub shotgun_mult: f64,
-    pub freeze_buildup: f64,
 }
 
 impl HandHits {
@@ -582,6 +581,7 @@ pub(crate) struct StageOutputs {
     pub actors: ActorInputs,
     pub snapshot: StatSnapshot,
     pub hits: HandHits,
+    pub freeze_buildup: f64,
     pub rates: Rates,
     pub ailments: AilmentsDot,
     pub survival: Survival,
@@ -772,11 +772,19 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
     let average = std::array::from_fn(|i| {
-        let dmg = hits.hands.iter().map(|h| h.hit.damaging_hit[i]);
+        let dmg = hits
+            .hands
+            .iter()
+            .map(|h| h.hit.dealt.expected(|hit| hit[i]));
         rates.damage_per_second(build, dmg) / rates.hit_rate.unwrap_or(rates.combined_aps).max(1e-9)
     });
     let player = actors.mods.view(TargetSel::Player, &snap);
     let main = player.controls(ctx, average, build.can_hit(), &mut skill_use);
+    let mut freeze_buildup = player.buildup(ctx, TagMask::FREEZE);
+    let cold = average[DamageType::Cold.idx()];
+    if cold > 0. {
+        freeze_buildup *= player.contribution(ctx, TagMask::FREEZE, average) / cold;
+    }
     // A buildup bonus cannot enable a damage type by itself. A link needs its own hit.
     for (_, flags, _, effect) in &resolved.effects {
         if let EffectOp::Mod {
@@ -912,6 +920,7 @@ pub(crate) fn evaluate_pipeline(
 
     StageOutputs {
         skill_use,
+        freeze_buildup,
         melee_range,
         buff_stats,
         flasks,
@@ -2068,14 +2077,12 @@ fn stage3_hand_hits(
     row: &mut BTreeMap<String, f64>,
 ) -> HandHits {
     let p = actors.mods.view(TargetSel::Player, snap);
-    let freeze_buildup_base = p.buildup(default_ctx, TagMask::FREEZE);
     if build.deals_no_damage {
         return HandHits {
             skill_ctx: default_ctx,
             hands: Vec::new(),
             projectile_count: 1.0,
             shotgun_mult: 1.0,
-            freeze_buildup: freeze_buildup_base,
         };
     }
 
@@ -2155,23 +2162,11 @@ fn stage3_hand_hits(
     let barrage_mult =
         1. + snap.barrage_repeats * p.more(ModKey::BarrageRepeatDamage, default_ctx).max(0.);
 
-    let cold: f64 = hands.iter().map(|h| h.hit.damaging_hit[2]).sum();
-    let freeze_buildup = if cold > 0. {
-        let eligible: f64 = hands
-            .iter()
-            .map(|h| p.contribution(default_ctx, TagMask::FREEZE, h.hit.damaging_hit))
-            .sum();
-        freeze_buildup_base * eligible / cold
-    } else {
-        freeze_buildup_base
-    };
-
     HandHits {
         skill_ctx: default_ctx,
         hands,
         projectile_count,
         shotgun_mult: base_proj * aftershock_mult * barrage_mult,
-        freeze_buildup,
     }
 }
 

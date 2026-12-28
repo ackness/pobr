@@ -663,7 +663,7 @@ define_metrics!(
     ManaRecoup = amount(K::ManaRecoup, T::NONE),
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
     StunBuildup = player.buildup(skill, T::STUN),
-    FreezeBuildup = out.hits.freeze_buildup,
+    FreezeBuildup = out.freeze_buildup,
     ArmourBreakAmount = if player.flag(crate::FlagId::CannotBreakArmour, skill) {
         0.
     } else {

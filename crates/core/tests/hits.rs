@@ -3290,8 +3290,19 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     crit_ign.weapons[0].base_crit_pct = 5.0;
     crit_ign.scenario.apply_crit_average = true;
     crit_ign.scenario.enemy_resists = [0.0, 50.0, 50.0, 50.0, 0.0];
+    crit_ign.scenario.enemy_ailment_threshold = Some(40.);
+    add_stat(&mut crit_ign, "shock", "all_damage_can_shock", 1.);
     // 50% non-crit at 50% res (100 * 0.5 = 50) + 50% crit ignoring positive res (100 * 2.0 = 200) -> 125.
-    assert_metrics(crit_ign, [(MainHandAvgHit, 125.0), (CritChance, 0.50)]);
+    let hit = assert_metrics(
+        crit_ign,
+        [
+            (MainHandAvgHit, 125.0),
+            (CritChance, 0.50),
+            (ShockChance, (50. / 40. * 0.25 + 1.) / 2.),
+        ],
+    );
+    approx(hit.skill_use["chill_magnitude_hit"], 125.);
+    approx(hit.skill_use["freeze_buildup_hit"], 125.);
 
     // 3. Pack-backed checks: BarragePlayer on Barrageable vs non-Barrageable + Point Blank on projectile +
     //    auto-derived SkillLifeCost feeding SupportAtaluiBloodlettingPlayer.
