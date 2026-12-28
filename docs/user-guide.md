@@ -179,6 +179,8 @@ For a spell buff, enter the observed state in **Config**. Clearing its field rem
 
 For **Barkskin**, check its duration in **Calcs**. Enter the total Energy Shield lost to enemy hits during that interval, including losses you have since recovered. Enter 0 if no hits qualify. The skill grants up to the Armour on your equipped armour items before character modifiers apply.
 
+For **Righteous Bastion**, enter the damage prevented by one prior block and the seconds since that block, or tick **Blocked Recently** if it was less than four seconds ago. The grant protects subsequent hits. The enemy hit entered for EHP cannot grant its own Guard. The single-hit estimate uses the strongest active Guard and assumes no intervening damage.
+
 Runic Ward protects against lethal damage. **Missing Runic Ward (%)** changes the amount available before a hit. It defaults to a full pool. With **Standing on a Leyline** and Ward remaining, **Calcs** shows the drain as a negative rate. Ward recovery stops until you leave the Leyline or it dissipates at zero Ward, ending the damage bonus.
 
 **Embrace the Night** removes Spirit and grants 100 Nightguard plus 10 per level. Each hit reserves the damage reaching Nightguard for five seconds, up to the amount available before the hit. **Reserved Nightguard** defaults to zero. Enter the total still reserved from previous hits, or enter one reservation and its age. Leave the age blank for a total. **Calcs** shows the new reservation for one enemy hit. The chaos hit example starts with the same available pool. If mana also takes damage before life, the interaction is unresolved and the survival estimate excludes Nightguard.

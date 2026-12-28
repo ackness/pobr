@@ -37,6 +37,10 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
                 500.,
             ),
             ("thorns_damage_+%", 20.),
+            (
+                "gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds",
+                10.,
+            ),
             ("global_armour_evasion_energy_shield_+%", 50.),
             ("vivisection_armour_evasion_energy_shield_+%_final", -20.),
             ("vivisection_spirit_+%_final", -15.),
@@ -74,6 +78,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
                 MaxEs,
                 Spirit,
                 ThornsDamage,
+                GuardPool,
                 EsRechargeDelay,
                 MovementSpeed,
             ],
@@ -88,6 +93,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     approx(solo.skill_use["ally_evasion"], 50.);
     approx(solo.skill_use["ally_armour"], 100.);
     approx(solo.metrics[&Armour], 600.);
+    approx(solo.metrics[&GuardPool], 40.);
     approx(solo.metrics[&Evasion], 240.);
     approx(solo.metrics[&EsRechargeDelay], 3.7);
     approx(solo.metrics[&MovementSpeed], 96. * 1.05);
@@ -101,9 +107,63 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     approx(held.skill_use["ally_armour"], 156.);
     approx(held.skill_use["ally_evasion"], 70.);
     approx(held.metrics[&Armour], 744.);
+    approx(held.metrics[&GuardPool], 52.);
     approx(held.metrics[&Evasion], 480.);
     approx(held.metrics[&EsRechargeDelay], 4.);
     approx(held.metrics[&MovementSpeed], 93.);
+}
+
+#[test]
+fn blocked_damage_grants_guard_only_to_later_hits_for_four_seconds() {
+    use pobr_core::ScenarioVar::{DamageBlocked, SecondsSinceBlock, SecondsSinceRaisedShieldBlock};
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        allocated_passives: vec![60095],
+        ..Default::default()
+    };
+    b.scenario.enemy_hit_damage = Some([600., 0., 0., 0., 0.]);
+    b.scenario.incoming_chaos_hit = 300.;
+    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[GuardPool, PhysMaxHit, ChaosLifeTaken]);
+    let preview = run(&b);
+    assert_complete(&preview);
+    approx(preview.skill_use["guard_per_100_blocked"], 25.);
+    approx(preview.metrics[&PhysMaxHit], 1000.);
+    assert!(!preview.skill_use.contains_key("guard_on_block"));
+    b.scenario.conditions.insert(ConditionKey::BlockedRecently);
+    assert_reason(&run(&b), "missing_scenario_input:damage_blocked");
+    b.scenario.vars.insert(DamageBlocked, 800.);
+    approx(run(&b).metrics[&GuardPool], 200.);
+    for (time, guard) in [(0., 200.), (3.99, 200.), (4., 0.)] {
+        b.scenario.vars.insert(SecondsSinceBlock, time);
+        let r = run(&b);
+        assert_complete(&r);
+        approx(r.skill_use["guard_on_block"], 200.);
+        approx(r.metrics[&GuardPool], guard);
+        approx(r.metrics[&PhysMaxHit], 1000. + guard);
+        approx(r.metrics[&ChaosLifeTaken], 300. - guard);
+    }
+    b.scenario.conditions.clear();
+    b.scenario.vars.remove(&SecondsSinceBlock);
+    b.scenario.vars.insert(SecondsSinceRaisedShieldBlock, 1.);
+    b.packets.push(passive_pkt(
+        "stun",
+        &[
+            ("gain_X_guard_on_stun", 66.),
+            ("gain_X_guard_on_heavy_stun", 300.),
+        ],
+    ));
+    b.scenario
+        .conditions
+        .insert(ConditionKey::HeavyStunnedEnemyRecently);
+    let pending = run(&b);
+    approx(pending.metrics[&GuardPool], 300.);
+    approx(pending.metrics[&PhysMaxHit], 1200.);
+    b.scenario.conditions.insert(ConditionKey::GuardActive);
+    approx(run(&b).metrics[&PhysMaxHit], 1300.);
+    b.scenario.vars.insert(DamageBlocked, 0.);
+    assert_complete(&run(&b));
+    b.scenario.vars.insert(DamageBlocked, -1.);
+    assert_reason(&run(&b), "invalid_event_input");
 }
 
 #[test]

@@ -528,6 +528,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     "seconds_since_enemy_hit_you",
     "ward_at_flask_expiry",
     "reserved_nightguard",
+    "damage_blocked",
     "barkskin_es_lost",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",

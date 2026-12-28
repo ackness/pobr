@@ -458,6 +458,12 @@ pub(super) fn evaluate_survival(
     uses.trigger_charms(v, build.scenario.charm_event, gate);
     uses.reports.sort_unstable_by_key(|f| f.base_index);
     snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
+    let guard_pct = mods
+        .view(TargetSel::Player, &snap)
+        .base(K::GuardFromBlock, none);
+    let event_guard = uses
+        .guard
+        .max(pools::guard_from_block(&mut snap, guard_pct, gate));
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];
     let penalty = build.scenario.base_resistance_penalty;
@@ -504,11 +510,11 @@ pub(super) fn evaluate_survival(
     }
     let es_bypass = (v.eval(K::EsBypassPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
     let eff_es = max_es * (1.0 - es_bypass);
-    let guard_pool = v.eval(K::GuardPool, none, 0.0).max(uses.guard);
+    let guard_pool = v.strongest_guard().max(event_guard);
     let active_guard = if snap.has_cond(ConditionKey::GuardActive) {
         guard_pool
     } else {
-        uses.guard
+        event_guard
     };
     let nightguard = v
         .flag(F::Nightguard, none)

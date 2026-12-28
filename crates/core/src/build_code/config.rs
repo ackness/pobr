@@ -18,6 +18,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionCritRecently", C::CritRecently),
     ("conditionTriggeredSkillRecently", C::TriggeredSkillRecently),
     ("conditionBeenHitRecently", C::BeenHitRecently),
+    ("conditionBlockedRecently", C::BlockedRecently),
     ("conditionMoving", C::WhileMoving),
     ("conditionSprinting", C::Sprinting),
     ("conditionInDodgeRoll", C::DodgeRolling),
@@ -218,6 +219,15 @@ pub(super) fn read(
     for &(key, cond) in CONDS {
         if input.enabled(key) {
             sc.conditions.insert(cond);
+        }
+    }
+    for key in [
+        "conditionBlockedAttackRecently",
+        "conditionBlockedSpellRecently",
+        "conditionActiveBlockedRecently",
+    ] {
+        if input.enabled(key) {
+            sc.conditions.insert(C::BlockedRecently);
         }
     }
     for &(key, var) in VARS {

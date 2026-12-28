@@ -608,6 +608,8 @@ export const messages = {
     "時間留空表示未觸發，填 0 表示剛剛發生。",
   ],
   "var.blocks_last_ten_seconds": ["Blocks in the last 10 s", "过去 10 秒格挡次数", "過去 10 秒格擋次數"],
+  "var.damage_blocked": ["Damage prevented by the last block", "上次格挡阻止的伤害", "上次格擋阻止的傷害"],
+  "var.seconds_since_block": ["Seconds since last block", "距上次格挡的秒数", "距上次格擋的秒數"],
   "var.enemy_bleed_age": ["Age of existing bleed (s)", "敌人已有流血的经过时间（秒）", "敵人現有流血的經過時間（秒）"],
   "var.hits_dealt_recently": ["Hits dealt in the last 4 s", "过去 4 秒内的击中次数", "過去 4 秒內的擊中次數"],
   "var.enemy_hits_taken_recently": ["Enemy hits taken recently", "近期受到敌人击中次数", "近期受到敵人擊中次數"],
@@ -1912,6 +1914,8 @@ export const messages = {
   "local.ward_before_hit": ["Runic Ward before hit", "击中前的符文结界", "擊中前的符文保護"],
   "local.ward_per_second": ["Net Runic Ward per second", "每秒符文结界净变化", "每秒符文保護淨變化"],
   "local.ward_on_block": ["Runic Ward recovered on block", "格挡时回复的符文结界", "格擋時回復的符文保護"],
+  "local.guard_per_100_blocked": ["Guard per 100 damage blocked", "每格挡 100 点伤害获得的防卫值", "每格擋 100 點傷害獲得的守護值"],
+  "local.guard_on_block": ["Guard granted by the last block", "上次格挡获得的防卫值", "上次格擋獲得的守護值"],
   "local.ward_on_charm_use": [
     "Runic Ward per charm use",
     "使用咒符时回复的符文结界",

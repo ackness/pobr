@@ -85,6 +85,7 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     use {ConditionKey as C, ScenarioVar as V};
     &[
         (V::SecondsSinceCrit, C::CritRecently),
+        (V::SecondsSinceBlock, C::BlockedRecently),
         (V::SecondsSinceKill, C::KilledRecently),
         (V::SecondsSinceCorpseConsumed, C::ConsumedCorpseRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitRecently),
@@ -809,6 +810,12 @@ impl<'a> ModView<'a> {
     }
     pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).2
+    }
+    // Independent Guard applications keep the strongest remaining buff.
+    pub(super) fn strongest_guard(self) -> f64 {
+        self.entries(ModKey::GuardPool, TagMask::NONE)
+            .filter_map(|e| self.entry_value(e))
+            .fold(0., f64::max)
     }
     pub(super) fn reserved_life(self, groups: &[f64]) -> f64 {
         // Each reservation costs whole life, rounded up separately.

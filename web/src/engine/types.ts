@@ -283,6 +283,7 @@ export const hasExplicitZero = (key: string) =>
     "metres_moved_during_skill",
     "ward_at_flask_expiry",
     "reserved_nightguard",
+    "damage_blocked",
     "barkskin_es_lost",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",

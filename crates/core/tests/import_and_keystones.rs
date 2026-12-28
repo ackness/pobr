@@ -2015,6 +2015,7 @@ Implicits: 0
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
     <Input name="conditionTriggeredSkillRecently" boolean="true"/>
+    <Input name="conditionBlockedAttackRecently" boolean="true"/>
     <Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="75"/>
     <Input name="overridePowerCharges" number="2"/><Input name="usePowerCharges" boolean="true"/>
     <Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="0"/>
@@ -2030,6 +2031,7 @@ Implicits: 0
     let direct_meta = reimported.meta.unwrap();
     let sc = &reimported.build.scenario;
     assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
+    assert!(sc.conditions.contains(&ConditionKey::BlockedRecently));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     for b in [&build, &reimported.build] {
         assert!(

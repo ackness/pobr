@@ -909,7 +909,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("damage_+%_per_5_of_your_lowest_attribute", K::Damage, INC, TM::NONE, per(SR::LowestAttribute, 5.)),
         ("ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", K::Armour, FLAT, TM::NONE, percent(SR::BodyArmour)),
         ("ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour", K::AilmentThreshold, FLAT, TM::NONE, percent(SR::BootsMinArmourEvasion)),
-        ("gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds", K::GuardPool, FLAT, TM::NONE, percent(SR::Armour)),
+        ("gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds", K::GuardPool, FLAT, TM::NONE, percent(SR::EquippedArmour)),
         ("combo_finisher_damage_+%_up_to_40%", K::Damage, INC, TM::NONE, Tag::PerVar { var: V::Combo, div: 1., cap: Some(40.) }),
         ("projectile_damage_+%_per_power_charge", K::Damage, INC, TM::PROJECTILE, Tag::per_var(V::PowerCharges, 1.0)),
         ("chaos_damage_resistance_%_per_poison_stack", K::Resist, PERCENT, TM::CHAOS, Tag::per_var(V::PoisonStacksOnSelf, 1.0)),
