@@ -359,10 +359,10 @@ pub(crate) fn import_build_xml(
         }
         sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr)?;
     }
+    // Socketed jewels can grant bonuses but do not count as equipped corrupted items.
     let mut grand_spectrums = 0usize;
     let mut get_jewel = |id: &str, prefix: &str, u: &mut Vec<UnsupportedEntry>| {
         let (raw, hdr) = get_item(id, prefix, u)?;
-        corrupted_items += usize::from(hdr.corrupted);
         grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
         Some((raw, hdr))
     };

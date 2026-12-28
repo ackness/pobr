@@ -2713,6 +2713,42 @@ fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
 }
 
 #[test]
+fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let gear = "Rarity: NORMAL\nJade Amulet\nImplicits: 0\nTwice Corrupted";
+    let jewel = "Rarity: NORMAL\nRuby\nImplicits: 0\nCorrupted";
+    let other = "Rarity: NORMAL\nWithered Wand\nImplicits: 0\nCorrupted";
+    let items = item_set_xml(
+        &[gear, jewel, jewel, other],
+        &equipped_slots(&[
+            ("Amulet", 1),
+            ("Body Armour Jewel Socket 1", 2),
+            ("Weapon 1 Swap", 4),
+        ]),
+    );
+    let xml = build_xml(80, "Witch", &[&socket_tree(41263, &[3]), &items]);
+    let mut b = import_xml(&xml, &pack, &dec).build;
+    assert_eq!(b.scenario.vars[&ScenarioVar::CorruptedItems], 1.);
+    b.packets.push(passive_pkt(
+        "equipped",
+        &[
+            ("base_spirit", 100.),
+            ("spirit_+%_per_equipped_corrupted_item", 1.),
+            (
+                "base_chaos_damage_resistance_%_per_equipped_corrupted_item",
+                2.,
+            ),
+        ],
+    ));
+    let r = eval_pack(&pack, b, &[Spirit, ChaosRes]);
+    assert_complete(&r);
+    approx(r.metrics[&Spirit], 101.);
+    approx(r.metrics[&ChaosRes], 2.);
+}
+
+#[test]
 fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
     let Some(pack) = common::load_pack() else {
         return;
