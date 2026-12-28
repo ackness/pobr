@@ -1003,7 +1003,7 @@ fn stage1_resolve(
         });
         let group = item
             .filter(|_| pkt_flags == PKT_PLAYER)
-            .map_or_default(|i| flasks[i].bind_group(&pkt.slots));
+            .map_or_default(|i| flasks[i].bind_group(pkt));
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
             if stat.stat_id == "is_resummoning_minion"
                 && stat.value == 1.

@@ -22,20 +22,22 @@ pub enum CharmEvent {
 
 impl CharmEvent {
     pub(super) fn from_stat(id: &str) -> Option<Self> {
-        Some(match id {
-            "local_flask_use_on_affected_by_freeze" => Self::Freeze,
-            "local_flask_use_on_affected_by_bleed" => Self::Bleed,
-            "local_flask_use_on_affected_by_poison" => Self::Poison,
-            "local_flask_use_on_affected_by_ignite" => Self::Ignite,
-            "local_flask_use_on_affected_by_shock" => Self::Shock,
-            "local_flask_use_on_stunned" => Self::Stun,
-            "local_flask_use_on_affected_by_slow" => Self::Slow,
-            "local_flask_use_on_fire_damage_taken" => Self::FireHit,
-            "local_flask_use_on_cold_damage_taken" => Self::ColdHit,
-            "local_flask_use_on_lightning_damage_taken" => Self::LightningHit,
-            "local_flask_use_on_chaos_damage_taken" => Self::ChaosHit,
-            "local_flask_use_on_killing_rare_or_unique_enemy" => Self::RareOrUniqueKill,
-            "local_charm_trigger_when_cursed" => Self::Curse,
+        if id == "local_charm_trigger_when_cursed" {
+            return Some(Self::Curse);
+        }
+        Some(match id.strip_prefix("local_flask_use_on_")? {
+            "affected_by_freeze" => Self::Freeze,
+            "affected_by_bleed" => Self::Bleed,
+            "affected_by_poison" => Self::Poison,
+            "affected_by_ignite" => Self::Ignite,
+            "affected_by_shock" => Self::Shock,
+            "stunned" => Self::Stun,
+            "affected_by_slow" => Self::Slow,
+            "fire_damage_taken" => Self::FireHit,
+            "cold_damage_taken" => Self::ColdHit,
+            "lightning_damage_taken" => Self::LightningHit,
+            "chaos_damage_taken" => Self::ChaosHit,
+            "killing_rare_or_unique_enemy" => Self::RareOrUniqueKill,
             _ => return None,
         })
     }

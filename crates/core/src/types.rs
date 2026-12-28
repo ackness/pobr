@@ -175,3 +175,12 @@ pub struct SourcePacket {
     #[serde(default)]
     pub provenance: Provenance,
 }
+
+impl SourcePacket {
+    /// A parameter of a coupled effect must occur exactly once in this source.
+    pub(crate) fn unique_value(&self, id: &str) -> Option<f64> {
+        let mut rows = self.slots.iter().filter(|s| s.stat_id == id);
+        let value = rows.next()?.value;
+        (rows.next().is_none() && value.is_finite()).then_some(value)
+    }
+}

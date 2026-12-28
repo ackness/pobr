@@ -1,4 +1,4 @@
-use crate::StatSlot;
+use crate::SourcePacket;
 
 /// Olroth's Resolve trades Ward at expiry, not when the flask is used.
 pub(crate) struct WardGuard {
@@ -14,15 +14,12 @@ impl WardGuard {
         "local_unique_flask_lost_ward_gained_as_guard_duration_ms_when_flask_effect_ends",
     ];
 
-    pub fn read(slots: &[StatSlot]) -> Option<Self> {
-        let [Some(loss), Some(gain), Some(ms)] = Self::STATS.map(|key| {
-            let mut rows = slots.iter().filter(|s| s.stat_id == key);
-            let v = rows.next()?.value;
-            (rows.next().is_none() && v.is_finite() && v > 0.).then_some(v)
-        }) else {
-            return None;
-        };
-        (loss <= 100.).then_some(Self {
+    pub fn read(packet: &SourcePacket) -> Option<Self> {
+        let [loss, gain, ms] = Self::STATS;
+        let loss = packet.unique_value(loss)?;
+        let gain = packet.unique_value(gain)?;
+        let ms = packet.unique_value(ms)?;
+        (loss > 0. && loss <= 100. && gain > 0. && ms > 0.).then_some(Self {
             loss: loss / 100.,
             gain: gain / 100.,
             seconds: ms / 1000.,

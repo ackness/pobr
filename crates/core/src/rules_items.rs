@@ -573,6 +573,17 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
 
 #[rustfmt::skip]
 fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (name, resource) in [("life", TM::LIFE), ("mana", TM::MANA)] {
+        let tag = TM::FLASK | resource;
+        reg_all(reg, T::Player, &[
+            (&format!("flask_{name}_to_recover_+%"), K::FlaskRecovery, INC, tag),
+            (&format!("local_flask_{name}_to_recover_+%"), K::FlaskRecovery, INC, tag),
+            (&format!("flask_{name}_recovery_rate_+%"), K::FlaskRecoveryRate, INC, tag),
+            (&format!("{name}_flask_charges_gained_+%"), K::ChargesPerMinute, INC, tag),
+            (&format!("flask_{name}_charges_used_+%"), K::ChargesUsed, INC, tag),
+            (&format!("generate_x_charges_for_{name}_flasks_per_minute"), K::ChargesPerMinute, FLAT, tag),
+        ])?;
+    }
     let spirit = m(T::Player, K::CharmSpiritDuration, M::Base, U::Flat, TM::CHARM);
     for name in ["stag", "cat", "ox", "wolf", "bear", "boar", "fox", "monkey", "owl", "primate", "rabbit", "serpent"] {
         reg.register_single(format!("charm_possesed_by_{name}_spirit_for_x_seconds_when_used"),vec![spirit.clone()])?;
@@ -634,26 +645,16 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("mana_degeneration_%_per_minute_not_in_grace", K::ManaDegenPct, PER_MINUTE, TM::NONE),
         // Flask & Charm recovery, charges, guard & spirit mechanics
         // Recovery amount is distinct from recovery speed, charges and duration.
-        ("flask_life_to_recover_+%", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE),
         ("unique_body_armour_life_flask_life_recovery_+%_final", K::FlaskRecovery, MORE, TM::FLASK | TM::LIFE),
-        ("flask_mana_to_recover_+%", K::FlaskRecovery, INC, TM::FLASK | TM::MANA),
         ("flask_life_and_mana_to_recover_+%", K::FlaskRecovery, INC, TM::FLASK),
-        ("local_flask_life_to_recover_+%", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE),
         ("local_flask_life_to_recover_+%_final", K::FlaskRecovery, MORE, TM::FLASK | TM::LIFE),
-        ("local_flask_mana_to_recover_+%", K::FlaskRecovery, INC, TM::FLASK | TM::MANA),
-        ("flask_life_recovery_rate_+%", K::FlaskRecoveryRate, INC, TM::FLASK | TM::LIFE),
-        ("flask_mana_recovery_rate_+%", K::FlaskRecoveryRate, INC, TM::FLASK | TM::MANA),
         ("primalist_charm_charges_gained_+%_final", K::ChargesPerMinute, MORE, TM::CHARM),
         ("flask_recovery_speed_+%", K::FlaskRecoveryRate, INC, TM::FLASK),
         ("charm_effect_+%", K::CharmUtility, INC, TM::CHARM),
         ("drain_%_max_mana_to_activate_expended_charms", K::ExpendedCharmManaPct, PERCENT, TM::CHARM),
         ("flask_charges_gained_+%", K::ChargesPerMinute, INC, TM::FLASK),
-        ("life_flask_charges_gained_+%", K::ChargesPerMinute, INC, TM::FLASK | TM::LIFE),
-        ("mana_flask_charges_gained_+%", K::ChargesPerMinute, INC, TM::FLASK | TM::MANA),
         ("charm_charges_gained_+%", K::ChargesPerMinute, INC, TM::CHARM),
         ("flask_charges_used_+%", K::ChargesUsed, INC, TM::FLASK),
-        ("flask_life_charges_used_+%", K::ChargesUsed, INC, TM::FLASK | TM::LIFE),
-        ("flask_mana_charges_used_+%", K::ChargesUsed, INC, TM::FLASK | TM::MANA),
         ("charm_charges_used_+%", K::ChargesUsed, INC, TM::CHARM),
         ("charm_duration_+%", K::ItemDuration, INC, TM::CHARM),
         ("flask_duration_+%", K::ItemDuration, INC, TM::FLASK),
@@ -671,8 +672,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("body_armour_implicit_gain_power_charge_every_x_ms", K::Charge(Q::Interval), MILLISECONDS, TM::POWER),
         ("body_armour_implicit_gain_frenzy_charge_every_x_ms", K::Charge(Q::Interval), MILLISECONDS, TM::FRENZY),
         ("generate_x_charges_for_any_flask_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK),
-        ("generate_x_charges_for_life_flasks_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK | TM::LIFE),
-        ("generate_x_charges_for_mana_flasks_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK | TM::MANA),
         ("life_recovery_from_flasks_also_recovers_energy_shield", K::Flag(F::LifeFlaskRecoversEs), FLAG, TM::NONE),
         ("additive_modifiers_to_mana_regeneration_also_apply_to_mana_flask_recovery_amount", K::Flag(F::ManaRegenToManaFlask), FLAG, TM::NONE),
         ("generate_x_charges_for_charms_per_minute", K::ChargesPerMinute, FLAT, TM::CHARM),

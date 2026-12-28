@@ -946,8 +946,7 @@ fn equipped_slots(slots: &[(&str, u16)]) -> String {
 }
 
 fn single_slot(name: &str, item_id: u16) -> String {
-    let slot = slot_xml(name, item_id);
-    format!(r#"<ItemSet id="1">{slot}</ItemSet>"#)
+    equipped_slots(&[(name, item_id)])
 }
 
 fn raw_items_xml(children: &[impl std::borrow::Borrow<str>]) -> String {
@@ -973,8 +972,22 @@ fn item_set_xml(rolls: &[&str], set: &str) -> String {
     raw_items_xml(&items)
 }
 
+fn gear_xml(items: &[(&str, &str)]) -> String {
+    let (slots, rolls): (Vec<_>, Vec<_>) = items
+        .iter()
+        .zip(1..)
+        .map(|(&(name, roll), id)| ((name, id), roll))
+        .unzip();
+    item_set_xml(&rolls, &equipped_slots(&slots))
+}
+
 fn equipped_item(slot: &str, roll: &str) -> String {
-    item_set_xml(&[roll], &single_slot(slot, 1))
+    gear_xml(&[(slot, roll)])
+}
+
+fn gear(pack: &GamePack, dec: &ClipboardDecoder, items: &[(&str, &str)]) -> BuildSpec {
+    let xml = build_xml(80, "Witch", &[EMPTY_TREE, &gear_xml(items)]);
+    import_xml(&xml, pack, dec).build
 }
 
 fn item_roll(rarity: &str, header: &[&str], mods: &[&str]) -> String {
@@ -2825,25 +2838,23 @@ Implicits: 0
     assert_eq!(b.import_unsupported[1].reason, "unmatched_quest_reward");
 }
 
+const THAWING: &str = "Rarity: NORMAL\nThawing Charm\nImplicits: 1\nUsed when you become Frozen";
+const LIFE_FLASK: &str = "Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0";
+const MANA_FLASK: &str = "Rarity: NORMAL\nUltimate Mana Flask\nImplicits: 0";
+
 #[test]
 fn bounty_pays_each_item_once_for_the_skill_that_killed() {
     let Some((pack, dec)) = load_pack() else {
         return;
     };
-    let charm = "Rarity: NORMAL\nThawing Charm\nImplicits: 1\nUsed when you become Frozen";
-    let life = item_roll("NORMAL", &["Ultimate Life Flask"], &[]);
-    let mana = item_roll("NORMAL", &["Ultimate Mana Flask"], &[]);
-    let second = format!("{charm}\n20% increased Charges gained");
-    let items = item_set_xml(
-        &[&life, &mana, charm, &second],
-        &equipped_slots(&[
-            ("Flask 1", 1),
-            ("Flask 2", 2),
-            ("Charm 1", 3),
-            ("Charm 2", 4),
-        ]),
-    );
-    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let second = format!("{THAWING}\n20% increased Charges gained");
+    let items = [
+        ("Flask 1", LIFE_FLASK),
+        ("Flask 2", MANA_FLASK),
+        ("Charm 1", THAWING),
+        ("Charm 2", &second),
+    ];
+    let mut b = gear(&pack, &dec, &items);
     let (main, linked, other) = (
         "LightningBoltPlayer",
         "HeraldOfBloodPlayer",
@@ -2900,12 +2911,7 @@ fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
     let Some((pack, dec)) = load_pack() else {
         return;
     };
-    let roll = "Rarity: NORMAL\nThawing Charm\nImplicits: 1\nUsed when you become Frozen";
-    let items = item_set_xml(
-        &[roll, roll],
-        &equipped_slots(&[("Charm 1", 1), ("Charm 6", 2)]),
-    );
-    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let mut b = gear(&pack, &dec, &[("Charm 1", THAWING), ("Charm 6", THAWING)]);
     let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MaxMana]);
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     set_var(&mut b, V::ExpendedCharmSlot, 6.);
@@ -2971,45 +2977,34 @@ fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     let Some((pack, dec)) = load_pack() else {
         return;
     };
-    let rolls = [
-        "Rarity: RARE
-First
-Ultimate Life Flask
-Quality: 20
-Implicits: 0
-20% increased Amount Recovered
-20% increased maximum Charges
-50% increased Recovery rate
-20% reduced Charges per use",
-        &item_roll(
-            "RARE",
-            &["Second", "Ultimate Mana Flask"],
-            &["10% increased Amount Recovered"],
-        ),
-        "Rarity: RARE
-Third
-Thawing Charm
-Implicits: 1
-Used when you become Frozen
-20% increased Duration",
-    ];
-    let flask_xml = |extra: &str, slot: &str| {
-        let set = format!(
-            r#"{extra}<ItemSet id="1">
-          <Slot name="Flask 1" itemId="1"/>
-          <Slot name="Flask 2" itemId="2"/>
-          <Slot name="Charm 1" itemId="3"/>
-        {slot}</ItemSet>"#
-        );
-        let items = item_set_xml(&rolls, &set);
-        format!(
-            r#"<PathOfBuilding2><Build level="80" className="Witch"/>
-      <Tree activeSpec="1"><Spec nodes=""/></Tree>
-      {items}</PathOfBuilding2>"#
-        )
+    let life_roll = item_roll(
+        "RARE",
+        &["First", "Ultimate Life Flask", "Quality: 20"],
+        &[
+            "20% increased Amount Recovered",
+            "20% increased maximum Charges",
+            "50% increased Recovery rate",
+            "20% reduced Charges per use",
+        ],
+    );
+    let mana_roll = item_roll(
+        "RARE",
+        &["Second", "Ultimate Mana Flask"],
+        &["10% increased Amount Recovered"],
+    );
+    let first = "Rarity: RARE\nThird\nThawing Charm\nImplicits: 1\nUsed when you become Frozen\n20% increased Duration";
+    let import = |charm: &str, extra: Option<&str>| {
+        let mut items = vec![
+            ("Flask 1", life_roll.as_str()),
+            ("Flask 2", &mana_roll),
+            ("Charm 1", charm),
+        ];
+        if let Some(roll) = extra {
+            items.push(("Charm 6", roll));
+        }
+        gear(&pack, &dec, &items)
     };
-    let import = |xml: &str| import_xml(xml, &pack, &dec).build;
-    let mut b = import(&flask_xml("", ""));
+    let mut b = import(first, None);
     let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[FlaskRecoveryMult]);
     let r = eval(&b);
     assert_complete(&r);
@@ -3030,13 +3025,9 @@ Used when you become Frozen
     assert!(!charm.triggered);
 
     // Two physical slots can have the same base but different local rolls.
-    let extra = r#"<Item id="4">Rarity: NORMAL
-Thawing Charm
-Quality: 10
-Implicits: 1
-Used when you become Frozen</Item>"#;
-    let two = flask_xml(extra, &slot_xml("Charm 6", 4));
-    let pair = eval(&import(&two));
+    let extra = THAWING.replace("Implicits:", "Quality: 10\nImplicits:");
+    let mut empowered = import(first, Some(&extra));
+    let pair = eval(&empowered);
     assert_complete(&pair);
     let durations: Vec<_> = pair
         .flasks
@@ -3046,14 +3037,13 @@ Used when you become Frozen</Item>"#;
         .collect();
     assert_eq!(durations, [(Some(1), 3.6), (Some(6), 3.3)]);
 
-    let cross = two.replace(
-        "20% increased Duration",
-        "20% increased Duration
+    let cross = format!(
+        "{first}
 Recover Life equal to 40% of Mana Flask's Recovery Amount when used
 Recover Mana equal to 20% of Life Flask's Recovery Amount when used
-Grants a Frenzy Charge on use",
+Grants a Frenzy Charge on use"
     );
-    let mut linked = import(&cross);
+    let mut linked = import(&cross, Some(&extra));
     linked.packets.push(passive_pkt(
         "uses",
         &[
@@ -3098,7 +3088,6 @@ Grants a Frenzy Charge on use",
         "charm_recover_life_equal_to_x%_of_mana_flask_recovery_amount",
     );
 
-    let mut empowered = import(&two);
     empowered.packets.push(item_pkt(
         "chest",
         SlotKind::Armour,
@@ -3217,30 +3206,29 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         return;
     };
     let life_id = "Metadata/Items/Flasks/FourFlaskLife9";
-    let mana = item_roll("NORMAL", &["Ultimate Mana Flask"], &[]);
-    let import =
-        |life: &str| {
-            let items = item_set_xml(
-                &[life, &mana],
-                &equipped_slots(&[("Flask 1", 1), ("Flask 2", 2)]),
-            );
-            let mut b =
-                import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
-            b.packets.push(passive_pkt("reverie", &[
-            ("non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you", 1.),
-            ("unique_body_armour_life_flask_life_recovery_+%_final", -50.),
-            ("chaos_resistance_+_while_using_flask", 20.),
-            ("recovery_from_flasks_applies_to_allies_in_presence_%", 50.),
-            ("life_recovery_from_flasks_also_recovers_mana_%", 25.),
-            ("remove_bleed_on_life_flask_use", 1.),
-            ("gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use", 100.),
-        ]));
-            b.scenario.base_resistance_penalty = 0.;
-            activate(&mut b, ConditionKey::HasAllyInPresence);
-            set_var(&mut b, ScenarioVar::SecondsSinceLifeFlaskUse, 0.);
-            b
-        };
-    let white = item_roll("NORMAL", &["Ultimate Life Flask"], &[]);
+    let stats = [
+        (
+            "non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you",
+            1.,
+        ),
+        ("unique_body_armour_life_flask_life_recovery_+%_final", -50.),
+        ("chaos_resistance_+_while_using_flask", 20.),
+        ("recovery_from_flasks_applies_to_allies_in_presence_%", 50.),
+        ("life_recovery_from_flasks_also_recovers_mana_%", 25.),
+        ("remove_bleed_on_life_flask_use", 1.),
+        (
+            "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use",
+            100.,
+        ),
+    ];
+    let import = |life: &str| {
+        let mut b = gear(&pack, &dec, &[("Flask 1", life), ("Flask 2", MANA_FLASK)]);
+        b.packets.push(passive_pkt("reverie", &stats));
+        b.scenario.base_resistance_penalty = 0.;
+        activate(&mut b, ConditionKey::HasAllyInPresence);
+        set_var(&mut b, ScenarioVar::SecondsSinceLifeFlaskUse, 0.);
+        b
+    };
     let unique = item_roll("UNIQUE", &["Test", "Ultimate Life Flask"], &[]);
     let magic = item_roll(
         "MAGIC",
@@ -3250,7 +3238,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
     let run = |b| eval_pack(&pack, b, &[GuardPool, ChaosRes, LifeRegen]);
     // A native build may have the equipped base and rarity without the original clipboard text.
     for rarity in [Some(false), Some(true), None] {
-        let mut native = import(&white);
+        let mut native = import(LIFE_FLASK);
         if let Some(unique) = rarity {
             native.flask_unique.insert(life_id.into(), unique);
         } else {
@@ -3285,7 +3273,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         }
         assert_eq!(r.flasks, run(native).flasks);
     }
-    for (item, mult) in [(&white, 1.), (&magic, 1.2), (&unique, 0.)] {
+    for (item, mult) in [(LIFE_FLASK, 1.), (&magic, 1.2), (&unique, 0.)] {
         let mut b = import(item);
         assert_eq!(b.flask_unique[life_id], mult == 0.);
         let mut rolls = item_pkt(
@@ -3324,32 +3312,35 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         assert!(mana.continuous.is_empty());
     }
 
-    let mut unknown = import(&white);
-    let mut conflicting = unknown.clone();
-    let mut packet = item_pkt(
-        "conflict",
-        SlotKind::Flask,
-        &[("local_max_charges_+%", 20., true)],
-    );
-    packet.provenance.entity_id = life_id.into();
-    packet.provenance.unique = Some(true);
-    conflicting.packets.push(packet);
-    let r = run(conflicting);
-    assert_reason(&r, "conflicting_flask_rarity");
-    approx(r.metrics[&ChaosRes], 0.);
-    assert!(r.flasks.iter().all(|f| f.continuous.is_empty()));
-    unknown.flask_unique.clear();
-    let r = run(unknown);
-    assert_reason(&r, "missing_flask_rarity");
-    approx(r.metrics[&ChaosRes], 0.);
-    assert!(r.flasks.iter().all(|f| f.continuous.is_empty()));
+    for (conflict, reason) in [
+        (true, "conflicting_flask_rarity"),
+        (false, "missing_flask_rarity"),
+    ] {
+        let mut b = import(LIFE_FLASK);
+        if conflict {
+            let mut packet = item_pkt(
+                "conflict",
+                SlotKind::Flask,
+                &[("local_max_charges_+%", 20., true)],
+            );
+            packet.provenance.entity_id = life_id.into();
+            packet.provenance.unique = Some(true);
+            b.packets.push(packet);
+        } else {
+            b.flask_unique.clear();
+        }
+        let r = run(b);
+        assert_reason(&r, reason);
+        approx(r.metrics[&ChaosRes], 0.);
+        assert!(r.flasks.iter().all(|f| f.continuous.is_empty()));
+    }
 
     let mut b = import(&unique);
     activate(&mut b, ConditionKey::UsedManaFlaskRecently);
     activate(&mut b, ConditionKey::DuringFlask);
     approx(run(b).metrics[&ChaosRes], 20.);
 
-    let mut session = Session::open_with_pack(import(&white), pack.clone()).unwrap();
+    let mut session = Session::open_with_pack(import(LIFE_FLASK), pack.clone()).unwrap();
     let index = session
         .build()
         .equipped_bases
@@ -3375,23 +3366,21 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
             "Skills have 110% longer Perfect Timing window during effect",
         ],
     );
-    let mana = item_roll("NORMAL", &["Ultimate Mana Flask"], &[]);
-    let items = item_set_xml(
-        &[&life, &mana],
-        &equipped_slots(&[("Flask 1", 1), ("Flask 2", 2)]),
-    );
-    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let mut b = gear(&pack, &dec, &[("Flask 1", &life), ("Flask 2", MANA_FLASK)]);
     b.class_name.clear();
+    let cleanses: [(&str, &[&str]); 2] = [
+        ("life", &["bleed", "corrupted_blood", "poison"]),
+        ("mana", &["chill", "shock", "ignite", "curse"]),
+    ];
+    for (resource, effects) in cleanses {
+        for effect in effects {
+            let key = format!("remove_{effect}_on_{resource}_flask_use");
+            add_stat(&mut b, effect, &key, 1.);
+        }
+    }
     b.packets.push(passive_pkt(
-        "cleanse",
+        "expiry",
         &[
-            ("remove_bleed_on_life_flask_use", 1.),
-            ("remove_corrupted_blood_on_life_flask_use", 1.),
-            ("remove_poison_on_life_flask_use", 1.),
-            ("remove_chill_on_mana_flask_use", 1.),
-            ("remove_shock_on_mana_flask_use", 1.),
-            ("remove_ignite_on_mana_flask_use", 1.),
-            ("remove_curse_on_mana_flask_use", 1.),
             ("life_flask_effects_are_not_removed_at_full_life", 1.),
             (
                 "gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength",
@@ -3408,10 +3397,16 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
         approx(r.metrics[&SelfImmunityCount], 0.);
         let life = &r.flasks.iter().find(|f| f.life > 0.).unwrap().on_use;
         let mana = &r.flasks.iter().find(|f| f.mana > 0.).unwrap().on_use;
+        for ((_, effects), (target, other)) in
+            cleanses.into_iter().zip([(life, mana), (mana, life)])
+        {
+            for effect in effects {
+                let key = format!("removes_{effect}");
+                approx(target[&key], 1.);
+                assert!(!other.contains_key(&key));
+            }
+        }
         for key in [
-            "removes_bleed",
-            "removes_corrupted_blood",
-            "removes_poison",
             "persists_at_full_life",
             "does_not_queue",
             "cannot_use_manually",
@@ -3420,20 +3415,20 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
             approx(life[key], 1.);
             assert!(!mana.contains_key(key));
         }
-        for key in [
-            "removes_chill",
-            "removes_shock",
-            "removes_ignite",
-            "removes_curse",
-        ] {
-            approx(mana[key], 1.);
-            assert!(!life.contains_key(key));
-        }
         approx(life["perfect_timing_window_mult"], 210.);
         assert_eq!(
             life.get("rage_on_expiry"),
             (strength == 200.).then_some(&10.)
         );
+    }
+    for (id, value) in [
+        ("remove_chill_on_life_flask_use", 1.),
+        ("remove_random_ailment_on_mana_flask_use", 1.),
+        ("remove_bleed_on_life_flask_use", 2.),
+    ] {
+        let mut bad = b.clone();
+        add_stat(&mut bad, "invalid", id, value);
+        assert_rejected_stat(&eval_pack(&pack, bad, &[]), "unmapped_stat_id", id);
     }
 }
 
@@ -3453,8 +3448,7 @@ fn olroth_exchanges_observed_ward_at_expiry_only() {
             "200% of that amount as Guard for 10 seconds",
         ],
     );
-    let xml = build_xml(80, "Witch", &[EMPTY_TREE, &equipped_item("Flask 1", &item)]);
-    let mut b = import_xml(&xml, &pack, &dec).build;
+    let mut b = gear(&pack, &dec, &[("Flask 1", &item)]);
     add_stat(&mut b, "ward", "base_maximum_ward", 800.);
     set_var(&mut b, MissingWardPct, 25.);
     set_var(&mut b, SecondsSinceLifeFlaskUse, 4.);
@@ -3476,15 +3470,14 @@ fn olroth_exchanges_observed_ward_at_expiry_only() {
         approx(r.metrics[&GuardPool], guard);
         approx(r.skill_use["ward_before_hit"], 600.);
     }
-    b.packets
-        .iter_mut()
-        .find(|p| p.slots.len() == 3)
-        .unwrap()
-        .slots
-        .pop();
-    let partial = run(&b);
-    assert_reason(&partial, "unmapped_stat_id");
-    assert!(!partial.flasks[0].on_use.contains_key("guard_on_expiry"));
+    let index = b.packets.iter().position(|p| p.slots.len() == 3).unwrap();
+    let last = b.packets[index].slots.pop().unwrap();
+    for extra in [vec![], vec![last.clone(), last]] {
+        b.packets[index].slots.extend(extra);
+        let partial = run(&b);
+        assert_reason(&partial, "unmapped_stat_id");
+        assert!(!partial.flasks[0].on_use.contains_key("guard_on_expiry"));
+    }
 }
 
 #[test]
@@ -3708,8 +3701,7 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     ] {
         let sceptre =
             format!("Rarity: RARE\nTest\nOmen Sceptre\nSpirit: {spirit}\nImplicits: 0\n{roll}");
-        let items = equipped_item(hand, &sceptre);
-        let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+        let mut b = gear(&pack, &dec, &[(hand, &sceptre)]);
         b.packets.push(passive_pkt(
             "other",
             &[("base_spirit", 100.), ("spirit_+%", 20.)],
@@ -3718,11 +3710,8 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
         assert_complete(&r);
         approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
     }
-    let items = equipped_item(
-        "Weapon 2",
-        "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit",
-    );
-    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
+    let mut b = gear(&pack, &dec, &[("Weapon 2", raw)]);
     add_stat(&mut b, "other", "base_spirit", 100.);
     let r = eval_pack(&pack, b.clone(), &[Spirit]);
     assert_reason(&r, "missing_sceptre_spirit");
@@ -3748,10 +3737,7 @@ fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency()
     let talisman = item_roll("NORMAL", &["Ashbark Talisman"], &[]);
     let sceptre =
         "Rarity: RARE\nTest\nOmen Sceptre\nSpirit: 151\nImplicits: 0\n51% increased Spirit";
-    let items = item_set_xml(
-        &[&talisman, sceptre],
-        &equipped_slots(&[("Weapon 1", 1), ("Weapon 2", 2)]),
-    );
+    let items = gear_xml(&[("Weapon 1", &talisman), ("Weapon 2", sceptre)]);
     let mut b = import_xml(&build_xml(80, "Druid", &[EMPTY_TREE, &items]), &pack, &dec).build;
     b.class_name.clear();
     b.base_pool_level = None;

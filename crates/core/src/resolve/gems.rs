@@ -12,13 +12,9 @@ pub(crate) const SPECIFIC_SKILL: &str = "unique_jewel_specific_skill_level_+_ski
 const SPECIFIC_LEVEL: &str = "unique_jewel_specific_skill_level_+_level";
 
 fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str> {
-    let unique = |id| {
-        let mut values = packet.slots.iter().filter(|s| s.stat_id == id);
-        let value = values.next()?.value;
-        values.next().is_none().then_some(value)
-    };
-    let key = unique(SPECIFIC_SKILL)?;
-    if key != f64::from(key as u16) || unique(SPECIFIC_LEVEL).is_none() {
+    let key = packet.unique_value(SPECIFIC_SKILL)?;
+    packet.unique_value(SPECIFIC_LEVEL)?;
+    if key != f64::from(key as u16) {
         return None;
     }
     let id = pack.specific_gems.get(&(key as u16))?;
