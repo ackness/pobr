@@ -2,24 +2,31 @@
 
 **English** · [简体中文](README.zh-CN.md) | [Open PoBR](https://pobr.win) · [Install the CLI](#download-the-cli) · [Player guide](docs/user-guide.md) · [Changelog](CHANGELOG.md)
 
-**Where should your next ten passive points go?** Open [pobr.win](https://pobr.win), paste a Path of Exile 2 build and preview the route. Compare damage, life and resistances before spending a point or buying an item.
+Open [pobr.win](https://pobr.win), paste a Path of Exile 2 build and **preview your next ten passive points** before spending them. Check what a new ring would do to your damage, life and resistances before you buy it. Prefer a terminal? [Install the CLI on Linux or macOS](#download-the-cli).
 
-The workbench runs Rust through WebAssembly in your browser. You can start without installing a desktop app or unpacking a large archive. The compressed game pack for patch `1.0.1.2.2` is **2.15 MiB**. The engine, interface and artwork load separately.
+<a href="https://pobr.win">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/arc-en.jpg">
+    <img src="docs/assets/pobr-demo-en.gif" width="1000" alt="PoBR in ten seconds. Preview ten passives, compare two rings, equip a Squire and simulate a change with the CLI.">
+  </picture>
+</a>
+
+The Rust engine runs as WebAssembly in your browser. You can start without installing a desktop app or unpacking a large archive. The compressed game data pack for patch `1.0.1.2.2` is **2.15 MiB**. The engine, interface and artwork load separately.
 
 ## What you can do
 
-- **Bring your build.** Import PoB2 codes, WeGame shares or in-game `.build` plans. Switch between English, Simplified Chinese and Traditional Chinese. Keep separate stages for levelling and endgame.
-- **Test an upgrade.** Compare supports, swap weapon sets, equip your Squire separately and preview a passive refund or reallocation. Track what changes when you remove a single source.
-- **Shop with your own stats.** Filter trade listings by realm, league, price and supported modifiers. Compare replacements against your current gear and resistance targets. You can also paste results. More filters are planned.
-- **Work with an AI agent.** Give a terminal-capable agent the [CLI guide](docs/cli.md#work-with-an-ai-agent). It can evaluate alternatives in one session, check your constraints and report missing inputs before you apply a change.
+- **Pick up where you left off.** Import PoB2 codes, WeGame shares or in-game `.build` plans. Save separate stages for levelling and endgame. Switch between English, Simplified Chinese and Traditional Chinese.
+- **Try a change without saving it.** Compare support gems, swap weapon sets, equip your Squire separately and preview passive refunds or reallocations. Remove one source at a time to see what it contributes.
+- **Shop with your own stats.** Filter trade listings by realm, league, price and supported modifiers, or paste listings directly. Compare each replacement against your current gear and resistance targets. More filters are planned.
+- **Give an AI agent a goal.** Ask a terminal-capable agent to find the biggest DPS gain that keeps fire resistance at 75%. The [CLI](docs/cli.md#work-with-an-ai-agent) lets it test options in one session, check your constraints and flag missing inputs before you edit the build.
 
 ### Speed and accuracy
 
-Across 100 builds, the median time for a warm recalculation was **1.0–1.1 ms in PoBR** and **13.0–13.4 ms in headless PoB2 0.26.0** in two local runs. [How we measured](docs/developer-guide.md#recalculation-benchmark).
+In two local runs across 100 builds, a warm recalculation took a median of **1.0–1.1 ms in PoBR** and **13.0–13.4 ms in headless PoB2 0.26.0**. [Benchmark setup](docs/developer-guide.md#recalculation-benchmark).
 
-PoBR models **Archmage on attacks** more accurately in this test. PoB2 0.26.0 left the quiver modifier unparsed. PoBR applies the bonus only when the item grants it. In our [Ice Shot example](docs/cli.md#check-an-archmage-quiver), 1,000 maximum mana grants 40% extra damage as lightning. The average hit rises from 516 to 722.4.
+PoBR models **Archmage on attacks** more accurately in this test. PoB2 0.26.0 left the tested quiver modifier unparsed. PoBR applies the bonus only when an item grants it. In the [Ice Shot example](docs/cli.md#check-an-archmage-quiver), 1,000 maximum mana adds 40% extra lightning damage, raising the average hit from 516 to 722.4.
 
-Coverage varies by build. All 100 benchmark builds had at least one unresolved input. Check [Coverage Ledger](docs/user-guide.md#read-calculation-coverage) before comparing DPS.
+Coverage varies by build. All 100 benchmark builds had at least one unresolved input. Check the [Coverage Ledger](docs/user-guide.md#read-calculation-coverage) before comparing DPS.
 
 ## Download the CLI
 
