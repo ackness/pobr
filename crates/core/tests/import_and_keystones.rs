@@ -4,11 +4,12 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_reason,
+    activate, add_passives, add_stat, approx, approx_eps, assert_complete,
+    assert_no_unsupported_stat, assert_only_reason, assert_pack_values, assert_reason,
     assert_rejected, assert_rejected_stat, assert_values, assert_values_eps, checked,
     complete_metrics, eval_build, eval_pack, item_pkt, level_20, link_buff, link_main_support,
     load_pack, local_roll, main_hand, nonlocal_pkt, passive_build, passive_pkt, physical, set_var,
-    skill, skill_pkt, spell,
+    skill, skill_pkt, spell, with_condition, with_support,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -29,15 +30,6 @@ fn import_without_pack(xml: &str) -> ImportedBuild {
 
 fn has_import_issue(build: &BuildSpec, reason: &str) -> bool {
     build.import_unsupported.iter().any(|u| u.reason == reason)
-}
-
-#[track_caller]
-fn assert_no_unsupported_stat(report: &EvalReport, stat_id: &str) {
-    let unsupported = &report.coverage_gate.unsupported;
-    assert!(
-        !unsupported.iter().any(|u| u.stat_id == stat_id),
-        "{unsupported:?}"
-    );
 }
 
 struct Imports {
@@ -1806,14 +1798,13 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     group.socketed_supports.extend(vec![blue; 10]);
     for (extra, immunity) in [(0, 0.), (1, 1.)] {
         group.socketed_supports.extend(vec![red.clone(); extra]);
-        let r = checked(data.eval(
-            group.clone(),
-            &[MaxLife, MaxMana, CritDamageReduction, SelfImmunityCount],
-        ));
-        approx(r.metrics[&MaxLife], 1050.);
-        approx(r.metrics[&MaxMana], 315.);
-        approx(r.metrics[&CritDamageReduction], 100.);
-        approx(r.metrics[&SelfImmunityCount], immunity);
+        let expected = [
+            (MaxLife, 1050.),
+            (MaxMana, 315.),
+            (CritDamageReduction, 100.),
+            (SelfImmunityCount, immunity),
+        ];
+        assert_pack_values(&data.pack, group.clone(), expected);
     }
     let metrics = &[MainHandAvgHit, CritChance];
     let before = data.eval(group.clone(), metrics).metrics;
@@ -2761,9 +2752,7 @@ fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
         ),
     ];
     add_passives(&mut b, "equipped", &gear_mods);
-    let r = checked(data.eval(b, &[Spirit, ChaosRes]));
-    approx(r.metrics[&Spirit], 101.);
-    approx(r.metrics[&ChaosRes], 2.);
+    assert_pack_values(&data.pack, b, [(Spirit, 101.), (ChaosRes, 2.)]);
 }
 
 #[test]
@@ -2775,15 +2764,13 @@ fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
         ..Default::default()
     };
     let check = |b: &BuildSpec, res, life| {
-        let r = checked(eval_pack(
-            &pack,
-            b.clone(),
-            &[Spirit, FireRes, ColdRes, MaxLife],
-        ));
-        approx(r.metrics[&Spirit], 100.);
-        approx(r.metrics[&FireRes], 10. + res);
-        approx(r.metrics[&ColdRes], res);
-        approx(r.metrics[&MaxLife], 1020. + life);
+        let expected = [
+            (Spirit, 100.),
+            (FireRes, 10. + res),
+            (ColdRes, res),
+            (MaxLife, 1020. + life),
+        ];
+        assert_pack_values(&pack, b.clone(), expected);
     };
     check(&b, 3., 0.);
     b.allocated_passives.push(30115);
@@ -3299,8 +3286,7 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
     for strength in [199., 200.] {
         let mut build = b.clone();
         add_stat(&mut build, "str", "additional_strength", strength);
-        let r = checked(data.eval(build, &[SelfImmunityCount]));
-        approx(r.metrics[&SelfImmunityCount], 0.);
+        let r = assert_pack_values(&data.pack, build, [(SelfImmunityCount, 0.)]);
         let life = &expect_flask(&r, |f| f.life > 0.).on_use;
         let mana = &expect_flask(&r, |f| f.mana > 0.).on_use;
         for ((_, effects), (target, other)) in
@@ -3369,13 +3355,7 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
             "complex_mechanic",
             "drain_%_max_mana_to_activate_expended_charms",
         );
-        assert_eq!(r.coverage_gate.unsupported.len(), count + 1);
-        assert!(
-            r.coverage_gate
-                .unsupported
-                .iter()
-                .all(|u| u.reason == "complex_mechanic")
-        );
+        assert_only_reason(&r, "complex_mechanic", count + 1);
         approx(r.metrics[&GuardPool], 0.);
         approx(r.metrics[&MaxWard], 800.);
         approx(r.skill_use["ward_before_hit"], 600.);
@@ -3508,8 +3488,7 @@ fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
             life_reserved_groups: vec![group],
             ..Default::default()
         };
-        let r = checked(eval_pack(&pack, b, &[LifeBeforeHit]));
-        approx(r.metrics[&LifeBeforeHit], life);
+        let r = assert_pack_values(&pack, b, [(LifeBeforeHit, life)]);
         let added = if extra && skill == chosen { 10. } else { 0. };
         assert_buff_stats(&r, &[(chosen, "support_spirit_reservation", added)]);
     }
@@ -3596,8 +3575,7 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
             "other",
             &[("base_spirit", 100.), ("spirit_+%", 20.)],
         );
-        let r = checked(data.eval(b, &[Spirit]));
-        approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
+        assert_pack_values(&data.pack, b, [(Spirit, (100. + spirit) * 1.2)]);
     }
     let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
     let check = |mut b: BuildSpec, reason| {
@@ -3844,8 +3822,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         assert!(!r.buff_stats[into].contains_key("red_flame_life"));
         approx(r.metrics[&CombinedDps], 225. * (1. + bonus / 100.));
     }
-    let mut solo = b.clone();
-    link_main_support(&mut solo, "SupportUhtredExodusPlayer");
+    let mut solo = with_support(b.clone(), "SupportUhtredExodusPlayer");
     let higher = eval(&solo);
     assert!(higher.complete && higher.metrics[&CombinedDps] > base_dps);
     link_main_support(&mut solo, "SupportRapidCastingPlayerTwo");
@@ -3951,15 +3928,11 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
         (310, 10),
     ] {
         set_var(&mut b, ScenarioVar::TrinityResonance, f64::from(affinity));
-        let r = checked(eval_pack(&pack, b.clone(), &[MainHandAvgHit, CombinedAps]));
-        approx(
-            r.metrics[&MainHandAvgHit],
-            297.5 * (1. + 0.06 * f64::from(steps)),
-        );
-        approx(
-            r.metrics[&CombinedAps],
-            if affinity >= 250 { 1.15 } else { 1. } / 0.85,
-        );
+        let expected = [
+            (MainHandAvgHit, 297.5 * (1. + 0.06 * f64::from(steps))),
+            (CombinedAps, if affinity >= 250 { 1.15 } else { 1. } / 0.85),
+        ];
+        assert_pack_values(&pack, b.clone(), expected);
     }
 }
 
@@ -4050,8 +4023,7 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
         let mut b = data.xml(&xml).build;
         b.scenario.apply_crit_average = false;
         assert!(b.active_buff_supports.is_empty());
-        let r = checked(data.eval(b, &[MainHandAvgHit]));
-        approx(r.metrics[&MainHandAvgHit], 297.5 * (1. + res / 100.));
+        let r = assert_pack_values(&data.pack, b, [(MainHandAvgHit, 297.5 * (1. + res / 100.))]);
         approx(r.buff_stats[weak]["radius_m"], radius);
         assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
     }
@@ -4142,9 +4114,7 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
     let mult = "supported_elemental_hit_mult";
     let hit = "main_hand_avg_hit";
     approx(r.buff_stats[storm][mult], 50.);
-    let mut isolated = b.clone();
-    activate(&mut isolated, ConditionKey::EnemyIsolated);
-    let isolated = checked(run(isolated));
+    let isolated = checked(run(with_condition(&b, ConditionKey::EnemyIsolated, true)));
     let row = &isolated.buff_stats[storm];
     approx(row[mult], 62.5);
     approx(row[hit], r.buff_stats[storm][hit] * 1.25);

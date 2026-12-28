@@ -8,9 +8,10 @@ use ScenarioVar::{Rage, TailwindStacks};
 use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
     activate, add_passives, add_stat, approx_strict as approx, assert_complete, assert_reason,
-    assert_rejected, assert_rejected_stat, checked, complete_metrics, equip_armour, eval_build,
-    eval_pack, item_pkt, jewellery, level_20, link_buff, link_main_support, load_pack, local_roll,
-    main_hand, passive_build, passive_pkt, physical, set_var, skill, spell,
+    assert_rejected, assert_rejected_stat, assert_same_unsupported, checked, complete_metrics,
+    equip_armour, eval_build, eval_pack, item_pkt, jewellery, level_20, link_buff,
+    link_main_support, load_pack, local_roll, main_hand, passive_build, passive_pkt, physical,
+    set_var, skill, spell, with_condition, with_support,
 };
 use pobr_core::{
     ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport, GamePack,
@@ -69,11 +70,6 @@ fn spell_range(element: DamageType, min: f64, max: f64) -> SpellSpec {
         base_cast_rate: 1.0,
         ..Default::default()
     }
-}
-
-fn with_support(mut build: BuildSpec, support: &str) -> BuildSpec {
-    link_main_support(&mut build, support);
-    build
 }
 
 fn weapon_without_implicits(id: &str) -> BuildSpec {
@@ -163,8 +159,7 @@ fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
     let missing = run(&b, "Projectile");
     assert_reason(&missing, "missing_scenario_input:nearby_enemies");
     approx(missing.metrics[&MainHandAvgHit], 7.);
-    let mut forced = b.clone();
-    activate(&mut forced, WhileSurrounded);
+    let forced = with_condition(&b, WhileSurrounded, true);
     approx(hit(&forced, "Projectile"), 7.);
     for n in [-1., 0.5, 5.5] {
         set_var(&mut b, NearbyEnemies, n);
@@ -1496,8 +1491,7 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
     approx(run(armoured.clone()).metrics[&MainHandAvgHit], 100.);
     use ConditionKey::{EnemyMagic, EnemyRare, EnemyUnique};
     for (rarity, hit) in [(EnemyMagic, 92.5), (EnemyRare, 85.), (EnemyUnique, 75.)] {
-        let mut enemy = armoured.clone();
-        activate(&mut enemy, rarity);
+        let enemy = with_condition(&armoured, rarity, true);
         approx(run(enemy).metrics[&MainHandAvgHit], hit);
     }
 }
@@ -1604,10 +1598,7 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     let mut extra = b.clone();
     link_buff(&mut extra, bomb, "SupportIncreaseLimitPlayer");
     let r = eval_pack(&pack, extra, &[MainHandAvgHit]);
-    assert_eq!(
-        r.coverage_gate.unsupported,
-        before.coverage_gate.unsupported
-    );
+    assert_same_unsupported(&r, &before);
     approx(before.buff_stats[bomb]["skill_limit"], 1.);
     approx(r.buff_stats[bomb]["skill_limit"], 2.);
     approx(r.metrics[&MainHandAvgHit], 128.);
@@ -1921,8 +1912,7 @@ fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
             (C::DodgeRolledRecently, 1.),
             (C::UsedTravelSkillRecently, 1.1),
         ] {
-            let mut state = b.clone();
-            activate(&mut state, recent);
+            let state = with_condition(&b, recent, true);
             assert_pack_hit(&pack, state, (100. + rate) * scale);
         }
         activate(&mut b, C::DodgeRolling);
@@ -2510,8 +2500,7 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
     }
     let mut b = skill("BitterDeadPlayer", 20);
     b.skill_set_index = 2;
-    let r = checked(eval_pack(&pack, b, &[MainHandAvgHit]));
-    approx(r.metrics[&MainHandAvgHit], 0.);
+    let r = assert_pack_hit(&pack, b, 0.);
     approx(r.skill_use["chill_magnitude_hit"], (2404. + 3606.) / 2.);
     assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
 
@@ -3991,8 +3980,7 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
         (CritDamageReduction, -50.),
     ];
     assert_metrics(pa.clone(), expected);
-    let mut low = pa.clone();
-    activate(&mut low, ConditionKey::OnLowLife);
+    let mut low = with_condition(&pa, ConditionKey::OnLowLife, true);
     assert_hit(low.clone(), 100.);
     activate(&mut low, ConditionKey::BeenHitRecently);
     assert_hit(low, 100.);
@@ -4802,10 +4790,7 @@ fn projectile_history_gates_secondary_hits() {
             ..Default::default()
         });
         let r = eval(spark.clone());
-        assert_eq!(
-            r.coverage_gate.unsupported,
-            before.coverage_gate.unsupported
-        );
+        assert_same_unsupported(&r, &before);
         approx(r.metrics[&MainHandAvgHit], 113.5 * scale);
         assert_eq!(r.buff_stats[herald], before.buff_stats[herald]);
     }

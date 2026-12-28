@@ -4,9 +4,10 @@
 
 pub mod common;
 use common::{
-    activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_reason,
-    assert_values, assert_values_eps, checked, complete_metrics, equip_armour, eval_build,
-    eval_pack, link_buff, load_pack, passive_build, passive_pkt, set_var,
+    activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_only_reason,
+    assert_pack_values, assert_reason, assert_values, assert_values_eps, checked, complete_metrics,
+    equip_armour, eval_build, eval_pack, link_buff, load_pack, passive_build, passive_pkt, set_var,
+    with_condition,
 };
 
 use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
@@ -15,14 +16,6 @@ const BODY_ARMOUR: &str = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
 
 fn stun_effect(report: &EvalReport, field: &str) -> Option<f64> {
     report.self_effects.get("stun")?.get(field).copied()
-}
-
-fn with_condition(base: &BuildSpec, condition: ConditionKey, active: bool) -> BuildSpec {
-    let mut state = base.clone();
-    if active {
-        activate(&mut state, condition);
-    }
-    state
 }
 
 fn set_physical_hit(b: &mut BuildSpec, damage: f64) {
@@ -152,9 +145,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     // Spiked Plates adds 100% to the existing 20% increased Thorns only.
     let mut plates = b.clone();
     plates.allocated_passives.push(20195);
-    let worn = complete_metrics(eval_pack(&pack, plates, &[CombinedDps, ThornsDamage]));
-    approx(worn[&CombinedDps], 225.);
-    approx(worn[&ThornsDamage], 44.);
+    assert_pack_values(&pack, plates, [(CombinedDps, 225.), (ThornsDamage, 44.)]);
     add_passives(
         &mut b,
         "separate",
@@ -200,14 +191,7 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
     set_physical_hit(&mut b, 600.);
     let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, GuardPool]);
     let before = run(&b);
-    assert_eq!(before.coverage_gate.unsupported.len(), 2);
-    assert!(
-        before
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason == "complex_mechanic")
-    );
+    assert_only_reason(&before, "complex_mechanic", 2);
     approx(before.metrics[&Armour], 750.);
     approx(before.metrics[&GuardPool], 0.);
     approx(before.buff_stats[id]["duration_seconds"], 8.1);
@@ -386,14 +370,12 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
         if stance {
             state.allocated_passives.push(14540);
         }
-        let r = checked(eval_pack(
-            &pack,
-            state,
-            &[EvadeChance, StunThreshold, MovementSpeed],
-        ));
-        approx(r.metrics[&EvadeChance], 47.5);
-        approx(r.metrics[&StunThreshold], 1000.);
-        approx(r.metrics[&MovementSpeed], speed);
+        let expected = [
+            (EvadeChance, 47.5),
+            (StunThreshold, 1000.),
+            (MovementSpeed, speed),
+        ];
+        let r = assert_pack_values(&pack, state, expected);
         assert_eq!(
             stun_effect(&r, "light_stun_chance_mult"),
             stance.then_some(0.)
@@ -502,9 +484,7 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
         if let Some(pct) = missing {
             set_var(&mut b, pobr_core::ScenarioVar::MissingLifePct, pct);
         }
-        let r = checked(eval_pack(&pack, b, &[MainHandAvgHit, Evasion]));
-        approx(r.metrics[&MainHandAvgHit], hit);
-        approx(r.metrics[&Evasion], evasion);
+        let r = assert_pack_values(&pack, b, [(MainHandAvgHit, hit), (Evasion, evasion)]);
         assert_eq!(
             r.self_effects.contains_key("blind"),
             missing.map_or(full, |v| v == 0.)
@@ -529,8 +509,7 @@ fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
     assert!(!r.self_effects.contains_key("poison"));
     add_stat(&mut b, "protection", "unaffected_by_damaging_ailments", 1.);
     activate(&mut b, ConditionKey::DodgeRolling);
-    let r = checked(eval_pack(&pack, b, &[SelfImmunityCount]));
-    approx(r.metrics[&SelfImmunityCount], 0.);
+    let r = assert_pack_values(&pack, b, [(SelfImmunityCount, 0.)]);
     for kind in ["chill", "ignite", "bleed", "poison"] {
         approx(r.self_effects[kind]["effect_mult"], 0.);
     }
@@ -556,9 +535,7 @@ fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
         Attacking,
         Channelling,
     ] {
-        let mut state = b.clone();
-        activate(&mut state, event);
-        let r = assert_values(state, [(SelfImmunityCount, 0.)]);
+        let r = assert_values(with_condition(&b, event, true), [(SelfImmunityCount, 0.)]);
         assert_eq!(
             stun_effect(&r, "light_stun_chance_mult"),
             (event != BeenHitRecently).then_some(0.)
@@ -706,8 +683,8 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
     for (accuracy, effective) in [(None, f64::from(m90.accuracy)), (Some(1000.), 1000.)] {
         let mut build = evasion_build(5000.0, accuracy);
         build.scenario.enemy_level = Some(90);
-        let values = complete_metrics(eval_pack(&pack, build, &[EvadeChance]));
-        approx(values[&EvadeChance], 95. * 5000. / (5000. + 4. * effective));
+        let evade = 95. * 5000. / (5000. + 4. * effective);
+        assert_pack_values(&pack, build, [(EvadeChance, evade)]);
     }
 }
 
@@ -867,14 +844,12 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
     set_physical_hit(&mut b, 500.);
     for (rage, pct) in [(0., 25.), (30., 40.), (110., 75.)] {
         set_var(&mut b, Rage, rage);
-        let r = checked(eval_pack(
-            &pack,
-            b.clone(),
-            &[PhysMaxHit, Ehp, ChaosLifeTaken],
-        ));
-        approx(r.metrics[&PhysMaxHit], 200. + 1000. / (1. - pct / 100.));
-        approx(r.metrics[&Ehp], 1200.);
-        approx(r.metrics[&ChaosLifeTaken], 400. - 4. * pct);
+        let expected = [
+            (PhysMaxHit, 200. + 1000. / (1. - pct / 100.)),
+            (Ehp, 1200.),
+            (ChaosLifeTaken, 400. - 4. * pct),
+        ];
+        let r = assert_pack_values(&pack, b.clone(), expected);
         approx(r.skill_use["chaos_hit_life_loss_per_second"], pct);
     }
     add_stat(&mut b, "ward", "base_maximum_ward", 200.);

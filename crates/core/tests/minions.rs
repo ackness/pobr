@@ -3,9 +3,10 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    add_passives, add_stat, approx, assert_reason, assert_rejected_stat, assert_values, checked,
-    complete_metrics, eval_build, eval_pack, level_20, link_buff, link_main_support, load_pack,
-    main_hand, passive_build, passive_pkt, physical, set_var, skill_pkt,
+    add_passives, add_stat, approx, assert_no_unsupported_stat, assert_pack_values, assert_reason,
+    assert_rejected_stat, assert_same_unsupported, assert_values, checked, complete_metrics,
+    eval_build, eval_pack, level_20, link_buff, link_main_support, load_pack, main_hand,
+    passive_build, passive_pkt, physical, set_var, skill_pkt, with_support,
 };
 use pobr_core::{BuildSpec, MetricId, MinionSpec, SupportSpec};
 
@@ -227,9 +228,11 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
         ..physical(100.)
     };
     let check = |b: &BuildSpec, player, minion, ally| {
-        let r = checked(eval_pack(&pack, b.clone(), &[MainHandAvgHit, MinionAvgHit]));
-        approx(r.metrics[&MainHandAvgHit], 100. + player);
-        approx(r.metrics[&MinionAvgHit], 100. + minion);
+        let expected = [
+            (MainHandAvgHit, 100. + player),
+            (MinionAvgHit, 100. + minion),
+        ];
+        let r = assert_pack_values(&pack, b.clone(), expected);
         assert_eq!(r.skill_use.contains_key("ally_unholy_might_gain_pct"), ally);
         if ally {
             approx(r.skill_use["ally_unholy_might_gain_pct"], minion);
@@ -392,10 +395,7 @@ fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
     let count = pobr_core::ScenarioVar::PersistentMinionTypesInPresence;
     set_var(&mut djinn, count, 3.);
     let linked = run(djinn);
-    assert_eq!(
-        linked.coverage_gate.unsupported,
-        base.coverage_gate.unsupported
-    );
+    assert_same_unsupported(&linked, &base);
     approx(
         linked.metrics[&MinionAvgHit],
         base.metrics[&MinionAvgHit] * 1.5,
@@ -418,25 +418,16 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     assert!(cold > 0.);
     approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
-    let mut focus = b.clone();
-    link_main_support(&mut focus, "SupportElementalFocusPlayer");
-    let focused = run(focus);
-    assert_eq!(
-        focused.coverage_gate.unsupported,
-        base.coverage_gate.unsupported
-    );
+    let focused = run(with_support(b.clone(), "SupportElementalFocusPlayer"));
+    assert_same_unsupported(&focused, &base);
     approx(focused.metrics[&MinionAvgHit], cold * 1.25);
     assert!(!focused.skill_use.contains_key("minion_chill_magnitude_hit"));
     assert!(!focused.skill_use.contains_key("minion_freeze_buildup_hit"));
 
-    let mut execute = b.clone();
-    link_main_support(&mut execute, "SupportExecutePlayerThree");
+    let mut execute = with_support(b.clone(), "SupportExecutePlayerThree");
     common::activate(&mut execute, pobr_core::ConditionKey::EnemyLowLife);
     let hit = run(execute);
-    assert_eq!(
-        hit.coverage_gate.unsupported,
-        base.coverage_gate.unsupported
-    );
+    assert_same_unsupported(&hit, &base);
     approx(hit.metrics[&MinionAvgHit], cold * 1.3);
     approx(hit.skill_use["minion_chill_magnitude_hit"], cold * 1.3 * 3.);
     approx(hit.metrics[&MainHandAvgHit], 0.);
@@ -445,13 +436,8 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     b.scenario.enemy_resists[4] = 50.;
     let r = run(b);
     // The summon also has unrelated utility stats. Every modifier on this link must execute.
-    assert_eq!(r.coverage_gate.unsupported, base.coverage_gate.unsupported);
-    assert!(
-        !r.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "active_skill_chill_as_though_damage_+%_final")
-    );
+    assert_same_unsupported(&r, &base);
+    assert_no_unsupported_stat(&r, "active_skill_chill_as_though_damage_+%_final");
     approx(r.metrics[&MinionAvgHit], cold * 1.2);
     approx(r.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(
@@ -904,8 +890,7 @@ fn codex_minion_and_pack_validation_regressions() {
     }
 
     // A modifier to the maximum roll still needs an actual minion damage range.
-    let mut heft = with_archer("MeleePlayer");
-    link_main_support(&mut heft, "SupportHeftPlayer");
+    let heft = with_support(with_archer("MeleePlayer"), "SupportHeftPlayer");
     assert_rejected_stat(
         &eval_actors(heft),
         "unexecuted_mod_key",
@@ -930,8 +915,7 @@ fn codex_minion_and_pack_validation_regressions() {
 
     let eval_mastery =
         |mut explicit: BuildSpec, id: &str, instance: &str, stat: &str, metrics: &[MetricId]| {
-            let mut linked = explicit.clone();
-            link_main_support(&mut linked, id);
+            let linked = with_support(explicit.clone(), id);
             explicit.supports.push(SupportSpec {
                 id: id.into(),
                 packet: skill_pkt(instance, id, &[(stat, 1.0)]),

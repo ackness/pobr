@@ -92,12 +92,25 @@ pub fn link_main_support(build: &mut BuildSpec, support: &str) {
     build.linked_supports.push(support.into());
 }
 
+pub fn with_support(mut build: BuildSpec, support: &str) -> BuildSpec {
+    link_main_support(&mut build, support);
+    build
+}
+
 pub fn set_var(build: &mut BuildSpec, var: ScenarioVar, value: f64) {
     build.scenario.vars.insert(var, value);
 }
 
 pub fn activate(build: &mut BuildSpec, condition: ConditionKey) {
     build.scenario.conditions.insert(condition);
+}
+
+pub fn with_condition(base: &BuildSpec, condition: ConditionKey, active: bool) -> BuildSpec {
+    let mut state = base.clone();
+    if active {
+        activate(&mut state, condition);
+    }
+    state
 }
 
 pub fn level_20(id: &str) -> (String, u16) {
@@ -126,8 +139,45 @@ pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
 }
 
 #[track_caller]
+pub fn assert_no_unsupported_stat(report: &EvalReport, stat_id: &str) {
+    let unsupported = &report.coverage_gate.unsupported;
+    assert!(
+        !unsupported.iter().any(|u| u.stat_id == stat_id),
+        "{unsupported:?}"
+    );
+}
+
+#[track_caller]
+pub fn assert_same_unsupported(after: &EvalReport, before: &EvalReport) {
+    assert_eq!(
+        after.coverage_gate.unsupported,
+        before.coverage_gate.unsupported
+    );
+}
+
+#[track_caller]
+pub fn assert_only_reason(report: &EvalReport, reason: &str, count: usize) {
+    let entries = &report.coverage_gate.unsupported;
+    assert_eq!(entries.len(), count);
+    assert!(entries.iter().all(|u| u.reason == reason), "{entries:?}");
+}
+
+#[track_caller]
 pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64); N]) -> EvalReport {
     assert_values_eps(build, cases.map(|(metric, value)| (metric, value, EPS)))
+}
+
+#[track_caller]
+pub fn assert_pack_values<const N: usize>(
+    pack: &Arc<GamePack>,
+    build: BuildSpec,
+    cases: [(MetricId, f64); N],
+) -> EvalReport {
+    let report = checked(eval_pack(pack, build, &cases.map(|(id, _)| id)));
+    for (id, value) in cases {
+        approx(report.metrics[&id], value);
+    }
+    report
 }
 
 #[track_caller]

@@ -4,7 +4,7 @@
 
 pub mod common;
 use common::{
-    activate, approx, assert_complete, assert_values, checked, complete_metrics, eval_build,
+    activate, approx, assert_complete, assert_pack_values, assert_values, checked, eval_build,
     eval_pack, jewellery, level_20, load_pack, main_hand, physical, set_var, spell,
 };
 use pobr_core::{
@@ -270,10 +270,12 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     );
     b.active_buffs.push(level_20("OverwhelmingPresencePlayer"));
     b.scenario.enemy_ailment_threshold = Some(1000.);
-    let values = complete_metrics(eval_pack(&pack, b, &[StunBuildup, ShockChance, IgniteMult]));
-    approx(values[&StunBuildup], 100. / 0.75);
-    approx(values[&ShockChance], 0.05 / 0.76);
-    approx(values[&IgniteMult], 1.);
+    let expected = [
+        (StunBuildup, 100. / 0.75),
+        (ShockChance, 0.05 / 0.76),
+        (IgniteMult, 1.),
+    ];
+    assert_pack_values(&pack, b, expected);
 }
 
 #[test]
