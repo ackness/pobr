@@ -72,13 +72,7 @@ fn ailment_flags(list: &str, flag: F, req: TM) -> Option<Vec<EffectOp>> {
         .map_or((list, None), |(a, b)| (a, Some(b)));
     head.split('_')
         .chain(end)
-        .map(|name| {
-            let kind = match name {
-                "pin" => TM::PIN,
-                _ => TM::AILMENTS.iter().find(|(k, _)| *k == name)?.1,
-            };
-            Some(mflag(T::Player, flag, req | kind))
-        })
+        .map(|name| Some(mflag(T::Player, flag, req | TM::ailment_or_pin(name)?)))
         .collect()
 }
 

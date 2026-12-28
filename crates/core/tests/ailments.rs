@@ -164,6 +164,22 @@ fn prohibitions_and_magnitude_follow_the_ailment_category() {
         ],
     );
     use pobr_core::TagMask as T;
+    let scaled = [
+        ("active_skill_damaging_ailment_effect_+%_final", -50.),
+        ("active_skill_shock_duration_+%_final", 25.),
+        ("bleed_duration_+%", 50.),
+    ];
+    assert_values(
+        with_mods(b.clone(), "scaled", &scaled),
+        [
+            (IgniteDps, 15.),
+            (BleedDps, 15.),
+            (PoisonDps, 20.),
+            (BleedDuration, 12.),
+            (ShockDuration, 10.),
+            (ShockEffect, 0.3),
+        ],
+    );
     let restrictions: &[(&str, &[T])] = &[
         ("cannot_heavy_stun", &[T::STUN]),
         ("never_shock", &[T::SHOCK]),

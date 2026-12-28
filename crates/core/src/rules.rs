@@ -168,6 +168,13 @@ impl TagMask {
         ("corrupted_blood", Self::CORRUPTED_BLOOD),
     ];
 
+    pub(crate) fn ailment_or_pin(name: &str) -> Option<Self> {
+        match name {
+            "pin" => Some(Self::PIN),
+            _ => Self::AILMENTS.iter().find(|(k, _)| *k == name).map(|p| p.1),
+        }
+    }
+
     pub(crate) fn ailment_ctx(self) -> Self {
         let control = match self {
             Self::STUN | Self::PIN => return self | Self::IMMOBILISATION,

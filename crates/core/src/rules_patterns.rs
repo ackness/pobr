@@ -530,11 +530,38 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
     }
 }
 
+fn ailment_stat(id: &str) -> Option<EffectOp> {
+    use {ModKey as K, TagMask as T, TargetSel as Target};
+    let (stat, target, mode) = if let Some(s) = id.strip_circumfix("active_skill_", "_+%_final") {
+        (s, Target::SupportedSkill, crate::rules_items::MORE)
+    } else {
+        let s = id.trim_prefix("base_").strip_suffix("_+%")?;
+        (s, Target::Player, INC)
+    };
+    let (name, field) = stat.rsplit_once('_')?;
+    let tag = match name {
+        "bleeding" => T::BLEED,
+        "damaging_ailment" => T::DAMAGING_AILMENT,
+        "non_damaging_ailment" => T::NON_DAMAGING_AILMENT,
+        _ => T::ailment_or_pin(name)?,
+    };
+    let key = match field {
+        "duration" => K::AilmentDuration,
+        "effect" if !matches!(tag, T::FREEZE | T::PIN | T::ELECTROCUTE) => K::AilmentEffect,
+        "chance" if matches!(tag, T::SHOCK | T::IGNITE | T::BLEED | T::POISON) => K::AilmentChance,
+        _ => return None,
+    };
+    Some(m(target, key, mode, tag))
+}
+
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
     use crate::rules_items::{MORE, PERCENT};
     use {ModKey as K, TagMask as TM, TargetSel as T};
     if let Some(req) = crate::rules_damage::flat_taken(stat_id) {
         return Some(vec![m(T::Player, K::DamageTaken, FLAT, req)]);
+    }
+    if let Some(op) = ailment_stat(stat_id) {
+        return Some(vec![op]);
     }
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
