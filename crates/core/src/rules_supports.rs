@@ -350,8 +350,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("base_number_of_projectiles", K::BaseProjectiles, FLAT, TM::NONE),
         ("number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
         ("number_of_chains", K::ProjectileChains, FLAT, TM::PROJECTILE),
-        ("life_regeneration_rate_per_minute_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
-        ("life_regeneration_rate_+%", K::LifeRegen, INC, TM::NONE),
         ("demon_form_grants_cast_speed_+%", K::Speed, INC, TM::SPELL),
         ("empower_barrage_base_number_of_barrage_repeats", K::BarrageRepeats, FLAT, TM::NONE),
         ("empower_barrage_damage_-%_final_with_repeated_projectiles", K::BarrageRepeatDamage, (M::More, U::NegatedPercent), TM::NONE),

@@ -502,7 +502,7 @@ pub(super) fn evaluate_survival(
     let missing_ward = snap.var(crate::ScenarioVar::MissingWardPct);
     let ward = max_ward * (1. - missing_ward / 100.);
     let drain = if ward > 0. {
-        v.base(K::WardDrain, none).max(0.)
+        v.base(K::ResourceLoss, TM::WARD).max(0.)
     } else {
         0.
     };
@@ -736,8 +736,6 @@ pub(super) fn evaluate_survival(
             pools.chaos_hit(build.scenario.incoming_chaos_hit, delayed)
         };
 
-    let rage_degen_pct = v.eval(K::RageLifeDegenPct, none, 0.0).max(0.0);
-    let cur_rage = snap.var(crate::rules::ScenarioVar::Rage).max(0.0);
     let as_mult = if snap.has_cond(ConditionKey::ArcaneSurge) {
         1.0 + 0.20 * v.mult(K::BuffEffect, TM::ARCANE_SURGE)
     } else {
@@ -747,11 +745,12 @@ pub(super) fn evaluate_survival(
     let life_as_mult = if as_to_life { as_mult } else { 1.0 };
     let mana_as_mult = if as_to_life { 1.0 } else { as_mult };
     let regen_pct = v.eval(K::LifeRegenPct, none, if ground { 5. } else { 0. });
-    let net_life_per_second = (v.eval(K::LifeRegen, none, 0.0)
-        + max_life * (regen_pct / 100.0) * v.mult(K::LifeRegen, none))
+    let pct_life_regen = max_life * (regen_pct / 100.);
+    let base_life_regen = v.base(K::LifeRegen, none) + pct_life_regen;
+    let net_life_per_second = v.eval(K::LifeRegen, none, pct_life_regen)
         * life_as_mult
         * v.mult(K::RecoveryRate, TM::LIFE)
-        - max_life * (rage_degen_pct * cur_rage / 100.0)
+        - v.base(K::ResourceLoss, TM::LIFE).max(0.)
         - uses.life_loss;
     let base_mr = if v.flag(F::NoInherentManaRegen, none) {
         0.0
@@ -760,9 +759,8 @@ pub(super) fn evaluate_survival(
     };
     let mom_m = if has_mom { 0.5 } else { 1.0 };
     let mana_rec_rate = v.mult(K::RecoveryRate, TM::MANA);
-    let mana_degen = max_mana * (v.eval(K::ManaDegenPct, none, 0.0).max(0.0) / 100.0);
     let recovery = v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate;
-    let mana_regen = (recovery - mana_degen).max(0.);
+    let mana_regen = (recovery - v.base(K::ResourceLoss, TM::MANA).max(0.)).max(0.);
     let ward_regen = v.eval(
         K::WardRegen,
         none,
@@ -815,6 +813,7 @@ pub(super) fn evaluate_survival(
             };
             1.0 - chance * deflect_red
         });
+    snap.base_life_regen = base_life_regen;
     snap.block_chance = block_chance;
     snap.lightning_resist = raw_lit_res;
     let hit = build.scenario.enemy_hit().map(|dmg| {

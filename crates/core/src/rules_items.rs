@@ -293,7 +293,6 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("chaos_damage_taken_over_time_+%", K::DamageTaken, INC, TM::CHAOS | TM::DOT),
         ("curse_effect_on_self_+%", K::CurseEffectOnSelf, INC, TM::NONE),
         ("base_enemy_critical_strike_chance_+%_against_self", K::EnemyCritChance, INC, TM::NONE),
-        ("life_lost_%_per_minute_nonlethal", K::LifeRegenPct, (M::Base, U::NegatedPercent), TM::NONE),
         ("oracle_maximum_life_+%_final", K::Life, MORE, TM::NONE),
         ("oracle_maximum_mana_+%_final", K::Mana, MORE, TM::NONE),
         ("berserker_damage_+%_final", K::Damage, MORE, TM::NONE),
@@ -569,9 +568,20 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
 
 #[rustfmt::skip]
 fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), String> {
-    for (name, resource) in [("life", TM::LIFE), ("mana", TM::MANA)] {
+    reg.register_single("skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply",
+        vec![mt(T::Player, K::ResourceLoss, PER_MINUTE, TM::LIFE, vec![Tag::per_var(V::Rage, 1.), percent(SR::MaxLife)])])?;
+    for (name, resource, pool, regen) in [
+        ("life", TM::LIFE, SR::MaxLife, K::LifeRegen),
+        ("mana", TM::MANA, SR::MaxMana, K::ManaRegen),
+    ] {
         let tag = TM::FLASK | resource;
+        // Loss bypasses regeneration and recovery multipliers.
+        reg.register_single(format!("{name}_degeneration_%_per_minute_not_in_grace"),
+            vec![mt(T::Player, K::ResourceLoss, PER_MINUTE, resource, vec![percent(pool)])])?;
         reg_all(reg, T::Player, &[
+            (&format!("{name}_degeneration_per_minute_not_in_grace"), K::ResourceLoss, PER_MINUTE, resource),
+            (&format!("base_{name}_regeneration_rate_per_minute"), regen, PER_MINUTE, TM::NONE),
+            (&format!("{name}_regeneration_rate_+%"), regen, INC, TM::NONE),
             (&format!("flask_{name}_to_recover_+%"), K::FlaskRecovery, INC, tag),
             (&format!("local_flask_{name}_to_recover_+%"), K::FlaskRecovery, INC, tag),
             (&format!("flask_{name}_recovery_rate_+%"), K::FlaskRecoveryRate, INC, tag),
@@ -604,8 +614,10 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         [TM::LIFE, TM::MANA, TM::ES].map(|r| mflag(T::Player, F::Contributes, r | TM::CHAOS)).into())?;
     reg_all(reg, T::Player, &[
         ("local_spirit_+%", K::Spirit, INC, TM::NONE),
-        ("base_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE),
-        ("mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE),
+        ("life_regeneration_rate_per_minute_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
+        ("base_ward_regeneration_per_minute", K::WardRegen, PER_MINUTE, TM::NONE),
+        ("skill_mana_degeneration_per_minute", K::ResourceLoss, PER_MINUTE, TM::MANA),
+        ("mana_degeneration_per_minute", K::ResourceLoss, PER_MINUTE, TM::MANA),
         ("energy_shield_recharge_rate_+%", K::EsRechargeRate, INC, TM::NONE),
         ("energy_shield_recharge_starts_X_ms_sooner", K::EsRechargeDelay, MILLISECONDS, TM::NONE),
         ("energy_shield_delay_-%", K::EsRechargeDelay, (M::Inc, U::NegatedPercent), TM::NONE),
@@ -638,7 +650,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("recover_X_ward_on_charm_use", K::CharmRecovery, FLAT, TM::WARD),
         ("restore_life_on_warcry_%", K::WarcryRecoveryPct, PERCENT, TM::WARCRY),
         ("recover_10%_of_maximum_mana_on_skill_use_%", K::OnUseChance, PERCENT, TM::MANA),
-        ("mana_degeneration_%_per_minute_not_in_grace", K::ManaDegenPct, PER_MINUTE, TM::NONE),
         // Flask & Charm recovery, charges, guard & spirit mechanics
         // Recovery amount is distinct from recovery speed, charges and duration.
         ("unique_body_armour_life_flask_life_recovery_+%_final", K::FlaskRecovery, MORE, TM::FLASK | TM::LIFE),
@@ -827,7 +838,6 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         reg.register_single(id, vec![grant])?;
     }
     reg_all(reg, T::AlliesInPresence, &[
-        ("total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence", K::LifeRegenPct, PER_MINUTE, TM::NONE),
         ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE),
     ])?;
     reg.register_single("allies_in_presence_stun_and_ailment_threshold_+%", [K::StunThreshold, K::AilmentThreshold]
@@ -844,6 +854,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", K::Armour, PERCENT, TM::NONE, percent(SR::EquippedArmour)),
         ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", K::Evasion, PERCENT, TM::NONE, percent(SR::EquippedEvasion)),
         ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_your_maximum_life_%", K::LifeRegen, PER_MINUTE, TM::NONE, percent(SR::MaxLife)),
+        ("total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence", K::LifeRegen, PERCENT, TM::NONE, percent(SR::BaseLifeRegen)),
         ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", K::LifeRegen, FLAT, TM::NONE, percent(SR::MaxLife)),
         ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", K::ManaRegen, FLAT, TM::NONE, percent(SR::MaxMana)),
     ])
@@ -885,8 +896,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("fire_damage_+%_if_fire_infusion_collected_last_8_seconds", K::Damage, INC, TM::FIRE, C::InfusionCollected(D::Fire)),
         ("cold_damage_+%_cold_infusion_collected_last_8_seconds", K::Damage, INC, TM::COLD, C::InfusionCollected(D::Cold)),
         ("lightning_damage_+%_if_lightning_infusion_collected_last_8_seconds", K::Damage, INC, TM::LIGHTNING, C::InfusionCollected(D::Lightning)),
-        ("life_regeneration_per_minute_%_while_frozen", K::LifeRegen, PER_MINUTE, TM::NONE, C::WhileFrozen),
-        ("mana_regeneration_rate_+%_while_shocked", K::ManaRegen, INC, TM::NONE, C::WhileShocked),
         ("movement_speed_+%_while_on_burning_chilled_shocked_ground", K::MovementSpeed, INC, TM::NONE, C::OnElementalGround),
         ("critical_strike_damage_+%_against_low_life_monsters", K::CritMult, INC, TM::NONE, C::EnemyLowLife),
         // Only the unqualified Burning template says "with Hits". The melee line says "Ignited".
@@ -913,7 +922,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("base_banner_life_regeneration_rate_per_minute_%_to_apply", K::LifeRegenPct, PER_MINUTE, TM::NONE, C::BannerPlanted),
         ("glory_generated_from_unique_monsters_+%_final", K::Glory(G::Power), MORE, TM::NONE, C::EnemyUnique),
         ("glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently", K::Glory(G::Second), FLAT, TM::NONE, C::UsedLifeFlaskRecently),
-        ("skill_leylines_ward_degeneration_per_minute", K::WardDrain, PER_MINUTE, TM::NONE, C::OnLeyline),
+        ("skill_leylines_ward_degeneration_per_minute", K::ResourceLoss, PER_MINUTE, TM::WARD, C::OnLeyline),
         ("skill_leylines_damage_+%_final", K::Damage, MORE, TM::NONE, C::OnLeyline),
     ])?;
     reg_tagged(reg, T::Player, &[
@@ -929,6 +938,10 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("damage_+%_per_poison_up_to_75%", K::Damage, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(75.0) }),
         ("movement_speed_+%_per_poison_up_to_50%", K::MovementSpeed, INC, TM::NONE, Tag::PerVar { var: V::PoisonStacksOnSelf, div: 1.0, cap: Some(50.0) }),
         ("damage_vs_cursed_enemies_per_enemy_curse_+%", K::HitDamage, INC, TM::NONE, Tag::per_var(V::CursesOnEnemy, 1.0)),
+        ("life_lost_%_per_minute_nonlethal", K::ResourceLoss, PER_MINUTE, TM::LIFE, percent(SR::MaxLife)),
+        ("life_loss_%_per_minute", K::ResourceLoss, PER_MINUTE, TM::LIFE, percent(SR::MaxLife)),
+        ("mana_degeneration_per_minute_%", K::ResourceLoss, PER_MINUTE, TM::MANA, percent(SR::MaxMana)),
+        ("mana_regeneration_rate_per_minute_%", K::ManaRegen, PER_MINUTE, TM::NONE, percent(SR::MaxMana)),
         ("attack_added_chaos_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::CHAOS, percent(SR::MaxLife)),
         ("attack_added_physical_damage_%_of_maximum_life", K::Damage, PERCENT, TM::ATTACK | TM::PHYS, percent(SR::MaxLife)),
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", K::Damage, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),

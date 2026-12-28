@@ -308,9 +308,8 @@ pub(super) fn evaluate_minion(
     if pack && order.is_some_and(|o| !o.attacks) {
         aps = 0.;
     }
-    let life_regen = (mv.eval(ModKey::LifeRegen, actor, 0.)
-        + max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.)
-        .max(0.);
+    let regen = max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.;
+    let life_regen = mv.eval(ModKey::LifeRegen, actor, regen).max(0.);
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
     let rage_regen = mv.eval(ModKey::RageRegen, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {

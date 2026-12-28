@@ -749,7 +749,30 @@ fn life_and_mana_regen_scaling() {
     let mut build = passive_build("regen", &regen_mods);
     build.base_life = 1000.0;
     build.base_mana = 1000.0;
-    assert_values(build, [(LifeRegen, 45.0), (ManaRegen, 50.0)]);
+    assert_values(build.clone(), [(LifeRegen, 45.0), (ManaRegen, 50.0)]);
+
+    let flows = [
+        ("life_regeneration_per_minute_%_while_frozen", 360.),
+        ("mana_regeneration_rate_per_minute_%_per_power_charge", 60.),
+        ("life_recovery_rate_+%", 100.),
+        ("life_lost_%_per_minute_nonlethal", 120.),
+        ("skill_mana_degeneration_per_minute", 162.),
+        (
+            "total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence",
+            50.,
+        ),
+    ];
+    add_passives(&mut build, "flows", &flows);
+    // Share half the base. Apply recovery to regeneration alone, then lose 20 life and 2.7 mana.
+    for (frozen, base) in [(false, 30.), (true, 90.)] {
+        let mut b = with_condition(&build, ConditionKey::WhileFrozen, frozen);
+        for (charges, mana) in [(0., 47.3), (2., 72.3)] {
+            set_var(&mut b, pobr_core::ScenarioVar::PowerCharges, charges);
+            let r = assert_values(b.clone(), [(LifeRegen, base * 3. - 20.), (ManaRegen, mana)]);
+            approx(r.skill_use["ally_life_regen"], base / 2.);
+            assert!(!r.skill_use.contains_key("ally_life_regen_pct"));
+        }
+    }
 }
 
 #[test]

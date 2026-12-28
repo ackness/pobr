@@ -212,6 +212,9 @@ fn try_condition_suffix(
         (&["_while_archon", "_while_affected_by_archon"], Cond(C::ArchonActive, false)),
         (&["_while_dual_wielding"], Cond(C::DualWielding, false)),
         (&["_while_bleeding"], Cond(C::WhileBleeding, false)),
+        (&["_while_frozen"], Cond(C::WhileFrozen, false)),
+        (&["_while_shocked"], Cond(C::WhileShocked, false)),
+        (&["_while_poisoned"], Cond(C::WhilePoisoned, false)),
         (&["_if_helmet_grants_higher_armour_than_evasion"], Cond(C::HelmetArmourGtEvasion, false)),
         (&["_if_helmet_grants_higher_evasion_than_armour"], Cond(C::HelmetEvasionGtArmour, false)),
         (&["_if_majority_red_supports_socketed"], Cond(C::MajorityRedSupports, false)),
@@ -348,6 +351,7 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
                 "cannot_be_shocked_or_ignited" => "immune_to_ignite_and_shock",
                 "penetrate_elemental_resistance_%" => "base_penetrate_elemental_resistances_%",
                 "movement_speed_+%" => "base_movement_velocity_+%",
+                "life_regeneration_per_minute_%" => "life_regeneration_rate_per_minute_%",
                 "area_of_effect_+%" => "base_skill_area_of_effect_+%",
                 "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+" => {
                     "base_critical_strike_multiplier_+"
