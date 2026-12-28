@@ -564,19 +564,27 @@ impl<'a> ItemDecodeSink<'a> {
             locale: LocaleCode::En,
             slot,
         };
-        let mut lines = dec.decode_block(text, LocaleCode::En, slot)?;
+        let (indices, mut lines): (Vec<_>, Vec<_>) = dec
+            .decode_rows(text, LocaleCode::En, slot, |i| {
+                mods.get(i)
+                    .is_some_and(|m| m.continues && m.row == mods[i - 1].row + 1)
+                    && item.is_none_or(|(_, n)| i != n)
+            })?
+            .into_iter()
+            .unzip();
         let augments = item.and_then(|(hdr, n)| {
             let class = hdr.socket_class?;
             if hdr.runes.is_empty() {
                 return None;
             }
-            crate::Augments::new(hdr.runes.clone()).normalize(&mut lines, n, class, self.pack?)
+            let runes = indices.partition_point(|&i| i < n);
+            crate::Augments::new(hdr.runes.clone()).normalize(&mut lines, runes, class, self.pack?)
         });
         if let Some(pack) = self.pack {
-            explicit_effects(&mut lines, mods, pack);
+            explicit_effects(&mut lines, mods, &indices, pack);
         }
         let start = out_packets.len();
-        for (li, line) in lines.into_iter().enumerate() {
+        for (li, line) in indices.into_iter().zip(lines) {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
                     if let Some((h, _)) = item {
@@ -600,6 +608,12 @@ impl<'a> ItemDecodeSink<'a> {
                     continue;
                 }
                 LineDecode::Ambiguous { raw_line, .. } => (raw_line, "ambiguous"),
+                // This crafting notice can also be the last line of a historic jewel.
+                LineDecode::Unmatched { raw_line }
+                    if item.is_some() && raw_line == "Desecration makes this item unstable" =>
+                {
+                    continue;
+                }
                 LineDecode::Unmatched { raw_line } => (raw_line, "unmatched"),
             };
             self.unmatched_item_lines += 1;
@@ -683,12 +697,8 @@ impl<'a> ItemDecodeSink<'a> {
                     legacy_pct = pct;
                 } else if let Some((key, stats)) = pack.legacies.get_key_value(t) {
                     duplicates += u32::from(legacies.insert(key, stats).is_some());
-                } else if matches!(
-                    t,
-                    "Greater Forgemark"
-                        | "Desecration makes this item unstable"
-                        | "+1 metre to Dodge Roll distance"
-                ) || t.starts_with("Bloodmarked by ")
+                } else if matches!(t, "Greater Forgemark" | "+1 metre to Dodge Roll distance")
+                    || t.starts_with("Bloodmarked by ")
                 {
                     // Audited non-combat crafting/flavor/dodge-roll item metadata.
                 } else if let ItemSource::TreeJewel(nid) = source
@@ -1153,6 +1163,8 @@ fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> 
 }
 
 struct ItemLine {
+    row: usize,
+    continues: bool,
     text: String,
     tags: Option<Box<str>>,
     pct: f64,
@@ -1160,7 +1172,12 @@ struct ItemLine {
 }
 
 // Decode first so only native values scale, never numbers in the description.
-fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &GamePack) {
+fn explicit_effects(
+    lines: &mut [LineDecode],
+    mods: &mut [ItemLine],
+    indices: &[usize],
+    pack: &GamePack,
+) {
     for i in 0..lines.len() {
         let LineDecode::Resolved(c) = &lines[i] else {
             continue;
@@ -1176,7 +1193,8 @@ fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &Game
         };
         let tag = if tag == "defence" { "defences" } else { tag };
         let mut applied = false;
-        for (m, line) in mods.iter_mut().zip(lines.iter()) {
+        for (&idx, line) in indices.iter().zip(lines.iter()) {
+            let Some(m) = mods.get_mut(idx) else { continue };
             if m.affix.is_some()
                 && m.tags
                     .as_ref()
@@ -1202,13 +1220,13 @@ fn parse_item_mods_and_anoints(
     hdr: &ItemHeaderInfo,
 ) -> (Vec<ItemLine>, Vec<String>, Vec<ItemLine>) {
     let mut runes = Vec::new();
-    let (mut out, mut anoints, mut logical) = (Vec::new(), Vec::new(), Vec::<String>::new());
-    let (mut seen_end, mut non_hdr, mut can_join) = (false, 0usize, false);
-    for line in raw_text.lines().map(str::trim) {
-        if line.is_empty() || line == "--------" || is_item_header_line(line) {
-            seen_end |= ((line.is_empty() || line == "--------") && non_hdr > 0)
-                || line.starts_with("Implicits:");
-            can_join = false;
+    let (mut out, mut anoints) = (Vec::<ItemLine>::new(), Vec::new());
+    let (mut seen_end, mut non_hdr) = (false, 0usize);
+    let mut effects = [0.0, 0.0];
+    for (row, entry) in raw_text.lines().map(str::trim).enumerate() {
+        if entry.is_empty() || entry == "--------" || is_item_header_line(entry) {
+            seen_end |= ((entry.is_empty() || entry == "--------") && non_hdr > 0)
+                || entry.starts_with("Implicits:");
             continue;
         }
         if !seen_end {
@@ -1217,25 +1235,6 @@ fn parse_item_mods_and_anoints(
                 continue;
             }
         }
-        let stripped = strip_braced_tags(line, |_| {});
-        let is_cont = can_join
-            && (stripped
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_lowercase)
-                || logical.last().is_some_and(|p| {
-                    p.ends_with(" per") || p.ends_with(" of") || p.ends_with(" among")
-                }));
-        if is_cont && let Some(prev) = logical.last_mut() {
-            prev.push(' ');
-            prev.push_str(stripped);
-        } else {
-            logical.push(line.to_owned());
-        }
-        can_join = true;
-    }
-    let mut effects = [0.0, 0.0];
-    for entry in &logical {
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
         let (mut rune, mut affix, mut implicit) = (false, None, false);
         let line = strip_braced_tags(entry, |tag| {
@@ -1267,6 +1266,17 @@ fn parse_item_mods_and_anoints(
             }
         });
         if !allowed || line.is_empty() {
+            continue;
+        }
+        // PoB can wrap this allocation notice after the keystone name and verb.
+        if line == "without being connected to your tree"
+            && out.last().is_some_and(|prev| {
+                prev.row + 1 == row
+                    && prev.text.starts_with("Passives in Radius of ")
+                    && prev.text.ends_with(" can be Allocated")
+            })
+        {
+            out.pop();
             continue;
         }
         if line.starts_with("Bonded:") && !hdr.runes.is_empty()
@@ -1310,6 +1320,9 @@ fn parse_item_mods_and_anoints(
             &mut out
         };
         dst.push(ItemLine {
+            row,
+            // Rune exports repeat their source tags on every physical line.
+            continues: line == entry || rune,
             text: s,
             pct: if scalable
                 && hdr.catalyst_quality > 0.

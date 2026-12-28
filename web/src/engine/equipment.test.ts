@@ -60,6 +60,18 @@ const ironRing = { name: "Iron Ring", id: ring, slot_group: "ring" };
 const slots = [{ stat_id: "life", value: 20, is_local: false }];
 
 describe("equipment comparison", () => {
+  test("a wrapped modifier consumes both lines without covering an unrelated roll", () => {
+    const item = parseRawItemText("item", "Rarity: RARE\nName\nIron Ring\nImplicits: 0\nFirst\nSecond\nOther");
+    const candidate = { slots, source_lines: 2, stat_ids: ["life"], any_local: false, template: "" };
+    const last = { status: "unmatched" as const, raw_line: "Other" };
+    const picked = { status: "ambiguous" as const, raw_line: "First\nSecond", candidates: [candidate] };
+    expect(resolveEquipmentLines(item, [picked, last]).omitted).toBe(2);
+    expect(resolveEquipmentLines(item, [picked, last], { 0: 0 }).omitted).toBe(1);
+    expect(resolveEquipmentLines(item, [{ status: "resolved", ...candidate }, last])).toEqual({
+      slots, omitted: 1, resolved: 1,
+    });
+  });
+
   test("a pasted ring previews both positions and keeps only unresolved lines in coverage", async () => {
     const ctx = {
       ...engine(),

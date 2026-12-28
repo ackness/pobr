@@ -440,6 +440,7 @@ export interface DecodeCandidate {
   slots: SourceSlot[];
   template: string;
   any_local: boolean;
+  source_lines?: number;
 }
 
 export type LineDecode =

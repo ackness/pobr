@@ -599,6 +599,23 @@ test("exact enemy rarity switches in one edit and leaves the broader condition i
   expect(conditions()).toEqual(["enemy_rare_or_unique"]);
 });
 
+test("wrapped modifiers stay in source order across language boundaries", async () => {
+  await using app = createWorkbench({
+    async decodeItemText(text, language) {
+      if (language === "en") expect(text).toBe("First\nSecond\n\nLast");
+      return text.split("\n\n").map((raw) => ({
+        status: "resolved" as const, source_lines: raw.split("\n").length,
+        slots: [{ stat_id: raw, value: 1, is_local: false }],
+        stat_ids: [raw], template: raw, any_local: false,
+      }));
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.applyCustomMods, "First\nSecond\n力量\nLast", "en");
+  expect(tabs.a.build.packets?.at(-1)?.slots.map((s) => s.stat_id)).toEqual(["First\nSecond", "力量", "Last"]);
+  expect(tabs.a.build.import_unsupported ?? []).toEqual([]);
+});
+
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {
   const slots = ["one", "two"].map((stat_id) => ({ stat_id, value: 3, is_local: false }));
   const resolved: LineDecode = { status: "resolved", slots, stat_ids: ["one", "two"], template: "", any_local: false };

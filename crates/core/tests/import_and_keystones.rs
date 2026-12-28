@@ -487,6 +487,53 @@ your Ailments on them</Item>
 }
 
 #[test]
+fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
+    let Some((pack, decoder)) = load_pack() else {
+        return;
+    };
+    let roll = item_roll(
+        "RARE",
+        &["Test", "Iron Ring"],
+        &[
+            "{enchant}{rune}Gain 1% of Damage as Extra Damage of a random Element per",
+            "{enchant}{rune}Rune Socketed in Equipped Items",
+            "{tags:defences}Allies in your Presence gain 25% of the total Armour on your equipped Armour Items",
+            "Allies in your Presence gain 25% of the total Evasion on your equipped Armour Items",
+            "{tags:resource,life}{prefix}+20 to maximum Life",
+            "50% increased Effect of Prefixes",
+            "grant 100% increased Flask Charges",
+        ],
+    );
+    let xml = build_xml(80, "Witch", &[EMPTY_TREE, &equipped_item("Ring 1", &roll)]);
+    let doc = import_xml(&xml, &pack, &decoder);
+    assert_eq!(doc.summary.unmatched_item_lines, 1);
+    let b = &doc.build;
+    assert_item_stat(
+        b,
+        1,
+        "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
+        1.,
+    );
+    assert_item_stat(b, 1, "base_maximum_life", 30.);
+    let life = b
+        .packets
+        .iter()
+        .find(|p| p.slots.iter().any(|s| s.stat_id == "base_maximum_life"))
+        .unwrap();
+    assert_eq!(life.provenance.mod_tags.as_deref(), Some("resource,life"));
+    let split = xml.replace(
+        "Allies in your Presence gain 25% of the total Evasion",
+        "--------\nAllies in your Presence gain 25% of the total Evasion",
+    );
+    assert_eq!(
+        import_xml(&split, &pack, &decoder)
+            .summary
+            .unmatched_item_lines,
+        3
+    );
+}
+
+#[test]
 fn voices_follows_the_parent_socket_and_native_slot_order() {
     let Some((pack, dec)) = load_pack() else {
         return;

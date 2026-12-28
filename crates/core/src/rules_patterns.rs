@@ -13,7 +13,9 @@ use crate::rules_items::m;
 
 /// These outcomes belong to a live encounter. A roll or its index cannot identify the grant.
 pub(crate) fn unbound_reason(id: &str) -> &'static str {
-    if id.starts_with("support_randomise_")
+    if id.starts_with("local_unique_jewel_alternate_tree_") {
+        "unmodeled_alternate_tree"
+    } else if id.starts_with("support_randomise_")
         || id.starts_with("headhunter_corruption_mod_index_X_into_random_")
         || matches!(
             id,

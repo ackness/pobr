@@ -198,6 +198,22 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     assert_eq!(en_slots[0].stat_id, tw_slots[0].stat_id);
     assert_eq!(en_slots[0].value, tw_slots[0].value);
 
+    let ward = [
+        ("Lose 50% of current Runic Ward when Effect ends to gain\n200% of that amount as Guard for 10 seconds", LocaleCode::En),
+        ("效果结束时，失去当前 50% 的符文结界，\n并获得等同于其 200% 的防卫，持续 10 秒", LocaleCode::ZhCn),
+        ("當效果結束時，失去等同於當前符文保護的50%，\n以獲得等同於該數值200%的守護，持續10秒", LocaleCode::ZhTw),
+    ].map(|(text, loc)| {
+        let mut rows = with_loc.decode_block(text, loc, SlotKind::Flask).unwrap();
+        assert_eq!(rows.len(), 1);
+        resolved_slots(rows.remove(0))
+    });
+    assert_eq!(ward[0], ward[1]);
+    assert_eq!(ward[0], ward[2]);
+    assert_eq!(
+        ward[0].iter().map(|s| s.value).collect::<Vec<_>>(),
+        [50., 200., 10000.]
+    );
+
     // Native jewel selectors follow the gem across edits and locales.
     let read = |text, loc| resolved_slots(with_loc.decode_line(text, loc, SlotKind::Jewel));
     let mut jewel = common::item_pkt("prism", SlotKind::Jewel, &[]);

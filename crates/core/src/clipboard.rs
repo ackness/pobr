@@ -20,6 +20,9 @@ pub struct DecodeCandidate {
     pub slots: Vec<StatSlot>,
     pub template: String,
     pub any_local: bool,
+    /// Physical lines consumed by a wrapped modifier. Omitted for a single line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_lines: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,10 +50,12 @@ struct CompiledTemplate {
     placeholder_indices: Vec<usize>,
 }
 
-/// Precompiled zero-regex reverse CSD index built from `GamePack` + optional locale templates.
+type Templates = BTreeMap<usize, Vec<CompiledTemplate>>;
+
+/// Precompiled zero-regex reverse CSD index by locale and native line count.
 #[derive(Debug, Clone, Default)]
 pub struct ClipboardDecoder {
-    by_locale: BTreeMap<LocaleCode, Vec<CompiledTemplate>>,
+    by_locale: BTreeMap<LocaleCode, Templates>,
     skills: BTreeMap<LocaleCode, BTreeMap<String, u16>>,
 }
 
@@ -134,37 +139,85 @@ impl ClipboardDecoder {
         locale: LocaleCode,
         slot: SlotKind,
     ) -> Result<Vec<LineDecode>, String> {
+        Ok(self
+            .decode_rows(text, locale, slot, |_| true)?
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect())
+    }
+
+    /// Keep the first physical index so item tags and socket rolls stay with their source.
+    pub(crate) fn decode_rows(
+        &self,
+        text: &str,
+        locale: LocaleCode,
+        slot: SlotKind,
+        continues: impl Fn(usize) -> bool,
+    ) -> Result<Vec<(usize, LineDecode)>, String> {
         (text.len() <= MAX_CLIPBOARD_BYTES)
             .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_BYTES} bytes"))?;
         let lines: Vec<&str> = text
             .lines()
+            .take(MAX_CLIPBOARD_LINES + 1)
             .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with("--------"))
             .collect();
         (lines.len() <= MAX_CLIPBOARD_LINES)
             .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_LINES} lines"))?;
-        Ok(lines
-            .into_iter()
-            .map(|l| self.decode_line(l, locale, slot))
-            .collect())
+        let separator = |s: &str| s.is_empty() || s.starts_with("--------");
+        let mut rows = Vec::new();
+        let mut i = 0;
+        while i < lines.len() {
+            if separator(lines[i]) {
+                i += 1;
+                continue;
+            }
+            // Some shorter branches are exact prefixes of the full multi-stat description.
+            let wrapped = self.by_locale.get(&locale).and_then(|groups| {
+                groups.range(2..).rev().find_map(|(&n, templates)| {
+                    let chunk = lines.get(i..i + n)?;
+                    if (i + 1..i + n).any(|j| separator(lines[j]) || !continues(j)) {
+                        return None;
+                    }
+                    let result = self.decode_with(&chunk.join("\n"), locale, slot, templates);
+                    (!matches!(result, LineDecode::Unmatched { .. })).then_some((n, result))
+                })
+            });
+            let (n, line) =
+                wrapped.unwrap_or_else(|| (1, self.decode_line(lines[i], locale, slot)));
+            rows.push((i, line));
+            i += n;
+        }
+        Ok(rows)
     }
 
     pub fn decode_line(&self, raw_line: &str, locale: LocaleCode, slot: SlotKind) -> LineDecode {
+        // A clipboard or exporter may have already flattened the description.
+        let all = self
+            .by_locale
+            .get(&locale)
+            .into_iter()
+            .flat_map(|groups| groups.values().flatten());
+        self.decode_with(raw_line, locale, slot, all)
+    }
+
+    fn decode_with<'a>(
+        &self,
+        raw_line: &str,
+        locale: LocaleCode,
+        slot: SlotKind,
+        templates: impl IntoIterator<Item = &'a CompiledTemplate>,
+    ) -> LineDecode {
         let norm = normalize_text(raw_line);
         let unm = || LineDecode::Unmatched {
             raw_line: raw_line.to_owned(),
         };
-        let Some(templates) = self.by_locale.get(&locale) else {
-            return unm();
-        };
-
         let skills = self.skills.get(&locale);
         let mut matches = Vec::<DecodeCandidate>::new();
         for tpl in templates {
             let Some(vals) = match_template(tpl, &norm, skills) else {
                 continue;
             };
-            if !conditions_match(&tpl.conditions, &vals) {
+            if !conditions_match(tpl, &vals) {
                 continue;
             }
             let n = tpl.ids.len();
@@ -195,6 +248,7 @@ impl ClipboardDecoder {
                     any_local,
                     slots,
                     template: tpl.raw_template.clone(),
+                    source_lines: raw_line.contains('\n').then(|| raw_line.lines().count()),
                 });
             }
         }
@@ -357,11 +411,7 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         .cloned()
 }
 
-fn compile_csd_record(
-    rec: &CsdRecord,
-    local_map: &BTreeMap<&str, bool>,
-    out: &mut Vec<CompiledTemplate>,
-) {
+fn compile_csd_record(rec: &CsdRecord, local_map: &BTreeMap<&str, bool>, out: &mut Templates) {
     let is_local: Vec<bool> = rec
         .ids
         .iter()
@@ -374,7 +424,8 @@ fn compile_csd_record(
             && let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl)
             && placeholder_indices.iter().all(|&i| i < rec.ids.len())
         {
-            out.push(CompiledTemplate {
+            let lines = 1 + br.template.matches("\\n").count() + br.template.matches('\n').count();
+            out.entry(lines).or_default().push(CompiledTemplate {
                 ids: rec.ids.clone(),
                 is_local: is_local.clone(),
                 raw_template: br.template.clone(),
@@ -387,8 +438,17 @@ fn compile_csd_record(
     }
 }
 
-fn conditions_match(conds: &[String], vals: &[f64]) -> bool {
-    conds.iter().zip(vals).all(|(tok, &v)| {
+fn conditions_match(tpl: &CompiledTemplate, vals: &[f64]) -> bool {
+    // Hidden exact selectors (e.g. a historic jewel's faction) are supplied by the
+    // branch itself. An unprinted slot before a roll is not an observed zero.
+    tpl.placeholder_indices.iter().all(|&i| {
+        let Some(tok) = tpl.conditions.get(i) else {
+            return true;
+        };
+        let v = vals[i];
+        if tok == "!0" {
+            return v != 0.;
+        }
         if tok == "#" || tok.is_empty() {
             return true;
         }

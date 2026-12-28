@@ -1,5 +1,6 @@
 import { useMemo, useRef } from "react";
 import type { Locale } from "../i18n/types";
+import { modifierCount } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
@@ -42,7 +43,7 @@ export function useBuildEdits(
         const lines = clean.split("\n").filter((line) => line.trim()).length;
         const result = {
           count: resolved.length,
-          skipped: Math.max(lines, decoded.length) - resolved.length,
+          skipped: modifierCount(decoded, lines) - resolved.length,
         };
         if (clean && !result.count) return result;
 

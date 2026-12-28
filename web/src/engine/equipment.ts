@@ -159,6 +159,16 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
     .filter((l) => l && !BONDED_PREFIX.test(l) && !/^(?:Grants Skill:|Allocates )/i.test(l));
 }
 
+export function sourceLineCount(line: LineDecode) {
+  if (line.status === "resolved") return line.source_lines ?? 1;
+  return line.raw_line?.split("\n").length ?? 1;
+}
+
+export function modifierCount(lines: LineDecode[], physical: number) {
+  const wrapped = lines.reduce((n, line) => n + sourceLineCount(line) - 1, 0);
+  return Math.max(lines.length, physical - wrapped);
+}
+
 export function resolveEquipmentLines(
   item: ParsedItemMeta,
   lines: LineDecode[],
@@ -175,7 +185,7 @@ export function resolveEquipmentLines(
   });
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
-  const total = Math.max(lines.length, item.implicits.length + item.explicits.length - bonded);
+  const total = modifierCount(lines, item.implicits.length + item.explicits.length - bonded);
   return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
 }
 

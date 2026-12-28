@@ -97,6 +97,8 @@ The `gem_effects` map resolves item and active skill IDs. `passive_skills` links
 
 Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
 
+Item decoding returns one result per modifier. Wrapped descriptions have `source_lines` on each candidate. A single physical line omits this field. Blank lines and separators end a group. A resolved description can still contain unsupported effects, including historic jewel seeds whose passive replacements are unknown.
+
 ### Passive grants and supports
 
 The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.

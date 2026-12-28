@@ -181,12 +181,78 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
 }
 
 #[test]
+fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
+    let decoder = ClipboardDecoder::from_pack(&load_compiled_pack());
+    let read = |s: &str| {
+        decoder
+            .decode_block(s, LocaleCode::En, SlotKind::Jewel)
+            .unwrap()
+    };
+    let wind = "Wind Skills which can be boosted by Elemental Ground Surfaces have:\n\
+        41% chance to count as being boosted by Ignited Ground,\n\
+        38% chance to count as being boosted by Shocked Ground,\n\
+        26% chance to count as being boosted by Chilled Ground";
+    let jewel = "Remembrancing 4012 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur";
+    for (text, values) in [(wind, [41., 38., 26.]), (jewel, [6., 4012., 1.])] {
+        let rows = read(&format!("{text}\n+9 to maximum Life"));
+        let [LineDecode::Resolved(first), LineDecode::Resolved(last)] = rows.as_slice() else {
+            panic!("{rows:?}");
+        };
+        assert_eq!(
+            first.slots.iter().map(|s| s.value).collect::<Vec<_>>(),
+            values
+        );
+        assert_eq!(last.stat_ids, ["base_maximum_life"]);
+        assert_eq!(first.source_lines, Some(text.lines().count()));
+        assert_eq!(last.source_lines, None);
+        if text == jewel {
+            let item = SourcePacket {
+                instance_id: SourceInstanceId("historic".into()),
+                domain: SourceDomain::Item {
+                    slot: SlotKind::Jewel,
+                    is_local_section: false,
+                },
+                slots: first.slots.clone(),
+                provenance: Provenance::default(),
+            };
+            let registry = build_default_registry().unwrap();
+            let (_, gate) = registry.bind_packet(&item);
+            assert!(!gate.is_complete());
+            assert!(
+                gate.unsupported
+                    .iter()
+                    .all(|u| u.reason == "unmodeled_alternate_tree")
+            );
+        }
+    }
+    let pair = "Allies in your Presence gain 25% of the total Armour on your equipped Armour Items\n\
+        Allies in your Presence gain 25% of the total Evasion on your equipped Armour Items";
+    assert_matches!(read(pair).as_slice(), [LineDecode::Resolved(c)] if c.slots.len() == 1 && c.slots[0].value == 25.);
+    for split in [
+        pair.replace('\n', "\n--------\n"),
+        pair.replace('\n', "\n\n"),
+        pair.replace("25% of the total Evasion", "33% of the total Evasion"),
+    ] {
+        assert_matches!(
+            read(&split).as_slice(),
+            [LineDecode::Unmatched { .. }, LineDecode::Unmatched { .. }]
+        );
+    }
+}
+
+#[test]
 fn e2_pre_allocation_input_bounds_reject_oversized_or_corrupt_inputs() {
     let decoder = ClipboardDecoder::default();
     let huge = "a".repeat(pobr_core::clipboard::MAX_CLIPBOARD_BYTES + 1);
     assert!(
         decoder
             .decode_block(&huge, LocaleCode::En, SlotKind::Unknown)
+            .is_err()
+    );
+    let many = "a\n".repeat(pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1);
+    assert!(
+        decoder
+            .decode_block(&many, LocaleCode::En, SlotKind::Unknown)
             .is_err()
     );
 
