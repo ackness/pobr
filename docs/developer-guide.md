@@ -135,6 +135,8 @@ For custom Rust rules, use `FlagId::CannotBuild` with the affected ailment or co
 
 For defence gains, use `BaseLife`, `BaseMana` or `BaseEvasion` on `StatRef`. Energy Shield gained from another pool uses `ModKey::GainedEnergyShield` so it cannot convert again. Ward from body armour uses `ModKey::Ward` with `PerStat` on `BodyArmourAndEvasion` or `BodyEs`, replacing `WardFromBodyDef`.
 
+Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `PercentStat` for armour or evasion contributions. This replaces `DeflectionFromArmour` and `DeflectionFromEvasion`. `DeflectChanceLuck` replaces `FlagId::LuckyDeflect` and accepts either sign. Elemental armour steps use `ArmourAppliesToElem` with `PerStat` on `DeflectChance` or `LowElementalResists`, replacing `ArmourToElemPerLowRes`.
+
 To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.

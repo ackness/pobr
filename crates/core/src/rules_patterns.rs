@@ -155,10 +155,11 @@ pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
     use crate::rules::ScenarioVar as V;
     let (stem, tail) = id.rsplit_once("_per_")?;
     let (div, unit) = match tail.split_once('_') {
-        Some((n, unit)) if n.starts_with(|c: char| c.is_ascii_digit()) => (
-            f64::from(n.parse::<std::num::NonZeroU16>().ok()?.get()),
-            unit,
-        ),
+        Some((n, _)) if n.ends_with('%') || n.starts_with(|c: char| c.is_ascii_digit()) => {
+            let digits = n.trim_suffix('%');
+            let step = digits.parse::<std::num::NonZeroU16>().ok()?;
+            (f64::from(step.get()), tail[digits.len()..].trim_prefix("_"))
+        }
         _ => (1., tail),
     };
     let tag = match unit {
@@ -180,6 +181,8 @@ pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
         "intelligence" | "int" => per(StatRef::Intelligence, div),
         "of_your_lowest_attribute" => per(StatRef::LowestAttribute, div),
         "max_life" => per(StatRef::MaxLife, div),
+        "%_chance_to_deflect_each_hit" => per(StatRef::DeflectChance, div),
+        "elemental_resistance_below_50%" => per(StatRef::LowElementalResists, div),
         "shield_armour" => per(StatRef::ShieldArmour, div),
         "shield_evasion" | "shield_evasion_rating" => per(StatRef::ShieldEvasion, div),
         "shield_armour_and_evasion_rating" => per(StatRef::ShieldArmourOrEvasion, div),
@@ -368,14 +371,16 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
 
 fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
     for op in &mut ops {
-        // Attribute and life steps cannot feed the values used to compute them.
+        // A step may only feed values that are settled after its source.
         if let ModTag::PerStat { stat, .. } = tag
             && let EffectOp::Mod { key, .. } = op
             && (matches!(
                 key,
                 ModKey::Strength | ModKey::Dexterity | ModKey::Intelligence | ModKey::AllAttributes
             ) || *stat == StatRef::MaxLife
-                && !matches!(key, ModKey::Damage | ModKey::CritChance | ModKey::Decay))
+                && !matches!(key, ModKey::Damage | ModKey::CritChance | ModKey::Decay)
+                || matches!(stat, StatRef::DeflectChance | StatRef::LowElementalResists)
+                    && *key != ModKey::ArmourAppliesToElem)
         {
             return None;
         }
@@ -463,8 +468,9 @@ pub(crate) fn resolve_pattern_stat(
     {
         numeric(stat_id)
     } else {
-        scoped_damage(stat_id).or_else(|| try_condition_suffix(stat_id, single))
+        scoped_damage(stat_id)
     }
+    .or_else(|| try_condition_suffix(stat_id, single))
 }
 
 // A weapon after "with" restricts the delivering hand. A skill family only

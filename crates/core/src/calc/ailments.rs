@@ -683,6 +683,13 @@ impl super::StageOutputs {
                     .insert(key.to_owned(), value);
             }
         };
+        let rating = self.survival.deflection_rating;
+        if rating > 0. {
+            put("deflection", "deflection_rating", rating, 0.);
+            if let Some(chance) = self.survival.deflect_chance {
+                put("deflection", "deflect_chance_pct", chance, -1.);
+            }
+        }
         for (name, tag) in T::AILMENTS {
             let ctx = tag.ailment_ctx();
             let immune = self.ailments.self_immunities.matches(tag, T::NONE);

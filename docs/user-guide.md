@@ -230,6 +230,8 @@ For Mountain’s Teachings, enter the stacks held before the hit. An optional ti
 
 **Effects on you** lists duration, magnitude and avoidance alongside each immunity and cleanse. **Ailment immunities** counts each ailment once, even when several sources prevent it. An ailment can still apply with zero effect while you are **Unaffected**. A cleanse removes existing ailments when triggered. Neutral modifiers are omitted.
 
+**Deflection** in **Effects on you** shows your rating and effective chance against the selected attacker. Enemy Accuracy or a monster level is needed for the chance. The [0.5.0 formula](https://poe2db.tw/us/Version_0.5.0) caps the first roll at 95%. PoBR counts complete armour steps using that unrounded chance before Luck. A successful deflection prevents [40% by default](https://poe2db.tw/us/Deflect). Conditional prevention affects average EHP for the matching incoming damage types. Maximum hit assumes no chance-based deflection.
+
 Life and Mana Recoup show the fraction of any hit damage taken that you recover. **Effects on you** lists totals for specific damage types when they differ, extra percentages for deflected hits or channelling, and separate percentages of damage prevented. Recoup speed changes how fast you recover the amount. It adds no recovery to a hit. Check the charm itself for effects limited to its active window.
 
 ### Curses, banners and marks

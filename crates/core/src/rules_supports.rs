@@ -114,7 +114,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_precision_accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
         ("support_thorns_spirit_cost_thorns_damage_+%", K::Damage, INC, TM::THORNS),
         ("support_tempered_valour_%_armour_to_apply_to_elemental_damage", K::ArmourAppliesToElem, PERCENT, TM::ELEM),
-        ("support_tempered_valour_deflection_rating_%_of_evasion_rating", K::DeflectionFromEvasion, PERCENT, TM::NONE),
         ("support_herbalism_life_recovery_+%_from_life_flasks", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE),
     ])?;
     #[rustfmt::skip]
@@ -375,7 +374,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
 
     #[rustfmt::skip]
     reg_tagged(reg, T::BuffOwner, &[
-        ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", K::Damage, INC, TM::ATTACK, C::OnLowLife),
+        ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", K::Damage, INC, TM::ATTACK, Tag::Cond(C::OnLowLife, false)),
+        ("support_tempered_valour_deflection_rating_%_of_evasion_rating", K::DeflectionRating, FLAT, TM::NONE, percent(SR::Evasion)),
     ])?;
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[

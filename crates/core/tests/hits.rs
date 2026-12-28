@@ -522,15 +522,46 @@ fn low_life_rerolls_deflection_only_for_average_mitigation() {
         base_evasion: 4000.,
         ..passive_build("deflect", &deflection)
     };
-    b.scenario.enemy_accuracy = Some(1000.);
     b.scenario.enemy_hit_damage = Some([500.; 5]);
     let metrics = [Ehp, FireMaxHit];
-    let full = complete_metrics(eval_build(b.clone(), &metrics));
-    activate(&mut b, ConditionKey::OnLowLife);
-    let low = complete_metrics(eval_build(b, &metrics));
-    // 50% -> 75% chance to deflect 40% of the incoming damage.
-    approx(low[&Ehp], full[&Ehp] * 0.8 / 0.7);
-    approx(low[&FireMaxHit], full[&FireMaxHit]);
+    let run = |b| complete_metrics(eval_build(b, &metrics));
+    // 0.5.0 caps the first roll at 95%. Luck rerolls a failed deflection.
+    for (accuracy, chance) in [(1000., 18. / 37.), (960., 0.5), (0., 0.95)] {
+        b.scenario.enemy_accuracy = Some(accuracy);
+        let full = run(b.clone());
+        let low = run(with_condition(&b, ConditionKey::OnLowLife, true));
+        let lucky = chance * (2. - chance);
+        approx(
+            low[&Ehp],
+            full[&Ehp] * (1. - 0.4 * chance) / (1. - 0.4 * lucky),
+        );
+        approx(low[&FireMaxHit], full[&FireMaxHit]);
+    }
+    let stats = [
+        ("base_deflection_rating_%_of_armour", 20.),
+        ("deflection_rating_+%", 50.),
+        ("base_damage_%_deflected_vs_crit", 15.),
+        ("base_damage_%_deflected_vs_elemental_damage", 10.),
+    ];
+    add_passives(&mut b, "mixed", &stats);
+    b.base_armour = 10_000.;
+    b.scenario.enemy_accuracy = Some(2160.);
+    b.scenario.enemy_hit_damage = Some([0., 500., 0., 0., 0.]);
+    let normal = checked(eval_build(b.clone(), &metrics));
+    let deflect = &normal.self_effects["deflection"];
+    approx(deflect["deflection_rating"], 9000.); // (4000 + 2000) * 1.5
+    approx(deflect["deflect_chance_pct"], 50.);
+    set_var(&mut b, ScenarioVar::IncomingCritBonus, 0.);
+    let critical = run(b.clone());
+    approx(critical[&Ehp], normal.metrics[&Ehp] * 0.75 / 0.675);
+    approx(critical[&FireMaxHit], normal.metrics[&FireMaxHit]);
+    let armour = "x%_of_armour_applies_to_elemental_damage_per_5%_chance_to_deflect_each_hit";
+    add_stat(&mut b, "steps", armour, 5.);
+    for (accuracy, applied) in [(2160., 5000.), (2161., 4500.)] {
+        b.scenario.enemy_accuracy = Some(accuracy);
+        let hit = run(b.clone())[&FireMaxHit];
+        approx(hit * hit / (hit + applied / 10.), 1000.);
+    }
 }
 
 #[test]
