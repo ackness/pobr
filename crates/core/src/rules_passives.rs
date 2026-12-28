@@ -447,7 +447,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("freeze_applies_cold_resistance_+", K::EnemyResist, PERCENT, TM::COLD, C::EnemyFrozen),
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
-        ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursed),
+        ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursedByYou),
         ("marked_enemy_damage_taken_+%", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyMarked),
         ("marked_enemy_critical_hit_damage_taken_+%", K::EnemyDamageTaken, INC, TM::CRITICAL, C::EnemyMarked),
     ])?;

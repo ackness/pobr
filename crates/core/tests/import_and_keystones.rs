@@ -4113,6 +4113,8 @@ fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
     }
     activate(&mut b, ConditionKey::EnemyOutsideCursedGround);
     check(&b, 1., None);
+    set_var(&mut b, ScenarioVar::CursesOnEnemy, 1.);
+    check(&b, 1.1, None); // An ally's curse counts, but cannot apply our debuffs.
     b.active_buffs.push(level_20("TemporalChainsPlayer"));
     check(&b, 1.1 * 1.2, Some(18.));
     b.scenario.conditions.clear();

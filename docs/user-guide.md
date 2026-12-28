@@ -234,7 +234,7 @@ Life and Mana Recoup show the fraction of any hit damage taken that you recover.
 
 ### Curses, banners and marks
 
-An enabled curse represents a target already affected after the cast delay. **Cursed Ground limit** counts areas. Overlapping areas of one curse take a single curse slot. Select **Enemy outside Cursed Ground** to remove only ground effects. Ordinary curses still apply, in skill order up to the curse limit.
+An enabled curse represents a target already affected after the cast delay. A curse count includes allies’ curses. Only your applied curses enable modifiers to enemies you curse. **Cursed Ground limit** counts areas. Overlapping areas of one curse take a single curse slot. Select **Enemy outside Cursed Ground** to remove only ground effects. Ordinary curses still apply, in skill order up to the curse limit.
 
 A curse socketed in Blasphemy uses its own quality and support links. The aura uses Blasphemy’s effective level for the magnitude penalty. Keep the aura enabled for a nearby target. Disable the group to evaluate a separate hand-cast copy.
 

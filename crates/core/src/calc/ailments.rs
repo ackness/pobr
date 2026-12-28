@@ -24,22 +24,19 @@ impl super::ModView<'_> {
         self.base(ModKey::DecayBonusDps, TagMask::DOT) * uptime
     }
 
-    fn dot_resist(self, e: Self, build: &BuildSpec, skill_ctx: TagMask, dt: DamageType) -> f64 {
-        let mut r = self.target_resist(e, build, skill_ctx | TagMask::DOT, dt);
+    fn dot_taken(self, build: &BuildSpec, skill: TagMask, dt: DamageType) -> f64 {
+        let enemy = self.for_target(TargetSel::Enemy);
+        let ctx = skill | TagMask::DOT;
+        let mut r = self.target_resist(enemy, build, ctx, dt);
         if dt == DamageType::Physical {
             r += 100. * self.snap.enemy_pdr(0.);
         }
-        1. - r.clamp(-200., 90.) / 100.
+        (1. - r.clamp(-200., 90.) / 100.)
+            * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::damage_ctx(dt))
     }
 
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
-    pub(super) fn unscaled_ignite(
-        self,
-        enemy: Self,
-        build: &BuildSpec,
-        ctx: TagMask,
-        fire: f64,
-    ) -> (f64, f64) {
+    pub(super) fn unscaled_ignite(self, build: &BuildSpec, ctx: TagMask, fire: f64) -> (f64, f64) {
         let tag = ctx | TagMask::IGNITE.ailment_ctx();
         if [
             FlagId::CannotBuild,
@@ -57,8 +54,7 @@ impl super::ModView<'_> {
             * (rules.ignite_hit_damage_percent_per_minute / 6000.)
             * self.mult(ModKey::AilmentEffect, tag)
             * speed
-            * self.dot_resist(enemy, build, ctx, DamageType::Fire)
-            * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::DOT | TagMask::FIRE);
+            * self.dot_taken(build, ctx, DamageType::Fire);
         (
             dps,
             self.ailment_duration(ctx, TagMask::IGNITE, rules.base_ignite_duration) / speed,
@@ -303,10 +299,7 @@ pub(super) fn compute_ailments_dot(
     rates: &Rates,
     report: &mut BTreeMap<String, f64>,
 ) -> AilmentsDot {
-    let (p, e) = (
-        actors.mods.view(TargetSel::Player, snap),
-        actors.mods.view(TargetSel::Enemy, snap),
-    );
+    let p = actors.mods.view(TargetSel::Player, snap);
     let c = &snap.constants;
     let ignite_rate = c.ignite_hit_damage_percent_per_minute / 6000.;
     let poison_rate = c.poison_hit_damage_percent_per_minute / 6000.;
@@ -409,15 +402,16 @@ pub(super) fn compute_ailments_dot(
     if chill_duration != c.base_chill_duration {
         report.insert("chill_duration_seconds".into(), chill_duration);
     }
-    let [fire_res, phys_res, chaos_res] =
-        [DamageType::Fire, DamageType::Physical, DamageType::Chaos]
-            .map(|dt| p.dot_resist(e, build, skill_ctx, dt));
     let no_dot = flag(FlagId::DealNoDot);
-    let dt_m = if no_dot {
-        0.
-    } else {
-        e.mult(ModKey::EnemyDamageTaken, skill_ctx | TagMask::DOT)
+    let taken = |dt| {
+        if no_dot {
+            0.
+        } else {
+            p.dot_taken(build, skill_ctx, dt)
+        }
     };
+    let [fire, phys, chaos] =
+        [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(taken);
     let threshold = build
         .scenario
         .enemy_ailment_threshold
@@ -491,7 +485,7 @@ pub(super) fn compute_ailments_dot(
                     applications(n, if ch > 0. { crit / ch } else { 0. }, scale, ignite)
                 });
                 let (best, stacks) = strongest(1., [ign_min, ign_max], groups);
-                hit_ign = hit_ign.max(best * ignite_rate * ign_f * fire_res * dt_m * stacks);
+                hit_ign = hit_ign.max(best * ignite_rate * ign_f * fire * stacks);
             } else {
                 let ch = chance(buildup(
                     ignite_base,
@@ -502,7 +496,7 @@ pub(super) fn compute_ailments_dot(
                 ign_ch = ign_ch.max(ch);
                 if hand_aps > 0. {
                     let per_hit = ignite_base / factor * ignite_rate * magnitude(ignite, q);
-                    hit_ign = hit_ign.max(per_hit * ign_f * fire_res * dt_m * ch);
+                    hit_ign = hit_ign.max(per_hit * ign_f * fire * ch);
                 }
             }
         }
@@ -510,7 +504,7 @@ pub(super) fn compute_ailments_dot(
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
         let bld_hit = contribution(TagMask::BLEED, h.hit.damaging_hit);
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
-            let dps = bld_hit / factor * bleed_rate * magnitude(bleed, q) * bld_f * phys_res * dt_m;
+            let dps = bld_hit / factor * bleed_rate * magnitude(bleed, q) * bld_f * phys;
             hit_bld = hit_bld.max(dps * hb_ch);
         }
         let psn_hit = contribution(TagMask::POISON, h.hit.damaging_hit);
@@ -526,7 +520,7 @@ pub(super) fn compute_ailments_dot(
         let hand_psn = if cannot_poison || prohibited(DamageType::Chaos) || no_dot {
             0.0
         } else if h.base_poison_dps > 0.0 {
-            h.base_poison_dps * f64::from(hand_aps > 0.)
+            h.base_poison_dps * poison[0] * psn_f * chaos * f64::from(hand_aps > 0.)
         } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
             let scale = poison_rate * psn_f;
             let poison_crit = if psn_crit { q / hp_ch } else { q };
@@ -550,7 +544,7 @@ pub(super) fn compute_ailments_dot(
             let groups =
                 impacts.map(|(count, damage)| applications(n * count, poison_crit, damage, poison));
             let (source, active) = strongest(cap, [(2. * mean - hi).max(0.), hi], groups);
-            let per_stack = source * scale * chaos_res * dt_m;
+            let per_stack = source * scale * chaos;
             if per_stack * active > psn_cap_best {
                 report.insert("poison_duration_seconds".into(), poison_dur);
                 report.insert("poison_active_stacks".into(), active);
@@ -594,7 +588,7 @@ pub(super) fn compute_ailments_dot(
     let mut ignite_dps = if cannot_ignite {
         0.0
     } else if build.base_ignite_dps > 0.0 {
-        build.base_ignite_dps * ign_m * ign_f * fire_res * dt_m
+        build.base_ignite_dps * ign_m * ign_f * fire
     } else {
         hit_ign
     };
@@ -614,10 +608,7 @@ pub(super) fn compute_ailments_dot(
         if kind == DamageType::Chaos {
             base += p.decay_bonus(report);
         }
-        let dps = base
-            * p.mult(ModKey::Damage, dot | element)
-            * p.dot_resist(e, build, skill_ctx, kind)
-            * dt_m;
+        let dps = base * p.mult(ModKey::Damage, dot | element) * taken(kind);
         report.insert(format!("{name}_dot_dps"), dps);
         skill_dot_dps += dps.max(0.);
     }
@@ -640,8 +631,7 @@ pub(super) fn compute_ailments_dot(
     let mut charm_ignite_dps = 0.;
     if actors.mods.contains(ModKey::GroundIgniteLifePct) {
         let global = p.global();
-        let (per_pct, _) =
-            global.unscaled_ignite(e.global(), build, TagMask::NONE, snap.max_life / 100.);
+        let (per_pct, _) = global.unscaled_ignite(build, TagMask::NONE, snap.max_life / 100.);
         let ground = |kind| (per_pct * global.base(ModKey::GroundIgniteLifePct, kind)).max(0.);
         if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
             charm_ignite_dps = ground(TagMask::CHARM);

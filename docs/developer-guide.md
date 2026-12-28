@@ -129,6 +129,8 @@ Each flask or charm's optional `kill_charges` maps the killing skill ID to the i
 
 For custom Rust rules, use `FlagId::CannotBuild` with the affected ailment or control tag. This replaces the separate Ignite, Shock, Bleed, Poison and Freeze flags. A restriction on the source damage uses `FlagId::CannotContribute` with both the damage type and the ailment. Equipment restrictions apply across the player's skills. A link applies only to its own skill.
 
+`WeaponSpec.base_poison_dps` and `BuildSpec.base_ignite_dps` supply base rates before ailment magnitude, speed and enemy mitigation. Each hand competes for the Poison cap after these modifiers.
+
 `ModKey::ResourceLoss` replaces `WardDrain`, `ManaDegenPct` and `RageLifeDegenPct`. Tag the resource and normalize the rate to units per second. Use `ModTag::PercentStat` for a percentage of the pool and `ModTag::PerVar` for stacks. Recovery modifiers scale regeneration before losses. A share of the player's base life regeneration references `StatRef::BaseLifeRegen`.
 
 For defence gains, use `BaseLife`, `BaseMana` or `BaseEvasion` on `StatRef`. Energy Shield gained from another pool uses `ModKey::GainedEnergyShield` so it cannot convert again. Ward from body armour uses `ModKey::Ward` with `PerStat` on `BodyArmourAndEvasion` or `BodyEs`, replacing `WardFromBodyDef`.

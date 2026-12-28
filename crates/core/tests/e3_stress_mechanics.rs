@@ -62,15 +62,20 @@ fn e3_case3_dual_wield_poison_cap_competition() {
         ..main_hand(0., 1., 5.)
     };
     for (ignore_cap, expected) in [(false, 100.0), (true, 140.0)] {
-        let build = BuildSpec {
+        let mut build = BuildSpec {
             weapons: vec![
                 weapon(SlotKind::WeaponMain, 100.0, false),
                 weapon(SlotKind::WeaponOff, 40.0, ignore_cap),
             ],
             ..Default::default()
         };
-        let report = eval_build(build, &[PoisonDps]);
-        approx(report.metrics[&PoisonDps], expected);
+        let dps = |b| eval_build(b, &[PoisonDps]).metrics[&PoisonDps];
+        approx(dps(build.clone()), expected);
+        build.scenario.enemy_resists[pobr_core::DamageType::Chaos.idx()] = 50.;
+        common::add_stat(&mut build, "speed", "faster_poison_%", 20.);
+        approx(dps(build.clone()), expected * 1.2 * 0.5);
+        common::add_stat(&mut build, "blocked", "deal_no_damage_over_time", 1.);
+        approx(dps(build), 0.);
     }
 }
 

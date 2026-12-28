@@ -131,8 +131,7 @@ impl BuffInput {
         let mut reason = None;
         if let Some(Hit { tags, source }) = self.hit.take() {
             let mut eligible = [0.; 5];
-            let view = |actor| actors.mods.view(actor, snap).for_skill(local);
-            let p = view(TargetSel::Player);
+            let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
             let mut project = |hand: &SettledWeapon, mult: f64| {
                 let ctx = if tags.matches(T::SECONDARY, T::NONE) {
                     tags
@@ -154,8 +153,7 @@ impl BuffInput {
             };
             match source {
                 Source::Overkill(threshold, fire) => {
-                    let (dps, duration) =
-                        p.unscaled_ignite(view(TargetSel::Enemy), build, tags, fire);
+                    let (dps, duration) = p.unscaled_ignite(build, tags, fire);
                     row.insert("overkill_threshold_pct".into(), threshold);
                     row.insert("ignite_dps_per_100_overkill".into(), dps);
                     row.insert("ignite_duration_seconds".into(), duration);
