@@ -200,19 +200,13 @@ impl Session {
             extra.log0("build", "game_pack", "missing_game_pack");
         }
         extra.extend(b.import_unsupported.iter().cloned());
-        let mut buffs = Vec::new();
-        if let Some(pack) = &self.pack {
-            extra.extend(resolve_build_with_pack(
-                build.to_mut(),
-                pack,
-                self.registry,
-                &mut buffs,
-            ));
-        }
+        let skills = self.pack.as_deref().map_or_default(|pack| {
+            resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra)
+        });
         if let Err(reason) = build.scenario.remaining_armour() {
             extra.log0("scenario", "enemy_armour_removed", reason);
         }
-        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), buffs);
+        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), skills);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
     }

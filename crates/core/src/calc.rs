@@ -205,8 +205,9 @@ pub struct BuildSpec {
     /// Level at which the two base pools were measured. Omit for fixed custom values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_pool_level: Option<u8>,
+    /// Precomputed percentages for evaluation without a game pack.
     #[serde(skip)]
-    pub life_reservations: Vec<Option<crate::resolve::reservation::LifeReservation>>,
+    pub life_reservations: Vec<f64>,
     pub base_es: f64,
     pub base_armour: f64,
     pub base_evasion: f64,
@@ -611,15 +612,15 @@ pub(crate) fn evaluate_pipeline(
     build: &BuildSpec,
     registry: &BindingRegistry,
     pack: Option<&crate::GamePack>,
-    mut buffs: Vec<buffs::BuffInput>,
+    mut skills: crate::resolve::SkillInputs,
 ) -> StageOutputs {
     let (mut flasks, conflicts) = flasks::equipped(build, pack);
-    let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut buffs);
+    let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
     let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
     let mut initial = StatSnapshot::from_build(build, pack);
     buffs::marks::validate(
-        &buffs,
+        &skills.buffs,
         &build.scenario,
         &mut initial,
         &mut resolved.coverage_gate.unsupported,
@@ -630,9 +631,10 @@ pub(crate) fn evaluate_pipeline(
         &actors,
         initial,
         flasks,
-        &buffs,
+        &skills,
         &mut resolved.coverage_gate,
     );
+    let mut buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
         let row = buff.settle(

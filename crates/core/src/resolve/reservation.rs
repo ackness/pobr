@@ -24,8 +24,7 @@ pub(crate) fn tags(types: &[String]) -> T {
     mask
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LifeReservation {
+pub(crate) struct LifeReservation {
     pub tags: T,
     pub percent: f64,
     pub efficiency: f64,

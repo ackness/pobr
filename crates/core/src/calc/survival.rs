@@ -114,10 +114,11 @@ pub(super) fn evaluate_survival(
     actors: &ActorInputs,
     mut snap: StatSnapshot,
     mut items: Vec<flasks::Equipped<'_>>,
-    buffs: &[BuffInput],
+    skills: &crate::resolve::SkillInputs,
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
+    let buffs = &skills.buffs;
     let mods = &actors.mods;
     snap.settle_stacks(mods);
     let mut defs = [[0.0_f64; 3]; 6];
@@ -280,7 +281,7 @@ pub(super) fn evaluate_survival(
         0.
     } else {
         mods.view(TargetSel::Player, &snap)
-            .reserved_life(build, gate)
+            .reserved_life(build, &skills.reservations, gate)
     };
     if reserved >= max_life {
         use crate::resolve::UnsupLog;

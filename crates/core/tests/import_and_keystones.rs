@@ -3770,19 +3770,23 @@ fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
 
 #[test]
 fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group() {
-    let Some(pack) = common::load_pack() else {
-        return;
-    };
-    let id = "GhostDancePlayer";
     let mut b = BuildSpec {
         base_life: 1001.,
-        active_buffs: vec![level_20(id)],
-        life_reserved_groups: vec![(id.into(), 20, vec!["SupportAtzirisCommunionPlayer".into()])],
+        life_reservations: vec![10., 10.],
         ..passive_build(
             "non-minion",
             &[("reservation_efficiency_+%_of_non_minion_skills", 10.)],
         )
     };
+    assert_values(b.clone(), [(LifeBeforeHit, 799., 1e-6)]);
+    let Some(pack) = common::load_pack() else {
+        return;
+    };
+    // Pack-backed groups replace precomputed percentages.
+    let id = "GhostDancePlayer";
+    b.active_buffs.push(level_20(id));
+    b.life_reserved_groups
+        .push((id.into(), 20, vec!["SupportAtzirisCommunionPlayer".into()]));
     let run = |b: &BuildSpec| {
         checked(eval_pack(
             &pack,

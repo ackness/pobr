@@ -436,18 +436,23 @@ struct ResolveCtx<'a> {
     forge: Option<Cadigan<'a>>,
 }
 
+#[derive(Default)]
+pub(crate) struct SkillInputs {
+    pub buffs: Vec<BuffInput>,
+    pub reservations: Vec<Option<reservation::LifeReservation>>,
+}
+
 pub(crate) fn resolve_build_with_pack(
     out: &mut BuildSpec,
     pack: &GamePack,
     registry: &crate::BindingRegistry,
-    buffs: &mut Vec<BuffInput>,
-) -> Vec<UnsupportedEntry> {
-    let mut unsup = Vec::new();
+    unsup: &mut Vec<UnsupportedEntry>,
+) -> SkillInputs {
     let mut ctx = ResolveCtx {
         out,
         registry,
         pack,
-        unsup: &mut unsup,
+        unsup,
         seen_ids: BTreeSet::new(),
         forge: None,
     };
@@ -572,7 +577,8 @@ pub(crate) fn resolve_build_with_pack(
             ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
         }
     }
-    ctx.out.life_reservations = ctx
+    ctx.out.life_reservations.clear();
+    let reservations = ctx
         .out
         .life_reserved_groups
         .iter()
@@ -626,10 +632,14 @@ pub(crate) fn resolve_build_with_pack(
         "base_banner_resist_all_elements_%_to_apply",
     ]
     .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
-    ctx.resolve_active_buffs(banner_meta, buffs, &gems);
+    let mut buffs = Vec::new();
+    ctx.resolve_active_buffs(banner_meta, &mut buffs, &gems);
     ctx.resolve_stolen_mods();
 
-    unsup
+    SkillInputs {
+        buffs,
+        reservations,
+    }
 }
 
 fn eval_actor_rpn(

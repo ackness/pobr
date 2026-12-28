@@ -831,13 +831,15 @@ impl<'a> ModView<'a> {
             .filter_map(|e| self.entry_value(e))
             .fold(0., f64::max)
     }
-    pub(super) fn reserved_life(self, build: &BuildSpec, gate: &mut crate::CoverageGate) -> f64 {
+    pub(super) fn reserved_life(
+        self,
+        build: &BuildSpec,
+        resolved: &[Option<crate::resolve::reservation::LifeReservation>],
+        gate: &mut crate::CoverageGate,
+    ) -> f64 {
         use crate::resolve::UnsupLog;
         let global = self.global();
-        let groups = build
-            .life_reserved_groups
-            .iter()
-            .zip(&build.life_reservations);
+        let groups = build.life_reserved_groups.iter().zip(resolved);
         let reservations = groups.filter_map(|((id, level, _), group)| {
             if let Some(g) = group {
                 let eff = global.mult_with_inc(ModKey::ReservationEfficiency, g.tags, g.efficiency);
@@ -856,6 +858,7 @@ impl<'a> ModView<'a> {
         // Each reservation costs whole life, rounded up separately.
         self.entries(ModKey::LifeReservedPct, TagMask::NONE)
             .filter_map(|e| self.entry_value(e))
+            .chain(build.life_reservations.iter().copied())
             .chain(reservations)
             .map(|pct| (self.snap.max_life * pct / 100. - 1e-9).ceil().max(0.))
             .sum()
