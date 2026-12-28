@@ -546,7 +546,10 @@ pub(crate) struct HandHits {
     pub skill_ctx: TagMask,
     pub hands: Vec<HandHit>,
     pub projectile_count: f64,
-    pub shotgun_mult: f64,
+    // Full-strength hits per use. Repeats can have a different damage multiplier.
+    pub primary_hits: f64,
+    pub repeat_count: f64,
+    pub repeat_damage: f64,
 }
 
 impl HandHits {
@@ -563,6 +566,7 @@ impl HandHits {
 pub(crate) struct HandHit {
     pub slot: SlotKind,
     pub hit: hit::ResolvedHit,
+    pub sequence_damage: f64,
     pub ctx: TagMask,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
@@ -572,6 +576,7 @@ pub(crate) struct HandHit {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Rates {
+    empowered_attack_ms: Option<f64>,
     pub combined_aps: f64,
     pub hand_aps: f64,
     hand_hit_rate: f64,
@@ -730,11 +735,7 @@ pub(crate) fn evaluate_pipeline(
         &mut buff_stats,
         &actors.mods,
         &mut snap,
-        if build.trigger_group.is_some() {
-            ctx | TagMask::TRIGGERED
-        } else {
-            ctx
-        },
+        ctx,
         &mut resolved.coverage_gate,
     );
     if let Some(Action::Flame(_)) = resolved.action {
@@ -759,7 +760,11 @@ pub(crate) fn evaluate_pipeline(
     }
     snap.consume_charges(&actors.mods, &build.active_skill_types, &resolved);
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
-    snap.barrage_repeats = if crate::resolve::has_ci(&build.active_skill_types, "Barrageable") {
+    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
+    snap.barrage_repeats = if has("Barrageable")
+        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
+        && (ctx.matches(TagMask::BOW, TagMask::NONE) || has("Spear") && has("Projectile"))
+    {
         let p = actors.mods.view(TargetSel::Player, &snap);
         (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
     } else {
@@ -815,6 +820,10 @@ pub(crate) fn evaluate_pipeline(
     let average =
         std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
     let player = actors.mods.view(TargetSel::Player, &snap);
+    for buff in &buffs {
+        let row = buff_stats.get_mut(&buff.id).expect("settled buff");
+        buff.timing(player, rates.empowered_attack_ms, row);
+    }
     let thorns_damage = actors.thorns(build, &snap, ctx, &mut skill_use);
     // Chilling fields supply a magnitude without a hit or Freeze buildup.
     player.chill(ctx, build.chill_basis, "", &mut skill_use);
@@ -855,8 +864,7 @@ pub(crate) fn evaluate_pipeline(
         ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
     let minion =
         minions::evaluate_minion(build, &actors, &snap, resolved.pack_order, &mut skill_use);
-    let hit_dps =
-        rates.damage_per_second(hits.hands.iter().map(|h| h.hit.avg_hit)) * hits.shotgun_mult;
+    let hit_dps = rates.damage_per_second(hits.hands.iter().map(|h| h.sequence_damage));
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
     skill_use.extend(usage.report(rates.combined_aps, rage_left));
     let mut put = |name: &str, value| {
@@ -1871,6 +1879,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Channel" => TM::CHANNEL,
             "Cascadable" => TM::CASCADABLE,
             "Triggered" => TM::TRIGGERED,
+            "UsedByProxy" => TM::PROXY,
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
             "ComboStacking" => TM::COMBO,
@@ -1903,6 +1912,9 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
     let mut ctx = skill_types_to_mask(&build.active_skill_types) | build.skill_tags;
+    if build.trigger_group.is_some() {
+        ctx |= TM::TRIGGERED;
+    }
     if ctx.matches(TM::SECONDARY, TM::NONE) {
         return ctx;
     }
@@ -2176,15 +2188,24 @@ fn stage3_hand_hits(
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
+    let (repeat_count, repeat_damage) = p.extra_hits(default_ctx, row);
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
-        let hit = resolve_5elem_hit(build, actors, snap, w, damage, mult, None);
+        let resolve = |scale| resolve_5elem_hit(build, actors, snap, w, damage, mult * scale, None);
+        let hit = resolve(1.);
+        // Armour mitigates each smaller hit separately.
+        let repeat = if repeat_count > 0. && repeat_damage != 1. {
+            resolve(repeat_damage).avg_hit
+        } else {
+            hit.avg_hit
+        };
         if build.can_hit() {
             p.on_damage(damage, w, &hit.dealt, row);
         }
         HandHit {
             slot: w.slot,
+            sequence_damage: hit.avg_hit + repeat_count * repeat,
             hit,
             ctx,
             local_aps: aps,
@@ -2247,19 +2268,13 @@ fn stage3_hand_hits(
             .unwrap_or(1),
     );
     let projectile_count = p.projectile_count(default_ctx, base_proj);
-    let aftershock_mult = if default_ctx.matches(TagMask::SLAM, TagMask::NONE) {
-        1.0 + p.base(ModKey::AftershockChance, default_ctx).max(0.0) / 100.0
-    } else {
-        1.0
-    };
-    let barrage_mult =
-        1. + snap.barrage_repeats * p.more(ModKey::BarrageRepeatDamage, default_ctx).max(0.);
-
     HandHits {
         skill_ctx: default_ctx,
         hands,
         projectile_count,
-        shotgun_mult: base_proj * aftershock_mult * barrage_mult,
+        primary_hits: base_proj,
+        repeat_count,
+        repeat_damage,
     }
 }
 
@@ -2344,6 +2359,8 @@ fn stage4_rates(
         [first, ..] => rate(first),
     });
 
+    let empowered_attack_ms = (snap.barrage_repeats > 0. && fixed.is_none() && combined_aps > 0.)
+        .then(|| 1000. / combined_aps);
     let cooldown = p.cooldown(
         skill_ctx | elements,
         build.skill_cooldown_ms,
@@ -2392,10 +2409,11 @@ fn stage4_rates(
     // Both hands participate once in a cycle, even at a fixed or capped rate.
     let per_hand = if alternating { 0.5 } else { 1. };
     Rates {
+        empowered_attack_ms,
         cooldown,
         combined_aps,
         hand_aps: combined_aps * per_hand,
-        hand_hit_rate: hit_rate.unwrap_or(combined_aps) * per_hand,
+        hand_hit_rate: hit_rate.unwrap_or(combined_aps) * per_hand * hits.primary_hits,
         total_trigger_rate: trigger_rates.values().sum(),
         trigger_rates,
     }

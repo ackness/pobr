@@ -575,6 +575,64 @@ fn armour_break_uses_each_hands_mitigated_hit_and_critical_roll() {
 }
 
 #[test]
+fn repeats_count_full_applications_but_mitigate_their_own_damage() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = physical(100.);
+    b.skill_level = Some(("MeleeBowPlayer".into(), 1));
+    b.active_buffs.push(level_20("BarragePlayer"));
+    b.scenario.enemy_armour = Some(1000.);
+    add_stat(
+        &mut b,
+        "decay",
+        "base_decay_inflicted_on_hit_with_non_herald_attacks",
+        10.,
+    );
+    add_stat(&mut b, "poison", "base_chance_to_poison_on_hit_%", 100.);
+    let run = |b| checked(eval_pack(&pack, b, &[MainHandAvgHit, HitDps, PoisonDps]));
+    let r = run(b.clone());
+    approx(r.metrics[&MainHandAvgHit], 50.);
+    approx(r.metrics[&HitDps], 50. + 2. * 50. / 3.);
+    approx(r.buff_stats["BarragePlayer"]["interval_seconds"], 6.1);
+    approx(r.skill_use["decay_per_second"], 30.);
+    approx(r.metrics[&PoisonDps], 20.);
+    add_stat(&mut b, "stacks", common::EXTRA_POISON_STACKS, 15.);
+    let uncapped = run(b);
+    approx(uncapped.skill_use["poison_active_stacks"], 12.);
+    approx(uncapped.metrics[&PoisonDps], 4. * (20. + 2. * 10.));
+
+    // Generic chance reaches a proxy, personal chance and area do not.
+    for (id, count, damage, area) in [
+        ("VolcanicFissurePlayer", 1.65, 60., Some(130.)),
+        ("ShockwaveTotemQuakePlayer", 0.25, 100., None),
+    ] {
+        let mut slam = with_support(skill(id, 20), "SupportTremorsPlayer");
+        add_passives(
+            &mut slam,
+            "slams",
+            &[
+                ("slam_aftershock_chance_%", 25.),
+                ("your_slam_aftershock_chance_%", 50.),
+                ("your_aftershock_area_of_effect_+%", 30.),
+            ],
+        );
+        let r = eval_pack(
+            &pack,
+            slam,
+            &[MainHandAvgHit, CombinedAps, HitDps, AreaOfEffect],
+        );
+        let single = r.metrics[&MainHandAvgHit] * r.metrics[&CombinedAps];
+        approx(r.metrics[&HitDps], single * (1. + count * damage / 100.));
+        approx(r.metrics[&AreaOfEffect], 100.);
+        approx(r.skill_use["expected_repeats"], count);
+        approx(r.skill_use["repeat_damage_mult"], damage);
+        assert_eq!(r.skill_use.get("aftershock_area_mult"), area.as_ref());
+        if area.is_none() {
+            assert_rejected_stat(&r, "inapplicable_support", "SupportTremorsPlayer");
+        }
+    }
+}
+
+#[test]
 fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
     let Some(pack) = load_pack() else { return };
     let leech = [

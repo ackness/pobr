@@ -149,6 +149,10 @@ impl TagMask {
     pub const ARROW: Self = Self(1 << 120);
     pub const MELEE_WEAPON: Self = Self(1 << 121);
     pub const IMMOBILISATION: Self = Self(1 << 122);
+    pub const AFTERSHOCK: Self = Self(1 << 123);
+    pub const PROXY: Self = Self(1 << 124);
+    pub const INDIRECT: Self =
+        Self(Self::PROXY.0 | Self::TOTEM.0 | Self::TRAP.0 | Self::TRIGGERED.0 | Self::MINION.0);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
@@ -1164,6 +1168,7 @@ pub enum ModKey {
     NonProjectileLightningChains,
     ProjectileSpeedFromCast,
     AftershockChance,
+    AftershockDamage,
     CullThreshold,
     CritChance,
     RerollCritLoss,

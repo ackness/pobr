@@ -78,7 +78,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("required_enemies_to_be_considered_surrounded_offset", K::SurroundedOffset, FLAT, TM::NONE),
         ("one_handed_attack_ailment_chance_+%", K::AilmentChance, INC, TM::ATTACK | TM::ONE_HAND | TM::MARTIAL_WEAPON),
         ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, INC, TM::CROSSBOW),
-        ("your_mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::MACE | TM::SLAM),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
         // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
         ("totem_life_+%", K::Life, INC, TM::TOTEM),
@@ -99,6 +98,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("parry_skill_effect_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("keystone_giants_blood", K::Flag(F::GiantsBlood), FLAG, TM::NONE),
         ("slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM),
+        ("mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::MACE | TM::SLAM),
+        ("aftershock_area_of_effect_+%", K::AreaOfEffect, INC, TM::AFTERSHOCK),
         ("offering_life_+%", K::Life, INC, TM::OFFERING),
         // Ailments, buildup, stun, and debuffs (Family 2b)
         ("hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
@@ -328,20 +329,23 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("stone_skin_duration_ms", K::BuffDuration, MILLISECONDS, TM::TEACHINGS, None),
         ("stone_skin_grants_damage_reduction_life_threshold_%", K::SmallHitTaken, PERCENT, TM::NONE, None),
     ])?;
-    reg.register_single(
-        "stone_skin_grants_attack_damage_+%_final_you_use_yourself",
-        vec![modifier(
-            T::Player,
-            K::Damage,
-            MORE,
-            TM::ATTACK,
-            TM::TRIGGERED | TM::TOTEM | TM::TRAP,
-            ValueExpr::Slot(0),
-            vec![Tag::Cond(C::HasStoneSkin, false)],
-        )],
-    )?;
+    #[rustfmt::skip]
+    let self_used = [
+        ("your_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, vec![]),
+        ("your_mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM | TM::MACE, vec![]),
+        ("shapeshift_slam_skill_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM | TM::SHAPESHIFT, vec![]),
+        ("base_slams_you_use_aftershocks_+", K::AftershockChance, PERCENT, TM::SLAM, vec![Tag::Scale(100.)]),
+        ("your_aftershock_area_of_effect_+%", K::AreaOfEffect, INC, TM::AFTERSHOCK, vec![]),
+        ("stone_skin_grants_attack_damage_+%_final_you_use_yourself", K::Damage, MORE, TM::ATTACK, vec![Tag::Cond(C::HasStoneSkin, false)]),
+    ];
+    for (id, key, mode, req, tags) in self_used {
+        let value = ValueExpr::Slot(0);
+        let op = modifier(T::Player, key, mode, req, TM::INDIRECT, value, tags);
+        reg.register_single(id, vec![op])?;
+    }
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
+        ("empowered_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, C::EmpoweredAttack),
         ("no_self_critical_strike_multiplier_if_red_support_count_highest", K::Flag(F::NoExtraCritDamageTaken), FLAG, TM::NONE, C::MostSupports(V::RedSupportsSocketed)),
         ("empowered_attack_damage_+%", K::Damage, INC, TM::ATTACK, C::EmpoweredAttack),
         ("enemies_cursed_by_you_have_life_regeneration_rate_+%", K::EnemyLifeRegen, INC, TM::NONE, C::EnemyCursedByYou),

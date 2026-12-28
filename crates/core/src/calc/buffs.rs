@@ -98,7 +98,7 @@ pub(crate) struct BuffInput {
     pub(super) shade: Option<Shade>,
     tags: TagMask,
     local: LocalBonuses,
-    barrage_per_charge: Option<f64>,
+    barrage: Option<[f64; 3]>,
     pub(super) charge_interval: Option<f64>,
     grant: Option<TagMask>,
     demon_loss_per_minute: Option<f64>,
@@ -145,7 +145,14 @@ impl BuffInput {
         let reservation_inc = stats
             .remove("base_reservation_efficiency_+%")
             .unwrap_or_default();
-        let barrage_per_charge = stats.remove(BARRAGE_PER_CHARGE);
+        let barrage = take_stats(
+            stats,
+            [
+                BARRAGE_PER_CHARGE,
+                "empower_barrage_cooldown_%_of_attack_time",
+                "empowered_barrage_maximum_cooldown_ms",
+            ],
+        );
         let charge_interval = stats.remove("consume_frenzy_power_and_endurance_charge_every_x_ms");
         let grant = super::charges::grant_kind(set, pack);
         if grant == Some(TagMask::ENDURANCE) {
@@ -219,7 +226,7 @@ impl BuffInput {
             .then_some(f64::from(level.cast_time_ms));
         if companions.is_none()
             && demon_loss_per_minute.is_none()
-            && barrage_per_charge.is_none()
+            && barrage.is_none()
             && charge_interval.is_none()
             && grant.is_none()
             && remnants.is_none()
@@ -240,7 +247,7 @@ impl BuffInput {
             pack: companions,
             shade,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
-            barrage_per_charge,
+            barrage,
             spell,
             limit,
             charge_kind: spell::charge_kind(set),
@@ -334,6 +341,49 @@ impl BuffInput {
             );
         }
         (0., 0.)
+    }
+
+    // Dynamic cooldowns use the empowered action's time before its own recharge or reload cap.
+    pub(super) fn timing(
+        &self,
+        player: super::ModView<'_>,
+        attack_ms: Option<f64>,
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        let tags = self.tags;
+        let l = &self.local;
+        let p = player.for_skill(&l.mods);
+        let mut put = |name: &str, value| {
+            row.insert(name.to_owned(), value);
+        };
+        let interval = match (self.barrage, attack_ms, self.interval) {
+            (Some([_, pct, cap]), Some(ms), Some(base)) => Some((base + ms * pct / 100.).min(cap)),
+            _ => self.interval,
+        };
+        let cooldown = p.cooldown(tags, interval, self.uses, l.cooldown);
+        if cooldown.uses > 0. {
+            put("cooldown_uses", cooldown.uses);
+        }
+        if self.interval.is_some()
+            || cooldown.uses > 0.
+            || l.cooldown != 0.
+            || l.mods.contains(K::CooldownRecovery)
+        {
+            put("cooldown_recovery_mult", 100. * cooldown.recovery);
+        }
+        let timer = if self.cooldown_after_form {
+            "cooldown_after_form_seconds"
+        } else {
+            "interval_seconds"
+        };
+        cooldown.report(timer, &mut put);
+        if let Some(cycle) = &self.cycle {
+            cycle.project(
+                cooldown.seconds,
+                self.duration.unwrap_or_default() * p.duration_mult(tags),
+                &mut put,
+            );
+        }
     }
 
     pub(super) fn settle(
@@ -568,30 +618,6 @@ impl BuffInput {
                 put("duration_seconds", ms * duration / 1000.0);
             }
         }
-        let cooldown = p.cooldown(tags, self.interval, self.uses, l.cooldown);
-        if cooldown.uses > 0. {
-            put("cooldown_uses", cooldown.uses);
-        }
-        if self.interval.is_some()
-            || cooldown.uses > 0.
-            || l.cooldown != 0.
-            || l.mods.contains(K::CooldownRecovery)
-        {
-            put("cooldown_recovery_mult", 100. * cooldown.recovery);
-        }
-        let timer = if self.cooldown_after_form {
-            "cooldown_after_form_seconds"
-        } else {
-            "interval_seconds"
-        };
-        cooldown.report(timer, &mut put);
-        if let Some(cycle) = &self.cycle {
-            cycle.project(
-                cooldown.seconds,
-                self.duration.unwrap_or_default() * duration,
-                &mut put,
-            );
-        }
         if let Some(ground) = &l.ground {
             put("curse_zone_limit", ground.limit);
             if let Some((max, seconds)) = ground.spawns {
@@ -607,7 +633,7 @@ impl BuffInput {
             }
         }
         let mut barrage_repeats = 0.;
-        if let Some(per) = self.barrage_per_charge {
+        if let Some([per, ..]) = self.barrage {
             let (charges, double, left) = p.charge_use(TagMask::FRENZY);
             barrage_repeats = charges * per * (1. + double);
             put("expected_charges_left", left);

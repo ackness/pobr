@@ -172,6 +172,11 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
     approx(zero.metrics[&ProjectileCount], 0.0);
     approx(zero.metrics[&CombinedDps], 0.0);
 
+    common::add_stat(&mut build, "poison", "base_chance_to_poison_on_hit_%", 100.);
+    let idle = eval_build(build.clone(), &[PoisonDps, CombinedDps]);
+    approx(idle.metrics[&PoisonDps], 0.);
+    approx(idle.metrics[&CombinedDps], 0.);
+
     for (dots, explicit_enemy_poisoned, is_panel_mode, expected) in [
         (2, None, false, 2.0),
         (1, Some(false), false, 1.0),

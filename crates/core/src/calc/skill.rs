@@ -200,6 +200,28 @@ impl ModView<'_> {
         missing()
     }
 
+    /// Repeats and Aftershocks have independent hit counts and damage scales.
+    pub(super) fn extra_hits(self, ctx: T, row: &mut BTreeMap<String, f64>) -> (f64, f64) {
+        let (count, key) = if ctx.matches(T::SLAM, T::NONE) {
+            let area = self.mult(K::AreaOfEffect, ctx | T::AFTERSHOCK);
+            if area != self.mult(K::AreaOfEffect, ctx) {
+                row.insert("aftershock_area_mult".into(), 100. * area);
+            }
+            (
+                self.base(K::AftershockChance, ctx).max(0.) / 100.,
+                K::AftershockDamage,
+            )
+        } else {
+            (self.snap.barrage_repeats, K::BarrageRepeatDamage)
+        };
+        let damage = self.more(key, ctx).max(0.);
+        if count > 0. {
+            row.insert("expected_repeats".into(), count);
+            row.insert("repeat_damage_mult".into(), 100. * damage);
+        }
+        (count, damage)
+    }
+
     pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
         let chance = self.base(K::EchoChance, ctx).clamp(0., 100.);
         if chance > 0. {

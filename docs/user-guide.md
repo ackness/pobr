@@ -108,7 +108,11 @@ In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook 
 
 ### Enemy defences and range
 
-For hits that can invert elemental resistance, each outcome applies penetration and its floor independently. Calcs shows their weighted average. Rakiata’s Flow requires an empowered attack. Barrage empowers only attacks it can repeat.
+For hits that can invert elemental resistance, each outcome applies penetration and its floor independently. Calcs shows their weighted average. Rakiata’s Flow requires an empowered attack.
+
+With Barrage active, DPS describes the next empowered attack at the selected attack speed. The skill details show expected repeats and their damage multiplier. Each smaller hit checks armour separately. A fixed on-hit grant counts each hit in full. Barrage's cooldown includes the empowered attack time, capped before cooldown recovery. Sustained rotations between empowered and ordinary attacks are outside this estimate.
+
+For Slams, the same fields show the expected number of Aftershocks and their damage. A Surpassing chance can grant more than one. Only personal Slams use bonuses that specify skills you use yourself. Aftershock area is listed separately when it differs from the initial area.
 
 For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. If you can break Armour below zero, enter the total removed. For example, removing 1,500 from 1,000 Armour leaves −500. Negative Armour increases physical hit damage and cannot exceed the starting Armour in magnitude. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
 
@@ -320,7 +324,7 @@ Ignite, Bleeding and Poison use the hit after your damage modifiers and before e
 
 An independent damage rate uses its own damage type and modifiers. Spell or projectile bonuses apply only when the skill grants them. Penetration, attack speed and critical rolls do not multiply this rate. Select the ground or rune stage to inspect it separately. A range used only to inflict an ailment adds no direct hit. Check coverage for unresolved applications such as repeated Ignites.
 
-With critical averaging enabled, each hit uses the magnitude modifiers for its own outcome. Critical-only increases add to ordinary increases. Sustained Poison ranks ordinary and critical damage rolls together, keeping the strongest applications up to the stack limit. Ignite uses this estimate when the enemy ailment threshold is known and includes accumulated Flammability. The estimate uses uniform damage ranges and average overlap per hand. Otherwise Ignite uses the expected result of one hit. Poison also shows the number of damaging stacks, per-stack DPS and duration.
+With critical averaging enabled, each hit uses the magnitude modifiers for its own outcome. Critical-only increases add to ordinary increases. Sustained Poison ranks ordinary and critical damage rolls together, keeping the strongest applications up to the stack limit. Ignite uses this estimate when the enemy ailment threshold is known and includes accumulated Flammability. The estimate uses uniform damage ranges and average overlap per hand, with separate weights for original and repeated hits. It assumes the extra hits reach the same target. Otherwise Ignite uses the expected result of one hit. Poison also shows the number of damaging stacks, per-stack DPS and duration.
 
 Necrotic Poison from hits bypasses the ordinary stack limit. Gas clouds share a single Necrotic Poison slot. A cloud that spreads an existing poison requires the magnitude of the original application, so PoBR reports it as a complex mechanic.
 

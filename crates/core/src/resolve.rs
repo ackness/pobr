@@ -143,7 +143,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "base_cultural_banner_initial_spawned_object_count|",
     "active_skill_ignite_proliferation_delay_ms|flamewalker_ignite_proliferation_radius|",
     "active_skill_ignore_setting_aim_stance|",
-    "base_osm_duration|empowered_barrage_maximum_cooldown_ms|empower_barrage_cooldown_%_of_attack_time|",
+    "base_osm_duration|",
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
     "movement_speed_while_performing_action_locked_duration_%"
 );

@@ -191,17 +191,35 @@ impl super::ModView<'_> {
     }
 }
 
-/// Mean of the strongest k applications among n. A critical and its damage roll
-/// form one outcome. Rank the resulting magnitudes, even when the ranges overlap.
-/// Fractional n extends the uniform order statistics to steady-state overlap.
-fn strongest(n: f64, k: f64, crit: f64, [lo, hi]: [f64; 2], scales: [f64; 2]) -> f64 {
-    let [normal, critical] = scales;
-    let average = (1. - crit) * normal + crit * critical;
-    if n <= k {
-        return (lo + hi) * 0.5 * average;
+/// Expected applications in the overlap window and the strength of each roll.
+#[derive(Clone, Copy)]
+struct Applications {
+    count: f64,
+    scale: f64,
+}
+
+/// Rank a steady-state mixture of the original and repeated hits. A critical
+/// and its damage roll form one outcome, even when their ranges overlap.
+fn strongest(k: f64, [lo, hi]: [f64; 2], groups: [[Applications; 2]; 2]) -> (f64, f64) {
+    let rolls = groups.as_flattened();
+    let n: f64 = rolls.iter().map(|r| r.count).sum();
+    if n <= 0. {
+        return (0., 0.);
     }
-    if crit == 0. || crit == 1. || normal == critical {
-        return (hi - (hi - lo) * (k + 1.) / (2. * (n + 1.))) * average;
+    let average = rolls.iter().map(|r| r.count * r.scale).sum::<f64>() / n;
+    if n <= k {
+        return ((lo + hi) * 0.5 * average, n);
+    }
+    let active = || rolls.iter().filter(|r| r.count > 0.);
+    let mut edges = [0.; 8];
+    let mut size = 0;
+    for r in active() {
+        edges[size] = lo * r.scale;
+        edges[size + 1] = hi * r.scale;
+        size += 2;
+    }
+    if size == 2 {
+        return ((hi - (hi - lo) * (k + 1.) / (2. * (n + 1.))) * average, k);
     }
 
     // At CDF value f, exactly j rolls exceed the threshold with binomial probability p.
@@ -223,9 +241,7 @@ fn strongest(n: f64, k: f64, crit: f64, [lo, hi]: [f64; 2], scales: [f64; 2]) ->
     };
     // Between successive endpoints the mixture CDF is linear or constant.
     // Integrating the share above each threshold gives the expected magnitude.
-    let ranges = scales.map(|s| (lo * s, hi * s));
-    let [(a, b), (c, d)] = ranges;
-    let mut edges = [a, b, c, d];
+    let edges = &mut edges[..size];
     edges.sort_by(f64::total_cmp);
     let mut mean = edges[0];
     for &[start, end] in edges.array_windows() {
@@ -233,14 +249,18 @@ fn strongest(n: f64, k: f64, crit: f64, [lo, hi]: [f64; 2], scales: [f64; 2]) ->
             continue;
         }
         let cdf = |x: f64| {
-            let [u, v] = ranges.map(|(l, h)| {
-                if l == h {
-                    f64::from(start >= h)
-                } else {
-                    ((x - l) / (h - l)).clamp(0., 1.)
-                }
-            });
-            (1. - crit) * u + crit * v
+            active()
+                .map(|roll| {
+                    let (l, h) = (lo * roll.scale, hi * roll.scale);
+                    let fraction = if l == h {
+                        f64::from(start >= h)
+                    } else {
+                        ((x - l) / (h - l)).clamp(0., 1.)
+                    };
+                    roll.count * fraction
+                })
+                .sum::<f64>()
+                / n
         };
         let (left, right) = (cdf(start), cdf(end));
         let (share, area) = below(left);
@@ -249,9 +269,23 @@ fn strongest(n: f64, k: f64, crit: f64, [lo, hi]: [f64; 2], scales: [f64; 2]) ->
         } else {
             (below(right).1 - area) / (right - left)
         };
-        mean += (end - start) * (1. - loss);
+        // The mixture estimates overlaps, but a group entirely above or below
+        // this interval contributes a known number of candidates.
+        let mut certain = 0.;
+        let mut possible = 0.;
+        for group in groups {
+            let count = group[0].count + group[1].count;
+            if group.iter().all(|r| r.count == 0. || lo * r.scale >= end) {
+                certain += count;
+            }
+            if group.iter().any(|r| r.count > 0. && hi * r.scale > start) {
+                possible += count;
+            }
+        }
+        let above = (k * (1. - loss)).clamp(certain, possible).min(k);
+        mean += (end - start) * above / k;
     }
-    mean
+    (mean, k)
 }
 
 fn buildup(hit: f64, threshold: Option<f64>, mult: f64, (base, inc, more): (f64, f64, f64)) -> f64 {
@@ -394,6 +428,7 @@ pub(super) fn compute_ailments_dot(
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
     let hand_aps = rates.hand_hit_rate;
+    let impacts = [(1., 1.), (hits.repeat_count, hits.repeat_damage)];
     for h in &hits.hands {
         let crit_on_hit = if h.hit.hit_chance > 0.0 {
             (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
@@ -412,6 +447,19 @@ pub(super) fn compute_ailments_dot(
             (1. - chance) * normal + chance * critical
         };
         let factor = magnitude([1., 1.], q);
+        let applications = |count: f64, critical: f64, damage: f64, effects| {
+            let [normal, crit] = scales(effects);
+            [
+                Applications {
+                    count: count * (1. - critical),
+                    scale: damage * normal,
+                },
+                Applications {
+                    count: count * critical,
+                    scale: damage * crit,
+                },
+            ]
+        };
         let ignite_base = contribution(TagMask::IGNITE, h.hit.damaging_hit);
         if build.can_hit() && !cannot_ignite && ignite_base > 0.0 {
             if build.scenario.apply_crit_average && threshold.is_some() {
@@ -421,24 +469,29 @@ pub(super) fn compute_ailments_dot(
                 let raw_flam =
                     |hit| buildup(hit, threshold, c.ignite_chance_multiplier, ignite_terms);
                 let avg_nc = (ign_min + ign_max) * 0.5;
-                let flam_nc = raw_flam(avg_nc);
-                let flam_cr = raw_flam(avg_nc * h.hit.crit_mult);
-                let avg_flam = flam_nc * (1.0 - crit_on_hit) + flam_cr * crit_on_hit;
-                let hit_rate = h.hit.hit_chance * hand_aps * hits.shotgun_mult.max(1.0);
-                let other_flam = avg_flam
-                    * (hit_rate * c.base_flammability_duration * snap.debuff_duration - 1.0)
-                        .max(0.0);
-                let ch_nc = chance(flam_nc + other_flam);
-                let ch_cr = chance(flam_cr + other_flam);
-                let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
-                ign_ch = ign_ch.max(ch);
-                let ign_stacks = hit_rate * ch * ignite_duration;
-                if ch > 0. {
-                    let crit = (crit_on_hit * ch_cr) / ch;
-                    let best = strongest(ign_stacks, 1., crit, [ign_min, ign_max], scales(ignite));
-                    hit_ign = hit_ign
-                        .max(best * ignite_rate * ign_f * fire_res * dt_m * ign_stacks.min(1.));
-                }
+                let rate = h.hit.hit_chance * hand_aps;
+                let flammability = impacts.map(|(count, scale)| {
+                    let normal = raw_flam(avg_nc * scale);
+                    let critical = raw_flam(avg_nc * scale * h.hit.crit_mult);
+                    let average = normal * (1. - q) + critical * q;
+                    (count, scale, normal, critical, average)
+                });
+                let total = flammability.iter().map(|v| v.0 * v.4).sum::<f64>()
+                    * rate
+                    * c.base_flammability_duration
+                    * snap.debuff_duration;
+                let groups = flammability.map(|(count, scale, normal, critical, average)| {
+                    let other = (total - average).max(0.);
+                    let crit = q * chance(critical + other);
+                    let ch = (1. - q) * chance(normal + other) + crit;
+                    if scale == 1. {
+                        ign_ch = ign_ch.max(ch);
+                    }
+                    let n = rate * count * ch * ignite_duration;
+                    applications(n, if ch > 0. { crit / ch } else { 0. }, scale, ignite)
+                });
+                let (best, stacks) = strongest(1., [ign_min, ign_max], groups);
+                hit_ign = hit_ign.max(best * ignite_rate * ign_f * fire_res * dt_m * stacks);
             } else {
                 let ch = chance(buildup(
                     ignite_base,
@@ -480,30 +533,24 @@ pub(super) fn compute_ailments_dot(
             let mean = psn_hit / factor;
             poison_per_application =
                 poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
-            let applications = hand_aps.max(0.) * h.hit.hit_chance * hp_ch * poison_dur;
-            let poison_cap = if gas {
+            let n = hand_aps.max(0.) * h.hit.hit_chance * hp_ch * poison_dur;
+            let cap = if gas {
                 1.
             } else if uncapped {
-                applications
+                f64::INFINITY
             } else {
                 limit
             };
-            let source = if build.scenario.apply_crit_average {
-                let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
-                // Keep the existing uniform approximation anchored at the Lucky mean.
-                let lo = (2. * mean - hi).max(0.);
-                strongest(
-                    applications,
-                    poison_cap,
-                    poison_crit,
-                    [lo, hi],
-                    scales(poison),
-                )
+            let hi = if build.scenario.apply_crit_average {
+                contribution(TagMask::POISON, h.hit.damaging_max).max(mean)
             } else {
-                psn_hit * poison[0]
+                mean
             };
+            // Keep the uniform approximation anchored at the Lucky mean.
+            let groups =
+                impacts.map(|(count, damage)| applications(n * count, poison_crit, damage, poison));
+            let (source, active) = strongest(cap, [(2. * mean - hi).max(0.), hi], groups);
             let per_stack = source * scale * chaos_res * dt_m;
-            let active = applications.min(poison_cap);
             if per_stack * active > psn_cap_best {
                 report.insert("poison_duration_seconds".into(), poison_dur);
                 report.insert("poison_active_stacks".into(), active);
@@ -582,7 +629,7 @@ pub(super) fn compute_ailments_dot(
                 report.insert("decay_per_hit".into(), per_hit);
                 per_second += rates
                     .damage_per_second(hits.hands.iter().map(|h| per_hit * h.hit.hit_chance))
-                    * hits.shotgun_mult;
+                    * (1. + hits.repeat_count);
             }
         }
         if per_second > 0. {
