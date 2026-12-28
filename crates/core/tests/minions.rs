@@ -251,6 +251,103 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
 }
 
 #[test]
+fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
+    let mut b = BuildSpec {
+        minion: Some(MinionSpec {
+            base_damage: 100.,
+            base_aps: 2.,
+            damage_type: Some(pobr_core::DamageType::Physical),
+            skill_types: vec!["Attack".into()],
+            ..Default::default()
+        }),
+        ..physical(100.)
+    };
+    b.packets.push(passive_pkt(
+        "pet",
+        &[
+            (
+                "minions_deal_%_of_physical_damage_as_additional_chaos_damage",
+                20.,
+            ),
+            ("minions_have_%_chance_to_inflict_wither_on_hit", 10.),
+            ("companion_chance_to_poison_on_hit_%", 15.),
+            ("companion_onslaught_on_kill_%", 50.),
+        ],
+    ));
+    b.scenario.enemy_resists[4] = 50.;
+    for (pet, cold) in [(false, false), (true, false), (true, true)] {
+        let m = b.minion.as_mut().unwrap();
+        if pet && !cold {
+            m.skill_types.push("Companion".into());
+        }
+        if cold {
+            m.damage_type = Some(pobr_core::DamageType::Cold);
+        }
+        let r = eval_build(b.clone(), &[MinionDps, CombinedDps, PoisonChance]);
+        assert_complete(&r);
+        approx(r.metrics[&MinionDps], if cold { 200. } else { 220. });
+        approx(r.metrics[&CombinedDps], 100.);
+        approx(r.metrics[&PoisonChance], 0.);
+        approx(r.skill_use["minion_wither_on_hit_pct"], 10.);
+        assert_eq!(
+            r.skill_use.get("companion_onslaught_on_kill_pct").copied(),
+            pet.then_some(50.)
+        );
+        assert_eq!(
+            r.skill_use.get("minion_poison_on_hit_pct").copied(),
+            (pet && !cold).then_some(15.)
+        );
+    }
+}
+
+#[test]
+fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
+    let Some(pack) = load_pack() else { return };
+    let mut djinn = monster("WaterDjinn", 20, 2);
+    djinn.skill_level = Some(level_20("SummonWaterDjinnPlayer"));
+    let run = |b| eval_pack(&pack, b, &[MinionAvgHit, MinionAps]);
+    let base = run(djinn.clone());
+    approx(1. / base.metrics[&MinionAps], 152. * 0.033);
+    let per = "minion_commanded_skill_damage_+%_per_different_persistent_minion_in_presence";
+    let bonus = passive_pkt(
+        "commands",
+        &[("minion_commanded_skill_damage_+%", 20.), (per, 10.)],
+    );
+    djinn.packets.push(bonus.clone());
+    djinn
+        .linked_supports
+        .push("SupportBiddingPlayerThree".into());
+    let missing = run(djinn.clone());
+    assert_rejected_stat(
+        &missing,
+        "missing_scenario_input:persistent_minion_types_in_presence",
+        per,
+    );
+    approx(
+        missing.metrics[&MinionAvgHit],
+        base.metrics[&MinionAvgHit] * 1.2,
+    );
+    approx(1. / missing.metrics[&MinionAps], 85. * 0.033);
+    let count = pobr_core::ScenarioVar::PersistentMinionTypesInPresence;
+    djinn.scenario.vars.insert(count, 3.);
+    let linked = run(djinn);
+    assert_eq!(
+        linked.coverage_gate.unsupported,
+        base.coverage_gate.unsupported
+    );
+    approx(
+        linked.metrics[&MinionAvgHit],
+        base.metrics[&MinionAvgHit] * 1.5,
+    );
+
+    let mut ordinary = monster(GORE_CHARGER, 20, 1);
+    let before = run(ordinary.clone());
+    ordinary.scenario.vars.insert(count, 3.);
+    ordinary.packets.push(bonus);
+    assert_eq!(run(ordinary).metrics, before.metrics);
+}
+
+#[test]
 fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     let Some(pack) = load_pack() else { return };
     let mut b = monster("WaterDjinn", 20, 2);
@@ -822,7 +919,9 @@ Implicits: 0
         MinionAps,
         MinionElemResist,
     ];
-    let full = eval_pack(&pack, imp.build.clone(), &metrics).metrics;
+    let equipped = eval_pack(&pack, imp.build.clone(), &metrics);
+    approx(equipped.skill_use["minion_first_revive"], 8.);
+    let full = equipped.metrics;
 
     // Baseline without Squire gear: player DPS MUST stay identical; Squire DPS, Life, APS, Resist MUST all increase with gear!
     let mut no_gear = imp.build.clone();

@@ -315,7 +315,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("companion_area_of_effect_+%", K::AreaOfEffect, INC, TM::COMPANION),
         ("companion_chaos_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::CHAOS),
         ("minion_attack_speed_+%", K::Speed, INC, TM::MINION | TM::ATTACK),
-        ("minion_command_skill_cooldown_speed_+%", K::CooldownRecovery, INC, TM::MINION),
+        ("minion_command_skill_cooldown_speed_+%", K::CooldownRecovery, INC, TM::MINION | TM::COMMAND),
         ("minion_chaos_resistance_%", K::Resist, PERCENT, TM::MINION | TM::CHAOS),
         ("minion_additional_physical_damage_reduction_%", K::PhysDamageReduction, PERCENT, TM::MINION),
         ("active_skill_minion_damage_+%_final", K::Damage, MORE, TM::MINION),

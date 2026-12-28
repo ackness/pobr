@@ -912,6 +912,13 @@ fn stage1_resolve(
         .iter()
         .any(|b| b.pack.is_some())
         .then_some(RevivalSource::Pack);
+    if build.minion.as_ref().is_some_and(|m| m.is_squire)
+        && pack
+            .and_then(|p| p.primary_skill_set("SquireCompanionPlayer"))
+            .is_some_and(|set| crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion"))
+    {
+        revival = Some(RevivalSource::Active);
+    }
     let mut empowered = false;
     let (mut effects, mut post_hit, mut gate, mut seen) = (
         Vec::new(),
@@ -1301,6 +1308,11 @@ fn stage2_actor_inputs(
                     }
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
                     ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
+                    ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance
+                        if *t == TargetSel::Minion =>
+                    {
+                        build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
+                    }
                     ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
                     ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
                         // A recipient-independent grant is calculable without a selected minion.

@@ -1906,9 +1906,19 @@ impl<'a> ResolveCtx<'a> {
             return fail(f64::from(skill_idx), "unknown_minion_skill_index");
         };
         let deals_no_damage = is_no_dmg_set(ge_set);
+        let mut commanded = false;
         if let Some(set) = ge_set {
             let id = format!("minion_skill:{minion_id}:{skill_idx}");
-            let slots = collect_skill_slots(set, ge_lv);
+            let mut slots = collect_skill_slots(set, ge_lv);
+            // A commandable minion can also have ordinary attacks in its other rows.
+            if let Some(i) = slots
+                .iter()
+                .position(|s| s.stat_id == "is_commandable_skill" && s.value == 1.)
+            {
+                slots.remove(i);
+                self.out.resolved_slots += 1;
+                commanded = true;
+            }
             self.emit_skill(id, set, slots, Some(PKT_MINION | PKT_SKILL_SRC));
         }
         let skill_types = ge_set
@@ -1921,6 +1931,7 @@ impl<'a> ResolveCtx<'a> {
             .map_or(3.11, |m| m.minion_damage.max(0.01));
         let mut spec = crate::calc::MinionSpec {
             cooldown_ms: ge_lv.and_then(|l| (l.cooldown_ms > 0).then(|| f64::from(l.cooldown_ms))),
+            commanded,
             skill_types,
             deals_no_damage,
             ..crate::MinionSpec::from_variety(var, ml)

@@ -129,6 +129,8 @@ For **Packleader**, set the number of melee attacks used in the last four second
 
 The revival time for a pack or a selected reviving minion assumes a single death with an idle timer. Enable **All active minions are companions** only if the entire active roster meets that condition. Selecting a companion alone does not establish it.
 
+Command damage, speed and cooldown recovery follow the selected monster skill. For damage per persistent minion type in your Presence, count each type once even if several copies are nearby. A blank count leaves this modifier unresolved. Poison, Withered and Onslaught chances describe one eligible minion hit or kill. They do not set your own buffs or the enemy’s Withered stacks.
+
 For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage the supported pack can take from a hit. It defaults to a full pack. The report uses one unblocked, undeflected hit after mitigation. Recoup is the base amount recovered over time. It does not increase the maximum survivable hit.
 
 ## Inspect damage and sources

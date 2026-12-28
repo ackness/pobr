@@ -758,12 +758,15 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     reg_all(reg, T::Minion, &[
         ("minion_maximum_life_+%", K::Life, INC, TM::MINION),
         ("minion_damage_+%", K::Damage, INC, TM::MINION),
-        ("minion_commanded_skill_damage_+%", K::Damage, INC, TM::MINION),
+        ("minion_commanded_skill_damage_+%", K::Damage, INC, TM::MINION | TM::COMMAND),
+        ("minions_have_%_chance_to_inflict_wither_on_hit", K::OnHitChance, PERCENT, TM::MINION | TM::WITHER),
+        ("companion_onslaught_on_kill_%", K::OnKillChance, PERCENT, TM::COMPANION | TM::ONSLAUGHT),
+        ("companion_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::COMPANION | TM::POISON),
         ("minion_critical_strike_chance_+%", K::CritChance, INC, TM::MINION),
         ("minion_critical_strike_multiplier_+", K::CritMult, INC, TM::MINION),
         ("minion_elemental_resistance_%", K::Resist, PERCENT, TM::MINION | TM::ELEM),
         ("minion_attack_and_cast_speed_+%", K::Speed, INC, TM::MINION),
-        ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION),
+        ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION | TM::COMMAND),
         ("minion_movement_speed_+%", K::MovementSpeed, INC, TM::MINION | TM::MOVE),
         ("minion_resummon_speed_+%", K::RevivalSpeed, INC, TM::MINION),
         ("minion_skill_area_of_effect_+%", K::AreaOfEffect, INC, TM::MINION),
@@ -777,6 +780,9 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("temporary_minion_limit_+", K::Unmodeled, FLAT, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
     ])?;
+    let types = V::PersistentMinionTypesInPresence;
+    reg.register_input("minion_commanded_skill_damage_+%_per_different_persistent_minion_in_presence",
+        types, mt(T::Minion, K::Damage, M::Inc, U::PercentPoints, TM::MINION | TM::COMMAND, vec![Tag::per_var(types, 1.)]))?;
     reg.register_single("minion_resummon_speed_+%_if_all_active_minions_are_companions", vec![
         mc(T::Minion, K::RevivalSpeed, M::Inc, U::PercentPoints, TM::MINION, C::AllMinionsAreCompanions),
     ])?;
@@ -791,7 +797,6 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     }
     reg_all(reg, T::AlliesInPresence, &[
         ("total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence", K::LifeRegenPct, PER_MINUTE, TM::NONE),
-        ("companion_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::MINION | TM::POISON),
         ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE),
     ])?;
     reg.register_single("allies_in_presence_stun_and_ailment_threshold_+%", [K::StunThreshold, K::AilmentThreshold]

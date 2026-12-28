@@ -320,7 +320,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     reg_all(reg, T::Minion, &[
         ("feeding_frenzy_minion_damage_+%_final", K::Damage, MORE, TM::MINION),
         ("support_meat_shield_minion_damage_+%_final", K::Damage, MORE, TM::MINION),
-        ("support_command_skill_damage_+%_final", K::Damage, MORE, TM::MINION),
+        ("support_command_skill_damage_+%_final", K::Damage, MORE, TM::MINION | TM::COMMAND),
         ("feeding_frenzy_minion_damage_taken_+%_final", K::DamageTaken, MORE, TM::MINION),
         ("support_minion_defensive_stance_minion_damage_taken_+%_final", K::DamageTaken, MORE, TM::MINION),
         ("support_trusty_companion_minion_life_+%_final", K::Life, MORE, TM::MINION),

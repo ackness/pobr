@@ -9,6 +9,7 @@ export const SCENARIO_VARS = [
   "seconds_since_rare_heavy_stun",
   "seconds_since_parry_consumed",
   "missing_companion_life_pct",
+  "persistent_minion_types_in_presence",
   "normal_kills_during_skill",
   "magic_kills_during_skill",
   "rare_or_unique_kills_during_skill",

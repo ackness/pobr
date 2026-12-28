@@ -8,14 +8,6 @@ use super::{ActorInputs, BuildSpec};
 use crate::rules::{FlagId, ModKey, TagMask, TargetSel};
 use crate::types::DamageType;
 
-impl super::ModView<'_> {
-    /// Time from one death with an idle timer. Later deaths share the same timer.
-    pub(super) fn first_revive(self) -> Option<f64> {
-        let speed = self.mult(ModKey::RevivalSpeed, TagMask::MINION);
-        (speed > 0.).then_some(8. / speed)
-    }
-}
-
 /// Baseline stats for an active Minion or Companion actor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,6 +16,8 @@ pub struct MinionSpec {
     pub base_damages: Option<[f64; 5]>,
     pub base_aps: f64,
     pub cooldown_ms: Option<f64>,
+    #[serde(skip)]
+    pub commanded: bool,
     pub base_life: f64,
     pub base_crit_pct: f64,
     pub base_elem_resist: f64,
@@ -46,6 +40,7 @@ impl Default for MinionSpec {
             base_damages: None,
             base_aps: 0.0,
             cooldown_ms: None,
+            commanded: false,
             base_life: 0.0,
             base_crit_pct: 5.0,
             base_elem_resist: 0.0,
@@ -110,6 +105,12 @@ impl MinionSpec {
 }
 
 impl super::ModView<'_> {
+    /// Time from one death with an idle timer. Later deaths share the same timer.
+    pub(super) fn first_revive(self) -> Option<f64> {
+        let speed = self.mult(ModKey::RevivalSpeed, TagMask::MINION);
+        (speed > 0.).then_some(8. / speed)
+    }
+
     /// Grants to one nearby ally, before that ally's own stats and modifiers.
     pub(super) fn presence_grants(
         self,
@@ -198,7 +199,10 @@ pub(super) fn evaluate_minion(
     } else {
         TagMask::MINION
     };
-    let base_ctx = actor | style;
+    let mut base_ctx = actor | style;
+    if m.commanded {
+        base_ctx |= TagMask::COMMAND;
+    }
     let max_life = m.max_life(actors.mods.view(TargetSel::Minion, snap), base_ctx);
     let mut msnap = snap.clone();
     msnap.minion_max_life = max_life;
@@ -301,13 +305,42 @@ pub(super) fn evaluate_minion(
     }
     let avg_hit = dealt.expected(|v| v.iter().sum());
     mv.cold_ailments(base_ctx, damaging_hit, "minion_", report);
+    if avg_hit > 0. {
+        let poison = if mv.contribution(base_ctx, TagMask::POISON, damaging_hit) > 0. {
+            mv.eval(
+                ModKey::AilmentChance,
+                base_ctx | TagMask::POISON | TagMask::AILMENT | TagMask::DAMAGING_AILMENT,
+                0.,
+            )
+        } else {
+            0.
+        };
+        for (name, pct) in [
+            ("minion_poison_on_hit_pct", poison),
+            (
+                "minion_wither_on_hit_pct",
+                100. * mv.chance_on_hit(base_ctx, TagMask::WITHER),
+            ),
+            (
+                "companion_onslaught_on_kill_pct",
+                mv.base(ModKey::OnKillChance, base_ctx | TagMask::ONSLAUGHT),
+            ),
+        ] {
+            if pct > 0. {
+                report.insert(name.into(), pct.min(100.));
+            }
+        }
+    }
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {
-        let eff_cd = ((cd_ms / 1000.0) / super::SERVER_TICK_S).ceil() * super::SERVER_TICK_S;
-        aps = aps.min(1.0 / eff_cd);
+        let cd = mv.cooldown(base_ctx, Some(cd_ms), 1, 0.);
+        aps = cd.seconds.map_or(0., |seconds| {
+            let ticks = (seconds / super::SERVER_TICK_S).ceil().max(1.);
+            aps.min(1. / (ticks * super::SERVER_TICK_S))
+        });
     }
     if pack && order.is_some_and(|o| !o.attacks) {
         aps = 0.;

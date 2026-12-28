@@ -444,6 +444,7 @@ pub enum ScenarioVar {
     JaggedEdges,
     UniqueSpellsCastRecently,
     DifferentWarcriesUsedRecently,
+    PersistentMinionTypesInPresence,
     WarcriesUsedRecently,
     AttacksUsedRecently,
     MeleeAttacksUsedRecently,
@@ -1206,6 +1207,12 @@ impl ModKey {
             }
             TargetSel::Minion if matches!(self, Self::Flag(FlagId::Contributes)) => {
                 req.0 & (TagMask::FREEZE.0 | TagMask::CHILL.0) != 0
+            }
+            TargetSel::Minion if self == Self::OnHitChance => {
+                req.matches(TagMask::WITHER, TagMask::NONE)
+            }
+            TargetSel::Minion if self == Self::OnKillChance => {
+                req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
             }
             TargetSel::Minion => matches!(
                 self,
