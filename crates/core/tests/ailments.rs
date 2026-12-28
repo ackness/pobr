@@ -55,6 +55,57 @@ fn weapon_build(phys: f64, stats: &[(&str, f64)]) -> BuildSpec {
 }
 
 #[test]
+fn cold_ailments_use_distinct_damage_pools_and_only_one_copy_per_type() {
+    let physical = (
+        "physical_damage_from_hits_also_contributes_to_chill_and_freeze",
+        1.,
+    );
+    let all = ("all_damage_can_chill", 1.);
+    let dagger = ("unique_dagger_freeze_duration_+%_final", -40.);
+    for (stats, chill, freeze) in [
+        (vec![], 100., 100.),
+        (vec![physical], 200., 200.),
+        (vec![physical, all], 500., 200.),
+        (
+            vec![physical, all, ("chaos_damage_can_freeze", 1.)],
+            500.,
+            300.,
+        ),
+    ] {
+        let b = spell_build(&DamageType::ALL, 100., &stats);
+        let b = with_mods(
+            b,
+            "dagger",
+            &[
+                dagger,
+                ("freeze_duration_+%", 50.),
+                ("hit_damage_immobilisation_multiplier_+%", 20.),
+            ],
+        );
+        let r = eval_build(b, &[MainHandAvgHit, FreezeBuildup, FreezeDuration]);
+        assert_complete(&r);
+        approx(r.metrics[&MainHandAvgHit], 500.);
+        approx(r.metrics[&FreezeDuration], 4. * 1.5 * 0.6);
+        approx(r.metrics[&FreezeBuildup], freeze * 1.2);
+        approx(r.skill_use["freeze_buildup_hit"], freeze * 1.2);
+        approx(r.skill_use["chill_magnitude_hit"], chill);
+    }
+
+    let b = weapon_build(100., &[physical, ("never_freeze", 1.)]);
+    let r = eval_all(b);
+    approx(r.skill_use["chill_magnitude_hit"], 100.);
+    assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+    let b = spell_build(
+        &DamageType::ALL,
+        100.,
+        &[all, ("cannot_inflict_elemental_ailments", 1.)],
+    );
+    let r = eval_all(b);
+    assert!(!r.skill_use.contains_key("chill_magnitude_hit"));
+    assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+}
+
+#[test]
 fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     use pobr_core::ConditionKey::*;
     let mut b = spell_build(

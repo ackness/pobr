@@ -104,6 +104,38 @@ impl super::ModView<'_> {
         amount / self.mult(K::EnemyThreshold, threshold).max(0.01)
     }
 
+    pub(super) fn freeze_duration(self, ctx: TagMask) -> f64 {
+        let tags = ctx | TagMask::FREEZE | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT;
+        self.snap.constants.freeze_duration
+            * self.mult(ModKey::AilmentDuration, tags)
+            * self.snap.debuff_duration
+    }
+
+    /// Chill uses damage as an input to magnitude. Immobilisation bonuses only scale Freeze.
+    pub(super) fn cold_ailments(
+        self,
+        ctx: TagMask,
+        hit: [f64; 5],
+        prefix: &str,
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        use TagMask as T;
+        let chill = self.contribution(ctx, T::CHILL, hit);
+        if chill > 0. && !self.flag(FlagId::CannotBuild, ctx | T::CHILL) {
+            row.insert(
+                format!("{prefix}chill_magnitude_hit"),
+                chill * self.mult(ModKey::ChillDamage, ctx | T::CHILL),
+            );
+        }
+        let freeze = self.contribution(ctx, T::FREEZE, hit);
+        if freeze > 0. {
+            let amount = freeze * self.buildup(ctx, T::FREEZE) / 100.;
+            if amount > 0. {
+                row.insert(format!("{prefix}freeze_buildup_hit"), amount);
+            }
+        }
+    }
+
     /// Damage eligible for buildup before the enemy threshold, not an applied state.
     pub(super) fn controls(
         self,
@@ -114,6 +146,9 @@ impl super::ModView<'_> {
     ) -> TagMask {
         use TagMask as T;
         let c = &self.snap.constants;
+        if allow_elemental {
+            self.cold_ailments(ctx, hit, "", row);
+        }
         let stun = self.mult(ModKey::AilmentDuration, ctx | T::STUN);
         if stun != 1. {
             row.insert("stun_duration_mult".into(), 100. * stun);
@@ -283,7 +318,7 @@ pub(super) fn compute_ailments_dot(
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
     let control = |tag| skill_ctx | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT | tag;
     let shock_duration = duration(c.base_shock_duration, control(TagMask::SHOCK));
-    let freeze_duration = duration(c.freeze_duration, control(TagMask::FREEZE));
+    let freeze_duration = p.freeze_duration(skill_ctx);
     let chill_duration = duration(c.base_chill_duration, control(TagMask::CHILL));
     if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);

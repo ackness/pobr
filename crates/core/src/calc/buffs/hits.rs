@@ -198,6 +198,13 @@ impl BuffInput {
                 sources = p.controls(tags, eligible, !self.local.no_elemental_ailments, row);
                 let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
                 let allowed = f64::from(!self.local.no_elemental_ailments);
+                if affects(K::AilmentDuration, T::FREEZE) {
+                    let can_freeze = !p.flag(crate::FlagId::CannotFreeze, tags);
+                    row.insert(
+                        "freeze_duration_seconds".into(),
+                        allowed * f64::from(can_freeze) * p.freeze_duration(tags),
+                    );
+                }
                 if affects(K::Buildup, T::FREEZE) || own.flag(crate::FlagId::CannotFreeze, tags) {
                     row.insert(
                         "freeze_buildup".into(),

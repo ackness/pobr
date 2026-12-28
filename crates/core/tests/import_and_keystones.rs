@@ -3710,7 +3710,7 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
     };
     b.scenario.enemy_resists[2] = 20.;
     b.scenario.enemy_evasion = Some(1_000_000.);
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, FreezeBuildup]);
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, FreezeBuildup, FreezeDuration]);
     let first = run(b.clone());
     b.active_buff_supports = buff_links(&[
         (ice, "SupportAddedChaosDamagePlayer"),
@@ -3719,6 +3719,7 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
         (storm, "SupportAddedColdDamagePlayer"),
         (storm, "SupportElectrocutePlayer"),
         (frost, "SupportAddedColdDamagePlayer"),
+        (frost, "SupportLastingFrostPlayer"),
     ]);
     let r = run(b.clone());
     assert_complete(&r);
@@ -3737,6 +3738,8 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
             (ice, hit, 7.5 * 2.86 * 1.2 * 0.8),
             (storm, hit, 7.5 * 1.22 * (0.5 + 0.25 * 0.8)),
             (frost, hit, 205. * 1.25 * 0.8),
+            (frost, "freeze_buildup_hit", 205. * 1.25 * 3.),
+            (frost, "freeze_duration_seconds", 6.),
             (frost, "time_to_max_stacks_seconds", 6. * 0.725),
             (storm, "storm_hits", 5.),
             (storm, "electrocute_buildup_hit", 7.5 * 1.22 * 0.5),
@@ -3749,6 +3752,8 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
     );
     approx(r.buff_stats[frost]["freeze_buildup"], 300.);
     approx(r.buff_stats[ice]["freeze_buildup"], 0.);
+    assert!(!r.buff_stats[ice].contains_key("freeze_buildup_hit"));
+    approx(r.metrics[&FreezeDuration], 4.);
 }
 
 #[test]

@@ -18,6 +18,14 @@ pub(super) struct DamageTaken {
     retries: Vec<Roll>,
 }
 
+pub(super) fn crit_factor(average: bool, chance: f64, multiplier: f64) -> f64 {
+    if average {
+        1. + chance * (multiplier - 1.)
+    } else {
+        1.
+    }
+}
+
 impl DamageTaken {
     pub(super) fn new(chance: f64, mult: f64, loss: f64, average: bool) -> (Self, f64, f64) {
         let roll = |weight, critical| Roll {
@@ -102,10 +110,12 @@ impl super::ModView<'_> {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
             T::LIFE | T::MANA | T::ES => T::PHYS,
-            T::FREEZE | T::IGNITE | T::SHOCK if self.snap.pinnacle > 0. => {
+            T::FREEZE | T::IGNITE | T::SHOCK
+                if self.snap.pinnacle > 0. && !ctx.matches(T::MINION, T::NONE) =>
+            {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::FREEZE => T::COLD,
+            T::FREEZE | T::CHILL => T::COLD,
             T::SHOCK => T::LIGHTNING,
             T::ELECTROCUTE if self.snap.rod > 0. => T::LIGHTNING,
             T::IGNITE => T::FIRE,

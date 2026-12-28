@@ -324,15 +324,19 @@ fn local_mod(
             (K::Flag(F::Contributes | F::StunToPin | F::CannotBuild), M::Flag)
                 if value == 1.
                     && (*key == K::Flag(F::StunToPin)
-                        || (*req & (TagMask::PIN | TagMask::ELECTROCUTE)) != TagMask::NONE) => {}
+                        || (*req
+                            & (TagMask::PIN
+                                | TagMask::ELECTROCUTE
+                                | TagMask::CHILL
+                                | TagMask::FREEZE))
+                            != TagMask::NONE) => {}
             (K::PhysicalLeech | K::HitLeech, M::Base)
                 if (ctx | TagMask::LIFE | TagMask::MANA).matches(*req, *exc) => {}
             (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag)
                 if value == 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE) => {}
-            (K::AilmentEffect, M::Inc | M::More) if *req == TagMask::CHILL => {}
-            (K::Buildup, M::Inc | M::More) if *req == TagMask::FREEZE => {}
+            (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) if *req == TagMask::CHILL => {}
             (K::Buildup | K::AilmentDuration, M::Inc | M::More)
-                if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE) => {}
+                if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
             (K::Damage | K::HitDamage, M::Inc | M::More)
             | (K::DamageMax, M::More)
             | (K::Penetration, M::Base)

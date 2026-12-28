@@ -255,7 +255,7 @@ With critical averaging enabled, each hit uses the magnitude modifiers for its o
 
 Bleeding on monsters lasts eight seconds by default and deals 30% of the physical hit per second before mitigation. Check **Enemy moving** or **Bleed aggravated** to double it. The two conditions do not stack. An on-hit chance to aggravate an older bleed is separate from the chance to aggravate a new bleed on application.
 
-Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. A Pin or Electrocution bonus needs a hit with eligible damage. The breakdown shows the damage used for buildup, not an automatic control effect. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
+Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. A Pin or Electrocution bonus needs a hit with eligible damage. The breakdown separates hit damage contributing to Freeze buildup from damage contributing to Chill magnitude, including the selected minion’s hit. Neither value assumes the target is already affected. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
 
 **Withered stacks** increase damage taken over time, up to 10 stacks. Withering Disintegration also raises chaos hit damage taken and prevents your own damage over time. Your minions keep their own restrictions.
 

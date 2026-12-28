@@ -747,7 +747,7 @@ pub(crate) fn evaluate_pipeline(
         rates.damage_per_second(build, dmg) / rates.hit_rate.unwrap_or(rates.combined_aps).max(1e-9)
     });
     let player = actors.mods.view(TargetSel::Player, &snap);
-    let main = player.controls(ctx, average, true, &mut skill_use);
+    let main = player.controls(ctx, average, build.can_hit(), &mut skill_use);
     // A buildup bonus cannot enable a damage type by itself. A link needs its own hit.
     for (_, flags, _, effect) in &resolved.effects {
         if let EffectOp::Mod {
@@ -1900,11 +1900,7 @@ fn resolve_5elem_hit(
     let average = build.scenario.apply_crit_average;
     let (mut dealt, crit_chance, crit_mult) =
         hit::DamageTaken::new(pre_crit, crit_mult, loss, average);
-    let crit_factor = if average {
-        1. + crit_chance * (crit_mult - 1.)
-    } else {
-        1.
-    };
+    let crit_factor = hit::crit_factor(average, crit_chance, crit_mult);
     let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();

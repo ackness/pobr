@@ -220,6 +220,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_bleeding_effect_+%_final", K::AilmentEffect, MORE, TM::BLEED),
         ("active_skill_poison_effect_+%_final", K::AilmentEffect, MORE, TM::POISON),
         ("active_skill_chill_effect_+%_final", K::AilmentEffect, MORE, TM::CHILL),
+        ("active_skill_chill_as_though_damage_+%_final", K::ChillDamage, MORE, TM::CHILL),
         ("active_skill_shock_effect_+%_final", K::AilmentEffect, MORE, TM::SHOCK),
         ("active_skill_ignite_duration_+%_final", K::AilmentDuration, MORE, TM::IGNITE),
         ("active_skill_electrocute_duration_+%_final", K::AilmentDuration, MORE, TM::ELECTROCUTE),
@@ -444,6 +445,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     let flags = [
         ("support_pin_physical_damage_can_pin", F::Contributes, TM::PHYS | TM::PIN),
         ("base_chaos_damage_can_ignite", F::Contributes, TM::CHAOS | TM::IGNITE),
+        ("all_damage_can_chill", F::Contributes, TM::CHILL),
         ("all_attack_damage_can_electrocute", F::Contributes, TM::ELECTROCUTE | TM::ATTACK),
         ("all_projectile_damage_can_pin", F::Contributes, TM::PIN | TM::PROJECTILE),
         ("all_spell_damage_can_pin", F::Contributes, TM::PIN | TM::SPELL),
@@ -484,15 +486,16 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         "cannot_inflict_elemental_ailments",
         "active_skill_never_freeze_shock_ignite",
     ] {
-        reg.register_single(
-            id,
-            vec![
-                mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE, vec![]),
-                mflag(T::SupportedSkill, F::CannotShock, TM::NONE, vec![]),
-                mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![]),
-                mflag(T::SupportedSkill, F::CannotBuild, TM::ELECTROCUTE, vec![]),
-            ],
-        )?;
+        let mut flags = vec![
+            mflag(T::SupportedSkill, F::CannotIgnite, TM::NONE, vec![]),
+            mflag(T::SupportedSkill, F::CannotShock, TM::NONE, vec![]),
+            mflag(T::SupportedSkill, F::CannotFreeze, TM::NONE, vec![]),
+            mflag(T::SupportedSkill, F::CannotBuild, TM::ELECTROCUTE, vec![]),
+        ];
+        if id == "cannot_inflict_elemental_ailments" {
+            flags.push(mflag(T::SupportedSkill, F::CannotBuild, TM::CHILL, vec![]));
+        }
+        reg.register_single(id, flags)?;
     }
     Ok(())
 }

@@ -1117,6 +1117,7 @@ pub enum ModKey {
     ManaCostRefund,
     SelfHitFromManaCost,
     Buildup,
+    ChillDamage,
     EnemyThreshold,
     ArmourBreakAmount,
     BrokenArmourEffect,
@@ -1203,6 +1204,9 @@ impl ModKey {
                     .iter()
                     .any(|&(_, key, (m, _), tag, _)| (self, mode, req) == (key, m, tag))
             }
+            TargetSel::Minion if matches!(self, Self::Flag(FlagId::Contributes)) => {
+                req.0 & (TagMask::FREEZE.0 | TagMask::CHILL.0) != 0
+            }
             TargetSel::Minion => matches!(
                 self,
                 Self::Damage
@@ -1222,6 +1226,7 @@ impl ModKey {
                     | Self::AilmentChance
                     | Self::AilmentEffect
                     | Self::Buildup
+                    | Self::ChillDamage
                     | Self::ArmourBreakAmount
                     | Self::SlowPotency
                     | Self::CooldownRecovery
@@ -1232,6 +1237,7 @@ impl ModKey {
                     | Self::RageRegen
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
+                            | FlagId::CannotFreeze
                             | FlagId::GrantUnholyMight
                             | FlagId::DealNoChaosDamage
                             | FlagId::CannotCrit

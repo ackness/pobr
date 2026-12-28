@@ -251,6 +251,35 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
 }
 
 #[test]
+fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = monster("WaterDjinn", 20, 2);
+    b.skill_level = Some(level_20("SummonWaterDjinnPlayer"));
+    let run = |b| eval_pack(&pack, b, &[MinionAvgHit, MainHandAvgHit]);
+    let base = run(b.clone());
+    let cold = base.metrics[&MinionAvgHit];
+    assert!(cold > 0.);
+    approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
+    approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
+
+    b.linked_supports.push("SupportTulsStillnessPlayer".into());
+    b.scenario.enemy_resists[4] = 50.;
+    let r = run(b);
+    // The summon also has unrelated utility stats. Every modifier on this link must execute.
+    assert_eq!(r.coverage_gate.unsupported, base.coverage_gate.unsupported);
+    assert!(
+        !r.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "active_skill_chill_as_though_damage_+%_final")
+    );
+    approx(r.metrics[&MinionAvgHit], cold * 1.2);
+    approx(r.skill_use["minion_chill_magnitude_hit"], cold * 3.);
+    approx(r.skill_use["minion_freeze_buildup_hit"], cold * 1.4 * 3.);
+    approx(r.metrics[&MainHandAvgHit], 0.);
+}
+
+#[test]
 fn revival_uses_a_native_grant_and_an_explicit_roster_condition() {
     let Some(pack) = load_pack() else { return };
     let conditional = "minion_resummon_speed_+%_if_all_active_minions_are_companions";

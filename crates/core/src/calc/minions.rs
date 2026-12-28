@@ -264,6 +264,9 @@ pub(super) fn evaluate_minion(
     let post_dmgs = mv.conversions(base_ctx, true).map_or(base_dmgs, |table| {
         super::hit::apply_conversion_and_gain(base_dmgs, &table)
     });
+    let mut damaging_hit = [0.; 5];
+    let critical =
+        super::hit::crit_factor(build.scenario.apply_crit_average, crit_chance, crit_mult);
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);
         let base = post_dmgs[dt.idx()];
@@ -279,6 +282,7 @@ pub(super) fn evaluate_minion(
         }
         let amount =
             base * mv.mult(ModKey::Damage, ctx) * order.filter(|_| pack).map_or(1., |o| o.damage);
+        damaging_hit[dt.idx()] = amount * critical;
         if no_mit {
             dealt.settle(dt, ev, ctx, |m, _| amount * m);
         } else if dt == DamageType::Physical {
@@ -296,6 +300,7 @@ pub(super) fn evaluate_minion(
         }
     }
     let avg_hit = dealt.expected(|v| v.iter().sum());
+    mv.cold_ailments(base_ctx, damaging_hit, "minion_", report);
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
     if aps > 0.0

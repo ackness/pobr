@@ -347,6 +347,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
     }
     reg.register_single("ignite_shock_chill_duration_+%", [TM::IGNITE,TM::SHOCK,TM::CHILL]
         .map(|tag| m(T::Player,K::AilmentDuration,M::Inc,U::PercentPoints,tag)).into())?;
+    reg.register_single("physical_damage_from_hits_also_contributes_to_chill_and_freeze", [TM::CHILL, TM::FREEZE]
+        .map(|kind| mflag(T::Player, F::Contributes, kind | TM::PHYS, vec![])).into())?;
     reg_all(reg, T::Player, &[
         ("damage_+%", K::Damage, INC, TM::NONE),
         ("elemental_damage_with_attack_skills_+%", K::Damage, INC, TM::ATTACK | TM::ELEM),
@@ -380,6 +382,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("bleed_on_hit_with_attacks_%", K::AilmentChance, PERCENT, TM::ATTACK | TM::BLEED),
         ("base_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::POISON),
         ("hit_damage_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),
+        ("unique_dagger_freeze_duration_+%_final", K::AilmentDuration, MORE, TM::FREEZE),
         ("ailment_effect_+%", K::AilmentEffect, INC, TM::AILMENT),
         ("base_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT),
         ("base_bleeding_effect_+%", K::AilmentEffect, INC, TM::BLEED),
