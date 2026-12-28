@@ -13,7 +13,7 @@
 | Linux | [x86_64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-unknown-linux-musl.tar.gz) | [aarch64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-unknown-linux-musl.tar.gz) |
 | macOS | [Intel](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-apple-darwin.tar.gz) | [Apple silicon](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-apple-darwin.tar.gz) |
 
-Windows 用户可在 WSL 2 中运行对应的 Linux 版本。`v0.2.0-rc.1` 候选版仍提供 macOS 双架构下载；后续预编译版本仅面向 Linux。
+Windows 用户可在 WSL 2 中运行对应的 Linux 版本。`v0.2.0-rc.1` 候选版仍提供 macOS 双架构下载。后续预编译版本仅面向 Linux。
 
 <details>
 <summary>复制命令，自动识别平台、下载并校验</summary>
@@ -57,7 +57,7 @@ Windows 用户可在 WSL 2 中运行对应的 Linux 版本。`v0.2.0-rc.1` 候�
 
 ### 算一次电弧伤害
 
-把[电弧女巫示例](docs/examples/arc.txt)的原始文本另存为程序旁的 `arc.txt`，在解压目录运行：
+把[电弧女巫示例](docs/examples/arc.txt)的原始文本另存为程序旁的 `arc.txt`，在解压目录运行以下命令。
 
 ```sh
 export POBR_PACK="$PWD/game-pack.json"

@@ -29,7 +29,7 @@ The archive digest identifies the full delivery. The projection digest in `facts
 ## Review a new revision
 
 1. Inspect the [published release](https://github.com/ackness/pobr-data/releases), its input locks and checksum list. Use a newer patch or a higher revision on the same patch. Never repoint a released tag.
-2. On a review branch, run `mise run data:adopt -- data/1.0.1.2.2-1` (replacing the tag with the target revision). This downloads and validates the candidate before updating the lock; repeating the current tag only re-verifies the existing pin.
+2. On a review branch, run `mise run data:adopt -- data/1.0.1.2.2-1` (replacing the tag with the target revision). This downloads and validates the candidate before updating the lock. Repeating the current tag only re-verifies the existing pin.
 3. Review the lock diff. For a schema change, also update the exact model revision in Cargo, the lockfile, installer checks and affected readers. A text-only update can keep the same model.
 4. Run `mise run check`. Compare the previous and proposed packs on the same builds. Check numeric results, coverage, translated clipboard lines and workspace restoration. Keep real builds and reports private.
 5. Merge the reviewed change through the usual PR gate. The application [release process](../RELEASING.md) controls production deployment separately.

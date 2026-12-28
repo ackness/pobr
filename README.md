@@ -13,7 +13,7 @@
 | Linux | [x86_64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-unknown-linux-musl.tar.gz) | [aarch64](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-unknown-linux-musl.tar.gz) |
 | macOS | [Intel](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-x86_64-apple-darwin.tar.gz) | [Apple silicon](https://github.com/ackness/pobr/releases/download/v0.2.0-rc.1/pobr-v0.2.0-rc.1-aarch64-apple-darwin.tar.gz) |
 
-On Windows, run a Linux build in WSL 2. `v0.2.0-rc.1` includes both macOS binaries; future prebuilt releases target Linux only.
+On Windows, run a Linux build in WSL 2. `v0.2.0-rc.1` includes both macOS binaries. Future prebuilt releases target Linux only.
 
 <details>
 <summary>Download and verify both files from your terminal</summary>
@@ -57,7 +57,7 @@ Look for `status: ok` and the patch number, then run `cd pobr-rc`.
 
 ### Calculate your first build
 
-Save the raw [Arc Witch example](docs/examples/arc.txt) as `arc.txt` next to the executable, then run:
+Save the raw [Arc Witch example](docs/examples/arc.txt) as `arc.txt` next to the executable. Run these commands in the same directory.
 
 ```sh
 export POBR_PACK="$PWD/game-pack.json"
