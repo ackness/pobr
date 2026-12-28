@@ -458,12 +458,17 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         assert_eq!(r.skill_use.get("aggravate_on_hit_pct"), chance);
     }
 
-    let mut b2p_slow = weapon_build(
-        1000.0,
-        &[
-            ("bleed_on_hit_with_attacks_%", 60.0),
-            ("base_bleed_chance_is_poison_chance_instead", 1.0),
-        ],
+    let bleed_from_poison = ("base_bleed_chance_is_poison_chance_instead", 1.);
+    let poison_from_bleed = ("base_poison_chance_is_bleed_chance_instead", 1.);
+    let original = weapon_build(
+        1000.,
+        &[("bleed_on_hit_with_attacks_%", 60.), bleed_from_poison],
+    );
+    let mut b2p_slow = with_mods(original.clone(), "swap", &[poison_from_bleed]);
+    // With only the first replacement, both use the original zero poison chance.
+    assert_values(
+        original,
+        [(BleedChance, 0., 1e-6), (PoisonChance, 0., 1e-6)],
     );
     // At 1.0 APS over 4s duration, 60% chance sustains min(2.4, 1.0) = 1.0 stack (200 DPS).
     let b2p_fast = eval_all(b2p_slow.clone()).metrics;
@@ -474,6 +479,27 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
     // At 0.25 APS (1 hit per 4s poison duration), 60% chance sustains 0.60 stacks (120 DPS).
     b2p_slow.weapons[0].base_aps = 0.25;
     approx(eval_all(b2p_slow).metrics[&PoisonDps], 120.0);
+
+    // Each destination reads its source's original base, including local weapon chance.
+    let mut base = weapon_build(100., &[("base_chance_to_poison_on_hit_%", 20.)]);
+    base.packets.push(common::item_pkt(
+        "weapon",
+        pobr_core::SlotKind::WeaponMain,
+        &[("local_chance_to_bleed_on_hit_%", 60., true)],
+    ));
+    for (stat, bleed, poison) in [(bleed_from_poison, 0.2, 0.2), (poison_from_bleed, 0.6, 0.6)] {
+        let r = eval_all(with_mods(base.clone(), "replace", &[stat]));
+        approx(r.metrics[&BleedChance], bleed);
+        approx(r.metrics[&PoisonChance], poison);
+    }
+    let Some(pack) = load_pack() else { return };
+    base.weapons[0].base_aps = 0.25;
+    base.skill_level = Some(level_20("GasArrowPlayer"));
+    common::link_main_support(&mut base, "SupportMaladyPlayer");
+    let r = checked(eval_pack(&pack, base, ALL_METRICS));
+    approx(r.metrics[&BleedChance], 0.2);
+    approx(r.metrics[&PoisonChance], 0.6);
+    approx(r.metrics[&PoisonDps], 94. * 0.2 * 0.6);
 }
 
 #[test]

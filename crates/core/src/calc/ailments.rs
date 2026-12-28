@@ -293,33 +293,26 @@ pub(super) fn compute_ailments_dot(
     let ign_m = ignite[0];
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
     let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
-    let (bleed_base, bleed_inc, bleed_more) =
-        ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
+    let bleed_terms = ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
+    let poison_terms = ch3(psn_ctx);
     let chance = |v: f64| v.min(100.) / 100.;
-    let raw_poison = chance(buildup(0., None, 0., ch3(psn_ctx)));
     let flag = |f| p.flag(f, skill_ctx);
-    let [b2p, p2b, psn_crit, no_elem, no_chaos] = [
-        FlagId::BleedBecomesPoison,
-        FlagId::PoisonBecomesBleed,
-        FlagId::PoisonOnCrit,
-        FlagId::DealNoElementalDamage,
-        FlagId::DealNoChaosDamage,
-    ]
-    .map(flag);
-    let eff_bp = |local_bld: f64| {
-        let rb = chance(buildup(
-            0.,
-            None,
-            0.,
-            (bleed_base + local_bld, bleed_inc, bleed_more),
-        ));
-        match (b2p, p2b) {
-            (true, false) => (0.0, (raw_poison + rb).clamp(0.0, 1.0)),
-            (false, true) => ((rb + raw_poison).clamp(0.0, 1.0), 0.0),
-            _ => (rb, raw_poison),
-        }
+    let bleed_from_poison = flag(FlagId::BleedBecomesPoison);
+    let poison_from_bleed = flag(FlagId::PoisonBecomesBleed);
+    let psn_crit = flag(FlagId::PoisonOnCrit);
+    let no_elem = flag(FlagId::DealNoElementalDamage);
+    let no_chaos = flag(FlagId::DealNoChaosDamage);
+    // Both replacements read the original bases. Increases and limits stay with the destination.
+    let ailment_chances = |local: f64| {
+        let bleed = bleed_terms.0 + local;
+        let poison = poison_terms.0;
+        let apply = |base, (_, inc, more)| chance(buildup(0., None, 0., (base, inc, more)));
+        (
+            apply(if bleed_from_poison { poison } else { bleed }, bleed_terms),
+            apply(if poison_from_bleed { bleed } else { poison }, poison_terms),
+        )
     };
-    let (mut eff_bleed_ch, mut eff_poison_ch) = eff_bp(0.0);
+    let (mut eff_bleed_ch, mut eff_poison_ch) = ailment_chances(0.);
     let (cannot_ignite, cannot_bleed, cannot_shock) = (
         flag(FlagId::CannotIgnite) || no_elem,
         !build.can_hit() || flag(FlagId::CannotBleed),
@@ -459,7 +452,7 @@ pub(super) fn compute_ailments_dot(
                 );
             }
         }
-        let (hb_ch, hp_base) = eff_bp(h.local_bleed_chance);
+        let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
         let bld_hit = h.hit.damaging_hit[0];
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
