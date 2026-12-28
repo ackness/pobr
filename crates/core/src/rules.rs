@@ -745,6 +745,7 @@ pub enum FlagId {
     PoisonUsesSkillDuration,
     ReflectPoison,
     LuckyDamage,
+    LuckyDeflect,
     CullingStrike,
     IgnoreEnemyRes,
     EnemyNoResistance,

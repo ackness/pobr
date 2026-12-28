@@ -3589,10 +3589,16 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
     assert_no_unsupported_stat(&r, "trigger_rate");
     for (id, factor) in [
         ("MetaCastOnCritPlayer", 0.8),
-        ("MetaSpellslingerPlayer", 1.5),
+        ("MetaSpellslingerPlayer", 1.5 * 1.23),
     ] {
         let mut b = load(id, "");
         add_stat(&mut b, "passive", "damage_+%_with_invocated_spells", 50.);
+        add_stat(
+            &mut b,
+            "abyss",
+            "abyss_mod_damage_+%_final_with_invocated_spells",
+            23.,
+        );
         set_var(&mut b, ScenarioVar::TriggerRate, 2.);
         let r = run(b);
         approx(r.metrics[&CombinedAps], 2.);

@@ -211,6 +211,12 @@ fn convert(target: T, req: TM, from: D, to: D) -> EffectOp {
 
 fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
+        "non_skill_base_elemental_damage_%_to_convert_to_chaos",
+        ELEMENTS
+            .map(|from| convert(T::Player, TM::NONE, from, D::Chaos))
+            .into(),
+    )?;
+    reg.register_single(
         "non_skill_physical_damage_%_to_convert_to_fire_with_bear_skills",
         vec![convert(T::Player, TM::BEAR, D::Physical, D::Fire)],
     )?;

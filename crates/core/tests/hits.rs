@@ -284,6 +284,87 @@ fn skill_then_global_conversion_uses_phase_inputs_and_never_loops() {
         ],
     );
     assert_hit(over, 100.0);
+
+    // Half the physical pool moves in the skill phase. Each element then contributes
+    // to chaos once, while the remaining physical and original chaos stay put.
+    let elemental = BuildSpec {
+        spell_base: Some(spell(&DamageType::ALL, 100.)),
+        ..passive_build(
+            "elemental",
+            &[
+                (SKILL_PHYS_TO_FIRE, 50.),
+                (
+                    "non_skill_base_elemental_damage_%_to_convert_to_chaos",
+                    100.,
+                ),
+                ("elemental_damage_+%", 300.),
+                ("chaos_damage_+%", 100.),
+            ],
+        )
+    };
+    assert_hit(elemental, 50. + 450. * 2.);
+}
+
+#[test]
+fn conditional_hit_modifiers_follow_the_target_and_striking_hand() {
+    let mut b = BuildSpec {
+        weapons: vec![weapon(WeaponMain, 100., 400.)],
+        ..passive_build(
+            "stun",
+            &[
+                ("damage_with_hits_is_lucky_vs_heavy_stunned_enemies", 1.),
+                ("titan_damage_+%_final_against_heavy_stunned_enemies", 25.),
+            ],
+        )
+    };
+    b.scenario.conditions.insert(ConditionKey::EnemyStunned);
+    assert_hit(b.clone(), 250.);
+    b.scenario
+        .conditions
+        .insert(ConditionKey::EnemyHeavyStunned);
+    assert_hit(b, 300. * 1.25);
+
+    let mut dual = physical_with(
+        100.,
+        "ice",
+        &[(
+            "active_skill_base_physical_damage_%_to_convert_to_cold",
+            100.,
+        )],
+    );
+    dual.weapons.push(weapon(WeaponOff, 100., 100.));
+    dual.packets.push(local_off_hand(
+        "frost",
+        "local_cold_penetration_%_vs_frozen_enemies",
+        50.,
+    ));
+    dual.scenario.enemy_resists[DamageType::Cold.idx()] = 60.;
+    assert_metrics(dual.clone(), [(MainHandAvgHit, 40.), (OffHandAvgHit, 40.)]);
+    dual.scenario.conditions.insert(ConditionKey::EnemyFrozen);
+    assert_metrics(dual, [(MainHandAvgHit, 40.), (OffHandAvgHit, 90.)]);
+}
+
+#[test]
+fn low_life_rerolls_deflection_only_for_average_mitigation() {
+    let mut b = BuildSpec {
+        base_evasion: 4000.,
+        ..passive_build(
+            "deflect",
+            &[
+                ("base_deflection_rating_%_of_evasion_rating", 100.),
+                ("deflect_chance_is_lucky_while_on_low_life", 1.),
+            ],
+        )
+    };
+    b.scenario.enemy_accuracy = Some(1000.);
+    b.scenario.enemy_hit_damage = Some([500.; 5]);
+    let metrics = [Ehp, FireMaxHit];
+    let full = complete_metrics(eval_build(b.clone(), &metrics));
+    b.scenario.conditions.insert(ConditionKey::OnLowLife);
+    let low = complete_metrics(eval_build(b, &metrics));
+    // 50% -> 75% chance to deflect 40% of the incoming damage.
+    approx(low[&Ehp], full[&Ehp] * 0.8 / 0.7);
+    approx(low[&FireMaxHit], full[&FireMaxHit]);
 }
 
 #[test]

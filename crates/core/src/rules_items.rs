@@ -328,7 +328,10 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_life_gain_per_target", K::GainOnHit, FLAT, TM::ATTACK | TM::LIFE),
         ("local_weapon_daze_chance_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::DAZE),
     ])?;
-    reg.register_single("local_display_socketed_gems_damage_+%_final_while_on_low_life", vec![mc(T::SelfItem, K::Unmodeled, M::More, U::PercentPoints, TM::NONE, C::OnLowLife)])
+    reg_conditions(reg, T::SelfItem, &[
+        ("local_cold_penetration_%_vs_frozen_enemies", K::Penetration, PERCENT, TM::COLD, C::EnemyFrozen),
+        ("local_display_socketed_gems_damage_+%_final_while_on_low_life", K::Unmodeled, MORE, TM::NONE, C::OnLowLife),
+    ])
 }
 
 #[rustfmt::skip]
@@ -351,6 +354,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("staff_mod_all_spell_damage_+%_final", K::Damage, MORE, TM::SPELL),
         ("wand_mod_all_spell_damage_+%_final", K::Damage, MORE, TM::SPELL),
         ("foci_mod_all_spell_damage_+%_final", K::Damage, MORE, TM::SPELL),
+        ("abyss_mod_damage_+%_final_with_invocated_spells", K::Damage, MORE, TM::SPELL | TM::INVOCATION),
         ("attack_speed_+%", K::Speed, INC, TM::ATTACK),
         ("critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
         ("additional_base_critical_strike_chance", K::BaseCritChance, PERMYRIAD, TM::NONE),
@@ -818,6 +822,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("charm_create_consecrated_ground_when_used", K::Flag(F::ConsecratedGround), FLAG, TM::NONE, C::CharmActive),
         ("hits_ignore_elemental_resistances_vs_frozen_enemies", K::Flag(F::IgnorePositiveElemRes), FLAG, TM::ELEM, C::EnemyFrozen),
         ("lightning_damage_is_lucky_against_electrocuted_enemies", K::Flag(F::LuckyDamage), FLAG, TM::LIGHTNING, C::EnemyElectrocuted),
+        ("deflect_chance_is_lucky_while_on_low_life", K::Flag(F::LuckyDeflect), FLAG, TM::NONE, C::OnLowLife),
         ("recover_life_%_on_enemy_death_in_presence", K::LifeOnKillPct, PERCENT, TM::LIFE, C::EnemyInPresence),
         ("recover_mana_%_on_enemy_death_in_presence", K::ManaOnKillPct, PERCENT, TM::MANA, C::EnemyInPresence),
         ("enemies_in_presence_elemental_damage_resisted_by_lowest_elemental_resistance", K::Flag(F::EnemyLowestElemRes), FLAG, TM::NONE, C::EnemyInPresence),

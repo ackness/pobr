@@ -476,6 +476,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("stone_skin_grants_stun_threshold_+%_final", K::StunThreshold, MORE, TM::NONE, C::HasStoneSkin),
         ("defend_with_%_armour_while_on_low_life", K::ArmourDefendPct, (M::Override, U::PercentPoints), TM::NONE, C::OnLowLife),
         ("passive_tree_mace_damage_+%_final_vs_heavy_stunned_enemies", K::Damage, MORE, TM::MACE, C::EnemyHeavyStunned),
+        ("titan_damage_+%_final_against_heavy_stunned_enemies", K::Damage, MORE, TM::NONE, C::EnemyHeavyStunned),
+        ("damage_with_hits_is_lucky_vs_heavy_stunned_enemies", K::Flag(F::LuckyDamage), FLAG, TM::NONE, C::EnemyHeavyStunned),
         ("life_flask_recovery_amount_%_to_recover_instantly_while_on_low_life", K::FlaskInstantPct, PERCENT, TM::FLASK | TM::LIFE, C::OnLowLife),
         ("immune_to_shock_while_archon", K::SelfImmunity, FLAT, TM::SHOCK, C::ArchonActive),
         ("immune_to_freeze_chill_while_archon", K::SelfImmunity, FLAT, TM::CHILL | TM::FREEZE, C::ArchonActive),

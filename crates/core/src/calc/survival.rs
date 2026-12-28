@@ -734,8 +734,6 @@ pub(super) fn evaluate_survival(
     let deflect_rating = evasion * deflect_ev_pct / 100.0 + armour * deflect_arm_pct / 100.0;
     let deflect_red = (0.40 + v.eval(K::DeflectedDamagePct, none, 0.0) / 100.0).clamp(0.0, 0.90);
     let block_dmg_taken = (v.eval(K::BlockDamageTakenPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
-    snap.block_chance = block_chance;
-    snap.lightning_resist = raw_lit_res;
     let deflect_mult = eff_enemy_acc
         .filter(|a| deflect_rating > 0.0 && a.is_finite() && *a >= 0.0)
         .map_or(1.0, |acc| {
@@ -744,8 +742,15 @@ pub(super) fn evaluate_survival(
             } else {
                 (deflect_rating / (deflect_rating + 4.0 * acc)).clamp(0.0, 1.0)
             };
-            1.0 - p * deflect_red
+            let chance = if v.flag(F::LuckyDeflect, none) {
+                1. - (1. - p).powi(2)
+            } else {
+                p
+            };
+            1.0 - chance * deflect_red
         });
+    snap.block_chance = block_chance;
+    snap.lightning_resist = raw_lit_res;
     let hit = build.scenario.enemy_hit().map(|dmg| {
         let incoming = incoming(dmg);
         let (mut nc, mut ch) = split_hit(incoming, 1.);
