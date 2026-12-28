@@ -115,19 +115,29 @@ impl super::ModView<'_> {
         row: &mut BTreeMap<String, f64>,
     ) {
         use TagMask as T;
-        let chill = self.contribution(ctx, T::CHILL, hit);
-        if chill > 0. && !self.flag(FlagId::CannotBuild, ctx | T::CHILL) {
-            row.insert(
-                format!("{prefix}chill_magnitude_hit"),
-                chill * self.mult(ModKey::ChillDamage, ctx | T::CHILL),
-            );
-        }
+        self.chill(ctx, self.contribution(ctx, T::CHILL, hit), prefix, row);
         let freeze = self.contribution(ctx, T::FREEZE, hit);
         if freeze > 0. {
             let amount = freeze * self.buildup(ctx, T::FREEZE) / 100.;
             if amount > 0. {
                 row.insert(format!("{prefix}freeze_buildup_hit"), amount);
             }
+        }
+    }
+
+    pub(super) fn chill(
+        self,
+        ctx: TagMask,
+        cold: f64,
+        prefix: &str,
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        let tags = ctx | TagMask::CHILL;
+        if cold > 0. && !self.flag(FlagId::CannotBuild, tags) {
+            row.insert(
+                format!("{prefix}chill_magnitude_hit"),
+                cold * self.mult(ModKey::ChillDamage, tags),
+            );
         }
     }
 
@@ -300,8 +310,8 @@ pub(super) fn compute_ailments_dot(
     let bleed_from_poison = flag(FlagId::BleedBecomesPoison);
     let poison_from_bleed = flag(FlagId::PoisonBecomesBleed);
     let psn_crit = flag(FlagId::PoisonOnCrit);
-    let no_elem = flag(FlagId::DealNoElementalDamage);
-    let no_chaos = flag(FlagId::DealNoChaosDamage);
+    let blocked = p.prohibited_damage(skill_ctx);
+    let prohibited = |dt| blocked & TagMask::damage_ctx(dt) != TagMask::NONE;
     // Both replacements read the original bases. Increases and limits stay with the destination.
     let ailment_chances = |local: f64| {
         let bleed = bleed_terms.0 + local;
@@ -314,9 +324,9 @@ pub(super) fn compute_ailments_dot(
     };
     let (mut eff_bleed_ch, mut eff_poison_ch) = ailment_chances(0.);
     let (cannot_ignite, cannot_bleed, cannot_shock) = (
-        flag(FlagId::CannotIgnite) || no_elem,
-        !build.can_hit() || flag(FlagId::CannotBleed),
-        flag(FlagId::CannotShock) || no_elem,
+        flag(FlagId::CannotIgnite) || prohibited(DamageType::Fire),
+        !build.can_hit() || flag(FlagId::CannotBleed) || prohibited(DamageType::Physical),
+        flag(FlagId::CannotShock) || flag(FlagId::DealNoElementalDamage),
     );
     // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
     if build.can_hit() {
@@ -474,49 +484,50 @@ pub(super) fn compute_ailments_dot(
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
         let uncapped = !gas && (necrotic || h.ignore_poison_cap);
-        let hand_psn = if cannot_poison || no_chaos || no_dot || hand_aps <= 0.0 {
-            0.0
-        } else if h.base_poison_dps > 0.0 {
-            h.base_poison_dps
-        } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let scale = poison_rate * psn_f;
-            let poison_crit = if psn_crit { q / hp_ch } else { q };
-            let mean = psn_hit / factor;
-            poison_per_application =
-                poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
-            let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
-            let poison_cap = if gas {
-                1.
-            } else if uncapped {
-                applications
+        let hand_psn =
+            if cannot_poison || prohibited(DamageType::Chaos) || no_dot || hand_aps <= 0.0 {
+                0.0
+            } else if h.base_poison_dps > 0.0 {
+                h.base_poison_dps
+            } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
+                let scale = poison_rate * psn_f;
+                let poison_crit = if psn_crit { q / hp_ch } else { q };
+                let mean = psn_hit / factor;
+                poison_per_application =
+                    poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
+                let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
+                let poison_cap = if gas {
+                    1.
+                } else if uncapped {
+                    applications
+                } else {
+                    limit
+                };
+                let source = if build.scenario.apply_crit_average {
+                    let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
+                    // Keep the existing uniform approximation anchored at the Lucky mean.
+                    let lo = (2. * mean - hi).max(0.);
+                    strongest(
+                        applications,
+                        poison_cap,
+                        poison_crit,
+                        [lo, hi],
+                        scales(poison),
+                    )
+                } else {
+                    psn_hit * poison[0]
+                };
+                let per_stack = source * scale * chaos_res * dt_m;
+                let active = applications.min(poison_cap);
+                if per_stack * active > psn_cap_best {
+                    report.insert("poison_duration_seconds".into(), poison_dur);
+                    report.insert("poison_active_stacks".into(), active);
+                    report.insert("poison_dps_per_stack".into(), per_stack);
+                }
+                per_stack * active
             } else {
-                limit
+                0.0
             };
-            let source = if build.scenario.apply_crit_average {
-                let hi = contribution(TagMask::POISON, h.hit.damaging_max).max(mean);
-                // Keep the existing uniform approximation anchored at the Lucky mean.
-                let lo = (2. * mean - hi).max(0.);
-                strongest(
-                    applications,
-                    poison_cap,
-                    poison_crit,
-                    [lo, hi],
-                    scales(poison),
-                )
-            } else {
-                psn_hit * poison[0]
-            };
-            let per_stack = source * scale * chaos_res * dt_m;
-            let active = applications.min(poison_cap);
-            if per_stack * active > psn_cap_best {
-                report.insert("poison_duration_seconds".into(), poison_dur);
-                report.insert("poison_active_stacks".into(), active);
-                report.insert("poison_dps_per_stack".into(), per_stack);
-            }
-            per_stack * active
-        } else {
-            0.0
-        };
         if hand_psn > 0.0 {
             if uncapped {
                 psn_uncapped += hand_psn;
@@ -555,23 +566,31 @@ pub(super) fn compute_ailments_dot(
     } else {
         hit_ign
     };
-    let mut dot = TagMask::DOT | TagMask::CHAOS;
-    if build.spell_dmg_applies_to_dot {
-        dot |= TagMask::SPELL;
+    // Independent rates never borrow attack speed, critical rolls, penetration
+    // or an ailment multiplier. Delivery modifiers require an explicit grant.
+    let dot = TagMask::DOT | build.skill_dot_tags;
+    let mut skill_dot_dps = 0.;
+    for (name, kind) in crate::rules_damage::types() {
+        let mut base = p.base(ModKey::Damage, TagMask::DOT | TagMask::element_req(kind));
+        if kind == DamageType::Chaos {
+            base += build.base_chaos_dot_dps;
+        }
+        if base <= 0. || prohibited(kind) {
+            continue;
+        }
+        let element = TagMask::damage_ctx(kind);
+        if kind == DamageType::Chaos {
+            base += p.decay_bonus(report);
+        }
+        let dps = base
+            * p.mult(ModKey::Damage, dot | element)
+            * p.dot_resist(e, build, skill_ctx, kind)
+            * dt_m;
+        report.insert(format!("{name}_dot_dps"), dps);
+        skill_dot_dps += dps.max(0.);
     }
-    let base = build.base_chaos_dot_dps + p.base(ModKey::Damage, TagMask::DOT | TagMask::CHAOS);
-    let chaos_dot_dps = if !no_chaos
-        && base > 0.
-        && !(snap.elemental_archon && skill_ctx.matches(TagMask::SPELL, TagMask::NONE))
-    {
-        let dps = (base + p.decay_bonus(report)) * p.mult(ModKey::Damage, dot) * chaos_res * dt_m;
-        report.insert("chaos_dot_dps".into(), dps);
-        dps.max(0.)
-    } else {
-        0.
-    };
     if actors.mods.contains(ModKey::Decay) {
-        let mut per_second = p.eval(ModKey::Decay, dot, 0.).max(0.);
+        let mut per_second = p.eval(ModKey::Decay, dot | TagMask::CHAOS, 0.).max(0.);
         if skill_ctx.matches(TagMask::ATTACK, TagMask::HERALD | TagMask::SPELL) && build.can_hit() {
             let per_hit = p.eval(ModKey::Decay, skill_ctx, 0.);
             if per_hit > 0. {
@@ -617,7 +636,7 @@ pub(super) fn compute_ailments_dot(
         poison_duration: poison_base,
         shock_effect: shk_eff,
         shock_chance: shk_ch,
-        chaos_dot_dps,
+        skill_dot_dps,
         bleed_duration,
         shock_duration,
         freeze_duration,

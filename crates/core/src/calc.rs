@@ -330,7 +330,7 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub base_chaos_dot_dps: f64,
     #[serde(skip)]
-    pub spell_dmg_applies_to_dot: bool,
+    pub skill_dot_tags: TagMask,
     #[doc(hidden)]
     #[serde(skip)]
     pub packet_targets: BTreeMap<String, u8>,
@@ -442,7 +442,7 @@ impl Default for BuildSpec {
             use_max_charges: [false; 3],
             boots_gloves_helmet_req_str: 0.0,
             base_chaos_dot_dps: 0.0,
-            spell_dmg_applies_to_dot: false,
+            skill_dot_tags: TagMask::NONE,
             packet_targets: BTreeMap::new(),
             scenario: ScenarioInput::default(),
         }
@@ -564,7 +564,7 @@ pub(crate) struct AilmentsDot {
     pub poison_duration: f64,
     pub shock_effect: f64,
     pub shock_chance: f64,
-    pub chaos_dot_dps: f64,
+    pub skill_dot_dps: f64,
     pub bleed_duration: f64,
     pub shock_duration: f64,
     pub freeze_duration: f64,
@@ -798,7 +798,19 @@ pub(crate) fn evaluate_pipeline(
         rates.damage_per_second(build, dmg) / rates.hit_rate.unwrap_or(rates.combined_aps).max(1e-9)
     });
     let player = actors.mods.view(TargetSel::Player, &snap);
-    let main = player.controls(ctx, average, build.can_hit(), &mut skill_use);
+    // Chilling fields supply a magnitude without a hit or Freeze buildup.
+    let field_cold = build
+        .spell_base
+        .as_ref()
+        .filter(|_| build.deals_no_damage)
+        .map_or(0., |s| s.base_cold);
+    player.chill(ctx, field_cold, "", &mut skill_use);
+    let main = player.controls(
+        ctx,
+        average,
+        build.can_hit() || field_cold > 0.,
+        &mut skill_use,
+    );
     let mut freeze_buildup = player.buildup(ctx, TagMask::FREEZE);
     let cold = average[DamageType::Cold.idx()];
     if cold > 0. {
@@ -896,7 +908,7 @@ pub(crate) fn evaluate_pipeline(
         + ailments.ignite_dps
         + ailments.bleed_dps
         + ailments.poison_dps
-        + ailments.chaos_dot_dps;
+        + ailments.skill_dot_dps;
     let skill_ctx = hits.skill_ctx;
     let cull = if player.flag(FlagId::CullingStrike, skill_ctx) {
         1.
@@ -1488,6 +1500,9 @@ fn stage2_actor_inputs(
                     ModKey::DecayConsumption | ModKey::DecayBonusDps => {
                         is_src && has_mod(ModKey::Damage, TagMask::DOT | TagMask::CHAOS, true)
                     }
+                    ModKey::Damage if *u == crate::UnitKind::PerMinute => {
+                        pkt_flags & PKT_ACTIVE != 0 && roll >= 0.
+                    }
                     ModKey::BaseFissures | ModKey::ExtraFissures if is_src => {
                         ctx.matches(*req, *exc)
                     }
@@ -1997,8 +2012,7 @@ fn resolve_5elem_hit(
             conv.gain_all_as[0] += gain_p.min(40.0);
         }
     }
-    let has_aof = p.flag(FlagId::AvatarOfFire, skill_ctx);
-    if has_aof {
+    if p.flag(FlagId::AvatarOfFire, skill_ctx) {
         for src in [
             DamageType::Physical,
             DamageType::Cold,
@@ -2008,27 +2022,11 @@ fn resolve_5elem_hit(
         }
     }
 
-    let (mut post_min, mut post_max) = (
+    let (post_min, post_max) = (
         hit::apply_conversion_and_gain(base_min, &conv),
         hit::apply_conversion_and_gain(base_max, &conv),
     );
-    if has_aof {
-        for i in [0, 2, 3, 4] {
-            (post_min[i], post_max[i]) = (0.0, 0.0);
-        }
-    }
-    if p.flag(FlagId::DealNoElementalDamage, skill_ctx) {
-        post_min[1..=3].fill(0.0);
-        post_max[1..=3].fill(0.0);
-    }
-    if snap.elemental_archon && is_spell {
-        for i in [0, 4] {
-            (post_min[i], post_max[i]) = (0., 0.);
-        }
-    }
-    if p.flag(FlagId::DealNoChaosDamage, skill_ctx) {
-        (post_min[4], post_max[4]) = (0.0, 0.0);
-    }
+    let blocked = p.prohibited_damage(skill_ctx);
 
     let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
     let rage_more = if is_spell {
@@ -2067,9 +2065,10 @@ fn resolve_5elem_hit(
     let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();
-        if post_min[i] <= 0.
-            && post_max[i] <= 0.
-            && !(dt == DamageType::Physical && hand.unscalable_phys > 0.)
+        if TagMask::damage_ctx(dt) & blocked != TagMask::NONE
+            || post_min[i] <= 0.
+                && post_max[i] <= 0.
+                && !(dt == DamageType::Physical && hand.unscalable_phys > 0.)
         {
             continue;
         }
@@ -2110,7 +2109,9 @@ fn resolve_5elem_hit(
     }
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
-    damaging_hit[0] += hand.unscalable_phys;
+    if blocked & TagMask::PHYS == TagMask::NONE {
+        damaging_hit[0] += hand.unscalable_phys;
+    }
     hit::ResolvedHit {
         avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
         dealt,

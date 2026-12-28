@@ -4,7 +4,7 @@ use crate::rules::{
     BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
-use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, modifier, mt, per, reg_all};
+use crate::rules_items::{FLAG, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all};
 use crate::types::DamageType as D;
 
 pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
@@ -24,6 +24,10 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
     for (name, dt) in types() {
         let req = TM::element_req(dt);
+        reg.register_single(
+            format!("base_{name}_damage_to_deal_per_minute"),
+            vec![m(T::SupportedSkill, K::Damage, PER_MINUTE, TM::DOT | req)],
+        )?;
         if dt != D::Lightning {
             reg.register_single(
                 format!("{name}_dot_multiplier_+"),

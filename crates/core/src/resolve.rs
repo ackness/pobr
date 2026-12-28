@@ -48,6 +48,9 @@ fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
 
 const CONFLUX_DAMAGE: &str = "skill_elemental_conflux_active_element_damage_+%_final";
 pub(crate) const COMBO_COST: &str = "active_skill_required_number_of_combo_stacks";
+const SPELL_DOT: &str = "spell_damage_modifiers_apply_to_skill_dot";
+const PROJECTILE_DOT: &str = "projectile_damage_modifiers_apply_to_skill_dot";
+const IGNITE_BASIS: &str = "display_fake_attack_hit_ignite";
 
 impl crate::ScenarioInput {
     fn buff_slot(&self, id: &str, mut value: f64) -> Option<StatSlot> {
@@ -270,13 +273,14 @@ fn is_metadata_implicit(s: &str) -> bool {
     const EXACT: &str = concat!(
         "is_area_damage|base_is_projectile|can_perform_skill_while_moving|",
         "use_scaled_contact_offset|disable_all_skill_indicators|has_modular_projectiles_enabled|",
-        "base_deal_no_damage|spell_damage_modifiers_apply_to_skill_dot|skill_does_not_pathfind|",
+        "base_deal_no_damage|skill_does_not_pathfind|",
         "summoned_monsters_are_minions|curse_apply_as_aura|inflict_decay_as_dot_child_buff|",
         "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll|",
         "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active|",
         "poison_duration_is_skill_duration|shield_wall_segment_display_stat"
     );
-    s.strip_circumfix("quality_stat_", "_is_gem").is_some()
+    matches!(s, SPELL_DOT | PROJECTILE_DOT)
+        || s.strip_circumfix("quality_stat_", "_is_gem").is_some()
         || PFX.split('|').any(|p| s.starts_with(p))
         || EXACT.split('|').any(|e| s == e)
 }
@@ -296,6 +300,38 @@ pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
         None => (source.strip_prefix("spell_maximum_base_")?, true),
     };
     Some((crate::DamageType::from_name(kind)?.idx(), upper))
+}
+
+fn dot_channel(id: &str) -> Option<crate::DamageType> {
+    crate::DamageType::from_name(id.strip_circumfix("base_", "_damage_to_deal_per_minute")?)
+}
+
+fn dot_tags(
+    set: &crate::SkillStatSetRecord,
+    owner: Option<&crate::SkillStatSetRecord>,
+) -> crate::TagMask {
+    use crate::TagMask as T;
+    let inherited = owner
+        .into_iter()
+        .flat_map(|s| &s.implicit_stats)
+        .filter(|id| !set.ignored_stats.contains(id));
+    set.implicit_stats
+        .iter()
+        .chain(inherited)
+        .fold(T::NONE, |mask, id| {
+            mask | match id.as_str() {
+                SPELL_DOT => T::SPELL,
+                PROJECTILE_DOT => T::PROJECTILE,
+                "is_area_damage" => T::AREA,
+                _ => T::NONE,
+            }
+        })
+}
+
+fn has_dot(stats: &BTreeMap<&str, f64>) -> bool {
+    stats
+        .iter()
+        .any(|(id, v)| *v > 0. && dot_channel(id).is_some())
 }
 
 pub(crate) fn base_values<'a>(
@@ -386,6 +422,29 @@ pub(crate) struct DamageRow<'a> {
 }
 
 impl<'a> DamageRow<'a> {
+    /// An aura or ground effect can carry a range for ailment magnitude.
+    /// Keep a real explosion separate even when it also creates ground.
+    pub(crate) fn effect_only(&self, owner: &crate::SkillStatSetRecord) -> bool {
+        let Some(set) = self.set else { return false };
+        let role = set.set_id.trim_suffix("Player");
+        if role.ends_with("FakeIgnite") && has_ci(&set.implicit_stats, IGNITE_BASIS) {
+            return true;
+        }
+        if self.level.base_multiplier.unwrap_or(0) != 0 {
+            return false;
+        }
+        let field = !set.is_primary
+            && (role.ends_with("Aura")
+                || role.ends_with("IgnitedGround")
+                || has_ci(&set.implicit_stats, "display_fake_attack_hit_chill"));
+        let burn = (has_ci(&owner.skill_types, "Channel")
+            || has_ci(&owner.skill_types, "CausesBurning"))
+            && owner.has_stat(self.primary.or(Some(self.level)), |id| {
+                dot_channel(id) == Some(crate::DamageType::Fire)
+            });
+        field || burn || self.spell_max.iter().all(|&v| v == 0.) && has_dot(&self.stats)
+    }
+
     fn read(pack: &'a GamePack, level: &'a crate::SkillLevelRecord, quality: i64) -> Self {
         let (eid, index) = (&level.effect_id, level.set_index);
         let set = pack.skill_set(eid, index);
@@ -451,7 +510,7 @@ pub(crate) fn damage_row<'a>(
                 && has_ci(&s.skill_types, "Attack")
                 && !has_ci(&s.implicit_stats, "base_deal_no_damage")
         })
-        && stat_of(rec, first.set, "base_chaos_damage_to_deal_per_minute") == 0.
+        && !has_dot(&first.stats)
         && let Some(level) = pack.find_skill_level(&rec.effect_id, 1, rec.level)
     {
         let alt = DamageRow::read(pack, level, quality);
@@ -1608,6 +1667,9 @@ impl<'a> ResolveCtx<'a> {
             return err(u, level, f64::from(set_i), r);
         };
         let q = bonus.quality(out.skill_quality);
+        let selected = damage_row(pack, rec, i64::from(q));
+        let effect_only = owner.is_some_and(|s| selected.effect_only(s));
+        let native_dot = has_dot(&selected.stats);
         let DamageRow {
             level: rec,
             set: selected_set,
@@ -1616,7 +1678,7 @@ impl<'a> ResolveCtx<'a> {
             spell_min,
             spell_max,
             attack_multiplier,
-        } = damage_row(pack, rec, i64::from(q));
+        } = selected;
         let skill_stat = |id: &str| stats.get(id).copied().unwrap_or_default();
         const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
         let weapon_ms = skill_stat(ATTACK_MS);
@@ -1631,10 +1693,10 @@ impl<'a> ResolveCtx<'a> {
             && rec.base_multiplier == Some(0)
             && selected_set.is_some_and(|s| has_ci(&s.ignored_stats, "cannot_poison"))
             && owner.is_some_and(|s| has_ci(&s.implicit_stats, "cannot_poison"));
-        if spread {
+        if spread || emits(IGNITE_BASIS) {
             u.log(
                 format!("active_skill:{eid}:{level}"),
-                GAS,
+                if spread { GAS } else { IGNITE_BASIS },
                 1.,
                 "complex_mechanic",
             );
@@ -1645,8 +1707,22 @@ impl<'a> ResolveCtx<'a> {
             && owner.is_some_and(|s| {
                 !has_ci(&s.skill_types, "Attack") && !has_ci(&s.skill_types, "Hit")
             });
-        if spell_max.iter().sum::<f64>() > 0.0 {
+        if spell_max.iter().any(|&v| v > 0.) {
             let m = |i| (spell_min[i] + spell_max[i]) * 0.5;
+            if effect_only {
+                out.deals_no_damage = true;
+                out.skill_base_cast_rate = Some(rate_from_ms(rec.cast_time_ms));
+                // A fixed Chill basis is known. Repeated Ignites need the field's
+                // application history, independently of any damage rate it grants.
+                if m(crate::DamageType::Fire.idx()) > 0. {
+                    u.log(
+                        format!("active_skill:{eid}:{level}"),
+                        "spell_maximum_base_fire_damage",
+                        spell_max[crate::DamageType::Fire.idx()],
+                        "complex_mechanic",
+                    );
+                }
+            }
             out.spell_base = Some(crate::calc::SpellSpec {
                 base_phys: m(0),
                 base_fire: m(1),
@@ -1659,8 +1735,8 @@ impl<'a> ResolveCtx<'a> {
                 base_crit_pct: rec.spell_crit_pct(pack),
             });
         } else if spread
+            || effect_only
             || ((non_hit || is_no_dmg_set(selected_set)) && !fake_hit_poison)
-            || skill_stat("base_chaos_damage_to_deal_per_minute") > 0.
             || skill_stat("base_decay_to_inflict_per_minute") > 0.
         {
             out.deals_no_damage = true;
@@ -1795,22 +1871,22 @@ impl<'a> ResolveCtx<'a> {
             }
             gems::combo_part(pack, out, set, &mut slots);
             // Some spells pair a primary hit with a separate debuff on the same target.
-            let scales = |s: &crate::SkillStatSetRecord| {
-                has_ci(
-                    &s.implicit_stats,
-                    "spell_damage_modifiers_apply_to_skill_dot",
-                )
-            };
-            out.spell_dmg_applies_to_dot = scales(set);
+            if native_dot {
+                out.skill_dot_tags = dot_tags(set, owner);
+            }
             if rec.set_index == 0
                 && out.spell_base.is_some()
+                && !effect_only
+                && !native_dot
                 && has_ci(&set.skill_types, "DamageOverTime")
-                && let Some(dot) = pack.skill_set(eid, 1).filter(|s| scales(s))
+                && let Some(dot) = pack.skill_set(eid, 1)
+                && has_ci(&dot.implicit_stats, SPELL_DOT)
                 && let Some(lv) = pack.find_skill_level(eid, 1, rec.level)
-                && stat_of(lv, Some(dot), "base_chaos_damage_to_deal_per_minute") > 0.
+                && let rates = skill_stats(dot, Some(lv), q)
+                && has_dot(&rates)
             {
-                out.spell_dmg_applies_to_dot = true;
-                slots.extend(skill_slots(dot, Some(lv), skill_stats(dot, Some(lv), q)));
+                out.skill_dot_tags = dot_tags(dot, owner);
+                slots.extend(skill_slots(dot, Some(lv), rates));
             }
             if let Some(rate) = &mut out.fixed_trigger_rate
                 && let Some(i) = slots

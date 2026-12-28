@@ -48,6 +48,9 @@ impl Hit {
         }
         let raw = damage_row(pack, level, quality);
         let set = raw.set?;
+        if raw.effect_only(owner) {
+            return None;
+        }
         let source = if has("NonWeaponAttack") && has("Herald") {
             use crate::resolve::MAIN_HAND_UNARMED_STATS as BASE;
             let params = &raw.stats;

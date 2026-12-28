@@ -2258,7 +2258,7 @@ fn limits_follow_skill_types_across_active_and_linked_groups() {
     b.skill_level = Some(level_20("OrbOfStormsPlayer"));
     let r = eval_pack(&pack, b.clone(), &[]);
     approx(r.skill_use["skill_limit"], 4.);
-    approx(r.skill_use["hits_per_instance"], 6.);
+    approx(r.skill_use["bolts_before_expiry"], 6.);
     b.skill_level = Some(level_20("WardboundMinionsPlayer"));
     let r = eval_pack(&pack, b, &[]);
     approx(r.skill_use["wardbound_limit"], 24.);
@@ -2362,6 +2362,7 @@ fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
         approx(r.flasks[0].on_use["charges_per_corpse"], 12.);
         approx(r.flasks[1].on_use["charges_per_corpse"], 10.);
     }
+    b.skill_set_index = 1; // Only the explosion hits. The core itself Chills.
     let hit = run(b.clone()).metrics[&MainHandAvgHit];
     assert!(hit > 0.);
     for (age, mult) in [(3.99, 1.15), (4., 1.)] {
@@ -2374,6 +2375,72 @@ fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
         &[("base_chance_to_not_consume_corpse_%", 100.)],
     );
     assert_reason(&run(unrelated), "unexecuted_mod_key");
+}
+
+#[test]
+fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
+    let Some(pack) = load_pack() else { return };
+    for (skill, index, hit, ailment) in [
+        ("BitterDeadPlayer", 1, 398.5, false),
+        ("SolarOrbPlayer", 1, 0., true),
+        ("BallLightningPlayer", 1, 713., false),
+        ("BallLightningPlayer", 2, 0., true),
+        ("MountedChargePlayer", 2, 0., false),
+        ("TearThroughRealityPlayer", 1, 0., true),
+        ("ExplosiveSpearPlayer", 2, 817., true),
+    ] {
+        let mut b = physical(100.);
+        b.skill_level = Some(level_20(skill));
+        b.skill_set_index = index;
+        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        if ailment {
+            assert_reason(&r, "complex_mechanic");
+        }
+        if hit == 0. {
+            assert!(!r.complete);
+        }
+    }
+    let mut b = skill("BitterDeadPlayer", 20);
+    b.skill_set_index = 2;
+    let r = checked(eval_pack(&pack, b, &[MainHandAvgHit]));
+    approx(r.metrics[&MainHandAvgHit], 0.);
+    approx(r.skill_use["chill_magnitude_hit"], (2404. + 3606.) / 2.);
+    assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
+}
+
+#[test]
+fn native_damage_over_time_uses_only_declared_scaling_and_never_borrows_a_hit() {
+    let Some(pack) = load_pack() else { return };
+    let modifiers = [
+        ("attack_damage_+%", 100.),
+        ("spell_damage_+%", 50.),
+        ("projectile_damage_+%", 25.),
+        ("base_reduce_enemy_cold_resistance_%", 20.),
+    ];
+    for (id, index, channel, per_minute, scale) in [
+        ("BitterDeadPlayer", 3, "cold", 13282., 1.5 * 0.75),
+        ("TriggeredCreepingChillPlayer", 0, "cold", 28174., 0.75),
+        ("BladePlungePlayer", 3, "physical", 32214., 1.),
+        ("WorldcutterPlayer", 1, "physical", 10612., 1.),
+        ("TornadoShotPlayer", 1, "physical", 12522., 1.25),
+        ("BlazingVortexPlayer", 1, "fire", 12522., 1.25),
+        ("FlameWallPlayer", 0, "fire", 3575., 1.),
+        ("EssenceDrainPlayer", 1, "chaos", 27288., 1.5),
+        ("TriggeredWastingHexPlayer", 0, "chaos", 5000. + 17217., 1.),
+    ] {
+        let mut b = physical_with(100., "scopes", &modifiers);
+        b.skill_level = Some(level_20(id));
+        b.skill_set_index = index;
+        b.scenario.enemy_resists[DamageType::Cold.idx()] = 25.;
+        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps]);
+        approx(r.metrics[&MainHandAvgHit], 0.);
+        approx(r.metrics[&CombinedDps], per_minute / 60. * scale);
+        approx(
+            r.skill_use[&format!("{channel}_dot_dps")],
+            per_minute / 60. * scale,
+        );
+    }
 }
 
 #[test]

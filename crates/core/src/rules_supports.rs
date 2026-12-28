@@ -288,7 +288,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_decay_decay_inflicted_+%_final", K::Decay, MORE, TM::NONE),
         ("base_decay_to_inflict_per_minute", K::Decay, PER_MINUTE, TM::DOT),
-        ("base_chaos_damage_to_deal_per_minute", K::Damage, PER_MINUTE, TM::CHAOS | TM::DOT),
         ("support_pinpoint_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
         ("support_pinpoint_critical_strike_multiplier_+%_final", K::CritMult, MORE, TM::NONE),
         ("support_rapid_decay_damage_over_time_+%_final", K::Damage, MORE, TM::DOT),

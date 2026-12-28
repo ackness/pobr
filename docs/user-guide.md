@@ -240,7 +240,7 @@ In **Config**, enter Frost Bomb pulses after the initial application (0 for the 
 
 A bonus after piercing applies once. A modifier per pierced enemy scales with the count before this impact. The preview sums those steps within each modifier and floors the resulting damage at zero. Secondary skills use their own hits.
 
-Weapon bonuses to critical damage change the base. Percentage increases apply to that base together. Dual-wield critical chance and multiplier show the mean across hands. Each hand still deals its own damage. Forced Outcome rerolls a nonzero critical chance, losing a share of the original critical bonus on each failure. A roll with no remaining bonus still triggers critical effects. Each outcome is mitigated before averaging. A ban on rerolls also disables lucky critical chance. Culling Strike adjusts combined DPS for the part of the target’s life the hit can skip. For Culling Strike II, enter the seconds since the supported skill last culled. Its threshold bonus expires at 20 seconds.
+Weapon bonuses to critical damage change the base. Percentage increases apply to that base together. Dual-wield critical chance and multiplier show the mean across hands. Each hand still deals its own damage. Forced Outcome rerolls a nonzero critical chance unless rerolls are blocked. Each failure removes a share of the original critical bonus. A roll with no remaining bonus still triggers critical effects. Each outcome is mitigated before averaging. Culling Strike adjusts combined DPS for the part of the target’s life the hit can skip. For Culling Strike II, enter the seconds since the supported skill last culled. Its threshold bonus expires at 20 seconds.
 
 A chance to gain Arcane Surge on a critical hit is shown separately. Select **Arcane Surge** after the buff triggers. Its increased cast speed also counts when a support transfers cast speed increases to projectile speed. **Triggered a skill recently** refers to a previous event and does not set a sustained trigger rate.
 
@@ -298,15 +298,17 @@ Whispers of Doom permits one more curse and doubles the activation delay. Tempor
 
 ### Ailments and damage over time
 
-Ignite, Bleeding and Poison use the hit after your damage modifiers and before enemy mitigation. A modifier to damage with hits changes this starting value once. Penetration affects the hit against the enemy, while a separate damage over time effect uses its own modifiers.
+Ignite, Bleeding and Poison use the hit after your damage modifiers and before enemy mitigation. A modifier to damage with hits changes this starting value once.
 
-With critical averaging enabled, each hit uses the magnitude modifiers for its own outcome. Critical-only increases add to ordinary increases. Sustained Poison and Ignite rank ordinary and critical damage rolls together, keeping the strongest applications up to the stack limit. This estimate uses uniform damage ranges and the average number of overlapping applications. Poison also shows the number of damaging stacks, per-stack DPS and duration.
+An independent damage rate uses its own damage type and modifiers. Spell or projectile bonuses apply only when the skill grants them. Penetration, attack speed and critical rolls do not multiply this rate. Select the ground or rune stage to inspect it separately. A range used only to inflict an ailment adds no direct hit. Check coverage for unresolved applications such as repeated Ignites.
+
+With critical averaging enabled, each hit uses the magnitude modifiers for its own outcome. Critical-only increases add to ordinary increases. Sustained Poison ranks ordinary and critical damage rolls together, keeping the strongest applications up to the stack limit. Ignite uses this estimate when the enemy ailment threshold is known and includes accumulated Flammability. The estimate uses uniform damage ranges and average overlap per hand. Otherwise Ignite uses the expected result of one hit. Poison also shows the number of damaging stacks, per-stack DPS and duration.
 
 Necrotic Poison from hits bypasses the ordinary stack limit. Gas clouds share a single Necrotic Poison slot. A cloud that spreads an existing poison requires the magnitude of the original application, so PoBR reports it as a complex mechanic.
 
 For reflection, **Poisons on you** is an observed count. The per-application estimate uses your own mitigation, without assuming that every reflected poison is already active. **Poisons inflicted in the last 4 s** controls recent-application bonuses.
 
-Bleeding on monsters lasts eight seconds by default and deals 30% of the physical hit per second before mitigation. Check **Enemy moving** or **Bleed aggravated** to double it. The two conditions do not stack. An on-hit chance to aggravate an older bleed is separate from the chance to aggravate a new bleed on application.
+Bleeding on monsters lasts eight seconds by default and deals 30% of the physical hit per second before mitigation. The estimate uses one landed hit and its chance to inflict Bleeding. Check **Enemy moving** or **Bleed aggravated** to double it. The two conditions do not stack. An on-hit chance to aggravate an older bleed is separate from the chance to aggravate a new bleed on application.
 
 Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. Shock chance, Chill magnitude and buildup use damage after enemy mitigation. The breakdown shows the damage contributing to Freeze and Chill separately, including the selected minion’s hit. A poison cloud that simulates a hit solely for Poison cannot trigger other on-hit effects. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
 
