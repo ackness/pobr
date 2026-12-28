@@ -48,7 +48,7 @@ fn requires_history(id: &str) -> bool {
             && ["_on_", "_when_", "_after_", "_once_every_"]
                 .iter()
                 .any(|p| id.contains(p));
-    repeated || previous_hits || spent_resources || triggered
+    repeated || previous_hits || spent_resources || triggered || id.contains("_until_moved_")
 }
 
 /// Protected fail-closed canaries and unmodeled test stats (NEVER pattern-matched).

@@ -1577,6 +1577,47 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
 }
 
 #[test]
+fn linked_speed_and_damage_scale_independently_after_support_eligibility() {
+    let Some(pack) = load_pack() else { return };
+    let run = |b| eval_pack(&pack, b, &[CombinedAps, MainHandAvgHit]);
+    let compare = |skill_id, support, speed, hit| {
+        let b = skill(skill_id, 20);
+        let base = run(b.clone());
+        let linked = run(with_support(b, support));
+        for (metric, ratio) in [(CombinedAps, speed), (MainHandAvgHit, hit)] {
+            assert!(base.metrics[&metric] > 0.);
+            approx(linked.metrics[&metric], base.metrics[&metric] * ratio);
+        }
+        linked
+    };
+    let slam = "SupportSlamAftershocksPlayer";
+    let rampage = compare("BearRampagePlayer", slam, 0.85, 1.);
+    assert_rejected_stat(
+        &rampage,
+        "unmapped_stat_id",
+        "number_of_dual_cascade_aftershocks",
+    );
+    let fissure = compare("SunderPlayer", slam, 1., 1.);
+    assert_rejected_stat(&fissure, "inapplicable_support", slam);
+    let rain = compare("RainOfArrowsPlayer", "SupportTitanicArrowsPlayer", 0.7, 1.);
+    approx(rain.skill_use["projectile_speed_mult"], 40.);
+    compare("EntanglePlayer", "SupportUpheavalPlayer", 0.8, 0.8);
+    compare("LightningArrowPlayer", "SupportFusilladePlayer", 0.8, 1.);
+    compare(
+        "GalvanicRoundsPlayer",
+        "SupportStreamlinedRoundsPlayer",
+        1.5,
+        0.5,
+    );
+    let mobile = compare("IceShotPlayer", "SupportHitAndRunPlayer", 1.4, 1.);
+    assert_rejected_stat(
+        &mobile,
+        "complex_mechanic",
+        "skill_unusable_until_moved_X_distance",
+    );
+}
+
+#[test]
 fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
     use {ConditionKey as C, ScenarioVar::*};
     let Some(pack) = load_pack() else { return };

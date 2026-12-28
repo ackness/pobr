@@ -174,28 +174,44 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         );
         reg.register_single(cost, vec![op])?;
     }
-    // Keep this list closed. Even "elemental" and "gem_elemental" require different tags.
+    // Group verified support families by what they multiply. The suffix alone cannot
+    // distinguish the supported skill from a proxy such as Mirage Archer.
     #[rustfmt::skip]
-    let damage: &[(TM, &[&str])] = &[
-        (TM::NONE, &[
-            "additional_fissures", "deadly_heralds", "decay", "deliberation", "hourglass",
+    let multipliers: &[(&str, K, TM, &[&str])] = &[
+        ("damage", K::Damage, TM::NONE, &[
+            "additional_fissures", "auto_shotgun", "deadly_heralds", "decay", "deliberation", "hourglass",
             "lingering_mirage", "minion_pact", "mobility", "multiple", "nova_projectiles",
             "reduced_duration",
         ]),
-        (TM::ATTACK, &["ancestral_call", "attack", "faster_attacks", "rage_attack"]),
-        (TM::SPELL, &["controlled_destruction_spell", "slow_cast_spell", "spell", "spell_cascade"]),
-        (TM::ATTACK | TM::ELEM, &["attack_skills_elemental", "elemental"]),
-        (TM::ELEM, &["gem_elemental", "steel_infusion_elemental"]),
-        (TM::PROJECTILE, &["deceleration_projectile", "projectile"]),
-        (TM::MELEE | TM::PHYS, &["melee_physical"]),
-        (TM::PHYS, &["brutality_physical"]),
-        (TM::AREA, &["area_concentrate_area"]),
-        (TM::TRAP, &["trap"]),
+        ("damage", K::Damage, TM::ATTACK, &["ancestral_call", "attack", "faster_attacks", "rage_attack"]),
+        ("damage", K::Damage, TM::SPELL, &["controlled_destruction_spell", "slow_cast_spell", "spell", "spell_cascade"]),
+        ("damage", K::Damage, TM::ATTACK | TM::ELEM, &["attack_skills_elemental", "elemental"]),
+        ("damage", K::Damage, TM::ELEM, &["gem_elemental", "steel_infusion_elemental"]),
+        ("damage", K::Damage, TM::PROJECTILE, &["deceleration_projectile", "projectile"]),
+        ("damage", K::Damage, TM::MELEE | TM::PHYS, &["melee_physical"]),
+        ("damage", K::Damage, TM::PHYS, &["brutality_physical"]),
+        ("damage", K::Damage, TM::AREA, &["area_concentrate_area"]),
+        ("damage", K::Damage, TM::TRAP, &["trap"]),
+        ("attack_speed", K::Speed, TM::ATTACK, &[
+            "auto_shotgun", "dual_cascade_aftershocks", "melee_physical_damage", "titanic_arrows",
+        ]),
+        ("cast_speed", K::Speed, TM::SPELL, &["multicast", "slow_cast"]),
+        ("skill_speed", K::Speed, TM::NONE, &[
+            "additional_fissures", "fusillade", "mobile_assault", "scattershot",
+        ]),
+        ("pin_duration", K::AilmentDuration, TM::PIN, &["pin", "pinned"]),
+        ("projectile_speed", K::ProjectileSpeed, TM::PROJECTILE_SPEED, &[
+            "multiple_arrows", "slower_projectiles", "titanic_arrows",
+        ]),
+        ("skill_effect_duration", K::SkillDuration, TM::NONE, &[
+            "limit", "more_duration", "reduced_duration",
+        ]),
+        ("reload_speed", K::ReloadSpeed, TM::NONE, &["ammo_conservation_crossbow", "auto_shotgun"]),
     ];
-    for &(req, names) in damage {
-        let op = m(T::SupportedSkill, K::Damage, MORE, req);
+    for &(stat, key, req, names) in multipliers {
+        let op = m(T::SupportedSkill, key, MORE, req);
         for name in names {
-            reg.register_single(format!("support_{name}_damage_+%_final"), vec![op.clone()])?;
+            reg.register_single(format!("support_{name}_{stat}_+%_final"), vec![op.clone()])?;
         }
     }
     #[rustfmt::skip]
@@ -208,13 +224,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("all_exposure_on_hit_for_duration_ms", K::ExposureDuration, MILLISECONDS, TM::WARCRY),
         ("support_echoing_cry_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::WARCRY),
         ("support_echoing_cry_warcry_monster_power_+%_final", K::WarcryPower, MORE, TM::WARCRY),
-        ("support_melee_physical_damage_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_mobility_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("support_deliberation_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("support_spell_cascade_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
         ("support_impending_doom_curse_duration_+%_final", K::SkillDuration, MORE, TM::CURSE),
-        ("support_slow_cast_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
-        ("support_additional_fissures_skill_speed_+%_final", K::Speed, MORE, TM::ATTACK),
         ("support_heft_maximum_physical_damage_+%_final", K::DamageMax, MORE, TM::PHYS),
         ("support_crescendo_non_final_strike_attack_speed_+%", K::Speed, INC, TM::NORMAL_STRIKE),
         ("supplementary_stat_container_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
@@ -229,8 +242,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_shock_effect_+%_final", K::AilmentEffect, MORE, TM::SHOCK),
         ("active_skill_ignite_duration_+%_final", K::AilmentDuration, MORE, TM::IGNITE),
         ("active_skill_electrocute_duration_+%_final", K::AilmentDuration, MORE, TM::ELECTROCUTE),
-        ("support_pin_pin_duration_+%_final", K::AilmentDuration, MORE, TM::PIN),
-        ("support_pinned_pin_duration_+%_final", K::AilmentDuration, MORE, TM::PIN),
         ("active_skill_freeze_duration_+%_final", K::AilmentDuration, MORE, TM::FREEZE),
         ("active_skill_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("active_skill_pins_as_though_dealt_damage_+%_final", K::Buildup, MORE, TM::PIN),
@@ -239,14 +250,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("base_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_secondary_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("support_concentrated_effect_skill_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
-        ("support_scattershot_skill_speed_+%_final", K::Speed, MORE, TM::NONE),
         ("support_fork_forked_projectile_damage_+%_final", K::Projectile(P::AfterFork), MORE, TM::NONE),
         ("support_pierce_projectile_damage_+%_final_if_pierced_enemy", K::Projectile(P::AfterPierce), MORE, TM::NONE),
         ("support_chain_hit_damage_+%_final_after_chaining", K::Projectile(P::AfterChain), MORE, TM::NONE),
-        ("support_slower_projectiles_projectile_speed_+%_final", K::ProjectileSpeed, MORE, TM::PROJECTILE_SPEED),
-        ("support_multiple_arrows_projectile_speed_+%_final", K::ProjectileSpeed, MORE, TM::PROJECTILE_SPEED),
         ("cast_speed_additive_modifiers_also_apply_to_projectile_speed_at_%_value", K::ProjectileSpeedFromCast, PERCENT, TM::SPELL),
-        ("support_multicast_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
         ("echoed_spell_area_of_effect_+%", K::AreaOfEffect, INC, TM::SPELL | TM::ECHO),
         ("support_spell_echo_number_of_echo_cascades", K::SpellEchoes, FLAT, TM::SPELL | TM::CASCADABLE),
         ("base_spell_%_chance_to_echo", K::EchoChance, PERCENT, TM::SPELL | TM::CASCADABLE),
@@ -282,10 +289,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_arms_length_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
         ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
-        ("support_more_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
         ("base_limit_+", K::ExtraLimit, FLAT, TM::NONE),
-        ("support_limit_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
-        ("support_reduced_duration_skill_effect_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
         ("base_cooldown_speed_+%_final", K::CooldownRecovery, MORE, TM::NONE),
         ("support_cooldown_reduction_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::NONE),
         ("support_inspiration_cost_+%_final", K::Cost, MORE, TM::NONE),
@@ -296,8 +300,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_totem_life_+%_final", K::Life, MORE, TM::TOTEM),
         ("support_double_barrel_number_of_crossbow_bolts_+", K::CrossbowBolts, FLAT, TM::CROSSBOW),
         ("support_double_barrel_crossbow_reload_speed_-%_final", K::ReloadSpeed, (M::More, U::NegatedPercent), TM::NONE),
-        ("support_ammo_conservation_crossbow_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
-        ("support_auto_shotgun_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
         ("support_innervate_chance_to_shock_+%_final", K::AilmentChance, MORE, TM::SHOCK),
         ("support_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
