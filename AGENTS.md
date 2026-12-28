@@ -70,17 +70,20 @@ obsolete rules instead of appending history.
 
 ## Model modifiers by mechanic
 - Group unsupported cases by the calculation they require. Check existing
-  bindings, effects, consumers and tests before adding code. Apply the same
-  review to earlier implementations and unique items.
+  bindings, effects, consumers and tests before adding code. Review previous
+  implementations by the same criteria.
 - Decode localized text at import. Bind native data to a target, stat, operation
   and unit, then compose scope, conditions, scaling, duration and limits as needed.
   A new combination of known properties should use the existing calculation.
   Keep rolls and patch values in the data.
-- Avoid per-line, per-item and per-build branches, including lists of full IDs
-  that repeat the same calculation. Keep exact bindings at the boundary when
-  the data is irregular. Isolate only the genuinely distinct part of a mechanic.
-  Preserve differences in stacking, order and rounding. An unknown qualifier,
-  incomplete tuple or missing input must never become an unconditional bonus.
+- Unique items use the same rules as other sources. Match complete coupled
+  stats first. A specific binding may take precedence over a family rule when
+  the modifier has distinct semantics. Document that distinction and reuse the
+  same effects wherever possible. Check rarity only when the mechanic requires it.
+- Avoid per-line, per-item and per-build branches and exhaustive lists of IDs
+  for regular combinations. Preserve differences in stacking, order and rounding.
+  An unknown qualifier, incomplete tuple or missing input must never become
+  an unconditional bonus.
 - Use shared fixtures and compact tables to vary one dimension at a time.
   Include a new combination, an ineligible case and a hand-checked value.
   Retain distinct edge cases, tolerances and coverage diagnostics. Use offline
