@@ -4,9 +4,10 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    approx, approx_eps, assert_complete, assert_reason, assert_rejected, assert_rejected_stat,
-    assert_values, complete_metrics, eval_build, eval_pack, item_pkt, level_20, main_hand,
-    nonlocal_pkt, passive_build, passive_pkt, physical, skill_pkt, spell,
+    activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_rejected,
+    assert_rejected_stat, assert_values, checked, complete_metrics, eval_build, eval_pack,
+    item_pkt, level_20, link_buff, link_main_support, main_hand, nonlocal_pkt, passive_build,
+    passive_pkt, physical, set_var, skill, skill_pkt, spell,
 };
 use std::sync::Arc;
 
@@ -67,17 +68,10 @@ fn load_pack() -> Option<(Arc<GamePack>, Arc<ClipboardDecoder>)> {
     Some((pack, decoder.clone()))
 }
 
-fn skill_at_20(id: &str) -> BuildSpec {
-    BuildSpec {
-        skill_level: Some(level_20(id)),
-        ..Default::default()
-    }
-}
-
 fn lightning_bolt<const N: usize>(buffs: [&str; N]) -> BuildSpec {
     BuildSpec {
         active_buffs: buffs.map(level_20).into(),
-        ..skill_at_20("LightningBoltPlayer")
+        ..skill("LightningBoltPlayer", 20)
     }
 }
 
@@ -93,22 +87,6 @@ fn assert_buff_stats(report: &EvalReport, expected: &[(&str, &str, f64)]) {
     for &(skill, key, value) in expected {
         approx(report.buff_stats[skill][key], value);
     }
-}
-
-fn add_stat(build: &mut BuildSpec, id: &str, stat: &str, value: f64) {
-    build.packets.push(passive_pkt(id, &[(stat, value)]));
-}
-
-fn link_main_support(build: &mut BuildSpec, support: &str) {
-    build.linked_supports.push(support.into());
-}
-
-fn set_var(build: &mut BuildSpec, var: ScenarioVar, value: f64) {
-    build.scenario.vars.insert(var, value);
-}
-
-fn activate(build: &mut BuildSpec, condition: ConditionKey) {
-    build.scenario.conditions.insert(condition);
 }
 
 fn enable_condition(condition: ConditionKey) -> BuildPatch {
@@ -285,8 +263,7 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
         active_buffs: vec![level_20("PurityOfFirePlayer")],
         ..Default::default()
     };
-    let ra = eval_pack(&pack, b_aura.clone(), &[FireRes]);
-    assert_complete(&ra);
+    let ra = checked(eval_pack(&pack, b_aura.clone(), &[FireRes]));
     assert!(
         ra.metrics[&FireRes] > 0.0,
         "PurityOfFire must raise player FireRes, got {}",
@@ -420,8 +397,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         "keystone_withering_disintegration",
         1.,
     );
-    let hits = eval_build(w_build.clone(), metrics);
-    assert_complete(&hits);
+    let hits = checked(eval_build(w_build.clone(), metrics));
     approx(hits.metrics[&MainHandAvgHit], 260.);
     approx(hits.metrics[&MinionDps], 160.);
     approx(hits.metrics[&PoisonDps], 0.);
@@ -441,8 +417,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
             (ScenarioVar::WitheredStacks, n),
             (ScenarioVar::SecondsSinceEnemyEnteredPresence, time),
         ]);
-        let r = eval_build(w_build.clone(), metrics);
-        assert_complete(&r);
+        let r = checked(eval_build(w_build.clone(), metrics));
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.self_effects["withered"]["effect_mult"], 50.);
     }
@@ -459,8 +434,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         ],
         ..Default::default()
     };
-    let r_meta = eval_pack(&pack, meta_build, &[MaxLife]);
-    assert_complete(&r_meta);
+    checked(eval_pack(&pack, meta_build, &[MaxLife]));
 
     // The clipboard decoder must recognize the wrapped modifier as one line.
     let yoke = r#"<Items activeItemSet="1" weaponSet="1">
@@ -754,7 +728,7 @@ Allocates Cooked</Item>
 
     // Shield Wall requires a shield and ignores local damage on the main weapon.
     let shield_dps = |build| eval_pack(&pack, build, &[CombinedDps]).metrics[&CombinedDps];
-    let mut shield_wall = skill_at_20("ShieldWallPlayer");
+    let mut shield_wall = skill("ShieldWallPlayer", 20);
     approx_eps(shield_dps(shield_wall.clone()), 0.0, 1e-9);
 
     let shield_id = pack
@@ -1413,8 +1387,7 @@ Implicits: 0<!--
 Implicits: 0--><?pi +50 to maximum Life ?>
 +20 to maximum Life",
     );
-    let rep = eval_xml(&xml_comment_cdata, &[CombinedDps, MaxLife]);
-    assert_complete(&rep);
+    let rep = checked(eval_xml(&xml_comment_cdata, &[CombinedDps, MaxLife]));
     approx(rep.metrics[&CombinedDps], BOLT_DPS);
     approx(rep.metrics[&MaxLife], witch_life + 20.);
 
@@ -1734,7 +1707,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
             enemy_resists: [0.0, 50.0, 50.0, 50.0, 0.0],
             ..Default::default()
         },
-        ..skill_at_20("LightningBoltPlayer")
+        ..skill("LightningBoltPlayer", 20)
     };
     let metrics = &[CombinedDps, LifeRegen];
     let base = eval_pack(&pack, curse_build.clone(), metrics);
@@ -1780,8 +1753,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
 
     let gem_metrics = &[MaxLife, MaxMana, MovementSpeed];
     let mut gems = with_passive(32976);
-    let off = eval_pack(&pack, gems.clone(), gem_metrics);
-    assert_complete(&off);
+    let off = checked(eval_pack(&pack, gems.clone(), gem_metrics));
     set_var(&mut gems, ScenarioVar::RedSupportsSocketed, 10.0);
     let on = eval_pack(&pack, gems, gem_metrics);
     for (rep, life) in [(off, 1000.0), (on, 1050.0)] {
@@ -1799,12 +1771,11 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     group.socketed_supports.extend(vec![blue; 10]);
     for (extra, immunity) in [(0, 0.), (1, 1.)] {
         group.socketed_supports.extend(vec![red.clone(); extra]);
-        let r = eval_pack(
+        let r = checked(eval_pack(
             &pack,
             group.clone(),
             &[MaxLife, MaxMana, CritDamageReduction, SelfImmunityCount],
-        );
-        assert_complete(&r);
+        ));
         approx(r.metrics[&MaxLife], 1050.);
         approx(r.metrics[&MaxMana], 315.);
         approx(r.metrics[&CritDamageReduction], 100.);
@@ -1874,8 +1845,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         ],
         &equipped_slots(&[("Body Armour", 2)]),
     );
-    let rep = eval_xml(&xml_pfx, &[MaxLife, Armour]);
-    assert_complete(&rep);
+    let rep = checked(eval_xml(&xml_pfx, &[MaxLife, Armour]));
     approx(rep.metrics[&MaxLife], witch_life + 20. * 1.5);
     approx(rep.metrics[&Armour], 500.0);
 
@@ -1972,8 +1942,11 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
             ("all_skill_gem_quality_+", 5.),
         ],
     ));
-    let r = eval_pack(&pack, b, &[MainHandAvgHit, LightningRes, ManaRemnantGain]);
-    assert_complete(&r);
+    let r = checked(eval_pack(
+        &pack,
+        b,
+        &[MainHandAvgHit, LightningRes, ManaRemnantGain],
+    ));
     approx(r.metrics[&MainHandAvgHit], 297.5); // level 20 (17 + support + global + corruption)
     approx(r.metrics[&LightningRes], 43.); // level 20, 5 quality without the other group’s support
     approx(r.metrics[&ManaRemnantGain], 281.); // level 19, 5 quality
@@ -2469,7 +2442,7 @@ Upgrades Radius to Medium
 
     // Demon Form defaults to ten stacks unless Chaos Inoculation blocks it.
     let make_df = |in_df: bool, ci: bool, stacks: Option<f64>| {
-        let mut b = skill_at_20("ArcPlayer");
+        let mut b = skill("ArcPlayer", 20);
         if in_df {
             b.active_buffs.push(level_20("DemonFormPlayer"));
         }
@@ -2506,7 +2479,7 @@ Upgrades Radius to Medium
         &pack,
         BuildSpec {
             weapons: vec![main_hand(100., 2.0, 5.0)],
-            ..skill_at_20("TwisterPlayer")
+            ..skill("TwisterPlayer", 20)
         },
         &[MainHandAvgHit, CombinedAps, CombinedDps],
     );
@@ -2759,8 +2732,7 @@ fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
             ),
         ],
     ));
-    let r = eval_pack(&pack, b, &[Spirit, ChaosRes]);
-    assert_complete(&r);
+    let r = checked(eval_pack(&pack, b, &[Spirit, ChaosRes]));
     approx(r.metrics[&Spirit], 101.);
     approx(r.metrics[&ChaosRes], 2.);
 }
@@ -2776,8 +2748,11 @@ fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
         ..Default::default()
     };
     let check = |b: &BuildSpec, res, life| {
-        let r = eval_pack(&pack, b.clone(), &[Spirit, FireRes, ColdRes, MaxLife]);
-        assert_complete(&r);
+        let r = checked(eval_pack(
+            &pack,
+            b.clone(),
+            &[Spirit, FireRes, ColdRes, MaxLife],
+        ));
         approx(r.metrics[&Spirit], 100.);
         approx(r.metrics[&FireRes], 10. + res);
         approx(r.metrics[&ColdRes], res);
@@ -2879,8 +2854,7 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
     assert!(!missing.buff_stats[other].contains_key("base_charges_on_kill"));
     set_var(&mut b, ScenarioVar::EnemyBloodLoss, 80.);
     set_var(&mut b, ScenarioVar::ConsumedDecay, 50.);
-    let report = eval(&b);
-    assert_complete(&report);
+    let report = checked(eval(&b));
     assert_eq!(report.flasks.len(), 4);
     for (f, gain) in report.flasks.iter().zip([1.2, 1., 1.3, 1.5]) {
         let [now, later] = f.kill_charges[linked];
@@ -2892,8 +2866,7 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
     b.active_buff_supports.clear();
     link_main_support(&mut b, support);
     add_stat(&mut b, "cap", "charm_charges_gained_+%", 500.);
-    let direct = eval(&b);
-    assert_complete(&direct);
+    let direct = checked(eval(&b));
     approx(direct.metrics[&CombinedDps], report.metrics[&CombinedDps]);
     approx(direct.skill_use["base_charges_after_4s"], 10.);
     for f in &direct.flasks {
@@ -2915,8 +2888,7 @@ fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
     let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MaxMana]);
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     set_var(&mut b, V::ExpendedCharmSlot, 6.);
-    let normal = eval(&b);
-    assert_complete(&normal);
+    let normal = checked(eval(&b));
     assert!(normal.flasks[0].triggered && !normal.flasks[1].triggered);
     let full = normal.flasks[1].uses_from_full;
     assert!(full > 0);
@@ -2928,19 +2900,16 @@ fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
     assert!(!unknown.flasks[1].triggered);
     let mut blood = b.clone();
     add_stat(&mut blood, "blood", "keystone_blood_magic", 1.);
-    let empty = eval(&blood);
-    assert_complete(&empty);
+    let empty = checked(eval(&blood));
     assert_eq!(empty.metrics[&MaxMana], 0.);
     assert!(!empty.flasks[1].triggered);
     b.scenario.charm_event = Some(CharmEvent::Ignite);
-    let other = eval(&b);
-    assert_complete(&other);
+    let other = checked(eval(&b));
     assert!(other.flasks.iter().all(|f| !f.triggered));
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     for (missing, paid) in [(0., true), (80., true), (81., false)] {
         set_var(&mut b, V::MissingManaPct, missing);
-        let report = eval(&b);
-        assert_complete(&report);
+        let report = checked(eval(&b));
         let [first, last] = report.flasks.as_slice() else {
             panic!()
         };
@@ -2961,8 +2930,7 @@ fn expended_charms_check_mana_only_on_the_selected_slots_trigger() {
     set_var(&mut b, V::ExpendedCharmSlot, 6.);
     set_var(&mut b, V::MissingManaPct, 0.);
     add_stat(&mut b, "disabled", "cannot_use_charms", 1.);
-    let blocked = eval(&b);
-    assert_complete(&blocked);
+    let blocked = checked(eval(&b));
     assert!(
         blocked
             .flasks
@@ -3006,8 +2974,7 @@ fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     };
     let mut b = import(first, None);
     let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[FlaskRecoveryMult]);
-    let r = eval(&b);
-    assert_complete(&r);
+    let r = checked(eval(&b));
     assert_eq!(r.flasks.len(), 3);
     let life = r.flasks.iter().find(|f| f.life > 0.0).unwrap();
     approx(life.life, 920.0 * 1.2 * 1.2);
@@ -3027,8 +2994,7 @@ fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     // Two physical slots can have the same base but different local rolls.
     let extra = THAWING.replace("Implicits:", "Quality: 10\nImplicits:");
     let mut empowered = import(first, Some(&extra));
-    let pair = eval(&empowered);
-    assert_complete(&pair);
+    let pair = checked(eval(&empowered));
     let durations: Vec<_> = pair
         .flasks
         .iter()
@@ -3057,12 +3023,11 @@ Grants a Frenzy Charge on use"
         ],
     ));
     set_var(&mut linked, ScenarioVar::Rage, 28.);
-    let projected = eval_pack(
+    let projected = checked(eval_pack(
         &pack,
         linked.clone(),
         &[CharmLifeRecovery, CharmManaRecovery],
-    );
-    assert_complete(&projected);
+    ));
     let [slot1, slot6] = [1, 6].map(|slot| {
         projected
             .flasks
@@ -3097,8 +3062,7 @@ Grants a Frenzy Charge on use"
         ],
     ));
     let check_freeze = |build: &BuildSpec| {
-        let report = eval(build);
-        assert_complete(&report);
+        let report = checked(eval(build));
         approx(report.self_effects["freeze"]["duration_mult"], 25.);
         report
     };
@@ -3143,8 +3107,7 @@ Grants a Frenzy Charge on use"
         )
     });
     add_stat(&mut b, "disabled", "cannot_use_charms", 1.);
-    let updated = eval(&b);
-    assert_complete(&updated);
+    let updated = checked(eval(&b));
     for f in &updated.flasks {
         if f.life > 0. {
             assert_eq!(
@@ -3178,8 +3141,11 @@ Grants a Frenzy Charge on use"
         if time > 0. {
             activate(&mut use_flask, ConditionKey::HasAllyInPresence);
         }
-        let r = eval_pack(&pack, use_flask.clone(), &[GuardPool, CombinedDps]);
-        assert_complete(&r);
+        let r = checked(eval_pack(
+            &pack,
+            use_flask.clone(),
+            &[GuardPool, CombinedDps],
+        ));
         let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
         approx(f.life, 34.1);
         assert_eq!(r.metrics[&CombinedDps], 0.);
@@ -3290,8 +3256,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         );
         rolls.provenance.entity_id = life_id.into();
         b.packets.push(rolls);
-        let r = run(b);
-        assert_complete(&r);
+        let r = checked(run(b));
         approx(r.metrics[&GuardPool], 0.);
         approx(r.metrics[&ChaosRes], if mult > 0. { 20. } else { 0. });
         let life = r.flasks.iter().find(|f| f.base_id == life_id).unwrap();
@@ -3392,8 +3357,7 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
     for strength in [199., 200.] {
         let mut build = b.clone();
         add_stat(&mut build, "str", "additional_strength", strength);
-        let r = eval_pack(&pack, build, &[SelfImmunityCount]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, build, &[SelfImmunityCount]));
         approx(r.metrics[&SelfImmunityCount], 0.);
         let life = &r.flasks.iter().find(|f| f.life > 0.).unwrap().on_use;
         let mana = &r.flasks.iter().find(|f| f.mana > 0.).unwrap().on_use;
@@ -3453,8 +3417,7 @@ fn olroth_exchanges_observed_ward_at_expiry_only() {
     set_var(&mut b, MissingWardPct, 25.);
     set_var(&mut b, SecondsSinceLifeFlaskUse, 4.);
     let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[GuardPool, MaxWard]);
-    let preview = run(&b);
-    assert_complete(&preview);
+    let preview = checked(run(&b));
     approx(preview.metrics[&GuardPool], 0.);
     let row = &preview.flasks[0].on_use;
     approx(row["ward_loss_on_expiry"], 300.);
@@ -3465,8 +3428,7 @@ fn olroth_exchanges_observed_ward_at_expiry_only() {
     set_var(&mut b, WardAtFlaskExpiry, 500.);
     for (time, guard) in [(0., 500.), (9.99, 500.), (10., 0.)] {
         set_var(&mut b, SecondsSinceLifeFlaskEnd, time);
-        let r = run(&b);
-        assert_complete(&r);
+        let r = checked(run(&b));
         approx(r.metrics[&GuardPool], guard);
         approx(r.skill_use["ward_before_hit"], 600.);
     }
@@ -3517,8 +3479,7 @@ fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
         if let Some(t) = time {
             set_var(&mut b, SecondsSinceManaFlaskUse, t);
         }
-        let r = eval_pack(&pack, b.clone(), &[CombinedDps]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), &[CombinedDps]));
         let f = &r.flasks[0];
         assert_eq!(
             (f.charges_used, f.mana, f.on_use["charges_from_skill"]),
@@ -3538,7 +3499,7 @@ fn remnant_generation_is_not_an_attack_or_a_pickup() {
         skill_quality: 20,
         linked_supports: vec!["SupportAdditionalRemnantTwoPlayer".into()],
         allocated_passives: vec![46124, 63739, 20677, 49189],
-        ..skill_at_20(id)
+        ..skill(id, 20)
     };
     for (age, life, mana) in [(0., 20., 18.), (4., 0., 12.)] {
         set_var(&mut b, ScenarioVar::SecondsSinceRemnantPickup, age);
@@ -3571,8 +3532,7 @@ fn tree_grants_follow_the_selected_variant_and_refund() {
     assert!(b.active_buffs.contains(&level_20(id)));
     assert_eq!(b.active_buffs, imported.build.active_buffs);
     let run = |b| eval_pack(&pack, b, &[CombinedDps]);
-    let active = run(b.clone());
-    assert_complete(&active);
+    let active = checked(run(b.clone()));
     assert_buff_stats(&active, &[(id, "base_spirit_reservation", 0.)]);
     let mut switched = b.clone();
     switched.passive_variant_overrides[0].1 = 51605;
@@ -3613,13 +3573,12 @@ fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
             )],
             ..Default::default()
         };
-        let r = eval_pack(&pack, b, &[LifeBeforeHit]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b, &[LifeBeforeHit]));
         approx(r.metrics[&LifeBeforeHit], life);
         let added = if extra && skill == chosen { 10. } else { 0. };
         assert_buff_stats(&r, &[(chosen, "support_spirit_reservation", added)]);
     }
-    for (variant, skill, cost) in [
+    for (variant, id, cost) in [
         (9043, "AscendancyConductiveRunesPlayer", 27.),
         (53928, "AscendancyFragmentsOfThePastPlayer", 20.),
         (53147, "BitterDeadPlayer", 30.),
@@ -3632,7 +3591,7 @@ fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
                 "ward",
                 &[("base_ward_cost_efficiency_+%", 100.)],
             )],
-            ..skill_at_20(skill)
+            ..skill(id, 20)
         };
         let r = eval_pack(&pack, b, &[MaxLife]);
         approx(r.skill_use["ward_cost"], cost);
@@ -3675,8 +3634,7 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
         (DexterityMotes, 9.),
         (IntelligenceMotes, 0.),
     ]);
-    let full = run(b.clone());
-    assert_complete(&full);
+    let full = checked(run(b.clone()));
     for (key, value) in [(MaxLife, 1100.), (MaxEs, 120.), (Armour, 240.)] {
         approx(full.metrics[&key], value);
     }
@@ -3706,8 +3664,7 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
             "other",
             &[("base_spirit", 100.), ("spirit_+%", 20.)],
         ));
-        let r = eval_pack(&pack, b, &[Spirit]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b, &[Spirit]));
         approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
     }
     let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
@@ -3761,14 +3718,12 @@ fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency()
             )
         })
         .into();
-    let lord = run(&b);
-    assert_complete(&lord);
+    let lord = checked(run(&b));
     approx(lord.metrics[&Spirit], 125.5);
     approx(lord.metrics[&ReservationEfficiency], 50.);
     approx(lord.metrics[&LifeBeforeHit], 1000. - 396. - 198.);
     b.allocated_passives.push(15044);
-    let both = run(&b);
-    assert_complete(&both);
+    let both = checked(run(&b));
     approx(both.metrics[&LifeBeforeHit], 1000. - 198. - 99.);
     b.active_skill_types.push("Minion".into());
     approx(run(&b).metrics[&ReservationEfficiency], 100.);
@@ -3827,9 +3782,11 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
         )
     };
     let run = |b: &BuildSpec| {
-        let r = eval_pack(&pack, b.clone(), &[LifeBeforeHit, ReservationEfficiency]);
-        assert_complete(&r);
-        r
+        checked(eval_pack(
+            &pack,
+            b.clone(),
+            &[LifeBeforeHit, ReservationEfficiency],
+        ))
     };
     for (quality, available) in [(0, 820.), (20, 847.)] {
         b.base_life = 1000.;
@@ -3933,8 +3890,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     ]);
     for (age, mult) in [(0., 0.), (4.99, 0.), (5., 1.6), (8., 1.6)] {
         set_var(&mut delayed, ScenarioVar::SecondsSinceRemnantPickup, age);
-        let r = eval(&delayed);
-        assert_complete(&r);
+        let r = checked(eval(&delayed));
         approx(r.metrics[&ManaRemnantGain], 281. * mult);
         approx(r.buff_stats[curse]["cast_time_seconds"], 0.7 / 1.2);
         approx(r.buff_stats[curse]["slow_magnitude_pct"], 79.);
@@ -3955,8 +3911,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
             .scenario
             .vars
             .extend([(SecondsSinceRemnantPickup, time), (PurpleFlames, count)]);
-        let r = eval(&flames);
-        assert_complete(&r);
+        let r = checked(eval(&flames));
         assert!(!r.buff_stats[into].contains_key("red_flame_life"));
         approx(r.metrics[&CombinedDps], 225. * (1. + bonus / 100.));
     }
@@ -3977,8 +3932,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         (ice, area),
     ]);
     let linked = session(&b);
-    let r = linked.eval(metrics);
-    assert_complete(&r);
+    let r = checked(linked.eval(metrics));
     assert_eq!(
         r.coverage_gate.modeled_slots,
         base.coverage_gate.modeled_slots + 9
@@ -4027,22 +3981,19 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
         (ice, "SupportElementalFocusPlayer"),
         (ice, "SupportExecutePlayerThree"),
     ]));
-    let supported = eval(&b);
-    assert_complete(&supported);
+    let supported = checked(eval(&b));
     assert_eq!(r.metrics, supported.metrics);
     let hit = "supported_elemental_hit_mult";
     approx(supported.buff_stats[ice][hit], 156.25);
     assert_eq!(supported.buff_stats[ice]["prevent_elemental_ailments"], 1.0);
     activate(&mut b, ConditionKey::EnemyLowLife);
     approx(eval(&b).buff_stats[ice][hit], 156.25 * 1.3);
-    b.active_buff_supports
-        .push((ice.into(), "SupportFarCombatPlayer".into()));
+    link_buff(&mut b, ice, "SupportFarCombatPlayer");
     assert!(!eval(&b).complete);
     b.scenario.enemy_distance = Some(70.);
-    let ranged = eval(&b);
-    assert_complete(&ranged);
+    let ranged = checked(eval(&b));
     approx(ranged.buff_stats[ice][hit], 156.25 * 1.3 * 1.25);
-    b.active_buff_supports.push((ghost.into(), area.into()));
+    link_buff(&mut b, ghost, area);
     let invalid = eval(&b);
     assert_rejected(&invalid, |u| u.stat_id == "base_skill_area_of_effect_+%");
     assert!(!invalid.buff_stats[ghost].contains_key("area_mult"));
@@ -4068,8 +4019,7 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
         (310, 10),
     ] {
         set_var(&mut b, ScenarioVar::TrinityResonance, f64::from(affinity));
-        let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, CombinedAps]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), &[MainHandAvgHit, CombinedAps]));
         approx(
             r.metrics[&MainHandAvgHit],
             297.5 * (1. + 0.06 * f64::from(steps)),
@@ -4165,8 +4115,7 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
         let mut b = import_xml(&xml, &pack, &dec).build;
         b.scenario.apply_crit_average = false;
         assert!(b.active_buff_supports.is_empty());
-        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b, &[MainHandAvgHit]));
         approx(r.metrics[&MainHandAvgHit], 297.5 * (1. + res / 100.));
         approx(r.buff_stats[weak]["radius_m"], radius);
         assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
@@ -4195,8 +4144,7 @@ fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
         ..lightning_bolt([weak])
     };
     let check = |b: &BuildSpec, mult, hinder: Option<f64>| {
-        let r = eval_pack(&pack, b.clone(), &[CombinedDps, SlowPotency]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), &[CombinedDps, SlowPotency]));
         approx(r.metrics[&SlowPotency], 120.);
         approx(r.skill_use["hinder_duration_seconds"], 6.);
         approx(r.skill_use["hinder_on_hit_pct"], 25.);
@@ -4261,12 +4209,10 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
         (frost, "SupportAddedColdDamagePlayer"),
         (frost, "SupportLastingFrostPlayer"),
     ]);
-    let r = run(b.clone());
-    assert_complete(&r);
+    let r = checked(run(b.clone()));
     assert_eq!(r.metrics, first.metrics);
     link_main_support(&mut b, "SupportAddedFireDamagePlayer");
-    let main = run(b);
-    assert_complete(&main);
+    let main = checked(run(b));
     assert_ne!(main.metrics, r.metrics);
     assert_eq!(main.buff_stats, r.buff_stats);
     approx(r.metrics[&FreezeBuildup], 100.);
@@ -4324,8 +4270,7 @@ fn charges_keep_their_type_source_and_recipient() {
     };
     set_var(&mut b, ScenarioVar::PowerCharges, 3.);
     let eval = |b| eval_pack(&pack, b, &[ChargeGenChance, SkillDuration]);
-    let r = eval(b.clone());
-    assert_complete(&r);
+    let r = checked(eval(b.clone()));
     approx(r.metrics[&ChargeGenChance], 5.);
     approx(r.metrics[&SkillDuration], 100.);
     approx(r.skill_use["power_on_crit_pct"], 40.);
@@ -4343,8 +4288,7 @@ fn charges_keep_their_type_source_and_recipient() {
     );
     b.allocated_passives.push(33979);
     for ally in [0., 1.] {
-        let r = eval(b.clone());
-        assert_complete(&r);
+        let r = checked(eval(b.clone()));
         assert!(!r.buff_stats[frenzy].contains_key("frenzy_charges_per_trigger"));
         assert!(!r.skill_use.contains_key("power_on_crit_pct"));
         approx(
@@ -4360,8 +4304,7 @@ fn charges_keep_their_type_source_and_recipient() {
     // before Conduit redirects it. Explicitly granted ally charges stay as written.
     b.allocated_passives.push(25520);
     b.skill_level = Some(level_20("ProfaneRitualPlayer"));
-    let cycle = eval(b);
-    assert_complete(&cycle);
+    let cycle = checked(eval(b));
     approx(cycle.skill_use["ally_endurance_on_crit_pct"], 40.);
     approx(cycle.skill_use["ally_endurance_charges_per_infusion"], 1.05);
     approx(cycle.skill_use["ally_endurance_charges_per_ritual"], 1.05);
@@ -4392,12 +4335,10 @@ fn only_our_active_curse_prevents_enemy_shield_recharge() {
     b.allocated_passives.push(59214);
     activate(&mut b, ConditionKey::EnemyCursed);
     let run = |b| eval_pack(&pack, b, &[EsRechargeRateMult, CombinedDps]);
-    let other = run(b.clone());
-    assert_complete(&other);
+    let other = checked(run(b.clone()));
     assert!(!other.skill_use.contains_key("enemy_es_recharge_mult"));
     b.active_buffs.push(level_20("TemporalChainsPlayer"));
-    let ours = run(b);
-    assert_complete(&ours);
+    let ours = checked(run(b));
     approx(ours.skill_use["enemy_es_recharge_mult"], 0.);
     assert_eq!(ours.metrics, other.metrics);
 }
@@ -4440,11 +4381,8 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     activate(&mut b, ConditionKey::BannerPlanted);
     set_var(&mut b, ScenarioVar::WindDancerStacks, 2.);
     let mut linked = b.clone();
-    linked
-        .active_buff_supports
-        .push((dancer.into(), "SupportKnockbackPlayer".into()));
-    let knockback = eval_pack(&pack, linked, &[KnockbackChance]);
-    assert_complete(&knockback);
+    link_buff(&mut linked, dancer, "SupportKnockbackPlayer");
+    let knockback = checked(eval_pack(&pack, linked, &[KnockbackChance]));
     let gale = &knockback.buff_stats["TriggeredWindDancerPlayer"];
     approx(gale["knockback_distance_limit_m"], 3.);
     approx(gale["knockback_distance_mult"], 210.);
@@ -4462,8 +4400,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
         BlindChance,
         SlowPotency,
     ];
-    let r = session.eval(metrics);
-    assert_complete(&r);
+    let r = checked(session.eval(metrics));
     let ally = session.eval_patched(
         &[enable_condition(ConditionKey::HasAllyInPresence)],
         &[MaxLife, GuardPool],
@@ -4543,8 +4480,7 @@ fn timed_buffs_require_their_own_events_and_do_not_stack_with_forced_conditions(
     let session = Session::open_with_pack(b, pack).unwrap();
     let eval = |changes: &[BuildPatch]| session.eval_patched(changes, &[MainHandAvgHit, Ehp]);
     let var = |var, value| BuildPatch::SetScenarioVar { var, value };
-    let base = eval(&[]);
-    assert_complete(&base);
+    let base = checked(eval(&[]));
     let at = var(SecondsSinceEnemyEnteredPresence, 0.);
     let active = eval(&[at.clone(), var(KhatalStacks, 9.)]);
     approx(
@@ -4588,8 +4524,7 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
     for (age, hit) in [(0., 160.), (10., 130.), (13.5, 100.)] {
         set_var(&mut b, Freeze, age);
         set_var(&mut b, Shock, age);
-        let r = run(b.clone());
-        assert_complete(&r);
+        let r = checked(run(b.clone()));
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&ArmourBreakAmount], 100.);
         assert!(!r.skill_use.contains_key("unresisted_life_leech"));
@@ -4597,10 +4532,8 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
     b.scenario.active_mark = Some(ice.into());
     set_var(&mut b, Freeze, 0.);
     approx(run(b.clone()).metrics[&MainHandAvgHit], 100.);
-    b.active_buff_supports
-        .push((ice.into(), "SupportEternalMarkPlayer".into()));
-    let r = run(b);
-    assert_complete(&r);
+    link_buff(&mut b, ice, "SupportEternalMarkPlayer");
+    let r = checked(run(b));
     approx(r.metrics[&MainHandAvgHit], 130.);
     approx(r.metrics[&ArmourBreakAmount], 140.);
     approx(r.skill_use["unresisted_life_leech"], 8.);
@@ -4647,8 +4580,7 @@ fn predator_mark_counts_the_targets_enemies_only_without_a_socketed_mark() {
     );
     for (count, hit) in [(0., 100.), (8., 132.), (16., 160.)] {
         set_var(&mut shot, ScenarioVar::MarkedTargetEnemies, count);
-        let r = run(shot.clone());
-        assert_complete(&r);
+        let r = checked(run(shot.clone()));
         approx(r.metrics[&MainHandAvgHit], hit);
     }
 }
@@ -4697,8 +4629,7 @@ Implicits: 1
     let metrics = &[MaxLife, MaxMana];
     let base = session.eval(metrics);
     session.apply_patch(&BuildPatch::AllocatePassive { graph_id: 42253 });
-    let enabled = session.eval(metrics);
-    assert_complete(&enabled);
+    let enabled = checked(session.eval(metrics));
     for id in metrics {
         approx(enabled.metrics[id] - base.metrics[id], 32.);
     }

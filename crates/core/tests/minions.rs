@@ -3,9 +3,9 @@
 pub mod common;
 use MetricId::*;
 use common::{
-    approx, assert_complete, assert_reason, assert_rejected_stat, assert_values, complete_metrics,
-    eval_build, eval_pack, level_20, load_pack, main_hand, passive_build, passive_pkt, physical,
-    skill_pkt,
+    add_stat, approx, assert_complete, assert_reason, assert_rejected_stat, assert_values, checked,
+    complete_metrics, eval_build, eval_pack, level_20, link_buff, link_main_support, load_pack,
+    main_hand, passive_build, passive_pkt, physical, set_var, skill_pkt,
 };
 use pobr_core::{BuildSpec, MetricId, MinionSpec, SupportSpec};
 
@@ -59,8 +59,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             ("minion_hit_damage_immobilisation_multiplier_+%", 20.),
         ],
     ));
-    let report = eval_build(build.clone(), metrics);
-    assert_complete(&report);
+    let report = checked(eval_build(build.clone(), metrics));
     for kind in ["stun", "pin", "freeze", "electrocute"] {
         approx(
             report.skill_use[&format!("minion_{kind}_buildup_mult")],
@@ -109,8 +108,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
         ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
     ]));
-    let r = eval_build(solo, &[LifeRegen]);
-    assert_complete(&r);
+    let r = checked(eval_build(solo, &[LifeRegen]));
     approx(r.metrics[&LifeRegen], 0.);
     for (k, v) in [
         ("ally_life_regen", 50.),
@@ -123,13 +121,12 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     ] {
         approx(r.skill_use[k], v);
     }
-    build.packets.push(passive_pkt(
+    add_stat(
+        &mut build,
         "cap",
-        &[(
-            "allies_in_presence_additional_maximum_all_elemental_resistances_%",
-            2.,
-        )],
-    ));
+        "allies_in_presence_additional_maximum_all_elemental_resistances_%",
+        2.,
+    );
     for (cond, hit, regen) in [
         (None, 150., 0.),
         (Some(HasAllyInPresence), 170., 20.),
@@ -193,8 +190,7 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
         ..physical(100.)
     };
     let check = |b: &BuildSpec, player, minion, ally| {
-        let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, MinionAvgHit]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), &[MainHandAvgHit, MinionAvgHit]));
         approx(r.metrics[&MainHandAvgHit], 100. + player);
         approx(r.metrics[&MinionAvgHit], 100. + minion);
         assert_eq!(r.skill_use.contains_key("ally_unholy_might_gain_pct"), ally);
@@ -204,10 +200,7 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
     };
     for (mana, missing, gain) in [(149., 0., 31.2), (150., 64., 32.4), (150., 65., 0.)] {
         build.base_mana = mana;
-        build
-            .scenario
-            .vars
-            .insert(pobr_core::ScenarioVar::MissingManaPct, missing);
+        set_var(&mut build, pobr_core::ScenarioVar::MissingManaPct, missing);
         check(&build, gain, gain, gain > 0.);
     }
     build.scenario.vars.clear();
@@ -221,10 +214,7 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
     check(&build, 42., 42., true);
     build.allocated_passives.remove(0);
     build.packets.pop();
-    build.packets.push(passive_pkt(
-        "vestment",
-        &[("minions_have_unholy_might", 1.)],
-    ));
+    add_stat(&mut build, "vestment", "minions_have_unholy_might", 1.);
     check(&build, 0., 32.4, false);
 }
 
@@ -241,10 +231,12 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
     assert!(base[&MinionAps] > 0.9);
 
     // Allies-in-presence attack speed must boost the resolved minion actor.
-    build.packets.push(passive_pkt(
+    add_stat(
+        &mut build,
         "sceptre",
-        &[("allies_in_presence_attack_speed_+%", 50.0)],
-    ));
+        "allies_in_presence_attack_speed_+%",
+        50.0,
+    );
     let boosted = eval_pack(&pack, build, &[MinionDps, MinionAps]).metrics;
     approx(boosted[&MinionAps], base[&MinionAps] * 1.5);
     assert!(boosted[&MinionDps] > base[&MinionDps] * 1.4);
@@ -256,8 +248,7 @@ fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
     let mut b = monster("Wardbound", 20, 1);
     b.skill_level = Some(level_20("WardboundMinionsPlayer"));
     let run = |b| eval_pack(&pack, b, &[MinionDps, SkillDurationSec]);
-    let base = run(b.clone());
-    assert_complete(&base);
+    let base = checked(run(b.clone()));
     approx(base.skill_use["ward_cost"], 59.);
     approx(base.skill_use["wardbound_limit"], 24.);
     approx(base.skill_use["casts_per_wardbound"], 6.);
@@ -272,15 +263,9 @@ fn wardbound_spends_available_ward_once_and_caps_the_new_group() {
     ));
     for (ward, count) in [(29., 0.), (30., 1.), (88., 1.), (89., 2.), (2400., 26.)] {
         let mut build = b.clone();
-        build
-            .packets
-            .push(passive_pkt("ward", &[("base_maximum_ward", ward * 2.)]));
-        build
-            .scenario
-            .vars
-            .insert(pobr_core::ScenarioVar::MissingWardPct, 50.);
-        let r = run(build);
-        assert_complete(&r);
+        add_stat(&mut build, "ward", "base_maximum_ward", ward * 2.);
+        set_var(&mut build, pobr_core::ScenarioVar::MissingWardPct, 50.);
+        let r = checked(run(build));
         approx(r.skill_use["ward_cost"], 30.);
         approx(r.skill_use["wardbound_limit"], 26.);
         approx(r.skill_use["wardbound_summoned"], count);
@@ -327,8 +312,10 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         if cold {
             m.damage_type = Some(pobr_core::DamageType::Cold);
         }
-        let r = eval_build(b.clone(), &[MinionDps, CombinedDps, PoisonChance]);
-        assert_complete(&r);
+        let r = checked(eval_build(
+            b.clone(),
+            &[MinionDps, CombinedDps, PoisonChance],
+        ));
         approx(r.metrics[&MinionDps], if cold { 200. } else { 220. });
         approx(r.metrics[&CombinedDps], 100.);
         approx(r.metrics[&PoisonChance], 0.);
@@ -358,9 +345,7 @@ fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
         &[("minion_commanded_skill_damage_+%", 20.), (per, 10.)],
     );
     djinn.packets.push(bonus.clone());
-    djinn
-        .linked_supports
-        .push("SupportBiddingPlayerThree".into());
+    link_main_support(&mut djinn, "SupportBiddingPlayerThree");
     let missing = run(djinn.clone());
     assert_rejected_stat(
         &missing,
@@ -373,7 +358,7 @@ fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
     );
     approx(1. / missing.metrics[&MinionAps], 85. * 0.033);
     let count = pobr_core::ScenarioVar::PersistentMinionTypesInPresence;
-    djinn.scenario.vars.insert(count, 3.);
+    set_var(&mut djinn, count, 3.);
     let linked = run(djinn);
     assert_eq!(
         linked.coverage_gate.unsupported,
@@ -386,7 +371,7 @@ fn command_damage_and_cooldown_follow_the_selected_minion_skill() {
 
     let mut ordinary = monster(GORE_CHARGER, 20, 1);
     let before = run(ordinary.clone());
-    ordinary.scenario.vars.insert(count, 3.);
+    set_var(&mut ordinary, count, 3.);
     ordinary.packets.push(bonus);
     assert_eq!(run(ordinary).metrics, before.metrics);
 }
@@ -403,7 +388,7 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
 
-    b.linked_supports.push("SupportTulsStillnessPlayer".into());
+    link_main_support(&mut b, "SupportTulsStillnessPlayer");
     b.scenario.enemy_resists[4] = 50.;
     let r = run(b);
     // The summon also has unrelated utility stats. Every modifier on this link must execute.
@@ -436,8 +421,7 @@ fn revival_uses_a_native_grant_and_an_explicit_roster_condition() {
             .then_some(pobr_core::ConditionKey::AllMinionsAreCompanions)
             .into_iter()
             .collect();
-        let r = eval_pack(&pack, b.clone(), &[MinionDps]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), &[MinionDps]));
         approx(
             r.buff_stats["WolfPackPlayer"]["pack_first_revive"],
             8. / speed,
@@ -445,8 +429,7 @@ fn revival_uses_a_native_grant_and_an_explicit_roster_condition() {
         assert!(!r.skill_use.contains_key("minion_first_revive"));
     }
     b.active_buffs.clear();
-    b.packets
-        .push(passive_pkt("forged", &[("is_resummoning_minion", 1.)]));
+    add_stat(&mut b, "forged", "is_resummoning_minion", 1.);
     let r = eval_pack(&pack, b, &[MinionDps]);
     assert_rejected_stat(&r, "unmapped_stat_id", "is_resummoning_minion");
     assert_rejected_stat(&r, "unexecuted_mod_key", conditional);
@@ -491,8 +474,7 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
             (V::PriorMeleeAttacks, prior),
         ]
         .into();
-        let r = eval_pack(&pack, b.clone(), &[MinionDps]);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), &[MinionDps]));
         let row = &r.buff_stats[wolf];
         approx(row["pack_attackers"], n);
         approx(row["pack_damage_mult"], mult);
@@ -506,13 +488,12 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
     b.linked_supports = vec!["SupportRomirasRequitalPlayer".into()];
     b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
     let share = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[PhysMaxHit, LifeRegen]);
-    let protected = share(&b);
-    assert_complete(&protected);
+    let protected = checked(share(&b));
     let row = &protected.buff_stats[wolf];
     approx(row["companion_hit_taken"], 100.);
     approx(row["companion_life_recoup"], 200.);
     for missing in [99.99, 100.] {
-        b.scenario.vars.insert(V::MissingCompanionLifePct, missing);
+        set_var(&mut b, V::MissingCompanionLifePct, missing);
         let hurt = share(&b);
         let cap = row["minion_max_life"] * row["pack_size"] * (1. - missing / 100.);
         approx(hurt.buff_stats[wolf]["companion_hit_taken"], cap);
@@ -522,8 +503,7 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
         );
         approx(hurt.metrics[&LifeRegen], protected.metrics[&LifeRegen]);
     }
-    b.active_buff_supports
-        .push(("WolfPackPlayer".into(), "SupportLoyaltyPlayer".into()));
+    link_buff(&mut b, "WolfPackPlayer", "SupportLoyaltyPlayer");
     assert!(!share(&b).complete);
     b.active_buff_supports.pop();
     b.active_minion = Some(("SkeletonArcherPlayerSummoned".into(), 20, 1));
@@ -681,8 +661,7 @@ fn codex_minion_and_pack_validation_regressions() {
     approx(rubble.metrics[&MinionDps], 0.0);
 
     // ForsakenSon converts 40% of its physical damage to fire before mitigation.
-    let summoned = eval_minion(spectre(FORSAKEN_SON, 1));
-    assert_complete(&summoned);
+    let summoned = checked(eval_minion(spectre(FORSAKEN_SON, 1)));
     approx(summoned.skill_use["minion_first_revive"], 8.);
     let mut player = physical(1000.);
     player.active_minion = Some((FORSAKEN_SON.into(), 20, 1));
@@ -712,9 +691,7 @@ fn codex_minion_and_pack_validation_regressions() {
         "allies_in_presence_life_regeneration_rate_per_minute",
     ] {
         let mut build = monster(SKELETON_ARCHER, 20, 1);
-        build
-            .packets
-            .push(passive_pkt("ally_unexec", &[(stat, 600.0)]));
+        add_stat(&mut build, "ally_unexec", stat, 600.0);
         assert_rejected_stat(&eval_minion(build), "unexecuted_mod_key", stat);
     }
 
@@ -756,9 +733,7 @@ fn codex_minion_and_pack_validation_regressions() {
         let base = complete_metrics(eval_pack(&pack, build.clone(), &metrics));
         assert_eq!(base[&CombinedDps] > 0., sk == "MeleePlayer");
         assert!(base[&MinionDps] > 0.);
-        build
-            .linked_supports
-            .push("SupportAddedChaosDamagePlayer".into());
+        link_main_support(&mut build, "SupportAddedChaosDamagePlayer");
         for (res, factor) in [(0., 1.2), (50., 1.1)] {
             build.scenario.enemy_resists[4] = res;
             let linked = complete_metrics(eval_pack(&pack, build.clone(), &metrics));
@@ -814,7 +789,7 @@ fn codex_minion_and_pack_validation_regressions() {
 
     // A modifier to the maximum roll still needs an actual minion damage range.
     let mut heft = with_archer("MeleePlayer");
-    heft.linked_supports.push("SupportHeftPlayer".into());
+    link_main_support(&mut heft, "SupportHeftPlayer");
     assert_rejected_stat(
         &eval_pack(&pack, heft, &[CombinedDps, MinionDps]),
         "unexecuted_mod_key",

@@ -4,8 +4,8 @@
 
 pub mod common;
 use common::{
-    approx, assert_complete, assert_values, complete_metrics, eval_build, eval_pack, jewellery,
-    level_20, load_pack, main_hand, physical, spell,
+    activate, approx, assert_complete, assert_values, checked, complete_metrics, eval_build,
+    eval_pack, jewellery, level_20, load_pack, main_hand, physical, set_var, spell,
 };
 use pobr_core::{
     BuildSpec, DamageType,
@@ -31,9 +31,7 @@ const ALL_METRICS: &[MetricId] = &[
 
 #[track_caller]
 fn eval_all(build: BuildSpec) -> EvalReport {
-    let report = eval_build(build, ALL_METRICS);
-    assert_complete(&report);
-    report
+    checked(eval_build(build, ALL_METRICS))
 }
 
 fn with_mods(mut b: BuildSpec, id: &str, stats: &[(&str, f64)]) -> BuildSpec {
@@ -82,8 +80,10 @@ fn cold_ailments_use_distinct_damage_pools_and_only_one_copy_per_type() {
                 ("hit_damage_immobilisation_multiplier_+%", 20.),
             ],
         );
-        let r = eval_build(b, &[MainHandAvgHit, FreezeBuildup, FreezeDuration]);
-        assert_complete(&r);
+        let r = checked(eval_build(
+            b,
+            &[MainHandAvgHit, FreezeBuildup, FreezeDuration],
+        ));
         approx(r.metrics[&MainHandAvgHit], 500.);
         approx(r.metrics[&FreezeDuration], 4. * 1.5 * 0.6);
         approx(r.metrics[&FreezeBuildup], freeze * 1.2);
@@ -146,8 +146,7 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
             ("base_lightning_damage_can_electrocute", 1.),
         ],
     ));
-    let on = run(b.clone());
-    assert_complete(&on);
+    let on = checked(run(b.clone()));
     approx(on.metrics[&StunBuildup], 0.);
     approx(on.skill_use["pin_buildup_hit"], 160.);
     approx(on.skill_use["pin_duration_seconds"], 4.5);
@@ -195,9 +194,8 @@ fn rage_uses_one_cap_and_culling_uses_the_actual_enemy_rarity() {
     for (rarity, threshold, rage, speed) in [(EnemyRare, 0.1, 41., 1.), (EnemyMagic, 0.2, 39., 1.1)]
     {
         b.scenario.conditions = [rarity].into();
-        b.scenario.vars.insert(Rage, rage);
-        let r = eval_build(b.clone(), &[CombinedDps, StunThreshold]);
-        assert_complete(&r);
+        set_var(&mut b, Rage, rage);
+        let r = checked(eval_build(b.clone(), &[CombinedDps, StunThreshold]));
         approx(
             r.metrics[&CombinedDps],
             (100. + rage.min(40.)) * speed / (1. - threshold),
@@ -230,7 +228,7 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     assert_complete(&off);
     approx(off.skill_use["archon_duration_seconds"], 13.);
     approx(off.skill_use["archon_recovery_seconds"], 16.);
-    b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 12.99);
+    set_var(&mut b, SecondsSinceSpendingMaxMana, 12.99);
     let r = run(b.clone());
     for (key, value) in [
         (MainHandAvgHit, 250.),
@@ -242,18 +240,18 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
     ] {
         approx(r.metrics[&key], value);
     }
-    b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 13.);
+    set_var(&mut b, SecondsSinceSpendingMaxMana, 13.);
     approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
-    b.scenario.vars.insert(SecondsSinceSpendingMaxMana, 0.);
+    set_var(&mut b, SecondsSinceSpendingMaxMana, 0.);
     for (age, hit) in [(15.99, 400.), (16., 250.)] {
-        b.scenario.vars.insert(SecondsSinceArchonLost, age);
+        set_var(&mut b, SecondsSinceArchonLost, age);
         approx(run(b.clone()).metrics[&MainHandAvgHit], hit);
     }
     b.base_mana = 0.;
     approx(run(b.clone()).metrics[&MainHandAvgHit], 400.);
     b.allocated_passives.extend([42045, 26214]);
     b.base_es = 100.;
-    b.scenario.vars.insert(SecondsSinceEsRechargeStart, 0.);
+    set_var(&mut b, SecondsSinceEsRechargeStart, 0.);
     let r = run(b.clone());
     approx(r.skill_use["archon_recovery_seconds"], 0.);
     approx(r.metrics[&FreezeBuildup], 134.);
@@ -279,12 +277,15 @@ fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
     );
     b.scenario.enemy_ailment_threshold = Some(1.);
     for (age, damage) in [(7.99, 40.), (8., 20.)] {
-        b.scenario.vars.insert(
+        set_var(
+            &mut b,
             pobr_core::ScenarioVar::SecondsSinceIgnitedGroundDropped,
             age,
         );
-        let r = eval_build(b.clone(), &[IgniteDps, ShockDuration, FreezeDuration]);
-        assert_complete(&r);
+        let r = checked(eval_build(
+            b.clone(),
+            &[IgniteDps, ShockDuration, FreezeDuration],
+        ));
         approx(r.metrics[&IgniteDps], damage);
         approx(r.metrics[&ShockDuration], 4.8);
         approx(r.metrics[&FreezeDuration], 4.);
@@ -445,9 +446,7 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         ],
     );
     for (age, chance) in [(1., None), (1.01, Some(&100.))] {
-        aged.scenario
-            .vars
-            .insert(pobr_core::ScenarioVar::EnemyBleedAge, age);
+        set_var(&mut aged, pobr_core::ScenarioVar::EnemyBleedAge, age);
         let r = eval_all(aged.clone());
         approx(r.metrics[&BleedDps], 450.);
         assert_eq!(r.skill_use.get("aggravate_on_hit_pct"), chance);
@@ -486,11 +485,13 @@ fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
         ],
     );
     b.scenario.enemy_resists[Chaos.idx()] = 50.;
-    b.scenario.vars.insert(PoisonStacksOnEnemy, 9.);
+    set_var(&mut b, PoisonStacksOnEnemy, 9.);
     for (count, hit, speed, taken) in [(0., 100., 100., 20.), (3., 175., 150., 24.5)] {
-        b.scenario.vars.insert(PoisonStacksOnSelf, count);
-        let r = eval_build(b.clone(), &[MainHandAvgHit, PoisonDps, MovementSpeed]);
-        assert_complete(&r);
+        set_var(&mut b, PoisonStacksOnSelf, count);
+        let r = checked(eval_build(
+            b.clone(),
+            &[MainHandAvgHit, PoisonDps, MovementSpeed],
+        ));
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&MovementSpeed], speed);
         approx(r.metrics[&PoisonDps], hit * 0.1);
@@ -513,9 +514,8 @@ fn current_actions_are_distinct_from_recent_actions() {
         (HeavyStunnedRecently, 125., 80.),
     ] {
         let mut b = weapon_build(100., &stats);
-        b.scenario.conditions.insert(action);
-        let r = eval_build(b, &[MainHandAvgHit]);
-        assert_complete(&r);
+        activate(&mut b, action);
+        let r = checked(eval_build(b, &[MainHandAvgHit]));
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.self_effects["slow"]["effect_mult"], slow);
     }
@@ -562,12 +562,11 @@ fn curse_time_only_changes_slowed_recipients() {
         (&hex[..], 0.75, 2., 2.),
         (&overrides[..], 0.25, 0., 2.),
     ] {
-        let r = eval_pack(
+        let r = checked(eval_pack(
             &pack,
             with_mods(base.clone(), "curse", stats),
             &[CurseDelayMult, BleedDuration, ShockDuration, PoisonDps],
-        );
-        assert_complete(&r);
+        ));
         approx(r.metrics[&PoisonDps], 20.6);
         approx(r.metrics[&CurseDelayMult], 100. * delay);
         approx(r.buff_stats[chains]["curse_delay_seconds"], 1.5 * delay);
@@ -606,9 +605,9 @@ fn all_damage_can_poison_and_stack_limit_and_faster_poison() {
         ((mark, 10.), true, 55., 11.),
     ] {
         let mut b = spell_build(&[Chaos], 100., &[POISON_ON_HIT, stat]);
-        b.scenario.conditions.insert(ConditionKey::EnemyInPresence);
+        activate(&mut b, ConditionKey::EnemyInPresence);
         if marked {
-            b.scenario.conditions.insert(ConditionKey::EnemyMarked);
+            activate(&mut b, ConditionKey::EnemyMarked);
         }
         b.scenario.enemy_resists[Chaos.idx()] = 50.;
         assert_values(b, [(MainHandAvgHit, hit, 1e-6), (PoisonDps, poison, 1e-6)]);

@@ -1,7 +1,7 @@
 //! Shared fixtures and one-shot evaluation for integration tests.
 use pobr_core::{
-    BuildSpec, DamageType, EvalReport, GamePack, MetricId, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, ConditionKey, DamageType, EvalReport, GamePack, MetricId, ScenarioVar, Session,
+    SlotKind, SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
@@ -50,6 +50,35 @@ pub fn spell(types: &[DamageType], damage_each: f64) -> SpellSpec {
     }
 }
 
+pub fn skill(id: &str, level: u16) -> BuildSpec {
+    BuildSpec {
+        skill_level: Some((id.into(), level)),
+        ..Default::default()
+    }
+}
+
+pub fn add_stat(build: &mut BuildSpec, id: &str, stat: &str, value: f64) {
+    build.packets.push(passive_pkt(id, &[(stat, value)]));
+}
+
+pub fn link_buff(build: &mut BuildSpec, buff: &str, support: &str) {
+    build
+        .active_buff_supports
+        .push((buff.into(), support.into()));
+}
+
+pub fn link_main_support(build: &mut BuildSpec, support: &str) {
+    build.linked_supports.push(support.into());
+}
+
+pub fn set_var(build: &mut BuildSpec, var: ScenarioVar, value: f64) {
+    build.scenario.vars.insert(var, value);
+}
+
+pub fn activate(build: &mut BuildSpec, condition: ConditionKey) {
+    build.scenario.conditions.insert(condition);
+}
+
 pub fn level_20(id: &str) -> (String, u16) {
     (id.into(), 20)
 }
@@ -60,9 +89,14 @@ pub fn assert_complete(report: &EvalReport) {
 }
 
 #[track_caller]
-pub fn complete_metrics(report: EvalReport) -> BTreeMap<MetricId, f64> {
+pub fn checked(report: EvalReport) -> EvalReport {
     assert_complete(&report);
-    report.metrics
+    report
+}
+
+#[track_caller]
+pub fn complete_metrics(report: EvalReport) -> BTreeMap<MetricId, f64> {
+    checked(report).metrics
 }
 
 #[track_caller]

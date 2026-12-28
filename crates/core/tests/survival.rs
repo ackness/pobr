@@ -4,8 +4,9 @@
 
 pub mod common;
 use common::{
-    approx, approx_eps, assert_complete, assert_reason, assert_values, complete_metrics,
-    eval_build, eval_pack, load_pack, passive_build, passive_pkt,
+    activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_values, checked,
+    complete_metrics, eval_build, eval_pack, link_buff, load_pack, passive_build, passive_pkt,
+    set_var,
 };
 
 use pobr_core::{BuildSpec, ConditionKey, MetricId::*};
@@ -69,7 +70,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     };
     equip(&mut b, SlotKind::Armour, body, [400., 200., 100., 0.]);
     let run = |b| {
-        let r = eval_pack(
+        let r = checked(eval_pack(
             &pack,
             b,
             &[
@@ -82,8 +83,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
                 EsRechargeDelay,
                 MovementSpeed,
             ],
-        );
-        assert_complete(&r);
+        ));
         approx(r.metrics[&ThornsDamage], 24.);
         approx(r.metrics[&MaxEs], 120.);
         approx(r.metrics[&Spirit], 85.);
@@ -101,7 +101,7 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", 5.),
         ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", 10.),
     ]));
-    b.scenario.conditions.insert(ConditionKey::Sprinting);
+    activate(&mut b, ConditionKey::Sprinting);
     equip(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
     approx(held.skill_use["ally_armour"], 156.);
@@ -124,19 +124,17 @@ fn blocked_damage_grants_guard_only_to_later_hits_for_four_seconds() {
     b.scenario.enemy_hit_damage = Some([600., 0., 0., 0., 0.]);
     b.scenario.incoming_chaos_hit = 300.;
     let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[GuardPool, PhysMaxHit, ChaosLifeTaken]);
-    let preview = run(&b);
-    assert_complete(&preview);
+    let preview = checked(run(&b));
     approx(preview.skill_use["guard_per_100_blocked"], 25.);
     approx(preview.metrics[&PhysMaxHit], 1000.);
     assert!(!preview.skill_use.contains_key("guard_on_block"));
-    b.scenario.conditions.insert(ConditionKey::BlockedRecently);
+    activate(&mut b, ConditionKey::BlockedRecently);
     assert_reason(&run(&b), "missing_scenario_input:damage_blocked");
-    b.scenario.vars.insert(DamageBlocked, 800.);
+    set_var(&mut b, DamageBlocked, 800.);
     approx(run(&b).metrics[&GuardPool], 200.);
     for (time, guard) in [(0., 200.), (3.99, 200.), (4., 0.)] {
-        b.scenario.vars.insert(SecondsSinceBlock, time);
-        let r = run(&b);
-        assert_complete(&r);
+        set_var(&mut b, SecondsSinceBlock, time);
+        let r = checked(run(&b));
         approx(r.skill_use["guard_on_block"], 200.);
         approx(r.metrics[&GuardPool], guard);
         approx(r.metrics[&PhysMaxHit], 1000. + guard);
@@ -144,7 +142,7 @@ fn blocked_damage_grants_guard_only_to_later_hits_for_four_seconds() {
     }
     b.scenario.conditions.clear();
     b.scenario.vars.remove(&SecondsSinceBlock);
-    b.scenario.vars.insert(SecondsSinceRaisedShieldBlock, 1.);
+    set_var(&mut b, SecondsSinceRaisedShieldBlock, 1.);
     b.packets.push(passive_pkt(
         "stun",
         &[
@@ -152,17 +150,15 @@ fn blocked_damage_grants_guard_only_to_later_hits_for_four_seconds() {
             ("gain_X_guard_on_heavy_stun", 300.),
         ],
     ));
-    b.scenario
-        .conditions
-        .insert(ConditionKey::HeavyStunnedEnemyRecently);
+    activate(&mut b, ConditionKey::HeavyStunnedEnemyRecently);
     let pending = run(&b);
     approx(pending.metrics[&GuardPool], 300.);
     approx(pending.metrics[&PhysMaxHit], 1200.);
-    b.scenario.conditions.insert(ConditionKey::GuardActive);
+    activate(&mut b, ConditionKey::GuardActive);
     approx(run(&b).metrics[&PhysMaxHit], 1300.);
-    b.scenario.vars.insert(DamageBlocked, 0.);
+    set_var(&mut b, DamageBlocked, 0.);
     assert_complete(&run(&b));
-    b.scenario.vars.insert(DamageBlocked, -1.);
+    set_var(&mut b, DamageBlocked, -1.);
     assert_reason(&run(&b), "invalid_event_input");
 }
 
@@ -199,8 +195,7 @@ fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
             ],
         )
     };
-    let r = run(&b);
-    assert_complete(&r);
+    let r = checked(run(&b));
     approx(r.metrics[&Spirit], 0.);
     approx(r.metrics[&GuardPool], 0.);
     approx(r.skill_use["max_darkness"], 35.);
@@ -214,12 +209,10 @@ fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
     approx(r.metrics[&ChaosEsAbsorbed], 100.);
     approx(r.metrics[&ChaosLifeTaken], 10.);
     b.level = 10;
-    b.packets
-        .push(passive_pkt("repeat", &[("keystone_darkness", 1.)]));
+    add_stat(&mut b, "repeat", "keystone_darkness", 1.);
     b.scenario.chaos_no_double_es_loss = true;
     b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
-    let r = run(&b);
-    assert_complete(&r);
+    let r = checked(run(&b));
     approx(r.skill_use["max_nightguard"], 200.);
     approx(r.skill_use["nightguard_reserved_by_hit"], 200.);
     approx(r.metrics[&Ehp], 1500.);
@@ -248,12 +241,11 @@ fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
         (150., Some(4.999), 150.),
         (250., Some(5.), 300.),
     ] {
-        b.scenario.vars.insert(ReservedNightguard, reserved);
+        set_var(&mut b, ReservedNightguard, reserved);
         if let Some(t) = age {
-            b.scenario.vars.insert(Age, t);
+            set_var(&mut b, Age, t);
         }
-        let r = run(&b);
-        assert_complete(&r);
+        let r = checked(run(&b));
         approx(r.skill_use["nightguard_before_hit"], available);
         approx(
             r.skill_use["nightguard_reserved_by_hit"],
@@ -273,11 +265,10 @@ fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
         approx(r.metrics[&PhysMaxHit], 1000.);
     }
     b.scenario.vars.remove(&ReservedNightguard);
-    b.scenario.vars.insert(Age, 1.);
+    set_var(&mut b, Age, 1.);
     assert_reason(&run(&b), "missing_scenario_input:reserved_nightguard");
-    b.scenario.vars.insert(ReservedNightguard, 0.);
-    b.packets
-        .push(passive_pkt("mana", &[("keystone_mana_shield", 1.)]));
+    set_var(&mut b, ReservedNightguard, 0.);
+    add_stat(&mut b, "mana", "keystone_mana_shield", 1.);
     let r = run(&b);
     assert_reason(&r, "unmodeled_nightguard_mana_order");
     assert!(!r.skill_use.contains_key("nightguard_reserved_by_hit"));
@@ -286,8 +277,7 @@ fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
         "other",
         &[("spirit_does_not_exist", 1.), ("base_spirit", 100.)],
     )];
-    let r = run(&b);
-    assert_complete(&r);
+    let r = checked(run(&b));
     assert!(!r.skill_use.contains_key("max_nightguard"));
     approx(r.metrics[&Spirit], 0.);
     approx(r.metrics[&PhysMaxHit], 1000.);
@@ -312,19 +302,17 @@ fn barkskin_caps_active_hit_losses_before_character_armour_modifiers() {
         0.,
     ));
     b.active_buffs.push((id.into(), 20));
-    b.active_buff_supports
-        .push((id.into(), "ProlongedDurationSupportPlayerTwo".into()));
+    link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
     let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, PhysMaxHit]);
     let missing = run(&b);
     assert_reason(&missing, "missing_scenario_input:barkskin_es_lost");
     approx(missing.metrics[&Armour], 750.);
     approx(missing.buff_stats[id]["duration_seconds"], 8.1);
     approx(missing.buff_stats[id]["armour_limit"], 400.);
-    b.scenario.vars.insert(V::MissingEnergyShieldPct, 50.);
+    set_var(&mut b, V::MissingEnergyShieldPct, 50.);
     for (loss, added) in [(0., 0.), (200., 124.), (1000., 400.)] {
-        b.scenario.vars.insert(V::BarkskinEsLost, loss);
-        let r = run(&b);
-        assert_complete(&r);
+        set_var(&mut b, V::BarkskinEsLost, loss);
+        let r = checked(run(&b));
         approx(r.buff_stats[id]["armour_gained"], added);
         approx(r.metrics[&Armour], (500. + added) * 1.5);
         assert_eq!(
@@ -332,17 +320,15 @@ fn barkskin_caps_active_hit_losses_before_character_armour_modifiers() {
             added > 0.
         );
     }
-    b.scenario.vars.insert(V::BarkskinEsLost, -1.);
+    set_var(&mut b, V::BarkskinEsLost, -1.);
     assert_reason(&run(&b), "invalid_event_input");
     b.active_buff_qualities.push((id.into(), 20));
-    b.scenario.vars.insert(V::BarkskinEsLost, 100.);
-    let quality = run(&b);
-    assert_complete(&quality);
+    set_var(&mut b, V::BarkskinEsLost, 100.);
+    let quality = checked(run(&b));
     approx(quality.buff_stats[id]["armour_gained"], 77.);
     b.equipped_bases.clear();
     b.item_armour_overrides.clear();
-    let none = run(&b);
-    assert_complete(&none);
+    let none = checked(run(&b));
     approx(none.metrics[&Armour], 150.);
 }
 
@@ -360,9 +346,11 @@ fn defence_conditions_use_current_es_and_the_final_life_pool() {
     b.base_es = 100.;
     b.base_armour = 1000.;
     for (missing, armour) in [(99., 1800.), (100., 1000.)] {
-        b.scenario
-            .vars
-            .insert(pobr_core::ScenarioVar::MissingEnergyShieldPct, missing);
+        set_var(
+            &mut b,
+            pobr_core::ScenarioVar::MissingEnergyShieldPct,
+            missing,
+        );
         assert_values(
             b.clone(),
             [
@@ -461,7 +449,7 @@ fn block_chance_respects_base_poe2_50_cap_and_surrounded_binding() {
     assert_values(b.clone(), [(BlockChance, 36.0, 1e-9)]);
 
     // Activating WhileSurrounded adds +50% inc -> 30 * 1.7 = 51%, capped at PoE2 inherent 50%.
-    b.scenario.conditions.insert(ConditionKey::WhileSurrounded);
+    activate(&mut b, ConditionKey::WhileSurrounded);
     assert_values(b, [(BlockChance, 50.0, 1e-9)]);
 }
 
@@ -540,7 +528,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
     b.scenario
         .vars
         .extend([(MissingEnergyShieldPct, 14.), (NearbyEnemies, 5.)]);
-    b.scenario.conditions.insert(ConditionKey::CharmActive);
+    activate(&mut b, ConditionKey::CharmActive);
     for (time, hit, dot) in [
         (None, 90., 90.),
         (Some(0.), 60., 90.),
@@ -549,7 +537,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
         (Some(20.), 60., 90.),
     ] {
         if let Some(t) = time {
-            b.scenario.vars.insert(SecondsSinceRunicInflux, t);
+            set_var(&mut b, SecondsSinceRunicInflux, t);
         }
         let expected = [
             (PhysMaxHit, 100000. / hit),
@@ -581,16 +569,18 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
     b.scenario.incoming_chaos_hit = 500.;
     b.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
     for (rage, pct) in [(0., 25.), (30., 40.), (110., 75.)] {
-        b.scenario.vars.insert(Rage, rage);
-        let r = eval_pack(&pack, b.clone(), &[PhysMaxHit, Ehp, ChaosLifeTaken]);
-        assert_complete(&r);
+        set_var(&mut b, Rage, rage);
+        let r = checked(eval_pack(
+            &pack,
+            b.clone(),
+            &[PhysMaxHit, Ehp, ChaosLifeTaken],
+        ));
         approx(r.metrics[&PhysMaxHit], 200. + 1000. / (1. - pct / 100.));
         approx(r.metrics[&Ehp], 1200.);
         approx(r.metrics[&ChaosLifeTaken], 400. - 4. * pct);
         approx(r.skill_use["chaos_hit_life_loss_per_second"], pct);
     }
-    b.packets
-        .push(passive_pkt("ward", &[("base_maximum_ward", 200.)]));
+    add_stat(&mut b, "ward", "base_maximum_ward", 200.);
     for (hit, loss) in [(4600., 999.), (4900., 1000.)] {
         b.scenario.incoming_chaos_hit = hit;
         let values = complete_metrics(eval_pack(&pack, b.clone(), &[ChaosMaxHit, ChaosLifeTaken]));
@@ -609,17 +599,16 @@ fn mountain_teachings_check_the_whole_mitigated_hit_before_damage_taken() {
     ];
     let mut b = passive_build("resist", &stats);
     b.allocated_passives.push(51546);
-    b.scenario.vars.insert(MountainTeachings, 35.);
+    set_var(&mut b, MountainTeachings, 35.);
     for (cold, age, stacks, taken) in [
         (100., 19., 30., 180.),
         (101., 19., 30., 301.),
         (100., 20., 0., 300.),
     ] {
-        b.scenario.vars.insert(SecondsSinceMountainTeaching, age);
+        set_var(&mut b, SecondsSinceMountainTeaching, age);
         b.scenario.enemy_hit_damage = Some([0., 400., cold, 0., 0.]);
         let metrics = &[PhysMaxHit, Ehp, MainHandAvgHit, DotDamageTakenMult];
-        let r = eval_pack(&pack, b.clone(), metrics);
-        assert_complete(&r);
+        let r = checked(eval_pack(&pack, b.clone(), metrics));
         let active = stacks > 0.;
         let hit = if active { 172.5 } else { 150. };
         approx(r.metrics[&PhysMaxHit], 1000. / 1.5);
@@ -673,10 +662,12 @@ fn ehp_requires_explicit_inputs_and_matches_closed_form() {
     approx(base[&Ehp], 2000.0 / 0.42);
 
     // Double armour on 30% of hits means 70% x 500 + 30% x 333.33... = 450.
-    phys_ehp.packets.push(passive_pkt(
+    add_stat(
+        &mut phys_ehp,
         "defend",
-        &[("chance_to_double_armour_effect_on_hit_%", 30.)],
-    ));
+        "chance_to_double_armour_effect_on_hit_%",
+        30.,
+    );
     assert_values(
         phys_ehp,
         [
