@@ -130,9 +130,13 @@ pub(super) fn evaluate_survival(
         mut gloves,
     ] = [[0.; 3]; 6];
     let mut lowest = None;
+    let mut equipped = TM::NONE;
     for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
         let piece = match s {
-            SlotKind::Armour if id.contains("/BodyArmours/") => &mut body,
+            SlotKind::Armour if id.contains("/BodyArmours/") => {
+                equipped |= TM::BODY_ARMOUR;
+                &mut body
+            }
             SlotKind::Armour if id.contains("/Helmets/") => &mut helmet,
             SlotKind::Shield | SlotKind::WeaponOff if id.contains("/Shields/") => &mut shield,
             SlotKind::WeaponOff if id.contains("/Foci/") || id.contains("/Focii/") => &mut focus,
@@ -582,19 +586,25 @@ pub(super) fn evaluate_survival(
     let enemy = mods.view(TargetSel::Enemy, &snap);
     let enemy_conv = enemy.conversions(none, false);
     let dealt = enemy.mult(K::Damage, none).max(0.) * crit;
+    let mut shifts = None;
+    for to in D::ALL {
+        let key = K::TakenAs(to);
+        if mods.contains(key) {
+            let matrix = shifts.get_or_insert([[0.; 5]; 5]);
+            for from in D::ALL {
+                matrix[from.idx()][to.idx()] = v.base(key, TM::damage_ctx(from) | equipped);
+            }
+        }
+    }
     let incoming = |base: [f64; 5]| {
-        enemy_conv
+        let hit = enemy_conv
             .as_ref()
             .map_or(base, |t| super::hit::apply_conversion_and_gain(base, t))
-            .map(|amount| amount * dealt)
+            .map(|amount| amount * dealt);
+        shifts
+            .as_ref()
+            .map_or(hit, |s| super::hit::redistribute(hit, s, false))
     };
-    let mut phys_shift =
-        NON_PHYS.map(|dt| (v.eval(K::PhysTakenAs, TM::element_req(dt), 0.0) / 100.0).max(0.0));
-    let shift_sum: f64 = phys_shift.iter().sum();
-    if shift_sum > 1.0 {
-        phys_shift.iter_mut().for_each(|s| *s /= shift_sum);
-    }
-    let phys_rem = (1.0 - shift_sum.min(1.0)).max(0.0);
     let phys_arm = if armour_for_elem { 0.0 } else { armour };
     let ovw = build.scenario.enemy_phys_overwhelm;
     let (limit, _, small_hit, _) = v.agg(K::SmallHitTaken, none);
@@ -604,10 +614,10 @@ pub(super) fn evaluate_survival(
         f64::INFINITY
     };
     let split_hit = |dmg: [f64; 5], scale: f64| {
-        let p = dmg[0] * phys_rem;
+        let p = dmg[0];
         let phys = p * (1. - phys_dr_with_overwhelm(phys_arm * scale, p, base_pdr, ovw));
         let other: [f64; 4] = std::array::from_fn(|i| {
-            let raw = dmg[i + 1] + dmg[0] * phys_shift[i];
+            let raw = dmg[i + 1];
             let pr = raw * (1. - resists[i] / 100.).max(0.);
             let a = scale * from_armour[i] + from_evasion[i];
             pr * (1. - phys_dr_with_overwhelm(a, pr, 0., 0.))
@@ -636,15 +646,14 @@ pub(super) fn evaluate_survival(
         }
     };
     let max_hits = D::ALL.map(|dt| {
-        let i = dt.idx();
         let mut unit = [0.; 5];
-        unit[i] = 1.;
+        unit[dt.idx()] = 1.;
         let damage = incoming(unit);
         // Keep the closed form for pure hits. A mixed hit must settle all channels together.
-        if small_hit == 1.
-            && (i != 0 || shift_sum == 0.)
-            && damage.iter().enumerate().all(|(j, &v)| i == j || v == 0.)
-        {
+        let mut types = D::ALL.into_iter().filter(|d| damage[d.idx()] > 0.);
+        let dt = types.next().unwrap_or(dt);
+        if small_hit == 1. && types.next().is_none() {
+            let i = dt.idx();
             if i == 0 {
                 return solve_armoured_max_hit(
                     (full_pool - flat_phys_taken).max(0.),

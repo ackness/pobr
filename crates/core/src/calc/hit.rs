@@ -285,10 +285,9 @@ pub(super) fn settle_weapon_base(
     ((lo[0] + hi[0]) * 0.5, lo, hi)
 }
 
-/// Runs a single simultaneous conversion phase reading strictly from `input`
-/// (preventing intra-phase chaining and conversion loops).
-/// Per-source outgoing conversions exceeding 100% are proportionally normalized.
-pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) -> [f64; 5] {
+/// All destinations read the original hit. Only outgoing conversion normalizes
+/// shares above 100%. Incoming shifts can increase the total damage taken.
+pub(super) fn redistribute(input: [f64; 5], matrix: &[[f64; 5]; 5], normalize: bool) -> [f64; 5] {
     let mut out = [0.0_f64; 5];
     for (src, &amt) in input.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
         let sum: f64 = matrix[src]
@@ -296,7 +295,11 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
             .enumerate()
             .filter_map(|(d, &p)| (d != src && p > 0.0).then_some(p))
             .sum();
-        let scale = if sum > 100.0 { 100.0 / sum } else { 1.0 };
+        let scale = if normalize && sum > 100.0 {
+            100.0 / sum
+        } else {
+            1.0
+        };
         let mut moved = 0.0;
         for (dst, &pct) in matrix[src].iter().enumerate() {
             if dst != src && pct > 0.0 {
@@ -313,8 +316,8 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
 /// Applies PoE2 two-phase damage conversion followed by a single non-recursive
 /// gain-as-extra pass over the post-conversion vector.
 pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
-    let after_conv =
-        apply_conversion_phase(apply_conversion_phase(base, &table.skill), &table.global);
+    let skill = redistribute(base, &table.skill, true);
+    let after_conv = redistribute(skill, &table.global, true);
     let mut final_base = after_conv;
     for (src, &amt) in after_conv.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
         for dst in 0..5 {

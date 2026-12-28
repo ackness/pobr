@@ -4,7 +4,7 @@ use crate::rules::{
     BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
 };
-use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, mt, per, reg_all};
+use crate::rules_items::{FLAG, MORE, PERCENT, m, mflag, modifier, mt, per, reg_all};
 use crate::types::DamageType as D;
 
 pub(crate) fn types() -> impl Iterator<Item = (&'static str, D)> {
@@ -42,8 +42,6 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             (&format!("base_maximum_{name}_damage_resistance_%"), K::MaxResist, PERCENT, req),
             (&format!("hits_ignore_enemy_{name}_resistance"), K::Flag(F::IgnoreEnemyRes), FLAG, req),
             (&format!("base_armour_%_applies_to_{name}_damage"), K::ArmourAppliesToElem, PERCENT, req),
-            (&format!("physical_damage_taken_%_as_{name}"), K::PhysTakenAs, PERCENT, req),
-            (&format!("physical_hit_and_dot_damage_%_taken_as_{name}"), K::PhysTakenAs, PERCENT, req),
             (&format!("charm_empowerment_{name}_damage_taken_+%_final"), K::DamageTaken, MORE, req),
         ])?;
         if ELEMENTS.contains(&dt) {
@@ -68,7 +66,10 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             )?;
         }
     }
-    Ok(())
+    reg.register_single(
+        "body_armour_grants_x_physical_damage_taken_%_as_fire",
+        vec![taken_as(TM::PHYS | TM::BODY_ARMOUR, D::Fire, TM::DOT)],
+    )
 }
 
 fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -179,6 +180,48 @@ fn transfer(
 
 fn gain(target: T, req: TM, from: Option<D>, to: D, tags: Vec<Tag>) -> EffectOp {
     transfer(target, req, from, to, true, tags, None)
+}
+
+fn taken_as(source: TM, to: D, exc: TM) -> EffectOp {
+    modifier(
+        T::Player,
+        K::TakenAs(to),
+        PERCENT,
+        source,
+        exc,
+        ValueExpr::Slot(0),
+        vec![],
+    )
+}
+
+/// Incoming shifts describe the original type, before the destination mitigates it.
+pub(crate) fn damage_taken_as(id: &str) -> Option<Vec<EffectOp>> {
+    let (source, dest, exc) =
+        if let Some((from, to)) = id.split_once("_hit_and_dot_damage_%_taken_as_") {
+            (from, to, TM::NONE)
+        } else {
+            match id.split_once("_damage_taken_%_as_")? {
+                ("all", to) => ("all", to.strip_suffix("_damage")?, TM::NONE),
+                (from, to) => (from.trim_prefix("base_").trim_suffix("_hit"), to, TM::DOT),
+            }
+        };
+    let to = D::from_name(dest)?;
+    let mut seen = TM::element_req(to);
+    match source {
+        "all" => Some(vec![taken_as(TM::NONE, to, exc | seen)]),
+        "elemental" => Some(vec![taken_as(TM::ELEM, to, exc | seen)]),
+        _ => source
+            .split("_and_")
+            .map(|name| {
+                let from = TM::element_req(D::from_name(name)?);
+                if seen.matches(from, TM::NONE) {
+                    return None;
+                }
+                seen |= from;
+                Some(taken_as(from, to, exc))
+            })
+            .collect(),
+    }
 }
 
 /// Skill conversion runs before global conversion. Gains read the settled pool

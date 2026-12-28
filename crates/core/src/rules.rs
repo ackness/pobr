@@ -941,7 +941,7 @@ pub enum ModKey {
     MaxResist,
     PhysDamageReduction,
     DamageTaken,
-    PhysTakenAs,
+    TakenAs(DamageType),
     ArmourAppliesToElem,
     DeflectionFromEvasion,
     DeflectionFromArmour,

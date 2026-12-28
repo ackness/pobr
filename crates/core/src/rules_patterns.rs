@@ -201,6 +201,7 @@ fn try_condition_suffix(
         (&["_while_missing_ward"], Cond(C::WhileMissingWard, false)),
         (&["_when_not_sprinting"], Cond(C::Sprinting, true)),
         (&["_while_sprinting"], Cond(C::Sprinting, false)),
+        (&["_while_active_blocking"], Cond(C::RaisingShield, false)),
         (&["_while_dodge_rolling"], Cond(C::DodgeRolling, false)),
         (&["_if_been_heavy_stunned_recently"], Cond(C::HeavyStunnedRecently, false)),
         (&["_vs_shocked_enemies"], Cond(C::EnemyShocked, false)),
@@ -352,7 +353,8 @@ pub(crate) fn resolve_pattern_stat(
 fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
     use TagMask as T;
     let Some((damage, scope)) = id.split_once("_with_") else {
-        return crate::rules_damage::damage_transfer(id, T::NONE);
+        return crate::rules_damage::damage_transfer(id, T::NONE)
+            .or_else(|| crate::rules_damage::damage_taken_as(id));
     };
     let req = match scope {
         "attacks" | "empowered_attacks" => T::ATTACK,

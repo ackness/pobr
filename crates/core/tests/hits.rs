@@ -2562,20 +2562,10 @@ fn codex_audit_regressions() {
     poison.skill_attack_speed_multiplier = Some(0.0);
     approx(poison_dps(poison), 0.0);
 
-    // #10 Unexecuted combat bindings fail closed; PhysTakenAs executes honestly.
+    // #10 Unexecuted combat bindings fail closed.
     let unexec = passive_build("proj", &[("number_of_additional_projectiles", 2.0)]);
     let r = eval_build(unexec, &[ProjectileCount]);
     assert_reason(&r, "unexecuted_mod_key");
-
-    let mut shift = passive_build(
-        "shift",
-        &[
-            ("physical_damage_taken_%_as_fire", 100.0),
-            ("base_fire_damage_resistance_%", 75.0),
-        ],
-    );
-    shift.base_life = 1000.0;
-    assert_metrics(shift, [(PhysMaxHit, 4000.0)]);
 
     // #14 Partial ManaBeforeLife (50%, 500 mana, 0 ES) splits 100 chaos hit evenly (50 life taken).
     let mut mom = passive_build("mom", &[(MANA_BEFORE_LIFE, 50.0)]);
@@ -4488,6 +4478,70 @@ fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
             (DodgeRollDistanceBonus, 5.0),
         ],
     );
+}
+
+#[test]
+fn incoming_damage_shifts_each_original_type_once_before_mitigation() {
+    let mut b = passive_build(
+        "shift",
+        &[
+            ("physical_damage_taken_%_as_fire", 100.),
+            ("base_fire_damage_resistance_%", 75.),
+        ],
+    );
+    assert_metrics(b.clone(), [(PhysMaxHit, 4000.)]);
+    b.packets.push(passive_pkt(
+        "overlap",
+        &[
+            ("all_damage_taken_%_as_fire_damage", 20.),
+            ("cold_and_lightning_hit_and_dot_damage_%_taken_as_fire", 20.),
+            ("base_fire_hit_damage_taken_%_as_physical", 50.),
+        ],
+    ));
+    // 120% of physical is taken as fire. Only the original fire shifts back.
+    b.scenario.enemy_hit_damage = Some([100.; 5]);
+    assert_metrics(
+        b.clone(),
+        [
+            (PhysMaxHit, 1000. / 0.30),
+            (FireMaxHit, 1000. / 0.625),
+            (ColdMaxHit, 1000. / 0.70),
+            (LightningMaxHit, 1000. / 0.70),
+            (ChaosMaxHit, 1000. / 0.85),
+            (Ehp, 5000. / 3.175),
+        ],
+    );
+    let conditional = "physical_damage_taken_%_as_fire_while_affected_by_purity_of_fire";
+    add_stat(&mut b, "aura", conditional, 20.);
+    let r = eval_build(b, &[PhysMaxHit]);
+    assert_rejected(&r, |u| u.stat_id == conditional);
+    approx(r.metrics[&PhysMaxHit], 1000. / 0.30);
+}
+
+#[test]
+fn conditional_shifts_require_the_body_armour_or_raised_shield() {
+    let mut b = passive_build(
+        "conditional",
+        &[
+            ("body_armour_grants_x_physical_damage_taken_%_as_fire", 20.),
+            (
+                "physical_hit_and_dot_damage_%_taken_as_lightning_while_active_blocking",
+                50.,
+            ),
+            ("base_fire_damage_resistance_%", 75.),
+            ("base_lightning_damage_resistance_%", 50.),
+        ],
+    );
+    assert_metrics(b.clone(), [(PhysMaxHit, 1000.)]);
+    b.item_armour_overrides.push(armour_override(
+        SlotKind::Armour,
+        "/BodyArmours/test",
+        0.,
+        0.,
+    ));
+    assert_metrics(b.clone(), [(PhysMaxHit, 1000. / 0.85)]);
+    activate(&mut b, ConditionKey::RaisingShield);
+    assert_metrics(b, [(PhysMaxHit, 1000. / 0.60)]);
 }
 
 #[test]
