@@ -1930,34 +1930,36 @@ fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
     };
     if weapon_slot.is_weapon()
         && let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot)
-        && id.contains("/Weapons/")
+        && let Some((_, path)) = id.split_once("/Weapons/")
+        && let Some((hand, base)) = path.split_once('/')
+        && let Some((class, name)) = base.split_once('/')
     {
-        const WP: &[(&str, TM)] = &[
-            ("/Bows/", TM::BOW.union(TM::TWO_HAND)),
-            ("/Crossbows/", TM::CROSSBOW.union(TM::TWO_HAND)),
-            ("Sword", TM::SWORD),
-            ("Mace", TM::MACE),
-            ("Dagger", TM::DAGGER),
-            ("Spear", TM::SPEAR),
-            ("Flail", TM::FLAIL),
-            ("Claw", TM::CLAW),
-            ("Axe", TM::AXE),
-            ("/Wands/", TM::WAND),
-            ("Quarterstaff", TM::QUARTERSTAFF.union(TM::TWO_HAND)),
-            ("Warstaff", TM::QUARTERSTAFF.union(TM::TWO_HAND)),
-            ("/OneHandWeapons/", TM::ONE_HAND),
-            ("/TwoHandWeapons/", TM::TWO_HAND),
-        ];
-        for &(pat, tag) in WP {
-            if id.contains(pat) {
-                ctx |= tag;
+        ctx |= match hand {
+            "OneHandWeapons" => TM::ONE_HAND,
+            "TwoHandWeapons" => TM::TWO_HAND,
+            _ => TM::NONE,
+        };
+        // A thrown spear is still a melee weapon. Its projectile need not be a melee hit.
+        let melee = TM::MARTIAL_WEAPON | TM::MELEE_WEAPON;
+        ctx |= match class.trim_prefix("OneHand").trim_prefix("TwoHand") {
+            "Swords" => melee | TM::SWORD,
+            "Maces" => melee | TM::MACE,
+            "Daggers" => melee | TM::DAGGER,
+            "Spears" => melee | TM::SPEAR,
+            "Flails" => melee | TM::FLAIL,
+            "Claws" => melee | TM::CLAW,
+            "Axes" => melee | TM::AXE,
+            "Talismans" => melee,
+            "Staves" if name.contains("Quarterstaff") || name.contains("Warstaff") => {
+                melee | TM::QUARTERSTAFF
             }
-        }
-        if id.contains("/Staves/") && !ctx.matches(TM::QUARTERSTAFF, TM::NONE) {
-            ctx |= TM::STAFF;
-        } else if !id.contains("/Wands/") && !id.contains("/Sceptres/") {
-            ctx |= TM::MARTIAL_WEAPON;
-        }
+            "Staves" => TM::STAFF,
+            "Wands" => TM::WAND,
+            "Bows" => TM::MARTIAL_WEAPON | TM::BOW,
+            "Crossbows" => TM::MARTIAL_WEAPON | TM::CROSSBOW,
+            "Traps" => TM::MARTIAL_WEAPON,
+            _ => TM::NONE,
+        };
     }
     if build.has_shield() {
         ctx |= TM::SHIELD;

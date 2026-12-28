@@ -40,6 +40,7 @@ pub(crate) struct StatSnapshot {
     pub body_evasion: f64,
     pub body_es: f64,
     pub equipped: TagMask,
+    wielded: [TagMask; 2],
     pub equipped_armour: f64,
     pub equipped_evasion: f64,
     pub lowest_item_evasion: f64,
@@ -170,8 +171,7 @@ impl StatSnapshot {
             armour: build.base_armour,
             evasion: build.base_evasion,
             block_chance: build.base_block_chance,
-            equipped: weapon_context(build, SlotKind::WeaponMain)
-                | weapon_context(build, SlotKind::WeaponOff),
+            wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
             dual_wielding: build.weapons.len() >= 2,
             conditions,
@@ -511,7 +511,13 @@ fn eval_with_links(
     };
     for tag in tags {
         match *tag {
-            ModTag::Equipped(slot) if !snap.equipped.matches(slot, TagMask::NONE) => return None,
+            // All qualifiers must match the same item, even when either hand is eligible.
+            ModTag::Equipped(slot)
+                if !snap.equipped.matches(slot, TagMask::NONE)
+                    && !snap.wielded.iter().any(|w| w.matches(slot, TagMask::NONE)) =>
+            {
+                return None;
+            }
             ModTag::Cond(c, neg) if snap.has_cond(c) == neg => return None,
             ModTag::VarThresh { var, op, val: t } if !op.test(snap.var(var), t) => return None,
             ModTag::StatThresh { stat, op, val: t } if !op.test(snap.stat(stat), t) => return None,

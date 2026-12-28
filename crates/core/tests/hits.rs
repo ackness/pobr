@@ -229,17 +229,6 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
     assert!(!leech(b.clone()).contains_key("unresisted_mana_leech"));
     b.equipped_bases.clear();
     assert_rejected_stat(&eval_pack(&pack, b, &[]), "unexecuted_mod_key", id);
-    for (base, bonus) in [(BASIC_WAND, 2.), (BASIC_SPEAR, 2.3)] {
-        let mut b = weapon_without_implicits(base);
-        b.active_skill_types.push("Projectile".into());
-        add_stat(
-            &mut b,
-            "weapon",
-            "one_handed_melee_critical_strike_multiplier_+",
-            30.,
-        );
-        approx(pack_metric(&pack, b, CritMult), bonus);
-    }
     let mut b = weapon_without_implicits(BASIC_SPEAR);
     // +12% damage with a wand equipped, +15% spell damage with a martial weapon equipped.
     b.allocated_passives = vec![63, 5766];
@@ -262,6 +251,8 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         "damage_+%_with_weapons_skills",
         "projectile_damage_+%_with_claw_or_dagger",
         "damage_+%_with_daggers_against_unverified_enemies",
+        "damage_+%_with_unknown_handed_melee_weapons",
+        "melee_range_+_with_bow",
         "damage_+%_while_wielding_unknown",
         "damage_+%_while_wielding_bow_if_totem_summoned",
         "spell_damage_+%_while_es_full_while_wielding_wand",
@@ -274,6 +265,36 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         let r = eval_build(passive_build("named", &[(id, 50.)]), &[MainHandAvgHit]);
         assert_rejected_stat(&r, "unmapped_stat_id", id);
     }
+}
+
+#[test]
+fn weapon_class_and_hand_do_not_imply_a_melee_hit() {
+    let Some(pack) = load_pack() else { return };
+    let crossbow = "Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1";
+    let rapier = "one_handed_melee_critical_strike_multiplier_+";
+    // Both Rapier and Crossbow Critical Damage increase the bonus. Greatsword adds to its base.
+    for (base, rapier_only, hit, bonus, area) in [
+        (BASIC_WAND, 2., 0., 2., 100.),
+        (BASIC_SPEAR, 2.3, 7. * 1.10, 2.45, 100.),
+        (BASIC_QUARTERSTAFF, 2., 9.5 * 1.10, 1. + 1.30 * 1.15, 106.),
+        (crossbow, 2., 8.5, 2.30, 100.),
+    ] {
+        let mut b = weapon_without_implicits(base);
+        b.active_skill_types.push("Projectile".into());
+        add_stat(&mut b, "weapon", rapier, 30.);
+        approx(pack_metric(&pack, b.clone(), CritMult), rapier_only);
+        b.weapons.clear(); // Use only the equipped base, including a wand with no attack.
+        b.allocated_passives = vec![12751, 29997, 11410, 31763, 10048, 630];
+        let r = checked(eval_pack(&pack, b.clone(), &[MainHandAvgHit, CritMult]));
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&CritMult], bonus);
+        b.spell_base = fire_spell().spell_base;
+        approx(pack_metric(&pack, b, AreaOfEffect), area);
+    }
+    let mut mixed = weapon_without_implicits(BASIC_STAFF);
+    mixed.equipped_bases.push((WeaponOff, BASIC_SPEAR.into()));
+    mixed.allocated_passives.push(11410);
+    approx(pack_metric(&pack, mixed, AreaOfEffect), 100.);
 }
 
 #[test]

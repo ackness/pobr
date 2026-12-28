@@ -42,21 +42,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             vec![m(T::Player, K::MovementPenalty, INC, mask)],
         )?;
     }
-    for (kind, tag) in [
-        ("sword", TM::SWORD),
-        ("dagger", TM::DAGGER),
-        ("mace", TM::MACE),
-        ("spear", TM::SPEAR),
-        ("flail", TM::FLAIL),
-        ("claw", TM::CLAW),
-        ("axe", TM::AXE),
-        ("staff", TM::STAFF),
-    ] {
-        reg.register_single(
-            format!("melee_range_+_with_{kind}"),
-            vec![m(T::Player, K::MeleeRange, FLAT, tag)],
-        )?;
-    }
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
         ("base_strength", K::Strength, FLAT, TM::NONE),
@@ -66,16 +51,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_speed_+%", K::Speed, INC, TM::NONE),
         ("reload_speed_+%", K::ReloadSpeed, INC, TM::NONE),
         ("active_skill_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
-        ("damage_+%_with_two_handed_weapons", K::Damage, INC, TM::ATTACK | TM::TWO_HAND),
-        // These client templates say "increased" even though their native IDs end in "+".
         ("critical_strike_multiplier_+", K::CritMult, INC, TM::NONE),
-        ("base_critical_strike_multiplier_+", K::CritMult, INC, TM::NONE),
-        ("base_spell_critical_strike_multiplier_+", K::CritMult, INC, TM::SPELL),
-        ("attack_critical_strike_multiplier_+", K::CritMult, INC, TM::ATTACK),
-        ("bow_critical_strike_multiplier_+", K::CritMult, INC, TM::ATTACK | TM::BOW),
-        ("quarterstaff_critical_strike_multiplier_+", K::CritMult, INC, TM::ATTACK | TM::QUARTERSTAFF),
-        ("spear_critical_strike_multiplier_+", K::CritMult, INC, TM::ATTACK | TM::SPEAR),
-        ("one_handed_melee_critical_strike_multiplier_+", K::CritMult, INC, TM::ONE_HAND | TM::MARTIAL_WEAPON | TM::ATTACK),
         ("gain_arcane_surge_on_crit_%_chance", K::OnHitChance, PERCENT, TM::CRITICAL | TM::ARCANE_SURGE),
         ("oracle_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::NONE),
         ("attack_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::ATTACK),
@@ -87,8 +63,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("damage_taken_+%", K::DamageTaken, INC, TM::NONE),
         ("damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE),
         ("critical_strike_multiplier_with_dagger_+", K::CritMult, INC, TM::ATTACK | TM::DAGGER),
-        ("damage_+%_with_two_handed_melee_weapons", K::Damage, INC, TM::MELEE | TM::TWO_HAND),
-        ("damage_+%_with_one_handed_weapons", K::Damage, INC, TM::ATTACK | TM::ONE_HAND),
         ("attack_skills_damage_+%_while_holding_shield", K::Damage, INC, TM::ATTACK | TM::SHIELD),
         // Defences & slot scaling
         ("modifiers_to_fire_resistance_also_apply_to_cold_lightning_resistance_at_%_value", K::ShareResist, PERCENT, TM::FIRE),
@@ -102,8 +76,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("maximum_energy_shield_+%_final", K::EnergyShield, MORE, TM::NONE),
         // Surrounded threshold offset & broader weapon-class offence (Family 1 + u128 weapon classes)
         ("required_enemies_to_be_considered_surrounded_offset", K::SurroundedOffset, FLAT, TM::NONE),
-        ("damage_+%_with_one_handed_melee_weapons", K::Damage, INC, TM::MELEE | TM::ONE_HAND),
-        ("one_handed_attack_ailment_chance_+%", K::AilmentChance, INC, TM::ATTACK | TM::ONE_HAND),
+        ("one_handed_attack_ailment_chance_+%", K::AilmentChance, INC, TM::ATTACK | TM::ONE_HAND | TM::MARTIAL_WEAPON),
         ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, INC, TM::CROSSBOW),
         ("your_mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::MACE | TM::SLAM),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
@@ -396,7 +369,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_+%_to_rare_and_unique_enemies", K::HitDamage, INC, TM::NONE, C::EnemyRareOrUnique),
         ("attack_damage_+%_vs_rare_or_unique_enemy", K::Damage, INC, TM::ATTACK, C::EnemyRareOrUnique),
         ("ascendancy_assassin_damage_vs_rare_and_unique_enemies_+%_final", K::Damage, MORE, TM::NONE, C::EnemyRareOrUnique),
-        ("hit_damage_electrocute_multiplier_+%_vs_shocked_enemies", K::Buildup, INC, TM::ELECTROCUTE, C::EnemyShocked),
         ("shock_chance_+%_vs_electrocuted_enemies", K::AilmentChance, INC, TM::SHOCK, C::EnemyElectrocuted),
         ("number_of_additional_poison_stacks_while_dual_wielding", K::PoisonStackLimit, FLAT, TM::NONE, C::DualWielding),
         ("attack_speed_while_dual_wielding_+%", K::Speed, INC, TM::ATTACK, C::DualWielding),
@@ -617,6 +589,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::Evasion)),
         ("attack_maximum_added_lightning_damage_%_of_maximum_mana", K::DamageMax, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
         ("projectile_damage_+%_per_pierced_enemy", K::Projectile(P::AfterPierce), INC, TM::NONE, per(SR::TargetsPierced, 1.)),
+        // These grant area bonuses while wielding, including to spells.
+        ("two_handed_melee_area_damage_+%", K::Damage, INC, TM::AREA, Tag::Equipped(TM::TWO_HAND | TM::MELEE_WEAPON)),
+        ("two_handed_melee_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE, Tag::Equipped(TM::TWO_HAND | TM::MELEE_WEAPON)),
         ("damage_+%_with_shield_skills_per_2%_attack_block", K::Damage, INC, TM::SHIELD_SKILL, per(SR::BlockChance, 2.0)),
         ("gain_X_max_life_per_8_armour_on_equipped_helmet", K::Life, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("spell_damage_+%_per_100_maximum_mana", K::Damage, INC, TM::SPELL, per(SR::MaxMana, 100.0)),

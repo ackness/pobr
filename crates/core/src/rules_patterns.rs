@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
 };
-use crate::rules_items::{INC, m, per};
+use crate::rules_items::{FLAT, INC, m, per};
 
 /// Classify only unresolved effects. A known probability or a fixed grant can
 /// still have a normal binding, regardless of the item that supplied it.
@@ -69,6 +69,8 @@ fn weapon_tag(word: &str) -> Option<TagMask> {
         "flail" | "flails" => TM::FLAIL,
         "claw" | "claws" => TM::CLAW,
         "wand" | "wands" => TM::WAND,
+        "martial_weapon" | "martial_weapons" => TM::MARTIAL_WEAPON,
+        "melee_weapon" | "melee_weapons" => TM::MELEE_WEAPON,
         "weapon" | "weapons" => TM::WEAPON,
         _ => return None,
     })
@@ -96,6 +98,9 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
         if let Some(tag) = pair {
             t |= tag;
             tokens.next();
+            if matches!(tag, TM::ONE_HAND | TM::TWO_HAND) && tokens.next_if_eq(&"melee").is_some() {
+                t |= TM::MELEE_WEAPON | TM::ATTACK;
+            }
             continue;
         }
         if let Some(weapon) = weapon_tag(word) {
@@ -416,7 +421,6 @@ pub(crate) fn resolve_pattern_stat(
     // Wielding checks either equipped hand, independently of the delivering skill.
     if let Some((stem, weapon)) = stat_id.split_once("_while_wielding_") {
         let tag = match weapon {
-            "martial_weapon" => TagMask::MARTIAL_WEAPON,
             name if name != "weapon" && !name.ends_with('s') => weapon_tag(name)?,
             _ => return None,
         };
@@ -456,6 +460,18 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
         return crate::rules_damage::damage_transfer(id, T::NONE)
             .or_else(|| crate::rules_damage::damage_taken_as(id));
     };
+    if damage == "melee_range_+" {
+        let tag = match scope {
+            "one_handed" => T::ONE_HAND,
+            "two_handed" => T::TWO_HAND,
+            name if !name.ends_with('s') => match weapon_tag(name)? {
+                T::BOW | T::CROSSBOW | T::WAND | T::WEAPON | T::MARTIAL_WEAPON => return None,
+                tag => tag,
+            },
+            _ => return None,
+        };
+        return Some(vec![m(TargetSel::Player, ModKey::MeleeRange, FLAT, tag)]);
+    }
     let req = match scope {
         "attacks" | "empowered_attacks" => T::ATTACK,
         "spells" => T::SPELL,
@@ -465,6 +481,11 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
         "herald_skills" => T::HERALD,
         "channelling_skills" => T::CHANNEL,
         "invocated_spells" => T::INVOCATION | T::SPELL,
+        _ if let Some(kind) = scope.strip_suffix("_weapons")
+            && matches!(kind.trim_suffix("_melee"), "one_handed" | "two_handed") =>
+        {
+            strict_prefix_tags(kind)? | T::ATTACK
+        }
         _ => {
             // Native forms are plural weapons ("spears") or singular skills ("bow_skills").
             let weapon = match scope.strip_suffix("_skills") {
@@ -494,7 +515,7 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
-    use crate::rules_items::{FLAT, MORE, PERCENT};
+    use crate::rules_items::{MORE, PERCENT};
     use {ModKey as K, TagMask as TM, TargetSel as T};
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
@@ -546,6 +567,7 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
             (K::ExtraLimit, "storm") => TM::STORM,
             (K::ExtraLimit, scope) => strict_prefix_tags(scope)?,
             (K::Damage | K::CritChance, "thorns") if !prefix.starts_with("support_") => TM::THORNS,
+            (K::CritMult, "fragment") if prefix == "fragment" => TM::FRAGMENT,
             _ => strict_prefix_tags(prefix)?,
         };
         // Aura damage grants have recipients. A skill tag alone cannot express them.
@@ -559,6 +581,16 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
             T::SupportedSkill
         } else {
             T::Player
+        };
+        // These scopes say "increased" despite the legacy "+" suffix. Traps use the
+        // passive description (their only current source). Greatsword still says "+% to".
+        let kind = match (key, prefix) {
+            (
+                K::CritMult,
+                "base" | "base_spell" | "attack" | "one_handed_melee" | "bow" | "crossbow"
+                | "quarterstaff" | "spear" | "flail" | "fragment" | "trap",
+            ) => INC,
+            _ => kind,
         };
         Some(vec![m(owner, key, kind, req | tags)])
     })

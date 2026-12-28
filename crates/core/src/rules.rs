@@ -147,6 +147,7 @@ impl TagMask {
     pub const STORM: Self = Self(1 << 118);
     pub const SECONDARY: Self = Self(1 << 119);
     pub const ARROW: Self = Self(1 << 120);
+    pub const MELEE_WEAPON: Self = Self(1 << 121);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
