@@ -256,6 +256,8 @@ pub enum ConditionKey {
     WhilePoisoned,
     OnElementalGround,
     WhileSurrounded,
+    #[serde(skip)]
+    NoNearbyEnemies,
     Ambushing,
     UsedFromReadied,
     UsedFromReadiedRecently,

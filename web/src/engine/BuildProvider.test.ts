@@ -532,6 +532,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     "barkskin_es_lost",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",
+    "nearby_enemies",
     "rage",
   ]) {
     await edit(tabs.a.setScenarioVar, key, 0);

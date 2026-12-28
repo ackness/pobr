@@ -153,6 +153,62 @@ fn assert_pack_hit(pack: &Arc<GamePack>, build: BuildSpec, expected: f64) -> Eva
 }
 
 #[test]
+fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
+    use ScenarioVar::NearbyEnemies;
+    let Some(pack) = load_pack() else { return };
+    let mut b =
+        weapon_without_implicits("Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1");
+    b.allocated_passives.push(9227);
+    let run = |b: &BuildSpec, kind: &str| {
+        let mut b = b.clone();
+        b.active_skill_types.push(kind.into());
+        eval_pack(&pack, b, &[MainHandAvgHit])
+    };
+    let hit = |b: &BuildSpec, kind| checked(run(b, kind)).metrics[&MainHandAvgHit];
+    let missing = run(&b, "Projectile");
+    assert_reason(&missing, "missing_scenario_input:nearby_enemies");
+    approx(missing.metrics[&MainHandAvgHit], 7.);
+    let mut forced = b.clone();
+    activate(&mut forced, WhileSurrounded);
+    approx(hit(&forced, "Projectile"), 7.);
+    for n in [-1., 0.5] {
+        set_var(&mut b, NearbyEnemies, n);
+        assert_reason(&run(&b, "Projectile"), "invalid_event_input");
+    }
+    for (count, melee, projectile) in [(0., 1., 1.4), (1., 1., 1.), (4., 1., 1.), (5., 1.75, 1.)] {
+        set_var(&mut b, NearbyEnemies, count);
+        for (kind, factor) in [("Melee", melee), ("Projectile", projectile)] {
+            approx(hit(&b, kind), 7. * factor);
+        }
+    }
+    set_var(&mut b, NearbyEnemies, 1.);
+    add_stat(
+        &mut b,
+        "helmet",
+        "required_enemies_to_be_considered_surrounded_offset",
+        -4.,
+    );
+    approx(hit(&b, "Melee"), 7. * 1.75);
+    b.equipped_bases[0].1 = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1".into();
+    add_stat(
+        &mut b,
+        "dagger",
+        "damage_+%_with_daggers_against_full_life_enemies",
+        25.,
+    );
+    approx(hit(&b, "Melee"), 5.5);
+    add_stat(
+        &mut b,
+        "channel",
+        "attack_damage_+%_with_channelling_skills",
+        10.,
+    );
+    approx(hit(&b, "Channel"), 5.5 * 1.1);
+    activate(&mut b, ConditionKey::EnemyFullLife);
+    approx(hit(&b, "Melee"), 5.5 * 1.25);
+}
+
+#[test]
 fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
     let Some(pack) = load_pack() else { return };
     let mut b = weapon_without_implicits("Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1");
@@ -192,6 +248,9 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         "lightning_arrow_damage_+%",
         "fire_trap_damage_+%",
         "lightning_spear_spear_damage_+%_final",
+        "melee_damage_+%_with_unknown_while_surrounded",
+        "projectile_damage_+%_with_claw_or_dagger",
+        "damage_+%_with_daggers_against_unverified_enemies",
     ] {
         let r = eval_build(passive_build("named", &[(id, 50.)]), &[MainHandAvgHit]);
         assert_rejected_stat(&r, "unmapped_stat_id", id);

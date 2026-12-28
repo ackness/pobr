@@ -111,7 +111,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("your_mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::MACE | TM::SLAM),
         ("spell_critical_strike_multiplier_+_while_wielding_staff", K::CritMult, PERCENT, TM::SPELL | TM::STAFF),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
-        ("damage_+%_with_shield_skills", K::Damage, INC, TM::SHIELD_SKILL),
         ("damage_+%_while_wielding_wand", K::Damage, INC, TM::WAND),
         ("spell_damage_+%_while_wielding_martial_weapon", K::Damage, INC, TM::SPELL | TM::MARTIAL_WEAPON),
         // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
@@ -213,7 +212,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("armour_break_+%_on_critical_strikes", K::ArmourBreakAmount, INC, TM::NONE),
         ("non_damaging_ailment_effect_+%_on_self", K::SelfAilmentEffect, INC, TM::NON_DAMAGING_AILMENT),
         ("exposure_you_inflict_lowers_affected_resistance_by_extra_%", K::ExposureEffect, PERCENT, TM::NONE),
-        ("damage_+%_with_invocated_spells", K::Damage, INC, TM::SPELL | TM::INVOCATION),
         ("invocation_spell_critical_strike_multiplier_+", K::CritMult, INC, TM::SPELL | TM::INVOCATION),
         ("invocation_spell_chance_to_cost_half_energy_%", K::HalfEnergyChance, PERCENT, TM::INVOCATION),
         ("trigger_skills_refund_half_energy_spent_chance_%", K::EnergyRefundChance, PERCENT, TM::TRIGGERED),

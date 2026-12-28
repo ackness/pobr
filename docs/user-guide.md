@@ -113,6 +113,8 @@ For **Armour Break**, enter the amount already removed from the target’s start
 
 **Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-based modifiers require a distance. An attack’s accuracy penalty rises from zero at 2 m to its maximum at 9 m. It affects the hit check without reducing bonuses based on Accuracy Rating. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
 
+Set **Enemies within 3 m** to 0 to confirm an empty area. Leave it blank if the count is unknown. A positive count below the Surrounded threshold satisfies neither condition. Turning on **While Surrounded** rules out an empty area.
+
 Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows grants per nearby ally before the recipient’s own modifiers. Life and Mana grants use your final pools unless the effect explicitly scales with the ally’s Life. Shared Armour comes from the source item alone. Set a presence condition to include flat Life regeneration on a selected minion.
 
 ### Recent events and elapsed time

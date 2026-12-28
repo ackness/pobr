@@ -1163,7 +1163,13 @@ fn stage2_actor_inputs(
             };
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
         let roll = match &bound.op {
-            EffectOp::Mod { expr, .. } | EffectOp::ConvertOrGain { expr, .. } => {
+            EffectOp::Mod { expr, tags, .. } | EffectOp::ConvertOrGain { expr, tags, .. } => {
+                if tags.contains(&ModTag::Cond(ConditionKey::NoNearbyEnemies, false))
+                    && let Err(reason) = init_snap.no_nearby_enemies()
+                {
+                    reject(reason);
+                    continue;
+                }
                 let Some(v) = expr.eval(&bound.slot_values, |v| init_snap.var(v)) else {
                     reject("invalid_effect_cycle");
                     continue;

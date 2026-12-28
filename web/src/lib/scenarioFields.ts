@@ -214,7 +214,7 @@ const variables = {
   seconds_since_mountain_teaching: ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   scavenged_plating_stacks: ["Scavenged Plating", "拾荒护甲层数", "拾荒護甲層數"],
   trinity_resonance: ["Trinity Resonance", "三相共鸣", "三相共鳴"],
-  nearby_enemies: ["Nearby Enemies", "附近敌人数量", "附近敵人數量"],
+  nearby_enemies: ["Enemies within 3 m", "3 米内的敌人数量", "3 公尺內的敵人數量", observed],
   marked_target_enemies: ["Enemies of marked target within 6 m", "印记目标 6 米内的敌对单位数", "印記目標 6 公尺內的敵對單位數", observed],
   nearby_rare_or_unique_enemies: ["Nearby Rare or Unique Enemies", "附近稀有或传奇敌人数量", "附近稀有或傳奇敵人數量"],
   nearby_secondary_enemies: [

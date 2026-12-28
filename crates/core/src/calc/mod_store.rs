@@ -278,6 +278,19 @@ impl StatSnapshot {
             .filter(|v| *v >= 0. && v.fract() == 0.)
     }
 
+    // A positive Surrounded flag rules out an empty area even without a count.
+    pub(super) fn no_nearby_enemies(&self) -> Result<bool, &'static str> {
+        if self.conditions.contains(&ConditionKey::WhileSurrounded) {
+            return Ok(false);
+        }
+        let key = ScenarioVar::NearbyEnemies;
+        match self.count(key) {
+            Some(n) => Ok(n == 0.),
+            None if self.vars.contains_key(&key) => Err("invalid_event_input"),
+            None => Err("missing_scenario_input:nearby_enemies"),
+        }
+    }
+
     pub(super) fn ward_recovery(&self, amount: f64) -> f64 {
         if self.has_cond(ConditionKey::OnLeyline) {
             0.
@@ -427,6 +440,7 @@ impl StatSnapshot {
             C::HelmetEvasionGtArmour => {
                 self.helmet_evasion > self.helmet_armour && self.helmet_evasion > 0.0
             }
+            C::NoNearbyEnemies => self.no_nearby_enemies().unwrap_or(false),
             C::WhileSurrounded => {
                 has(C::WhileSurrounded)
                     || self.var(ScenarioVar::NearbyEnemies)

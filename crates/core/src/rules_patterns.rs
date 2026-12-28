@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
 };
-use crate::rules_items::m;
+use crate::rules_items::{INC, m};
 
 /// These outcomes belong to a live encounter. A roll or its index cannot identify the grant.
 pub(crate) fn unbound_reason(id: &str) -> &'static str {
@@ -69,6 +69,26 @@ fn is_blocked_stat(s: &str) -> bool {
         || s.starts_with("support_slower_projectiles_")
 }
 
+fn weapon_tag(word: &str) -> Option<TagMask> {
+    use TagMask as TM;
+    Some(match word {
+        "bow" | "bows" => TM::BOW,
+        "crossbow" | "crossbows" => TM::CROSSBOW,
+        "sword" | "swords" => TM::SWORD,
+        "mace" | "maces" => TM::MACE,
+        "dagger" | "daggers" => TM::DAGGER,
+        "staff" | "staves" => TM::STAFF,
+        "axe" | "axes" => TM::AXE,
+        "quarterstaff" | "quarterstaves" => TM::QUARTERSTAFF,
+        "spear" | "spears" => TM::SPEAR,
+        "flail" | "flails" => TM::FLAIL,
+        "claw" | "claws" => TM::CLAW,
+        "wand" | "wands" => TM::WAND,
+        "weapon" | "weapons" => TM::WEAPON,
+        _ => return None,
+    })
+}
+
 /// Strictly parses a qualifier prefix (everything before an orthogonal stat tail like
 /// `_damage_+%`, `_attack_speed_+%`, `_area_of_effect_+%`).
 /// Fails closed (`None`) whenever ANY token is unrecognized or unrepresented in `TagMask`,
@@ -91,23 +111,7 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             tokens.next();
             continue;
         }
-        let weapon = match word {
-            "bow" | "bows" => TM::BOW,
-            "crossbow" | "crossbows" => TM::CROSSBOW,
-            "sword" | "swords" => TM::SWORD,
-            "mace" | "maces" => TM::MACE,
-            "dagger" | "daggers" => TM::DAGGER,
-            "staff" | "staves" => TM::STAFF,
-            "axe" | "axes" => TM::AXE,
-            "quarterstaff" | "quarterstaves" => TM::QUARTERSTAFF,
-            "spear" | "spears" => TM::SPEAR,
-            "flail" | "flails" => TM::FLAIL,
-            "claw" | "claws" => TM::CLAW,
-            "wand" | "wands" => TM::WAND,
-            "weapon" | "weapons" => TM::WEAPON,
-            _ => TM::NONE,
-        };
-        if weapon != TM::NONE {
+        if let Some(weapon) = weapon_tag(word) {
             // A second weapon token can be part of a named skill, e.g. Lightning Spear.
             if with_weapon {
                 return None;
@@ -168,6 +172,8 @@ fn try_condition_suffix(
         (&["_while_stationary", "_while_not_moving"], Cond(C::WhileMoving, true)),
         (&["_while_moving"], Cond(C::WhileMoving, false)),
         (&["_while_surrounded"], Cond(C::WhileSurrounded, false)),
+        (&["_while_there_no_enemies_surrounding_you"], Cond(C::NoNearbyEnemies, false)),
+        (&["_against_full_life_enemies"], Cond(C::EnemyFullLife, false)),
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
         (&["_while_leeching"], Cond(C::WhileLeeching, false)),
@@ -241,7 +247,13 @@ fn try_condition_suffix(
             .map(|stem| (stem, tag))
     })?;
 
-    let lookup = |k: &str| single.get(k).cloned().or_else(|| numeric(k));
+    let lookup = |k: &str| {
+        single
+            .get(k)
+            .cloned()
+            .or_else(|| damage_with(k))
+            .or_else(|| numeric(k))
+    };
     let mut ops = lookup(stem)
         .or_else(|| lookup(&format!("base_{stem}")))
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
@@ -296,8 +308,35 @@ pub(crate) fn resolve_pattern_stat(
     if stat_id.ends_with(['%', '+']) || stat_id.ends_with("_final") {
         numeric(stat_id)
     } else {
-        try_condition_suffix(stat_id, single)
+        damage_with(stat_id).or_else(|| try_condition_suffix(stat_id, single))
     }
+}
+
+// A weapon after "with" restricts the delivering hand. A skill family only
+// restricts the skill. Keep both qualifiers when there is also a condition.
+fn damage_with(id: &str) -> Option<Vec<EffectOp>> {
+    use TagMask as T;
+    let (damage, scope) = id.split_once("_with_")?;
+    let delivery = match damage {
+        "damage_+%" => T::NONE,
+        "attack_damage_+%" => T::ATTACK,
+        "melee_damage_+%" => T::MELEE,
+        "projectile_damage_+%" => T::PROJECTILE,
+        _ => return None,
+    };
+    let req = match scope {
+        "shield_skills" => T::SHIELD_SKILL,
+        "herald_skills" => T::HERALD,
+        "channelling_skills" => T::CHANNEL,
+        "invocated_spells" => T::INVOCATION | T::SPELL,
+        _ => weapon_tag(scope.trim_suffix("_skills"))? | T::ATTACK,
+    };
+    Some(vec![m(
+        TargetSel::Player,
+        ModKey::Damage,
+        INC,
+        delivery | req,
+    )])
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
