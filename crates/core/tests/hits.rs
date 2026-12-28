@@ -4164,6 +4164,35 @@ fn extra_projectiles_count_launches_independently_of_hits() {
         approx(r.skill_use["projectile_speed_mult"], 84.);
         activate(&mut b, ConditionKey::WhileMoving);
     }
+
+    b.packets.push(passive_pkt(
+        "skill family",
+        &[
+            ("fragment_skill_damage_+%", 15.),
+            ("fragment_skill_area_of_effect_+%", 8.),
+            ("fragment_skill_projectile_speed_+%", 40.),
+            ("fragment_skill_hit_damage_freeze_multiplier_+%", 25.),
+            ("fragment_skills_fire_X_additional_projectiles", 1.),
+            ("rain_skills_fire_X_additional_projectiles", 3.),
+        ],
+    ));
+    for (family, count, hit, area, freeze, speed) in [
+        ("Rain", 11.55, 100., 100., 100., 84.),
+        ("Fragment", 9.55, 115., 108., 125., 112.),
+    ] {
+        let mut b = b.clone();
+        b.active_skill_types.push(family.into());
+        let r = assert_metrics(
+            b,
+            [
+                (ProjectileCount, count),
+                (MainHandAvgHit, hit),
+                (AreaOfEffect, area),
+                (FreezeBuildup, freeze),
+            ],
+        );
+        approx(r.skill_use["projectile_speed_mult"], speed);
+    }
 }
 
 #[test]

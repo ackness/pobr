@@ -122,6 +122,8 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             ("one", Some("handed")) => Some(TM::ONE_HAND),
             ("martial", Some("weapon" | "weapons")) => Some(TM::MARTIAL_WEAPON),
             ("shield", Some("skill" | "skills")) => Some(TM::SHIELD_SKILL),
+            ("fragment", Some("skill" | "skills")) => Some(TM::FRAGMENT),
+            ("rain", Some("skill" | "skills")) => Some(TM::RAIN),
             _ => None,
         };
         if let Some(tag) = pair {
@@ -455,7 +457,10 @@ pub(crate) fn resolve_pattern_stat(
         return qualified(ops, &ModTag::Equipped(tag));
     }
 
-    if stat_id.ends_with(['%', '+']) || stat_id.ends_with("_final") {
+    if stat_id.ends_with(['%', '+'])
+        || stat_id.ends_with("_final")
+        || stat_id.ends_with("_additional_projectiles")
+    {
         numeric(stat_id)
     } else {
         scoped_damage(stat_id).or_else(|| try_condition_suffix(stat_id, single))
@@ -508,44 +513,53 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
-    use {AggMode as M, ModKey as K, TagMask as TM, TargetSel as T, UnitKind as U};
+    use crate::rules_items::{FLAT, MORE, PERCENT};
+    use {ModKey as K, TagMask as TM, TargetSel as T};
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
-    const TAILS: &[(&str, K, M, TM)] = &[
-        ("_cost_efficiency_+%", K::CostEfficiency, M::Inc, TM::NONE),
-        ("_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, TM::NONE),
-        ("_cooldown_speed_+%", K::CooldownRecovery, M::Inc, TM::NONE),
-        ("_cooldown_recovery_+%", K::CooldownRecovery, M::Inc, TM::NONE),
-        ("_area_of_effect_+%", K::AreaOfEffect, M::Inc, TM::NONE),
-        ("_area_of_effect_+%_final", K::AreaOfEffect, M::More, TM::NONE),
-        ("_duration_+%", K::SkillDuration, M::Inc, TM::NONE),
-        ("_duration_+%_final", K::SkillDuration, M::More, TM::NONE),
-        ("_stun_multiplier_+%", K::Buildup, M::Inc, TM::STUN),
-        ("_stun_buildup_+%", K::Buildup, M::Inc, TM::STUN),
-        ("_freeze_multiplier_+%", K::Buildup, M::Inc, TM::FREEZE),
-        ("_freeze_buildup_+%", K::Buildup, M::Inc, TM::FREEZE),
-        ("_armour_break_+%", K::ArmourBreakAmount, M::Inc, TM::NONE),
-        ("_armour_break_amount_+%", K::ArmourBreakAmount, M::Inc, TM::NONE),
-        ("_attack_speed_+%", K::Speed, M::Inc, TM::ATTACK),
-        ("_attack_speed_+%_final", K::Speed, M::More, TM::ATTACK),
-        ("_cast_speed_+%", K::Speed, M::Inc, TM::SPELL),
-        ("_cast_speed_+%_final", K::Speed, M::More, TM::SPELL),
-        ("_skill_speed_+%", K::Speed, M::Inc, TM::NONE),
-        ("_skill_speed_+%_final", K::Speed, M::More, TM::NONE),
-        ("_critical_strike_chance_+%", K::CritChance, M::Inc, TM::NONE),
-        ("_critical_strike_chance_+%_final", K::CritChance, M::More, TM::NONE),
-        ("_critical_strike_multiplier_+", K::CritMult, M::Base, TM::NONE),
-        ("_critical_hit_damage_+%", K::CritMult, M::Inc, TM::NONE),
-        ("_critical_hit_damage_bonus_+%", K::CritMult, M::Inc, TM::NONE),
-        ("_accuracy_rating_+%", K::Accuracy, M::Inc, TM::NONE),
-        ("_hit_damage_+%", K::HitDamage, M::Inc, TM::NONE),
-        ("_damage_+%", K::Damage, M::Inc, TM::NONE),
-        ("_damage_+%_final", K::Damage, M::More, TM::NONE),
+    const TAILS: &[(&str, K, (AggMode, UnitKind), TM)] = &[
+        ("_fire_X_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
+        ("_number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
+        ("_projectile_speed_+%", K::ProjectileSpeed, INC, TM::NONE),
+        ("_cost_efficiency_+%", K::CostEfficiency, INC, TM::NONE),
+        ("_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
+        ("_cooldown_speed_+%", K::CooldownRecovery, INC, TM::NONE),
+        ("_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::NONE),
+        ("_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE),
+        ("_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
+        ("_duration_+%", K::SkillDuration, INC, TM::NONE),
+        ("_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
+        ("_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
+        ("_stun_buildup_+%", K::Buildup, INC, TM::STUN),
+        ("_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),
+        ("_freeze_buildup_+%", K::Buildup, INC, TM::FREEZE),
+        ("_armour_break_+%", K::ArmourBreakAmount, INC, TM::NONE),
+        ("_armour_break_amount_+%", K::ArmourBreakAmount, INC, TM::NONE),
+        ("_attack_speed_+%", K::Speed, INC, TM::ATTACK),
+        ("_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
+        ("_cast_speed_+%", K::Speed, INC, TM::SPELL),
+        ("_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
+        ("_skill_speed_+%", K::Speed, INC, TM::NONE),
+        ("_skill_speed_+%_final", K::Speed, MORE, TM::NONE),
+        ("_critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
+        ("_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
+        ("_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
+        ("_critical_hit_damage_+%", K::CritMult, INC, TM::NONE),
+        ("_critical_hit_damage_bonus_+%", K::CritMult, INC, TM::NONE),
+        ("_accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
+        ("_hit_damage_+%", K::HitDamage, INC, TM::NONE),
+        ("_damage_+%", K::Damage, INC, TM::NONE),
+        ("_damage_+%_final", K::Damage, MORE, TM::NONE),
     ];
-    TAILS.iter().find_map(|&(suffix, key, mode, req)| {
-        let tags = strict_prefix_tags(stat_id.strip_suffix(suffix)?)?;
+    TAILS.iter().find_map(|&(suffix, key, kind, req)| {
+        let mut prefix = stat_id.strip_suffix(suffix)?;
+        if key == K::Buildup {
+            prefix = prefix.trim_suffix("_hit_damage");
+        }
+        let tags = strict_prefix_tags(prefix)?;
         // Aura damage grants have recipients. A skill tag alone cannot express them.
-        if key == K::SkillDuration && tags == TM::TRAP
+        if key == K::ExtraProjectiles && tags == TM::NONE
+            || key == K::SkillDuration && tags == TM::TRAP
             || key == K::Damage && tags.matches(TM::AURA, TM::NONE)
         {
             return None;
@@ -555,6 +569,6 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         } else {
             T::Player
         };
-        Some(vec![m(owner, key, (mode, U::PercentPoints), req | tags)])
+        Some(vec![m(owner, key, kind, req | tags)])
     })
 }

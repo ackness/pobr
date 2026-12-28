@@ -105,9 +105,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("damage_+%_with_one_handed_melee_weapons", K::Damage, INC, TM::MELEE | TM::ONE_HAND),
         ("one_handed_attack_ailment_chance_+%", K::AilmentChance, INC, TM::ATTACK | TM::ONE_HAND),
         ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, INC, TM::CROSSBOW),
-        ("quarterstaff_hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN | TM::QUARTERSTAFF),
-        ("mace_hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN | TM::MACE),
-        ("quarterstaff_hit_damage_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE | TM::QUARTERSTAFF),
         ("your_mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::MACE | TM::SLAM),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
         // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
@@ -131,7 +128,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("keystone_giants_blood", K::Flag(F::GiantsBlood), FLAG, TM::NONE),
         ("slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM),
         ("offering_life_+%", K::Life, INC, TM::OFFERING),
-        ("spell_skill_projectile_speed_+%", K::ProjectileSpeed, INC, TM::SPELL),
         // Ailments, buildup, stun, and debuffs (Family 2b)
         ("hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
         ("hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::NONE),

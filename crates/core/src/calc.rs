@@ -1756,6 +1756,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "CannotChain" => TM::NO_CHAIN,
             "CannotTerrainChain" => TM::NO_TERRAIN_CHAIN,
             "Rain" => TM::RAIN,
+            "Fragment" => TM::FRAGMENT,
             "Bow" => TM::BOW,
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,

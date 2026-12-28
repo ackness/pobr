@@ -141,6 +141,7 @@ impl TagMask {
     pub const PERSISTENT_BUFF: Self = Self(1 << 112);
     pub const SPIRIT: Self = Self(1 << 113);
     pub const CORRUPTED_BLOOD: Self = Self(1 << 114);
+    pub const FRAGMENT: Self = Self(1 << 115);
 
     pub(crate) const AILMENTS: [(&'static str, Self); 7] = [
         ("chill", Self::CHILL),
