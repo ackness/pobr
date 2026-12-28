@@ -4,7 +4,7 @@ import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
-import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec } from "./types";
+import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec, UiAscendancy } from "./types";
 import { variableIsSet } from "../lib/scenarioFields";
 import type { useWorkspace } from "./useWorkspace";
 import { createBlankStage } from "./workspaceStore";
@@ -14,9 +14,22 @@ const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "e
 export function useBuildEdits(
   { updateStage, commitBuild, activeStageRef }: ReturnType<typeof useWorkspace>,
   decodeItemText: NonNullable<EngineAdapter["decodeItemText"]>,
+  variant: UiAscendancy["variant"],
 ) {
   const customSeq = useRef(0);
   return useMemo(() => {
+    const changeCharacter = (ascendancyName: string, className?: string) =>
+      updateStage((stage) => {
+        if (className == null && stage.ascendancyName === ascendancyName) return stage;
+        const build = { ...stage.build, class_name: className ?? stage.build.class_name };
+        // An imported build may already contain the previous ascendancy's native effects.
+        if (variant && build.passive_variant_overrides) {
+          build.passive_variant_overrides = build.passive_variant_overrides.filter(
+            ([id, effect]) => variant.overrides[id]?.[0] !== effect,
+          );
+        }
+        return { ...stage, ascendancyName, build };
+      });
     const edit = (mutate: (draft: BuildSpec) => void) =>
       commitBuild((prev) => {
         const draft = cloneBuildSpec(prev);
@@ -82,13 +95,8 @@ export function useBuildEdits(
         );
       },
 
-      setClassName: (className: string) => {
-        updateStage((stage) => {
-          const next = cloneBuildSpec(stage.build);
-          next.class_name = className;
-          return { ...stage, ascendancyName: "", build: next };
-        });
-      },
+      setClassName: (name: string) => changeCharacter("", name),
+      setAscendancyName: (name: string) => changeCharacter(name),
 
       setMainSkill: (effectId: string | null, level?: number) => {
         edit((next) => {
@@ -259,5 +267,5 @@ export function useBuildEdits(
         );
       },
     };
-  }, [updateStage, commitBuild, activeStageRef, decodeItemText]);
+  }, [updateStage, commitBuild, activeStageRef, decodeItemText, variant]);
 }

@@ -390,9 +390,15 @@ export interface EngineAdapter {
 
 /* ── UI catalog from the pinned pobr-data release ── */
 
+type UiPassiveEffect = Pick<UiPassiveNode, "key" | "name" | "stats" | "icon">;
+
 export interface UiAscendancy {
   id: string;
   name: string;
+  variant?: {
+    base: string;
+    overrides: Record<number, [effectId: number, effect: UiPassiveEffect]>;
+  };
 }
 
 export interface UiClass {
@@ -401,7 +407,7 @@ export interface UiClass {
   base_dex: number;
   base_int: number;
   start_node?: number;
-  overrides?: Record<number, Pick<UiPassiveNode, "key" | "name" | "stats" | "icon">>;
+  overrides?: Record<number, UiPassiveEffect>;
   ascendancies: UiAscendancy[];
 }
 

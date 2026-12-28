@@ -76,7 +76,20 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
             { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
             { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
           ],
-          classes: [], passives: [], minions: [],
+          classes: [
+            { name: "Warrior", ascendancies: [{ id: "Warrior1", name: "Titan" }] },
+            { name: "Witch", ascendancies: [
+              { id: "Witch3", name: "Lich" },
+              { id: "Witch3b", name: "Abyssal Lich", variant: {
+                base: "Witch3", overrides: { 2: [12, { key: "alternate", name: "Life", stats: ["+10 Life"] }] },
+              } },
+            ] },
+          ],
+          passives: [
+            { id: 1, kind: "ascendancy_start", asc: "Witch3", x: 10, y: 1, out: [2] },
+            { id: 2, key: "base", name: "Mana", icon: "base", kind: "normal", asc: "Witch3", x: 3, y: 2, out: [1] },
+          ],
+          minions: [],
           bases: ["Helmet", "Boots"].map((id) => ({
             id, name: id, slot_group: id.toLowerCase(), drop_level: 1,
           })),
@@ -142,6 +155,33 @@ function workspaceTabs() {
   });
   return { ...app, open, restore, failNextSave };
 }
+
+test("ascendancy variants share positions and use the selected effects for previews, exports and undo", async () => {
+  await using app = createWorkbench({
+    exportBuildCode: async (doc) => JSON.stringify(doc.build.passive_variant_overrides),
+  });
+  const tabs = await app.render(null);
+  const reward: [number, number] = [22820, 59392];
+  await edit(tabs.a.replaceBuild, { ...createBlankBuild("Witch"), passive_variant_overrides: [reward] });
+  await edit(tabs.a.setAscendancyName, "Witch3b");
+  const nodes = tabs.a.catalog!.passiveById;
+  expect(nodes.get(1)).toMatchObject({ asc: "Witch3b", out: [2] });
+  expect(tabs.a.localizePassive(1)).toBe("Abyssal Lich");
+  expect(nodes.get(2)).toMatchObject({ asc: "Witch3b", key: "alternate", icon: "", stats: ["+10 Life"], x: 3, y: 2 });
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward, [2, 12]]);
+  await edit(tabs.a.setPassiveNodes, [2]);
+  expect(JSON.parse(await tabs.a.exportBuildCode())).toEqual([reward, [2, 12]]);
+  // Reimporting native effects must not apply a second copy.
+  await edit(tabs.a.replaceBuild, tabs.a.build);
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward, [2, 12]]);
+  await edit(tabs.a.setAscendancyName, "Lich");
+  expect(tabs.a.catalog!.passiveById.get(2)).toMatchObject({ asc: "Witch3", key: "base", icon: "base" });
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward, [2, 12]]);
+  await edit(tabs.a.setClassName, "Warrior");
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward]);
+});
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();

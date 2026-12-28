@@ -1,5 +1,16 @@
 import { isReward } from "./questRewards";
-import type { UiPassiveNode } from "./types";
+import type { BuildSpec, UiAscendancy, UiPassiveNode } from "./types";
+
+// Include unallocated effects so prospective paths use the same skills as the displayed tree.
+export function withAscendancyEffects(build: BuildSpec, variant: UiAscendancy["variant"]): BuildSpec {
+  if (!variant) return build;
+  const overrides = [...(build.passive_variant_overrides ?? [])];
+  for (const [id, [target]] of Object.entries(variant.overrides)) {
+    const node = Number(id);
+    if (!overrides.some(([n, e]) => n === node && e === target)) overrides.push([node, target]);
+  }
+  return { ...build, passive_variant_overrides: overrides };
+}
 
 /** Returns true if a node belongs to the main tree or the selected ascendancy and is not an unreleased blank placeholder. */
 export function isVisibleTreeNode(

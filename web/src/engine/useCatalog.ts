@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale } from "../i18n/types";
 import { registerArtLocaleEntries } from "../lib/artAtlas";
 import {
+  characterFor,
   displayAscendancyName,
   displayBaseName,
   displayPassiveName,
@@ -24,9 +25,10 @@ import {
   type SocketableItem,
 } from "./catalog";
 
-export function useCatalog(locale: Locale, className = "") {
+export function useCatalog(locale: Locale, className = "", ascendancyName = "") {
   const [index, setCatalog] = useState<CatalogIndex | null>(null);
-  const catalog = useMemo(() => index && forClass(index, className), [index, className]);
+  const { activeClass, activeAsc } = characterFor(index?.raw.classes, className, ascendancyName);
+  const catalog = useMemo(() => index && forClass(index, className, activeAsc), [index, className, activeAsc]);
   const [localeNames, setLocaleNames] = useState<LocaleNameMaps>({
     en: {},
     "zh-TW": {},
@@ -82,16 +84,18 @@ export function useCatalog(locale: Locale, className = "") {
       displaySkillName(catalog?.skillById.get(effectId), effectId, locale, localeNames),
     [catalog, locale, localeNames],
   );
-  const localizePassive = useCallback(
-    (graphId: number) =>
-      displayPassiveName(catalog?.passiveById.get(graphId), graphId, locale, localeNames),
-    [catalog, locale, localeNames],
-  );
   const localizeAscendancy = useCallback(
     (ascId: string, fallback: string) =>
       displayAscendancyName(ascId, fallback, locale, localeNames),
     [locale, localeNames],
   );
+  const localizePassive = useCallback((graphId: number) => {
+    const node = catalog?.passiveById.get(graphId);
+    if (activeAsc && node?.kind === "ascendancy_start" && node.asc === activeAsc.id) {
+      return localizeAscendancy(activeAsc.id, activeAsc.name);
+    }
+    return displayPassiveName(node, graphId, locale, localeNames);
+  }, [catalog, locale, localeNames, activeAsc, localizeAscendancy]);
   const localizeMinion = useCallback(
     (minionId: string, fallback: string) =>
       localizeMinionName(minionId, fallback, locale, displayPacks),
@@ -113,6 +117,8 @@ export function useCatalog(locale: Locale, className = "") {
 
   return {
     catalog,
+    activeClass,
+    activeAsc,
     localeNames,
     displayPacks,
     itemHelp,

@@ -6,6 +6,8 @@ import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
+import { characterFor } from "../../engine/catalog";
+import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -43,6 +45,7 @@ export function ComparePanel() {
   const { t } = useI18n();
   const {
     builds,
+    catalog,
     activeBuildId,
     activeStageId,
     build,
@@ -75,15 +78,16 @@ export function ComparePanel() {
               index: Number(s.name.match(/\d+/)?.[0] ?? 1),
             })
           : s.name;
+        const { activeAsc } = characterFor(catalog?.raw.classes, s.build.class_name, s.ascendancyName ?? s.importSummary?.ascendancy_name);
         out.push({
           id: `${b.id}:${s.id}`,
           label: `${translateName(b.name)} / ${stageName}`,
-          build: s.build,
+          build: withAscendancyEffects(s.build, activeAsc?.variant),
         });
       }
     }
     return out;
-  }, [baseline, builds, activeBuildId, activeStageId, t, translateName]);
+  }, [baseline, builds, catalog, activeBuildId, activeStageId, t, translateName]);
 
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
   const selected = options.find((o) => o.id === selectedId) ?? options[0];

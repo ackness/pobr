@@ -3,8 +3,10 @@ import { cleanPoeMarkup, NUM_OR_RANGE_RE, RADIUS_GRANT_PREFIX } from "./format";
 import { indexItemHelp, type ItemHelpSource } from "./itemHelp";
 import type {
   LineDecode,
+  UiAscendancy,
   UiBaseItem,
   UiCatalog,
+  UiClass,
   UiMinionEntry,
   UiPassiveNode,
   UiSkillEntry,
@@ -110,12 +112,23 @@ export interface DisplayLocaleMaps {
 
 const byId = <T extends { id: string | number }>(rows: T[]) => new Map<T["id"], T>(rows.map((row) => [row.id, row]));
 
-export function forClass(index: CatalogIndex, className: string): CatalogIndex {
+export function characterFor(classes: UiClass[] | undefined, className = "", ascendancyName = "") {
+  const activeClass = classes?.find((c) => c.name.toLowerCase() === className.toLowerCase());
+  const name = ascendancyName.toLowerCase();
+  const activeAsc = name ? activeClass?.ascendancies.find((a) =>
+    a.name.toLowerCase() === name || a.id.toLowerCase() === name,
+  ) : undefined;
+  return { activeClass, activeAsc };
+}
+
+export function forClass(index: CatalogIndex, className: string, asc?: UiAscendancy): CatalogIndex {
   const overrides = index.raw.classes.find((c) => c.name === className)?.overrides;
-  if (!overrides) return index;
+  const variant = asc?.variant;
+  if (!overrides && !variant) return index;
   const passives = index.raw.passives.map((node) => {
-    const effect = overrides[node.id];
-    return effect ? { ...node, stats: [], icon: "", ...effect } : node;
+    const position = variant && node.asc === variant.base ? { ...node, asc: asc.id } : node;
+    const effect = variant?.overrides[node.id]?.[1] ?? overrides?.[node.id];
+    return effect ? { ...position, stats: [], icon: "", ...effect } : position;
   });
   return { ...index, raw: { ...index.raw, passives }, passiveById: byId(passives) };
 }
