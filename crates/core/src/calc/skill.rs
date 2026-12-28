@@ -54,6 +54,20 @@ pub(crate) struct Cooldown {
 }
 
 impl Cooldown {
+    /// Only rates are tick-limited. Durations and life recovery use the exact timer.
+    pub(super) fn tick_rate(seconds: f64) -> f64 {
+        let ticks = (seconds / super::SERVER_TICK_S).ceil().max(1.);
+        1. / (ticks * super::SERVER_TICK_S)
+    }
+
+    pub(super) fn limit(self, rate: f64) -> f64 {
+        match self.seconds {
+            Some(s) => rate.min(Self::tick_rate(s)),
+            None if self.uses > 0. => 0.,
+            None => rate,
+        }
+    }
+
     pub(super) fn report(self, timer: &str, mut put: impl FnMut(&str, f64)) {
         if let Some(seconds) = self.seconds {
             put(timer, seconds);

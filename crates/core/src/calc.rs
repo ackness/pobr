@@ -1984,11 +1984,8 @@ fn resolve_5elem_hit(
     local: Option<&ModStore>,
 ) -> hit::ResolvedHit {
     let attack = skill_ctx.matches(TagMask::ATTACK, TagMask::SPELL | TagMask::SECONDARY);
-    let view = |target| {
-        let v = actors.mods.view(target, snap);
-        local.map_or(v, |own| v.for_skill(own))
-    };
-    let (p, e) = (view(TargetSel::Player), view(TargetSel::Enemy));
+    let player = actors.mods.view(TargetSel::Player, snap);
+    let p = local.map_or(player, |own| player.for_skill(own));
     let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
@@ -2097,10 +2094,13 @@ fn resolve_5elem_hit(
     let (mut damaging_hit, mut damaging_min, mut damaging_max) = ([0.; 5], [0.; 5], [0.; 5]);
     for dt in DamageType::ALL {
         let i = dt.idx();
+        let fixed = if dt == DamageType::Physical {
+            hand.unscalable_phys
+        } else {
+            0.
+        };
         if TagMask::damage_ctx(dt) & blocked != TagMask::NONE
-            || post_min[i] <= 0.
-                && post_max[i] <= 0.
-                && !(dt == DamageType::Physical && hand.unscalable_phys > 0.)
+            || post_min[i] <= 0. && post_max[i] <= 0. && fixed <= 0.
         {
             continue;
         }
@@ -2124,23 +2124,9 @@ fn resolve_5elem_hit(
         if local.is_none() && build.deals_no_hit_damage {
             continue;
         }
-        if dt == DamageType::Physical {
-            let phys_res = 1. - build.scenario.enemy_resists[i].clamp(-200., 90.) / 100.;
-            let ignore = (p.eval(ModKey::IgnorePhysDrChance, dt_ctx, 0.) / 100.).clamp(0., 1.);
-            let bypass = (p.base(ModKey::IgnoreArmourChance, dt_ctx) / 100.).clamp(0., 1.);
-            dealt.settle(dt, e, dt_ctx, |mult, _| {
-                let v = roll * mult + hand.unscalable_phys;
-                // Ignoring armour preserves other physical reduction, including Crush.
-                let pdr = snap.enemy_pdr(v) * (1. - bypass) + snap.enemy_pdr(0.) * bypass;
-                v * (1. - pdr * (1. - ignore)) * phys_res
-            });
-        } else {
-            let res = p.target_resist(e, build, skill_ctx, dt);
-            let (normal, critical) = p.resist_multipliers(dt_ctx, dt, res, hand.lw.pen[i]);
-            dealt.settle(dt, e, dt_ctx, |mult, crit| {
-                roll * mult * if crit { critical } else { normal }
-            });
-        }
+        dealt.mitigate(p, build, skill_ctx, dt, hand.lw.pen[i], |m| {
+            roll * m + fixed
+        });
     }
 
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
@@ -2284,10 +2270,7 @@ fn trigger_budget(triggers: &[TriggerSpec]) -> BTreeMap<String, f64> {
     };
     let mut rates: BTreeMap<_, _> = triggers
         .iter()
-        .map(|t| {
-            let ticks = (t.cooldown_s / SERVER_TICK_S).ceil().max(1.);
-            (t.skill_id.clone(), 1. / (ticks * SERVER_TICK_S))
-        })
+        .map(|t| (t.skill_id.clone(), skill::Cooldown::tick_rate(t.cooldown_s)))
         .collect();
     let fraction = (first.source_trigger_rate / rates.values().sum::<f64>()).clamp(0., 1.);
     for rate in rates.values_mut() {
@@ -2357,7 +2340,6 @@ fn stage4_rates(
     );
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
-        let mut eff_aps = combined_aps;
         let uses_xbow_reload = build.spell_base.is_none()
             && !p.flag(FlagId::CrossbowNoAmmo, skill_ctx)
             && (build.active_skill_types.is_empty()
@@ -2370,15 +2352,9 @@ fn stage4_rates(
             let (b_add, _, _, b_ov) = p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
             let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
             let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
-            eff_aps = bolts / (bolts / eff_aps + reload_s);
+            combined_aps = combined_aps.min(bolts / (bolts / combined_aps + reload_s));
         }
-        if let Some(seconds) = cooldown.seconds {
-            let eff_cd = (seconds / SERVER_TICK_S).ceil() * SERVER_TICK_S;
-            eff_aps = eff_aps.min(1.0 / eff_cd);
-        } else if cooldown.uses > 0. {
-            eff_aps = 0.;
-        }
-        combined_aps = combined_aps.min(eff_aps);
+        combined_aps = cooldown.limit(combined_aps);
     }
 
     if triggered.is_some()

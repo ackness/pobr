@@ -2,7 +2,7 @@
 //! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
 //! zero-floored resistance penetration.
 
-use super::{DamageType, FlagId as F, ModKey as K, TagMask as T};
+use super::{DamageType, FlagId as F, ModKey as K, TagMask as T, TargetSel};
 
 impl super::ActorInputs {
     /// One Thorns hit has its own base and no weapon, skill links or assumed event rate.
@@ -105,6 +105,38 @@ impl DamageTaken {
             result.retries.clear();
         }
         (result, stats.0, stats.1)
+    }
+
+    pub(super) fn mitigate(
+        &mut self,
+        source: super::ModView<'_>,
+        build: &super::BuildSpec,
+        skill: T,
+        dt: DamageType,
+        penetration: f64,
+        damage: impl Fn(f64) -> f64,
+    ) {
+        let enemy = source.for_target(TargetSel::Enemy);
+        let ctx = skill | T::damage_ctx(dt);
+        if dt == DamageType::Physical {
+            let resist = 1. - build.scenario.enemy_resists[0].clamp(-200., 90.) / 100.;
+            let ignore = (source.eval(K::IgnorePhysDrChance, ctx, 0.) / 100.).clamp(0., 1.);
+            let bypass = (source.base(K::IgnoreArmourChance, ctx) / 100.).clamp(0., 1.);
+            self.settle(dt, enemy, ctx, |m, _| {
+                let hit = damage(m);
+                // Ignoring armour preserves other physical reduction, including Crush.
+                let pdr =
+                    source.snap.enemy_pdr(hit) * (1. - bypass) + source.snap.enemy_pdr(0.) * bypass;
+                hit * (1. - pdr * (1. - ignore)) * resist
+            });
+        } else {
+            let player = source.for_target(TargetSel::Player);
+            let res = player.target_resist(enemy, build, skill, dt);
+            let (normal, critical) = source.resist_multipliers(ctx, dt, res, penetration);
+            self.settle(dt, enemy, ctx, |m, crit| {
+                damage(m) * if crit { critical } else { normal }
+            });
+        }
     }
 
     pub(super) fn settle(
@@ -402,7 +434,10 @@ impl super::ModView<'_> {
         if self.flag(F::AvatarOfFire, ctx) {
             blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
         }
-        if self.snap.elemental_archon && ctx.matches(T::SPELL, T::NONE) {
+        if self.target == TargetSel::Player
+            && self.snap.elemental_archon
+            && ctx.matches(T::SPELL, T::NONE)
+        {
             blocked |= T::PHYS | T::CHAOS;
         }
         if self.flag(F::DealNoElementalDamage, ctx) {
@@ -453,13 +488,7 @@ impl super::ModView<'_> {
     }
 
     /// Invert before penetration. A penetration floor or critical bypass can affect one roll only.
-    pub(super) fn resist_multipliers(
-        self,
-        ctx: T,
-        kind: DamageType,
-        res: f64,
-        local_pen: f64,
-    ) -> (f64, f64) {
+    fn resist_multipliers(self, ctx: T, kind: DamageType, res: f64, local_pen: f64) -> (f64, f64) {
         if self.flag(F::IgnoreEnemyRes, ctx) {
             return (1., 1.);
         }

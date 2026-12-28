@@ -253,19 +253,13 @@ pub(super) fn evaluate_minion(
         super::hit::apply_conversion_and_gain(base_dmgs, &table)
     });
     let mut damaging_hit = [0.; 5];
+    let blocked = mv.prohibited_damage(base_ctx);
     let critical =
         super::hit::crit_factor(build.scenario.apply_crit_average, crit_chance, crit_mult);
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);
         let base = post_dmgs[dt.idx()];
-        let elem = matches!(
-            dt,
-            DamageType::Fire | DamageType::Cold | DamageType::Lightning
-        );
-        if base <= 0.0
-            || (elem && mv.flag(FlagId::DealNoElementalDamage, ctx))
-            || (dt == DamageType::Chaos && mv.flag(FlagId::DealNoChaosDamage, ctx))
-        {
+        if base <= 0. || TagMask::damage_ctx(dt) & blocked != TagMask::NONE {
             continue;
         }
         let amount =
@@ -273,18 +267,8 @@ pub(super) fn evaluate_minion(
         damaging_hit[dt.idx()] = amount * critical;
         if no_mit {
             dealt.settle(dt, ev, ctx, |m, _| amount * m);
-        } else if dt == DamageType::Physical {
-            let phys = 1. - build.scenario.enemy_resists[0].clamp(-200., 90.) / 100.;
-            dealt.settle(dt, ev, ctx, |m, _| {
-                amount * m * (1. - snap.enemy_pdr(amount * m)) * phys
-            });
         } else {
-            let player = mv.for_target(TargetSel::Player);
-            let res = player.target_resist(ev, build, base_ctx, dt);
-            let (normal, critical) = mv.resist_multipliers(ctx, dt, res, local_pen[dt.idx()]);
-            dealt.settle(dt, ev, ctx, |m, crit| {
-                amount * m * if crit { critical } else { normal }
-            });
+            dealt.mitigate(mv, build, base_ctx, dt, local_pen[dt.idx()], |m| amount * m);
         }
     }
     let avg_hit = dealt.expected(|v| v.iter().sum());
@@ -319,11 +303,7 @@ pub(super) fn evaluate_minion(
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {
-        let cd = mv.cooldown(base_ctx, Some(cd_ms), 1, 0.);
-        aps = cd.seconds.map_or(0., |seconds| {
-            let ticks = (seconds / super::SERVER_TICK_S).ceil().max(1.);
-            aps.min(1. / (ticks * super::SERVER_TICK_S))
-        });
+        aps = mv.cooldown(base_ctx, Some(cd_ms), 1, 0.).limit(aps);
     }
     if pack && order.is_some_and(|o| !o.attacks) {
         aps = 0.;

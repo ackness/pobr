@@ -655,7 +655,7 @@ pub(super) static NO_LINKS: std::sync::LazyLock<ModStore> =
 #[derive(Clone, Copy)]
 pub(crate) struct ModView<'a> {
     store: &'a ModStore,
-    target: TargetSel,
+    pub(super) target: TargetSel,
     pub(super) snap: &'a StatSnapshot,
     local: Option<&'a ModStore>,
 }
