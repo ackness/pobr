@@ -36,7 +36,7 @@ PoBR 的 Rust 计算内核通过 WebAssembly 在浏览器里运行。打开网�
 curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
 ```
 
-脚本会下载并校验 [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) 的 CLI 和配套数据。它只写入当前用户目录，无需 `sudo`，不会改动终端配置。如果找不到 `pobr` 命令，请先运行 `export PATH="$HOME/.local/bin:$PATH"`。Windows 暂不提供原生安装脚本，可以直接使用[网页版](https://pobr.win)。
+脚本会下载并校验 [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) 的 CLI 和配套数据，安装到 `~/.pobr/`，无需 `sudo`，也不会改动终端配置或旧版安装。运行 `export PATH="$HOME/.pobr/bin:$PATH"` 后，当前终端的 `pobr` 命令就会使用 RC 版。Windows 用户可以直接使用[网页版](https://pobr.win)。
 
 <details>
 <summary>手动下载和校验</summary>

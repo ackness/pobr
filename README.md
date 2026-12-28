@@ -36,7 +36,7 @@ Run this in Bash on **Linux or macOS**, on x86-64 or ARM64. [Read the installer]
 curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
 ```
 
-The installer verifies the CLI and its matching data from [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1). It writes to your home directory without `sudo` or shell profile edits. If `pobr` is outside your PATH, run `export PATH="$HOME/.local/bin:$PATH"`. Windows users can use the [Web app](https://pobr.win).
+The installer verifies the CLI and its matching data from [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) and installs them under `~/.pobr/`. It leaves your shell profile and v0.1 installation alone. Run `export PATH="$HOME/.pobr/bin:$PATH"` to use the RC as `pobr` in this terminal. Windows users can use the [Web app](https://pobr.win).
 
 <details>
 <summary>Download and verify the archives manually</summary>

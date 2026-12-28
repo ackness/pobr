@@ -35,16 +35,17 @@ install_pobr() (
   fi
 
   case "${HOME:-}" in /*) ;; *) fail 'Set HOME to an absolute path.' ;; esac
-  bin="$HOME/.local/bin"
-  app="$HOME/.local/share/pobr"
+  # The v0.1 uninstaller owns ~/.local/bin/pobr and ~/.local/share/pobr/data.
+  app="$HOME/.pobr"
+  bin="$app/bin"
   dest="$app/$tag-$target"
   marker='# Managed by the PoBR installer'
   if [ -L "$bin/pobr" ] || [ -e "$bin/pobr" ]; then
     [ ! -L "$bin/pobr" ] && [ -f "$bin/pobr" ] && grep -Fxq "$marker" "$bin/pobr" ||
-      fail 'Move your existing ~/.local/bin/pobr aside before installing.'
+      fail 'Check the existing file at ~/.pobr/bin/pobr before installing.'
   fi
 
-  mkdir -p "$bin" "$app"
+  mkdir -p "$bin"
   tmp=$(mktemp -d "$app/.install.XXXXXXXX")
   launcher=
   trap 'rm -rf "$tmp"; if [ -n "$launcher" ]; then rm -f "$launcher"; fi' 0
@@ -80,7 +81,7 @@ install_pobr() (
   cat > "$launcher" <<EOF
 #!/bin/sh
 $marker
-root="\$HOME/.local/share/pobr/$tag-$target"
+root="\$HOME/.pobr/$tag-$target"
 export POBR_PACK="\${POBR_PACK:-\$root/game-pack.json}"
 exec "\$root/pobr" "\$@"
 EOF
@@ -89,7 +90,7 @@ EOF
   launcher=
   printf 'Installed %s/pobr\nGame data: %s\n' "$bin" "$dest"
   if [ "$(command -v pobr || true)" != "$bin/pobr" ]; then
-    printf '%s\n' 'Add PoBR to this shell with: export PATH="$HOME/.local/bin:$PATH"'
+    printf '%s\n' 'Use this version in your shell: export PATH="$HOME/.pobr/bin:$PATH"'
   fi
 )
 

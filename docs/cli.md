@@ -10,11 +10,11 @@ Use Bash on x86-64 or ARM64. The [installer source](../install.sh) is public. Yo
 curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
 ```
 
-The installer pins the checksum manifest for [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1), checks both downloads and runs `doctor` before activating the CLI. This version has binaries for all four targets. It leaves shell profiles alone. If your shell cannot find `pobr`, run `export PATH="$HOME/.local/bin:$PATH"`.
+The installer pins the checksum manifest for [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1), checks both downloads and runs `doctor` before activating the CLI. This version has binaries for all four targets. Run `export PATH="$HOME/.pobr/bin:$PATH"` to select the RC in your current shell, including when you have an older version on your PATH. To make that choice permanent, add the same line to your shell profile.
 
-- The workbench offers [install-cli.sh](https://pobr.win/install-cli.sh). Run it without arguments. The earlier `/install.sh` URL still serves the v0.1 installer for users managing a v0.1 installation.
-- The launcher at `~/.local/bin/pobr` sets `POBR_PACK` to the bundled game pack unless you already set it. The installer prints the data directory. Keep the three language files with that pack.
-- Running the installer again verifies the installed files. If an unrelated `pobr` exists at the target, move it aside yourself before installing. To uninstall, remove the managed launcher and the specific version directory printed at installation. Keep your own data and any other versions.
+- The workbench offers [install-cli.sh](https://pobr.win/install-cli.sh). Run it without arguments. The RC lives entirely under `~/.pobr/`. Leave v0.1 in place at `~/.local/bin/pobr` or use the original `/install.sh` URL to manage that installation. The two versions have separate launchers and data.
+- Run `~/.pobr/bin/pobr --version` to check the RC directly. Its launcher sets `POBR_PACK` to the bundled game pack unless you already set it. The installer prints the data directory. Keep the three language files with that pack.
+- Running the installer again verifies the installed files. To uninstall the RC, remove its managed launcher and the specific version directory printed at installation. Remove the PATH entry if you added it. Keep your own data and any other versions.
 - For a manual download, use `./pobr` from the directory containing the extracted files and set `export POBR_PACK="$PWD/game-pack.json"`. For a [source build](developer-guide.md#toolchain-and-pack-inputs), use `./target/debug/pobr` with `POBR_PACK="$PWD/web/public/data/game-pack.json"`.
 
 ## Check the installation

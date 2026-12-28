@@ -90,19 +90,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pobr-*
           merge-multiple: true
           path: bundle
-      - name: Smoke-test the public installer with both shells in fresh homes
+      - name: Verify the RC survives a v0.1 uninstall in both shells
         run: |
+          git -C . show v0.1.14:web/public/install.sh > "$RUNNER_TEMP/v1.sh"
           for shell in dash bash; do
             HOME=$(mktemp -d)
             export HOME
+            old="$HOME/.local"
+            mkdir -p "$old/bin" "$old/share/pobr/data"
+            echo v0.1.14 > "$old/bin/pobr"
+            echo v0.1.14 > "$old/share/pobr/data/.pobr-release"
             "$shell" < install.sh
-            "$HOME/.local/bin/pobr" doctor --json | jq -e '.status == "ok" and .pack != null'
+            grep -Fxq v0.1.14 "$old/bin/pobr"
+            grep -Fxq v0.1.14 "$old/share/pobr/data/.pobr-release"
+            env -i HOME="$HOME" TMPDIR="$HOME" PATH=/usr/bin:/bin "$shell" -s -- --uninstall < "$RUNNER_TEMP/v1.sh"
+            test ! -e "$old/bin/pobr"
+            test ! -e "$old/share/pobr/data"
+            "$HOME/.pobr/bin/pobr" doctor --json | jq -e '.status == "ok" and .pack != null'
           done
       - name: Verify the full asset set and match CLI and browser data
         run: |
