@@ -1352,6 +1352,7 @@ export const messages = {
   "charm.curse": ["Cursed", "受到诅咒", "受到詛咒"],
   "charm.chill": ["Chilled", "被冰缓", "被冰緩"],
   "charm.electrocute": ["Electrocuted", "触电", "觸電"],
+  "charm.blind": ["Blinded", "致盲", "致盲"],
   "charm.maim": ["Maimed", "瘫痪", "癱瘓"],
   "charm.hinder": ["Hindered", "缓速", "阻礙"],
   "charm.exposure": ["Exposure", "曝露", "曝曬"],

@@ -178,76 +178,63 @@ fn register_glory(reg: &mut BindingRegistry) -> Result<(), String> {
 fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
     let immune = K::SelfImmunity;
     let unaffected = K::Flag(F::UnaffectedByAilment);
-    for (name, tag) in TM::AILMENTS {
-        let (duration, kind) = if matches!(tag, TM::BLEED | TM::POISON) {
-            (format!("self_{name}_duration_+%"), INC)
-        } else {
-            (
-                format!("base_self_{name}_duration_-%"),
-                (M::Inc, U::NegatedPercent),
-            )
+    let remove = K::Flag(F::RemoveAilment);
+    let cannot_be = |base: &str, name: &str| {
+        let state = match name {
+            "freeze" => "frozen",
+            _ => &format!("{}ed", name.trim_suffix('e')),
         };
-        reg.register_single(
-            duration,
-            vec![m(T::Player, K::SelfAilmentDuration, kind, tag)],
-        )?;
+        format!("{base}cannot_be_{state}")
+    };
+    for (name, tag) in TM::AILMENTS {
+        let (base, suppression, sign, kind) = match tag {
+            TM::BLEED | TM::POISON => ("", "base_", '+', INC),
+            _ => ("base_", "", '-', (M::Inc, U::NegatedPercent)),
+        };
+        let id = format!("{base}self_{name}_duration_{sign}%");
+        reg.register_single(id, vec![m(T::Player, K::SelfAilmentDuration, kind, tag)])?;
+        if tag != TM::BLEED {
+            reg.register_single(cannot_be(base, name), vec![m(T::Player, immune, FLAT, tag)])?;
+        }
         if tag == TM::ELECTROCUTE {
             continue;
         }
-        let (immunity, suppression): (&str, &str) = match tag {
-            TM::BLEED => ("immune_to_bleeding", "base_unaffected_by_bleeding"),
-            TM::POISON => ("immune_to_poison", "base_unaffected_by_poison"),
-            _ => (
-                &format!("base_immune_to_{name}"),
-                &format!("unaffected_by_{name}"),
-            ),
-        };
+        let noun = if tag == TM::BLEED { "bleeding" } else { name };
         #[rustfmt::skip]
         reg_all(reg, T::Player, &[
             (&format!("base_avoid_{name}_%"), K::SelfAilmentAvoidance, PERCENT, tag),
-            (immunity, immune, FLAT, tag),
-            (suppression, unaffected, FLAG, tag),
+            (&format!("{base}immune_to_{noun}"), immune, FLAT, tag),
+            (&format!("{suppression}unaffected_by_{noun}"), unaffected, FLAG, tag),
         ])?;
+        if matches!(tag, TM::BLEED | TM::IGNITE) {
+            let id = format!("remove_{noun}_on_warcry");
+            reg.register_single(id, vec![m(T::Player, remove, FLAG, tag | TM::WARCRY)])?;
+        }
         if matches!(tag, TM::FREEZE | TM::IGNITE | TM::SHOCK) {
-            #[rustfmt::skip]
-            reg_all(reg, T::BuffOwner, &[
-                (&format!("support_{name}_protection_spirit_cost_{name}_duration_on_self_+%_final"), K::SelfAilmentDuration, MORE, tag),
-            ])?;
+            let id =
+                format!("support_{name}_protection_spirit_cost_{name}_duration_on_self_+%_final");
+            reg.register_single(id, vec![m(T::BuffOwner, K::SelfAilmentDuration, MORE, tag)])?;
         }
     }
     for (name, tag) in TM::OTHER_DEBUFFS {
-        reg.register_single(
-            format!("immune_to_{name}"),
-            vec![m(T::Player, immune, FLAT, tag)],
-        )?;
+        let id = match tag {
+            TM::BLIND => cannot_be("", name),
+            _ => format!("immune_to_{name}"),
+        };
+        reg.register_single(id, vec![m(T::Player, immune, FLAT, tag)])?;
     }
-    reg.register_single(
-        "immune_to_ignite_and_shock",
-        [TM::IGNITE, TM::SHOCK]
-            .map(|tag| m(T::Player, immune, FLAT, tag))
-            .into(),
-    )?;
-    let remove = K::Flag(F::RemoveAilment);
     #[rustfmt::skip]
-    reg_all(reg, T::Player, &[
-        ("base_cannot_be_chilled", immune, FLAT, TM::CHILL),
-        ("base_cannot_be_frozen", immune, FLAT, TM::FREEZE),
+    let rows = [
         ("base_cannot_be_chilled_or_frozen", immune, FLAT, TM::COLD | TM::AILMENT),
         ("base_immune_to_cold_ailments", immune, FLAT, TM::COLD | TM::AILMENT),
         ("base_immune_to_elemental_ailments", immune, FLAT, TM::ELEM | TM::AILMENT),
-        ("base_cannot_be_ignited", immune, FLAT, TM::IGNITE),
-        ("base_cannot_be_shocked", immune, FLAT, TM::SHOCK),
-        ("base_cannot_be_electrocuted", immune, FLAT, TM::ELECTROCUTE),
-        ("cannot_be_poisoned", immune, FLAT, TM::POISON),
         ("cannot_be_inflicted_by_corrupted_blood", immune, FLAT, TM::CORRUPTED_BLOOD),
         ("elemental_resistance_cannot_be_lowered_by_curses", immune, FLAT, TM::CURSE | TM::ELEM),
         ("unaffected_by_damaging_ailments", unaffected, FLAG, TM::DAMAGING_AILMENT),
         ("remove_all_damaging_ailments_when_you_place_a_banner", remove, FLAG, TM::BANNER | TM::DAMAGING_AILMENT),
         ("remove_all_damaging_ailments_on_warcry", remove, FLAG, TM::WARCRY | TM::DAMAGING_AILMENT),
-        ("remove_bleeding_on_warcry", remove, FLAG, TM::WARCRY | TM::BLEED),
-        ("remove_ignite_on_warcry", remove, FLAG, TM::WARCRY | TM::IGNITE),
-    ])?;
-    Ok(())
+    ];
+    reg_all(reg, T::Player, &rows)
 }
 
 #[rustfmt::skip]
@@ -491,6 +478,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_poison_chance_is_bleed_chance_instead", K::Flag(F::PoisonBecomesBleed), FLAG, TM::NONE),
         ("poison_on_critical_strike", K::Flag(F::PoisonOnCrit), FLAG, TM::NONE),
         ("poison_reflected_to_self", K::Flag(F::ReflectPoison), FLAG, TM::POISON),
+        ("blind_reflected_to_self", K::Flag(F::ReflectBlind), FLAG, TM::BLIND),
         ("apply_anaemia_magnitude_on_hit", K::AilmentEffect, FLAT, TM::BLEED),
         ("decay_inflicted_+%", K::Decay, INC, TM::NONE),
         ("skill_grants_apply_X_decay_on_hit_with_non_herald_attacks", K::Decay, FLAT, TM::ATTACK),

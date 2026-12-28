@@ -152,7 +152,8 @@ impl TagMask {
         ("poison", Self::POISON),
     ];
 
-    pub(crate) const OTHER_DEBUFFS: [(&'static str, Self); 4] = [
+    pub(crate) const OTHER_DEBUFFS: [(&'static str, Self); 5] = [
+        ("blind", Self::BLIND),
         ("maim", Self::MAIM),
         ("hinder", Self::HINDER),
         ("exposure", Self::EXPOSURE),
@@ -790,6 +791,7 @@ pub enum FlagId {
     PoisonOnCrit,
     PoisonUsesSkillDuration,
     ReflectPoison,
+    ReflectBlind,
     LuckyDamage,
     LuckyDeflect,
     CullingStrike,
