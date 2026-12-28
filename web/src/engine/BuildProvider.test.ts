@@ -528,6 +528,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     "ward_at_flask_expiry",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",
+    "rage",
   ]) {
     await edit(tabs.a.setScenarioVar, key, 0);
     expect(tabs.a.build.scenario?.vars?.[key]).toBe(0);

@@ -284,6 +284,7 @@ export const hasExplicitZero = (key: string) =>
     "ward_at_flask_expiry",
     "persistent_minion_types_in_presence",
     "nearby_secondary_enemies",
+    "rage",
   ].includes(key);
 
 export interface ScenarioSpec {

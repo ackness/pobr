@@ -3736,6 +3736,11 @@ fn combat_mechanics_are_never_presentation_metadata() {
     assert_eq!(report.coverage_gate.unsupported.len(), ids.len());
     assert_eq!(report.coverage_gate.no_combat_slots, 0);
     assert_rejected_stat(&report, "in_game_random_effect", shrine);
+    assert_rejected_stat(
+        &report,
+        "missing_scenario_input:rage",
+        "lose_all_rage_on_reaching_maximum_rage",
+    );
     approx(report.metrics[&MeleeRange], 3.0);
 }
 
@@ -4021,6 +4026,79 @@ fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
         eval_build(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
         190.,
     );
+}
+
+#[test]
+fn reaching_maximum_rage_resets_the_pool_even_during_the_charge_cooldown() {
+    let mut b = physical_with(
+        100.,
+        "rage",
+        &[
+            ("maximum_rage", -8.),
+            ("skill_speed_+%_while_at_maximum_rage", 25.),
+            ("stun_threshold_+%_per_rage", 1.),
+            ("base_gain_x_rage_on_hit", 4.),
+            ("gain_max_rage_on_rage_gain_from_hit_%_chance", 50.),
+        ],
+    );
+    let grant = "gain_1_random_charge_on_reaching_maximum_rage_no_more_than_once_every_X_ms";
+    let drain = "lose_all_rage_on_reaching_maximum_rage";
+    b.packets.push(item_pkt(
+        "grant",
+        SlotKind::Armour,
+        &[(grant, 4000., false)],
+    ));
+    let run = |b: &BuildSpec| {
+        let report = eval_build(
+            b.clone(),
+            &[MainHandAvgHit, MainHandAps, StunThreshold, MaxRage],
+        );
+        assert_complete(&report);
+        approx(report.metrics[&MaxRage], 22.);
+        approx(report.skill_use["rage_charge_cooldown_seconds"], 4.);
+        report
+    };
+    b.scenario.conditions.insert(ConditionKey::AtMaxRage);
+    let keep = run(&b);
+    approx(keep.metrics[&MainHandAvgHit], 122.);
+    approx(keep.metrics[&MainHandAps], 1.25);
+    b.packets
+        .push(item_pkt("loss", SlotKind::Armour, &[(drain, 1., false)]));
+    let reset = run(&b);
+    approx(reset.metrics[&MainHandAvgHit], 100.);
+    approx(reset.skill_use["rage_lost_at_max"], 22.);
+    approx(reset.skill_use["random_charges_per_max_rage"], 1.);
+    assert!(!reset.skill_use.contains_key("random_charges_from_rage"));
+    let clock = ScenarioVar::SecondsSinceMaxRageCharge;
+    for (rage, seconds, left, grant) in [
+        (0., 5., 0., 0.),
+        (21., 5., 21., 0.),
+        (22., 0., 0., 0.),
+        (22., 3.99, 0., 0.),
+        (22., 4., 0., 1.),
+        (31., 5., 0., 1.),
+    ] {
+        b.scenario.vars.extend([(Rage, rage), (clock, seconds)]);
+        let r = run(&b);
+        approx(r.metrics[&MainHandAvgHit], 100. + left);
+        approx(r.metrics[&MainHandAps], 1.);
+        approx(r.metrics[&StunThreshold], 1000. + 10. * left);
+        approx(r.skill_use["random_charges_from_rage"], grant);
+        approx(
+            r.skill_use["rage_charge_seconds_left"],
+            (4. - seconds).max(0.),
+        );
+        approx(
+            r.skill_use["expected_rage_after_hit"],
+            if left == 0. { 2. } else { 0. },
+        );
+    }
+    add_stat(&mut b, "recipient", "keystone_conduit", 1.);
+    approx(run(&b).skill_use["ally_random_charges_from_rage"], 0.);
+    b.scenario
+        .conditions
+        .insert(ConditionKey::HasAllyInPresence);
+    approx(run(&b).skill_use["ally_random_charges_from_rage"], 1.);
 }
 
 #[test]

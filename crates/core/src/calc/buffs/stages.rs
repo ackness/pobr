@@ -13,10 +13,19 @@ impl super::StatSnapshot {
         if self.has_cond(C::AtMaxRage) {
             self.vars.entry(V::Rage).or_insert(self.max_rage);
         }
-        if let Some(value) = self.vars.get_mut(&V::Rage) {
-            *value = value.floor().clamp(0., self.max_rage);
-            let full = *value == self.max_rage;
-            self.set_condition(C::AtMaxRage, full);
+        let rage = self.var(V::Rage).floor().clamp(0., self.max_rage);
+        let reached = self.max_rage > 0. && rage == self.max_rage;
+        self.max_rage_charge(mods, reached);
+        if self.vars.contains_key(&V::Rage) {
+            let lose = mods
+                .view(Player, self)
+                .flag(crate::FlagId::LoseRageAtMaximum, T::NONE);
+            let lost = if reached && lose { rage } else { 0. };
+            if lose {
+                self.skill_use.insert("rage_lost_at_max".into(), lost);
+            }
+            self.vars.insert(V::Rage, rage - lost);
+            self.set_condition(C::AtMaxRage, reached && !lose);
         }
         let p = mods.view(Player, self);
         let tag = T::TEACHINGS;

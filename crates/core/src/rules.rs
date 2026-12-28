@@ -463,6 +463,7 @@ pub enum ScenarioVar {
     SecondsSinceEnemyEnteredPresence,
     SecondsSinceEnemyLeftPresence,
     SecondsSincePowerChargeGained,
+    SecondsSinceMaxRageCharge,
     SecondsSinceEnemyHitYou,
     SecondsSinceKill,
     SecondsSinceLongSprint,
@@ -832,6 +833,7 @@ pub enum FlagId {
     ChainingLightning,
     Conduit,
     ChargeCycle,
+    LoseRageAtMaximum,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -846,6 +848,7 @@ pub enum Charge {
     PowerOnStun,
     PowerOnInfusion,
     RandomOnKill,
+    RandomOnMaxRage,
     AllyOnHit,
 }
 

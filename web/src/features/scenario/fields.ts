@@ -58,6 +58,7 @@ export const SCENARIO_VARS = [
   "seconds_since_enemy_entered_presence",
   "seconds_since_enemy_left_presence",
   "seconds_since_power_charge_gained",
+  "seconds_since_max_rage_charge",
   "seconds_since_enemy_hit_you",
   "seconds_since_kill",
   "seconds_since_long_sprint",

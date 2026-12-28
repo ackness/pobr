@@ -1350,6 +1350,18 @@ fn stage2_actor_inputs(
                     {
                         build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
                     }
+                    ModKey::Flag(FlagId::LoseRageAtMaximum) => {
+                        if !init_snap.vars.contains_key(&ScenarioVar::Rage)
+                            && !init_snap.has_cond(ConditionKey::AtMaxRage)
+                        {
+                            reject("missing_scenario_input:rage");
+                            continue;
+                        }
+                        !is_src && slot_v(0) == 1.
+                    }
+                    ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => {
+                        !is_src && slot_v(0) > 0.
+                    }
                     ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
                     ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
                         // A recipient-independent grant is calculable without a selected minion.

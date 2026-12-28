@@ -516,6 +516,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("rage_skip_consume_chance_%", K::RageRetention, PERCENT, TM::NONE),
         ("rage_loss_delay_ms_+", K::RageLossDelay, MILLISECONDS, TM::NONE),
         ("rage_loss_delay_recovery_rate_+%", K::RageLossDelay, INC, TM::NONE),
+        ("lose_all_rage_on_reaching_maximum_rage", K::Flag(F::LoseRageAtMaximum), FLAG, TM::NONE),
+        ("gain_1_random_charge_on_reaching_maximum_rage_no_more_than_once_every_X_ms", K::Charge(Q::RandomOnMaxRage), MILLISECONDS, TM::NONE),
         ("base_maximum_seals_for_skill", K::Unmodeled, FLAT, TM::SPELL),
         ("seal_gain_frequency_+%", K::Unmodeled, INC, TM::SPELL),
         ("charge_skip_consume_chance_%", K::ChargeRetention, PERCENT, TM::NONE),

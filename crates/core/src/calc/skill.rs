@@ -467,15 +467,30 @@ impl ModView<'_> {
             }
         }
         let max_chance = self.base(K::MaxRageOnGain, ctx).clamp(0., 100.) / 100.;
+        let rage = self.snap.var(V::Rage);
+        let room = self.snap.max_rage - rage;
         if max_chance > 0. {
             row.insert("max_rage_on_gain_pct".into(), 100. * max_chance);
-            let room = self.snap.max_rage - self.snap.var(V::Rage);
             if gain > 0. {
                 row.insert(
                     "expected_rage_gained".into(),
                     room * max_chance + gain.min(room) * (1. - max_chance),
                 );
             }
+        }
+        if gain > 0.
+            && self.flag(F::LoseRageAtMaximum, T::NONE)
+            && self.base(K::UseThreshold, T::RAGE) == 0.
+        {
+            // Both a maximum roll and a normal gain reaching the cap empty the pool.
+            row.insert(
+                "expected_rage_after_hit".into(),
+                if gain >= room {
+                    0.
+                } else {
+                    (rage + gain) * (1. - max_chance)
+                },
+            );
         }
         let used = self.base(K::InfusionUse, ctx);
         if used > 0. {

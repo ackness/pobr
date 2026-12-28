@@ -247,6 +247,8 @@ For **Elemental Conflux**, select the active element or choose **Average bonus**
 
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. Enter Rage before spending. The engine caps it at your maximum and shows inherent loss and its start delay separately from skill costs. Rageforged’s expected remaining Rage includes the chance to avoid spending it.
 
+If your gloves remove all Rage at maximum, enter the amount just before the loss. Reaching the cap clears Rage even while the random charge is on cooldown. Enter the time since the last charge from maximum Rage to check this event. Leaving it blank shows only the grant per eligible event and its cooldown. The count excludes extra rolls and does not change the observed charges.
+
 ### Triggers, echoes and cooldowns
 
 For a spell socketed in a trigger gem, enter **Observed triggers of this spell per second** in **Config**. Enter 0 for an idle spell. If the rate is unknown, the single hit remains visible and the DPS estimate stays incomplete. An automatic trigger can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
