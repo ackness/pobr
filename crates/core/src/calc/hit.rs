@@ -432,7 +432,10 @@ impl super::ModView<'_> {
             s.dexterity.max(0.)
         };
         let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
-        let rating = self.eval(K::Accuracy, ctx, base);
+        let mut rating = self.eval(K::Accuracy, ctx, base);
+        if self.flag(F::DoubleAccuracy, ctx) {
+            rating *= 2.;
+        }
         let hit = if guaranteed
             || hand.always_hit
             || s.has_cond(crate::ConditionKey::EnemyPinned)

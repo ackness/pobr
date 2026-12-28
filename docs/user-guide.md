@@ -111,7 +111,7 @@ For hits that can invert elemental resistance, each outcome applies penetration 
 
 For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
 
-**Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-based modifiers require a distance. An attack’s accuracy penalty rises from zero at 2 m to its maximum at 9 m. It affects the hit check without reducing bonuses based on Accuracy Rating. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
+**Target distance** uses metres in the editor and decimetres in BuildSpec. A blank distance assumes a target in your Presence for Presence effects. Distance-based modifiers require a distance. An attack’s accuracy penalty rises from zero at 2 m to its maximum at 9 m. It affects the hit check without reducing bonuses based on Accuracy Rating. Resolute Technique doubles Accuracy Rating and prevents critical hits. The target can still evade. Enter the actual distance to check the boundary against the effective radius in **Calcs**.
 
 Set **Enemies within 3 m** to 0 to confirm an empty area. Leave it blank if the count is unknown. A positive count below the Surrounded threshold satisfies neither condition. Turning on **While Surrounded** rules out an empty area.
 

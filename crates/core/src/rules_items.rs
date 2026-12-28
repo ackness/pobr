@@ -340,6 +340,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("accuracy_range_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),
         ("distance_scaled_accuracy_rating_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),
         ("accuracy_is_unaffected_by_distance", K::Flag(F::NoAccuracyPenalty), FLAG, TM::NONE),
+        ("accuracy_rating_is_doubled", K::Flag(F::DoubleAccuracy), FLAG, TM::NONE),
         ("deadeye_accuracy_unaffected_by_range", K::Flag(F::NoAccuracyPenalty), FLAG, TM::NONE),
         ("enemy_hits_against_you_have_distance_based_accuracy_falloff", K::Flag(F::EnemyAccuracyFalloff), FLAG, TM::NONE),
         ("critical_hit_damage_bonus_+1%_per_X_accuracy_rating", K::AccuracyPerCritBonus, FLAT, TM::NONE),
@@ -701,7 +702,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     reg.register_single(
         "resolute_technique",
         vec![
-            mflag(T::Player, F::AlwaysHit, TM::NONE),
+            mflag(T::Player, F::DoubleAccuracy, TM::NONE),
             mflag(T::Player, F::CannotCrit, TM::NONE),
         ],
     )

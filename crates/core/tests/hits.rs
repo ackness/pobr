@@ -2911,6 +2911,29 @@ fn codex_recheck_regressions() {
 }
 
 #[test]
+fn doubled_accuracy_still_checks_evasion_and_does_not_stack() {
+    // At level 90, 534 inherent + 466 flat gives 1000 rating before doubling.
+    let mut b = physical_with(100., "weapon", &[("accuracy_rating", 466.)]);
+    b.weapons[0].base_crit_pct = 50.;
+    b.scenario.enemy_evasion = Some(5000.);
+    let check = |b: &BuildSpec, hit, crit| {
+        assert_metrics(b.clone(), [(CombinedDps, hit), (CritChance, crit)]);
+    };
+    check(&b, 50., 0.25);
+    let mut item = b.clone();
+    add_stat(&mut item, "shield", "accuracy_rating_is_doubled", 1.);
+    check(&item, 71., 0.355);
+    for mut state in [b, item] {
+        add_stat(&mut state, "rt", "resolute_technique", 1.);
+        check(&state, 71., 0.);
+        state.scenario.enemy_evasion = Some(50_000.);
+        check(&state, 15., 0.);
+        add_stat(&mut state, "always", "global_always_hit", 1.);
+        check(&state, 100., 0.);
+    }
+}
+
+#[test]
 fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     // 1. SupportDeadlyPoisonPlayerTwo `-30%` less Hit damage reduces MainHandAvgHit
     //    WITHOUT cutting PoisonDps (ailment base hit uses pre-HitDamage damaging_hit).
@@ -2953,14 +2976,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     approx(increased[&MainHandAvgHit], siege[&MainHandAvgHit] * 2.5);
     approx(increased[&PoisonDps], siege[&PoisonDps] * 2.);
 
-    // 2. Resolute Technique (`AlwaysHit` + `CannotCrit`) and `CritIgnorePositiveElemRes` +
-    //    `attack_crit_chance_override_%`.
-    let mut rt = physical_with(100.0, "rt", &[("resolute_technique", 1.0)]);
-    rt.weapons[0].base_crit_pct = 50.0;
-    rt.scenario.enemy_evasion = Some(50_000.0);
-    // AlwaysHit overrides 50k enemy evasion, CannotCrit removes crit -> exact 100.0 DPS.
-    assert_metrics(rt, [(CritChance, 0.0), (CombinedDps, 100.0)]);
-
+    // 2. Ignoring positive elemental resistance applies only to actual crits.
     let mut crit_ign = physical_with(
         0.0,
         "crit_ign",

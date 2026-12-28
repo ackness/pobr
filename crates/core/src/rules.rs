@@ -759,6 +759,7 @@ pub enum FlagId {
     MeleeSplash,
     WallOnFissure,
     AlwaysHit,
+    DoubleAccuracy,
     NoAccuracyPenalty,
     EnemyAccuracyFalloff,
     ProjSpeedToDamage,
