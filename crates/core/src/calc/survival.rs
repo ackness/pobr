@@ -264,15 +264,39 @@ pub(super) fn evaluate_survival(
     } else {
         ((total_base_life - conv_life) * (1.0 + life_inc / 100.0) * life_more).max(1.0)
     };
+    // Share only the dedicated source modifiers, before caps or campaign penalties.
+    let resistance = |view: super::ModView<'_>, dt| {
+        if dt == D::Chaos && has_ci {
+            return 100.;
+        }
+        let ctx = TM::damage_ctx(dt);
+        let eval = |key, share, base| {
+            let copy = match dt {
+                D::Cold | D::Lightning => {
+                    view.base(key, TM::FIRE) * view.base(share, TM::FIRE) / 100.
+                }
+                _ => 0.,
+            };
+            view.eval(key, ctx, base + copy)
+        };
+        let penalty = if dt == D::Chaos {
+            0.
+        } else {
+            build.scenario.base_resistance_penalty
+        };
+        let mut r = eval(K::Resist, K::ShareResist, penalty);
+        if dt == D::Chaos && despair {
+            r -= (0.30 * curse_effect_on_self).floor();
+        }
+        if dt == D::Chaos && view.flag(F::ChaosResistDoubled, none) {
+            r *= 2.;
+        }
+        r.min((75. + eval(K::MaxResist, K::ShareMaxResist, 0.)).clamp(0., 90.))
+    };
     let life_to_armour_rate = v1.eval(K::LifeToArmourPerChaosRes, none, 0.0).max(0.0);
     let mut extra_base_armour = 0.0_f64;
     if !has_ci && life_to_armour_rate > 0.0 {
-        let ch_ctx = TM::damage_ctx(D::Chaos);
-        let mut ch_res = v1.eval(K::Resist, ch_ctx, 0.0);
-        if v1.flag(F::ChaosResistDoubled, none) {
-            ch_res *= 2.0;
-        }
-        ch_res = ch_res.min((75.0 + v1.eval(K::MaxResist, ch_ctx, 0.0)).clamp(0.0, 90.0));
+        let ch_res = resistance(v1, D::Chaos);
         let frac = (life_to_armour_rate * ch_res.max(0.0) / 100.0).clamp(0.0, 0.99);
         let converted = max_life * frac;
         max_life = (max_life - converted).max(1.0);
@@ -467,26 +491,11 @@ pub(super) fn evaluate_survival(
     snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];
-    let penalty = build.scenario.base_resistance_penalty;
-    let no_lit_res = v.flag(F::NoLightningResForLightning, none);
-    let mut resists = NON_PHYS.map(|dt| {
-        if dt == D::Chaos && has_ci {
-            return 100.0;
-        }
-        let ctx = TM::damage_ctx(dt);
-        let mut r = v.eval(K::Resist, ctx, if dt != D::Chaos { penalty } else { 0.0 });
-        if dt == D::Chaos && despair {
-            // Unlevelled Despair lowers chaos resistance by 30 percentage points.
-            r -= (0.30 * curse_effect_on_self).floor();
-        }
-        if dt == D::Chaos && v.flag(F::ChaosResistDoubled, none) {
-            r *= 2.0;
-        }
-        r.min((75.0 + v.eval(K::MaxResist, ctx, 0.0)).clamp(0.0, 90.0))
-    });
+    let mut resists = NON_PHYS.map(|dt| resistance(v, dt));
+    let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
     let raw_lit_res = resists[2];
-    if no_lit_res {
-        resists[2] = 0.0;
+    if v.flag(F::NoLightningResForLightning, none) {
+        resists[2] = 0.;
     }
 
     let [dt_mult, fire, cold, lightning, chaos] =
@@ -558,7 +567,6 @@ pub(super) fn evaluate_survival(
     let [full_pool, chaos_pool] = pools.capacity(1. - delayed);
 
     let armour_for_elem = build.scenario.armour_applies_to_elem;
-    let low_res_cnt = resists[..3].iter().filter(|&&r| r < 50.0).count() as f64;
     let per_low_res_pct = v.eval(K::ArmourToElemPerLowRes, none, 0.0).max(0.0) * low_res_cnt;
     let from_evasion = NON_PHYS.map(|dt| {
         evasion

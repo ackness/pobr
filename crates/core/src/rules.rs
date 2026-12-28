@@ -964,6 +964,8 @@ pub enum ModKey {
     MaxBlock,
     Resist,
     MaxResist,
+    ShareResist,
+    ShareMaxResist,
     PhysDamageReduction,
     DamageTaken,
     TakenAs(DamageType),

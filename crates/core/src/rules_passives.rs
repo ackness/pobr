@@ -91,6 +91,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("damage_+%_with_one_handed_weapons", K::Damage, INC, TM::ATTACK | TM::ONE_HAND),
         ("attack_skills_damage_+%_while_holding_shield", K::Damage, INC, TM::ATTACK | TM::SHIELD),
         // Defences & slot scaling
+        ("modifiers_to_fire_resistance_also_apply_to_cold_lightning_resistance_at_%_value", K::ShareResist, PERCENT, TM::FIRE),
         ("base_physical_damage_reduction_rating_no_display", K::Armour, FLAT, TM::NONE),
         ("body_armour_+%", K::SlotArmourPct, PERCENT, TM::BODY_ARMOUR),
         ("body_armour_evasion_rating_+%", K::SlotEvasionPct, PERCENT, TM::BODY_ARMOUR),
@@ -774,6 +775,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
 fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let guaranteed = [
+        ("modifiers_to_maximum_fire_resistance_apply_to_maximum_cold_and_lightning_resistance", K::ShareMaxResist, TM::FIRE, None),
         ("global_knockback", K::OnHitChance, TM::KNOCKBACK, None),
         ("apply_exposure_on_hit_while_ruby_emerald_socketed", K::OnHitChance, TM::EXPOSURE, Some(C::HasRubyEmerald)),
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::OnHitChance, TM::DEBILITATE, Some(C::HasEmeraldSapphire)),

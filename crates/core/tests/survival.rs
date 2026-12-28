@@ -21,6 +21,63 @@ fn evasion_build(base_evasion: f64, accuracy: Option<f64>) -> BuildSpec {
 }
 
 #[test]
+fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
+    let Some(pack) = load_pack() else { return };
+    for (fire, expected) in [
+        (-20., [-70., -60., -60., 0.]),
+        (160., [77., 30., 30., 0.]),
+        (300., [77., 77., 77., 0.]),
+    ] {
+        let mut b = passive_build(
+            "resists",
+            &[
+                ("base_fire_damage_resistance_%", fire),
+                ("base_maximum_fire_damage_resistance_%", 2.),
+                ("base_resist_all_elements_%", 10.),
+                ("minion_fire_damage_resistance_%", 20.),
+            ],
+        );
+        b.scenario.base_resistance_penalty = -60.;
+        b.allocated_passives = vec![57959, 48537];
+        let keys = [FireRes, ColdRes, LightningRes, ChaosRes];
+        let m = complete_metrics(eval_pack(&pack, b, &keys));
+        assert_eq!(keys.map(|k| m[&k]), expected);
+    }
+}
+
+#[test]
+fn low_resistance_and_life_conversion_use_the_character_resistance() {
+    let mut b = passive_build(
+        "resists",
+        &[
+            ("base_resist_all_elements_%", 50.),
+            ("lightning_resistance_does_not_apply_to_lighting_damage", 1.),
+            (
+                "x%_of_armour_applies_to_elemental_damage_per_elemental_resistance_below_50%",
+                20.,
+            ),
+            ("base_chaos_damage_resistance_%", 50.),
+            ("you_are_cursed_with_despair", 1.),
+            (
+                "maximum_life_%_to_convert_to_twice_as_much_armour_per_1%_chaos_resistance",
+                1.,
+            ),
+        ],
+    );
+    b.base_armour = 10_000.;
+    // Despair leaves 20% chaos resistance. Ignoring lightning mitigation does not lower the stat.
+    let m = complete_metrics(eval_build(
+        b,
+        &[MaxLife, Armour, ChaosRes, FireMaxHit, LightningMaxHit],
+    ));
+    approx(m[&MaxLife], 800.);
+    approx(m[&Armour], 10_400.);
+    approx(m[&ChaosRes], 20.);
+    approx(m[&FireMaxHit], 1600.);
+    approx(m[&LightningMaxHit], 800.);
+}
+
+#[test]
 fn armour_grants_use_equipped_totals_before_character_multipliers() {
     use pobr_core::{ArmourOverride, SlotKind};
     let Some(pack) = load_pack() else { return };
