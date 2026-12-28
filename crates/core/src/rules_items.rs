@@ -423,7 +423,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_ward_cost_efficiency_+%", K::CostEfficiency, INC, TM::WARD),
         ("base_rage_cost_efficiency_+%", K::CostEfficiency, INC, TM::RAGE),
         ("attack_mana_cost_+%", K::Cost, INC, TM::ATTACK | TM::MANA),
-        ("base_mana_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
         ("skill_effect_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("offering_duration_+%", K::Unmodeled, INC, TM::OFFERING),
         ("offering_spells_effect_+%", K::BuffEffect, INC, TM::OFFERING),

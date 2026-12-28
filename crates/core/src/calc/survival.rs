@@ -280,7 +280,7 @@ pub(super) fn evaluate_survival(
         0.
     } else {
         mods.view(TargetSel::Player, &snap)
-            .reserved_life(&build.life_reservations)
+            .reserved_life(build, gate)
     };
     if reserved >= max_life {
         use crate::resolve::UnsupLog;

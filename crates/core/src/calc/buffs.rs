@@ -428,7 +428,7 @@ impl BuffInput {
             }
         }
         if self.reservation_inc != 0. || l.reservation.is_some() {
-            let owner = l.reservation.unwrap_or(tags);
+            let owner = l.reservation.unwrap_or(tags) | TagMask::SPIRIT;
             let efficiency = p.mult_with_inc(K::ReservationEfficiency, owner, self.reservation_inc);
             if self.reservation_inc != 0. || efficiency != 1. {
                 put("reservation_efficiency_mult", 100. * efficiency);

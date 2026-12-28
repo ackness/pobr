@@ -187,7 +187,7 @@ Runic Ward protects against lethal damage. **Missing Runic Ward (%)** changes th
 
 **Leech** in **Calcs** shows one successful hit at its average roll, separately for each hand. The engine applies mitigation, limits the whole hit to 40,000 damage for leech, then applies the enemy's leech resistance. Critical hits have their own cap check. Without an enemy level, amounts are labeled before resistance. Faster leech shortens the duration. Amounts describe one instance, so they do not add to passive regeneration. Select the resource you are already leeching in **Config** for conditional bonuses.
 
-**Reservation efficiency** uses the selected skill's types. For a granted skill, the gem that reserves the resource determines which modifiers apply. A Solid Plan halves the reservation of persistent buffs before efficiency is applied. Each life reservation uses its own gem quality and rounds up separately.
+**Reservation efficiency** shows Spirit efficiency for the selected skill. For a granted skill, the gem reserving the resource determines which modifiers apply. Life and Spirit share general efficiency bonuses, including bonuses per socketed Idol. Resource-specific bonuses apply only to the matching pool. A Solid Plan halves the reservation of persistent buffs before efficiency is applied. Each life reservation uses its own gem quality and rounds up separately.
 
 Lord of the Wilds lets you pair a Talisman with a non-unique Sceptre. Import the Sceptre with its rarity and displayed Spirit, including zero. The keystone halves total Spirit and halves the reservation efficiency of non-minion skills. With A Solid Plan the two reservation modifiers cancel for non-minion persistent buffs, while the Spirit penalty still applies.
 

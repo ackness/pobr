@@ -536,8 +536,7 @@ impl ModView<'_> {
             }
         }
         let rarity = super::enemy_debuff_mult(&self.snap.conditions);
-        let empty = super::ModStore::default();
-        let global = self.for_skill(&empty);
+        let global = self.global();
         for element in [D::Fire, D::Cold, D::Lightning] {
             let i = element.idx();
             let tags = ctx | T::damage_ctx(element);

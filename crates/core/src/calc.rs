@@ -206,7 +206,7 @@ pub struct BuildSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_pool_level: Option<u8>,
     #[serde(skip)]
-    pub life_reservations: Vec<f64>,
+    pub life_reservations: Vec<Option<crate::resolve::reservation::LifeReservation>>,
     pub base_es: f64,
     pub base_armour: f64,
     pub base_evasion: f64,

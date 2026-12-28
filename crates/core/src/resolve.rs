@@ -599,25 +599,12 @@ pub(crate) fn resolve_build_with_pack(
             ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
         }
     }
-    if packet_sum(&ctx.out.packets, "keystone_chaos_inoculation") == 0. {
-        let b = &mut ctx.out;
-        b.life_reservations.clear();
-        for group @ (id, level, _) in &b.life_reserved_groups {
-            let waived = ctx.forge.is_some_and(|grant| grant.skill == id);
-            if let Some(pct) =
-                reservation::life(b, registry, pack, group, gems.for_group(id), waived)
-            {
-                b.life_reservations.push(pct);
-            } else {
-                ctx.unsup.log(
-                    "reservation",
-                    id,
-                    f64::from(*level),
-                    "invalid_life_reservation_group",
-                );
-            }
-        }
-    }
+    ctx.out.life_reservations = ctx
+        .out
+        .life_reserved_groups
+        .iter()
+        .map(|group| ctx.life_reservation(group, gems.for_group(&group.0)))
+        .collect();
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
         ctx.resolve_skill_level(&eid, lv, gems.active);
     } else {

@@ -3845,8 +3845,32 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
         assert_complete(&r);
         r
     };
-    let before = run(&b);
-    approx(before.metrics[&LifeBeforeHit], 820.);
+    for (quality, available) in [(0, 820.), (20, 847.)] {
+        b.base_life = 1000.;
+        b.active_buff_qualities = vec![(id.into(), quality)];
+        let r = run(&b);
+        assert_eq!(r.metrics[&LifeBeforeHit], available);
+        approx(r.metrics[&ReservationEfficiency], 110.);
+    }
+    b.base_life = 1001.;
+    b.active_buff_qualities.clear();
+    approx(run(&b).metrics[&LifeBeforeHit], 820.);
+    for (stat, efficiency, available) in [
+        (
+            "reservation_efficiency_+%_of_skills_per_socketed_idol",
+            130.,
+            848.,
+        ),
+        ("base_spirit_reservation_efficiency_+%", 120., 820.),
+        ("base_life_reservation_efficiency_+%", 110., 835.),
+    ] {
+        let mut group = b.clone();
+        set_var(&mut group, ScenarioVar::SocketedIdols, 2.);
+        add_stat(&mut group, "bonus", stat, 10.);
+        let r = run(&group);
+        approx(r.metrics[&ReservationEfficiency], efficiency);
+        approx(r.metrics[&LifeBeforeHit], available);
+    }
     b.allocated_passives.push(15044);
     let plan = run(&b);
     approx(plan.metrics[&ReservationEfficiency], 110.);
@@ -3860,6 +3884,19 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
     ));
     // Both are persistent buffs, but only Ghost Dance receives non-minion efficiency.
     approx(run(&b).metrics[&LifeBeforeHit], 810.);
+    add_stat(
+        &mut b,
+        "invalid",
+        "reservation_efficiency_+%_of_minion_skills",
+        -100.,
+    );
+    let partial = eval_pack(&pack, b, &[LifeBeforeHit]);
+    assert_rejected_stat(
+        &partial,
+        "invalid_life_reservation_group",
+        "GrimFeastPlayer",
+    );
+    approx(partial.metrics[&LifeBeforeHit], 910.);
 }
 
 #[test]
@@ -3901,26 +3938,6 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
     let eval = |build: &BuildSpec| session(build).eval(metrics);
     let base = eval(&b);
     let base_dps = base.metrics[&CombinedDps];
-    let mut reserved = BuildSpec {
-        active_buffs: vec![level_20(ghost)],
-        active_buff_qualities: vec![level_20(ghost)],
-        life_reserved_groups: vec![(
-            ghost.into(),
-            20,
-            vec!["SupportAtzirisCommunionPlayer".into()],
-        )],
-        ..passive_build(
-            "non-minion",
-            &[("reservation_efficiency_+%_of_non_minion_skills", 10.)],
-        )
-    };
-    for (quality, available) in [(20, 847.), (0, 820.)] {
-        reserved.active_buff_qualities[0].1 = quality;
-        let r = session(&reserved).eval(&[LifeBeforeHit, ReservationEfficiency]);
-        assert_complete(&r);
-        assert_eq!(r.metrics[&LifeBeforeHit], available);
-        approx(r.metrics[&ReservationEfficiency], 110.);
-    }
     let mut delayed = b.clone();
     add_stat(&mut delayed, "curse", "curse_effect_+%", 20.);
     delayed.active_buff_supports = buff_links(&[

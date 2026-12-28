@@ -527,14 +527,9 @@ pub(super) fn compute_ailments_dot(
     // Ground from equipment never inherits links from the selected skill.
     let mut charm_ignite_dps = 0.;
     if actors.mods.contains(ModKey::GroundIgniteLifePct) {
-        let local = super::ModStore::default();
-        let global = p.for_skill(&local);
-        let (per_pct, _) = global.unscaled_ignite(
-            e.for_skill(&local),
-            build,
-            TagMask::NONE,
-            snap.max_life / 100.,
-        );
+        let global = p.global();
+        let (per_pct, _) =
+            global.unscaled_ignite(e.global(), build, TagMask::NONE, snap.max_life / 100.);
         let ground = |kind| (per_pct * global.base(ModKey::GroundIgniteLifePct, kind)).max(0.);
         if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
             charm_ignite_dps = ground(TagMask::CHARM);

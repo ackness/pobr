@@ -192,7 +192,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("energy_shield_gained_on_block", K::BlockRecovery, FLAT, TM::ES),
         ("gain_guard_equal_to_%_of_damage_blocked_on_block", K::GuardFromBlock, PERCENT, TM::NONE),
         ("flask_recovery_amount_%_to_recover_instantly", K::FlaskInstantPct, PERCENT, TM::FLASK),
-        ("base_spirit_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
         ("gain_arcane_surge_for_8_seconds_after_spending_100%_of_maximum_mana", K::UseThreshold, PERCENT, TM::MANA),
         ("base_life_cost_efficiency_+%", K::CostEfficiency, INC, TM::LIFE),
         ("base_mana_cost_-%", K::Cost, (M::Inc, U::NegatedPercent), TM::MANA),
@@ -268,7 +267,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("body_armour_grants_x_physical_damage_taken_%_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("cold_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
         ("lightning_hit_and_dot_damage_%_taken_as_fire", K::PhysTakenAs, PERCENT, TM::FIRE),
-        (reservation::BUFF_RESERVATION, K::ReservationAmount, MORE, TM::PERSISTENT_BUFF),
+        ("tactician_spirit_reservation_+%_final_for_permanent_buffs", K::ReservationAmount, MORE, TM::PERSISTENT_BUFF),
         ("deadeye_movement_speed_penalty_+%_final_while_performing_action", K::MovementPenalty, MORE, TM::NONE),
         ("movement_speed_penalty_+%_while_raising_shield", K::MovementPenalty, INC, TM::ACTIVE_BLOCK),
         ("marked_enemy_accuracy_rating_+%", K::Evasion, (M::Inc, U::NegatedPercent), TM::MARK),
@@ -901,37 +900,40 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
-    reg_all(
-        reg,
-        T::Player,
-        &reservation::SCOPES.map(|(_, tag, id)| (id, K::ReservationEfficiency, INC, tag)),
-    )?;
-    let non_minion_efficiency = |kind, value| {
+    let efficiency = |tag, exc, kind, value| {
         modifier(
             T::Player,
             K::ReservationEfficiency,
             kind,
-            TM::NONE,
-            TM::MINION,
+            tag,
+            exc,
             value,
             vec![],
         )
     };
+    let skill = reservation::SCOPES
+        .map(|(scope, tag)| (format!("reservation_efficiency_+%_of_{scope}_skills"), tag));
+    let resources = [
+        ("life", TM::LIFE),
+        ("spirit", TM::SPIRIT),
+        ("mana", TM::MANA),
+    ];
+    let pools =
+        resources.map(|(name, tag)| (format!("base_{name}_reservation_efficiency_+%"), tag));
+    for (id, tag) in skill.into_iter().chain(pools) {
+        reg.register_single(id, vec![efficiency(tag, TM::NONE, INC, ValueExpr::Slot(0))])?;
+    }
+    let non_minion_efficiency = |kind, value| efficiency(TM::NONE, TM::MINION, kind, value);
     reg.register_single(
-        reservation::NON_MINION,
+        "reservation_efficiency_+%_of_non_minion_skills",
         vec![non_minion_efficiency(INC, ValueExpr::Slot(0))],
     )?;
+    const PENALTY: f64 = -50.;
     reg.register_single(
         reservation::LORD_OF_THE_WILDS,
         vec![
-            fixed(
-                K::Spirit,
-                MORE,
-                TM::NONE,
-                reservation::WILDS_PENALTY,
-                vec![],
-            ),
-            non_minion_efficiency(MORE, ValueExpr::Const(reservation::WILDS_PENALTY)),
+            fixed(K::Spirit, MORE, TM::NONE, PENALTY, vec![]),
+            non_minion_efficiency(MORE, ValueExpr::Const(PENALTY)),
         ],
     )?;
     reg.register_single(

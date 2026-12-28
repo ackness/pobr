@@ -691,7 +691,7 @@ define_metrics!(
     ThornsDamage = amount(K::Thorns, T::THORNS),
     ReservationEfficiency = mult(
         K::ReservationEfficiency,
-        crate::resolve::reservation::tags(&build.active_skill_types)
+        crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT
     ),
     FlaskRecoveryMult = player.flask_recovery(life_flask) * 100.,
     FlaskManaRecoveryMult = player.flask_recovery(mana_flask) * 100.,
