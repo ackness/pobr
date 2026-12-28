@@ -46,11 +46,11 @@ impl Hit {
         if !has("Hit") {
             return None;
         }
-        let raw = damage_row(pack, level);
+        let raw = damage_row(pack, level, quality);
         let set = raw.set?;
         let source = if has("NonWeaponAttack") && has("Herald") {
             use crate::resolve::MAIN_HAND_UNARMED_STATS as BASE;
-            let params = crate::resolve::skill_stats(set, Some(raw.level), quality);
+            let params = &raw.stats;
             if has_ci(&set.implicit_stats, "always_ignite") {
                 let fire = *params.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
                 let threshold = stats.remove(super::OVERKILL)?;
@@ -80,7 +80,7 @@ impl Hit {
             )
         } else if has("Attack") && !has("NonWeaponAttack") && !is_no_dmg_set(Some(set)) {
             Source::Weapon(
-                raw.level.attack_multiplier()?,
+                raw.attack_multiplier?,
                 set.constant("wind_dancer_damage_+%_final_per_stage"),
             )
         } else {

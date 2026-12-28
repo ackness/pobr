@@ -959,6 +959,51 @@ fn broken_armour_separates_damage_taken_from_armour_removed() {
 }
 
 #[test]
+fn secondary_hits_add_native_adjustments_except_ignored_stats() {
+    let Some(pack) = load_pack() else { return };
+    // Each second hit converts all physical damage (80 + 20).
+    // Only the selected set contributes quality, even when both declare it.
+    for (skill, base, chill) in [
+        ("IceShotPlayer", 344., 130.), // Shards ignore the arrow's extra Chill.
+        ("FangsOfFrostPlayer", 449., 414.), // Each set contributes 157% more.
+    ] {
+        let mut b = physical_with(100., "cold", &[("cold_damage_+%", 100.)]);
+        b.skill_level = Some(level_20(skill));
+        b.skill_quality = 20;
+        b.skill_set_index = 1;
+        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        approx(r.metrics[&MainHandAvgHit], base * 2.);
+        approx(r.skill_use["chill_effect_mult"], chill);
+    }
+    // Both hands strike on the parent and on its spike, with the same speed penalty.
+    let mut b = skill("EarthshatterPlayer", 20);
+    b.weapons = [WeaponMain, WeaponOff]
+        .map(|slot| weapon(slot, 100., 100.))
+        .into();
+    for (index, hit) in [(0, 140.), (1, 507.)] {
+        b.skill_set_index = index;
+        let r = eval_pack(&pack, b.clone(), &[HitDps]);
+        approx(r.metrics[&HitDps], 2. * hit * 0.7 / 1.1);
+    }
+    // The explosion inherits the spell range. The secondary projectiles replace it.
+    for (id, index, hit, radius) in [
+        ("FireballPlayer", 1, 332.5, 17.),
+        ("VolcanoPlayer", 1, 124., 12. - 6. + 2.),
+        ("VolcanoPlayer", 2, 124., 12. - 4. + 2.),
+    ] {
+        let mut b = skill(id, 20);
+        b.skill_set_index = index;
+        b.skill_quality = 20;
+        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(
+            r.active_skill_stats["active_skill_base_area_of_effect_radius"].0,
+            radius,
+        );
+    }
+}
+
+#[test]
 fn intrinsic_attack_bases_belong_to_the_use_and_each_part_has_its_own_multiplier() {
     let Some(pack) = load_pack() else { return };
     for (id, index, base, scale, crit) in [

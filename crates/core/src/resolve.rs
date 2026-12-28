@@ -297,17 +297,24 @@ pub(crate) fn spell_channel(id: &str) -> Option<(usize, bool)> {
     Some((crate::DamageType::from_name(kind)?.idx(), upper))
 }
 
-fn spell_base_ranges(
-    r: &crate::pack::SkillLevelRecord,
-    s: Option<&crate::pack::SkillStatSetRecord>,
-) -> ([f64; 5], [f64; 5]) {
-    let (mut mins, mut maxs) = ([0.; 5], [0.; 5]);
-    for (id, value) in s
-        .into_iter()
+fn base_values<'a>(
+    set: Option<&'a crate::SkillStatSetRecord>,
+    level: Option<&'a crate::SkillLevelRecord>,
+) -> impl Iterator<Item = (&'a str, f64)> {
+    set.into_iter()
         .flat_map(|s| &s.constant_stats)
-        .map(|(id, v)| (id, *v))
-        .chain(r.level_stats.iter().map(|(id, v)| (id, f64::from(*v))))
-    {
+        .map(|(id, v)| (id.as_str(), *v))
+        .chain(
+            level
+                .into_iter()
+                .flat_map(|r| &r.level_stats)
+                .map(|(id, v)| (id.as_str(), f64::from(*v))),
+        )
+}
+
+fn spell_base_ranges<'a>(stats: impl Iterator<Item = (&'a str, f64)>) -> ([f64; 5], [f64; 5]) {
+    let (mut mins, mut maxs) = ([0.; 5], [0.; 5]);
+    for (id, value) in stats {
         if let Some((i, upper)) = spell_channel(id) {
             (if upper { &mut maxs } else { &mut mins })[i] += value;
         }
@@ -315,73 +322,107 @@ fn spell_base_ranges(
     (mins, std::array::from_fn(|i| f64::max(maxs[i], mins[i])))
 }
 
-pub(crate) struct DamageRow<'a> {
-    pub level: &'a crate::SkillLevelRecord,
-    pub set: Option<&'a crate::SkillStatSetRecord>,
-    pub spell_min: [f64; 5],
-    pub spell_max: [f64; 5],
-}
-
-/// A reservation or meta container may carry the actual hit in its second stat set.
-pub(crate) fn damage_row<'a>(
-    pack: &'a GamePack,
-    mut rec: &'a crate::SkillLevelRecord,
-) -> DamageRow<'a> {
-    let (eid, set_i) = (&rec.effect_id, rec.set_index);
-    let mut selected_set = pack.skill_set(eid, set_i);
-    let (mut spell_min, mut spell_max) = spell_base_ranges(rec, selected_set);
-    if set_i == 0
-        && spell_max.iter().sum::<f64>() == 0.0
-        && rec.base_multiplier.unwrap_or(0) == 0
-        // A zero adjustment is a real 100% attack, including at a single gem level.
-        && !selected_set.is_some_and(|s| {
-            rec.base_multiplier.is_some()
-                && has_ci(&s.skill_types, "Attack")
-                && !has_ci(&s.implicit_stats, "base_deal_no_damage")
-        })
-        && stat_of(rec, selected_set, "base_chaos_damage_to_deal_per_minute") == 0.0
-        && let Some(alt_rec) = pack.find_skill_level(eid, 1, rec.level)
-    {
-        let alt_set = pack.skill_set(eid, 1);
-        let (alt_min, alt_max) = spell_base_ranges(alt_rec, alt_set);
-        let alt_atk = !is_no_dmg_set(alt_set)
-            && (alt_rec.base_multiplier.is_some_and(|b| b != 0)
-                || (is_no_dmg_set(selected_set) && alt_rec.base_multiplier.is_some()));
-        if alt_max.iter().sum::<f64>() > 0.0 || alt_atk {
-            (rec, selected_set, spell_min, spell_max) = (alt_rec, alt_set, alt_min, alt_max);
-        }
-    }
-    DamageRow {
-        level: rec,
-        set: selected_set,
-        spell_min,
-        spell_max,
-    }
-}
-
-// A native parameter has one value per skill part. Its base, level and quality add
-// before binding. Bonuses from other skill parts and links keep their own sources.
+// Aggregate all contributions from the same native stat before binding an effect.
 pub(crate) fn skill_stats<'a>(
     ss: &'a crate::SkillStatSetRecord,
     level: Option<&'a crate::SkillLevelRecord>,
     q: i64,
 ) -> BTreeMap<&'a str, f64> {
-    let mut all_stats = BTreeMap::<&str, f64>::new();
-    for (k, v) in ss
-        .constant_stats
-        .iter()
-        .map(|(k, v)| (k.as_str(), *v))
-        .chain(
-            level
-                .into_iter()
-                .flat_map(|r| &r.level_stats)
-                .map(|(k, v)| (k.as_str(), f64::from(*v))),
-        )
-        .chain(ss.quality(q))
-    {
-        *all_stats.entry(k).or_insert(0.0) += v;
+    let mut stats = BTreeMap::new();
+    for (k, v) in base_values(Some(ss), level).chain(ss.quality(q)) {
+        *stats.entry(k).or_default() += v;
     }
-    all_stats
+    stats
+}
+
+pub(crate) struct DamageRow<'a> {
+    pub level: &'a crate::SkillLevelRecord,
+    pub set: Option<&'a crate::SkillStatSetRecord>,
+    pub stats: BTreeMap<&'a str, f64>,
+    pub spell_min: [f64; 5],
+    pub spell_max: [f64; 5],
+    pub attack_multiplier: Option<f64>,
+    primary: Option<&'a crate::SkillLevelRecord>,
+}
+
+impl<'a> DamageRow<'a> {
+    fn read(pack: &'a GamePack, level: &'a crate::SkillLevelRecord, quality: i64) -> Self {
+        let (eid, index) = (&level.effect_id, level.set_index);
+        let set = pack.skill_set(eid, index);
+        let primary = (index != 0)
+            .then(|| pack.find_skill_level(eid, 0, level.level))
+            .flatten();
+        let mut stats = set.map_or_default(|s| skill_stats(s, Some(level), quality));
+        let mut attack_multiplier = level.attack_multiplier();
+        if let Some(row) = primary
+            && let (Some(part), Some(base)) = (set, pack.primary_skill_set(eid))
+        {
+            // The child adds to unignored parent values. Quality is already projected
+            // per set in the pack. Inheriting it again would double the same roll.
+            let inherits = |id: &str| !part.ignored_stats.iter().any(|k| k == id);
+            for (id, v) in base_values(Some(base), Some(row)) {
+                if inherits(id) {
+                    *stats.entry(id).or_default() += v;
+                }
+            }
+            for id in &base.implicit_stats {
+                if inherits(id) && !is_metadata_implicit(id) && !part.implicit_stats.contains(id) {
+                    stats.entry(id).or_insert(1.);
+                }
+            }
+            // Only a wholly empty attack progression inherits. An individual zero
+            // between other levels is the selected part's own 100% attack.
+            if !part.use_set_attack_multi
+                && has_ci(&base.skill_types, "Attack")
+                && level.base_multiplier == Some(0)
+                && pack
+                    .skill_level_slice(eid, index)
+                    .iter()
+                    .all(|r| r.base_multiplier == Some(0))
+            {
+                attack_multiplier = row.attack_multiplier();
+            }
+        }
+        let (spell_min, spell_max) = spell_base_ranges(stats.iter().map(|(&id, &v)| (id, v)));
+        Self {
+            level,
+            set,
+            primary,
+            stats,
+            spell_min,
+            spell_max,
+            attack_multiplier,
+        }
+    }
+}
+
+/// A reservation or meta container may carry the actual hit in its second stat set.
+pub(crate) fn damage_row<'a>(
+    pack: &'a GamePack,
+    rec: &'a crate::SkillLevelRecord,
+    quality: i64,
+) -> DamageRow<'a> {
+    let first = DamageRow::read(pack, rec, quality);
+    if rec.set_index == 0
+        && first.spell_max.iter().all(|&v| v == 0.)
+        && rec.base_multiplier.unwrap_or(0) == 0
+        && !first.set.is_some_and(|s| {
+            rec.base_multiplier.is_some()
+                && has_ci(&s.skill_types, "Attack")
+                && !has_ci(&s.implicit_stats, "base_deal_no_damage")
+        })
+        && stat_of(rec, first.set, "base_chaos_damage_to_deal_per_minute") == 0.
+        && let Some(level) = pack.find_skill_level(&rec.effect_id, 1, rec.level)
+    {
+        let alt = DamageRow::read(pack, level, quality);
+        let alt_atk = !is_no_dmg_set(alt.set)
+            && (level.base_multiplier.is_some_and(|b| b != 0)
+                || (is_no_dmg_set(first.set) && level.base_multiplier.is_some()));
+        if alt.spell_max.iter().any(|&v| v > 0.) || alt_atk {
+            return alt;
+        }
+    }
+    first
 }
 
 fn collect_skill_slots(
@@ -1526,35 +1567,20 @@ impl<'a> ResolveCtx<'a> {
             };
             return err(u, level, f64::from(set_i), r);
         };
+        let q = bonus.quality(out.skill_quality);
         let DamageRow {
             level: rec,
             set: selected_set,
+            primary,
+            mut stats,
             spell_min,
             spell_max,
-        } = damage_row(pack, rec);
-        let skill_stat = |id: &str| stat_of(rec, selected_set, id);
-        let primary = || pack.find_skill_level(eid, 0, rec.level);
-        // An intrinsic weapon belongs to the skill use. Its explosions scale the
-        // same base with their own damage multiplier, even without an equipped weapon.
+            attack_multiplier,
+        } = damage_row(pack, rec, i64::from(q));
+        let skill_stat = |id: &str| stats.get(id).copied().unwrap_or_default();
         const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
-        let inherits = |id| !selected_set.is_some_and(|s| has_ci(&s.ignored_stats, id));
-        let weapon_ms = owner
-            .filter(|_| inherits(ATTACK_MS))
-            .map_or(0., |s| s.constant(ATTACK_MS));
-        let inherited = (weapon_ms > 0. && rec.set_index != 0)
-            .then(primary)
-            .flatten();
-        let weapon_stat = |id| {
-            let value = skill_stat(id);
-            if let Some(level) = inherited
-                && value == 0.
-                && inherits(id)
-            {
-                stat_of(level, owner, id)
-            } else {
-                value
-            }
-        };
+        let weapon_ms = skill_stat(ATTACK_MS);
+        let mh = MAIN_HAND_UNARMED_STATS.map(skill_stat);
         let fake_hit_poison = selected_set.is_some_and(|s| {
             s.implicit_stats.iter().any(|k| {
                 k == "display_fake_attack_hit_poison" || k == "display_fake_attack_hit_gas_poison"
@@ -1591,12 +1617,7 @@ impl<'a> ResolveCtx<'a> {
             if is_no_dmg_set(selected_set) && fake_hit_poison {
                 out.deals_no_hit_damage = true;
             }
-            let attack = if fake_hit_poison && set_i > 0 && rec.base_multiplier.unwrap_or(0) == 0 {
-                primary().and_then(|r| r.attack_multiplier())
-            } else {
-                None
-            };
-            match attack.or_else(|| rec.attack_multiplier()) {
+            match attack_multiplier {
                 Some(mult) => out.skill_base_multiplier = Some(mult),
                 None => {
                     out.deals_no_damage = true;
@@ -1619,7 +1640,10 @@ impl<'a> ResolveCtx<'a> {
                 } else {
                     f64::from(rec.cast_time_ms)
                 }),
-                base_crit_pct: inherited.unwrap_or(rec).intrinsic_crit(),
+                base_crit_pct: primary
+                    .filter(|_| weapon_ms > 0.)
+                    .unwrap_or(rec)
+                    .intrinsic_crit(),
                 ..Default::default()
             };
             let [oh_min, oh_max, s15_min, s15_max, s5_min, s5_max] =
@@ -1649,11 +1673,8 @@ impl<'a> ResolveCtx<'a> {
                         oh_max + s15_max * s15 + s5_max * s5,
                     )));
                 }
-            } else {
-                let mh = MAIN_HAND_UNARMED_STATS.map(weapon_stat);
-                if mh.iter().any(|&v| v > 0.) {
-                    out.attack_with(Some(attack(SlotKind::WeaponMain, mh[0], mh[1])));
-                }
+            } else if mh.iter().any(|&v| v > 0.) {
+                out.attack_with(Some(attack(SlotKind::WeaponMain, mh[0], mh[1])));
             }
         }
         out.skill_attack_speed_multiplier =
@@ -1666,14 +1687,13 @@ impl<'a> ResolveCtx<'a> {
         }
 
         if let Some(set) = selected_set {
-            if set
-                .implicit_stats
-                .iter()
-                .any(|s| s == "display_skill_hits_with_both_weapons_when_dual_wielding")
+            let both = "display_skill_hits_with_both_weapons_when_dual_wielding";
+            if has_ci(&set.implicit_stats, both)
+                || !has_ci(&set.ignored_stats, both)
+                    && owner.is_some_and(|s| has_ci(&s.implicit_stats, both))
             {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
-            let q = bonus.quality(out.skill_quality);
             if owner.is_some_and(|s| s.projects_buff()) {
                 out.deals_no_damage = true;
                 out.active_buffs.retain(|(id, _)| id != eid);
@@ -1683,20 +1703,20 @@ impl<'a> ResolveCtx<'a> {
                 return;
             }
             let q = i64::from(q);
-            let mut stats = skill_stats(set, Some(rec), q);
             if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
                 out.resolved_slots += 1;
             }
             // Secondary explosion rows carry quality, but the cast owns the base corpse count.
             let corpses = crate::plugins::CORPSES;
-            if skill_stat(corpses) == 0. {
-                if rec.set_index != 0
-                    && has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
-                    && let Some(primary) = primary()
+            if stat_of(rec, selected_set, corpses) == 0. {
+                if has_ci(&out.active_skill_types, "TargetsDestructibleCorpses")
+                    && let Some(primary) = primary
                     && let count = stat_of(primary, owner, corpses)
                     && count > 0.
                 {
-                    *stats.entry(corpses).or_default() += count;
+                    if set.ignored_stats.iter().any(|id| id == corpses) {
+                        *stats.entry(corpses).or_default() += count;
+                    }
                 } else if let Some(value) = stats.remove(corpses) {
                     u.log(
                         format!("active_skill:{eid}:{level}"),
@@ -1714,7 +1734,7 @@ impl<'a> ResolveCtx<'a> {
                     grant.ward_efficiency,
                 ));
             }
-            gems::combo_part(pack, out, set, rec.level, &mut slots);
+            gems::combo_part(pack, out, set, &mut slots);
             // Some spells pair a primary hit with a separate debuff on the same target.
             let scales = |s: &crate::SkillStatSetRecord| {
                 has_ci(
@@ -1774,8 +1794,8 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .enumerate()
             {
-                let lo = weapon_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2]);
-                let hi = weapon_stat(MAIN_HAND_UNARMED_STATS[(i + 1) * 2 + 1]).max(lo);
+                let lo = mh[(i + 1) * 2];
+                let hi = mh[(i + 1) * 2 + 1].max(lo);
                 if hi > 0.0 {
                     slots.push(global_slot(format!("attack_minimum_added_{e}_damage"), lo));
                     slots.push(global_slot(format!("attack_maximum_added_{e}_damage"), hi));
@@ -1916,7 +1936,7 @@ impl<'a> ResolveCtx<'a> {
             ..crate::MinionSpec::from_variety(var, ml)
         };
         let spell_dmgs = ge_lv.map(|lv| {
-            let (mn, mx) = spell_base_ranges(lv, None);
+            let (mn, mx) = spell_base_ranges(base_values(None, Some(lv)));
             std::array::from_fn::<f64, 5, _>(|i| (mn[i] + mx[i]) * 0.5 * (ml.minion_damage / ml1))
         });
         if let (Some(lv), Some(dmgs)) = (ge_lv, spell_dmgs)

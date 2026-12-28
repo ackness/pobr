@@ -21,13 +21,11 @@ fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str>
     pack.gem_effects.get(id).map(String::as_str)
 }
 
-/// Secondary strikes inherit primary modifiers, except those explicitly ignored.
-/// Other secondary sets (spirits, explosions) are outside the attack sequence.
+/// Only routed melee steps receive the normal or final strike tags.
 pub(super) fn combo_part(
     pack: &GamePack,
     b: &mut BuildSpec,
     selected: &Skill,
-    level: u16,
     slots: &mut Vec<crate::StatSlot>,
 ) {
     use crate::TagMask as T;
@@ -50,22 +48,6 @@ pub(super) fn combo_part(
     }
     if !linked {
         return;
-    }
-    if !selected.is_primary {
-        let Some(lv) = pack.find_skill_level(id, 0, level) else {
-            return;
-        };
-        if !selected.use_set_attack_multi {
-            let Some(mult) = lv.attack_multiplier() else {
-                return;
-            };
-            b.skill_base_multiplier = Some(mult);
-        }
-        for s in super::collect_skill_slots(base, Some(lv)) {
-            if !route(&s.stat_id) && !selected.ignored_stats.contains(&s.stat_id) {
-                slots.push(s);
-            }
-        }
     }
     b.skill_tags |= if has_ci(&selected.implicit_stats, "is_final_strike") {
         T::FINAL_STRIKE
