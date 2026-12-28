@@ -122,7 +122,7 @@ export function CalcsPanel() {
             return (
               <section
                 key={title}
-                className="rounded-app border border-border bg-surface p-4 space-y-2"
+                className="surface-card p-[var(--space-panel)] space-y-2"
               >
                 <h2 className="text-sm font-semibold text-fg">{t(title)}</h2>
                 <div className="divide-y divide-border/60 text-xs">
@@ -143,7 +143,7 @@ export function CalcsPanel() {
           {evalReport && <LocalStats report={evalReport} query={q} />}
           {/* Active Skill Stats Table */}
           {filteredSkillStats.length > 0 ? (
-            <section className="rounded-app border border-border bg-surface p-4 space-y-2 xl:col-span-2 2xl:col-span-2">
+            <section className="surface-card p-[var(--space-panel)] space-y-2 xl:col-span-2 2xl:col-span-2">
               <h2 className="text-sm font-semibold text-fg">
                 {t("results.activeStats")} ({filteredSkillStats.length})
               </h2>
@@ -153,7 +153,7 @@ export function CalcsPanel() {
                     <span className="text-fg truncate">{statId}</span>
                     <div className="flex items-center gap-3 shrink-0 tabular-nums">
                       <span className="text-primary font-semibold">{val}</span>
-                      <span className="text-[11px] text-muted">{origin}</span>
+                      <span className="text-[0.6875rem] text-muted">{origin}</span>
                     </div>
                   </div>
                 ))}
@@ -166,26 +166,26 @@ export function CalcsPanel() {
       {tab === "coverage" && gate ? (
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-3 max-w-lg">
-            <div className="rounded-app border border-border bg-surface p-3 text-center">
+            <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">{t("results.modeledSlots")}</div>
-              <div className="text-xl font-bold text-positive tabular-nums mt-1">
+              <div className="text-xl font-semibold text-positive tabular-nums mt-1">
                 {gate.modeled_slots}
               </div>
             </div>
-            <div className="rounded-app border border-border bg-surface p-3 text-center">
+            <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">{t("results.noCombatSlots")}</div>
-              <div className="text-xl font-bold text-fg tabular-nums mt-1">
+              <div className="text-xl font-semibold text-fg tabular-nums mt-1">
                 {gate.no_combat_slots}
               </div>
             </div>
-            <div className="rounded-app border border-border bg-surface p-3 text-center">
+            <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">
                 {t("results.unsupportedHeading", {
                   count: gate.unsupported.length,
                 })}
               </div>
               <div
-                className={`text-xl font-bold tabular-nums mt-1 ${
+                className={`text-xl font-semibold tabular-nums mt-1 ${
                   gate.unsupported.length > 0 ? "text-warning" : "text-positive"
                 }`}
               >
@@ -205,7 +205,7 @@ export function CalcsPanel() {
             />
           </div>
 
-          <section className="rounded-app border border-border bg-surface overflow-hidden">
+          <section className="surface-card overflow-hidden">
             {filteredUnsupported.length === 0 ? (
               <p className="text-xs text-muted p-4">{t("results.noUnsupported")}</p>
             ) : (
@@ -221,7 +221,7 @@ export function CalcsPanel() {
                       <th className="py-2 px-3 font-medium">{t("calcs.colSource")}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border font-mono text-[11px]">
+                  <tbody className="divide-y divide-border font-mono text-[0.6875rem]">
                     {filteredUnsupported.map((u, i) => (
                       <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
                         <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>

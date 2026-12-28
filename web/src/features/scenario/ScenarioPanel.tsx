@@ -164,7 +164,7 @@ export function ScenarioPanel() {
         </div>
       </PanelHeader>
 
-      <section className="rounded-app border border-border bg-surface px-4 py-3 space-y-3">
+      <section className="surface-card px-[var(--space-panel)] py-3 space-y-3">
         <button
           type="button"
           aria-expanded={showEnemyDetails}
@@ -205,7 +205,7 @@ export function ScenarioPanel() {
                   <legend className="text-xs font-medium text-fg-subtle">{t(label)}</legend>
                   <div className="grid grid-cols-5 gap-2">
                     {(["phys", "fire", "cold", "light", "chaos"] as const).map((element, i) => (
-                      <label key={element} className="flex flex-col gap-1 text-[11px] text-muted">
+                      <label key={element} className="flex flex-col gap-1 text-[0.6875rem] text-muted">
                         <span>{t(`damage.${element}`)}</span>
                         <Input
                           ref={i === 0 ? focus(field) : undefined}
@@ -272,7 +272,7 @@ export function ScenarioPanel() {
             </div>
           </div>
 
-          <section className="rounded-app border border-border bg-surface p-4 space-y-3">
+          <section className="surface-card p-[var(--space-panel)] space-y-3">
             <h2 className="text-sm font-semibold text-fg">
               {t("scenario.varsTitle")}
             </h2>
@@ -283,8 +283,8 @@ export function ScenarioPanel() {
                 const percent = key.endsWith("_pct");
                 const max = percent ? 100 : stackLimits[key];
                 return (
-                  <label key={key} className={`rounded-app-sm border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
-                    isSet(key) ? "border-primary/45 bg-accent/40" : "border-border bg-bg/50"
+                  <label key={key} className={`rounded-app-sm px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+                    isSet(key) ? "bg-accent/50 ring-1 ring-primary/40" : "bg-surface-raised/55"
                   }`}>
                     <span className="text-fg wrap-anywhere">{t(`var.${key}`)}</span>
                     <Input
@@ -311,7 +311,7 @@ export function ScenarioPanel() {
               return (
                 <section
                   key={headingKey}
-                  className="rounded-app border border-border bg-surface p-4 space-y-2.5"
+                  className="surface-card p-[var(--space-panel)] space-y-2.5"
                 >
                   <h2 className="text-sm font-semibold text-fg">
                     {t(headingKey)}
@@ -335,7 +335,7 @@ export function ScenarioPanel() {
       ) : null}
 
       {tab === "custom" ? (
-        <section className="rounded-app border border-border bg-surface p-4 space-y-3 max-w-2xl">
+        <section className="surface-card p-[var(--space-panel)] space-y-3 max-w-2xl">
           <p className="text-xs text-muted leading-relaxed">
             {t("scenario.customModsDesc")}
           </p>
@@ -365,7 +365,7 @@ export function ScenarioPanel() {
       ) : null}
 
       {tab === "whatif" ? (
-        <section className="rounded-app border border-border bg-surface p-4 space-y-4">
+        <section className="surface-card p-[var(--space-panel)] space-y-4">
           <div>
             <h2 className="text-sm font-semibold text-fg">
               {t("scenario.whatIfTitle")}

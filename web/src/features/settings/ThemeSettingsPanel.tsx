@@ -92,7 +92,7 @@ export default function ThemeSettingsPanel() {
                     {t(`settings.preset.${preset}`)}
                   </span>
                 </div>
-                <p className="text-[11px] text-muted mt-1 leading-snug">
+                <p className={selected ? "text-[0.6875rem] text-accent-fg/80 mt-1 leading-snug" : "text-[0.6875rem] text-muted mt-1 leading-snug"}>
                   {t(`settings.preset.${preset}.desc`)}
                 </p>
               </button>

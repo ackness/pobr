@@ -56,7 +56,7 @@ export function AttributionView({
               </span>
             )}
           </summary>
-          <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[11px]">
+          <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
             {s.ambiguous.map((id, i) => (
               <li className="text-warning" key={`amb-${i}`}>
                 {id} · {reason("ambiguous_item_line")}
@@ -68,14 +68,14 @@ export function AttributionView({
                   {instanceLabel(x.instance_id)} · {x.instance_id}
                 </span>
                 <code className="break-all">{x.stat_id}</code>
-                <span className="font-mono">{x.value}</span>
+                <span className="font-mono tabular-nums">{x.value}</span>
                 {x.reason && <span className="text-warning wrap-anywhere">{reason(x.reason)}</span>}
               </li>
             ))}
           </ul>
         </details>
         {result && (
-          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 tabular-nums">
             {metrics.map((metric) => {
               const delta = result.deltas[metric];
               if (delta === undefined) return null;
@@ -99,7 +99,7 @@ export function AttributionView({
   return (
     <div className="text-xs space-y-3">
       <p className="text-muted">{t("calcs.removalHint")}</p>
-      <div className="flex flex-wrap gap-3 bg-surface-raised border border-border rounded-app p-3">
+      <div className="flex flex-wrap gap-3 bg-surface-raised border border-border rounded-app p-3 tabular-nums">
         <strong>
           {build.skill_level
             ? localizeSkill(build.skill_level[0])
@@ -127,7 +127,7 @@ export function AttributionView({
           entries.length > 0 && (
             <section
               key={category}
-              className="bg-surface rounded-app border border-border px-4 py-2"
+              className="surface-card px-[var(--space-panel)] py-2"
             >
               <h2 className="text-sm font-semibold py-1">{t(`calcs.${category}`)}</h2>
               <div className="divide-y divide-border">{entries}</div>

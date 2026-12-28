@@ -25,9 +25,19 @@ export function AsyncPanel({ name, children }: { name: string; children: ReactNo
       </div>
     }>
       <Suspense fallback={
-        <div role="status" className="flex items-center gap-2 p-4 text-sm text-muted">
-          <LoaderCircleIcon className="size-4 motion-safe:animate-spin" aria-hidden="true" />
-          {name} · {t("overview.loadingSample")}
+        <div role="status" className="space-y-4 p-1">
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin shrink-0" aria-hidden="true" />
+            <span>{name} · {t("overview.loadingSample")}</span>
+          </div>
+          <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
+            <div className="h-7 w-48 rounded-app-sm bg-surface-raised" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="h-24 rounded-app bg-surface-raised/70" />
+              <div className="h-24 rounded-app bg-surface-raised/70" />
+            </div>
+            <div className="h-36 rounded-app bg-surface-raised/50" />
+          </div>
         </div>
       }>
         {children}

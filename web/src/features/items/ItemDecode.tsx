@@ -82,7 +82,7 @@ export function ItemDecode({
         {error || t("results.errorTitle")}
       </p>
     );
-  if (pending) return <LoaderCircleIcon className="size-3.5 animate-spin text-primary" />;
+  if (pending) return <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin text-primary" aria-hidden="true" />;
   if (!decoded) return null;
   const { lines, resolved, locale } = decoded;
   const ambiguous = lines.filter(
@@ -90,7 +90,7 @@ export function ItemDecode({
   ).length;
   const unmatched = lines.filter((line) => line.status === "unmatched").length;
   return (
-    <div className="space-y-2 rounded-app-sm border border-border bg-bg p-2.5 text-xs">
+    <div className="space-y-2 rounded-app-sm bg-surface-raised/55 p-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant="positive">
           <CheckCircle2Icon className="size-3" aria-hidden="true" />
@@ -111,7 +111,7 @@ export function ItemDecode({
         {lines.map((line, i) => {
           if (line.status === "ambiguous")
             return (
-              <li key={i} className="text-[11px] space-y-1 py-0.5">
+              <li key={i} className="text-[0.6875rem] space-y-1 py-0.5">
                 <div className="text-warning truncate">? {line.raw_line}</div>
                 <div className="flex flex-wrap gap-1">
                   {line.candidates.map((cand, ci) => (
@@ -120,7 +120,7 @@ export function ItemDecode({
                       type="button"
                       aria-pressed={picks?.[i] === ci}
                       onClick={() => choose(i, ci)}
-                      className="px-1.5 py-0.5 rounded border border-border bg-surface text-[10px] font-mono cursor-pointer hover:border-border-strong aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-fg"
+                      className="px-1.5 py-0.5 rounded-app-sm border border-border bg-surface text-[0.6875rem] font-mono cursor-pointer hover:border-border-strong aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-fg"
                     >
                       {cand.stat_ids.join("+")}
                     </button>
@@ -132,15 +132,15 @@ export function ItemDecode({
           return line.status === "resolved" ? (
             <li
               key={i}
-              className="text-[11px] text-positive flex items-start justify-between gap-2"
+              className="text-[0.6875rem] text-positive flex items-start justify-between gap-2"
             >
               <span className="truncate">{line.template}</span>
-              <span className="font-mono text-muted shrink-0">
+              <span className="font-mono text-muted tabular-nums shrink-0">
                 {line.slots.map((s) => `${s.stat_id}=${s.value}`).join(", ")}
               </span>
             </li>
           ) : (
-            <li key={i} className="text-[11px] text-muted truncate">
+            <li key={i} className="text-[0.6875rem] text-muted truncate">
               · {line.raw_line}
             </li>
           );

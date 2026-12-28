@@ -71,7 +71,7 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
 
       {jewels.length > 0 ? (
         <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-fg-subtle">{t("tree.jewelFromVault")}</div>
+          <div className="text-[0.6875rem] font-medium text-fg-subtle">{t("tree.jewelFromVault")}</div>
           <div className="max-h-32 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
             {jewels.map((item) => {
               const current = jewelSocketItemIds[socketId] === item.id;
@@ -80,7 +80,7 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
                 <div key={item.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
                   <div className="min-w-0">
                     <div className="font-medium text-fg truncate">{title}</div>
-                    <div className="text-[10px] text-muted truncate">{translateName(item.baseName)}</div>
+                    <div className="text-[0.6875rem] text-muted truncate">{translateName(item.baseName)}</div>
                   </div>
                   <Button
                     size="sm"
@@ -99,7 +99,7 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
       ) : null}
 
       <details open={!jewel} className="rounded-app-sm border border-border bg-bg/40 p-2.5 space-y-2">
-        <summary className="text-[11px] font-medium text-fg-subtle cursor-pointer select-none">
+        <summary className="text-[0.6875rem] font-medium text-fg-subtle cursor-pointer select-none">
           {t("tree.jewelEditRaw")}
         </summary>
         <div className="space-y-2 pt-2">

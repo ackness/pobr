@@ -33,7 +33,7 @@ export function JewelCoverage({
       <h3 className="font-semibold">{t("tree.coverage")}</h3>
       <p className="text-muted leading-relaxed">{t("tree.coverageHint")}</p>
       <div className="max-h-44 overflow-auto rounded-app-sm border border-border">
-        <table className="w-full text-right tabular-nums text-[11px]">
+        <table className="w-full text-right tabular-nums text-[0.6875rem]">
           <thead className="sticky top-0 bg-surface-raised text-muted">
             <tr>
               <th className="text-left p-1.5">{t("tree.center")}</th>

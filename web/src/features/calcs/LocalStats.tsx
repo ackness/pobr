@@ -37,7 +37,7 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
       ) : [];
     });
     return rows.length ? (
-      <section className="rounded-app border border-border bg-surface p-4 space-y-2">
+      <section className="surface-card p-[var(--space-panel)] space-y-2">
         <h2 className="text-sm font-semibold text-fg">{title}</h2>
         <div className="max-h-80 overflow-y-auto divide-y divide-border/60 text-xs">{rows}</div>
       </section>

@@ -5,6 +5,7 @@ import { BookmarkIcon, FolderOpenIcon, Redo2Icon, SearchIcon, Settings2Icon, Und
 import { BrandMark } from "../../components/shared/BrandMark";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
 import { Button as StyledButton } from "../../components/ui/Button";
+import { NativeSelect } from "../../components/ui/Field";
 import {
   Dialog, DialogBackdrop, DialogCloseIconButton, DialogContent,
   DialogDescription, DialogShortcut, DialogTitle, DialogTrigger,
@@ -82,26 +83,28 @@ export function TopBar() {
           aria-label={`PoBR · ${t("nav.overview")}`}
         >
           <BrandMark className="size-6 shrink-0" />
-          <span className="hidden min-[26rem]:inline text-sm font-bold tracking-tight">PoBR</span>
+          <span className="hidden min-[26rem]:inline text-sm font-semibold tracking-tight">PoBR</span>
         </Button>
 
         <div className="hidden sm:flex items-center gap-1 min-w-0">
-          <select
+          <NativeSelect
+            size="sm"
             aria-label={t("library.savedHeading", { count: builds.length })}
             value={activeBuildId}
-            onChange={(e) => selectBuild(e.target.value)}
-            className="h-8 min-w-0 max-w-[11rem] rounded-app-sm border border-border bg-bg/70 px-2 text-xs font-medium text-fg hover:border-border-strong focus:border-primary truncate cursor-pointer"
+            onValueChange={selectBuild}
+            className="max-w-[11rem] font-medium bg-bg/70 truncate"
           >
             {buildOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-          </select>
-          <select
+          </NativeSelect>
+          <NativeSelect
+            size="sm"
             aria-label={t("library.stagesHeading")}
             value={activeStageId}
-            onChange={(e) => selectStage(e.target.value)}
-            className="h-8 min-w-0 max-w-[7.5rem] rounded-app-sm border border-border bg-bg/70 px-2 text-xs text-fg-subtle hover:border-border-strong focus:border-primary truncate cursor-pointer"
+            onValueChange={selectStage}
+            className="max-w-[7.5rem] text-fg-subtle bg-bg/70 truncate"
           >
             {stageOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-          </select>
+          </NativeSelect>
         </div>
 
         <div className="hidden md:flex items-center gap-0.5">
@@ -145,10 +148,10 @@ export function TopBar() {
             shortcut="mod+k"
             title={t("cmd.title")}
             aria-label={t("cmd.title")}
-            className="inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-app-sm border border-border bg-bg/70 text-muted hover:text-fg hover:border-border-strong cursor-pointer transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-app-sm border border-border-input bg-bg/70 text-muted hover:text-fg hover:border-primary/60 cursor-pointer transition-colors"
           >
             <SearchIcon className="size-3.5" aria-hidden="true" />
-            <DialogShortcut className="hidden sm:inline font-mono text-[11px]" />
+            <DialogShortcut className="hidden sm:inline font-mono text-[0.6875rem]" />
           </DialogTrigger>
           <DialogBackdrop />
           <DialogContent

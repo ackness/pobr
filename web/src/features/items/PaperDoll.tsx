@@ -116,9 +116,9 @@ export function PaperDoll({
         onClick={() => select(meta.id)}
         className={`group relative rounded-app-sm border flex flex-col items-center justify-center p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
           isSelected
-            ? "border-primary bg-accent/55 ring-1 ring-primary/50"
+            ? "border-primary bg-accent/65 ring-1 ring-primary/50"
             : baseId || item
-              ? `${rarity ? RARITY_BORDER[rarity] : "border-border-strong"} bg-[#101114] hover:border-primary/70`
+              ? `${rarity ? RARITY_BORDER[rarity] : "border-border-strong"} bg-surface-raised/75 hover:border-primary/70`
               : "border-dashed border-border/80 bg-bg/50 hover:border-border-strong hover:bg-surface-raised/40"
         }`}
       >
@@ -141,7 +141,7 @@ export function PaperDoll({
             {Array.from({ length: Math.min(item.runeCount, 3) }).map((_, i) => (
               <span
                 key={i}
-                className="size-1.5 rounded-full bg-primary/90 shadow-[0_0_4px_rgba(216,182,111,0.8)]"
+                className="size-1.5 rounded-full bg-primary"
               />
             ))}
           </div>
@@ -150,7 +150,7 @@ export function PaperDoll({
         <div className="mt-1 w-full px-0.5">
           {displayName ? (
             <div
-              className={`text-[10px] font-medium leading-tight truncate ${
+              className={`text-[0.6875rem] font-medium leading-tight truncate ${
                 rarity ? RARITY_TEXT[rarity] : "text-fg"
               }`}
               title={preview && !isSelected ? undefined : displayName}
@@ -158,7 +158,7 @@ export function PaperDoll({
               {displayName}
             </div>
           ) : (
-            <div className="text-[10px] text-muted/75 leading-tight truncate">
+            <div className="text-[0.6875rem] text-muted leading-tight truncate">
               {label}
             </div>
           )}
@@ -176,8 +176,8 @@ export function PaperDoll({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-muted">
+      <div className="surface-card px-2.5 py-2 flex items-center justify-between gap-2">
+        <span className="text-[0.6875rem] font-medium text-muted">
           {t("items.weaponSet")}
         </span>
         <div className="flex items-center gap-1">
@@ -189,11 +189,12 @@ export function PaperDoll({
             );
             const roman = ws === 1 ? "I" : ws === 2 ? "II" : "III";
             const accent =
-              ws === 1 ? "#38bdf8" : ws === 2 ? "#fb923c" : "#f8fafc";
+              ws === 1 ? "var(--ws-1)" : ws === 2 ? "var(--ws-2)" : "var(--ws-3)";
             return (
               <button
                 key={ws}
                 type="button"
+                aria-pressed={active}
                 onClick={() => void switchWeaponSet(ws)}
                 className={
                   active
@@ -205,7 +206,7 @@ export function PaperDoll({
                   className="size-1.5 rounded-full"
                   style={{
                     backgroundColor: accent,
-                    opacity: active || hasGear ? 1 : 0.35,
+                    opacity: active || hasGear ? 1 : 0.4,
                   }}
                 />
                 <span>{roman}</span>
@@ -215,13 +216,15 @@ export function PaperDoll({
         </div>
       </div>
 
-      <div className="poe-paper-doll rounded-app border border-border bg-surface p-2.5">
-        {bodySlots.map((meta) => renderSlotCell(meta))}
+      <div className="surface-card p-2.5 overflow-x-auto">
+        <div className="poe-paper-doll">
+          {bodySlots.map((meta) => renderSlotCell(meta))}
+        </div>
       </div>
 
       {slots.has("ring3") ? (
-        <div className="rounded-app border border-border bg-surface p-2.5 flex flex-col gap-1.5">
-          <div className="text-[11px] font-medium text-muted">
+        <div className="surface-card p-2.5 flex flex-col gap-1.5">
+          <div className="text-[0.6875rem] font-medium text-muted">
             {t("paper.ring3")}
           </div>
           <div className="grid grid-cols-1 min-h-[3.75rem]">
@@ -230,8 +233,8 @@ export function PaperDoll({
         </div>
       ) : null}
 
-      <div className="rounded-app border border-border bg-surface p-2.5 flex flex-col gap-1.5">
-        <div className="text-[11px] font-medium text-muted">
+      <div className="surface-card p-2.5 flex flex-col gap-1.5">
+        <div className="text-[0.6875rem] font-medium text-muted">
           {t("paper.utility")}
         </div>
         <div
@@ -242,24 +245,25 @@ export function PaperDoll({
         </div>
       </div>
 
-      <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex flex-col gap-2">
+      <div className="surface-card px-2.5 py-2 flex flex-col gap-2">
         <button
           type="button"
+          aria-expanded={squireExpanded}
           onClick={() => setShowSquire((v) => !v)}
-          className="w-full flex items-center justify-between text-[11px] font-medium text-muted hover:text-fg cursor-pointer"
+          className="w-full flex items-center justify-between text-[0.6875rem] font-medium text-muted hover:text-fg cursor-pointer"
         >
           <span className="flex items-center gap-1.5">
             <span>{t("paper.squire")}</span>
             {squireCount > 0 ? (
-              <span className="text-[10px] text-primary font-mono">
+              <span className="text-[0.6875rem] text-primary font-mono tabular-nums">
                 ({squireCount}/{squireSlots.length})
               </span>
             ) : null}
           </span>
           {squireExpanded ? (
-            <ChevronDownIcon className="size-3.5" />
+            <ChevronDownIcon className="size-3.5" aria-hidden="true" />
           ) : (
-            <ChevronRightIcon className="size-3.5" />
+            <ChevronRightIcon className="size-3.5" aria-hidden="true" />
           )}
         </button>
         {squireExpanded ? (
@@ -269,17 +273,18 @@ export function PaperDoll({
         ) : null}
       </div>
 
-      <div className="rounded-app border border-border bg-surface px-2.5 py-2 flex flex-col gap-2">
+      <div className="surface-card px-2.5 py-2 flex flex-col gap-2">
         <button
           type="button"
+          aria-expanded={showLimbs || hasAnyLimb}
           onClick={() => setShowLimbs((v) => !v)}
-          className="w-full flex items-center justify-between text-[11px] text-muted hover:text-fg cursor-pointer"
+          className="w-full flex items-center justify-between text-[0.6875rem] text-muted hover:text-fg cursor-pointer"
         >
           <span>{t("paper.limbs")}</span>
           {showLimbs || hasAnyLimb ? (
-            <ChevronDownIcon className="size-3.5" />
+            <ChevronDownIcon className="size-3.5" aria-hidden="true" />
           ) : (
-            <ChevronRightIcon className="size-3.5" />
+            <ChevronRightIcon className="size-3.5" aria-hidden="true" />
           )}
         </button>
         {showLimbs || hasAnyLimb ? (

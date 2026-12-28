@@ -11,6 +11,7 @@
   --color-muted: var(--muted);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
+  --color-border-input: var(--border-input);
   --color-primary: var(--primary);
   --color-primary-fg: var(--primary-fg);
   --color-accent: var(--accent);
@@ -46,7 +47,7 @@
   --control-h: 2.25rem;
   --text-base-size: 0.9375rem;
 
-  /* PoE2 semantic accents (inherited by all themes unless overridden) */
+  /* PoE2 semantic accents & domain tokens (dark defaults; overridden in :root[data-mode="light"]) */
   --color-life: #ed8b7e;
   --color-mana: #9aaff1;
   --color-es: #72c4dd;
@@ -54,15 +55,84 @@
   --color-cold: #75b9ef;
   --color-lightning: #e8cf6b;
   --color-chaos: #c88ce0;
+  --color-str: #ef7a68;
+  --color-dex: #6bc482;
+  --color-int: #75b9ef;
   --rarity-normal: #c8c8c8;
-  --rarity-magic: #8888ff;
+  --rarity-magic: #9696ff;
   --rarity-rare: #e6c86e;
-  --rarity-unique: #d97a38;
-  --rarity-gem: #2cb3a5;
+  --rarity-unique: #e28848;
+  --rarity-gem: #38c4b5;
+  --ws-1: #38bdf8;
+  --ws-1-bg: rgba(56, 189, 248, 0.16);
+  --ws-1-border: rgba(56, 189, 248, 0.5);
+  --ws-2: #fb923c;
+  --ws-3: #e2e8f0;
+  --rank-gold: #fde047;
+  --rank-gold-bg: rgba(253, 224, 71, 0.15);
+  --rank-gold-border: rgba(253, 224, 71, 0.65);
+  --affix-prefix: #7fb2ff;
+  --affix-prefix-bg: rgba(21, 36, 59, 0.8);
+  --affix-prefix-border: rgba(79, 132, 214, 0.45);
+  --affix-suffix: #e6be74;
+  --affix-suffix-bg: rgba(46, 35, 18, 0.8);
+  --affix-suffix-border: rgba(196, 150, 70, 0.45);
+  --affix-rune: #e5cf94;
+  --affix-rune-bg: #1b1710;
+  --affix-rune-border: rgba(184, 154, 86, 0.45);
+  --mod-text: #9ab0ff;
 
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.14);
-  --shadow-md: 0 8px 24px oklch(0 0 0 / 0.24);
-  --shadow-lg: 0 18px 48px oklch(0 0 0 / 0.38);
+  --shadow-card: 0 0 0 1px oklch(1 0 0 / 0.08);
+  --shadow-overlay:
+    0 0 0 1px oklch(1 0 0 / 0.10),
+    0 12px 28px -4px oklch(0 0 0 / 0.55);
+}
+
+/* Shared light-mode PoE2 semantic accents & elevation (inherited by all presets) */
+:root[data-mode="light"] {
+  --color-life: #b7352a;
+  --color-mana: #2f52b0;
+  --color-es: #15637f;
+  --color-fire: #ae3c1c;
+  --color-cold: #1a5f9c;
+  --color-lightning: #705b05;
+  --color-chaos: #803492;
+  --color-str: #b43927;
+  --color-dex: #1c6736;
+  --color-int: #1a5f9c;
+  --rarity-normal: #524f4a;
+  --rarity-magic: #4842bd;
+  --rarity-rare: #705807;
+  --rarity-unique: #914915;
+  --rarity-gem: #0e675e;
+  --ws-1: #036399;
+  --ws-1-bg: rgba(3, 99, 153, 0.10);
+  --ws-1-border: rgba(3, 99, 153, 0.42);
+  --ws-2: #b83d0b;
+  --ws-3: #475569;
+  --rank-gold: #755200;
+  --rank-gold-bg: rgba(180, 128, 0, 0.14);
+  --rank-gold-border: rgba(145, 102, 0, 0.52);
+  --affix-prefix: #1d4ed8;
+  --affix-prefix-bg: rgba(29, 78, 216, 0.09);
+  --affix-prefix-border: rgba(29, 78, 216, 0.34);
+  --affix-suffix: #7a460b;
+  --affix-suffix-bg: rgba(161, 98, 7, 0.11);
+  --affix-suffix-border: rgba(161, 98, 7, 0.36);
+  --affix-rune: #6b4c14;
+  --affix-rune-bg: rgba(143, 100, 21, 0.11);
+  --affix-rune-border: rgba(143, 100, 21, 0.38);
+  --mod-text: #2c4ba3;
+
+  --shadow-card:
+    0 0 0 1px oklch(0.20 0.01 80 / 0.08),
+    0 1px 2px oklch(0.20 0.01 80 / 0.05),
+    0 4px 12px -2px oklch(0.20 0.01 80 / 0.04);
+  --shadow-overlay:
+    0 0 0 1px oklch(0.20 0.01 80 / 0.10),
+    0 8px 24px -4px oklch(0.20 0.01 80 / 0.14),
+    0 2px 6px oklch(0.20 0.01 80 / 0.06);
 }
 
 /* Configurable root UI font scale (scales all Tailwind rem typography cleanly) */
@@ -137,6 +207,7 @@
   --muted: #9899a2;
   --border: #25262a;
   --border-strong: #36383e;
+  --border-input: #686a73;
   --primary: #d8b66f;
   --primary-fg: #181408;
   --accent: #27231a;
@@ -148,21 +219,7 @@
   --warning: #e5b864;
   --warning-bg: rgba(168, 121, 36, 0.22);
   --focus-ring: #d8b66f;
-  --color-life: #ed8b7e;
-  --color-mana: #9aaff1;
-  --color-es: #72c4dd;
-  --color-fire: #ef8a65;
-  --color-cold: #75b9ef;
-  --color-lightning: #e8cf6b;
-  --color-chaos: #c88ce0;
-  --rarity-normal: #c8c8c8;
-  --rarity-magic: #8888ff;
-  --rarity-rare: #e6c86e;
-  --rarity-unique: #d97a38;
-  --rarity-gem: #2cb3a5;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
-  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.68);
 }
 
 :root[data-theme="slate-amber"][data-mode="light"] {
@@ -176,6 +233,7 @@
   --muted: #66645c;
   --border: #e2dfd6;
   --border-strong: #cdc8bb;
+  --border-input: #837f74;
   --primary: #7d5f1e;
   --primary-fg: #ffffff;
   --accent: #f1ebd9;
@@ -187,21 +245,7 @@
   --warning: #8f6415;
   --warning-bg: rgba(143, 100, 21, 0.12);
   --focus-ring: #7d5f1e;
-  --color-life: #b7352a;
-  --color-mana: #375bb8;
-  --color-es: #1f6c88;
-  --color-fire: #b44323;
-  --color-cold: #2269a7;
-  --color-lightning: #756108;
-  --color-chaos: #8a3d9b;
-  --rarity-normal: #56534e;
-  --rarity-magic: #5550c6;
-  --rarity-rare: #775f0a;
-  --rarity-unique: #97521f;
-  --rarity-gem: #126b63;
   --shadow-sm: 0 1px 2px rgba(24, 20, 12, 0.08);
-  --shadow-md: 0 10px 24px rgba(24, 20, 12, 0.12);
-  --shadow-lg: 0 22px 50px rgba(24, 20, 12, 0.2);
 }
 
 /* Preset 2: Zinc (classic shadcn neutral) */
@@ -216,6 +260,7 @@
   --muted: oklch(0.68 0.008 286);
   --border: oklch(0.30 0.006 286);
   --border-strong: oklch(0.43 0.008 286);
+  --border-input: oklch(0.55 0.008 286);
   --primary: oklch(0.93 0 0);
   --primary-fg: oklch(0.16 0 0);
   --accent: oklch(0.29 0.008 286);
@@ -228,8 +273,6 @@
   --warning-bg: oklch(0.27 0.055 78);
   --focus-ring: oklch(0.76 0.015 286);
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.35);
-  --shadow-md: 0 10px 28px oklch(0 0 0 / 0.48);
-  --shadow-lg: 0 22px 54px oklch(0 0 0 / 0.62);
 }
 
 :root[data-theme="zinc"][data-mode="light"] {
@@ -243,6 +286,7 @@
   --muted: oklch(0.46 0.008 286);
   --border: oklch(0.875 0.005 286);
   --border-strong: oklch(0.73 0.008 286);
+  --border-input: oklch(0.57 0.008 286);
   --primary: oklch(0.22 0.006 286);
   --primary-fg: oklch(0.985 0 0);
   --accent: oklch(0.93 0.006 286);
@@ -255,8 +299,6 @@
   --warning-bg: oklch(0.94 0.05 82);
   --focus-ring: oklch(0.35 0.01 286);
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.07);
-  --shadow-md: 0 10px 24px oklch(0 0 0 / 0.1);
-  --shadow-lg: 0 22px 50px oklch(0 0 0 / 0.18);
 }
 
 /* Preset 3: Emerald Studio (cool slate & emerald/crimson delta contrast) */
@@ -271,6 +313,7 @@
   --muted: oklch(0.67 0.018 212);
   --border: oklch(0.305 0.02 215);
   --border-strong: oklch(0.42 0.024 215);
+  --border-input: oklch(0.55 0.024 215);
   --primary: oklch(0.73 0.155 162);
   --primary-fg: oklch(0.15 0.025 168);
   --accent: oklch(0.285 0.048 164);
@@ -283,8 +326,6 @@
   --warning-bg: oklch(0.28 0.055 80);
   --focus-ring: oklch(0.75 0.155 162);
   --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.36);
-  --shadow-md: 0 10px 28px oklch(0 0 0 / 0.48);
-  --shadow-lg: 0 22px 54px oklch(0 0 0 / 0.62);
 }
 
 :root[data-theme="emerald-studio"][data-mode="light"] {
@@ -298,6 +339,7 @@
   --muted: oklch(0.45 0.02 215);
   --border: oklch(0.855 0.014 210);
   --border-strong: oklch(0.71 0.018 210);
+  --border-input: oklch(0.56 0.02 210);
   --primary: oklch(0.44 0.125 164);
   --primary-fg: oklch(0.99 0.005 180);
   --accent: oklch(0.915 0.04 164);
@@ -310,8 +352,6 @@
   --warning-bg: oklch(0.94 0.05 82);
   --focus-ring: oklch(0.44 0.125 164);
   --shadow-sm: 0 1px 2px oklch(0.2 0.015 215 / 0.08);
-  --shadow-md: 0 10px 24px oklch(0.2 0.015 215 / 0.12);
-  --shadow-lg: 0 22px 50px oklch(0.2 0.015 215 / 0.2);
 }
 
 /* Optional live accent hue override */
@@ -382,6 +422,25 @@
   ::selection {
     background: color-mix(in srgb, var(--primary) 32%, transparent);
   }
+
+  /* Avoid negative letter-spacing collisions on CJK headings */
+  :lang(zh) :is(h1, h2, h3, .tracking-tight) {
+    letter-spacing: 0;
+  }
+}
+
+/* Unified surface elevation (light hairline ring + lift; dark subtle rim) */
+@layer components {
+  .surface-card {
+    background-color: var(--surface);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
+  }
+
+  .surface-overlay {
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-overlay);
+  }
 }
 
 /* @ui-sdk/react primitive styling via data-slot & state attributes */
@@ -406,11 +465,11 @@
   height: 1.25rem;
   padding: 2px;
   border-radius: 9999px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-input);
   background-color: var(--surface-raised);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
 }
 
 [data-slot="switch"][data-checked] {
@@ -429,7 +488,7 @@
   height: 0.875rem;
   border-radius: 9999px;
   background-color: var(--fg);
-  transition: transform 150ms ease, background-color 150ms ease;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background-color 140ms ease-out;
 }
 
 [data-slot="switch-thumb"][data-checked] {
@@ -438,6 +497,7 @@
 }
 
 [data-slot="segmented-control"] {
+  --seg-inner-radius: max(0px, calc(var(--radius) - 4px));
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -456,11 +516,15 @@
   left: var(--segmented-control-indicator-left, 0);
   width: var(--segmented-control-indicator-width, 0);
   height: var(--segmented-control-indicator-height, 0);
-  border-radius: var(--radius-sm);
+  border-radius: var(--seg-inner-radius);
   background-color: var(--surface-raised);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-sm);
-  transition: top 160ms ease, left 160ms ease, width 160ms ease, height 160ms ease;
+  transition:
+    top 160ms cubic-bezier(0.2, 0, 0, 1),
+    left 160ms cubic-bezier(0.2, 0, 0, 1),
+    width 160ms cubic-bezier(0.2, 0, 0, 1),
+    height 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 [data-slot="segmented-control-indicator"][data-activation-direction="none"],
@@ -480,13 +544,13 @@
   gap: 0.375rem;
   height: calc(var(--control-h) - 4px);
   padding: 0 0.625rem;
-  border-radius: var(--radius-sm);
+  border-radius: var(--seg-inner-radius);
   font-size: 0.8125rem;
   font-weight: 500;
   color: var(--muted);
   cursor: pointer;
   white-space: nowrap;
-  transition: color 140ms ease;
+  transition: color 140ms ease-out;
 }
 
 [data-slot="segmented-control-item"]:hover {
@@ -498,6 +562,7 @@
 }
 
 [data-slot="segmented-control"][data-size="sm"] {
+  --seg-inner-radius: max(0px, calc(var(--radius) - 3px));
   width: auto;
   padding: 2px;
 }
@@ -506,7 +571,7 @@
   height: 1.625rem;
   min-width: 1.625rem;
   padding: 0 0.375rem;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 
 [data-size="sm"] [data-slot="segmented-control-indicator"] {
@@ -523,7 +588,7 @@
   inset: 0;
   background-color: oklch(0 0 0 / 0.56);
   backdrop-filter: blur(2px);
-  transition: opacity 150ms ease;
+  transition: opacity 150ms ease-out;
 }
 
 [data-slot="dialog-backdrop"][data-starting-style],
@@ -540,18 +605,18 @@
   overflow-y: auto;
   height: fit-content;
   padding: 1.25rem;
-  border: 1px solid var(--border-strong);
+  border: 0;
   border-radius: var(--radius-lg);
   background-color: var(--surface-overlay);
   color: var(--fg);
-  box-shadow: var(--shadow-lg);
-  transition: opacity 150ms ease, transform 150ms ease;
+  box-shadow: var(--shadow-overlay);
+  transition: opacity 160ms ease-out, transform 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 [data-slot="dialog-content"][data-starting-style],
 [data-slot="dialog-content"][data-ending-style] {
   opacity: 0;
-  transform: translateY(6px) scale(0.98);
+  transform: translateY(8px) scale(0.98);
 }
 
 .theme-settings [data-slot="segmented-control-item"] {
@@ -687,12 +752,26 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  [data-slot="button"]:active {
+    transform: none !important;
+  }
+}
+
+/* Preserve surface & overlay boundaries in Windows High Contrast / forced-colors */
+@media (forced-colors: active) {
+  .surface-card,
+  .surface-overlay,
+  [data-slot="dialog-content"],
+  .workspace-notice {
+    border: 1px solid CanvasText !important;
+  }
 }
 
 /* PoE2 proportional 8x7 equipment paper doll grid */
 .poe-paper-doll {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(2.1rem, 1fr));
   grid-template-rows: repeat(7, minmax(2.85rem, 1fr));
   gap: 0.4rem;
 }
@@ -707,9 +786,26 @@
 .poe-paper-doll > [data-slot="belt"]       { grid-column: 4 / 6; grid-row: 6 / 7; }
 .poe-paper-doll > [data-slot="boots"]      { grid-column: 6 / 8; grid-row: 6 / 8; }
 
-/* PoE2 ornamental 3-slice item tooltip header & rarity styling */
+/* PoE2 ornamental 3-slice item tooltip header & self-contained dark token scope */
 .poe2-item-card {
+  --bg: #0f1011;
+  --surface: #141516;
+  --surface-raised: #1b1c1e;
+  --fg: #ebe9e2;
+  --fg-subtle: #c8c5bc;
+  --muted: #9899a2;
+  --border: #2c2e34;
+  --border-strong: #3e4048;
+  --primary: #d8b66f;
+  --accent: #27231a;
+  --accent-fg: #f1dfb4;
+  --focus-ring: #d8b66f;
+  --rarity-normal: #c8c8c8;
+  --rarity-magic: #9696ff;
+  --rarity-rare: #e6c86e;
+  --rarity-unique: #e28848;
   background: #0d0e11;
+  color: var(--fg);
   border: 1px solid color-mix(in srgb, var(--rarity-c, #8c8980) 45%, #242529);
   border-radius: var(--radius);
   overflow: hidden;

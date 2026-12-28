@@ -134,7 +134,7 @@ export function PlanReportTable(props: PlanReportTableProps) {
             <div className="text-xs font-medium text-warning">
               {t("plan.incompleteHeading", { count: report.incomplete.length })}
             </div>
-            <p className="text-[11px] text-muted mt-0.5">
+            <p className="text-[0.6875rem] text-muted mt-0.5">
               {t("plan.incompleteNotice")}
             </p>
           </div>

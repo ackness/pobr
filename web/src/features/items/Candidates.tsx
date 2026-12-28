@@ -28,7 +28,7 @@ function Requirements({ current, next }: { current?: ParsedItemMeta; next: Parse
   );
   if (!change.length && !next.levelReq && !current?.levelReq) return null;
   return (
-    <div className="flex flex-wrap gap-x-3 text-muted text-[11px] tabular-nums">
+    <div className="flex flex-wrap gap-x-3 text-muted text-[0.6875rem] tabular-nums">
       {t("trade.requirements")}
       {(next.levelReq || current?.levelReq) && (
         <span>
@@ -163,7 +163,7 @@ export function Candidates({
                     )}
                   </span>
                   {price && (
-                    <span className="text-primary">
+                    <span className="text-primary tabular-nums">
                       {price.amount} {priceLabel}
                     </span>
                   )}

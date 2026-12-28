@@ -216,7 +216,7 @@ export function BuildPage() {
         <div className="flex flex-col gap-6 min-w-0">
           <BuildImport stage={displayStageName(activeStageName)} />
 
-          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3.5">
+          <section className="surface-card p-[var(--space-panel)] flex flex-col gap-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-fg">
@@ -277,7 +277,7 @@ export function BuildPage() {
             {rename?.buildId === activeBuildId && rename.stageId === activeStageId && nameEditor}
           </section>
 
-          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-4">
+          <section className="surface-card p-[var(--space-panel)] flex flex-col gap-4">
             <h2 className="text-sm font-semibold text-fg">
               {t("library.characterHeading")}
             </h2>
@@ -315,7 +315,7 @@ export function BuildPage() {
             </div>
           </section>
 
-          <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3">
+          <section className="surface-card p-[var(--space-panel)] flex flex-col gap-3">
             <h2 className="text-sm font-semibold text-fg">
               {t("library.notesHeading")}
             </h2>
@@ -329,7 +329,7 @@ export function BuildPage() {
           </section>
         </div>
 
-        <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0">
+        <section className="surface-card p-[var(--space-panel)] flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-fg">
               {t("library.savedHeading", { count: builds.length })}
@@ -387,7 +387,7 @@ export function BuildPage() {
                               </Badge>
                             ) : null}
                           </div>
-                          <div className="text-xs text-muted mt-0.5 truncate">
+                          <div className="text-xs text-muted mt-0.5 truncate tabular-nums">
                             {cls ? `${localizeAscendancy(cls, cls)} · ` : ""}
                             Lv.{curStage.build.level}
                             {skillId ? ` · ${localizeSkill(skillId)}` : ""}

@@ -48,10 +48,10 @@ const LEFT_RAIL_MIN = 220;
 const LEFT_RAIL_MAX = 460;
 
 const NOTICE_TONES = {
-  info: "border-border-strong text-fg",
-  positive: "border-positive/40 text-positive",
-  negative: "border-negative/40 text-negative",
-  warning: "border-warning/40 text-warning",
+  info: "text-fg",
+  positive: "text-positive",
+  negative: "text-negative",
+  warning: "text-warning",
 };
 
 const SAVE_ERRORS = {
@@ -220,7 +220,7 @@ function WorkbenchShell() {
         <div
           key={toast.id}
           role={toast.tone === "negative" ? "alert" : "status"}
-          className={`workspace-notice pointer-events-none fixed bottom-4 inset-x-4 sm:left-auto z-50 sm:max-w-sm wrap-anywhere rounded-app border bg-surface-overlay px-3.5 py-2.5 text-xs font-medium shadow-[var(--shadow-md)] ${NOTICE_TONES[toast.tone]}`}
+          className={`workspace-notice surface-overlay pointer-events-none fixed bottom-4 inset-x-4 sm:left-auto z-50 sm:max-w-sm wrap-anywhere bg-surface-overlay px-3.5 py-2.5 text-xs font-medium ${NOTICE_TONES[toast.tone]}`}
         >
           {toast.message}
         </div>

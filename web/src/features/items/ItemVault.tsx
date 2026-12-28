@@ -112,9 +112,9 @@ export function ItemVault({
     }
   };
   return (
-    <section className="rounded-app border border-border bg-surface p-5 flex flex-col gap-3 min-w-0 xl:col-span-2 2xl:col-span-1">
+    <section className="surface-card p-[var(--space-panel)] flex flex-col gap-3 min-w-0 xl:col-span-2 2xl:col-span-1">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-fg">
+        <h2 className="text-sm font-semibold text-fg tabular-nums">
           {t("items.vaultTitle")} ({vault.length})
         </h2>
       </div>
@@ -167,14 +167,14 @@ export function ItemVault({
                 baseId={base?.id}
                 disabled={!preview}
                 side="left"
-                className={`rounded-app-sm border bg-[#0d0f13]/90 p-2.5 flex flex-col gap-2 transition-colors ${RARITY_CARD_BORDER[item.rarity]}`}
+                className={`rounded-app-sm border bg-surface-raised/55 p-2.5 flex flex-col gap-2 transition-colors ${RARITY_CARD_BORDER[item.rarity]}`}
               >
                 <div className="flex items-start gap-2.5">
-                  <div className="relative size-12 shrink-0 rounded-app-sm border border-white/10 bg-[#08090c] flex items-center justify-center overflow-hidden">
+                  <div className="relative size-12 shrink-0 rounded-app-sm border border-border bg-bg flex items-center justify-center overflow-hidden">
                     {itemSprite ? (
                       <ArtSprite manifest={manifest} frame={itemSprite} size={40} />
                     ) : (
-                      <span className="text-[10px] text-muted">
+                      <span className="text-[0.6875rem] text-muted">
                         {localizedBase.slice(0, 2)}
                       </span>
                     )}
@@ -185,7 +185,7 @@ export function ItemVault({
                         }).map((_, ri) => (
                           <span
                             key={ri}
-                            className="size-1.5 rounded-full bg-primary border border-black"
+                            className="size-1.5 rounded-full bg-primary border border-bg"
                           />
                         ))}
                       </span>
@@ -200,13 +200,13 @@ export function ItemVault({
                         >
                           {localizedTitle}
                         </div>
-                        <div className="text-[11px] text-muted truncate mt-0.5 flex items-center gap-1.5">
+                        <div className="text-[0.6875rem] text-muted truncate mt-0.5 flex items-center gap-1.5">
                           <span className="truncate">{localizedBase}</span>
                           {slotLabel ? (
                             <span
-                              className={`shrink-0 px-1 py-px rounded text-[9.5px] border ${
+                              className={`shrink-0 px-1 py-px rounded-app-sm text-[0.6875rem] border ${
                                 binding
-                                  ? "border-primary/50 bg-accent/60 text-primary font-medium"
+                                  ? "border-primary/45 bg-accent text-accent-fg font-medium"
                                   : "border-border bg-surface text-muted"
                               }`}
                             >
@@ -221,9 +221,9 @@ export function ItemVault({
                         disabled={!!binding}
                         onClick={() => deleteVaultItem(item.id)}
                         aria-label={t("library.delete")}
-                        className="text-muted hover:text-negative cursor-pointer shrink-0 p-0.5"
+                        className="text-muted hover:text-negative cursor-pointer disabled:opacity-35 disabled:pointer-events-none shrink-0 p-0.5 transition-colors"
                       >
-                        <Trash2Icon className="size-3.5" />
+                        <Trash2Icon className="size-3.5" aria-hidden="true" />
                       </button>
                     </div>
 
@@ -232,7 +232,7 @@ export function ItemVault({
                         {previewMods.map((line, mi) => (
                           <div
                             key={mi}
-                            className="text-[10.5px] text-[#8ea5ff]/90 truncate leading-snug"
+                            className="text-[0.6875rem] text-[var(--mod-text)] truncate leading-snug"
                           >
                             {line}
                           </div>
@@ -245,14 +245,14 @@ export function ItemVault({
                 {isTryOn && tryOnResult && (
                   <ImpactSummary impact={tryOnResult.impact} omitted={tryOnResult.omitted} />
                 )}
-                <div className="flex items-center justify-end gap-1.5 pt-0.5 border-t border-white/5">
+                <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-border/70">
                   <Button
                     size="sm"
                     variant="ghost"
                     disabled={!!tryOnLoadingId}
                     onClick={() => void handleItem(entry, false)}
                   >
-                    {loadingThis ? <LoaderCircleIcon className="size-3 animate-spin" /> : null}
+                    {loadingThis ? <LoaderCircleIcon className="size-3 motion-safe:animate-spin" aria-hidden="true" /> : null}
                     {isTryOn ? t("items.tryOnStop") : t("items.tryOn")}
                   </Button>
                   <Button

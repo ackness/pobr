@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { HammerIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { craftRanges, formatCraftModLine } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
@@ -49,7 +49,7 @@ export function AffixPicker({ baseId, itemLevel, add }: {
   };
 
   return available ? (
-    <div className="rounded-app-sm border border-primary/30 bg-bg/55 p-3 flex flex-col gap-2.5">
+    <div className="border-t border-border pt-3 flex flex-col gap-2.5">
       <button
         type="button"
         aria-expanded={crafterOpen}
@@ -57,10 +57,10 @@ export function AffixPicker({ baseId, itemLevel, add }: {
         className="w-full flex items-center justify-between text-xs font-semibold text-primary cursor-pointer"
       >
         <span className="flex items-center gap-1.5">
-          <HammerIcon className="size-3.5" />
+          <HammerIcon className="size-3.5" aria-hidden="true" />
           {t("items.crafterTitle")}
         </span>
-        <span className="text-[11px] text-muted font-normal">{filteredCraftMods.length}</span>
+        <span className="text-[0.6875rem] text-muted font-normal tabular-nums">{filteredCraftMods.length}</span>
       </button>
 
       {crafterOpen ? (
@@ -78,7 +78,7 @@ export function AffixPicker({ baseId, itemLevel, add }: {
                 type="button"
                 aria-pressed={craftSide === val}
                 onClick={() => setCraftSide(val)}
-                className={`px-2 py-0.5 rounded-[4px] border text-[11px] cursor-pointer ${
+                className={`px-2 py-1 rounded-app-sm border text-[0.6875rem] cursor-pointer transition-colors ${
                   craftSide === val
                     ? "border-primary bg-accent text-accent-fg font-semibold"
                     : "border-border bg-surface text-muted hover:text-fg"
@@ -88,12 +88,12 @@ export function AffixPicker({ baseId, itemLevel, add }: {
               </button>
             ))}
             <div className="relative flex-1 min-w-[10rem]">
-              <SearchIcon className="size-3 text-muted absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <SearchIcon className="size-3 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
               <Input
                 value={craftQuery}
                 onValueChange={setCraftQuery}
                 placeholder={t("items.crafterSearch")}
-                className="pl-7 !h-7 text-[11px]"
+                className="pl-7 h-7! text-[0.75rem]"
               />
             </div>
           </div>
@@ -108,10 +108,10 @@ export function AffixPicker({ baseId, itemLevel, add }: {
                   aria-pressed={active}
                   type="button"
                   onClick={() => setCraftTag(active ? "" : tag)}
-                  className={`px-1.5 py-0.5 rounded-[3px] text-[10.5px] border cursor-pointer transition-colors ${
+                  className={`px-1.5 py-0.5 rounded-app-sm text-[0.6875rem] border cursor-pointer transition-colors ${
                     active
                       ? "border-primary bg-primary text-primary-fg font-semibold"
-                      : "border-border/80 bg-surface text-muted hover:text-fg"
+                      : "border-border/80 bg-surface-raised/50 text-muted hover:text-fg"
                   }`}
                 >
                   {formatTagLabel(tag, locale)}
@@ -121,7 +121,7 @@ export function AffixPicker({ baseId, itemLevel, add }: {
           </div>
 
           {/* Filtered Slot-Compatible Mod List */}
-          <div className="max-h-40 overflow-y-auto divide-y divide-border/70 rounded-app-sm border border-border bg-surface">
+          <div className="max-h-40 overflow-y-auto divide-y divide-border/70 rounded-app-sm border border-border bg-bg/40">
             {!filteredCraftMods.length && (
               <p role="status" className="p-3 text-xs text-muted">{t("items.noAffixes")}</p>
             )}
@@ -144,23 +144,23 @@ export function AffixPicker({ baseId, itemLevel, add }: {
                     );
                     setRollRatio(0.5);
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs cursor-pointer transition-colors ${
                     selected ? "bg-accent/70 text-accent-fg" : "hover:bg-surface-raised text-fg"
                   }`}
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
                     <span
-                      className={`px-1 py-px rounded-[3px] text-[9.5px] font-semibold shrink-0 border ${
+                      className={`px-1.5 py-px rounded-app-sm text-[0.6875rem] font-semibold shrink-0 border ${
                         mod.side === "P"
-                          ? "text-[#7fb2ff] border-[#4f84d6]/45 bg-[#15243b]/80"
-                          : "text-[#e6be74] border-[#c49646]/45 bg-[#2e2312]/80"
+                          ? "text-[var(--affix-prefix)] border-[var(--affix-prefix-border)] bg-[var(--affix-prefix-bg)]"
+                          : "text-[var(--affix-suffix)] border-[var(--affix-suffix-border)] bg-[var(--affix-suffix-bg)]"
                       }`}
                     >
                       {mod.side === "P" ? t("items.prefix") : t("items.suffix")}
                     </span>
                     <span className="truncate">{preview}</span>
                   </span>
-                  <span className="text-[10px] font-mono text-muted shrink-0">
+                  <span className="text-[0.6875rem] font-mono text-muted tabular-nums shrink-0">
                     T1–T{mod.tiers.length}
                   </span>
                 </button>
@@ -170,7 +170,7 @@ export function AffixPicker({ baseId, itemLevel, add }: {
 
           {/* Selected Mod Tier & Roll Controls */}
           {pickedMod && activeTier ? (
-            <div className="rounded-app-sm border border-primary/40 bg-surface p-2.5 flex flex-col gap-2">
+            <div className="rounded-app-sm bg-surface-raised/65 p-2.5 flex flex-col gap-2">
               <div className="text-xs font-semibold text-fg whitespace-pre-line">
                 {formatCraftModLine(activeTier, rollRatio, locale)}
               </div>
@@ -180,21 +180,22 @@ export function AffixPicker({ baseId, itemLevel, add }: {
                 </span>
               )}
               <div className="flex flex-wrap gap-2 items-center">
-                <select
+                <NativeSelect
+                  size="sm"
                   aria-label={t("items.tier")}
                   value={pickedTierIdx}
-                  onChange={(e) => setPickedTierIdx(Number(e.target.value) || 0)}
-                  className="min-w-0 max-w-full h-7 rounded-app-sm border border-border-strong bg-bg px-2 text-[11px] text-fg outline-none"
+                  onValueChange={(value) => setPickedTierIdx(Number(value) || 0)}
+                  className="bg-bg text-[0.6875rem]"
                 >
                   {pickedMod.tiers.map((tr, idx) => (
                     <option key={idx} value={idx} disabled={tr.ilvl > itemLevel}>
                       T{idx + 1} [{craftRanges(tr)}] ({t("items.ilvl")} {tr.ilvl})
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
 
                 {activeTier.rolls.some(([lo, hi]) => lo !== hi) && (
-                  <label className="flex items-center gap-2 text-[11px] text-muted">
+                  <label className="flex items-center gap-2 text-[0.6875rem] text-muted tabular-nums">
                     <span className="shrink-0">
                       {t("items.crafterRoll")} {Math.round(rollRatio * 100)}%
                     </span>
@@ -217,7 +218,7 @@ export function AffixPicker({ baseId, itemLevel, add }: {
                     disabled={activeTier.ilvl > itemLevel}
                     onClick={handleAddCraftedMod}
                   >
-                    <PlusIcon className="size-3.5" />
+                    <PlusIcon className="size-3.5" aria-hidden="true" />
                     {t("items.crafterAdd")}
                   </Button>
                 </div>

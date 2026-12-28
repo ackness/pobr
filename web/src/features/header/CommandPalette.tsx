@@ -42,7 +42,7 @@ export function CommandPalette({ groups, onAction }: {
       <CommandList className="max-h-[min(22rem,55dvh)] overflow-y-auto overscroll-contain p-2">
         {groups.filter(({ items }) => items.length).map(({ title, items }) => (
           <CommandGroup key={title}>
-            <CommandGroupLabel className="px-2 py-1.5 text-[11px] font-medium text-muted">
+            <CommandGroupLabel className="px-2 py-1.5 text-[0.6875rem] font-medium text-muted">
               {title}
             </CommandGroupLabel>
             {items.map(({ id, label, meta, icon: Icon, run, disabled }) => (
@@ -57,7 +57,7 @@ export function CommandPalette({ groups, onAction }: {
               >
                 {Icon && <Icon className="size-3.5 shrink-0" aria-hidden="true" />}
                 <CommandItemText className="truncate">{label}</CommandItemText>
-                {meta && <span className="ml-auto shrink-0 text-[11px] text-muted font-mono">{meta}</span>}
+                {meta && <span className="ml-auto shrink-0 text-[0.6875rem] text-muted font-mono">{meta}</span>}
               </CommandItem>
             ))}
           </CommandGroup>

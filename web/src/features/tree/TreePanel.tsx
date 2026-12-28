@@ -55,7 +55,7 @@ const cameraActions = [
 const emptyPath: number[] = [];
 
 const toolbar = "absolute inset-x-2 pointer-events-none flex flex-wrap items-center justify-between gap-1 z-10";
-const controls = "pointer-events-auto flex items-center bg-surface/92 backdrop-blur border border-border rounded-app shadow-[var(--shadow-md)]";
+const controls = "surface-overlay pointer-events-auto flex items-center bg-surface/92 backdrop-blur";
 const selectStyle = "cursor-pointer [--control-h:1.75rem]";
 const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:border aria-pressed:border-primary/40 aria-pressed:font-semibold";
 
@@ -124,11 +124,11 @@ export function TreePanel() {
   const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
   const selection = useMemo(() => {
     const attributes = ([
-      ["str", "#ef7a68"],
-      ["dex", "#6bc482"],
-      ["int", "#75b9ef"],
-    ] as const).map(([code, color]) => ({
-      code, color, label: t(`attr.${code}`), short: t(`attr.${code}Short`), count: 0,
+      ["str", "#ef7a68", "var(--color-str)"],
+      ["dex", "#6bc482", "var(--color-dex)"],
+      ["int", "#75b9ef", "var(--color-int)"],
+    ] as const).map(([code, color, cssColor]) => ({
+      code, color, cssColor, label: t(`attr.${code}`), short: t(`attr.${code}Short`), count: 0,
     }));
     const choices = new Map(build.passive_attribute_choices);
     const attributeFor = (id: number) => {
@@ -411,7 +411,7 @@ export function TreePanel() {
                     </svg>
                   ) : null}
                   {label}
-                  {count > 0 ? <span className="font-mono text-[10px] opacity-80">{count}</span> : null}
+                  {count > 0 ? <span className="font-mono text-[0.6875rem] tabular-nums opacity-80">{count}</span> : null}
                 </PlainButton>
               );
             })}
@@ -420,7 +420,7 @@ export function TreePanel() {
               aria-pressed={weaponViewMode !== "shared" && exclusiveOnly}
               title={t("tree.viewExclusiveOnlyHint")}
               onClick={() => setExclusiveOnly((v) => !v)}
-              className="h-7 px-2 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer disabled:opacity-35 aria-pressed:border-[#38bdf8]/60 aria-pressed:bg-[#38bdf8]/15 aria-pressed:text-[#38bdf8] aria-pressed:font-semibold"
+              className="h-7 px-2 rounded-app-sm border border-border text-muted hover:text-fg cursor-pointer disabled:opacity-35 aria-pressed:border-[var(--ws-1-border)] aria-pressed:bg-[var(--ws-1-bg)] aria-pressed:text-[var(--ws-1)] aria-pressed:font-semibold"
             >
               {t("tree.viewExclusiveOnly")}
             </PlainButton>
@@ -448,7 +448,7 @@ export function TreePanel() {
 
         {hover ? (
           <div
-            className="pointer-events-none absolute z-20 w-72 max-w-[calc(100%-1rem)] max-h-[50%] overflow-hidden rounded-app border border-primary/45 bg-surface-overlay/96 backdrop-blur p-3 shadow-[var(--shadow-lg)] space-y-1.5"
+            className="surface-overlay pointer-events-none absolute z-20 w-72 max-w-[calc(100%-1rem)] max-h-[50%] overflow-hidden bg-surface-overlay/96 backdrop-blur p-3 outline outline-1 outline-primary/35 space-y-1.5"
             style={{
               left: `clamp(0.5rem, ${hover.x + 16}px, 100% - 18.5rem)`,
               top: `clamp(0.5rem, ${hover.y - 10}px, 50% - 0.5rem)`,
@@ -465,14 +465,14 @@ export function TreePanel() {
               ) : null}
             </div>
             {hover.node.stats?.length ? (
-              <ul className="p-0 list-none space-y-0.5 text-[11px] text-fg-subtle">
+              <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-fg-subtle">
                 {hover.node.stats.slice(0, 6).map((stat) => (
                   <li key={stat}>{translateMod(stat)}</li>
                 ))}
               </ul>
             ) : null}
             {hoverDelta ? (
-              <div className="pt-1.5 border-t border-border flex flex-wrap gap-2.5 text-[11px] tabular-nums">
+              <div className="pt-1.5 border-t border-border flex flex-wrap gap-2.5 text-[0.6875rem] tabular-nums">
                 {!hoverDelta.complete ? <span className="text-warning">{t("plan.incomplete")}</span> : null}
                 {hoverDelta.deltas.map(({ metric: id, delta }) => (
                   Math.abs(delta) > (id.endsWith("_dps") ? 0.1 : 0.5) ? (
@@ -584,7 +584,7 @@ export function TreePanel() {
               ) : null}
 
               {sidebarTab !== "attr" && issues > 0 ? (
-                <p className="text-[11px] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
+                <p className="text-[0.6875rem] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
                   {t("tree.baselineUnmodeledHint", { count: issues })}
                 </p>
               ) : null}
@@ -645,14 +645,14 @@ export function TreePanel() {
                     <div className="text-xs font-semibold text-fg">
                       {t("tree.attrSummary", { count: attrNodes.size })}
                     </div>
-                    <div className="grid grid-cols-3 gap-1 text-center">
-                      {attributes.map(({ code, label, color, count }) => (
-                        <div key={code} className="flex flex-col gap-1 rounded-app-sm border border-border bg-bg/60 py-2 px-1">
-                          <div className="text-[11px] font-bold" style={{ color }}>{label}</div>
-                          <div className="text-sm font-bold text-fg tabular-nums">{count} (+{count * 5})</div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      {attributes.map(({ code, label, cssColor, count }) => (
+                        <div key={code} className="flex flex-col gap-1 rounded-app-sm bg-surface-raised/60 py-2 px-1.5">
+                          <div className="text-[0.6875rem] font-semibold" style={{ color: cssColor }}>{label}</div>
+                          <div className="text-sm font-semibold text-fg tabular-nums">{count} (+{count * 5})</div>
                           <Button
                             size="sm"
-                            className="mt-auto px-1! text-[10px]! whitespace-normal!"
+                            className="mt-auto px-1.5! text-[0.6875rem]! whitespace-normal! leading-tight"
                             disabled={!attrNodes.size}
                             onClick={() => {
                               const choices = new Map(build.passive_attribute_choices);
@@ -671,7 +671,7 @@ export function TreePanel() {
                         {[...attrNodes].map(([id, selected]) => (
                           <div key={id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
                             <PlainButton onClick={() => focusNode(id)} className="text-muted hover:text-fg truncate cursor-pointer text-left">
-                              {localizePassive(id)} <span className="font-mono text-[10px] opacity-70">#{id}</span>
+                              {localizePassive(id)} <span className="font-mono text-[0.6875rem] opacity-70">#{id}</span>
                             </PlainButton>
                             <div className="flex items-center gap-1 shrink-0">
                               {attributes.map(({ code, short, label }) => (

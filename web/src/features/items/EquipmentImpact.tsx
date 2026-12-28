@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import {
   evaluateEquipment,
@@ -39,7 +40,7 @@ export function ImpactSummary({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] tabular-nums text-fg-subtle">
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[0.6875rem] tabular-nums text-fg-subtle">
       {impactMetrics.map((m) => {
         const value = delta(impact, m);
         if (m === "minion_dps" && !value) return null;
@@ -102,23 +103,24 @@ export function EquipmentImpact({ select }: { select: (slot: PaperSlotId) => voi
     .sort((a, b) => b.value - a.value);
   const max = Math.max(1, ...(ordered ?? []).map((r) => Math.abs(r.value) || 0));
   return (
-    <section className="mt-4 rounded-app border border-border bg-surface p-4 text-xs">
+    <section className="surface-card mt-4 p-[var(--space-panel)] text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold text-fg">{t("items.impact")}</h2>
-        <select
+        <NativeSelect
+          size="sm"
           aria-label={t("items.targetMetric")}
-          className="bg-bg rounded-app-sm border border-border p-1.5"
+          className="bg-bg"
           value={metric}
-          onChange={(e) => setMetric(e.target.value as ImpactMetric)}
+          onValueChange={(value) => setMetric(value as ImpactMetric)}
         >
           {impactMetrics.map((id) => (
             <option key={id} value={id}>
               {t(`metric.${id}`)}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </div>
-      <p className="my-2 text-[11px] text-muted">{t("items.impactHint")}</p>
+      <p className="my-2 text-[0.6875rem] text-muted">{t("items.impactHint")}</p>
       <div aria-live="polite" className="divide-y divide-border">
         {error
           ? t("results.errorTitle")
@@ -131,13 +133,13 @@ export function EquipmentImpact({ select }: { select: (slot: PaperSlotId) => voi
                     type="button"
                     onClick={() => select(slot.id)}
                     key={slot.id}
-                    className="grid w-full grid-cols-[7rem_1fr_5rem] items-center py-2 text-left hover:bg-accent cursor-pointer"
+                    className="grid w-full grid-cols-[minmax(4.5rem,7rem)_1fr_minmax(3.5rem,5rem)] items-center gap-2 py-2 text-left hover:bg-accent/60 rounded-app-sm px-1 -mx-1 cursor-pointer transition-colors"
                   >
-                    <span>
+                    <span className="min-w-0 truncate">
                       {t(slot.labelKey)}
                       {(!impact.before.complete || !impact.after.complete) && " *"}
                     </span>
-                    <span className="bg-bg h-1.5 rounded overflow-hidden">
+                    <span className="bg-bg h-1.5 rounded-full overflow-hidden">
                       <span
                         className={`block h-full ${value > 0 ? "bg-positive" : "bg-negative"}`}
                         style={{ width: `${((Math.abs(value) || 0) / max) * 100}%` }}
