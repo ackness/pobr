@@ -85,7 +85,74 @@ pub(crate) fn mod_slot(base: &BaseItemRecord, slot: S) -> S {
     }
 }
 
+// Like a displayed defence, the header has no affix tags of its own.
+const SPIRIT: &str = "base_spirit";
+
+pub(crate) fn spirit_packet(
+    source: String,
+    slot: S,
+    value: f64,
+    unique: Option<bool>,
+) -> SourcePacket {
+    SourcePacket {
+        instance_id: super::SourceInstanceId(source),
+        domain: SourceDomain::Item {
+            slot,
+            is_local_section: false,
+        },
+        slots: vec![super::global_slot(SPIRIT, value)],
+        provenance: super::Provenance {
+            unique,
+            ..Default::default()
+        },
+    }
+}
+
 impl ResolveCtx<'_> {
+    pub(super) fn resolve_sceptres(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        for &(slot, base) in gear.iter().filter(|(_, b)| b.id.contains("/Sceptres/")) {
+            let belongs = |p: &SourcePacket| {
+                !p.instance_id.is_squire()
+                    && p.provenance.entity_id == base.id
+                    && (p.domain.slot() == slot || p.domain.slot() == mod_slot(base, slot))
+            };
+            let mut shown = self
+                .out
+                .packets
+                .iter()
+                .filter(|p| belongs(p))
+                .flat_map(|p| &p.slots)
+                .filter(|s| s.stat_id == SPIRIT);
+            let valid = match (shown.next(), shown.next()) {
+                (Some(s), None) if s.value >= 0. && s.value.fract() == 0. => true,
+                (None, _) => {
+                    self.unsup.log0(&base.id, SPIRIT, "missing_sceptre_spirit");
+                    false
+                }
+                _ => {
+                    self.unsup.log0(&base.id, SPIRIT, "invalid_sceptre_spirit");
+                    false
+                }
+            };
+            // The displayed value includes local modifiers. The clipboard can
+            // resolve the same wording as a global roll for an off-hand sceptre.
+            self.out.packets.retain_mut(|p| {
+                if !belongs(p) || p.slots.is_empty() {
+                    return true;
+                }
+                p.slots.retain(|s| match s.stat_id.as_str() {
+                    SPIRIT => valid,
+                    "local_spirit" | "local_spirit_+%" | "spirit_+%" => {
+                        self.out.resolved_slots += usize::from(valid);
+                        false
+                    }
+                    _ => true,
+                });
+                !p.slots.is_empty()
+            });
+        }
+    }
+
     pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
         let out = &mut self.out;
         let mut overrides = std::mem::take(&mut out.item_armour_overrides);

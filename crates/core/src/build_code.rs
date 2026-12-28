@@ -65,7 +65,7 @@ struct ItemHeaderInfo {
     unique: Option<bool>,
     def: [f64; 4],
     ward: f64,
-    spirit: f64,
+    spirit: Option<u32>,
     quality: f64,
     corrupted: bool,
     catalyst: String,
@@ -310,6 +310,16 @@ pub(crate) fn import_build_xml(
         let pkt_start = build.packets.len();
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
+        if equipped.is_some_and(|b| b.id.contains("/Sceptres/"))
+            && let Some(spirit) = hdr.spirit
+        {
+            build.packets.push(equipment::spirit_packet(
+                format!("import_item_{id}_spirit"),
+                dslot,
+                f64::from(spirit),
+                hdr.unique,
+            ));
+        }
         let packets = &mut build.packets[pkt_start..];
         if let Some(base) = equipped {
             crate::resolve::attach_item(
@@ -589,8 +599,13 @@ impl<'a> ItemDecodeSink<'a> {
                 LineDecode::Resolved(mut cand) => {
                     if let Some((h, _)) = item {
                         let def = h.socket_class.is_none().then_some(h.def);
-                        cand.slots
-                            .retain(|s| !is_redundant_local_header_stat(&s.stat_id, def, h.spirit));
+                        cand.slots.retain(|s| {
+                            !is_redundant_local_header_stat(
+                                &s.stat_id,
+                                def,
+                                f64::from(h.spirit.unwrap_or_default()),
+                            )
+                        });
                     }
                     if let Some(packet) =
                         self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots)
@@ -1070,7 +1085,7 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Energy Shield" => info.def[2] = parse_val(v),
             "Block Chance" => info.def[3] = parse_val(v),
             "Ward" | "Runic Ward" => info.ward = parse_val(v),
-            "Spirit" => info.spirit = parse_val(v),
+            "Spirit" => info.spirit = v.split_whitespace().next().and_then(|n| n.parse().ok()),
             "Rarity" => {
                 info.unique = match v {
                     "UNIQUE" | "RELIC" => Some(true),

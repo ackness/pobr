@@ -3585,6 +3585,51 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
 }
 
 #[test]
+fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    for (hand, spirit, roll) in [
+        ("Weapon 1", 150., "50% increased Spirit"),
+        ("Weapon 2", 150., "50% increased Spirit"),
+        ("Weapon 2", 0., "100% reduced Spirit"),
+        ("Weapon 1", 100., ""),
+    ] {
+        let sceptre =
+            format!("Rarity: RARE\nTest\nOmen Sceptre\nSpirit: {spirit}\nImplicits: 0\n{roll}");
+        let items = equipped_item(hand, &sceptre);
+        let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+        b.packets.push(passive_pkt(
+            "other",
+            &[("base_spirit", 100.), ("spirit_+%", 20.)],
+        ));
+        let r = eval_pack(&pack, b, &[Spirit]);
+        assert_complete(&r);
+        approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
+    }
+    let items = equipped_item(
+        "Weapon 2",
+        "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit",
+    );
+    let mut b = import_xml(&build_xml(80, "Witch", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    add_stat(&mut b, "other", "base_spirit", 100.);
+    let r = eval_pack(&pack, b.clone(), &[Spirit]);
+    assert_reason(&r, "missing_sceptre_spirit");
+    approx(r.metrics[&Spirit], 100.);
+    let p = &mut b.packets[0];
+    for value in [115., 150.] {
+        p.slots.push(pobr_core::StatSlot {
+            stat_id: "base_spirit".into(),
+            value,
+            is_local: false,
+        });
+    }
+    let r = eval_pack(&pack, b, &[Spirit]);
+    assert_reason(&r, "invalid_sceptre_spirit");
+    approx(r.metrics[&Spirit], 100.);
+}
+
+#[test]
 fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
     let mut b = passive_build(
         "groups",

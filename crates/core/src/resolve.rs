@@ -1496,6 +1496,7 @@ impl<'a> ResolveCtx<'a> {
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
         if !self.out.equipped_bases.is_empty() {
+            self.resolve_sceptres(&gear);
             self.resolve_defences(&gear);
         }
     }

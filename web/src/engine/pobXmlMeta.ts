@@ -128,7 +128,7 @@ const propertyIndex = new Map(DEFENCES.flatMap((labels, i) =>
   labels.split("|").map((label) => [label.toLowerCase(), i] as const),
 ));
 export const PROPERTY_RE = new RegExp(
-  `^(${DEFENCES.join("|")}|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to)[:：]\\s*(.+)$`,
+  `^(${DEFENCES.join("|")}|Spirit|精魂|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to)[:：]\\s*(.+)$`,
   "i",
 );
 
@@ -136,13 +136,15 @@ export const BONDED_PREFIX = /^(?:Bonded:|(?:纽带|羁绊|羈絆)[:：])\s*/i;
 
 export function equipmentRolls(item: ParsedItemMeta) {
   const values: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+  let spirit: number | undefined;
   for (const { label, value } of item.properties ?? []) {
     const i = propertyIndex.get(label.toLowerCase());
     const n = Number.parseFloat(value.replaceAll(",", ""));
+    if (/^(Spirit|精魂)$/i.test(label) && Number.isSafeInteger(n) && n >= 0) spirit = n;
     if (i != null && Number.isFinite(n) && n > 0) values[i] = n;
   }
   const runes = item.runes?.filter((name) => name && name !== "None");
-  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values, runes };
+  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values, runes, spirit };
 }
 
 function parseModTags(raw: string): {

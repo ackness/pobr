@@ -119,6 +119,8 @@ An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, en
 
 The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
 
+On a Sceptre, supply the displayed Spirit as one `base_spirit` stat, even when it is zero. Set the packet's `provenance.entity_id` to the equipped base ID. This value includes local rolls. Keep global Spirit modifiers on their own sources.
+
 Set `scenario.vars.expended_charm_slot` to an equipped charm slot (1–6) to test insufficient charges. A trigger paid with Mana uses `missing_mana_pct` before recovery. Each flask or charm's optional `kill_charges` maps the killing skill ID to the immediate and additional four-second grants from one kill, starting empty.
 
 ### Observed events and minions

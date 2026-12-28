@@ -15,6 +15,8 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   orphan_socket_grants: ["Augments have no equipped base", "增幅物缺少已装备的底材", "增幅物缺少已裝備的基底"],
   unknown_socket_grants: ["Cannot verify socket bonuses", "无法确认插槽加成", "無法確認插槽加成"],
   missing_flask_source: ["Required flask missing", "缺少对应药剂", "缺少對應藥劑"],
+  missing_sceptre_spirit: ["Missing displayed Sceptre Spirit", "缺少权杖上显示的精魂值", "缺少權杖上顯示的精魂值"],
+  invalid_sceptre_spirit: ["Invalid or duplicate Sceptre Spirit", "权杖精魂值无效或重复", "權杖精魂值無效或重複"],
   ambiguous_flask_base: ["Cannot identify a unique flask or charm", "无法确定对应药剂或咒符", "無法確定對應藥劑或護符"],
   missing_control_source: ["No hit can build up this effect", "没有能累积此效果的击中", "沒有能累積此效果的擊中"],
   missing_skill_target: ["No skill to modify", "缺少可应用的技能", "缺少可套用的技能"],

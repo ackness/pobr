@@ -15,7 +15,7 @@ use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
-use crate::resolve::{PktLog, UnsupLog, equipment, global_slot, has_ci};
+use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
 
@@ -629,8 +629,9 @@ pub fn import_wegame_json(
         }
         let mod_slot = base.map_or(slot, |b| equipment::mod_slot(b, slot));
         // The last four values are armour, evasion, energy shield and block in build order.
-        let [quality, spirit, defences @ ..] =
-            prop_nums(item, [6, 25, 16, 17, 18, 15]).map(Option::unwrap_or_default);
+        let props = prop_nums(item, [6, 25, 16, 17, 18, 15]);
+        let [quality, spirit, defences @ ..] = props.map(Option::unwrap_or_default);
+        let sceptre = base.is_some_and(|b| b.id.contains("/Sceptres/"));
         if inv != "Chakra" {
             if let Some(b) = base {
                 build.equipped_bases.push((slot, b.id.clone()));
@@ -642,16 +643,6 @@ pub fn import_wegame_json(
                     0.,
                     quality,
                 );
-                if spirit > 0. {
-                    build.packets.push_src(
-                        format!("wg_spirit:{i}:{inv}"),
-                        SourceDomain::Item {
-                            slot: mod_slot,
-                            is_local_section: false,
-                        },
-                        vec![global_slot("base_spirit", spirit)],
-                    );
-                }
             } else {
                 import.unsupported.log0(
                     format!("wg_base:{i}:{inv}"),
@@ -718,6 +709,14 @@ pub fn import_wegame_json(
             p.provenance.augments = Some(Box::new(crate::Augments::new(runes)));
         }
         if let Some(base) = base {
+            if inv != "Chakra" && (spirit > 0. || sceptre && props[1].is_some()) {
+                build.packets.push(equipment::spirit_packet(
+                    format!("wg_spirit:{i}:{inv}"),
+                    mod_slot,
+                    spirit,
+                    unique,
+                ));
+            }
             crate::resolve::attach_item(
                 &mut build.flask_quality,
                 &mut build.flask_unique,
