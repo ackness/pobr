@@ -121,19 +121,28 @@ pub(super) fn evaluate_survival(
     let buffs = &skills.buffs;
     let mods = &actors.mods;
     snap.settle_stacks(mods);
-    let mut defs = [[0.0_f64; 3]; 6];
+    let [
+        mut body,
+        mut helmet,
+        mut shield,
+        mut focus,
+        mut boots,
+        mut gloves,
+    ] = [[0.; 3]; 6];
     let mut lowest = None;
     for crate::ArmourOverride(s, id, v, ..) in &build.item_armour_overrides {
-        let k = match s {
-            SlotKind::Armour if id.contains("/BodyArmours/") => 0,
-            SlotKind::Armour if id.contains("/Helmets/") => 1,
-            SlotKind::Shield | SlotKind::WeaponOff if id.contains("/Shields/") => 2,
-            SlotKind::WeaponOff if id.contains("/Foci/") || id.contains("/Focii/") => 3,
-            SlotKind::Armour if id.contains("/Boots/") => 4,
-            SlotKind::Armour if id.contains("/Gloves/") => 5,
+        let piece = match s {
+            SlotKind::Armour if id.contains("/BodyArmours/") => &mut body,
+            SlotKind::Armour if id.contains("/Helmets/") => &mut helmet,
+            SlotKind::Shield | SlotKind::WeaponOff if id.contains("/Shields/") => &mut shield,
+            SlotKind::WeaponOff if id.contains("/Foci/") || id.contains("/Focii/") => &mut focus,
+            SlotKind::Armour if id.contains("/Boots/") => &mut boots,
+            SlotKind::Armour if id.contains("/Gloves/") => &mut gloves,
             _ => continue,
         };
-        (0..3).for_each(|i| defs[k][i] += v[i]);
+        for (total, value) in piece.iter_mut().zip(v) {
+            *total += value;
+        }
         snap.equipped_armour += v[0];
         snap.equipped_evasion += v[1];
         let [ev, es] = lowest.get_or_insert([v[1], v[2]]);
@@ -142,22 +151,12 @@ pub(super) fn evaluate_survival(
     }
     // Missing slots don't participate, but an empty loadout grants neither bonus.
     [snap.lowest_item_evasion, snap.lowest_item_es] = lowest.unwrap_or_default();
-    let [b, h, sh, f, bt, gl] = defs;
-    (
-        snap.body_armour,
-        snap.body_evasion,
-        snap.body_es,
-        snap.helmet_armour,
-        snap.helmet_evasion,
-        snap.helmet_es,
-        snap.boots_armour,
-        snap.boots_evasion,
-        snap.boots_es,
-        snap.gloves_armour,
-    ) = (
-        b[0], b[1], b[2], h[0], h[1], h[2], bt[0], bt[1], bt[2], gl[0],
-    );
-    (snap.shield_armour, snap.shield_evasion, snap.focus_es) = (sh[0], sh[1], f[2]);
+    [snap.body_armour, snap.body_evasion, snap.body_es] = body;
+    [snap.helmet_armour, snap.helmet_evasion, snap.helmet_es] = helmet;
+    [snap.boots_armour, snap.boots_evasion, snap.boots_es] = boots;
+    [snap.shield_armour, snap.shield_evasion, _] = shield;
+    snap.focus_es = focus[2];
+    snap.gloves_armour = gloves[0];
 
     let none = TM::NONE;
     if mods
@@ -301,10 +300,10 @@ pub(super) fn evaluate_survival(
     let slot_bonus = |sk, k, idx: usize, s: &StatSnapshot| {
         let v = mods.view(TargetSel::Player, s);
         [
-            (b[idx], TM::BODY_ARMOUR),
-            (h[idx], TM::HELMET),
-            (sh[idx], TM::SHIELD),
-            (f[idx], TM::FOCUS),
+            (body[idx], TM::BODY_ARMOUR),
+            (helmet[idx], TM::HELMET),
+            (shield[idx], TM::SHIELD),
+            (focus[idx], TM::FOCUS),
         ]
         .into_iter()
         .filter(|&(base, _)| base > 0.0)

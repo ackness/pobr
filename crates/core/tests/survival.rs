@@ -69,34 +69,19 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
             .push(ArmourOverride(slot, id.into(), values, 0., 0.));
     };
     equip(&mut b, SlotKind::Armour, body, [400., 200., 100., 0.]);
-    let run = |b| {
-        let r = checked(eval_pack(
-            &pack,
-            b,
-            &[
-                Armour,
-                Evasion,
-                MaxEs,
-                Spirit,
-                ThornsDamage,
-                GuardPool,
-                EsRechargeDelay,
-                MovementSpeed,
-            ],
-        ));
-        approx(r.metrics[&ThornsDamage], 24.);
-        approx(r.metrics[&MaxEs], 120.);
-        approx(r.metrics[&Spirit], 85.);
-        r
-    };
+    // Each row compares the chest alone with the shield and sprinting active.
+    let cases = [
+        (Armour, 600., 744.),
+        (Evasion, 240., 480.),
+        (GuardPool, 40., 52.),
+        (EsRechargeDelay, 3.7, 4.),
+        (MovementSpeed, 96. * 1.05, 93.),
+        (MaxEs, 120., 120.),
+        (ThornsDamage, 24., 24.),
+        (Spirit, 85., 85.),
+    ];
+    let run = |b| checked(eval_pack(&pack, b, &cases.map(|(metric, ..)| metric)));
     let solo = run(b.clone());
-    approx(solo.skill_use["ally_evasion"], 50.);
-    approx(solo.skill_use["ally_armour"], 100.);
-    approx(solo.metrics[&Armour], 600.);
-    approx(solo.metrics[&GuardPool], 40.);
-    approx(solo.metrics[&Evasion], 240.);
-    approx(solo.metrics[&EsRechargeDelay], 3.7);
-    approx(solo.metrics[&MovementSpeed], 96. * 1.05);
     b.packets.push(passive_pkt("separate", &[
         ("allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items", 5.),
         ("allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items", 10.),
@@ -104,13 +89,14 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     activate(&mut b, ConditionKey::Sprinting);
     equip(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
-    approx(held.skill_use["ally_armour"], 156.);
-    approx(held.skill_use["ally_evasion"], 70.);
-    approx(held.metrics[&Armour], 744.);
-    approx(held.metrics[&GuardPool], 52.);
-    approx(held.metrics[&Evasion], 480.);
-    approx(held.metrics[&EsRechargeDelay], 4.);
-    approx(held.metrics[&MovementSpeed], 93.);
+    for (metric, chest, both) in cases {
+        approx(solo.metrics[&metric], chest);
+        approx(held.metrics[&metric], both);
+    }
+    for (key, chest, both) in [("ally_armour", 100., 156.), ("ally_evasion", 50., 70.)] {
+        approx(solo.skill_use[key], chest);
+        approx(held.skill_use[key], both);
+    }
 }
 
 #[test]
