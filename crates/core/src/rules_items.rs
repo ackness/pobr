@@ -860,7 +860,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("chaos_resistance_+_while_using_flask", K::Resist, PERCENT, TM::CHAOS, C::DuringFlask),
         ("elemental_penetration_%_during_flask_effect", K::Penetration, PERCENT, TM::ELEM, C::DuringFlask),
         ("critical_strike_chance_+%_vs_marked_enemies", K::CritChance, INC, TM::NONE, C::EnemyMarked),
-        ("damage_+%_against_enemies_marked_by_you", K::Damage, INC, TM::NONE, C::EnemyMarked),
+        ("damage_+%_against_enemies_marked_by_you", K::HitDamage, INC, TM::NONE, C::EnemyMarked),
         ("life_gained_on_attack_hit_if_crit_recently", K::GainOnHit, FLAT, TM::ATTACK | TM::LIFE, C::CritRecently),
         ("life_gained_on_attack_hit_vs_cursed_enemies", K::GainOnHit, FLAT, TM::ATTACK | TM::LIFE, C::EnemyCursed),
         ("mana_gained_on_attack_hit_vs_cursed_enemies", K::GainOnHit, FLAT, TM::ATTACK | TM::MANA, C::EnemyCursed),
@@ -874,7 +874,9 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("mana_regeneration_rate_+%_while_shocked", K::ManaRegen, INC, TM::NONE, C::WhileShocked),
         ("movement_speed_+%_while_on_burning_chilled_shocked_ground", K::MovementSpeed, INC, TM::NONE, C::OnElementalGround),
         ("critical_strike_damage_+%_against_low_life_monsters", K::CritMult, INC, TM::NONE, C::EnemyLowLife),
-        ("damage_+%_vs_burning_enemies", K::Damage, INC, TM::NONE, C::EnemyIgnited),
+        // Only the unqualified Burning template says "with Hits". The melee line says "Ignited".
+        ("damage_+%_vs_burning_enemies", K::HitDamage, INC, TM::NONE, C::EnemyIgnited),
+        ("melee_damage_+%_vs_burning_enemies", K::Damage, INC, TM::MELEE, C::EnemyIgnited),
         ("damage_+%_if_triggered_skill_recently", K::Damage, INC, TM::NONE, C::TriggeredSkillRecently),
         // The native description requires a mana flask despite the generic ID.
         ("chaos_damage_resistance_%_if_used_flask_in_past_8_seconds", K::Resist, PERCENT, TM::CHAOS, C::Within(V::SecondsSinceManaFlaskUse, 8)),
