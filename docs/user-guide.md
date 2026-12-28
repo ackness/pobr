@@ -78,6 +78,8 @@ Runes and Idols are counted separately from the sockets in your active gear. **W
 
 In **Tree → Jewels**, Prism of Belief follows the named gem when you switch skills. On Mageblood, duplicate Legacies raise the effect of every distinct Legacy. Each grants its bonus once. Each Affinity unlocks one bonus per equipped item with a matching modifier tag. Two matching rolls on one item count once. When the tags are uncertain, Calcs flags the selection and only includes confirmed bonuses. Reimport older builds to recover the gem name and Affinity selections.
 
+In Traditional Chinese, saved jewels from v0.2.0-rc.1 can use older names for the same Affinity. For example, `獲得高階雷霆親和` and `獲得高階雷鳴親和` grant the same selection. The original item text stays in the vault.
+
 Select a radius jewel to see its coverage. Violet circles show equipped ranges. The engine and the tree use the same client radii, including radius upgrades. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.
 
 ## Compare equipment
