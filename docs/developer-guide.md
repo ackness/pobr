@@ -133,6 +133,8 @@ For custom Rust rules, use `FlagId::CannotBuild` with the affected ailment or co
 
 `ModKey::ResourceLoss` replaces `WardDrain`, `ManaDegenPct` and `RageLifeDegenPct`. Tag the resource and normalize the rate to units per second. Use `ModTag::PercentStat` for a percentage of the pool and `ModTag::PerVar` for stacks. Recovery modifiers scale regeneration before losses. A share of the player's base life regeneration references `StatRef::BaseLifeRegen`.
 
+On equipment with decoded rolls, set `Provenance.counts_corrupted_item` once on its first packet. The engine counts active items before applying equipment effects. Use `ScenarioVar::CorruptedItems` only for additional pieces without packets. Old builds with a single total continue to work.
+
 For defence gains, use `BaseLife`, `BaseMana` or `BaseEvasion` on `StatRef`. Energy Shield gained from another pool uses `ModKey::GainedEnergyShield` so it cannot convert again. Ward from body armour uses `ModKey::Ward` with `PerStat` on `BodyArmourAndEvasion` or `BodyEs`, replacing `WardFromBodyDef`.
 
 Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `PercentStat` for armour or evasion contributions. This replaces `DeflectionFromArmour` and `DeflectionFromEvasion`. `DeflectChanceLuck` replaces `FlagId::LuckyDeflect` and accepts either sign. Elemental armour steps use `ArmourAppliesToElem` with `PerStat` on `DeflectChance` or `LowElementalResists`, replacing `ArmourToElemPerLowRes`.

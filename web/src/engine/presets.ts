@@ -374,6 +374,7 @@ export interface DecodedEquipment {
   defences?: [number, number, number, number, number];
   spirit?: number[];
   unique?: boolean;
+  corrupted?: boolean;
   omitted?: number;
 }
 
@@ -395,6 +396,7 @@ export function replaceSlotItem(
     provenance: { entity_id: baseId ?? slot, origin: "authored", raw_text: rawText },
   };
   if (item.unique != null) packet.provenance.unique = item.unique;
+  if (item.corrupted) packet.provenance.counts_corrupted_item = true;
   if (baseId?.includes("/Sceptres/") && item.spirit?.length && !isSquireSlot(slot)) {
     const properties = item.spirit.map((value) => ({ stat_id: "base_spirit", value, is_local: false }));
     packet.slots = slots.concat(properties);

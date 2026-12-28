@@ -715,6 +715,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("fire_and_cold_damage_resistance_%", K::Resist, PERCENT, [TM::FIRE, TM::COLD]),
         ("fire_and_lightning_damage_resistance_%", K::Resist, PERCENT, [TM::FIRE, TM::LIGHTNING]),
         ("cold_and_lightning_damage_resistance_%", K::Resist, PERCENT, [TM::COLD, TM::LIGHTNING]),
+        ("all_resistances_%", K::Resist, PERCENT, [TM::ELEM, TM::CHAOS]),
         ("additional_maximum_all_resistances_%", K::MaxResist, PERCENT, [TM::ELEM, TM::CHAOS]),
         ("immune_to_ignite_and_shock", K::SelfImmunity, FLAT, [TM::IGNITE, TM::SHOCK]),
     ];

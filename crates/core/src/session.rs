@@ -197,12 +197,22 @@ impl Session {
             extra.log0("scenario", "enemy_hit_damage", "invalid_enemy_hit_damage");
         }
         extra.extend(b.import_unsupported.iter().cloned());
-        if self.pack.is_none() && has_unresolved_pack_refs(b) {
-            extra.log0("build", "game_pack", "missing_game_pack");
-            build
-                .to_mut()
+        if self.pack.is_none() {
+            use crate::resolve::equipment;
+            if has_unresolved_pack_refs(b) {
+                extra.log0("build", "game_pack", "missing_game_pack");
+                build
+                    .to_mut()
+                    .packets
+                    .retain(|p| equipment::required_grant(p).is_none());
+            }
+            if build
                 .packets
-                .retain(|p| crate::resolve::equipment::required_grant(p).is_none());
+                .iter()
+                .any(|p| p.provenance.counts_corrupted_item)
+            {
+                equipment::count_corruption(build.to_mut());
+            }
         }
         let skills = self.pack.as_deref().map_or_default(|pack| {
             resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra)

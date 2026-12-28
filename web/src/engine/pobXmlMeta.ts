@@ -146,7 +146,7 @@ export function equipmentRolls(item: ParsedItemMeta) {
     if (i != null && Number.isFinite(n) && n > 0) values[i] = n;
   }
   const runes = item.runes?.filter((name) => name && name !== "None");
-  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values, runes, spirit };
+  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", corrupted: item.corrupted, defences: values, runes, spirit };
 }
 
 function parseModTags(raw: string): {

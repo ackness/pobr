@@ -271,14 +271,10 @@ pub(crate) fn import_build_xml(
         Some("Sapphire") => sapphire = true,
         _ => {}
     };
-    let mut corrupted_items = 0usize;
     for (slot, base_pat, id, position) in equipped_slots {
         let Some((raw, mut hdr)) = get_item(&id, "slot_item", sink.unsupported) else {
             continue;
         };
-        if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm | SlotKind::Jewel) {
-            corrupted_items += 1;
-        }
         let equipped = sink.resolve_base(raw, &hdr, false, format!("slot_base:{id}"));
         if let Some(base) = equipped {
             if !base_matches_pat(base, base_pat) {
@@ -325,6 +321,9 @@ pub(crate) fn import_build_xml(
         let pkt_start = build.packets.len();
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
+        if hdr.corrupted {
+            equipment::record_corruption(&mut build, pkt_start, slot);
+        }
         if equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty() {
             build.packets.push(equipment::spirit_packet(
                 format!("import_item_{id}_spirit"),
@@ -431,13 +430,11 @@ pub(crate) fn import_build_xml(
             build.scenario.conditions.insert(condition);
         }
     }
-    for (key, count) in [
-        (ScenarioVar::CorruptedItems, corrupted_items),
-        (ScenarioVar::GrandSpectrumCount, grand_spectrums),
-    ] {
-        if count > 0 {
-            build.scenario.vars.insert(key, count as f64);
-        }
+    if grand_spectrums > 0 {
+        build
+            .scenario
+            .vars
+            .insert(ScenarioVar::GrandSpectrumCount, grand_spectrums as f64);
     }
 
     if !quest_lines.is_empty() {

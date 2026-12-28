@@ -90,7 +90,7 @@ describe("equipment comparison", () => {
     expect(positions("weapon1")).toEqual(["ring1", "ring2"]);
     expect(positions("ring2")).toEqual(["ring2", "ring1"]);
     const raw =
-      "Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\nItem Level: 80\n--------\nLife\nUnknown";
+      "Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\nItem Level: 80\n--------\nLife\nUnknown\n--------\nCorrupted";
     const parsed = parseEquipmentText("paste", raw);
     expect(parsed.baseName).toBe(ironRing.name);
     const decoded = await decodeEquipment(ctx, "ring1", parsed, ring, "en");
@@ -106,7 +106,7 @@ describe("equipment comparison", () => {
       [60, false],
     ]);
     const { spec } = equipmentProbe(ctx, { slot: "ring2", item });
-    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw, ring: 2 } });
+    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw, ring: 2, counts_corrupted_item: true } });
     expect(spec.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_slot:ring2", value: 1 });
     const controller = new AbortController();
     const late = decodeEquipment(ctx, "ring2", parsed, ring, "en", controller.signal);

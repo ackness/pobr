@@ -164,6 +164,9 @@ pub struct Provenance {
     pub mod_tags: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring: Option<u8>,
+    /// Once per item, like augments. Count it only while the slot contributes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_corrupted_item: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub augments: Option<Box<crate::Augments>>,
     /// Before equipment and tree bonuses. Present only on scaled import previews.

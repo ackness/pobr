@@ -165,7 +165,8 @@ function validPacket(p: SourcePacket) {
   if (source !== undefined && (!isText(source?.entity_id) || !optionalText(source.origin) ||
       (source.ring != null && ![1, 2, 3].includes(source.ring)) ||
       (source.rolls !== undefined && !numbers(source.rolls, p.slots?.length)) ||
-      !optionalBoolean(source.unique) || !optionalText(source.mod_tags) || !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
+      !optionalBoolean(source.unique) || !optionalBoolean(source.counts_corrupted_item) ||
+      !optionalText(source.mod_tags) || !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
   return [p.domain.slot, p.domain.locale, p.domain.effect_id, p.domain.set_id].every(optionalText) &&
     Array.isArray(p.slots) && p.slots.every((slot) => isText(slot?.stat_id) &&
       Number.isFinite(slot.value) && optionalBoolean(slot.is_local));

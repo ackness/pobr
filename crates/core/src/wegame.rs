@@ -16,7 +16,7 @@ use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
-use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
+use crate::rules::{ConditionKey, UnsupportedEntry};
 use crate::types::{SlotKind, SourceDomain, SourcePacket};
 
 pub const MAX_WEGAME_BYTES: usize = 4 * 1024 * 1024;
@@ -589,7 +589,6 @@ pub fn import_wegame_json(
     }
 
     let mut granted_levels = BTreeMap::new();
-    let mut corrupted_items = 0usize;
     for (i, item) in share.equipments.iter().enumerate() {
         let inv = str_field(item, "inventoryId");
         let binding = match weapon_set(inv) {
@@ -629,9 +628,6 @@ pub fn import_wegame_json(
             }
         }
         let utility = matches!(slot, SlotKind::Flask | SlotKind::Charm);
-        if !utility && item["corrupted"] == true {
-            corrupted_items += 1;
-        }
 
         let mut runes = Vec::new();
         for (si, sub) in array_field(item, "socketedItems").iter().enumerate() {
@@ -683,6 +679,9 @@ pub fn import_wegame_json(
         {
             p.provenance.augments = Some(Box::new(crate::Augments::new(runes)));
         }
+        if item["corrupted"] == true {
+            equipment::record_corruption(&mut build, start, slot);
+        }
         if let Some(base) = base {
             if inv != "Chakra" && !spirit.is_empty() {
                 build.packets.push(equipment::spirit_packet(
@@ -698,12 +697,6 @@ pub fn import_wegame_json(
                 .map(|x| (x - 1) as u8);
             equipment::attach_item(&mut build, start, base, quality, charm, unique);
         }
-    }
-    if corrupted_items > 0 {
-        build
-            .scenario
-            .vars
-            .insert(ScenarioVar::CorruptedItems, corrupted_items as f64);
     }
 
     // GetJewels encodes the array either directly or as a JSON string.

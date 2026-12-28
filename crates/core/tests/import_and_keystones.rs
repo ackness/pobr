@@ -2768,25 +2768,34 @@ fn granted_slots_follow_passive_changes_and_survive_export() {
     let Some(data) = imports() else { return };
     let coin = "Prospero's Coin";
     let items = gear_xml(&[
-        ("Ring 3", &life_roll("Ring", "Gold Ring", 20)),
+        (
+            "Ring 3",
+            &format!("{}\nCorrupted", life_roll("Ring", "Gold Ring", 20)),
+        ),
         ("Prospero's Coin 1", &life_roll("One", coin, 7)),
         ("Prospero's Coin 2", &life_roll("Two", coin, 9)),
     ]);
     let xml = build_xml(80, "Shadow", &[EMPTY_TREE, &items]);
     let (b, restored) = data.round_trip(&encode_pob_xml(&xml));
     assert_eq!(restored.meta.unwrap().slot_item_ids.len(), 3);
-    for build in [b, restored.build] {
+    for mut build in [b, restored.build] {
+        let count = "all_resistances_%_per_equipped_corrupted_item";
+        add_stat(&mut build, "count", count, 3.);
         let mut session = data.session(build);
-        let life = |s: &Session| checked(s.eval(&[MaxLife])).metrics[&MaxLife];
-        let base = life(&session);
-        for (patch, bonus) in [
-            (Add { graph_id: 1053 }, 16.),
-            (Add { graph_id: 34785 }, 36.),
-            (Remove { graph_id: 1053 }, 20.),
-            (Remove { graph_id: 34785 }, 0.),
+        let run = |s: &Session| complete_metrics(s.eval(&[MaxLife, FireRes, ChaosRes]));
+        let base = run(&session);
+        for (patch, bonus, resistance) in [
+            (Add { graph_id: 1053 }, 16., 0.),
+            (Add { graph_id: 34785 }, 36., 3.),
+            (Remove { graph_id: 1053 }, 20., 3.),
+            (Remove { graph_id: 34785 }, 0., 0.),
         ] {
             session.apply_patch(&patch);
-            approx(life(&session), base + bonus);
+            let m = run(&session);
+            approx(m[&MaxLife], base[&MaxLife] + bonus);
+            for id in [FireRes, ChaosRes] {
+                approx(m[&id], base[&id] + resistance);
+            }
         }
     }
 }

@@ -191,6 +191,7 @@ pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
         "endurance_charge" => ModTag::per_var(V::EnduranceCharges, div),
         "frenzy_charge" => ModTag::per_var(V::FrenzyCharges, div),
         "sacrificial_flame" => ModTag::per_var(V::SacrificialFlames, div),
+        "equipped_corrupted_item" => ModTag::per_var(V::CorruptedItems, div),
         _ => return None,
     };
     Some((stem, tag))
@@ -363,6 +364,7 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
                 "max_rage_+" | "maximum_rage_+" => "maximum_rage",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
                 "evasion_+%" => "evasion_rating_+%",
+                "maximum_es_+%" => "maximum_energy_shield_+%",
                 "armour_evasion_energy_shield_+%" => "global_armour_evasion_energy_shield_+%",
                 _ => return None,
             })

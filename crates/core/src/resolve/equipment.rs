@@ -4,7 +4,8 @@ use super::{
     UnsupLog,
 };
 use crate::{
-    AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, TagMask, TargetSel, UnitKind,
+    AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, ScenarioVar, TagMask, TargetSel,
+    UnitKind,
 };
 
 pub(crate) const COINS: &str = "/AssassinCoins/";
@@ -16,6 +17,36 @@ pub(crate) fn required_grant(p: &SourcePacket) -> Option<&'static str> {
         S::Jewellery if p.provenance.ring == Some(3) => Some(RING_GRANT),
         S::Jewel if p.provenance.entity_id.contains(COINS) => Some(COIN_GRANT),
         _ => None,
+    }
+}
+
+fn counts_as_gear(slot: S) -> bool {
+    !matches!(slot, S::Flask | S::Charm | S::Jewel | S::Unknown)
+}
+
+pub(crate) fn record_corruption(build: &mut BuildSpec, start: usize, slot: S) {
+    if !counts_as_gear(slot) {
+        return;
+    }
+    if let Some(first) = build.packets.get_mut(start) {
+        first.provenance.counts_corrupted_item = true;
+    } else {
+        // A corrupted base with no decoded rolls still counts.
+        let vars = &mut build.scenario.vars;
+        *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
+    }
+}
+
+pub(crate) fn count_corruption(build: &mut BuildSpec) {
+    let vars = &mut build.scenario.vars;
+    for p in &build.packets {
+        if p.provenance.counts_corrupted_item
+            && counts_as_gear(p.domain.slot())
+            && !p.instance_id.is_squire()
+            && p.provenance.reflection.is_none()
+        {
+            *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
+        }
     }
 }
 

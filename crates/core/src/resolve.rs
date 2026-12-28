@@ -746,6 +746,7 @@ pub(crate) fn resolve_build_with_pack(
     if has_tree_refs(ctx.out) {
         ctx.resolve_passives();
     }
+    equipment::count_corruption(ctx.out);
     for (id, node) in std::mem::take(&mut ctx.out.skill_nodes) {
         let b = &mut ctx.out;
         let allocated = b.allocated_passives.contains(&node);
