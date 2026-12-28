@@ -133,6 +133,16 @@ Full evaluations return optional `skill_use` for the selected action, `flasks` b
 
 Imported equipment can carry the preview’s original values in `provenance.rolls`. Replace the entire packet when editing a roll. The engine rebuilds bonuses and reflected lines after each edit, using `provenance.ring` (1–3) and `provenance.reflection` (modifier and source IDs). Reimport older PoB2 codes to populate these fields. Socketed augment scaling requires the matching pack and a complete set of tagged item lines. The importer accepts either raw or fully scaled values and reports unverified modifiers.
 
+## Recalculation benchmark
+
+The [README comparison](../README.md#speed-and-accuracy) used the same 100 private PoB2 exports in two runs on an Intel Core i9-13900 running Linux x86-64. The two processes stayed open. Both used the same sanitized XML per build. We loaded each build and warmed it up four times before timing 11 round trips. We alternated engine order and took the median per build, then the median across builds.
+
+- PoBR used a release CLI and one `serve --stdio` session per build. We requested Combined DPS, life and fire resistance with `eval`, including the coverage verdict.
+- [PoB2 0.26.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/tree/3d6df1a6600976d50131baa5698e606f31e51db5) used LuaJIT and the headless main calculation pass, `calcs.buildOutput(build, "MAIN")`. We returned the corresponding three metrics over stdio.
+- Startup, imports, file reads and UI rendering were outside the timed interval. The engines perform different work and cover different mechanics. We kept partial results in the sample. This measures warm recalculation latency. It cannot establish an overall DPS accuracy ranking.
+
+For an accuracy check, isolate a rule, compare its native input with the client and change one variable at a time. See the [Archmage example](cli.md#check-an-archmage-quiver).
+
 ## Verify and document changes
 
 Use a separate worktree for each writer. In a fresh clone, enable the tracked hooks with `git -C . config core.hooksPath .githooks`. In a shared clone with different hook layouts, scope the setting to the worktree or use `git -C . -c core.hooksPath=.githooks` on each write. Review staged files and commit messages before pushing. If a sensitive value is found, remove it from the outgoing history and rotate any exposed credential. Never paste the value into a report.
@@ -149,7 +159,7 @@ mise exec -- python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
 git -C . diff --check origin/master...HEAD
 ```
 
-[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives.
+[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives. Use a manual Release from `master` for website deployments, including RCs.
 
 For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 
