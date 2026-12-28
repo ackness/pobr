@@ -1490,14 +1490,13 @@ impl<'a> ResolveCtx<'a> {
             );
             u.log(i, s, v, r);
         };
-        if pack.primary_skill_set(eid).is_some_and(|s| s.is_support) {
+        let owner = pack.primary_skill_set(eid);
+        if owner.is_some_and(|s| s.is_support) {
             return err(u, level, f64::from(level), "support_as_active_skill");
         }
         let set_i = out.skill_set_index;
         let row = if out.skill_parent.is_some() {
-            let cap = pack
-                .primary_skill_set(eid)
-                .map_or(0, |s| s.socket_level_cap);
+            let cap = owner.map_or(0, |s| s.socket_level_cap);
             let copied = if cap == 0 {
                 Some(1)
             } else {
@@ -1527,6 +1526,12 @@ impl<'a> ResolveCtx<'a> {
                 k == "display_fake_attack_hit_poison" || k == "display_fake_attack_hit_gas_poison"
             })
         });
+        // An empty multiplier also encodes a normal 100% attack. Only borrow
+        // weapon damage with a hit type or a real multiplier on the selected row.
+        let non_hit = rec.base_multiplier.unwrap_or(0) == 0
+            && owner.is_some_and(|s| {
+                !has_ci(&s.skill_types, "Attack") && !has_ci(&s.skill_types, "Hit")
+            });
         if spell_max.iter().sum::<f64>() > 0.0 {
             let m = |i| (spell_min[i] + spell_max[i]) * 0.5;
             out.spell_base = Some(crate::calc::SpellSpec {
@@ -1540,7 +1545,7 @@ impl<'a> ResolveCtx<'a> {
                 base_cast_rate: rate_from_ms(rec.cast_time_ms),
                 base_crit_pct: rec.spell_crit_pct(pack),
             });
-        } else if (is_no_dmg_set(selected_set) && !fake_hit_poison)
+        } else if ((non_hit || is_no_dmg_set(selected_set)) && !fake_hit_poison)
             || skill_stat("base_chaos_damage_to_deal_per_minute") > 0.
             || skill_stat("base_decay_to_inflict_per_minute") > 0.
         {
@@ -1560,12 +1565,15 @@ impl<'a> ResolveCtx<'a> {
             };
             match attack.or_else(|| rec.attack_multiplier()) {
                 Some(mult) => out.skill_base_multiplier = Some(mult),
-                None => err(
-                    u,
-                    level,
-                    f64::from(level),
-                    "missing_primary_skill_base_multiplier",
-                ),
+                None => {
+                    out.deals_no_damage = true;
+                    err(
+                        u,
+                        level,
+                        f64::from(level),
+                        "missing_primary_skill_base_multiplier",
+                    );
+                }
             }
             let attack = |slot, min: f64, max: f64| WeaponSpec {
                 slot,
@@ -1631,10 +1639,7 @@ impl<'a> ResolveCtx<'a> {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             let q = bonus.quality(out.skill_quality);
-            if pack
-                .primary_skill_set(eid)
-                .is_some_and(|s| s.projects_buff())
-            {
+            if owner.is_some_and(|s| s.projects_buff()) {
                 out.deals_no_damage = true;
                 out.active_buffs.retain(|(id, _)| id != eid);
                 out.active_buff_qualities.retain(|(id, _)| id != eid);

@@ -2492,16 +2492,29 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
         rs0.metrics[&MainHandAvgHit] * 1.35,
     );
 
-    // 3. Non-hit Chaos Spell DoT (ProfaneRitualPlayer) + Multi-StatSet attack/spell fallback
-    //    (HollowFocusPlayer, BitterDeadPlayer) must all yield non-zero CombinedDps.
-    for (eid, lv) in [
-        ("ProfaneRitualPlayer", 19),
-        ("HollowFocusPlayer", 20),
-        ("BitterDeadPlayer", 20),
+    // A zero native multiplier is shared by non-attacks and ordinary 100% attacks.
+    // Only the latter may borrow the weapon. Explicit secondary rows and DoT survive.
+    for (id, level, hit, dps) in [
+        ("EnduringLegacyReservationPlayer", 18, 0., 0.),
+        ("HydraPlayer", 8, 0., 0.),
+        ("MetaMirageArcherPlayer", 20, 0., 0.),
+        ("SummonBloodboundCourtesanPlayer", 20, 0., 0.),
+        ("TimeFreezePlayer", 20, 0., 0.),
+        ("ExecutePlayer", 20, 100., 100.),
+        ("ProfaneRitualPlayer", 19, 0., 33754. / 60.),
+        ("HollowFocusPlayer", 20, 237., 237.),
+        ("BitterDeadPlayer", 20, 398.5, 398.5 / 0.75),
+        ("TriggeredGasCloudPlayer", 20, 779., 779.),
     ] {
-        let dps = pack_metric(&pack, skill(eid, lv), CombinedDps);
-        assert!(dps > 100.0, "{eid} expected CombinedDps > 100, got {dps}");
+        let mut b = skill(id, level);
+        b.weapons = vec![main_hand(100., 1., 0.)];
+        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps]);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.metrics[&CombinedDps], dps);
     }
+    let missing = hit(skill("SoulforgedArrowsReservationPlayer", 20));
+    assert_reason(&missing, "missing_primary_skill_base_multiplier");
+    approx(missing.metrics[&MainHandAvgHit], 0.);
 }
 
 #[test]
