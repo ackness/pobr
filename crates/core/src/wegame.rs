@@ -17,7 +17,7 @@ use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
-use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
+use crate::types::{SlotKind, SourceDomain, SourcePacket};
 
 pub const MAX_WEGAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -331,24 +331,7 @@ impl<'a> WeGameImport<'a> {
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
-        let decode = |text: &str| -> Result<_, String> {
-            if text.is_ascii() {
-                return self.decoder.decode_block(text, LocaleCode::En, slot);
-            }
-            let mut lines = self.decoder.decode_block(text, LocaleCode::ZhCn, slot)?;
-            // Separators are skipped by the decoder. Retry only its unmatched text.
-            for line in &mut lines {
-                if let LineDecode::Unmatched { raw_line } = line {
-                    let locale = if raw_line.is_ascii() {
-                        LocaleCode::En
-                    } else {
-                        LocaleCode::ZhTw
-                    };
-                    *line = self.decoder.decode_line(raw_line, locale, slot);
-                }
-            }
-            Ok(lines)
-        };
+        let decode = |text: &str| self.decoder.decode_block(text, None, slot);
         let mut to_decode = Vec::new();
         for raw in lines {
             if raw.contains('\n') {

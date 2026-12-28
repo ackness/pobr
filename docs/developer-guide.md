@@ -73,7 +73,7 @@ The [SDK](../packages/sdk/src/index.ts) and WASM share three import methods. Pas
 
 For PoB2, use `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
 
-The [one-shot CLI](cli.md#import-and-calculate) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. You can repeat `--locale-pack`. Each locale must match the game pack. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
+The [one-shot CLI](cli.md#import-and-calculate) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. Repeat `--locale-pack` to add matching Chinese modifier templates. PoB2 and WeGame imports consider all loaded templates for each modifier before resolving ambiguity. Clipboard decoding uses the requested language. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
 
 WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
 
@@ -173,7 +173,7 @@ git -C . diff --check origin/master...HEAD
 
 [The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives. Use a manual Release from `master` for website deployments, including RCs.
 
-For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
+For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. Set `POBR_POB2_SAMPLE_CODE` to a private file outside Git to test import and passive coverage on one real build. This test does not run PoB2. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 
 ```sh
 data="$PWD/web/public/data"

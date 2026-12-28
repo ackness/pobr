@@ -558,11 +558,7 @@ impl<'a> ItemDecodeSink<'a> {
                 .log0(prefix, "clipboard_decoder", "missing_clipboard_decoder");
             return Ok(());
         };
-        let dom = SourceDomain::Clipboard {
-            locale: LocaleCode::En,
-            slot,
-        };
-        let mut rows = dec.decode_rows(text, LocaleCode::En, slot, |i| {
+        let mut rows = dec.decode_rows(text, None, slot, |i| {
             mods.get(i)
                 .is_some_and(|m| m.continues && m.row == mods[i - 1].row + 1)
                 && item.is_none_or(|(_, n)| i != n)
@@ -586,6 +582,10 @@ impl<'a> ItemDecodeSink<'a> {
         for (li, line) in indices.into_iter().zip(lines) {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
+                    let dom = SourceDomain::Clipboard {
+                        locale: cand.source_locale.unwrap_or(LocaleCode::En),
+                        slot,
+                    };
                     if let Some((h, _)) = item {
                         let def = h.socket_class.is_none().then_some(h.def);
                         cand.slots.retain(|s| {
@@ -711,7 +711,7 @@ impl<'a> ItemDecodeSink<'a> {
                                 .map(|r| (false, r))
                         })
                     && let Some(dec) = decoder
-                    && let Ok(mut decoded) = dec.decode_block(rest, LocaleCode::En, SlotKind::Jewel)
+                    && let Ok(mut decoded) = dec.decode_block(rest, None, SlotKind::Jewel)
                     && decoded.len() == 1
                     && let LineDecode::Resolved(cand) = decoded.remove(0)
                 {
@@ -1211,7 +1211,7 @@ fn rejoin_sorted_mod(
         }
     }
     if parts.len() < last - first + 1
-        && let Ok(mut result) = dec.decode_block(&parts.join("\n"), LocaleCode::En, slot)
+        && let Ok(mut result) = dec.decode_block(&parts.join("\n"), None, slot)
         && matches!(result.as_slice(), [LineDecode::Resolved(_)])
     {
         rows[first].1 = result.remove(0);

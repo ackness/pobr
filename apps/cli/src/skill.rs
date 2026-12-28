@@ -56,7 +56,7 @@ Without a pack, this checks the built-in rules only.
 "),
     ("calc", r#"pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life --compact
 pobr calc -b @build.json --metrics max_life,max_mana --csv
-CSV includes complete and counts of unsupported and ambiguous inputs for each metric.
+CSV repeats the evaluation's complete flag and unsupported and ambiguous counts on every row.
 Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
 Inspect coverage_gate.unsupported[].reason. Set missing_scenario_input fields in scenario.
 in_game_random_effect and complex_mechanic exclude unknown rolls and event sequences.
@@ -88,7 +88,8 @@ Use import-code to get a build for calc.
 "),
     ("import-code", "pobr import-code <code|@file|-> [--pack game-pack.json] [--locale-pack locale-en.json]
 pobr import-code @code.txt --compact | pobr calc -b - --json
-Use the same POBR_PACK for both commands. PoB2 item text uses English templates.
+Use the same POBR_PACK for both commands. Keep PoB2 item headers in English.
+Repeat --locale-pack to add zh-CN and zh-TW modifier lines to the built-in English templates.
 BuildSpec JSON includes import_unsupported. Check stderr for unmatched and unsupported counts.
 For summary and metadata, use import_build_code over stdio.
 "),

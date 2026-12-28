@@ -26,7 +26,7 @@ In two local runs across 100 builds, a warm recalculation took a median of **1.0
 
 PoBR models **Archmage on attacks** more accurately in this test. PoB2 0.26.0 left the tested quiver modifier unparsed. PoBR applies the bonus only when an item grants it. In the [Ice Shot example](docs/cli.md#check-an-archmage-quiver), 1,000 maximum mana adds 40% extra lightning damage, raising the average hit from 516 to 722.4.
 
-Coverage varies by build. All 100 benchmark builds had at least one unresolved input. Check the [Coverage Ledger](docs/user-guide.md#read-calculation-coverage) before comparing DPS.
+Coverage varies by build. Check the [Coverage Ledger](docs/user-guide.md#read-calculation-coverage) before comparing DPS.
 
 ## Download the CLI
 

@@ -23,6 +23,9 @@ pub struct DecodeCandidate {
     /// Physical lines consumed by a wrapped modifier. Omitted for a single line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_lines: Option<usize>,
+    /// Origin of a match when importing a block without an explicit language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_locale: Option<LocaleCode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,12 +53,12 @@ struct CompiledTemplate {
     placeholder_indices: Vec<usize>,
 }
 
-type Templates = BTreeMap<usize, Vec<CompiledTemplate>>;
+type Templates = BTreeMap<LocaleCode, Vec<CompiledTemplate>>;
 
-/// Precompiled zero-regex reverse CSD index by locale and native line count.
+/// Precompiled zero-regex reverse CSD index by native line count and locale.
 #[derive(Debug, Clone, Default)]
 pub struct ClipboardDecoder {
-    by_locale: BTreeMap<LocaleCode, Templates>,
+    by_lines: BTreeMap<usize, Templates>,
     skills: BTreeMap<LocaleCode, BTreeMap<String, u16>>,
 }
 
@@ -126,21 +129,20 @@ impl ClipboardDecoder {
         records: &[CsdRecord],
         local_map: &BTreeMap<&str, bool>,
     ) {
-        let entry = self.by_locale.entry(locale).or_default();
-        records
-            .iter()
-            .for_each(|r| compile_csd_record(r, local_map, entry));
+        for record in records {
+            compile_csd_record(record, local_map, locale, &mut self.by_lines);
+        }
     }
 
-    /// Decodes a clipboard text block under strict size/line caps.
+    /// Use a specific language for the clipboard, or all loaded languages for imports.
     pub fn decode_block(
         &self,
         text: &str,
-        locale: LocaleCode,
+        locale: impl Into<Option<LocaleCode>>,
         slot: SlotKind,
     ) -> Result<Vec<LineDecode>, String> {
         Ok(self
-            .decode_rows(text, locale, slot, |_| true)?
+            .decode_rows(text, locale.into(), slot, |_| true)?
             .into_iter()
             .map(|(_, line)| line)
             .collect())
@@ -150,7 +152,7 @@ impl ClipboardDecoder {
     pub(crate) fn decode_rows(
         &self,
         text: &str,
-        locale: LocaleCode,
+        locale: Option<LocaleCode>,
         slot: SlotKind,
         continues: impl Fn(usize) -> bool,
     ) -> Result<Vec<(usize, LineDecode)>, String> {
@@ -172,15 +174,13 @@ impl ClipboardDecoder {
                 continue;
             }
             // Some shorter branches are exact prefixes of the full multi-stat description.
-            let wrapped = self.by_locale.get(&locale).and_then(|groups| {
-                groups.range(2..).rev().find_map(|(&n, templates)| {
-                    let chunk = lines.get(i..i + n)?;
-                    if (i + 1..i + n).any(|j| separator(lines[j]) || !continues(j)) {
-                        return None;
-                    }
-                    let result = self.decode_with(&chunk.join("\n"), locale, slot, templates);
-                    (!matches!(result, LineDecode::Unmatched { .. })).then_some((n, result))
-                })
+            let wrapped = self.by_lines.range(2..).rev().find_map(|(&n, group)| {
+                let chunk = lines.get(i..i + n)?;
+                if (i + 1..i + n).any(|j| separator(lines[j]) || !continues(j)) {
+                    return None;
+                }
+                let result = self.decode_with(&chunk.join("\n"), locale, slot, [group]);
+                (!matches!(result, LineDecode::Unmatched { .. })).then_some((n, result))
             });
             let (n, line) =
                 wrapped.unwrap_or_else(|| (1, self.decode_line(lines[i], locale, slot)));
@@ -190,30 +190,39 @@ impl ClipboardDecoder {
         Ok(rows)
     }
 
-    pub fn decode_line(&self, raw_line: &str, locale: LocaleCode, slot: SlotKind) -> LineDecode {
-        // A clipboard or exporter may have already flattened the description.
-        let all = self
-            .by_locale
-            .get(&locale)
-            .into_iter()
-            .flat_map(|groups| groups.values().flatten());
-        self.decode_with(raw_line, locale, slot, all)
+    pub fn decode_line(
+        &self,
+        raw_line: &str,
+        locale: impl Into<Option<LocaleCode>>,
+        slot: SlotKind,
+    ) -> LineDecode {
+        // A single physical line may already contain a flattened description.
+        self.decode_with(raw_line, locale.into(), slot, self.by_lines.values())
     }
 
     fn decode_with<'a>(
         &self,
         raw_line: &str,
-        locale: LocaleCode,
+        locale: Option<LocaleCode>,
         slot: SlotKind,
-        templates: impl IntoIterator<Item = &'a CompiledTemplate>,
+        groups: impl IntoIterator<Item = &'a Templates>,
     ) -> LineDecode {
         let norm = normalize_text(raw_line);
         let unm = || LineDecode::Unmatched {
             raw_line: raw_line.to_owned(),
         };
-        let skills = self.skills.get(&locale);
+        // Pool candidates before disambiguation so pack load order cannot decide a roll.
+        let language = locale.or_else(|| raw_line.is_ascii().then_some(LocaleCode::En));
+        let templates = groups
+            .into_iter()
+            .flatten()
+            .filter(|&(&lang, _)| language.is_none_or(|l| l == lang))
+            .flat_map(|(&lang, templates)| {
+                let skills = self.skills.get(&lang);
+                templates.iter().map(move |tpl| (lang, skills, tpl))
+            });
         let mut matches = Vec::<DecodeCandidate>::new();
-        for tpl in templates {
+        for (lang, skills, tpl) in templates {
             let Some(vals) = match_template(tpl, &norm, skills) else {
                 continue;
             };
@@ -249,6 +258,7 @@ impl ClipboardDecoder {
                     slots,
                     template: tpl.raw_template.clone(),
                     source_lines: raw_line.contains('\n').then(|| raw_line.lines().count()),
+                    source_locale: locale.is_none().then_some(lang),
                 });
             }
         }
@@ -378,12 +388,14 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         return None;
     }
     let preferred = canonical_stat(&first.stat_ids[0]);
+    let mut exact = candidates.iter().filter(|c| c.stat_ids[0] == preferred);
     if candidates
         .iter()
         .all(|c| canonical_stat(&c.stat_ids[0]) == preferred)
-        && let Some(hit) = candidates.iter().find(|c| c.stat_ids[0] == preferred)
+        && let Some(hit) = exact.next()
     {
-        return Some(hit.clone());
+        // Identical rolls were deduplicated. A second native value is a real conflict.
+        return exact.next().is_none().then(|| hit.clone());
     }
     let (stem, val, local) = (
         canonical_stem(&first.stat_ids[0]),
@@ -411,7 +423,12 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         .cloned()
 }
 
-fn compile_csd_record(rec: &CsdRecord, local_map: &BTreeMap<&str, bool>, out: &mut Templates) {
+fn compile_csd_record(
+    rec: &CsdRecord,
+    local_map: &BTreeMap<&str, bool>,
+    locale: LocaleCode,
+    out: &mut BTreeMap<usize, Templates>,
+) {
     let is_local: Vec<bool> = rec
         .ids
         .iter()
@@ -425,15 +442,19 @@ fn compile_csd_record(rec: &CsdRecord, local_map: &BTreeMap<&str, bool>, out: &m
             && placeholder_indices.iter().all(|&i| i < rec.ids.len())
         {
             let lines = 1 + br.template.matches("\\n").count() + br.template.matches('\n').count();
-            out.entry(lines).or_default().push(CompiledTemplate {
-                ids: rec.ids.clone(),
-                is_local: is_local.clone(),
-                raw_template: br.template.clone(),
-                units: br.units.clone(),
-                conditions: br.conditions.clone(),
-                literals,
-                placeholder_indices,
-            });
+            out.entry(lines)
+                .or_default()
+                .entry(locale)
+                .or_default()
+                .push(CompiledTemplate {
+                    ids: rec.ids.clone(),
+                    is_local: is_local.clone(),
+                    raw_template: br.template.clone(),
+                    units: br.units.clone(),
+                    conditions: br.conditions.clone(),
+                    literals,
+                    placeholder_indices,
+                });
         }
     }
 }

@@ -24,7 +24,7 @@ For a first comparison, leave the imported skill selected and pin the result in 
 
 ### Share a stage or export a game plan
 
-With the local WASM engine, **Copy PoB2 code** shares the current stage including notes, skill groups, equipment text, jewel sockets, passive choices and encounter settings. PoBR stores extra calculation inputs in a `PoBR` XML section. Other tools may discard that section when saving. Use English item text for interoperability with PoB2.
+With the local WASM engine, **Copy PoB2 code** shares the current stage including notes, skill groups, equipment text, jewel sockets, passive choices and encounter settings. PoBR stores extra calculation inputs in a `PoBR` XML section. Other tools may discard that section when saving. PoBR can import English, Simplified Chinese and Traditional Chinese modifiers on the same item. Keep PoB2 item headers and bases in English. Use English modifiers too when sharing with PoB2.
 
 **Export .build** downloads a game plan. The format carries passive and gem IDs, weapon sets and inventory recommendations. The character starts at level 1. Select the class after importing a plan without an ascendancy. Gem level and quality default to 1 and 0 unless a hint such as `Level 18, 12% Quality` specifies them. Equipment suggestions stay in the file and do not contribute stats. Check the export warning for omitted variants, jewels and unsupported gems.
 

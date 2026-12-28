@@ -1,10 +1,11 @@
+use std::assert_matches;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 
 use pobr_core::{
     BuildSpec, ClipboardDecoder, GamePack, LineDecode, LocaleCode, LocalePack, MetricId, Session,
-    SlotKind,
+    SlotKind, SourceDomain,
 };
 
 pub mod common;
@@ -198,14 +199,20 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     assert_eq!(en_slots[0].stat_id, tw_slots[0].stat_id);
     assert_eq!(en_slots[0].value, tw_slots[0].value);
 
+    check_mixed_import(&pack, &en_only, &with_loc);
+
     let ward = [
         ("Lose 50% of current Runic Ward when Effect ends to gain\n200% of that amount as Guard for 10 seconds", LocaleCode::En),
         ("效果结束时，失去当前 50% 的符文结界，\n并获得等同于其 200% 的防卫，持续 10 秒", LocaleCode::ZhCn),
         ("當效果結束時，失去等同於當前符文保護的50%，\n以獲得等同於該數值200%的守護，持續10秒", LocaleCode::ZhTw),
     ].map(|(text, loc)| {
-        let mut rows = with_loc.decode_block(text, loc, SlotKind::Flask).unwrap();
+        let decode = |lang| with_loc.decode_block(text, lang, SlotKind::Flask).unwrap();
+        let mut rows = decode(Some(loc));
         assert_eq!(rows.len(), 1);
-        resolved_slots(rows.remove(0))
+        let slots = resolved_slots(rows.remove(0));
+        assert_matches!(decode(None).as_slice(), [LineDecode::Resolved(c)]
+            if c.source_locale == Some(loc) && c.source_lines == Some(2) && c.slots == slots);
+        slots
     });
     assert_eq!(ward[0], ward[1]);
     assert_eq!(ward[0], ward[2]);
@@ -247,6 +254,62 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     let r2 = session.eval(&[MetricId::CombinedDps]);
     assert_eq!(r1, r2);
     common::assert_complete(&r1);
+}
+
+fn check_mixed_import(pack: &GamePack, en_only: &ClipboardDecoder, with_loc: &ClipboardDecoder) {
+    use LocaleCode::*;
+    let mixed = r#"<PathOfBuilding2><Build level="75" className="Witch"/>
+    <Items><Item id="1">Rarity: RARE
+Mixed
+Iron Ring
+Implicits: 0
++17 to maximum Life
+{tags:life}+50 生命上限
++31最大生命
+Unknown future modifier</Item>
+    <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#;
+    let code = pobr_core::build_export::encode_pob_xml(mixed).unwrap();
+    let import = |dec| pobr_core::import_build_code(&code, Some(pack), Some(dec)).unwrap();
+    assert_eq!(import(en_only).summary.unmatched_item_lines, 3);
+    let imported = import(with_loc);
+    assert_eq!(imported.summary.unmatched_item_lines, 1);
+    let packets = &imported.build.packets;
+    assert_eq!(packets.len(), 3);
+    let expected = [(En, 17.), (ZhCn, 50.), (ZhTw, 31.)];
+    let slot = SlotKind::Jewellery;
+    for (packet, (locale, value)) in packets.iter().zip(expected) {
+        assert_eq!(packet.domain, SourceDomain::Clipboard { locale, slot });
+        assert_eq!(packet.slots[0].stat_id, "base_maximum_life");
+        assert_eq!(packet.slots[0].value, value);
+    }
+    assert_eq!(packets[1].provenance.mod_tags.as_deref(), Some("life"));
+}
+
+#[test]
+fn shared_wording_never_selects_a_stat_or_unit_by_pack_order() {
+    use LocaleCode::*;
+    let cn = locale("POBR_NEXT_LOCALE_CN");
+    let life = cn
+        .csd
+        .iter()
+        .find(|r| r.ids == ["base_maximum_life"])
+        .unwrap();
+    let mut mana = life.clone();
+    mana.ids[0] = "base_maximum_mana".into();
+    let mut scaled = life.clone();
+    scaled.branches[0].units = vec![[10., 0.]];
+    for other in [&mana, &scaled] {
+        let pair = [(ZhCn, life), (ZhTw, other)];
+        for records in [pair, [pair[1], pair[0]]] {
+            let mut decoder = ClipboardDecoder::default();
+            for (lang, r) in records {
+                decoder.add_locale_templates(lang, std::slice::from_ref(r), &Default::default());
+            }
+            let read = |loc| decoder.decode_line("+50 生命上限", loc, SlotKind::Jewellery);
+            assert_matches!(read(None), LineDecode::Ambiguous { candidates, .. } if candidates.len() == 2);
+            assert_matches!(read(Some(ZhCn)), LineDecode::Resolved(c) if c.slots[0].value == 50.);
+        }
+    }
 }
 
 #[test]
