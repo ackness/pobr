@@ -77,8 +77,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
             || !snap.vars.contains_key(&blind_clock) && guaranteed(T::BLIND, seconds)
     };
     // Only Blind inflicted with hits reflects. Enemy expiry never extends it on the player.
-    let reflected =
-        p.flag(F::ReflectBlind, T::BLIND) && blind_on_hit(blind_duration) && !p.immune(T::BLIND);
+    let reflected = p.flag(F::ReflectBlind, T::BLIND) && blind_on_hit(blind_duration);
     for (state, granted) in [
         (
             C::EnemyBlinded,

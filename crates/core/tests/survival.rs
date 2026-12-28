@@ -507,20 +507,28 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
     add_stat(&mut b, "accuracy", "accuracy_rating", 466.);
     add_stat(&mut b, "presence", "enemies_in_presence_are_blinded", 1.);
     // Both ratings lose 30% on reflection. Presence alone lowers only the enemy's.
-    for (age, full, hit, evasion) in [
-        (4., false, 61., 100.),
-        (3.99, false, 50., 70.),
-        (3.99, true, 61., 100.),
+    for (age, full, missing, hit, evasion) in [
+        (4., false, None, 61., 100.),
+        (3.99, false, None, 50., 70.),
+        (3.99, true, None, 61., 100.),
+        (3.99, false, Some(0.), 61., 100.),
+        (3.99, true, Some(1.), 50., 70.),
     ] {
         let mut b = b.clone();
         set_var(&mut b, SecondsSinceBlindingTarget, age);
         if full {
             activate(&mut b, ConditionKey::OnFullLife);
         }
+        if let Some(pct) = missing {
+            set_var(&mut b, pobr_core::ScenarioVar::MissingLifePct, pct);
+        }
         let r = checked(eval_pack(&pack, b, &[MainHandAvgHit, Evasion]));
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&Evasion], evasion);
-        assert_eq!(r.self_effects.contains_key("blind"), full);
+        assert_eq!(
+            r.self_effects.contains_key("blind"),
+            missing.map_or(full, |v| v == 0.)
+        );
     }
 }
 

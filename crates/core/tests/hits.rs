@@ -498,6 +498,32 @@ fn conditional_hit_modifiers_follow_the_target_and_striking_hand() {
 }
 
 #[test]
+fn observed_life_respects_reservation_and_the_inclusive_low_life_boundary() {
+    let mut b = physical_with(
+        100.,
+        "life",
+        &[
+            ("attack_damage_+%_when_on_full_life", 40.),
+            ("attack_damage_+%_when_on_low_life", 60.),
+        ],
+    );
+    assert_hit(b.clone(), 100.);
+    for life in [1000., 1001.] {
+        b.base_life = life;
+        for (missing, hit) in [(0., 140.), (64.99, 100.), (65., 160.), (65.01, 160.)] {
+            set_var(&mut b, ScenarioVar::MissingLifePct, missing);
+            assert_hit(b.clone(), hit);
+        }
+    }
+    b.base_life = 1000.;
+    b.life_reservations.push(50.);
+    for (missing, hit) in [(0., 100.), (29.99, 100.), (30., 160.)] {
+        set_var(&mut b, ScenarioVar::MissingLifePct, missing);
+        assert_hit(b.clone(), hit);
+    }
+}
+
+#[test]
 fn low_life_rerolls_deflection_only_for_average_mitigation() {
     let mut b = BuildSpec {
         base_evasion: 4000.,

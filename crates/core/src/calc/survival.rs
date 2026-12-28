@@ -319,8 +319,15 @@ pub(super) fn evaluate_survival(
         );
     }
     let unreserved = (max_life - reserved).max(0.);
-    let missing = unreserved * snap.var(crate::ScenarioVar::MissingLifePct) / 100.;
-    if unreserved - missing <= max_life * 0.35 {
+    let loss = crate::ScenarioVar::MissingLifePct;
+    let pct = snap.var(loss);
+    let missing = unreserved * pct / 100.;
+    // Missing life is relative to the available pool. Both thresholds use maximum life.
+    let low = unreserved * (100. - pct) <= max_life * 35.;
+    if snap.vars.contains_key(&loss) {
+        snap.set_condition(ConditionKey::OnFullLife, reserved == 0. && pct == 0.);
+        snap.set_condition(ConditionKey::OnLowLife, low);
+    } else if low {
         snap.conditions.insert(ConditionKey::OnLowLife);
     }
 

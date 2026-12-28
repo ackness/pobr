@@ -769,7 +769,12 @@ impl<'a> ModView<'a> {
                 more *= 2.;
             }
         }
-        if self.target == TargetSel::Player && matches!(k, ModKey::Accuracy | ModKey::Evasion) {
+        // Full-life immunity depends on reservation, which settles after enemy effects.
+        if self.target == TargetSel::Player
+            && matches!(k, ModKey::Accuracy | ModKey::Evasion)
+            && self.snap.reflected_blind_penalty > 0.
+            && !self.immune(TagMask::BLIND)
+        {
             more *= 1. - self.snap.reflected_blind_penalty;
         }
         if self.target == TargetSel::Player && k == ModKey::Damage {
