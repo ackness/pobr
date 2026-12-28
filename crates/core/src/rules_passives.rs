@@ -176,7 +176,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("life_recovery_rate_+%", K::RecoveryRate, INC, TM::LIFE),
         ("mana_recovery_rate_+%", K::RecoveryRate, INC, TM::MANA),
         ("energy_shield_gained_on_block", K::BlockRecovery, FLAT, TM::ES),
-        ("gain_guard_equal_to_%_of_damage_blocked_on_block", K::GuardFromBlock, PERCENT, TM::NONE),
         ("flask_recovery_amount_%_to_recover_instantly", K::FlaskInstantPct, PERCENT, TM::FLASK),
         ("gain_arcane_surge_for_8_seconds_after_spending_100%_of_maximum_mana", K::UseThreshold, PERCENT, TM::MANA),
         ("base_life_cost_efficiency_+%", K::CostEfficiency, INC, TM::LIFE),

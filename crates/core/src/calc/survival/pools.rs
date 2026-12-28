@@ -1,39 +1,5 @@
 //! One-hit resource snapshot. The chaos example and the enemy hit are independent.
 
-use crate::calc::StatSnapshot;
-use crate::resolve::UnsupLog;
-use crate::{ConditionKey, CoverageGate, ScenarioVar as V};
-
-/// The current hit cannot provide its own Guard. Only a prior block can protect it.
-pub(super) fn guard_from_block(snap: &mut StatSnapshot, pct: f64, gate: &mut CoverageGate) -> f64 {
-    if pct <= 0. {
-        return 0.;
-    }
-    let active = snap.has_cond(ConditionKey::BlockedRecently);
-    snap.skill_use.insert("guard_per_100_blocked".into(), pct);
-    let damage = snap.vars.get(&V::DamageBlocked).copied();
-    if damage.is_some_and(|n| !n.is_finite() || n < 0.)
-        || snap
-            .vars
-            .get(&V::SecondsSinceBlock)
-            .is_some_and(|n| !n.is_finite() || *n < 0.)
-    {
-        gate.unsupported
-            .log0("scenario", "damage_blocked", "invalid_event_input");
-        return 0.;
-    }
-    let Some(blocked) = damage else {
-        if active {
-            gate.unsupported
-                .log0("scenario", "damage_blocked", V::DamageBlocked.missing());
-        }
-        return 0.;
-    };
-    let guard = blocked * pct / 100.;
-    snap.skill_use.insert("guard_on_block".into(), guard);
-    if active { guard } else { 0. }
-}
-
 pub(super) struct HitPools {
     pub life: f64,
     pub ward: f64,

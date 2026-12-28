@@ -470,9 +470,7 @@ pub enum ScenarioVar {
     HitsDealtRecently,
     EnemyBleedAge,
     BlocksLastTenSeconds,
-    DamageBlocked,
     IncomingCritBonus,
-    SecondsSinceBlock,
     SecondsSinceEnemyEnteredPresence,
     SecondsSinceEnemyLeftPresence,
     SecondsSincePowerChargeGained,
@@ -520,7 +518,6 @@ pub enum ScenarioVar {
     SecondsSinceLightningInfusion,
     SecondsSinceRunicInflux,
     SecondsSinceShieldWallPlaced,
-    SecondsSinceRaisedShieldBlock,
     ShieldWallSegmentDamage,
     MetresMovedDuringSkill,
     NormalKillsDuringSkill,
@@ -539,7 +536,6 @@ pub enum ScenarioVar {
     MissingCompanionLifePct,
     SecondsSinceLowLifeRecovery,
     MissingEnergyShieldPct,
-    BarkskinEsLost,
     SelfCurses,
 }
 
@@ -1032,7 +1028,6 @@ pub enum ModKey {
     CharmSpiritDuration,
     GroundIgniteLifePct,
     GuardPool,
-    GuardFromBlock,
     MaxCharges,
     Charge(Charge),
     ChargeRetention,

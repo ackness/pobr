@@ -282,18 +282,7 @@ impl SkillUse {
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
             Action::RaiseShield([ms, threshold, delay, ..]) => {
-                let window = ms / 1000.;
-                put("shield_bash_window_seconds", window);
-                if let Some(&age) = s
-                    .vars
-                    .get(&V::SecondsSinceRaisedShieldBlock)
-                    .filter(|&&v| v >= 0.)
-                {
-                    put(
-                        "shield_bash_window_remaining_seconds",
-                        (window - age).max(0.),
-                    );
-                }
+                put("shield_bash_window_seconds", ms / 1000.);
                 // Raising the shield trades evasion for avoidance of Heavy Stun buildup.
                 if let Some(chance) = survival.evade_chance {
                     put("raised_heavy_stun_avoidance_pct", chance);

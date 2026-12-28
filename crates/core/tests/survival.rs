@@ -104,35 +104,57 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
 }
 
 #[test]
-fn blocked_damage_grants_guard_only_to_later_hits_for_four_seconds() {
-    use pobr_core::ScenarioVar::{DamageBlocked, SecondsSinceBlock, SecondsSinceRaisedShieldBlock};
+fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
+    use pobr_core::{ArmourOverride, ScenarioVar as V, SlotKind};
     let Some(pack) = load_pack() else { return };
+    let id = "BarkskinPlayer";
+    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
     let mut b = BuildSpec {
+        base_armour: 100.,
+        base_es: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Armour, body.into())],
+        item_armour_overrides: vec![ArmourOverride(
+            SlotKind::Armour,
+            body.into(),
+            [400., 0., 0., 0.],
+            0.,
+            0.,
+        )],
         allocated_passives: vec![60095],
-        ..Default::default()
+        active_buffs: vec![common::level_20(id)],
+        ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
     };
+    link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
     b.scenario.enemy_hit_damage = Some([600., 0., 0., 0., 0.]);
-    b.scenario.incoming_chaos_hit = 300.;
-    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[GuardPool, PhysMaxHit, ChaosLifeTaken]);
-    let preview = checked(run(&b));
-    approx(preview.skill_use["guard_per_100_blocked"], 25.);
-    approx(preview.metrics[&PhysMaxHit], 1000.);
-    assert!(!preview.skill_use.contains_key("guard_on_block"));
+    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, GuardPool]);
+    let before = run(&b);
+    assert_eq!(before.coverage_gate.unsupported.len(), 2);
+    assert!(
+        before
+            .coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| u.reason == "complex_mechanic")
+    );
+    approx(before.metrics[&Armour], 750.);
+    approx(before.metrics[&GuardPool], 0.);
+    approx(before.buff_stats[id]["duration_seconds"], 8.1);
+    // Neither current missing ES nor having blocked recently proves a previous loss amount.
     activate(&mut b, ConditionKey::BlockedRecently);
-    assert_reason(&run(&b), "missing_scenario_input:damage_blocked");
-    set_var(&mut b, DamageBlocked, 800.);
-    approx(run(&b).metrics[&GuardPool], 200.);
-    for (time, guard) in [(0., 200.), (3.99, 200.), (4., 0.)] {
-        set_var(&mut b, SecondsSinceBlock, time);
-        let r = checked(run(&b));
-        approx(r.skill_use["guard_on_block"], 200.);
-        approx(r.metrics[&GuardPool], guard);
-        approx(r.metrics[&PhysMaxHit], 1000. + guard);
-        approx(r.metrics[&ChaosLifeTaken], 300. - guard);
-    }
-    b.scenario.conditions.clear();
-    b.scenario.vars.remove(&SecondsSinceBlock);
-    set_var(&mut b, SecondsSinceRaisedShieldBlock, 1.);
+    set_var(&mut b, V::MissingEnergyShieldPct, 50.);
+    b.active_buff_qualities.push(common::level_20(id));
+    let after = run(&b);
+    assert_eq!(after.metrics, before.metrics);
+    assert_reason(&after, "complex_mechanic");
+    assert!(!after.buff_stats[id].contains_key("armour_gained"));
+}
+
+#[test]
+fn the_strongest_guard_only_protects_while_active() {
+    let mut b = BuildSpec::default();
+    b.scenario.enemy_hit_damage = Some([600., 0., 0., 0., 0.]);
+    let run = |b: &BuildSpec| checked(eval_build(b.clone(), &[GuardPool, PhysMaxHit]));
     b.packets.push(passive_pkt(
         "stun",
         &[
@@ -143,13 +165,9 @@ fn blocked_damage_grants_guard_only_to_later_hits_for_four_seconds() {
     activate(&mut b, ConditionKey::HeavyStunnedEnemyRecently);
     let pending = run(&b);
     approx(pending.metrics[&GuardPool], 300.);
-    approx(pending.metrics[&PhysMaxHit], 1200.);
+    approx(pending.metrics[&PhysMaxHit], 1000.);
     activate(&mut b, ConditionKey::GuardActive);
     approx(run(&b).metrics[&PhysMaxHit], 1300.);
-    set_var(&mut b, DamageBlocked, 0.);
-    assert_complete(&run(&b));
-    set_var(&mut b, DamageBlocked, -1.);
-    assert_reason(&run(&b), "invalid_event_input");
 }
 
 #[test]
@@ -271,55 +289,6 @@ fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
     assert!(!r.skill_use.contains_key("max_nightguard"));
     approx(r.metrics[&Spirit], 0.);
     approx(r.metrics[&PhysMaxHit], 1000.);
-}
-
-#[test]
-fn barkskin_caps_active_hit_losses_before_character_armour_modifiers() {
-    use pobr_core::{ArmourOverride, ScenarioVar as V, SlotKind};
-    let Some(pack) = load_pack() else { return };
-    let body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
-    let id = "BarkskinPlayer";
-    let mut b = passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)]);
-    b.base_armour = 100.;
-    b.base_es = 1000.;
-    b.skip_base_implicits = true;
-    b.equipped_bases.push((SlotKind::Armour, body.into()));
-    b.item_armour_overrides.push(ArmourOverride(
-        SlotKind::Armour,
-        body.into(),
-        [400., 0., 0., 0.],
-        0.,
-        0.,
-    ));
-    b.active_buffs.push((id.into(), 20));
-    link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
-    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, PhysMaxHit]);
-    let missing = run(&b);
-    assert_reason(&missing, "missing_scenario_input:barkskin_es_lost");
-    approx(missing.metrics[&Armour], 750.);
-    approx(missing.buff_stats[id]["duration_seconds"], 8.1);
-    approx(missing.buff_stats[id]["armour_limit"], 400.);
-    set_var(&mut b, V::MissingEnergyShieldPct, 50.);
-    for (loss, added) in [(0., 0.), (200., 124.), (1000., 400.)] {
-        set_var(&mut b, V::BarkskinEsLost, loss);
-        let r = checked(run(&b));
-        approx(r.buff_stats[id]["armour_gained"], added);
-        approx(r.metrics[&Armour], (500. + added) * 1.5);
-        assert_eq!(
-            r.metrics[&PhysMaxHit] > missing.metrics[&PhysMaxHit],
-            added > 0.
-        );
-    }
-    set_var(&mut b, V::BarkskinEsLost, -1.);
-    assert_reason(&run(&b), "invalid_event_input");
-    b.active_buff_qualities.push((id.into(), 20));
-    set_var(&mut b, V::BarkskinEsLost, 100.);
-    let quality = checked(run(&b));
-    approx(quality.buff_stats[id]["armour_gained"], 77.);
-    b.equipped_bases.clear();
-    b.item_armour_overrides.clear();
-    let none = checked(run(&b));
-    approx(none.metrics[&Armour], 150.);
 }
 
 #[test]

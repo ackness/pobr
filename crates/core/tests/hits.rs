@@ -1851,15 +1851,8 @@ fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
     approx(base.metrics[&MeleeRange], 14.);
     approx(base.metrics[&StunBuildup], 700.);
     assert!(!row.contains_key("shield_bash_window_remaining_seconds"));
-    for (time, remaining) in [(0., 1.), (0.25, 0.75), (1., 0.)] {
-        set_var(&mut b, ScenarioVar::SecondsSinceRaisedShieldBlock, time);
-        let r = run(b.clone());
-        approx(
-            r.skill_use["shield_bash_window_remaining_seconds"],
-            remaining,
-        );
-        assert_eq!(r.metrics, base.metrics);
-    }
+    activate(&mut b, ConditionKey::BlockedRecently);
+    assert_eq!(run(b.clone()).metrics, base.metrics);
     add_stat(&mut b, "no_stun", "cannot_stun", 1.);
     approx(run(b).skill_use["shield_bash_light_stun_pct"], 0.);
 }

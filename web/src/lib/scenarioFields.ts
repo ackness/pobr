@@ -194,7 +194,6 @@ const variables = {
     "盾墙破碎时已存在（秒）",
     "盾牆破碎時已存在（秒）",
   ],
-  seconds_since_raised_shield_block: ["Seconds since blocking with Raise Shield", "架盾格挡后经过的秒数", "舉盾格擋後經過的秒數"],
   shield_wall_segment_damage: [
     "Damage taken by one wall segment",
     "单段盾墙已承受伤害",
@@ -260,9 +259,7 @@ const variables = {
   hits_dealt_recently: ["Hits dealt in the last 4 s", "过去 4 秒内的击中次数", "過去 4 秒內的擊中次數"],
   enemy_bleed_age: ["Age of existing bleed (s)", "敌人已有流血的经过时间（秒）", "敵人現有流血的經過時間（秒）"],
   blocks_last_ten_seconds: ["Blocks in the last 10 s", "过去 10 秒格挡次数", "過去 10 秒格擋次數"],
-  damage_blocked: ["Damage prevented by the last block", "上次格挡阻止的伤害", "上次格擋阻止的傷害", observed],
   incoming_crit_bonus: ["Incoming critical damage bonus (%, blank for a normal hit)", "受到的暴击伤害加成（%，普通击中留空）", "受到的暴擊傷害加成（%，一般擊中留空）", observed],
-  seconds_since_block: ["Seconds since last block", "距上次格挡的秒数", "距上次格擋的秒數"],
   seconds_since_enemy_entered_presence: [
     "Since enemy entered your presence (s)",
     "敌人进入存在范围后（秒）",
@@ -427,7 +424,6 @@ const variables = {
   ],
   missing_mana_pct: ["Missing mana (%)", "已损失魔力 (%)", "已損失魔力 (%)", observed],
   missing_energy_shield_pct: ["Missing energy shield (%)", "已损失能量护盾（%）", "已損失能量護盾（%）"],
-  barkskin_es_lost: ["Energy Shield lost to enemy hits within Barkskin duration", "树肤术持续时间内因敌人击中损失的能量护盾", "木質外膚持續時間內因敵人擊中而損失的能量護盾", observed],
   seconds_since_runic_influx: [
     "Since Runic Influx began (s)",
     "符文涌流已持续（秒）",

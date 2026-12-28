@@ -160,7 +160,7 @@ Shapeshifting skills activate **Currently shapeshifted**. Select **Changed to an
 
 Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. A bonus based on Item Armour uses equipped items before character modifiers. A bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Debuffs on you**.
 
-For **Raise Shield**, enter seconds since blocking with the raised shield to see the remaining Shield Bash window. The skill breakdown shows its Light Stun threshold and the chance to avoid Heavy Stun buildup while raised. These figures describe a blockable hit during that action. They do not assume permanent blocking in the character’s defences. Lightning Arrow uses the nearby secondary enemy count to show how many extra targets it can reach without adding those hits to single-target DPS.
+For **Raise Shield**, the Shield Bash window is the full duration after a qualifying block. The skill breakdown shows its Light Stun threshold and the chance to avoid Heavy Stun buildup while raised. These figures describe a blockable hit during that action. They do not assume permanent blocking in the character’s defences. Lightning Arrow uses the nearby secondary enemy count to show how many extra targets it can reach without adding those hits to single-target DPS.
 
 **Ancestral Boost** describes the selected use. A blank timer means the linked support is ready. Set seconds since the last boost to model a use during its interval. Count prior self-used Slams for every-second-use effects. Enter time since a rare or unique heavy stun only for the next attack. For Ancestral Advantage, enter time since the last qualifying consumption of Parried only on the next Strike or Slam. Sources do not stack. Strike echoes are listed separately because they can land on other targets. The DPS estimate uses the selected state throughout.
 
@@ -184,9 +184,7 @@ For a spell buff, enter the observed state in **Config**. Clearing its field rem
 
 ### Survival and recovery
 
-For **Barkskin**, check its duration in **Calcs**. Enter the total Energy Shield lost to enemy hits during that interval, including losses you have since recovered. Enter 0 if no hits qualify. The skill grants up to the Armour on your equipped armour items before character modifiers apply.
-
-For **Righteous Bastion**, enter the damage prevented by one prior block and the seconds since that block, or tick **Blocked Recently** if it was less than four seconds ago. The grant protects subsequent hits. The enemy hit entered for EHP cannot grant its own Guard. The single-hit estimate uses the strongest active Guard and assumes no intervening damage.
+**Barkskin** and **Righteous Bastion** depend on previous damage and its timing. These effects appear under **Complex to model**. Current missing Energy Shield and **Blocked Recently** cannot establish the amounts. Active Guard from other sources still applies to the hit.
 
 For **Pain Attunement**, enter the time since an enemy hit you while you were on Low Life. Its eight-second damage bonus persists after you recover. The enemy’s critical damage bonus is always 50% higher, even before the first hit.
 

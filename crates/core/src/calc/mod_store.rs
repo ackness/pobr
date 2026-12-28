@@ -85,7 +85,6 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     use {ConditionKey as C, ScenarioVar as V};
     &[
         (V::SecondsSinceCrit, C::CritRecently),
-        (V::SecondsSinceBlock, C::BlockedRecently),
         (V::SecondsSinceKill, C::KilledRecently),
         (V::SecondsSinceHitTaken, C::BeenHitRecently),
         (V::SecondsSinceCorpseConsumed, C::ConsumedCorpseRecently),
@@ -325,7 +324,6 @@ impl StatSnapshot {
                 ]
                 .into_iter()
                 .any(active),
-                V::SecondsSinceBlock => active(V::SecondsSinceRaisedShieldBlock),
                 V::SecondsSinceHitTaken => {
                     active(V::SecondsSinceEnemyHitYou) || active(V::SecondsSinceEnemyHitOnLowLife)
                 }
