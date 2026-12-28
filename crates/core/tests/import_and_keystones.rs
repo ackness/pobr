@@ -6,10 +6,10 @@ use MetricId::*;
 use common::{
     activate, add_stat, approx, approx_eps, assert_complete, assert_reason, assert_rejected,
     assert_rejected_stat, assert_values, checked, complete_metrics, eval_build, eval_pack,
-    item_pkt, level_20, link_buff, link_main_support, main_hand, nonlocal_pkt, passive_build,
-    passive_pkt, physical, set_var, skill, skill_pkt, spell,
+    item_pkt, level_20, link_buff, link_main_support, load_pack, main_hand, nonlocal_pkt,
+    passive_build, passive_pkt, physical, set_var, skill, skill_pkt, spell,
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use pobr_core::{
     BuildDocument, BuildPatch, BuildSpec, ClipboardDecoder, ConditionKey, EvalReport, GamePack,
@@ -22,30 +22,8 @@ fn encode_pob_xml(xml: &str) -> String {
 }
 
 #[track_caller]
-fn import_xml(xml: &str, pack: &GamePack, decoder: &ClipboardDecoder) -> ImportedBuild {
-    import_build_code(&encode_pob_xml(xml), Some(pack), Some(decoder)).unwrap()
-}
-
-#[track_caller]
 fn import_without_pack(xml: &str) -> ImportedBuild {
     import_build_code(&encode_pob_xml(xml), None, None).unwrap()
-}
-
-#[track_caller]
-fn round_trip(
-    code: &str,
-    pack: &GamePack,
-    decoder: &ClipboardDecoder,
-) -> (BuildSpec, ImportedBuild) {
-    let import = |code: &str| import_build_code(code, Some(pack), Some(decoder)).unwrap();
-    let input = import(code);
-    let build = input.build;
-    let document = BuildDocument {
-        build: build.clone(),
-        meta: input.meta.unwrap(),
-    };
-    let exported = export_build_code(document, pack, None, decoder).unwrap();
-    (build, import(&exported))
 }
 
 fn has_import_issue(build: &BuildSpec, reason: &str) -> bool {
@@ -61,11 +39,62 @@ fn assert_no_unsupported_stat(report: &EvalReport, stat_id: &str) {
     );
 }
 
-fn load_pack() -> Option<(Arc<GamePack>, Arc<ClipboardDecoder>)> {
-    static DECODER: std::sync::OnceLock<Arc<ClipboardDecoder>> = std::sync::OnceLock::new();
-    let pack = common::load_pack()?;
-    let decoder = DECODER.get_or_init(|| Arc::new(ClipboardDecoder::from_pack(&pack)));
-    Some((pack, decoder.clone()))
+struct Imports {
+    pack: Arc<GamePack>,
+    decoder: ClipboardDecoder,
+}
+
+fn imports() -> Option<&'static Imports> {
+    static DATA: LazyLock<Option<Imports>> = LazyLock::new(|| {
+        let pack = load_pack()?;
+        let decoder = ClipboardDecoder::from_pack(&pack);
+        Some(Imports { pack, decoder })
+    });
+    DATA.as_ref()
+}
+
+impl Imports {
+    #[track_caller]
+    fn code(&self, code: &str) -> ImportedBuild {
+        import_build_code(code, Some(&self.pack), Some(&self.decoder)).unwrap()
+    }
+
+    #[track_caller]
+    fn xml(&self, xml: &str) -> ImportedBuild {
+        self.code(&encode_pob_xml(xml))
+    }
+
+    #[track_caller]
+    fn gear(&self, items: &[(&str, &str)]) -> BuildSpec {
+        self.xml(&build_xml(80, "Witch", &[EMPTY_TREE, &gear_xml(items)]))
+            .build
+    }
+
+    #[track_caller]
+    fn export(&self, document: BuildDocument) -> String {
+        export_build_code(document, &self.pack, None, &self.decoder).unwrap()
+    }
+
+    #[track_caller]
+    fn round_trip(&self, code: &str) -> (BuildSpec, ImportedBuild) {
+        let input = self.code(code);
+        let document = BuildDocument {
+            build: input.build.clone(),
+            meta: input.meta.unwrap(),
+        };
+        let exported = self.export(document);
+        (input.build, self.code(&exported))
+    }
+
+    #[track_caller]
+    fn session(&self, build: BuildSpec) -> Session {
+        Session::open_with_pack(build, self.pack.clone()).unwrap()
+    }
+
+    #[track_caller]
+    fn eval(&self, build: BuildSpec, metrics: &[MetricId]) -> EvalReport {
+        self.session(build).eval(metrics)
+    }
 }
 
 fn lightning_bolt<const N: usize>(buffs: [&str; N]) -> BuildSpec {
@@ -182,9 +211,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
 
 #[test]
 fn import_respects_active_sets_no_double_implicit_and_unequip_unallocate_cleanup() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let id = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSwordVerisium3c";
     let import = |key| {
         let header = format!("Base Type Id: {key}");
@@ -194,7 +221,7 @@ fn import_respects_active_sets_no_double_implicit_and_unequip_unallocate_cleanup
             &[],
         );
         let gear = equipped_item("Weapon 1", &roll);
-        import_xml(&build_xml(90, "Warrior", &[&gear]), &pack, &dec).build
+        data.xml(&build_xml(90, "Warrior", &[&gear])).build
     };
     assert_eq!(
         import(id).equipped_bases,
@@ -231,8 +258,8 @@ Implicits: 1
       <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
     </PathOfBuilding2>"#;
 
-    let imp = import_xml(xml, &pack, &dec);
-    let mut sess = Session::open_with_pack(imp.build, pack).unwrap();
+    let imp = data.xml(xml);
+    let mut sess = data.session(imp.build);
     let r = sess.eval(&[FireRes, MaxLife, Evasion]);
     approx(r.metrics[&Evasion], 7.);
     // Count the rolled implicit once, with no extra resistance from the base item.
@@ -261,15 +288,13 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
     };
     assert_values(conv, [(MaxLife, 1140.0, 1e-6), (MaxEs, 75.0, 1e-6)]);
 
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let mut b_aura = BuildSpec {
         base_life: 1000.0,
         active_buffs: vec![level_20("PurityOfFirePlayer")],
         ..Default::default()
     };
-    let ra = checked(eval_pack(&pack, b_aura.clone(), &[FireRes]));
+    let ra = checked(data.eval(b_aura.clone(), &[FireRes]));
     assert!(
         ra.metrics[&FireRes] > 0.0,
         "PurityOfFire must raise player FireRes, got {}",
@@ -277,7 +302,7 @@ fn life_to_es_conversion_scales_with_es_and_purity_targets_player_and_catalyst_r
     );
 
     b_aura.active_buffs = vec![("NonExistentBuffPlayer".into(), 1)];
-    let ru = eval_pack(&pack, b_aura, &[FireRes]);
+    let ru = data.eval(b_aura, &[FireRes]);
     assert!(!ru.complete, "unknown active_buff must fail closed");
 
     let ring = r#"<Items activeItemSet="1" weaponSet="1">
@@ -294,9 +319,9 @@ Implicits: 0
     let spark = r#"<Gem enabled="true" level="20" corruptLevel="-1" nameSpec="Spark" skillId="SparkPlayer"/>"#;
     let skills = skill_set_xml(1, &[spark]);
     let xml_cat = build_xml(1, "Witch", &[EMPTY_TREE, ring, NO_PENALTY, &skills]);
-    let imp = import_xml(&xml_cat, &pack, &dec);
+    let imp = data.xml(&xml_cat);
     assert_eq!(imp.build.skill_level, Some(("SparkPlayer".into(), 19)));
-    let rc = eval_pack(&pack, imp.build, &[FireRes]);
+    let rc = data.eval(imp.build, &[FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
     approx(rc.metrics[&FireRes], 58.0);
     let scale = "{tags:physical}{suffix}15% increased Explicit Physical Modifier magnitudes";
@@ -316,7 +341,7 @@ Implicits: 0
             ],
         );
         let gear = equipped_item("Weapon 1", &bow);
-        let b = import_xml(&build_xml(90, "Ranger", &[&gear]), &pack, &dec).build;
+        let b = data.xml(&build_xml(90, "Ranger", &[&gear])).build;
         for (stat, value) in [
             ("local_minimum_added_physical_damage", 33.),
             ("local_maximum_added_physical_damage", 48.),
@@ -332,7 +357,9 @@ Implicits: 0
             "Implicits: 0",
             "Implicits: 0\n{prefix}29% increased Explicit Resistance Modifier magnitudes",
         );
-    let b = import_xml(&build_xml(90, "Witch", &[&ring, NO_PENALTY]), &pack, &dec).build;
+    let b = data
+        .xml(&build_xml(90, "Witch", &[&ring, NO_PENALTY]))
+        .build;
     assert_item_stat(&b, 1, "base_fire_damage_resistance_%", 69.);
 }
 
@@ -429,9 +456,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
     }
 
     // Pruning a lone banner or quiver modifier must leave no empty packet.
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let meta_build = BuildSpec {
         base_life: 1000.0,
         packets: vec![
@@ -440,7 +465,7 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
         ],
         ..Default::default()
     };
-    checked(eval_pack(&pack, meta_build, &[MaxLife]));
+    checked(data.eval(meta_build, &[MaxLife]));
 
     // The clipboard decoder must recognize the wrapped modifier as one line.
     let yoke = r#"<Items activeItemSet="1" weaponSet="1">
@@ -458,7 +483,7 @@ your Ailments on them</Item>
       </ConfigSet></Config>"#;
     let skills = skill_set_xml(1, &[SPARK_GEM]);
     let xml_yoke = build_xml(1, "Witch", &[EMPTY_TREE, yoke, ailments, &skills]);
-    let yoke = import_xml(&xml_yoke, &pack, &dec).build;
+    let yoke = data.xml(&xml_yoke).build;
     let stat = "elemental_ailment_types_apply_damage_taken_+%";
     assert!(
         stat_sources(&yoke, stat).next().is_some(),
@@ -468,9 +493,7 @@ your Ailments on them</Item>
 
 #[test]
 fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
-    let Some((pack, decoder)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let roll = item_roll(
         "RARE",
         &["Test", "Iron Ring"],
@@ -485,7 +508,7 @@ fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
         ],
     );
     let xml = build_xml(80, "Witch", &[EMPTY_TREE, &equipped_item("Ring 1", &roll)]);
-    let doc = import_xml(&xml, &pack, &decoder);
+    let doc = data.xml(&xml);
     assert_eq!(doc.summary.unmatched_item_lines, 1);
     let b = &doc.build;
     assert_item_stat(
@@ -505,19 +528,12 @@ fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
         "Allies in your Presence gain 25% of the total Evasion",
         "--------\nAllies in your Presence gain 25% of the total Evasion",
     );
-    assert_eq!(
-        import_xml(&split, &pack, &decoder)
-            .summary
-            .unmatched_item_lines,
-        3
-    );
+    assert_eq!(data.xml(&split).summary.unmatched_item_lines, 3);
 }
 
 #[test]
 fn voices_follows_the_parent_socket_and_native_slot_order() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let tree = socket_tree(344, &[1]);
     let voices = item_roll(
         "UNIQUE",
@@ -549,13 +565,13 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
         ]),
     );
     let xml = build_xml(50, "Witch", &[&tree, &items]);
-    let import = |xml: &str| import_xml(xml, &pack, &dec).build;
+    let import = |xml: &str| data.xml(xml).build;
     let build = import(&xml);
     assert_eq!(build.allocated_passives, [344]);
     let grant = &build.socketed_jewels[0].1[0].slots[0];
     assert_eq!(grant.stat_id, "unique_jewel_grants_x_voices_jewel_sockets");
     approx(grant.value, 2.);
-    let mut session = Session::open_with_pack(build.clone(), pack.clone()).unwrap();
+    let mut session = data.session(build.clone());
     let life = |report| complete_metrics(report)[&MaxLife] - 630.;
     approx(life(session.eval(&[MaxLife])), 3.);
     let remove = BuildPatch::RemoveJewel { graph_id: 344 };
@@ -569,9 +585,9 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
             "Selected Variant: 1",
             &format!("Selected Variant: {variant}"),
         );
-        approx(life(eval_pack(&pack, import(&other), &[MaxLife])), bonus);
+        approx(life(data.eval(import(&other), &[MaxLife])), bonus);
     }
-    let mut reordered = pack.clone();
+    let mut reordered = data.pack.clone();
     Arc::make_mut(&mut reordered).jewel_slots.reverse();
     approx(life(eval_pack(&reordered, build.clone(), &[MaxLife])), 24.);
 
@@ -584,10 +600,10 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
         .radius_jewel_grants
         .push((62152, u16::MAX, false, "base_maximum_life".into(), 100.));
     // Only the two children, Zarokh's Gift and 8 Strength from 7218 contribute.
-    approx(life(eval_pack(&pack, explicit, &[MaxLife])), 3. + 32. + 16.);
+    approx(life(data.eval(explicit, &[MaxLife])), 3. + 32. + 16.);
 
     let reject = |b, reason, bonus| {
-        let report = eval_pack(&pack, b, &[MaxLife]);
+        let report = data.eval(b, &[MaxLife]);
         assert_reason(&report, reason);
         approx(report.metrics[&MaxLife] - 630., bonus);
     };
@@ -617,12 +633,11 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
 
 #[test]
 fn mageblood_affinities_prism_megalomaniac_and_shield_wall_isolation() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
 
     // A duplicate Legacy scales the Diamond bonus to floor(75 * 1.45).
-    let jewel_sock = pack
+    let jewel_sock = data
+        .pack
         .passives
         .iter()
         .find(|n| n.is_jewel_socket)
@@ -649,8 +664,8 @@ Allocates Cooked</Item>
       </Items>"#;
     let skills = skill_set_xml(1, &[SPARK_GEM]);
     let xml = build_xml(1, "Witch", &[&tree, items, NO_PENALTY, &skills]);
-    let import = |xml: &str| import_xml(xml, &pack, &dec).build;
-    let mut sess = Session::open_with_pack(import(&xml), pack.clone()).unwrap();
+    let import = |xml: &str| data.xml(xml).build;
+    let mut sess = data.session(import(&xml));
     let r1 = sess.eval(&[
         CritChance,
         CritMult,
@@ -665,7 +680,7 @@ Allocates Cooked</Item>
     approx(r1.metrics[&CritMult], 2.50);
     approx(r1.metrics[&MovementSpeed], 143.);
     let twice = xml.replace("Legacy of Diamond", "Legacy of Diamond\nLegacy of Diamond");
-    let r = eval_pack(&pack, import(&twice), &[MovementSpeed, CritChance]);
+    let r = data.eval(import(&twice), &[MovementSpeed, CritChance]);
     approx(r.metrics[&MovementSpeed], 157.);
     approx(r.metrics[&CritChance], 0.09 * 2.42);
 
@@ -683,7 +698,7 @@ Allocates Cooked</Item>
     let with_rings = xml
         .replace("<ItemSet ", &format!("{rings}<ItemSet "))
         .replace("</ItemSet>", &format!("{slots}</ItemSet>"));
-    let mut s = Session::open_with_pack(import(&with_rings), pack.clone()).unwrap();
+    let mut s = data.session(import(&with_rings));
     for (n, res, factor) in [(2, 8., 1.14), (1, 8., 1.), (0, 0., 1.)] {
         let r = s.eval(&[FireRes, AilmentThreshold, ChaosRes]);
         assert_eq!(r.coverage_gate.added_since(&r1.coverage_gate), 0);
@@ -698,10 +713,10 @@ Allocates Cooked</Item>
         }
     }
     let raw = with_rings.replace("{tags:cold,resistance}", "");
-    let normal = eval_pack(&pack, import(&raw), &[FireRes]);
+    let normal = data.eval(import(&raw), &[FireRes]);
     approx(normal.metrics[&FireRes], 8.);
     let unique = raw.replace("Rarity: RARE", "Rarity: UNIQUE");
-    let unknown = eval_pack(&pack, import(&unique), &[FireRes]);
+    let unknown = data.eval(import(&unique), &[FireRes]);
     approx(unknown.metrics[&FireRes], 0.);
     assert!(
         unknown
@@ -712,7 +727,8 @@ Allocates Cooked</Item>
     );
 
     // The jewel already grants Cooked, so allocating it again adds nothing.
-    let cooked_gid = pack
+    let cooked_gid = data
+        .pack
         .passives
         .iter()
         .find(|n| n.is_notable && n.name == "Cooked")
@@ -733,18 +749,20 @@ Allocates Cooked</Item>
     approx(r_off.metrics[&FireRes], 0.0);
 
     // Shield Wall requires a shield and ignores local damage on the main weapon.
-    let shield_dps = |build| eval_pack(&pack, build, &[CombinedDps]).metrics[&CombinedDps];
+    let shield_dps = |build| data.eval(build, &[CombinedDps]).metrics[&CombinedDps];
     let mut shield_wall = skill("ShieldWallPlayer", 20);
     approx_eps(shield_dps(shield_wall.clone()), 0.0, 1e-9);
 
-    let shield_id = pack
+    let shield_id = data
+        .pack
         .base_items
         .iter()
         .find(|b| b.id.contains("/Shields/") && b.armour.is_some_and(|a| a.armour >= 150))
         .expect("armour shield base")
         .id
         .clone();
-    let sword_id = pack
+    let sword_id = data
+        .pack
         .base_items
         .iter()
         .find(|b| b.id.contains("/OneHandWeapons/") && b.weapon.is_some())
@@ -809,10 +827,10 @@ Iron Greatsword
         Ok(val) => val,
         Err(_) => encode_pob_xml(synthetic_xml),
     };
-    let (pack, decoder) = load_pack().unzip();
-
-    let imported =
-        import_build_code(&code, pack.as_deref(), decoder.as_deref()).expect("import succeeds");
+    let data = imports();
+    let pack = data.map(|d| d.pack.clone());
+    let imported = import_build_code(&code, pack.as_deref(), data.map(|d| &d.decoder))
+        .expect("import succeeds");
     assert!((1..=100).contains(&imported.summary.level));
     assert!(!imported.summary.class_name.is_empty());
     assert_eq!(imported.build.level, imported.summary.level);
@@ -965,11 +983,6 @@ fn equipped_item(slot: &str, roll: &str) -> String {
     gear_xml(&[(slot, roll)])
 }
 
-fn gear(pack: &GamePack, dec: &ClipboardDecoder, items: &[(&str, &str)]) -> BuildSpec {
-    let xml = build_xml(80, "Witch", &[EMPTY_TREE, &gear_xml(items)]);
-    import_xml(&xml, pack, dec).build
-}
-
 fn item_roll(rarity: &str, header: &[&str], mods: &[&str]) -> String {
     let body = [header, &["Implicits: 0"], mods].concat().join("\n");
     format!("Rarity: {rarity}\n{body}")
@@ -989,16 +1002,14 @@ fn codex_import_fail_closed_regressions() {
     const CHAOS_GEM: &str = r#"<Gem skillId="SupportAddedChaosDamagePlayer"/>"#;
     const BOLT_DPS: f64 = 385.0;
 
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
-    let import = |xml: &str| import_xml(xml, &pack, &dec).build;
+    let Some(data) = imports() else { return };
+    let import = |xml: &str| data.xml(xml).build;
     let reject_xml = |xml: &str| {
-        let result = import_build_code(&encode_pob_xml(xml), Some(&pack), Some(&dec));
+        let result = import_build_code(&encode_pob_xml(xml), Some(&data.pack), Some(&data.decoder));
         assert!(result.is_err(), "expected XML import to fail for {xml:?}");
     };
-    let eval_xml = |xml: &str, metrics: &[MetricId]| eval_pack(&pack, import(xml), metrics);
-    let eval_dps = |build| eval_pack(&pack, build, &[CombinedDps]);
+    let eval_xml = |xml: &str, metrics: &[MetricId]| data.eval(import(xml), metrics);
+    let eval_dps = |build| data.eval(build, &[CombinedDps]);
     let check_metric = |xml: &str, metric, expected| {
         let metrics = complete_metrics(eval_xml(xml, &[metric]));
         approx(metrics[&metric], expected);
@@ -1012,7 +1023,7 @@ fn codex_import_fail_closed_regressions() {
     let reject_life =
         |xml: &str, expected, reason: &str| reject_metric(xml, MaxLife, expected, reason);
     let reject_damage = |build, metric, reason: &str| {
-        let rep = eval_pack(&pack, build, &[metric]);
+        let rep = data.eval(build, &[metric]);
         approx_eps(rep.metrics[&metric], 0.0, 1e-9);
         assert_reason(&rep, reason);
     };
@@ -1051,7 +1062,7 @@ fn codex_import_fail_closed_regressions() {
         "expected unmatched_item_line in import_unsupported, got {:?}",
         build.import_unsupported
     );
-    let rep = eval_pack(&pack, build, &[CombinedDps, MaxLife]);
+    let rep = data.eval(build, &[CombinedDps, MaxLife]);
     assert_rejected_stat(&rep, "unknown_linked_support", "SupportMissingPlayer");
     assert_reason(&rep, "unmatched_item_line");
 
@@ -1170,7 +1181,7 @@ Allocates MissingNotable",
                 vec![("TransiencePlayer".into(), q)]
             );
         }
-        eval_pack(&pack, build, &[CombinedAps]).metrics[&CombinedAps]
+        data.eval(build, &[CombinedAps]).metrics[&CombinedAps]
     };
     let q0 = transience_aps(0);
     let q20 = transience_aps(20);
@@ -1230,7 +1241,7 @@ Allocates MissingNotable",
     ]);
     let duplicate = import(&xml_dup_buff);
     assert!(duplicate.active_buff_qualities.is_empty());
-    let rep = eval_pack(&pack, duplicate, &[CombinedAps]);
+    let rep = data.eval(duplicate, &[CombinedAps]);
     assert_rejected_stat(&rep, "conflicting_duplicate_buff", "TransiencePlayer");
     // Level 20 with zero quality gives 17% cooldown recovery.
     approx_eps(rep.metrics[&CombinedAps], 1.0 / 2.574, 1e-5);
@@ -1268,14 +1279,14 @@ Allocates MissingNotable",
     let mut grow = import(&witch_xml(&[EMPTY_TREE, EMPTY_ITEMS]));
     for (level, life, mana) in [(1, 42., 64.), (50, witch_life, 260.), (51, 642., 264.)] {
         grow.level = level;
-        let r = eval_pack(&pack, grow.clone(), &[MaxLife, MaxMana]);
+        let r = data.eval(grow.clone(), &[MaxLife, MaxMana]);
         approx(r.metrics[&MaxLife], life);
         approx(r.metrics[&MaxMana], mana);
     }
     // The attribute choice uses a fixed +5 even when the display parameter is 2.
     grow.allocated_passives.push(3251);
     grow.passive_attribute_choices.push((3251, "int".into()));
-    approx(eval_pack(&pack, grow, &[MaxMana]).metrics[&MaxMana], 274.);
+    approx(data.eval(grow, &[MaxMana]).metrics[&MaxMana], 274.);
     let rep = eval_xml(&xml_bad_slots, &[Armour, MaxLife]);
     assert!(!rep.complete);
     approx_eps(rep.metrics[&Armour], 0.0, 1e-9);
@@ -1716,12 +1727,12 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         ..skill("LightningBoltPlayer", 20)
     };
     let metrics = &[CombinedDps, LifeRegen];
-    let base = eval_pack(&pack, curse_build.clone(), metrics);
+    let base = data.eval(curse_build.clone(), metrics);
     curse_build.active_buff_supports = buff_links(&[
         (weakness, "SupportVitalityPlayerTwo"),
         (weakness, "SupportCurseEffectPlayer"),
     ]);
-    let supported = eval_pack(&pack, curse_build, metrics);
+    let supported = data.eval(curse_build, metrics);
     for (metric, support) in [
         (CombinedDps, "Heightened Curse"),
         (LifeRegen, "Vitality II"),
@@ -1760,9 +1771,9 @@ Implicits: 0--><?pi +50 to maximum Life ?>
 
     let gem_metrics = &[MaxLife, MaxMana, MovementSpeed];
     let mut gems = with_passive(32976);
-    let off = checked(eval_pack(&pack, gems.clone(), gem_metrics));
+    let off = checked(data.eval(gems.clone(), gem_metrics));
     set_var(&mut gems, ScenarioVar::RedSupportsSocketed, 10.0);
-    let on = eval_pack(&pack, gems, gem_metrics);
+    let on = data.eval(gems, gem_metrics);
     for (rep, life) in [(off, 1000.0), (on, 1050.0)] {
         approx(rep.metrics[&MaxLife], life);
         approx(rep.metrics[&MaxMana], 300.0);
@@ -1778,8 +1789,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     group.socketed_supports.extend(vec![blue; 10]);
     for (extra, immunity) in [(0, 0.), (1, 1.)] {
         group.socketed_supports.extend(vec![red.clone(); extra]);
-        let r = checked(eval_pack(
-            &pack,
+        let r = checked(data.eval(
             group.clone(),
             &[MaxLife, MaxMana, CritDamageReduction, SelfImmunityCount],
         ));
@@ -1789,9 +1799,9 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         approx(r.metrics[&SelfImmunityCount], immunity);
     }
     let metrics = &[MainHandAvgHit, CritChance];
-    let before = eval_pack(&pack, group.clone(), metrics).metrics;
+    let before = data.eval(group.clone(), metrics).metrics;
     group.allocated_passives.push(57819);
-    let linked = complete_metrics(eval_pack(&pack, group, metrics));
+    let linked = complete_metrics(data.eval(group, metrics));
     approx(linked[&MainHandAvgHit], before[&MainHandAvgHit]);
     approx(linked[&CritChance], before[&CritChance] * 1.2);
     // Distinguish unsupported passives from bonuses that leave damage unchanged.
@@ -1801,7 +1811,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         "unmodeled passive 21453 must stay incomplete"
     );
     let passive_metric = |id, metric| {
-        let report = eval_pack(&pack, with_passive(id), &[CombinedDps, metric]);
+        let report = data.eval(with_passive(id), &[CombinedDps, metric]);
         let metrics = complete_metrics(report);
         approx(metrics[&CombinedDps], 225.0);
         metrics[&metric]
@@ -1860,7 +1870,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
     for (pid, metric) in [(21121_u32, RemnantEffectMult), (20414_u32, ParryDebuffMult)] {
         let mut b = with_passive(pid);
         set_var(&mut b, ScenarioVar::Rage, 30.0);
-        let rep = eval_pack(&pack, b, &[CombinedDps, metric]);
+        let rep = data.eval(b, &[CombinedDps, metric]);
         approx(rep.metrics[&CombinedDps], 292.5);
         assert!(
             rep.metrics[&metric] > 100.0,
@@ -1876,7 +1886,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         active_minion: Some((ARCHER.into(), 20, 1)),
         ..Default::default()
     };
-    let minion_life = |build| eval_pack(&pack, build, &[MinionMaxLife]);
+    let minion_life = |build| data.eval(build, &[MinionMaxLife]);
     let base_life = minion_life(skeleton.clone()).metrics[&MinionMaxLife];
     skeleton.packets.push(item_pkt(
         "import_squire_3_0",
@@ -1893,7 +1903,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         active_buffs: vec![level_20(herald)],
         ..Default::default()
     };
-    let session = Session::open_with_pack(ice, pack.clone()).unwrap();
+    let session = data.session(ice);
     for (gem, reason) in [
         ("LightningBoltPlayer", "non_support_linked_skill"),
         ("SupportAtzirisCommunionPlayer", "unmodeled_buff_support"),
@@ -1917,23 +1927,21 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         active_buff_supports: buff_links(&[("HeraldOfAshPlayer", "SupportVitalityPlayerTwo")]),
         ..Default::default()
     };
-    let report = eval_pack(&pack, orphan, &[LifeRegen]);
+    let report = data.eval(orphan, &[LifeRegen]);
     approx(report.metrics[&LifeRegen], 0.0);
     assert_reason(&report, "orphan_buff_support");
 }
 
 #[test]
 fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let xml = r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/><Skills>
         <Skill><Gem skillId="LightningBoltPlayer" level="16" corruptLevel="1"/>
           <Gem skillId="SupportDiallasDesirePlayer" level="1"/></Skill>
         <Skill><Gem skillId="PurityOfLightningPlayer" level="16" corrupted="true" corruptLevel="0"/></Skill>
         <Skill><Gem skillId="ManaRemnantsPlayer" level="18"/></Skill>
     </Skills></PathOfBuilding2>"#;
-    let (original, copy) = round_trip(&encode_pob_xml(xml), &pack, &dec);
+    let (original, copy) = data.round_trip(&encode_pob_xml(xml));
     let mut b = copy.build;
     assert!(b.skill_corrupted && b.corrupted_buffs.contains("PurityOfLightningPlayer"));
     assert_eq!(b.skill_level, original.skill_level);
@@ -1949,11 +1957,7 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
             ("all_skill_gem_quality_+", 5.),
         ],
     ));
-    let r = checked(eval_pack(
-        &pack,
-        b,
-        &[MainHandAvgHit, LightningRes, ManaRemnantGain],
-    ));
+    let r = checked(data.eval(b, &[MainHandAvgHit, LightningRes, ManaRemnantGain]));
     approx(r.metrics[&MainHandAvgHit], 297.5); // level 20 (17 + support + global + corruption)
     approx(r.metrics[&LightningRes], 43.); // level 20, 5 quality without the other group’s support
     approx(r.metrics[&ManaRemnantGain], 281.); // level 19, 5 quality
@@ -1987,9 +1991,7 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
 #[test]
 fn export_reimports_active_stage_and_evaluates_equivalently() {
     use pobr_core::{BuildMeta, decode_build_code};
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let xml = r#"<PathOfBuilding2>
     <Build level="90" className="Witch" ascendClassName="Witch1" mainSocketGroup="1"/>
     <Tree activeSpec="1"><Spec nodes="1433,344"><Overrides>
@@ -2018,11 +2020,11 @@ Implicits: 0
     <Input name="multiplierChannelling" number="1.5"/><Input name="stoicismSeconds" number="0"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let unknown = xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power");
-    let (unknown, copy) = round_trip(&encode_pob_xml(&unknown), &pack, &dec);
+    let (unknown, copy) = data.round_trip(&encode_pob_xml(&unknown));
     assert_eq!(unknown.import_unsupported.len(), 1);
     assert_eq!(copy.build.import_unsupported, unknown.import_unsupported);
     let original = encode_pob_xml(xml);
-    let (mut build, reimported) = round_trip(&original, &pack, &dec);
+    let (mut build, reimported) = data.round_trip(&original);
     let direct_meta = reimported.meta.unwrap();
     let sc = &reimported.build.scenario;
     assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
@@ -2080,7 +2082,7 @@ Implicits: 0
         build: build.clone(),
         meta,
     };
-    let code = export_build_code(document, &pack, None, &dec).unwrap();
+    let code = data.export(document);
     assert!(
         code.bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
@@ -2091,12 +2093,10 @@ Implicits: 0
     assert_eq!(decoded.ascendancy_name, "Witch1");
     assert_eq!(decoded.raw_items.len(), 3);
     assert!(decoded.raw_items.contains(&raw[2]));
-    let copy = import_build_code(&code, Some(&pack), Some(&dec))
-        .unwrap()
-        .build;
+    let copy = data.code(&code).build;
     assert_eq!(copy, build);
     let metrics = [MaxLife, MaxMana, CombinedDps, FireRes];
-    let eval = |b| eval_pack(&pack, b, &metrics).metrics;
+    let eval = |b| data.eval(b, &metrics).metrics;
     let expected = eval(build);
     assert!(expected[&CombinedDps] > 0.0);
     assert_eq!(eval(copy), expected);
@@ -2104,14 +2104,12 @@ Implicits: 0
 
 #[test]
 fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
 
     let select_skill = |class: &str, main, gems: &str, items: &str| {
         let skills = skill_set_xml(main, &[gems]);
         let xml = build_xml(90, class, &[EMPTY_TREE, &skills, items]);
-        import_xml(&xml, &pack, &dec)
+        data.xml(&xml)
     };
     // The second stat set borrows the first set's multiplier for poison without a hit.
     let bow = item_roll("NORMAL", &["Obliterator Bow"], &[]);
@@ -2122,11 +2120,7 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     let poison = select_skill("Ranger", 1, arrow, &gear).build;
     assert_eq!(poison.skill_level, Some(level_20("PoisonBurstArrowPlayer")));
     assert_eq!(poison.skill_set_index, 1);
-    let rep_pba = eval_pack(
-        &pack,
-        poison.clone(),
-        &[MainHandAvgHit, PoisonDps, CombinedDps],
-    );
+    let rep_pba = data.eval(poison.clone(), &[MainHandAvgHit, PoisonDps, CombinedDps]);
     approx_eps(rep_pba.metrics[&MainHandAvgHit], 0.0, 1e-9);
     // Expected poison damage is about 70 * 2.74 * 1.05 * 0.20 * 1.1.
     assert!(
@@ -2138,7 +2132,7 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     assert_no_unsupported_stat(&rep_pba, "poison_duration_+%");
     let mut evasive = poison.clone();
     evasive.scenario.enemy_evasion = Some(50_000.);
-    let cloud = eval_pack(&pack, evasive, &[MainHandAvgHit, PoisonDps]);
+    let cloud = data.eval(evasive, &[MainHandAvgHit, PoisonDps]);
     approx(cloud.metrics[&PoisonDps], rep_pba.metrics[&PoisonDps]);
     approx(cloud.metrics[&MainHandAvgHit], 0.);
     let mut extended = poison;
@@ -2151,7 +2145,7 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     ));
     set_var(&mut extended, ScenarioVar::PoisonsAppliedRecently, 12.);
     link_main_support(&mut extended, "SupportSwiftAfflictionPlayerTwo");
-    let r = eval_pack(&pack, extended, &[PoisonDps]);
+    let r = data.eval(extended, &[PoisonDps]);
     approx(r.skill_use["poison_duration_seconds"], 4. * 2.2 * 0.9);
 
     // Despair stays active while its granted explosion triggers twice per 250 ms.
@@ -2170,7 +2164,7 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
             .iter()
             .any(|(id, _)| id == "DespairPlayer")
     );
-    let run = |b| eval_pack(&pack, b, &[CombinedAps, MainHandAvgHit, CombinedDps]);
+    let run = |b| data.eval(b, &[CombinedAps, MainHandAvgHit, CombinedDps]);
     let rep_d = run(triggered.clone());
     let curse = &rep_d.buff_stats["DespairPlayer"];
     approx(curse["spawn_limit"], 8.);
@@ -2240,9 +2234,7 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
 
 #[test]
 fn wave4_atziri_low_life_demon_form_breach_ingenuity_radius_jewels_and_tri_color() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
 
     // Reserve Life with four buffs and equip a mirrored ring plus three jewel colours.
     let communion = |buff| supported_gems(buff, None, "SupportAtzirisCommunionPlayer");
@@ -2316,7 +2308,7 @@ fn wave4_atziri_low_life_demon_form_breach_ingenuity_radius_jewels_and_tri_color
         </ItemSet>"#,
     );
     let xml = build_xml(90, "Ranger", &[tree, &skills, &items]);
-    let import = |xml: &str| import_xml(xml, &pack, &dec).build;
+    let import = |xml: &str| data.xml(xml).build;
     let build = import(&xml);
     // From Nothing is structural. Only Against the Darkness adds a radius grant.
     assert!(
@@ -2337,7 +2329,7 @@ Upgrades Radius to Medium
     assert_eq!(implicit.radius_jewel_grants, jewel.radius_jewel_grants);
     assert_eq!(jewel.radius_jewel_grants.len(), 2);
     assert!(jewel.radius_jewel_grants.iter().all(|g| g.1 == 966));
-    let upgraded = eval_pack(&pack, jewel, &[MainHandAvgHit]);
+    let upgraded = data.eval(jewel, &[MainHandAvgHit]);
     assert_no_unsupported_stat(&upgraded, "local_jewel_display_radius_change");
     let notable_effect = "local_jewel_notable_passive_in_radius_effect_+%";
     assert_no_unsupported_stat(&upgraded, notable_effect);
@@ -2368,7 +2360,7 @@ Upgrades Radius to Medium
         .iter()
         .find_map(|p| p.provenance.reflection.as_deref())
         .unwrap();
-    let session = Session::open_with_pack(build.clone(), pack.clone()).unwrap();
+    let session = data.session(build.clone());
     let both = session.eval(&[MaxLife]);
     let reflection = "local_ring_duplicate_other_ring";
     assert_no_unsupported_stat(&both, reflection);
@@ -2395,10 +2387,12 @@ Upgrades Radius to Medium
     approx(life_lost(&no_source), 275.0);
 
     // These comparisons require reservation costs and tree coordinates.
-    let has_v4_pack = pack
+    let has_v4_pack = data
+        .pack
         .find_skill_level("HeraldOfIcePlayer", 0, 20)
         .is_some_and(|l| l.spirit_reservation > 0)
-        && pack
+        && data
+            .pack
             .passives
             .iter()
             .any(|n| n.graph_id == 32763 && n.pos.is_some());
@@ -2407,7 +2401,7 @@ Upgrades Radius to Medium
         no_atziri.life_reserved_groups.clear();
         let mut no_atd = build.clone();
         no_atd.radius_jewel_grants.clear();
-        let eval_hit = |b| eval_pack(&pack, b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+        let eval_hit = |b| data.eval(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
         let batch = session
             .eval_batch(
                 &[vec![BuildPatch::RemoveJewel { graph_id: 32763 }]],
@@ -2415,7 +2409,7 @@ Upgrades Radius to Medium
             )
             .unwrap();
         for gid in [32763, 19955] {
-            let mut partial = (*pack).clone();
+            let mut partial = (*data.pack).clone();
             partial
                 .passives
                 .iter_mut()
@@ -2466,7 +2460,7 @@ Upgrades Radius to Medium
         if ci {
             add_stat(&mut b, "ci", "keystone_chaos_inoculation", 1.0);
         }
-        eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps])
+        data.eval(b, &[MainHandAvgHit, CombinedAps])
     };
     let without_form = make_df(false, false, None).metrics;
     let with_form = make_df(true, false, None).metrics;
@@ -2488,8 +2482,7 @@ Upgrades Radius to Medium
     );
 
     // Twister hits once per 0.66 seconds independently of attack speed.
-    let tw = eval_pack(
-        &pack,
+    let tw = data.eval(
         BuildSpec {
             weapons: vec![main_hand(100., 2.0, 5.0)],
             ..skill("TwisterPlayer", 20)
@@ -2506,11 +2499,10 @@ Upgrades Radius to Medium
 
 #[test]
 fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let passive_with = |stat: &str| {
-        pack.passives
+        data.pack
+            .passives
             .iter()
             .find(|n| n.stats.iter().any(|(s, _)| s == stat))
             .map(|n| n.graph_id)
@@ -2538,11 +2530,11 @@ fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect(
         &equipped_slots(&[("Weapon 1", 1), ("Weapon 2", 2), ("Amulet", 3)]),
     );
     let xml = build_xml(90, "Ranger", &[&tree, &skills, config, &items]);
-    let build = import_xml(&xml, &pack, &dec).build;
+    let build = data.xml(&xml).build;
     // Mystic Attunement adds 25% to the amulet. Arcane Archery halves the wand's bonus.
     assert_item_stat(&build, 3, "base_maximum_life", 125.0);
     assert_item_stat(&build, 2, "base_maximum_mana", 50.0);
-    let session = Session::open_with_pack(build.clone(), pack).unwrap();
+    let session = data.session(build.clone());
     let metrics = &[MaxLife, MaxMana];
     let both = session.eval(metrics);
     for (graph_id, stat, metric, delta) in [
@@ -2717,9 +2709,7 @@ fn campaign_inputs_preserve_graph_native_and_incomplete_builds() {
 
 #[test]
 fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let gear = "Rarity: NORMAL\nJade Amulet\nImplicits: 0\nTwice Corrupted";
     let jewel = "Rarity: NORMAL\nRuby\nImplicits: 0\nCorrupted";
     let other = "Rarity: NORMAL\nWithered Wand\nImplicits: 0\nCorrupted";
@@ -2732,7 +2722,7 @@ fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
         ]),
     );
     let xml = build_xml(80, "Witch", &[&socket_tree(41263, &[3]), &items]);
-    let mut b = import_xml(&xml, &pack, &dec).build;
+    let mut b = data.xml(&xml).build;
     assert_eq!(b.scenario.vars[&ScenarioVar::CorruptedItems], 1.);
     b.packets.push(passive_pkt(
         "equipped",
@@ -2745,14 +2735,14 @@ fn corrupted_equipment_excludes_socketed_jewels_and_the_inactive_set() {
             ),
         ],
     ));
-    let r = checked(eval_pack(&pack, b, &[Spirit, ChaosRes]));
+    let r = checked(data.eval(b, &[Spirit, ChaosRes]));
     approx(r.metrics[&Spirit], 101.);
     approx(r.metrics[&ChaosRes], 2.);
 }
 
 #[test]
 fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let mut b = BuildSpec {
@@ -2789,9 +2779,7 @@ fn campaign_rewards_do_not_count_as_small_passives_or_radius_targets() {
 
 #[test]
 fn campaign_choices_only_replace_matched_lines_and_preserve_diagnostics() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let xml = r#"<PathOfBuilding2><Build level="70" className="Witch"/>
       <Config activeConfigSet="2"><ConfigSet id="1"><Input name="questFuture" string="+50 to Strength"/></ConfigSet>
       <ConfigSet id="2">
@@ -2808,7 +2796,7 @@ Ruby Ring
 Implicits: 0
 +5 to Strength</Item><ItemSet id="1"><Slot name="Ring 1" itemId="4"/></ItemSet></Items>
     </PathOfBuilding2>"#;
-    let imported = import_xml(xml, &pack, &dec);
+    let imported = data.xml(xml);
     let b = &imported.build;
     assert_eq!(imported.summary.passive_count, 10);
     assert!(!b.allocated_passives.contains(&34570));
@@ -2832,9 +2820,7 @@ const MANA_FLASK: &str = "Rarity: NORMAL\nUltimate Mana Flask\nImplicits: 0";
 
 #[test]
 fn bounty_pays_each_item_once_for_the_skill_that_killed() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let second = format!("{THAWING}\n20% increased Charges gained");
     let items = [
         ("Flask 1", LIFE_FLASK),
@@ -2842,7 +2828,7 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
         ("Charm 1", THAWING),
         ("Charm 2", &second),
     ];
-    let mut b = gear(&pack, &dec, &items);
+    let mut b = data.gear(&items);
     let (main, linked, other) = (
         "LightningBoltPlayer",
         "HeraldOfBloodPlayer",
@@ -2859,7 +2845,7 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
             ("charm_charges_gained_+%", 30.),
         ],
     ));
-    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[CombinedDps]);
+    let eval = |b: &BuildSpec| data.eval(b.clone(), &[CombinedDps]);
     let missing = eval(&b);
     assert_reason(&missing, "missing_scenario_input:enemy_blood_loss");
     approx(missing.buff_stats[linked]["base_charges_on_kill"], 5.);
@@ -2894,9 +2880,7 @@ fn bounty_pays_each_item_once_for_the_skill_that_killed() {
 #[test]
 fn local_flask_rolls_and_charm_events_follow_their_own_items() {
     use pobr_core::CharmEvent;
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let life_roll = item_roll(
         "RARE",
         &["First", "Ultimate Life Flask", "Quality: 20"],
@@ -2922,10 +2906,10 @@ fn local_flask_rolls_and_charm_events_follow_their_own_items() {
         if let Some(roll) = extra {
             items.push(("Charm 6", roll));
         }
-        gear(&pack, &dec, &items)
+        data.gear(&items)
     };
     let mut b = import(first, None);
-    let eval = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[FlaskRecoveryMult]);
+    let eval = |b: &BuildSpec| data.eval(b.clone(), &[FlaskRecoveryMult]);
     let r = checked(eval(&b));
     assert_eq!(r.flasks.len(), 3);
     let life = r.flasks.iter().find(|f| f.life > 0.0).unwrap();
@@ -2975,11 +2959,7 @@ Grants a Frenzy Charge on use"
         ],
     ));
     set_var(&mut linked, ScenarioVar::Rage, 28.);
-    let projected = checked(eval_pack(
-        &pack,
-        linked.clone(),
-        &[CharmLifeRecovery, CharmManaRecovery],
-    ));
+    let projected = checked(data.eval(linked.clone(), &[CharmLifeRecovery, CharmManaRecovery]));
     let [slot1, slot6] = [1, 6].map(|slot| {
         projected
             .flasks
@@ -3093,11 +3073,7 @@ Grants a Frenzy Charge on use"
         if time > 0. {
             activate(&mut use_flask, ConditionKey::HasAllyInPresence);
         }
-        let r = checked(eval_pack(
-            &pack,
-            use_flask.clone(),
-            &[GuardPool, CombinedDps],
-        ));
+        let r = checked(data.eval(use_flask.clone(), &[GuardPool, CombinedDps]));
         let f = r.flasks.iter().find(|f| f.base_id == mana.base_id).unwrap();
         approx(f.life, 34.1);
         assert_eq!(r.metrics[&CombinedDps], 0.);
@@ -3120,9 +3096,7 @@ Grants a Frenzy Charge on use"
 
 #[test]
 fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let life_id = "Metadata/Items/Flasks/FourFlaskLife9";
     let stats = [
         (
@@ -3140,7 +3114,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         ),
     ];
     let import = |life: &str| {
-        let mut b = gear(&pack, &dec, &[("Flask 1", life), ("Flask 2", MANA_FLASK)]);
+        let mut b = data.gear(&[("Flask 1", life), ("Flask 2", MANA_FLASK)]);
         b.packets.push(passive_pkt("reverie", &stats));
         b.scenario.base_resistance_penalty = 0.;
         activate(&mut b, ConditionKey::HasAllyInPresence);
@@ -3153,7 +3127,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         &["Ultimate Life Flask"],
         &["{tags:flask}20% increased Amount Recovered"],
     );
-    let run = |b| eval_pack(&pack, b, &[GuardPool, ChaosRes, LifeRegen]);
+    let run = |b| data.eval(b, &[GuardPool, ChaosRes, LifeRegen]);
     // A native build may have the equipped base and rarity without the original clipboard text.
     for rarity in [Some(false), Some(true), None] {
         let mut native = import(LIFE_FLASK);
@@ -3162,16 +3136,10 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
         } else {
             native.flask_unique.clear();
         }
-        let code = export_build_code(
-            BuildDocument {
-                build: native.clone(),
-                meta: Default::default(),
-            },
-            &pack,
-            None,
-            &dec,
-        )
-        .unwrap();
+        let code = data.export(BuildDocument {
+            build: native.clone(),
+            meta: Default::default(),
+        });
         if rarity == Some(true) {
             let raw = pobr_core::decode_build_code(&code).unwrap().raw_items;
             assert!(
@@ -3179,9 +3147,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
                     .any(|s| s.contains(life_id) && s.contains("Rarity: UNIQUE"))
             );
         }
-        let restored = import_build_code(&code, Some(&pack), Some(&dec))
-            .unwrap()
-            .build;
+        let restored = data.code(&code).build;
         assert_eq!(restored.flask_unique, native.flask_unique);
         let r = run(restored);
         if rarity.is_none() {
@@ -3257,7 +3223,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
     activate(&mut b, ConditionKey::DuringFlask);
     approx(run(b).metrics[&ChaosRes], 20.);
 
-    let mut session = Session::open_with_pack(import(LIFE_FLASK), pack.clone()).unwrap();
+    let mut session = data.session(import(LIFE_FLASK));
     let index = session
         .build()
         .equipped_bases
@@ -3270,9 +3236,7 @@ fn reverie_uses_header_rarity_and_never_treats_recovery_as_a_flask_use() {
 
 #[test]
 fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let life = item_roll(
         "UNIQUE",
         &["Test", "Ultimate Life Flask"],
@@ -3283,7 +3247,7 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
             "Skills have 110% longer Perfect Timing window during effect",
         ],
     );
-    let mut b = gear(&pack, &dec, &[("Flask 1", &life), ("Flask 2", MANA_FLASK)]);
+    let mut b = data.gear(&[("Flask 1", &life), ("Flask 2", MANA_FLASK)]);
     b.class_name.clear();
     let cleanses: [(&str, &[&str]); 2] = [
         ("life", &["bleed", "corrupted_blood", "poison"]),
@@ -3309,7 +3273,7 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
     for strength in [199., 200.] {
         let mut build = b.clone();
         add_stat(&mut build, "str", "additional_strength", strength);
-        let r = checked(eval_pack(&pack, build, &[SelfImmunityCount]));
+        let r = checked(data.eval(build, &[SelfImmunityCount]));
         approx(r.metrics[&SelfImmunityCount], 0.);
         let life = &r.flasks.iter().find(|f| f.life > 0.).unwrap().on_use;
         let mana = &r.flasks.iter().find(|f| f.mana > 0.).unwrap().on_use;
@@ -3348,16 +3312,14 @@ fn flask_cleanses_and_expiry_rewards_stay_on_the_matching_resource() {
     ] {
         let mut bad = b.clone();
         add_stat(&mut bad, "invalid", id, value);
-        assert_rejected_stat(&eval_pack(&pack, bad, &[]), reason, id);
+        assert_rejected_stat(&data.eval(bad, &[]), reason, id);
     }
 }
 
 #[test]
 fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
     use pobr_core::CharmEvent;
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let item = item_roll(
         "UNIQUE",
         &["Olroth's Resolve", "Ultimate Life Flask"],
@@ -3366,7 +3328,7 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
             "200% of that amount as Guard for 10 seconds",
         ],
     );
-    let mut b = gear(&pack, &dec, &[("Flask 1", &item), ("Charm 6", THAWING)]);
+    let mut b = data.gear(&[("Flask 1", &item), ("Charm 6", THAWING)]);
     b.allocated_passives.push(18280);
     add_stat(&mut b, "ward", "base_maximum_ward", 800.);
     set_var(&mut b, ScenarioVar::MissingWardPct, 25.);
@@ -3375,7 +3337,7 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
     let last = b.packets[index].slots.pop().unwrap();
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     for count in 2..=4 {
-        let r = eval_pack(&pack, b.clone(), &[GuardPool, MaxWard]);
+        let r = data.eval(b.clone(), &[GuardPool, MaxWard]);
         assert_rejected_stat(
             &r,
             "complex_mechanic",
@@ -3404,7 +3366,7 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
 #[test]
 fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
     use pobr_core::ScenarioVar::{SecondsSinceManaFlaskUse, SkillLifeCost};
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let id = "Metadata/Items/Flasks/FourFlaskManaUnique1";
@@ -3450,7 +3412,7 @@ fn bloodwell_consumes_the_flask_and_only_applies_during_the_buff() {
 
 #[test]
 fn remnant_generation_is_not_an_attack_or_a_pickup() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let id = "MetaRemnantsOfKalguurPlayer";
@@ -3479,18 +3441,16 @@ fn remnant_generation_is_not_an_attack_or_a_pickup() {
 
 #[test]
 fn tree_grants_follow_the_selected_variant_and_refund() {
-    let Some((pack, decoder)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let tree = r#"<Tree><Spec nodes="15622"><Overrides><VariantOverride nodeId="15622" effectId="53147"/></Overrides></Spec></Tree>"#;
     let skills = r#"<Skills><Skill><Gem skillId="LightningBoltPlayer" level="20"/></Skill>
         <Skill source="Tree:15622"><Gem skillId="LeylinesPlayer" level="20"/></Skill></Skills>"#;
     let xml = build_xml(90, "Shadow", &[tree, skills]);
-    let (b, imported) = round_trip(&encode_pob_xml(&xml), &pack, &decoder);
+    let (b, imported) = data.round_trip(&encode_pob_xml(&xml));
     let id = "AscendancyLeylinesPlayer";
     assert!(b.active_buffs.contains(&level_20(id)));
     assert_eq!(b.active_buffs, imported.build.active_buffs);
-    let run = |b| eval_pack(&pack, b, &[CombinedDps]);
+    let run = |b| data.eval(b, &[CombinedDps]);
     let active = checked(run(b.clone()));
     assert_buff_stats(&active, &[(id, "base_spirit_reservation", 0.)]);
     let mut switched = b.clone();
@@ -3505,7 +3465,7 @@ fn tree_grants_follow_the_selected_variant_and_refund() {
 
 #[test]
 fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
-    let Some((pack, _)) = load_pack() else { return };
+    let Some(pack) = load_pack() else { return };
     let chosen = "AscendancyLeylinesPlayer";
     let normal = "LeylinesPlayer";
     let convert = "SupportAtzirisCommunionPlayer";
@@ -3561,9 +3521,7 @@ fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
 #[test]
 fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
     use ScenarioVar::{DexterityMotes, IntelligenceMotes, StrengthMotes};
-    let Some((pack, decoder)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let xml = build_xml(
         90,
         "Mercenary",
@@ -3573,7 +3531,7 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
         <Gem skillId="ArcticArmourPlayer" level="20" enabled="false"/></Skill>
         <Skill source="Item:1"><Gem skillId="IceShotPlayer" level="20"/></Skill></Skills>"#],
     );
-    let gems = import_xml(&xml, &pack, &decoder).build.socketed_skills;
+    let gems = data.xml(&xml).build.socketed_skills;
     assert_eq!(gems, ["SunderPlayer", "GhostDancePlayer"]);
     let id = "VirtuousBarrierPlayer";
     let mut b = BuildSpec {
@@ -3585,7 +3543,7 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
         ..Default::default()
     };
     let metrics = &[MaxLife, MaxEs, Armour, ManaRegen, EsRechargeDelay];
-    let run = |b| eval_pack(&pack, b, metrics);
+    let run = |b| data.eval(b, metrics);
     let empty = run(b.clone());
     assert_reason(&empty, "missing_scenario_input:strength_motes");
     b.scenario.vars.extend([
@@ -3607,9 +3565,7 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
 
 #[test]
 fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     for (hand, spirit, roll) in [
         ("Weapon 1", 150., "50% increased Spirit"),
         ("Weapon 2", 150., "50% increased Spirit"),
@@ -3618,22 +3574,22 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     ] {
         let sceptre =
             format!("Rarity: RARE\nTest\nOmen Sceptre\nSpirit: {spirit}\nImplicits: 0\n{roll}");
-        let mut b = gear(&pack, &dec, &[(hand, &sceptre)]);
+        let mut b = data.gear(&[(hand, &sceptre)]);
         b.packets.push(passive_pkt(
             "other",
             &[("base_spirit", 100.), ("spirit_+%", 20.)],
         ));
-        let r = checked(eval_pack(&pack, b, &[Spirit]));
+        let r = checked(data.eval(b, &[Spirit]));
         approx(r.metrics[&Spirit], (100. + spirit) * 1.2);
     }
     let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
     let check = |mut b: BuildSpec, reason| {
         add_stat(&mut b, "other", "base_spirit", 100.);
-        let r = eval_pack(&pack, b, &[Spirit]);
+        let r = data.eval(b, &[Spirit]);
         assert_reason(&r, reason);
         approx(r.metrics[&Spirit], 100.);
     };
-    let mut b = gear(&pack, &dec, &[("Weapon 2", raw)]);
+    let mut b = data.gear(&[("Weapon 2", raw)]);
     check(b.clone(), "missing_sceptre_spirit");
     let values = [("base_spirit", 115.), ("base_spirit", 150.)];
     b.packets[0]
@@ -3642,32 +3598,26 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     check(b, "invalid_sceptre_spirit");
     let duplicate = raw.replace("Implicits:", "Spirit: 115\nSpirit: 150\nImplicits:");
     check(
-        gear(&pack, &dec, &[("Weapon 2", &duplicate)]),
+        data.gear(&[("Weapon 2", &duplicate)]),
         "invalid_sceptre_spirit",
     );
 }
 
 #[test]
 fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let talisman = item_roll("NORMAL", &["Ashbark Talisman"], &[]);
     let sceptre =
         "Rarity: RARE\nTest\nOmen Sceptre\nSpirit: 151\nImplicits: 0\n51% increased Spirit";
     let items = gear_xml(&[("Weapon 1", &talisman), ("Weapon 2", sceptre)]);
-    let mut b = import_xml(&build_xml(80, "Druid", &[EMPTY_TREE, &items]), &pack, &dec).build;
+    let mut b = data
+        .xml(&build_xml(80, "Druid", &[EMPTY_TREE, &items]))
+        .build;
     b.class_name.clear();
     b.base_pool_level = None;
     b.base_life = 1000.;
     add_stat(&mut b, "other", "base_spirit", 100.);
-    let run = |b: &BuildSpec| {
-        eval_pack(
-            &pack,
-            b.clone(),
-            &[Spirit, ReservationEfficiency, LifeBeforeHit],
-        )
-    };
+    let run = |b: &BuildSpec| data.eval(b.clone(), &[Spirit, ReservationEfficiency, LifeBeforeHit]);
     assert_reason(&run(&b), "requires_lord_of_the_wilds");
     b.allocated_passives.push(61942);
     b.life_reserved_groups = ["GhostDancePlayer", "GrimFeastPlayer"]
@@ -3744,7 +3694,7 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
         )
     };
     assert_values(b.clone(), [(LifeBeforeHit, 799., 1e-6)]);
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     // Pack-backed groups replace precomputed percentages.
@@ -3822,7 +3772,7 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
 
 #[test]
 fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let curse = "TemporalChainsPlayer";
@@ -3979,7 +3929,7 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
 
 #[test]
 fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let trinity = "TrinityPlayer";
@@ -4011,14 +3961,12 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
 
 #[test]
 fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let comet = gem_xml("CometPlayer", 20);
     let load = |host, extra: &str| {
         let group = gem_xml(host, 20) + &comet + extra;
         let xml = build_xml(90, "Witch", &[&skill_set_xml(2, &[&group])]);
-        let (mut b, copy) = round_trip(&encode_pob_xml(&xml), &pack, &dec);
+        let (mut b, copy) = data.round_trip(&encode_pob_xml(&xml));
         assert_eq!(b.trigger_group, copy.build.trigger_group);
         b.scenario.apply_crit_average = false;
         b
@@ -4030,7 +3978,7 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
         TotalTriggerRate,
         MetaEnergyGenMult,
     ];
-    let run = |b| eval_pack(&pack, b, &metrics);
+    let run = |b| data.eval(b, &metrics);
     let mut b = load(
         "MetaCastOnElementalAilmentPlayer",
         &gem_xml("SupportBoundlessEnergyPlayerTwo", 1),
@@ -4076,9 +4024,7 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
 
 #[test]
 fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let weak = "ElementalWeaknessPlayer";
     let bolt = gem_xml("LightningBoltPlayer", 20);
     let quality = format!(r#"<Gem skillId="{weak}" level="20" quality="20"/>"#);
@@ -4090,10 +4036,10 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
         (&[bolt.as_str(), &manual, &aura][..], 38., 4.1),
     ] {
         let xml = build_xml(90, "Witch", &[&skill_set_xml(1, groups)]);
-        let mut b = import_xml(&xml, &pack, &dec).build;
+        let mut b = data.xml(&xml).build;
         b.scenario.apply_crit_average = false;
         assert!(b.active_buff_supports.is_empty());
-        let r = checked(eval_pack(&pack, b, &[MainHandAvgHit]));
+        let r = checked(data.eval(b, &[MainHandAvgHit]));
         approx(r.metrics[&MainHandAvgHit], 297.5 * (1. + res / 100.));
         approx(r.buff_stats[weak]["radius_m"], radius);
         assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
@@ -4102,7 +4048,7 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
 
 #[test]
 fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let weak = "ElementalWeaknessPlayer";
@@ -4157,7 +4103,7 @@ fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
 
 #[test]
 fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let (ice, storm, frost) = (
@@ -4222,7 +4168,7 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
 
 #[test]
 fn charges_keep_their_type_source_and_recipient() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let (frenzy, drain) = ("CombatFrenzyPlayer", "ChargeRegulationPlayer");
@@ -4306,7 +4252,7 @@ fn charges_keep_their_type_source_and_recipient() {
 
 #[test]
 fn only_our_active_curse_prevents_enemy_shield_recharge() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let mut b = physical(100.);
@@ -4323,7 +4269,7 @@ fn only_our_active_curse_prevents_enemy_shield_recharge() {
 
 #[test]
 fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let ghost = "GhostDancePlayer";
@@ -4441,7 +4387,7 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
 #[test]
 fn timed_buffs_require_their_own_events_and_do_not_stack_with_forced_conditions() {
     use ScenarioVar::{KhatalStacks, SecondsSinceEnemyEnteredPresence};
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let ghost = "GhostDancePlayer";
@@ -4482,7 +4428,7 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
     use ScenarioVar::{
         SecondsSinceFreezingMarkActivated as Freeze, SecondsSinceVoltaicMarkActivated as Shock,
     };
-    let Some(pack) = common::load_pack() else {
+    let Some(pack) = load_pack() else {
         return;
     };
     let (ice, volt) = ("FreezingMarkPlayer", "VoltaicMarkPlayer");
@@ -4529,14 +4475,12 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
 
 #[test]
 fn predator_mark_counts_the_targets_enemies_only_without_a_socketed_mark() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let wolf = "WolfPouncePlayer";
     let project = |other: &str| {
         let group = supported_gems(wolf, Some(20), "SupportEternalMarkPlayer") + other;
         let skills = skill_set_xml(1, &[SPARK_GEM, &group]);
-        import_xml(&build_xml(80, "Druid", &[&skills]), &pack, &dec).build
+        data.xml(&build_xml(80, "Druid", &[&skills])).build
     };
     let b = project("");
     assert_eq!(b.active_buffs, [level_20(wolf)]);
@@ -4544,7 +4488,7 @@ fn predator_mark_counts_the_targets_enemies_only_without_a_socketed_mark() {
         project(&gem_xml("FreezingMarkPlayer", 20)).active_buffs,
         [level_20("FreezingMarkPlayer")]
     );
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let run = |b| data.eval(b, &[MainHandAvgHit]);
     let mut shot = common::physical(100.);
     shot.active_buffs = b.active_buffs;
     shot.active_buff_qualities = b.active_buff_qualities;
@@ -4565,9 +4509,7 @@ fn predator_mark_counts_the_targets_enemies_only_without_a_socketed_mark() {
 
 #[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
-    let Some((pack, dec)) = load_pack() else {
-        return;
-    };
+    let Some(data) = imports() else { return };
     let item = |rune: &str, line: &str| {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="80"/><Items><Item id="1">
@@ -4581,7 +4523,7 @@ Implicits: 1
 60% increased effect of Socketed Augment Items
 </Item><ItemSet id="1"><Slot name="Gloves" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
         );
-        import_xml(&xml, &pack, &dec).build
+        data.xml(&xml).build
     };
     for (rune, line, expected, supported) in [
         ("Perfect Body Rune", "{rune}+90", 144., true),
@@ -4595,15 +4537,14 @@ Implicits: 1
             .map(|(_, value)| value)
             .collect();
         assert_eq!(life, [expected, 14.]);
-        let r = eval_pack(&pack, b, &[]);
+        let r = data.eval(b, &[]);
         assert_eq!(
             r.complete, supported,
             "{line} {:?}",
             r.coverage_gate.unsupported
         );
     }
-    let mut session =
-        Session::open_with_pack(item("Perfect Body Rune", "{rune}+144"), pack).unwrap();
+    let mut session = data.session(item("Perfect Body Rune", "{rune}+144"));
     let metrics = &[MaxLife, MaxMana];
     let base = session.eval(metrics);
     session.apply_patch(&BuildPatch::AllocatePassive { graph_id: 42253 });
