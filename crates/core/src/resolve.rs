@@ -324,27 +324,33 @@ fn dot_channel(id: &str) -> Option<crate::DamageType> {
     crate::DamageType::from_name(id.strip_circumfix("base_", "_damage_to_deal_per_minute")?)
 }
 
-fn dot_tags(
+fn part_flag(
     set: &crate::SkillStatSetRecord,
     owner: Option<&crate::SkillStatSetRecord>,
-) -> crate::TagMask {
-    use crate::TagMask as T;
-    let inherited = owner
-        .into_iter()
-        .flat_map(|s| &s.implicit_stats)
-        .filter(|id| !set.ignored_stats.contains(id));
-    set.implicit_stats
-        .iter()
-        .chain(inherited)
-        .fold(T::NONE, |mask, id| {
-            mask | match id.as_str() {
-                SPELL_DOT => T::SPELL,
-                PROJECTILE_DOT => T::PROJECTILE,
-                "is_area_damage" => T::AREA,
-                _ => T::NONE,
-            }
-        })
+    id: &str,
+) -> bool {
+    has_ci(&set.implicit_stats, id)
+        || !set.is_primary
+            && !has_ci(&set.ignored_stats, id)
+            && owner.is_some_and(|s| has_ci(&s.implicit_stats, id))
 }
+
+fn dot_tags(set: &crate::SkillStatSetRecord, owner: Option<&crate::SkillStatSetRecord>) -> TagMask {
+    [
+        (SPELL_DOT, TagMask::SPELL),
+        (PROJECTILE_DOT, TagMask::PROJECTILE),
+        (AREA_HIT, TagMask::AREA),
+    ]
+    .into_iter()
+    .filter(|(id, _)| part_flag(set, owner, id))
+    .fold(TagMask::NONE, |mask, (_, tag)| mask | tag)
+}
+
+const AREA_HIT: &str = "is_area_damage";
+const PROJECTILE_HIT: &str = "base_is_projectile";
+const MELEE_HIT: &str = "attack_is_melee_override";
+const NOT_MELEE: &str = "attack_is_not_melee_override";
+const WARCRY_DAMAGE: &str = "modifiers_to_warcry_damage_also_apply_to_this";
 
 fn has_dot(stats: &BTreeMap<&str, f64>) -> bool {
     stats
@@ -429,6 +435,56 @@ pub(crate) struct DamageRow<'a> {
 }
 
 impl<'a> DamageRow<'a> {
+    /// Delivery belongs to a damage part. The skill keeps its original support,
+    /// timing, radius and projectile-count tags across every part.
+    pub(crate) fn hit_tags(&self, owner: &crate::SkillStatSetRecord, pack: &GamePack) -> TagMask {
+        use TagMask as T;
+        let mut tags = crate::calc::skill_types_to_mask(&owner.skill_types);
+        let Some(set) = self.set else { return tags };
+        let native = |id| part_flag(set, Some(owner), id);
+        let parts = || (1..=u8::MAX).map_while(|i| pack.skill_set(&owner.effect_id, i));
+        let other_part = |id| parts().any(|s| has_ci(&s.implicit_stats, id));
+        let projectile = native(PROJECTILE_HIT);
+        if projectile {
+            tags |= T::PROJECTILE;
+        } else if has_ci(&set.ignored_stats, PROJECTILE_HIT) || other_part(PROJECTILE_HIT) {
+            tags.0 &= !T::PROJECTILE.0;
+        }
+        if native(MELEE_HIT) {
+            tags |= T::MELEE;
+        } else if native(NOT_MELEE) || projectile && !set.is_primary {
+            tags.0 &= !T::MELEE.0;
+        }
+        // A radius for strikes, splits or chained bolts selects individual targets.
+        // A separate explosion can still deal area damage even without an implicit.
+        let targeted = || {
+            tags.matches(T::STRIKE, T::NONE)
+                || native("is_source_of_chaining_lightning_damage")
+                || projectile
+                    && (set.is_primary && has_ci(&owner.skill_types, "Chains")
+                        || parts().any(|s| {
+                            s.constant("arc_chain_distance") > 0.
+                                || s.constant("number_of_chains") > 0.
+                                || has_ci(&s.implicit_stats, "projectiles_cannot_split")
+                        }))
+        };
+        if native(AREA_HIT) && self.stats.get(AREA_HIT).is_none_or(|v| *v >= 0.) {
+            if !tags.matches(T::MELEE | T::PROJECTILE, T::AREA) {
+                tags |= T::AREA;
+            }
+        } else if has_ci(&set.ignored_stats, AREA_HIT)
+            || self.stats.contains_key(AREA_HIT)
+            || targeted()
+            || other_part(AREA_HIT)
+        {
+            tags.0 &= !T::AREA.0;
+        }
+        if native(WARCRY_DAMAGE) || native("is_warcry") {
+            tags |= T::WARCRY;
+        }
+        tags
+    }
+
     /// An aura or ground effect can carry a range for ailment magnitude.
     /// Keep a real explosion separate even when it also creates ground.
     pub(crate) fn effect_only(&self, owner: &crate::SkillStatSetRecord) -> bool {
@@ -1685,6 +1741,7 @@ impl<'a> ResolveCtx<'a> {
         };
         let q = bonus.quality(out.skill_quality);
         let selected = damage_row(pack, rec, i64::from(q));
+        out.skill_hit_tags = owner.map(|s| selected.hit_tags(s, pack));
         let effect_only = owner.is_some_and(|s| selected.effect_only(s));
         let native_dot = has_dot(&selected.stats);
         let DamageRow {
@@ -1840,11 +1897,7 @@ impl<'a> ResolveCtx<'a> {
         }
 
         if let Some(set) = selected_set {
-            let native = |id| {
-                emits(id)
-                    || !has_ci(&set.ignored_stats, id)
-                        && owner.is_some_and(|s| has_ci(&s.implicit_stats, id))
-            };
+            let native = |id: &str| part_flag(set, owner, id);
             if native("display_skill_hits_with_both_weapons_when_dual_wielding") {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
@@ -1959,6 +2012,15 @@ impl<'a> ResolveCtx<'a> {
             ];
             let mut hit_interval_ms = None;
             slots.retain(|s| {
+                let delivery = match s.stat_id.as_str() {
+                    MELEE_HIT | NOT_MELEE | WARCRY_DAMAGE | "is_warcry" => s.value == 1.,
+                    AREA_HIT => s.value == -1.,
+                    _ => false,
+                };
+                if delivery && !out.deals_no_damage && native(&s.stat_id) {
+                    out.resolved_slots += 1;
+                    return false;
+                }
                 if matches!(
                     s.stat_id.as_str(),
                     "number_of_projectiles_cannot_be_modified"

@@ -308,6 +308,8 @@ pub struct BuildSpec {
     #[serde(skip)]
     pub skill_tags: TagMask,
     #[serde(skip)]
+    pub skill_hit_tags: Option<TagMask>,
+    #[serde(skip)]
     pub active_minion_skill_types: Vec<String>,
     #[serde(skip)]
     pub deals_no_damage: bool,
@@ -358,6 +360,23 @@ impl BuildSpec {
 
     pub(crate) fn can_hit(&self) -> bool {
         !self.deals_no_hit_damage && !self.deals_no_damage
+    }
+
+    fn hit_context(&self, skill: TagMask) -> TagMask {
+        use TagMask as T;
+        let Some(mut hit) = self.skill_hit_tags else {
+            return skill;
+        };
+        // A default attack advertises both delivery modes. The striking hand selects one.
+        if hit.matches(T::MELEE | T::PROJECTILE, T::AREA) {
+            hit = if skill & (T::BOW | T::CROSSBOW) != T::NONE {
+                T::PROJECTILE
+            } else {
+                T::MELEE
+            };
+        }
+        let delivery = T::MELEE | T::PROJECTILE | T::AREA;
+        T(skill.0 & !delivery.0) | (hit & delivery)
     }
 }
 
@@ -440,6 +459,7 @@ impl Default for BuildSpec {
             passive_variant_overrides: Vec::new(),
             active_skill_types: Vec::new(),
             skill_tags: TagMask::NONE,
+            skill_hit_tags: None,
             active_minion_skill_types: Vec::new(),
             deals_no_damage: false,
             deals_no_hit_damage: false,
@@ -890,7 +910,7 @@ pub(crate) fn evaluate_pipeline(
         skill_use.insert("splash_targets".into(), targets);
         let dps = if targets == 0. || hits.hands.is_empty() {
             0.
-        } else if ctx.matches(TagMask::AREA, TagMask::NONE) {
+        } else if build.hit_context(ctx).matches(TagMask::AREA, TagMask::NONE) {
             hit_dps
         } else {
             rates.damage_per_second(
@@ -901,7 +921,7 @@ pub(crate) fn evaluate_pipeline(
                         &actors,
                         &snap,
                         w,
-                        build_skill_ctx(build, Some(w.slot)) | TagMask::AREA,
+                        build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
                         scale,
                         None,
                     )
@@ -2054,6 +2074,12 @@ fn resolve_5elem_hit(
         1.0
     };
     let (projectile_inc, projectile_more) = p.projectile_damage(skill_ctx, local.is_none());
+    // A shockwave can inherit Warcry damage without becoming a Warcry.
+    let damage_tags = if local.is_none() {
+        skill_ctx | (build.skill_hit_tags.unwrap_or_default() & TagMask::WARCRY)
+    } else {
+        skill_ctx
+    };
 
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
     let guaranteed = !attack || local.is_none() && build.deals_no_hit_damage;
@@ -2097,7 +2123,7 @@ fn resolve_5elem_hit(
         } else {
             (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
         };
-        let common = p.hit_damage_mult(dt_ctx, projectile_inc)
+        let common = p.hit_damage_mult(damage_tags | TagMask::damage_ctx(dt), projectile_inc)
             * rage_more
             * skill_base_mult
             * projectile_more;
@@ -2161,8 +2187,9 @@ fn stage3_hand_hits(
     let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
-        let hit = resolve_5elem_hit(build, actors, snap, w, ctx, mult, None);
-        p.on_damage(ctx, w, &hit.dealt, row);
+        let damage = build.hit_context(ctx);
+        let hit = resolve_5elem_hit(build, actors, snap, w, damage, mult, None);
+        p.on_damage(damage, w, &hit.dealt, row);
         HandHit {
             slot: w.slot,
             hit,

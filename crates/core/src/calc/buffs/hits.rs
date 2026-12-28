@@ -1,7 +1,7 @@
 //! An event has a hit value, independent of how often the skill triggers.
 use std::collections::BTreeMap;
 
-use super::{BuffInput, K, LocalBonuses, has_ci, skill_types_to_mask};
+use super::{BuffInput, K, LocalBonuses, has_ci};
 use crate::calc::{
     ActorInputs, BuildSpec, FlaskReport, SettledWeapon, StatSnapshot, resolve_5elem_hit,
     weapon_context,
@@ -51,7 +51,7 @@ impl Hit {
         if raw.effect_only(owner) {
             return None;
         }
-        let mut tags = skill_types_to_mask(&owner.skill_types);
+        let mut tags = raw.hit_tags(owner, pack);
         let source = if has("NonWeaponAttack") && has("Herald") {
             let params = &raw.stats;
             if has_ci(&set.implicit_stats, "always_ignite") {

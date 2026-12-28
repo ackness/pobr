@@ -1020,6 +1020,49 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
 }
 
 #[test]
+fn damage_scope_follows_the_selected_part_without_changing_the_action() {
+    let Some(pack) = load_pack() else { return };
+    let bonuses = [
+        ("melee_damage_+%", 10.),
+        ("area_damage_+%", 20.),
+        ("projectile_damage_+%", 40.),
+        ("warcry_damage_+%", 80.),
+        ("warcry_speed_+%", 50.),
+    ];
+    let metrics = [MainHandAvgHit, CombinedAps, AreaOfEffect, ProjectileCount];
+    for (id, level, part, hit, multiplier) in [
+        ("ChargedSlashPlayer", 20, 0, 203., 1.3),
+        ("ChargedSlashPlayer", 20, 2, 187., 1.4),
+        ("FallingThunderPlayer", 1, 1, 140., 1.4),
+        ("FireballPlayer", 20, 0, 332.5, 1.4),
+        ("FireballPlayer", 20, 1, 332.5, 1.6),
+        ("FireballPlayer", 20, 2, 332.5, 1.4),
+        ("WolfShredPlayer", 20, 2, 187., 1.3),
+        ("EvisceratePlayer", 20, 0, 278.25, 1.1),
+        ("OrbOfStormsPlayer", 20, 0, 137., 1.),
+        ("LightningSpearPlayer", 20, 1, 234., 1.4),
+        ("ShockchainArrowPlayer", 20, 1, 507., 1.6),
+        ("LightningConduitPlayer", 20, 0, 265.5, 1.2),
+        ("RainOfArrowsPlayer", 20, 0, 181., 1.6),
+        ("FortifyingCryShockwavePlayer", 20, 0, 229.5, 2.1),
+    ] {
+        let mut b = physical(100.);
+        b.skill_level = Some((id.into(), level));
+        b.skill_set_index = part;
+        b.equipped_bases.push((Shield, BASIC_SHIELD.into()));
+        set_var(&mut b, ScenarioVar::FrenzyCharges, 1.);
+        let base = eval_pack(&pack, b.clone(), &metrics);
+        add_passives(&mut b, "delivery", &bonuses);
+        let boosted = eval_pack(&pack, b, &metrics);
+        approx(base.metrics[&MainHandAvgHit], hit);
+        approx(boosted.metrics[&MainHandAvgHit], hit * multiplier);
+        for key in [CombinedAps, AreaOfEffect, ProjectileCount] {
+            approx(boosted.metrics[&key], base.metrics[&key]);
+        }
+    }
+}
+
+#[test]
 fn shield_attacks_use_their_own_damage_type_and_defence_steps() {
     let Some(pack) = load_pack() else { return };
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CritChance]);
