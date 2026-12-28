@@ -528,6 +528,7 @@ impl HandHits {
 pub(crate) struct HandHit {
     pub slot: SlotKind,
     pub hit: hit::ResolvedHit,
+    pub ctx: TagMask,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
     pub ignore_poison_cap: bool,
@@ -619,7 +620,7 @@ pub(crate) fn evaluate_pipeline(
     let (mut flasks, conflicts) = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
     resolved.coverage_gate.unsupported.extend(conflicts);
-    let ctx = build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let ctx = build_skill_ctx(build, None);
     let mut initial = StatSnapshot::from_build(build, pack);
     if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
         || initial.var(ScenarioVar::ChannellingSeconds) > 0.
@@ -1781,6 +1782,14 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
 /// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
+    // Shared skill effects follow the main hand regardless of equipment import order.
+    let hand_slot = hand_slot.or_else(|| {
+        build
+            .weapons
+            .iter()
+            .map(|w| w.slot)
+            .min_by_key(|s| *s != SlotKind::WeaponMain)
+    });
     let is_spell =
         build.spell_base.is_some() || (hand_slot.is_none() && build.attack_base.is_none());
     let mut ctx = if is_spell { TM::SPELL } else { TM::ATTACK }
@@ -2084,6 +2093,7 @@ fn stage3_hand_hits(
         HandHit {
             slot: w.slot,
             hit,
+            ctx,
             local_aps: aps,
             local_bleed_chance: w.lw.bleed_chance,
             ignore_poison_cap: w.ignore_poison_cap,
@@ -2212,8 +2222,8 @@ fn stage4_rates(
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = hits.skill_ctx;
-    let speed_ctx = skill_ctx | skill_elem_mask(&build.active_skill_types);
-    let scale = p.action_speed(speed_ctx, build.spell_base.is_some());
+    let elements = skill_elem_mask(&build.active_skill_types);
+    let speed = |ctx| p.action_speed(ctx | elements, build.spell_base.is_some());
 
     let mut trigger_rates = trigger_budget(&build.triggers);
     let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
@@ -2223,35 +2233,33 @@ fn stage4_rates(
     } else {
         scheduled
     };
-    let raw_hand_aps: Vec<f64> = hits.hands.iter().map(|h| h.local_aps * scale).collect();
-    let (mut combined_aps, mut per_hand_aps) =
-        if let Some(rate) = build.fixed_trigger_rate.or(triggered) {
-            (rate, vec![rate; hits.hands.len()])
-        } else {
-            match raw_hand_aps.as_slice() {
-                [] => (
-                    build.skill_base_cast_rate.map_or(0.0, |r| r * scale),
-                    Vec::new(),
-                ),
-                [a] => (*a, vec![*a]),
-                [mh, oh] if build.dual_wield_mode == DualWieldMode::Alternating => {
-                    let ph = if *mh > 0.0 && *oh > 0.0 {
-                        1.0 / (1.0 / *mh + 1.0 / *oh)
-                    } else {
-                        0.0
-                    };
-                    (ph * 2.0, vec![ph, ph])
+    let fixed = build.fixed_trigger_rate.or(triggered);
+    let mut per_hand_aps: Vec<_> = hits
+        .hands
+        .iter()
+        .map(|h| fixed.unwrap_or_else(|| h.local_aps * speed(h.ctx)))
+        .collect();
+    let mut combined_aps = fixed.unwrap_or_else(|| match per_hand_aps.as_mut_slice() {
+        [] => build
+            .skill_base_cast_rate
+            .map_or(0., |r| r * speed(skill_ctx)),
+        [mh, oh] => {
+            let (rate, actions) = match build.dual_wield_mode {
+                DualWieldMode::Alternating if *mh > 0. && *oh > 0. => {
+                    (1. / (1. / *mh + 1. / *oh), 2.)
                 }
-                [mh, oh] => {
-                    let s = (*mh + *oh) * 0.5;
-                    (s, vec![s, s])
-                }
-                many => (many[0], many.to_vec()),
-            }
-        };
+                DualWieldMode::Alternating => (0., 2.),
+                DualWieldMode::Simultaneous => ((*mh + *oh) * 0.5, 1.),
+            };
+            *mh = rate;
+            *oh = rate;
+            rate * actions
+        }
+        [first, ..] => *first,
+    });
 
     let cooldown = p.cooldown(
-        speed_ctx,
+        skill_ctx | elements,
         build.skill_cooldown_ms,
         build
             .skill_stored_uses

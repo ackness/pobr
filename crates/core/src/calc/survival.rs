@@ -422,7 +422,7 @@ pub(super) fn evaluate_survival(
 
     // Upfront costs depend on settled pools and feed both flasks and hit damage.
     if let Some(costs) = &build.skill_costs {
-        let ctx = super::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+        let ctx = super::build_skill_ctx(build, None);
         let var = crate::ScenarioVar::SkillLifeCost;
         let p = mods.view(TargetSel::Player, &snap);
         snap.skill_use.extend(p.costs(

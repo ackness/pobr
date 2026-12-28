@@ -268,6 +268,41 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
 }
 
 #[test]
+fn alternating_attacks_use_each_weapons_speed_regardless_of_import_order() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = BuildSpec {
+        weapons: vec![],
+        equipped_bases: vec![
+            (
+                WeaponMain,
+                "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSwordUnique1"
+                    .into(),
+            ),
+            (
+                WeaponOff,
+                "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame"
+                    .into(),
+            ),
+        ],
+        allocated_passives: vec![32349, 10602, 24871],
+        ..skill("MeleeSwordSwordPlayer", 20)
+    };
+    // Both swings use the skill's 130% rate. Only the shortsword gets 8% + 3%.
+    let cycle = 1.30 / (0.800 + 0.667 / 1.11);
+    for _ in 0..2 {
+        let m = complete_metrics(eval_pack(
+            &pack,
+            b.clone(),
+            &[MainHandAps, OffHandAps, HitDps],
+        ));
+        approx(m[&MainHandAps], cycle);
+        approx(m[&OffHandAps], cycle);
+        approx(m[&HitDps], (83. + 54.5) * 3.12 * cycle);
+        b.equipped_bases.reverse();
+    }
+}
+
+#[test]
 fn shared_tree_positions_use_the_selected_class_effect() {
     let Some(pack) = load_pack() else { return };
     let hit = |class: &str, nodes: &[u32]| {
