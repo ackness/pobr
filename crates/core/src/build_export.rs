@@ -133,12 +133,7 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         .chain(&[("enemyCriticalWeaknessStacks", V::CriticalWeaknessStacks)])
     {
         if let Some(&n) = s.vars.get(&v) {
-            // PoB2 stores the current total, while the native scenario also keeps the clock.
-            if v == V::ReservedNightguard {
-                num(k, crate::plugins::Nightguard::reserved(b).unwrap_or(n))
-            } else {
-                num(k, n)
-            }
+            num(k, n)
         }
     }
     for (i, key) in ENEMY_KEYS.split('|').enumerate() {

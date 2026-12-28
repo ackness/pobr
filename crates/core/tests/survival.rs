@@ -229,8 +229,8 @@ fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
 }
 
 #[test]
-fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
-    use pobr_core::ScenarioVar::{ReservedNightguard, SecondsSinceNightguardReservation as Age};
+fn nightguard_uses_the_current_reserved_amount_and_active_guard() {
+    use pobr_core::ScenarioVar::ReservedNightguard;
     let mut b = passive_build(
         "night",
         &[("keystone_darkness", 1.), ("gain_X_guard_on_stun", 50.)],
@@ -243,16 +243,8 @@ fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
     b.scenario.incoming_chaos_hit = 400.;
     b.scenario.enemy_hit_damage = Some([150., 0., 0., 0., 0.]);
     let run = |b: &BuildSpec| eval_build(b.clone(), &[PhysMaxHit, ChaosLifeTaken, Spirit]);
-    for (reserved, age, available) in [
-        (300., None, 0.),
-        (250., Some(0.), 50.),
-        (150., Some(4.999), 150.),
-        (250., Some(5.), 300.),
-    ] {
+    for (reserved, available) in [(300., 0.), (250., 50.), (150., 150.), (0., 300.)] {
         set_var(&mut b, ReservedNightguard, reserved);
-        if let Some(t) = age {
-            set_var(&mut b, Age, t);
-        }
         let r = checked(run(&b));
         approx(r.skill_use["nightguard_before_hit"], available);
         approx(
@@ -264,18 +256,14 @@ fn nightguard_observes_only_unexpired_reservations_and_active_guard() {
     }
     b.scenario.conditions.remove(&ConditionKey::GuardActive);
     approx(run(&b).skill_use["nightguard_reserved_by_hit"], 150.);
-    for (amount, age) in [(-1., 0.), (301., 1.), (20., -1.)] {
-        b.scenario
-            .vars
-            .extend([(ReservedNightguard, amount), (Age, age)]);
+    for amount in [-1., 301.] {
+        set_var(&mut b, ReservedNightguard, amount);
         let r = run(&b);
         assert_reason(&r, "invalid_event_input");
         approx(r.metrics[&PhysMaxHit], 1000.);
     }
     b.scenario.vars.remove(&ReservedNightguard);
-    set_var(&mut b, Age, 1.);
-    assert_reason(&run(&b), "missing_scenario_input:reserved_nightguard");
-    set_var(&mut b, ReservedNightguard, 0.);
+    approx(run(&b).skill_use["nightguard_before_hit"], 300.);
     add_stat(&mut b, "mana", "keystone_mana_shield", 1.);
     let r = run(&b);
     assert_reason(&r, "unmodeled_nightguard_mana_order");

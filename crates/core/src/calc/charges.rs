@@ -29,33 +29,6 @@ pub(super) fn grant_kind(set: &SkillStatSetRecord, pack: &GamePack) -> Option<T>
 }
 
 impl StatSnapshot {
-    // The cooldown gates the charge only. A separate modifier can still remove all Rage.
-    pub(super) fn max_rage_charge(&mut self, mods: &ModStore, reached: bool) {
-        let p = mods.view(TargetSel::Player, self);
-        let cooldown = p.base(K::Charge(Q::RandomOnMaxRage), T::NONE);
-        if cooldown <= 0. {
-            return;
-        }
-        let (prefix, grant) = p.recipient(1.);
-        self.skill_use
-            .insert("rage_charge_cooldown_seconds".into(), cooldown);
-        self.skill_use
-            .insert(format!("{prefix}random_charges_per_max_rage"), grant);
-        if let Some(&age) = self.vars.get(&V::SecondsSinceMaxRageCharge)
-            && age >= 0.
-        {
-            let left = (cooldown - age).max(0.);
-            self.skill_use
-                .insert("rage_charge_seconds_left".into(), left);
-            if self.vars.contains_key(&V::Rage) {
-                self.skill_use.insert(
-                    format!("{prefix}random_charges_from_rage"),
-                    if reached && left == 0. { grant } else { 0. },
-                );
-            }
-        }
-    }
-
     // Record this use only after secondary skills settle. Retained charges still count.
     pub(super) fn consume_charges(
         &mut self,
@@ -181,6 +154,12 @@ impl ModView<'_> {
             if rate > 0. {
                 self.grant_charges(tag, rate, "per_minute", &mut add);
             }
+        }
+        let cooldown = self.base(K::Charge(Q::RandomOnMaxRage), T::NONE);
+        if cooldown > 0. {
+            let (prefix, grant) = self.recipient(1.);
+            add("rage_charge_cooldown_seconds", cooldown);
+            add(&format!("{prefix}random_charges_per_max_rage"), grant);
         }
         let power = self.granted_name(T::POWER);
         for (kind, charge, event) in [

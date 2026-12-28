@@ -190,7 +190,7 @@ For **Pain Attunement**, enter the time since an enemy hit you while you were on
 
 Runic Ward protects against lethal damage. **Missing Runic Ward (%)** changes the amount available before a hit. It defaults to a full pool. With **Standing on a Leyline** and Ward remaining, **Calcs** shows the drain as a negative rate. Ward recovery stops until you leave the Leyline or it dissipates at zero Ward, ending the damage bonus.
 
-**Embrace the Night** removes Spirit and grants 100 Nightguard plus 10 per level. Each hit reserves the damage reaching Nightguard for five seconds, up to the amount available before the hit. **Reserved Nightguard** defaults to zero. Enter the total still reserved from previous hits, or enter one reservation and its age. Leave the age blank for a total. **Calcs** shows the new reservation for one enemy hit. The chaos hit example starts with the same available pool. If mana also takes damage before life, the interaction is unresolved and the survival estimate excludes Nightguard.
+**Embrace the Night** removes Spirit and grants 100 Nightguard plus 10 per level. Each hit reserves the damage reaching Nightguard for five seconds, up to the amount available before the hit. **Reserved Nightguard** defaults to zero. Enter the total still reserved from previous hits. **Calcs** shows the new reservation for one enemy hit. The chaos hit example starts with the same available pool. If mana also takes damage before life, the interaction is unresolved and the survival estimate excludes Nightguard.
 
 **Leech** in **Calcs** shows one successful hit at its average roll, separately for each hand. The engine applies mitigation, limits the whole hit to 40,000 damage for leech, then applies the enemy's leech resistance. Critical hits have their own cap check. Without an enemy level, amounts are labeled before resistance. Faster leech shortens the duration. Amounts describe one instance, so they do not add to passive regeneration. Select the resource you are already leeching in **Config** for conditional bonuses.
 
@@ -272,7 +272,7 @@ For Momentum, enter the distance already moved in the current use, excluding tel
 
 Selecting a channelling skill activates linked Steadfast immediately. For Burgeon, enter the time spent channelling this use. For Stoicism, count from your last Dodge Roll or Travel skill. Both bonuses start at zero and grow once per full second. While rolling, Stoicism is zero. It can start building again while the roll still counts as recent.
 
-If your gloves remove all Rage at maximum, enter the amount just before the loss. Reaching the cap clears Rage even while the random charge is on cooldown. Enter the time since the last charge from maximum Rage to check this event. Leaving it blank shows only the grant per eligible event and its cooldown. The count excludes extra rolls and does not change the observed charges.
+If your gloves remove all Rage at maximum, enter the amount just before the loss. Reaching the cap clears Rage even while the random charge is on cooldown. **Calcs** shows the grant per eligible event and its cooldown. The count excludes extra rolls and does not change the observed charges.
 
 ### Triggers, echoes and cooldowns
 

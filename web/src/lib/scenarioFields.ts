@@ -267,7 +267,6 @@ const variables = {
   ],
   seconds_since_enemy_left_presence: ["Seconds since enemy left your Presence", "敌人离开存在范围后（秒）", "敵人離開存在範圍後（秒）"],
   seconds_since_power_charge_gained: ["Seconds since gaining a Power Charge", "获得暴击球后经过的秒数", "獲得暴擊球後經過的秒數"],
-  seconds_since_max_rage_charge: ["Seconds since the last charge from maximum Rage", "距上次怒火达到上限获得能量球的秒数", "距上次盛怒達到上限獲得能量球的秒數"],
   seconds_since_enemy_hit_you: [
     "Since this enemy last hit you (s)",
     "该敌人上次击中你后（秒）",
@@ -416,7 +415,6 @@ const variables = {
   missing_life_pct: ["Missing unreserved life (%)", "已损失的未保留生命（%）", "已損失的未保留生命（%）", observed],
   missing_ward_pct: ["Missing Runic Ward (%)", "已损失符文结界（%）", "已損失符文保護（%）"],
   reserved_nightguard: ["Reserved Nightguard", "已保留的夜卫", "已保留的夜禦", observed],
-  seconds_since_nightguard_reservation: ["Seconds since a single Nightguard reservation", "单次夜卫保留后经过的秒数", "單次夜禦保留後經過的秒數"],
   seconds_since_low_life_recovery: [
     "Since last low-life recovery (s)",
     "距上次低血回复（秒）",

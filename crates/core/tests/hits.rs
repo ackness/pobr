@@ -4326,7 +4326,7 @@ fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
 }
 
 #[test]
-fn reaching_maximum_rage_resets_the_pool_even_during_the_charge_cooldown() {
+fn maximum_rage_resets_the_pool_independently_of_the_charge_preview() {
     let mut b = physical_with(
         100.,
         "rage",
@@ -4365,34 +4365,22 @@ fn reaching_maximum_rage_resets_the_pool_even_during_the_charge_cooldown() {
     approx(reset.skill_use["rage_lost_at_max"], 22.);
     approx(reset.skill_use["random_charges_per_max_rage"], 1.);
     assert!(!reset.skill_use.contains_key("random_charges_from_rage"));
-    let clock = ScenarioVar::SecondsSinceMaxRageCharge;
-    for (rage, seconds, left, grant) in [
-        (0., 5., 0., 0.),
-        (21., 5., 21., 0.),
-        (22., 0., 0., 0.),
-        (22., 3.99, 0., 0.),
-        (22., 4., 0., 1.),
-        (31., 5., 0., 1.),
-    ] {
-        b.scenario.vars.extend([(Rage, rage), (clock, seconds)]);
+    for (rage, left) in [(0., 0.), (21., 21.), (22., 0.), (31., 0.)] {
+        set_var(&mut b, Rage, rage);
         let r = run(&b);
         approx(r.metrics[&MainHandAvgHit], 100. + left);
         approx(r.metrics[&MainHandAps], 1.);
         approx(r.metrics[&StunThreshold], 1000. + 10. * left);
-        approx(r.skill_use["random_charges_from_rage"], grant);
-        approx(
-            r.skill_use["rage_charge_seconds_left"],
-            (4. - seconds).max(0.),
-        );
+        approx(r.skill_use["random_charges_per_max_rage"], 1.);
         approx(
             r.skill_use["expected_rage_after_hit"],
             if left == 0. { 2. } else { 0. },
         );
     }
     add_stat(&mut b, "recipient", "keystone_conduit", 1.);
-    approx(run(&b).skill_use["ally_random_charges_from_rage"], 0.);
+    approx(run(&b).skill_use["ally_random_charges_per_max_rage"], 0.);
     activate(&mut b, ConditionKey::HasAllyInPresence);
-    approx(run(&b).skill_use["ally_random_charges_from_rage"], 1.);
+    approx(run(&b).skill_use["ally_random_charges_per_max_rage"], 1.);
 }
 
 #[test]

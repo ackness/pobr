@@ -15,7 +15,6 @@ impl super::StatSnapshot {
         }
         let rage = self.var(V::Rage).floor().clamp(0., self.max_rage);
         let reached = self.max_rage > 0. && rage == self.max_rage;
-        self.max_rage_charge(mods, reached);
         if self.vars.contains_key(&V::Rage) {
             let lose = mods
                 .view(Player, self)
