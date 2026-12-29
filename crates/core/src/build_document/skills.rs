@@ -323,17 +323,79 @@ impl BuildMeta {
             if (skip.is_none() || secondary)
                 && let Some(p) = pack
             {
+                let mut valid_sups = Vec::new();
                 for (si, link) in group.enabled(true).enumerate() {
                     let id = &link.skill_id;
-                    if p.primary_skill_set(id).is_none() {
+                    if let Some(set) = p.primary_skill_set(id) {
+                        valid_sups.push((id, set));
+                    } else {
                         issues.log0(
                             format!("secondary_support:{i}:{si}:{id}"),
                             id,
                             "unknown_linked_support",
                         );
-                    } else {
-                        b.active_buff_supports
-                            .extend(buffs.iter().map(|&bf| (bf.clone(), id.clone())));
+                    }
+                }
+                let sup_sets: Vec<_> = valid_sups.iter().map(|(_, s)| *s).collect();
+                let active_ids: Vec<&str> = active()
+                    .map(|g| g.skill_id.as_str())
+                    .filter(|&id| !matches!(id, "ThornsPlayer" | "EnemyExplode"))
+                    .collect();
+                let rpn_for = |act_id: &str| -> Vec<bool> {
+                    use crate::resolve::{eval_actor_rpn, minion_rpn_types, single_grant};
+                    let mut ok = vec![false; sup_sets.len()];
+                    let mut merge = |types: &[String], is_minion: bool| {
+                        for (dst, m) in ok
+                            .iter_mut()
+                            .zip(eval_actor_rpn(types, &sup_sets, is_minion).0)
+                        {
+                            *dst |= m;
+                        }
+                    };
+                    if let Some(set) = p.primary_skill_set(act_id) {
+                        merge(&set.skill_types, false);
+                        if !set.minion_skill_types.is_empty() {
+                            merge(
+                                &minion_rpn_types(&set.skill_types, &set.minion_skill_types),
+                                true,
+                            );
+                        }
+                    }
+                    if let Some((owner, ss)) = p.buff_set(act_id) {
+                        merge(&ss.skill_types, false);
+                        if ss.pack_member.is_some() {
+                            merge(
+                                &minion_rpn_types(&ss.skill_types, &ss.minion_skill_types),
+                                true,
+                            );
+                        }
+                        if owner.effect_id != ss.effect_id && !ss.supported_mark() {
+                            merge(&owner.skill_types, false);
+                        }
+                        if let Some(child) = single_grant(p, ss) {
+                            merge(&child.skill_types, false);
+                        }
+                    }
+                    if let Some((host, _)) = b.meta_links.get(act_id)
+                        && let Some(h) = p.primary_skill_set(host)
+                    {
+                        merge(&h.skill_types, false);
+                    }
+                    ok
+                };
+                let multi_rpn: Option<BTreeMap<&str, Vec<bool>>> = (active_ids.len() > 1)
+                    .then(|| active_ids.iter().map(|&id| (id, rpn_for(id))).collect());
+                for (si, (id, _)) in valid_sups.into_iter().enumerate() {
+                    for &bf in &buffs {
+                        if let Some(rpn) = &multi_rpn
+                            && !rpn.get(bf.as_str()).is_some_and(|v| v[si])
+                            && active_ids
+                                .iter()
+                                .any(|&other| other != bf && rpn.get(other).is_some_and(|v| v[si]))
+                        {
+                            continue;
+                        }
+                        b.active_buff_supports.push((bf.clone(), id.clone()));
                     }
                 }
             }

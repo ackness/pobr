@@ -37,6 +37,7 @@ pub(crate) struct LocalBonuses {
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
+    pub(crate) arcane_surge_ms: Option<f64>,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
     pub(crate) reservation: Option<TagMask>,
@@ -121,6 +122,7 @@ pub(crate) struct BuffInput {
     area_per_stage: f64,
     knockback_per_stage: f64,
     innate_knockback: bool,
+    creates_ground: bool,
     uses: u16,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
@@ -305,6 +307,7 @@ impl BuffInput {
             knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
                 .unwrap_or_default(),
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
+            creates_ground: has_ci(&set.skill_types, "CreatesGroundEffect"),
             uses: local.added_cooldown.map_or(level.stored_uses, |(_, n)| n),
             local,
             costs,
@@ -819,14 +822,84 @@ impl BuffInput {
             put("ally_guard_seconds", l.ally_guard * duration);
             put("ally_guard_interval_seconds", 6.);
         }
-        if tags.matches(TagMask::CURSE, TagMask::NONE)
-            && p.flag(crate::FlagId::InfiniteCurseDuration, tags)
-        {
+        let infinite_curse = tags.matches(TagMask::CURSE, TagMask::NONE)
+            && p.flag(crate::FlagId::InfiniteCurseDuration, tags);
+        let mut curse_duration_s = None;
+        if infinite_curse {
             put("infinite_duration", 1.);
-        } else if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
+        } else if self.duration.is_some()
+            || l.mods.contains(K::SkillDuration)
+            || l.arcane_surge_ms.is_some()
+        {
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
-                put("duration_seconds", ms * duration / 1000.0);
+                let s = ms * duration / 1000.0;
+                curse_duration_s = Some(s);
+                put("duration_seconds", s);
+            }
+            if let Some(ms) = l.arcane_surge_ms {
+                put("arcane_surge_duration_seconds", ms * duration / 1000.0);
+            }
+        }
+        if tags.matches(TagMask::CURSE, TagMask::NONE) {
+            let pacify_pct = p.base(K::CursePacifyPct, tags);
+            if pacify_pct > 0. {
+                put("pacify_final_pct", pacify_pct);
+                let seconds = if infinite_curse {
+                    0.
+                } else {
+                    curse_duration_s.unwrap_or_default() * (pacify_pct / 100.).clamp(0., 1.)
+                };
+                put("pacify_seconds", seconds);
+            }
+            let immunity = p.base(K::CursePacifyImmunity, tags);
+            if immunity > 0. {
+                put(
+                    "pacify_immunity_seconds",
+                    if infinite_curse { 0. } else { immunity },
+                );
+            }
+            let transfer = p.base(K::HexTransferTargets, tags);
+            if transfer > 0. {
+                put("hex_transfer_targets", transfer);
+            }
+        }
+        let storm_speed = p.base(K::StormBaseSpeed, tags);
+        if storm_speed > 0. {
+            put(
+                "storm_travel_speed_mps",
+                storm_speed * p.mult(K::StormSpeed, tags),
+            );
+        }
+        if p.flag(crate::FlagId::StormSpawnsAtCaster, tags) {
+            put("storm_spawns_at_caster", 1.);
+        }
+        if p.flag(crate::FlagId::StormTargetsLocation, tags) {
+            put("storm_targets_location", 1.);
+        }
+        let corpse_radius = p.base(K::CorpseConsumeRadius, tags);
+        if corpse_radius > 0. {
+            put("corpse_consume_radius_m", corpse_radius);
+        }
+        let max_corpses = p.base(K::MaxCorpsesPerUse, tags);
+        if max_corpses > 0. {
+            put("max_corpses_per_use", max_corpses);
+        }
+        if self.creates_ground {
+            let ground_dur = p.mult(K::GroundDuration, tags);
+            if ground_dur != 1. {
+                put("ground_duration_mult", 100. * ground_dur);
+            }
+            if p.flag(crate::FlagId::GroundCannotTrigger, tags) {
+                put("ground_cannot_trigger", 1.);
+            }
+            let growth = p.base(K::GroundRadiusGrowthPerSec, tags);
+            if growth > 0. {
+                put("ground_radius_growth_per_s_pct", growth);
+            }
+            let cap = p.base(K::GroundRadiusGrowthMax, tags);
+            if cap > 0. {
+                put("ground_radius_growth_max_pct", cap);
             }
         }
         if let Some(ground) = &l.ground {

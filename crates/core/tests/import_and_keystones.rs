@@ -5269,7 +5269,6 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
 
     // Coverage-gate fail-closed on BuffEffect(CURSE|AURA) and unexecuted TargetSel::Minion keys.
     for stat in [
-        "while_curse_is_50%_expired_curse_effect_+%",
         "curse_effect_+%_while_moving",
         "minion_base_damaging_ailment_effect_+%",
         "base_minion_duration_+%",
@@ -6126,4 +6125,66 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
     add_aff_jewel(&mut raw_aff);
     let raw_aff_r = checked(data.eval(raw_aff, &[MainHandAvgHit, MaxEs]));
     approx(raw_aff_r.metrics[&MainHandAvgHit], q5_hit);
+}
+
+#[test]
+fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_expired_curse_config()
+{
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let magus_group = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[
+            &skill_set_xml(1, &[&spark, &magus_group]),
+            r#"<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionCurseHalfExpired" boolean="true"/><Input name="corpsesConsumedOnUse" number="4"/></ConfigSet></Config>"#,
+        ],
+    );
+    let b = imp.build(&xml);
+    assert!(b.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+    assert!(
+        !b.active_buff_supports
+            .contains(&("WerewolfPackPlayer".into(), "SupportHexBloomPlayer".into()))
+    );
+    assert!(b.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportHexBloomPlayer".into()
+    )));
+    assert!(
+        !b.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "minion-only Meat Shield II in a multi-active group must not attach to sibling curse"
+    );
+    assert!(
+        b.scenario
+            .conditions
+            .contains(&ConditionKey::CurseHalfExpired)
+    );
+    assert_eq!(
+        b.scenario.vars.get(&ScenarioVar::CorpsesConsumedOnUse),
+        Some(&4.)
+    );
+
+    // A single-active-gem curse group with Meat Shield II still retains the link so calc fails closed.
+    let solo_curse =
+        gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_solo = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &solo_curse])],
+    ));
+    assert!(b_solo.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
 }

@@ -43,15 +43,23 @@ impl LocalBonuses {
         let mut cost_multiplier = 1.;
         let mut support_spirit = 0.;
         let mut added_cooldown = None;
+        let mut arcane_surge_ms = None;
         for (s, &ok) in sets.iter().zip(eligible) {
             if ok && let Some(lv) = pack.skill_level_slice(&s.effect_id, 0).first() {
                 cost_multiplier *= lv.cost_factor();
                 support_spirit += f64::from(lv.spirit_reservation);
                 added_cooldown = added_cooldown.or_else(|| lv.granted_cooldown(s));
             }
+            if ok && has_ci(&s.added_skill_types, "Duration") {
+                let ms = s.constant("support_arcane_surge_base_duration_ms");
+                if ms > 0. {
+                    arcane_surge_ms = Some(arcane_surge_ms.map_or(ms, |prev: f64| prev.max(ms)));
+                }
+            }
         }
         let mut local = Self {
             added_cooldown,
+            arcane_surge_ms,
             cost_multiplier: Some(cost_multiplier),
             support_spirit,
             ..Self::default()
@@ -468,6 +476,8 @@ fn local_mod(
                 if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
             (K::CritChance | K::CritMult | K::CullThreshold, M::Inc | M::More)
             | (K::BaseCritChance | K::CritMult, M::Base)
+            | (K::ImpalesOnHit | K::CriticalWeaknessOnHit, M::Base)
+            | (K::ImpaleMagnitude, M::Inc | M::More)
                 if ctx.matches(*req, *exc) => {}
             (K::IgniteSpreadRadius, M::Base)
                 if TagMask::IGNITE.ailment_ctx().matches(*req, *exc) && value > 0. => {}
@@ -534,7 +544,38 @@ fn local_mod(
             (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
             (K::SpellEchoes | K::EchoChance, M::Base) => has("Cascadable"),
             (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
-            (K::SkillDuration, M::Inc | M::More) => has("Duration"),
+            (K::SkillDuration, M::Inc | M::More) => {
+                has("Duration") || local.arcane_surge_ms.is_some()
+            }
+            (K::StormBaseSpeed, M::Base) => has("Storm") && value > 0.,
+            (K::StormSpeed, M::Inc | M::More) => has("Storm"),
+            (K::Flag(F::StormSpawnsAtCaster | F::StormTargetsLocation), M::Flag) if value == 1. => {
+                has("Storm")
+            }
+            (K::CorpseConsumeRadius | K::MaxCorpsesPerUse, M::Base) => {
+                manual
+                    && !has("Aura")
+                    && !has("UsedByProxy")
+                    && !has("Persistent")
+                    && !has("Triggered")
+                    && value > 0.
+            }
+            (K::GroundDuration, M::Inc | M::More) => has("CreatesGroundEffect"),
+            (K::GroundRadiusGrowthPerSec | K::GroundRadiusGrowthMax, M::Base) => {
+                has("CreatesGroundEffect") && value > 0.
+            }
+            (K::Flag(F::GroundCannotTrigger), M::Flag) if value == 1. => has("CreatesGroundEffect"),
+            (K::CursePacifyPct | K::CursePacifyImmunity, M::Base) => {
+                manual
+                    && has("AppliesCurse")
+                    && !has("Aura")
+                    && !set
+                        .implicit_stats
+                        .iter()
+                        .any(|s| s == "curse_apply_as_aura")
+                    && value > 0.
+            }
+            (K::HexTransferTargets, M::Base) => has("AppliesCurse") && value > 0.,
             // The type checker also considers cooldowns added by sibling supports.
             // A repeating buff alone has no stored uses.
             (K::CooldownUses, M::Base | M::More) | (K::LifeOnCooldown, M::Base) => {

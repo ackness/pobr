@@ -86,6 +86,7 @@ fn requires_history(id: &str) -> bool {
         || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
     let triggered = id.contains("_triggers_")
+        || id.contains("_per_supported_skill_trigger_or_use_recently")
         || id == "support_armour_explosion"
         || id.contains("_create_orb_on_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()

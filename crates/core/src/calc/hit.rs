@@ -359,6 +359,13 @@ impl super::ModView<'_> {
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
+        let cw = self
+            .base(K::CriticalWeaknessOnHit, ctx)
+            .floor()
+            .clamp(0., super::CRITICAL_WEAKNESS_LIMIT);
+        if cw > 0. {
+            row.insert(format!("{source}critical_weakness_on_hit"), cw);
+        }
         if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY) && hand.lw.stun_buildup_inc != 0. {
             let stun = self.buildup_with_inc(ctx, T::STUN, hand.lw.stun_buildup_inc);
             if stun > 0. {

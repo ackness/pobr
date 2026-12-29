@@ -248,6 +248,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("inflict_exposure_for_x_ms_on_shock", K::ExposureDuration, MILLISECONDS, TM::SHOCK),
         ("support_apply_exposure_for_X_ms_on_freeze", K::ExposureDuration, MILLISECONDS, TM::FREEZE),
         ("all_exposure_on_hit_for_duration_ms", K::ExposureDuration, MILLISECONDS, TM::WARCRY),
+        ("support_corrupting_cry_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::WARCRY),
         ("support_echoing_cry_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::WARCRY),
         ("support_echoing_cry_damage_+%_final", K::Damage, MORE, TM::WARCRY),
         ("support_echoing_cry_warcry_monster_power_+%_final", K::WarcryPower, MORE, TM::WARCRY),
@@ -321,6 +322,18 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_arms_length_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
         ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
+        ("curse_pacify_for_final_%_of_duration", K::CursePacifyPct, FLAT, TM::CURSE),
+        ("apply_unaffected_by_pacifying_curses_for_x_ms_on_curse_expiry", K::CursePacifyImmunity, MILLISECONDS, TM::CURSE),
+        ("transfer_hexes_to_X_nearby_enemies_on_kill", K::HexTransferTargets, FLAT, TM::CURSE),
+        ("support_storm_base_movement_speed", K::StormBaseSpeed, (M::Base, U::Decimetres), TM::STORM),
+        ("support_approaching_storms_movement_speed_+%_final", K::StormSpeed, MORE, TM::STORM),
+        ("support_approaching_storms_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::STORM),
+        ("support_storm_skill_limit_+", K::ExtraLimit, FLAT, TM::STORM),
+        ("ground_effect_duration_+%", K::GroundDuration, INC, TM::NONE),
+        ("support_ground_effect_radius_+%_final_per_second", K::GroundRadiusGrowthPerSec, FLAT, TM::NONE),
+        ("support_ground_effect_radius_+%_final_per_second_max", K::GroundRadiusGrowthMax, FLAT, TM::NONE),
+        ("skill_consume_corpse_within_X_units_on_use", K::CorpseConsumeRadius, (M::Base, U::Decimetres), TM::NONE),
+        ("skill_consume_up_to_X_corpses_on_use", K::MaxCorpsesPerUse, FLAT, TM::NONE),
         ("base_limit_+", K::ExtraLimit, FLAT, TM::NONE),
         ("anvil_hit_limit", K::ObjectHitLimit, FLAT, TM::NONE),
         ("tornado_shot_number_of_hits_allowed", K::ObjectHitLimit, FLAT, TM::NONE),
@@ -530,8 +543,21 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),
         ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
         ("wither_on_hit_chance_rollovercapped", F::SurpassingWither),
+        ("ground_effects_cannot_trigger", F::GroundCannotTrigger),
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
+    }
+    for (id, flag) in [
+        (
+            "storm_skills_spawn_at_initiator_location",
+            F::StormSpawnsAtCaster,
+        ),
+        (
+            "self_targeted_storm_skills_target_a_location_instead",
+            F::StormTargetsLocation,
+        ),
+    ] {
+        reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::STORM)])?;
     }
     Ok(())
 }
@@ -563,6 +589,9 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", K::Speed, INC, TM::SPELL, Tag::per_var(V::UniqueSpellsCastRecently, 1.)),
         ("faster_poison_%_per_current_rage", K::AilmentFaster, INC, TM::POISON, Tag::per_var(V::Rage, 1.)),
         ("support_elemental_armament_attack_damage_+%_final_per_elemental_ailment_on_target", K::Damage, MORE, TM::ATTACK, Tag::per_var(V::EnemyElementalAilments, 1.)),
+        ("apply_X_stacks_of_critical_weakness_on_hit_vs_enemies_on_full_life", K::CriticalWeaknessOnHit, FLAT, TM::NONE, Tag::Cond(C::EnemyFullLife, false)),
+        ("support_chaos_damage_+%_final_if_corpse_consumed_on_use", K::Damage, MORE, TM::CHAOS, Tag::at_least(V::CorpsesConsumedOnUse, 1.)),
+        ("support_chaos_damage_+%_final_per_corpse_consumed_on_use", K::Damage, MORE, TM::CHAOS, Tag::per_var(V::CorpsesConsumedOnUse, 1.)),
     ])?;
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[

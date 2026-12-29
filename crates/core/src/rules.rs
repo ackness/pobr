@@ -445,6 +445,7 @@ pub enum ConditionKey {
     SprintedRecently,
     EnemyUndead,
     EnemyBeast,
+    CurseHalfExpired,
     #[serde(skip)]
     DetonationHit,
 }
@@ -605,6 +606,7 @@ pub enum ScenarioVar {
     SelfCurses,
     RageSpentRecently,
     ElementalSkillsUsedLastEightSeconds,
+    CorpsesConsumedOnUse,
 }
 
 impl ScenarioVar {
@@ -959,6 +961,9 @@ pub enum FlagId {
     InfiniteCurseDuration,
     SurpassingWither,
     WitherNeverExpires,
+    GroundCannotTrigger,
+    StormSpawnsAtCaster,
+    StormTargetsLocation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1311,10 +1316,22 @@ pub enum ModKey {
     CoverInAshDuration,
     WitherStacksOnHit,
     WitherThresholdChance,
+    CriticalWeaknessOnHit,
     ImpalesOnHit,
     ImpaleMagnitude,
     CorrosionArmourBreakPct,
     DetonationTime,
+    CurseEffect,
+    CursePacifyPct,
+    CursePacifyImmunity,
+    HexTransferTargets,
+    StormBaseSpeed,
+    StormSpeed,
+    GroundDuration,
+    GroundRadiusGrowthPerSec,
+    GroundRadiusGrowthMax,
+    CorpseConsumeRadius,
+    MaxCorpsesPerUse,
     // Item-local weapon stats settled before actor aggregation
     LocalWeaponPhysPct,
     LocalBaseSplit(DamageType),
@@ -1371,6 +1388,33 @@ impl ModKey {
                 Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
             ) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
+            || (matches!(self, Self::CurseEffect)
+                && (target != TargetSel::Player || mode != AggMode::Inc || req != TagMask::CURSE))
+            || (matches!(
+                self,
+                Self::CursePacifyPct | Self::CursePacifyImmunity | Self::HexTransferTargets
+            ) && (target != TargetSel::Player
+                || mode != AggMode::Base
+                || req != TagMask::CURSE))
+            || (matches!(self, Self::CriticalWeaknessOnHit)
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (matches!(self, Self::StormBaseSpeed)
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::STORM))
+            || (matches!(self, Self::StormSpeed)
+                && (target != TargetSel::Player
+                    || !matches!(mode, AggMode::Inc | AggMode::More)
+                    || req != TagMask::STORM))
+            || (matches!(self, Self::GroundDuration)
+                && (target != TargetSel::Player
+                    || !matches!(mode, AggMode::Inc | AggMode::More)
+                    || req != TagMask::NONE))
+            || (matches!(
+                self,
+                Self::GroundRadiusGrowthPerSec
+                    | Self::GroundRadiusGrowthMax
+                    | Self::CorpseConsumeRadius
+                    | Self::MaxCorpsesPerUse
+            ) && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
             || matches!(

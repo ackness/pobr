@@ -92,6 +92,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionEnemyOnChilledGround", C::EnemyOnChilledGround),
     ("conditionEnemyOnShockedGround", C::EnemyOnShockedGround),
     ("conditionEnemyCoveredInAsh", C::EnemyCoveredInAsh),
+    ("conditionCurseHalfExpired", C::CurseHalfExpired),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierCombo", V::Combo),
@@ -122,6 +123,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierSacrificialFlame", V::SacrificialFlames),
     ("demonFormStacks", V::DemonFlameStacks),
     ("multiplierTailwind", V::TailwindStacks),
+    ("corpsesConsumedOnUse", V::CorpsesConsumedOnUse),
 ];
 pub(crate) const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
 
@@ -182,6 +184,7 @@ impl Inputs<'_> {
                     MANA => (0.0..=100.0).contains(&v),
                     "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
+                        || key == "corpsesConsumedOnUse"
                         || CHARGES.iter().any(|&(_, name)| key == name) =>
                     {
                         v >= 0. && v.fract() == 0.

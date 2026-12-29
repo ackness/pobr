@@ -381,6 +381,11 @@ impl BuffInput {
                     };
                     row.insert("cull_threshold_pct".into(), threshold);
                 }
+                if affects(K::CriticalWeaknessOnHit, T::NONE)
+                    && !row.contains_key("critical_weakness_on_hit")
+                {
+                    row.insert("critical_weakness_on_hit".into(), 0.);
+                }
                 let has_local_spread = affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx());
                 let spread = p
                     .entries(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx())

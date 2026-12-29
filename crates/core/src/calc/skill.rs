@@ -511,8 +511,77 @@ impl ModView<'_> {
         if impale_mag != 1. {
             row.insert("impale_magnitude_mult".into(), 100. * impale_mag);
         }
-        if ctx.matches(T::CURSE, T::NONE) && self.flag(F::InfiniteCurseDuration, ctx) {
-            row.insert("infinite_duration".into(), 1.);
+        if ctx.matches(T::CURSE, T::NONE) {
+            let infinite = self.flag(F::InfiniteCurseDuration, ctx);
+            if infinite {
+                row.insert("infinite_duration".into(), 1.);
+            } else if !ctx.matches(T::AURA, T::NONE) {
+                let eff = self.inc(K::CurseEffect, T::CURSE);
+                if eff != 0. {
+                    row.insert("curse_effect_bonus_pct".into(), eff);
+                }
+            }
+            let pacify_pct = self.base(K::CursePacifyPct, ctx);
+            if pacify_pct > 0. {
+                row.insert("pacify_final_pct".into(), pacify_pct);
+                let dur = if infinite {
+                    0.
+                } else {
+                    self.base(K::SkillDuration, ctx)
+                        * self.duration_mult(ctx)
+                        * (pacify_pct / 100.).clamp(0., 1.)
+                };
+                row.insert("pacify_seconds".into(), dur);
+            }
+            let immunity = self.base(K::CursePacifyImmunity, ctx);
+            if immunity > 0. {
+                row.insert(
+                    "pacify_immunity_seconds".into(),
+                    if infinite { 0. } else { immunity },
+                );
+            }
+            let transfer = self.base(K::HexTransferTargets, ctx);
+            if transfer > 0. {
+                row.insert("hex_transfer_targets".into(), transfer);
+            }
+        }
+        let storm_speed = self.base(K::StormBaseSpeed, ctx);
+        if storm_speed > 0. {
+            row.insert(
+                "storm_travel_speed_mps".into(),
+                storm_speed * self.mult(K::StormSpeed, ctx),
+            );
+        }
+        if self.flag(F::StormSpawnsAtCaster, ctx) {
+            row.insert("storm_spawns_at_caster".into(), 1.);
+        }
+        if self.flag(F::StormTargetsLocation, ctx) {
+            row.insert("storm_targets_location".into(), 1.);
+        }
+        let corpse_radius = self.base(K::CorpseConsumeRadius, ctx);
+        if corpse_radius > 0. {
+            row.insert("corpse_consume_radius_m".into(), corpse_radius);
+        }
+        let max_corpses = self.base(K::MaxCorpsesPerUse, ctx);
+        if max_corpses > 0. {
+            row.insert("max_corpses_per_use".into(), max_corpses);
+        }
+        if crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect") {
+            let ground_dur = self.mult(K::GroundDuration, ctx);
+            if ground_dur != 1. {
+                row.insert("ground_duration_mult".into(), 100. * ground_dur);
+            }
+            if self.flag(F::GroundCannotTrigger, ctx) {
+                row.insert("ground_cannot_trigger".into(), 1.);
+            }
+            let growth = self.base(K::GroundRadiusGrowthPerSec, ctx);
+            if growth > 0. {
+                row.insert("ground_radius_growth_per_s_pct".into(), growth);
+            }
+            let cap = self.base(K::GroundRadiusGrowthMax, ctx);
+            if cap > 0. {
+                row.insert("ground_radius_growth_max_pct".into(), cap);
+            }
         }
         let ash = if can_hit {
             self.base(K::CoverInAshDuration, ctx)

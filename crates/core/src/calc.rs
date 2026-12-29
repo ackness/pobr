@@ -1926,10 +1926,53 @@ fn stage2_actor_inputs(
                     }
                     ModKey::WitherStacksOnHit
                     | ModKey::WitherThresholdChance
+                    | ModKey::CriticalWeaknessOnHit
                     | ModKey::Flag(FlagId::SurpassingWither)
                         if !build.can_hit() =>
                     {
                         false
+                    }
+                    ModKey::CursePacifyPct | ModKey::CursePacifyImmunity => {
+                        is_src
+                            && slot_v(0) > 0.
+                            && ctx.matches(TagMask::CURSE, TagMask::AURA)
+                            && !build.active_skill_types.iter().any(|t| t == "Aura")
+                    }
+                    ModKey::HexTransferTargets => {
+                        is_src && slot_v(0) > 0. && ctx.matches(TagMask::CURSE, TagMask::NONE)
+                    }
+                    ModKey::StormBaseSpeed
+                    | ModKey::StormSpeed
+                    | ModKey::Flag(FlagId::StormSpawnsAtCaster | FlagId::StormTargetsLocation) => {
+                        is_src
+                            && match *k {
+                                ModKey::StormBaseSpeed => slot_v(0) > 0.,
+                                ModKey::Flag(_) => slot_v(0) == 1.,
+                                _ => true,
+                            }
+                            && ctx.matches(TagMask::STORM, TagMask::NONE)
+                    }
+                    ModKey::CorpseConsumeRadius | ModKey::MaxCorpsesPerUse => {
+                        is_src
+                            && slot_v(0) > 0.
+                            && !["Aura", "UsedByProxy", "Persistent", "Triggered"]
+                                .iter()
+                                .any(|t| crate::resolve::has_ci(&build.active_skill_types, t))
+                    }
+                    ModKey::GroundDuration
+                    | ModKey::GroundRadiusGrowthPerSec
+                    | ModKey::GroundRadiusGrowthMax
+                    | ModKey::Flag(FlagId::GroundCannotTrigger) => {
+                        is_src
+                            && crate::resolve::has_ci(
+                                &build.active_skill_types,
+                                "CreatesGroundEffect",
+                            )
+                            && match *k {
+                                ModKey::Flag(FlagId::GroundCannotTrigger) => slot_v(0) == 1.,
+                                ModKey::GroundDuration => true,
+                                _ => slot_v(0) > 0.,
+                            }
                     }
                     ModKey::WitherThresholdChance
                         if !build

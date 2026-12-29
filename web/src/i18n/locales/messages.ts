@@ -2359,6 +2359,81 @@ export const messages = {
     "每个插槽旗帜基础精魂保留",
     "每個插槽鬥旗基礎精魂保留",
   ],
+  "local.corpse_consume_radius_m": [
+    "Corpse consumption radius (m)",
+    "消耗尸体半径（米）",
+    "消耗屍體半徑（公尺）",
+  ],
+  "local.critical_weakness_on_hit": [
+    "Critical Weakness stacks inflicted on hit",
+    "击中施加的暴击弱点层数",
+    "擊中施加的暴擊弱點層數",
+  ],
+  "local.arcane_surge_duration_seconds": [
+    "Arcane Surge duration (s)",
+    "秘术增强持续时间（秒）",
+    "秘能波動持續時間（秒）",
+  ],
+  "local.pacify_final_pct": [
+    "Pacify during final portion of duration",
+    "持续时间末尾平息占比",
+    "持續時間末尾平息佔比",
+  ],
+  "local.pacify_seconds": [
+    "Pacify window before expiry (s)",
+    "到期前平息持续时间（秒）",
+    "失效前平息持續時間（秒）",
+  ],
+  "local.pacify_immunity_seconds": [
+    "Pacifying curse immunity on expiry (s)",
+    "到期后免疫平息诅咒时间（秒）",
+    "失效後免疫平息詛咒時間（秒）",
+  ],
+  "local.hex_transfer_targets": [
+    "Cursed enemies spread to on kill",
+    "击败时传播诅咒的目标数",
+    "擊殺時擴散詛咒的目標數",
+  ],
+  "local.storm_travel_speed_mps": [
+    "Storm travel speed (m/s)",
+    "风暴移动速度（米/秒）",
+    "風暴移動速度（公尺/秒）",
+  ],
+  "local.storm_spawns_at_caster": [
+    "Storm spawns at caster location",
+    "风暴在施法者位置生成",
+    "風暴在施法者位置生成",
+  ],
+  "local.storm_targets_location": [
+    "Storm travels toward targeted location",
+    "风暴向目标位置移动",
+    "風暴朝目標位置移動",
+  ],
+  "local.ground_duration_mult": [
+    "Ground surface duration multiplier",
+    "地面效果持续时间倍率",
+    "地面效果持續時間倍率",
+  ],
+  "local.ground_cannot_trigger": [
+    "Ground surface only ends on expiry",
+    "地面效果仅在持续时间结束时消失",
+    "地面效果僅在持續時間結束時消失",
+  ],
+  "local.ground_radius_growth_per_s_pct": [
+    "Ground surface radius growth per second",
+    "地面效果每秒半径总增",
+    "地面效果每秒半徑更多",
+  ],
+  "local.ground_radius_growth_max_pct": [
+    "Maximum ground surface radius growth",
+    "地面效果最大半径总增",
+    "地面效果最大半徑更多",
+  ],
+  "local.curse_effect_bonus_pct": [
+    "Curse effect bonus",
+    "诅咒效果提高",
+    "詛咒效果增加",
+  ],
   "calcs.requiredInput": ["Set {field} in Config", "请在配置中填写「{field}」", "請在設定中填寫「{field}」"],
   "calcs.sectionUtility": ["Utility & Buildup", "实用与控制积蓄", "實用與控制積蓄"],
 

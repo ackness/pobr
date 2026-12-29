@@ -320,6 +320,7 @@ impl StatSnapshot {
             ScenarioVar::CriticalWeaknessStacks => {
                 value.floor().clamp(0., super::CRITICAL_WEAKNESS_LIMIT)
             }
+            ScenarioVar::CorpsesConsumedOnUse => value.floor().clamp(0., 10.),
             ScenarioVar::SacrificialFlames | ScenarioVar::ElementalSkillsUsedLastEightSeconds => {
                 value.floor().clamp(0., 3.)
             }
@@ -485,6 +486,7 @@ impl StatSnapshot {
             C::EnemyCursed => {
                 has(cond) || has(C::EnemyCursedByYou) || self.var(V::CursesOnEnemy) >= 1.
             }
+            C::CurseHalfExpired => has(cond) && self.has_cond(C::EnemyCursed),
             C::EnemyBleeding => {
                 has(cond) || has(C::BleedAggravated) || self.var(V::EnemyBleedAge) > 0.
             }

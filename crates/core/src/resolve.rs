@@ -896,7 +896,7 @@ pub(crate) fn resolve_build_with_pack(
     }
 }
 
-pub(super) fn minion_rpn_types(owner: &[String], minion: &[String]) -> Vec<String> {
+pub(crate) fn minion_rpn_types(owner: &[String], minion: &[String]) -> Vec<String> {
     if minion.is_empty() {
         return Vec::new();
     }
@@ -913,7 +913,7 @@ pub(super) fn minion_rpn_types(owner: &[String], minion: &[String]) -> Vec<Strin
     out
 }
 
-fn eval_actor_rpn(
+pub(crate) fn eval_actor_rpn(
     base_vec: &[String],
     sets: &[&crate::pack::SkillStatSetRecord],
     is_minion: bool,
@@ -1001,7 +1001,7 @@ fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
         .sum()
 }
 
-fn single_grant<'a>(
+pub(crate) fn single_grant<'a>(
     pack: &'a GamePack,
     set: &crate::SkillStatSetRecord,
 ) -> Option<&'a crate::SkillStatSetRecord> {
@@ -2654,6 +2654,10 @@ impl<'a> ResolveCtx<'a> {
             }
             if eligible {
                 bonus.local.bind_pairs(buff, set, &mut slots);
+            } else if let Some((child, local)) = &mut bonus.granted
+                && child_links[i]
+            {
+                local.bind_pairs(child, set, &mut slots);
             }
             let mut player = Vec::new();
             for slot in slots {
@@ -2782,6 +2786,12 @@ impl<'a> ResolveCtx<'a> {
             .active_buffs
             .iter()
             .any(|(e, _)| pack.buff_set(e).is_none());
+        let has_infinite_curses = packet_sum(&self.out.packets, "keystone_hex_master") > 0.
+            || packet_sum(&self.out.packets, "curses_never_expire") > 0.;
+        let half_expired_curse = packet_sum(
+            &self.out.packets,
+            "while_curse_is_50%_expired_curse_effect_+%",
+        );
         let (curse_effect, curse_limit) = if has_any("AppliesCurse") {
             let (sum, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
             self.out.resolved_slots += n;
@@ -2968,7 +2978,24 @@ impl<'a> ResolveCtx<'a> {
                 .map(|a| a.host)
                 .or(legacy.map(|(h, ..)| h))
                 .unwrap_or(owner);
-            for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
+            let surge_duration_mult = bonus.local.arcane_surge_ms.map(|_| {
+                bonus
+                    .local
+                    .mods
+                    .view(
+                        crate::TargetSel::Player,
+                        &crate::calc::StatSnapshot::default(),
+                    )
+                    .mult(crate::ModKey::SkillDuration, crate::TagMask::NONE)
+            });
+            for (id, support, mut player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
+                if let Some(mult) = surge_duration_mult {
+                    for slot in &mut player {
+                        if slot.stat_id == "support_arcane_surge_base_duration_ms" {
+                            slot.value *= mult;
+                        }
+                    }
+                }
                 if let Some(prev) = global_supports.insert(&support.effect_id, &host.effect_id) {
                     if prev != &host.effect_id {
                         self.unsup
@@ -3069,10 +3096,53 @@ impl<'a> ResolveCtx<'a> {
                     None,
                 );
             }
+            let ground = local.ground.is_some();
+            let max_curse_lvl = if is_curse {
+                all_stats
+                    .remove("skill_curses_cannot_apply_to_targets_above_level")
+                    .unwrap_or_default()
+            } else {
+                0.
+            };
+            let curse_applies = is_curse
+                && curse_count < curse_limit
+                && !(ground
+                    && self
+                        .out
+                        .scenario
+                        .conditions
+                        .contains(&C::EnemyOutsideCursedGround))
+                && !(max_curse_lvl > 0.
+                    && self
+                        .out
+                        .scenario
+                        .enemy_level
+                        .is_some_and(|l| f64::from(l) > max_curse_lvl));
             if is_curse {
                 local.curse_inc = curse_effect
                     + bonus.curse
                     + all_stats.remove("curse_effect_+%").unwrap_or_default();
+                let expiring = aura.is_none()
+                    && !has_ci(&ss.skill_types, "Aura")
+                    && !ss.implicit_stats.iter().any(|s| s == "curse_apply_as_aura")
+                    && !has_infinite_curses;
+                let enemy_cursed = curse_applies
+                    || self.out.scenario.conditions.contains(&C::EnemyCursed)
+                    || self.out.scenario.conditions.contains(&C::EnemyCursedByYou)
+                    || self
+                        .out
+                        .scenario
+                        .vars
+                        .get(&V::CursesOnEnemy)
+                        .copied()
+                        .unwrap_or_default()
+                        >= 1.;
+                if expiring
+                    && enemy_cursed
+                    && self.out.scenario.conditions.contains(&C::CurseHalfExpired)
+                {
+                    local.curse_inc += half_expired_curse;
+                }
                 if let Some(aura) = &aura {
                     if aura.radius != 0. {
                         *all_stats
@@ -3083,7 +3153,6 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let curse_mult = local.curse_mult(&self.out.scenario.conditions);
-            let ground = local.ground.is_some();
             if let Some(mut input) =
                 BuffInput::new(ss, lv_rec, q, &mut all_stats, local, pack, self.registry)
             {
@@ -3095,13 +3164,7 @@ impl<'a> ResolveCtx<'a> {
             }
             let target = &mut self.out.scenario;
             if is_curse {
-                let max = all_stats
-                    .remove("skill_curses_cannot_apply_to_targets_above_level")
-                    .unwrap_or_default();
-                if curse_count >= curse_limit
-                    || ground && target.conditions.contains(&C::EnemyOutsideCursedGround)
-                    || max > 0. && target.enemy_level.is_some_and(|l| f64::from(l) > max)
-                {
+                if !curse_applies {
                     continue;
                 }
                 curse_count += 1;
