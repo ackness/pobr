@@ -319,6 +319,9 @@ fn local_mod(
                     | F::MinOrMaxDamage
                     | F::AlwaysHit
                     | F::CannotCrit
+                    | F::IgnoreEnemyRes
+                    | F::IgnorePositiveElemRes
+                    | F::CritIgnorePositiveElemRes
                     | F::StunToPin
                     | F::CannotBreakArmour
                     | F::DealNoElementalDamage
@@ -347,10 +350,13 @@ fn local_mod(
             (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) if *req == TagMask::CHILL => {}
             (K::Buildup | K::AilmentDuration, M::Inc | M::More)
                 if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
+            (K::CritChance | K::CritMult, M::Inc | M::More)
+            | (K::BaseCritChance | K::CritMult, M::Base)
+                if ctx.matches(*req, *exc) => {}
             (K::Damage | K::HitDamage | K::ArmourBreakAmount, M::Inc | M::More)
             | (K::ArmourBreakAmount | K::ArmourBreakFromDamage, M::Base)
             | (K::DamageMax, M::More)
-            | (K::Penetration, M::Base)
+            | (K::Penetration | K::InvertResChance, M::Base)
                 if crate::DamageType::ALL
                     .into_iter()
                     .any(|d| (ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}

@@ -4178,6 +4178,27 @@ fn secondary_hits_use_their_own_conversion_damage_and_ailment_sources() {
     b.scenario.enemy_evasion = Some(1_000_000.);
     let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, FreezeBuildup, FreezeDuration]);
     let first = run(b.clone());
+    let mut counter = b.clone();
+    counter.scenario.apply_crit_average = true;
+    counter.scenario.enemy_resists[1] = 60.;
+    let base = checked(run(counter.clone()));
+    for link in [
+        "SupportPinpointCriticalPlayer",
+        "SupportIncreasedCriticalDamagePlayer",
+        "SupportAddedFireDamagePlayer",
+        "SupportFirePenetrationPlayerTwo",
+    ] {
+        link_buff(&mut counter, frost, link);
+    }
+    let boosted = checked(run(counter));
+    assert_eq!(boosted.metrics, base.metrics);
+    assert_eq!(boosted.buff_stats[ice], base.buff_stats[ice]);
+    // Cold is halved then resisted. Only the extra fire ignores resistance.
+    let crit = 1. + 0.11 * 1.6 * 0.8 * 1.75 * 0.7;
+    approx(
+        boosted.buff_stats[frost]["main_hand_avg_hit"],
+        205. * (0.5 * 0.8 + 0.25) * crit,
+    );
     b.active_buff_supports = buff_links(&[
         (ice, "SupportAddedChaosDamagePlayer"),
         (ice, "SupportEmbitterPlayer"),
