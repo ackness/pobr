@@ -428,6 +428,20 @@ test("resolveItemSprite skips alias fetches for localized non-uniques with known
 
 test("statDescriptions renders single and compound CSD templates with units, fallback, and fail-closed guards", () => {
   const cn = indexStatDescriptions({
+    skill_csd: [
+      {
+        ids: ["damage_+%"],
+        branches: [{ conditions: ["1|#"], template: "被辅助技能的伤害提高 {0}%" }],
+      },
+      {
+        ids: ["support_cooldown_uses"],
+        branches: [{ conditions: ["1|#"], template: "被辅助技能拥有 {0:+d} 次冷却使用次数" }],
+      },
+      {
+        ids: ["knockback_chance"],
+        branches: [{ conditions: ["#"], template: "[Knockback|击退]几率@{0}%" }],
+      },
+    ],
     csd: [
       {
         ids: ["damage_+%"],
@@ -476,10 +490,12 @@ test("statDescriptions renders single and compound CSD templates with units, fal
   })!;
   const sources = [cn, en];
 
-  // General stat_descriptions entry overrides earlier contextual aura wording.
+  // General stat_descriptions entry overrides earlier contextual aura and skill_csd wording.
   expect(formatStat(sources, "damage_+%", 25)).toBe("伤害提高 25%");
   expect(formatStat(sources, "damage_+%", -15)).toBe("伤害降低 15%");
   expect(formatStat(sources, "damage_+%", 0)).toBeNull();
+  expect(formatStat(sources, "support_cooldown_uses", 1)).toBe("被辅助技能拥有 +1 次冷却使用次数");
+  expect(formatStat(sources, "knockback_chance", 25)).toBe("击退几率: 25%");
 
   // Markup stripping, signed formatting, units scaling, multiline, and locale fallback.
   expect(formatStat(sources, "additional_all_attributes", 6)).toBe("+6 全属性");

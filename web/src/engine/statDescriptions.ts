@@ -13,6 +13,7 @@ export interface CsdRecord {
 
 export interface StatDescriptionSource {
   csd?: CsdRecord[];
+  skill_csd?: CsdRecord[];
 }
 
 export interface StatDescriptionIndex {
@@ -46,13 +47,15 @@ export function isRawLineReason(reason?: string): boolean {
 export function indexStatDescriptions(
   source: StatDescriptionSource | undefined,
 ): StatDescriptionIndex | undefined {
-  const records = source?.csd;
-  if (!records?.length) return undefined;
+  const skillRecords = source?.skill_csd ?? [];
+  const itemRecords = source?.csd ?? [];
+  if (!skillRecords.length && !itemRecords.length) return undefined;
   const byIds = new Map<string, CsdBranch[]>();
   const lengths = new Map<string, Set<number>>();
-  // Locale packs order contextual aura/passive descriptions before general stat_descriptions.csd,
-  // so later entries intentionally win for general item/player display.
-  for (const record of records) {
+  // Index skill_csd before general csd so general item/player descriptions win on shared IDs
+  // while skill-only stats resolve cleanly; within each array, later entries overwrite earlier
+  // contextual records (matching pobr-data's contextual-to-general ordering).
+  for (const record of [...skillRecords, ...itemRecords]) {
     if (!record.ids.length || !record.branches.length) continue;
     byIds.set(record.ids.join(SEP), record.branches);
     if (record.ids.length > 1) {
@@ -116,7 +119,9 @@ function renderBranch(branch: CsdBranch, values: readonly number[]): string | nu
   }
   let implicitIndex = 0;
   let missing = false;
-  const cleaned = cleanPoeMarkup(branch.template).replace(/\\n/g, "\n");
+  const cleaned = cleanPoeMarkup(branch.template)
+    .replace(/\\n/g, "\n")
+    .replace(/\s*@\s*/g, ": ");
   const rendered = cleaned.replace(/\{(\d*)(?::([^}]+))?\}/g, (_match, idxStr: string, fmt?: string) => {
     const idx = idxStr ? Number(idxStr) : implicitIndex++;
     const value = values[idx];
