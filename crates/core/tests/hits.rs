@@ -6420,10 +6420,10 @@ fn detonation_time_long_fuse_retreating_assault_tempestuous_tempo_and_sprinted_a
 }
 
 #[test]
-fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
+fn cultural_banners_and_hazard_rearm_verify_host_mechanics() {
     let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
 
-    // 1. Cultural Banners: Kalguur Rune (Hit + Hazard), Maraketh Whirlwind (native -30% slow),
+    // Cultural Banners: Kalguur Rune (Hit + Hazard), Maraketh Whirlwind (native -30% slow),
     // and Karui Stone (weapon slam requiring a martial weapon).
     let (kalguur, rune) = (
         "CulturalBannerKalguurPlayer",
@@ -6528,8 +6528,13 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     common::equip_bow(&mut karui_b);
     let armed_karui = checked(run(karui_b));
     assert!(armed_karui.buff_stats[stone]["main_hand_avg_hit"] > 0.);
+}
 
-    // 2. Herald of Ash overkill Ignite: Swift Affliction II + Scouring Flame + Wildfire + Magnified Area II.
+#[test]
+fn herald_of_ash_overkill_ignite_and_spread_verify_host_mechanics() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // Herald of Ash overkill Ignite: Swift Affliction II + Scouring Flame + Wildfire + Magnified Area II.
     let ash = "HeraldOfAshPlayer";
     let mut ash_b = fire_spell();
     ash_b.active_buffs.push(level_20(ash));
@@ -6588,12 +6593,17 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     cold_ice.active_buffs.push(level_20("HeraldOfIcePlayer"));
     link_buff(&mut cold_ice, "HeraldOfIcePlayer", "SupportWildfirePlayer");
     assert_rejected_stat(
-        &run(cold_ice.clone()),
+        &run(cold_ice),
         "unmodeled_buff_support",
         "support_ignite_proliferation_radius",
     );
+}
 
-    // 3. Secondary Hit Culling Strike II & Morrigan's Insight.
+#[test]
+fn secondary_hit_culling_strike_and_morrigans_insight_verify_host_mechanics() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // Secondary Hit Culling Strike II & Morrigan's Insight.
     let thunder = "HeraldOfThunderPlayer";
     let mut cull_b = fire_spell();
     cull_b.active_buffs.push(level_20(thunder));
@@ -6620,6 +6630,7 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
         10. * 1.2,
     );
 
+    let ash = "HeraldOfAshPlayer";
     let mut bad_cull = fire_spell();
     bad_cull.active_buffs.push(level_20(ash));
     link_buff(&mut bad_cull, ash, "SupportCullingStrikePlayerTwo");
@@ -6649,8 +6660,13 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
         "complex_mechanic",
         "consume_enemy_freeze_to_trigger_morrigan_ward",
     );
+}
 
-    // 4. Manual pool loss on use (Atziri's Impatience) & dynamic spell cost (Sigil of Power + Pyromantic Pact).
+#[test]
+fn manual_pool_loss_on_use_and_dynamic_buff_mana_cost() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // Manual pool loss on use (Atziri's Impatience) & dynamic spell cost (Sigil of Power + Pyromantic Pact).
     let cry = "WhispersOfTheDamnedPlayer";
     let mut pool_b = BuildSpec {
         base_life: 1000.,
@@ -6689,7 +6705,7 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
         ..fire_spell()
     };
     link_main_support(&mut main_pool, "SupportAtzirisImpatiencePlayer");
-    let r_main_pool = checked(run(main_pool.clone()));
+    let r_main_pool = checked(run(main_pool));
     approx(r_main_pool.skill_use["life_lost_on_use"], 250.);
     approx(r_main_pool.skill_use["mana_lost_on_use"], 100.);
     approx(r_main_pool.skill_use["es_lost_on_use"], 50.);
@@ -6732,8 +6748,13 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     let r_sigil = checked(run(sigil_b));
     // Level 20 Pyromantic Pact adds 12.2% of 1000 Max Mana = 122 base mana cost; Efficiency II (-40%) -> ceil(73.2) = 74.
     approx(r_sigil.buff_stats[sigil]["mana_cost"], 74.);
+}
 
-    // 5. Action detail metadata & complex buff stats never mask real combat mechanics.
+#[test]
+fn action_metadata_cascade_curse_and_complex_buff_mechanics() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // Action detail metadata & complex buff stats never mask real combat mechanics.
     let mut bear = skill("BearRampagePlayer", 20);
     common::equip_bow(&mut bear);
     let r_bear = checked(run(bear.clone()));
@@ -8454,10 +8475,8 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
 }
 
 #[test]
-fn wave2c_buff_supports_and_half_expired_curse_effect() {
-    use ConditionKey::{
-        ArcaneSurge, CurseHalfExpired, EnemyCursed, EnemyFullLife, EnemyOutsideCursedGround,
-    };
+fn wave2c_curse_supports_and_half_expired_curse_effect() {
+    use ConditionKey::{CurseHalfExpired, EnemyCursed, EnemyOutsideCursedGround};
     let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
 
     // 1. Curse supports: Kalisa's Crescendo + Prolonged Duration II + Hex Bloom, infinite/aura guards.
@@ -8550,7 +8569,7 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
     );
 
     // Outside Cursed Ground with no external EnemyCursed: curse does not apply, so no boost.
-    let mut outside = half_exp.clone();
+    let mut outside = half_exp;
     link_buff(&mut outside, ew, "SupportCursedGroundPlayer");
     activate(&mut outside, EnemyOutsideCursedGround);
     let mut outside_base = outside.clone();
@@ -8580,8 +8599,13 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         r_blasphemy_half.metrics[&HitDps],
         r_blasphemy_base.metrics[&HitDps],
     );
+}
 
-    // 3. Warcries: Echoing Cry, Corrupting Cry I, Paquate's Pact, Exposing Cry fail-closed, Pervasive Profanity.
+#[test]
+fn wave2c_warcry_supports_and_pervasive_profanity() {
+    let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // Warcries: Echoing Cry, Corrupting Cry I, Paquate's Pact, Exposing Cry fail-closed, Pervasive Profanity.
     for cry in ["InfernalCryPlayer", "WhispersOfTheDamnedPlayer"] {
         let mut cry_b = fire_spell();
         cry_b.active_buffs.push(level_20(cry));
@@ -8693,8 +8717,14 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
     approx(r_ritual_prof.skill_use["max_corpses_per_use"], 1.);
     approx(r_ritual_prof.skill_use["corpse_consume_radius_m"], 5.);
     approx(r_ritual_prof.skill_use["corpse_consume_limit"], 10.);
+}
 
-    // 4. Herald of Ash + Ignite III applies faster_burn_% while keeping hit-only ignite chance / gain-as-extra fail-closed.
+#[test]
+fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
+    use ConditionKey::EnemyFullLife;
+    let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // 1. Herald of Ash + Ignite III applies faster_burn_% while keeping hit-only ignite chance / gain-as-extra fail-closed.
     let ash = "HeraldOfAshPlayer";
     let mut ash_ig = fire_spell();
     ash_ig.active_buffs.push(level_20(ash));
@@ -8715,7 +8745,7 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         "non_skill_base_all_damage_%_to_gain_as_fire",
     );
 
-    // 5. Wind Dancer (`TriggeredWindDancerPlayer`) + Impale & Find Weakness (Ambush).
+    // 2. Wind Dancer (`TriggeredWindDancerPlayer`) + Impale & Find Weakness (Ambush).
     let wd = "WindDancerPlayer";
     let wd_hit = "TriggeredWindDancerPlayer";
     let mut wd_b = fire_spell();
@@ -8771,8 +8801,14 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         r_queen.buff_stats["QueensProcessionReservationPlayer"]["impale_magnitude_mult"],
         300.,
     );
+}
 
-    // 6. Cooldown buffs, Morgana's Tempest, Arcane Surge + Prolonged Duration II, and Flamewalker ground supports.
+#[test]
+fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
+    use ConditionKey::ArcaneSurge;
+    let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // Cooldown buffs, Morgana's Tempest, Arcane Surge + Prolonged Duration II, and Flamewalker ground supports.
     for (host, report_id) in [
         ("BarragePlayer", "BarragePlayer"),
         ("ConvalescencePlayer", "ConvalescenceActivePlayer"),
@@ -8842,6 +8878,7 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
     );
 
     // Infinite curse duration only makes the curse infinite, never hiding `arcane_surge_duration_seconds`.
+    let ew = "ElementalWeaknessPlayer";
     let mut inf_curse_surge = fire_spell();
     inf_curse_surge.active_buffs.push(level_20(ew));
     link_buff(&mut inf_curse_surge, ew, "SupportArcaneSurgePlayer");

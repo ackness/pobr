@@ -495,7 +495,7 @@ const variables = {
     "距上次低血回复（秒）",
     "距上次低血回復（秒）",
   ],
-  missing_mana_pct: ["Missing mana (%)", "已损失魔力 (%)", "已損失魔力 (%)", observed],
+  missing_mana_pct: ["Missing mana (%)", "已损失魔力（%）", "已損失魔力（%）", observed],
   missing_energy_shield_pct: ["Missing energy shield (%)", "已损失能量护盾（%）", "已損失能量護盾（%）"],
   seconds_since_runic_influx: [
     "Since Runic Influx began (s)",
