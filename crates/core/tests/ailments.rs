@@ -185,17 +185,15 @@ fn prohibitions_and_magnitude_follow_the_ailment_category() {
         ("active_skill_shock_duration_+%_final", 25.),
         ("bleed_duration_+%", 50.),
     ];
-    assert_values(
-        with_mods(b.clone(), "scaled", &scaled),
-        [
-            (IgniteDps, 15.),
-            (BleedDps, 15.),
-            (PoisonDps, 20.),
-            (BleedDuration, 12.),
-            (ShockDuration, 10.),
-            (ShockEffect, 0.3),
-        ],
-    );
+    let expected = [
+        (IgniteDps, 15.),
+        (BleedDps, 15.),
+        (PoisonDps, 20.),
+        (BleedDuration, 12.),
+        (ShockDuration, 10.),
+        (ShockEffect, 0.3),
+    ];
+    assert_values(with_mods(b.clone(), "scaled", &scaled), expected);
     let restrictions: &[(&str, &[T])] = &[
         ("cannot_heavy_stun", &[T::STUN]),
         ("never_shock", &[T::SHOCK]),
@@ -215,18 +213,16 @@ fn prohibitions_and_magnitude_follow_the_ailment_category() {
     ];
     for &(id, blocked) in restrictions {
         let active = |tag| f64::from(!blocked.contains(&tag));
-        let r = assert_values(
-            with_mods(b.clone(), "block", &[(id, 1.)]),
-            [
-                (StunBuildup, 100. * active(T::STUN)),
-                (FreezeBuildup, 100. * active(T::FREEZE)),
-                (FreezeDuration, 4. * active(T::FREEZE)),
-                (ShockEffect, 0.3 * active(T::SHOCK)),
-                (IgniteDps, 30. * active(T::IGNITE)),
-                (PoisonDps, 40.),
-                (BleedDps, 30.),
-            ],
-        );
+        let expected = [
+            (StunBuildup, 100. * active(T::STUN)),
+            (FreezeBuildup, 100. * active(T::FREEZE)),
+            (FreezeDuration, 4. * active(T::FREEZE)),
+            (ShockEffect, 0.3 * active(T::SHOCK)),
+            (IgniteDps, 30. * active(T::IGNITE)),
+            (PoisonDps, 40.),
+            (BleedDps, 30.),
+        ];
+        let r = assert_values(with_mods(b.clone(), "block", &[(id, 1.)]), expected);
         for (key, tag) in [
             ("electrocute_buildup_hit", T::ELECTROCUTE),
             ("chill_magnitude_hit", T::CHILL),
@@ -795,18 +791,16 @@ fn curse_time_only_changes_slowed_recipients() {
         (&hex[..], 0.75, 2., 2.),
         (&overrides[..], 0.25, 0., 2.),
     ] {
-        let r = checked(eval_pack(
-            &pack,
-            with_mods(base.clone(), "curse", stats),
-            &[CurseDelayMult, BleedDuration, ShockDuration, PoisonDps],
-        ));
-        approx(r.metrics[&PoisonDps], 20.6);
-        approx(r.metrics[&CurseDelayMult], 100. * delay);
+        let expected = [
+            (CurseDelayMult, 100. * delay),
+            (BleedDuration, 8. / speed),
+            (ShockDuration, 10. / speed),
+            (PoisonDps, 20.6),
+        ];
+        let r = assert_pack_values(&pack, with_mods(base.clone(), "curse", stats), expected);
         approx(r.buff_stats[chains]["curse_delay_seconds"], 1.5 * delay);
         approx(r.buff_stats[chains]["duration_seconds"], 9.);
         approx(r.skill_use["curse_limit"], cap);
-        approx(r.metrics[&ShockDuration], 10. / speed);
-        approx(r.metrics[&BleedDuration], 8. / speed);
         approx(r.skill_use["poison_duration_seconds"], 4. / speed);
         approx(r.self_effects["poison"]["reflected_duration_seconds"], 4.);
     }

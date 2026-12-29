@@ -135,25 +135,22 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     let mut solo = build.clone();
     solo.minion = None;
     solo.base_mana = 500.;
-    add_passives(
-        &mut solo,
-        "share",
-        &[
-            (
-                "allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life",
-                3.,
-            ),
-            (
-                "allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
-                2.,
-            ),
-            ("allies_in_presence_accuracy_rating", 133.),
-            ("allies_in_presence_mana_regeneration_rate_+%", 50.),
-            ("you_and_allies_in_presence_cast_speed_+%", 15.),
-            ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
-            ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
-        ],
-    );
+    let shared = [
+        (
+            "allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life",
+            3.,
+        ),
+        (
+            "allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
+            2.,
+        ),
+        ("allies_in_presence_accuracy_rating", 133.),
+        ("allies_in_presence_mana_regeneration_rate_+%", 50.),
+        ("you_and_allies_in_presence_cast_speed_+%", 15.),
+        ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
+        ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
+    ];
+    add_passives(&mut solo, "share", &shared);
     let r = assert_values(solo, [(LifeRegen, 0.)]);
     for (k, v) in [
         ("ally_life_regen", 50.),
@@ -735,15 +732,12 @@ fn codex_minion_and_pack_validation_regressions() {
     assert!(!r.skill_use.contains_key("minion_movement_speed_mult"));
     approx(r.metrics[&MinionLifeRegen], 0.);
     approx(r.metrics[&MinionAvgHit], 130.);
-    add_passives(
-        &mut spell_minion,
-        "type",
-        &[
-            ("minion_cast_speed_+%", -15.),
-            ("minion_physical_damage_+%", 30.),
-            ("minion_fire_damage_+%", 10.),
-        ],
-    );
+    let spell_mods = [
+        ("minion_cast_speed_+%", -15.),
+        ("minion_physical_damage_+%", 30.),
+        ("minion_fire_damage_+%", 10.),
+    ];
+    add_passives(&mut spell_minion, "type", &spell_mods);
     assert_values(spell_minion, [(MinionAps, 0.85), (MinionAvgHit, 110.)]);
 
     // Packless active_minion fails closed.
@@ -810,11 +804,8 @@ fn codex_minion_and_pack_validation_regressions() {
     );
 
     let arc_bad = std::sync::Arc::new(bad_pack);
-    let overflow = complete_metrics(eval_pack(
-        &arc_bad,
-        monster(OVERFLOW, 20, 1),
-        &[MinionElemResist, MinionAvgHit, MinionDps],
-    ));
+    let metrics = [MinionElemResist, MinionAvgHit, MinionDps];
+    let overflow = complete_metrics(eval_pack(&arc_bad, monster(OVERFLOW, 20, 1), &metrics));
     approx(overflow[&MinionAvgHit], 75.);
     approx(overflow[&MinionDps], 50.);
     assert!(overflow[&MinionElemResist].is_finite());
@@ -951,11 +942,8 @@ fn codex_minion_and_pack_validation_regressions() {
     let mut melee = anchorite(true);
     melee.weapons = vec![main_hand(1000., 1., 100.0)];
     melee.skill_level = Some(level_20("MeleePlayer"));
-    let player = complete_metrics(eval_pack(
-        &pack,
-        melee,
-        &[CritChance, CombinedDps, MinionDps],
-    ));
+    let metrics = [CritChance, CombinedDps, MinionDps];
+    let player = complete_metrics(eval_pack(&pack, melee, &metrics));
     approx(player[&CritChance], 1.0);
     approx(player[&CombinedDps], 6240.0);
 

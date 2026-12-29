@@ -486,17 +486,14 @@ fn audit_p0_meta_stat_pruning_crit_weakness_arcane_surge_withered_and_yoke() {
     approx(hits.metrics[&PoisonDps], 0.);
     approx(hits.metrics[&IgniteDps], 0.);
     approx(hits.metrics[&CombinedDps], 260.);
-    add_passives(
-        &mut w_build,
-        "entry",
-        &[
-            (
-                "inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence",
-                8.,
-            ),
-            ("withered_effect_on_self_+%", -50.),
-        ],
-    );
+    let entry = [
+        (
+            "inflict_withered_for_x_seconds_on_unwithered_enemies_when_they_enter_your_presence",
+            8.,
+        ),
+        ("withered_effect_on_self_+%", -50.),
+    ];
+    add_passives(&mut w_build, "entry", &entry);
     for (n, time, hit) in [
         (0., 0., 206.),
         (2., 4., 212.),
@@ -3699,6 +3696,7 @@ fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
 #[test]
 fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     let Some(data) = imports() else { return };
+    let global = [("base_spirit", 100.), ("spirit_+%", 20.)];
     for (hand, spirit, roll) in [
         ("Weapon 1", 150., "50% increased Spirit"),
         ("Weapon 2", 150., "50% increased Spirit"),
@@ -3708,11 +3706,7 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
         let sceptre =
             format!("Rarity: RARE\nTest\nOmen Sceptre\nSpirit: {spirit}\nImplicits: 0\n{roll}");
         let mut b = data.gear(&[(hand, &sceptre)]);
-        add_passives(
-            &mut b,
-            "other",
-            &[("base_spirit", 100.), ("spirit_+%", 20.)],
-        );
+        add_passives(&mut b, "other", &global);
         assert_pack_values(&data.pack, b, [(Spirit, (100. + spirit) * 1.2)]);
     }
     let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
@@ -3824,13 +3818,8 @@ fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group(
     let id = "GhostDancePlayer";
     b.active_buffs.push(level_20(id));
     b.life_reserved_groups.push(communion_group(id));
-    let run = |b: &BuildSpec| {
-        checked(eval_pack(
-            &pack,
-            b.clone(),
-            &[LifeBeforeHit, ReservationEfficiency],
-        ))
-    };
+    let metrics = [LifeBeforeHit, ReservationEfficiency];
+    let run = |b: &BuildSpec| checked(eval_pack(&pack, b.clone(), &metrics));
     for (quality, available) in [(0, 820.), (20, 847.)] {
         b.base_life = 1000.;
         b.active_buff_qualities = vec![(id.into(), quality)];

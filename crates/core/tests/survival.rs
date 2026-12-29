@@ -33,19 +33,17 @@ fn evasion_build(base_evasion: f64, accuracy: Option<f64>) -> BuildSpec {
 
 #[test]
 fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
-    let b = passive_build(
-        "recoup",
-        &[
-            ("damage_taken_goes_to_life_mana_es_over_4_seconds_%", 3.),
-            ("damage_taken_goes_to_life_over_4_seconds_%", 12.),
-            ("recoup_speed_+%", 7.),
-            ("elemental_damage_taken_%_recouped_as_life", 10.),
-            ("fire_damage_taken_goes_to_life_over_4_seconds_%", 5.),
-            ("physical_damage_prevented_recouped_as_life_%", 8.),
-            ("recoup_%_physical_damage_as_energy_shield", 10.),
-            ("deflected_hit_damage_taken_%_recouped_as_life", 20.),
-        ],
-    );
+    let recoup = [
+        ("damage_taken_goes_to_life_mana_es_over_4_seconds_%", 3.),
+        ("damage_taken_goes_to_life_over_4_seconds_%", 12.),
+        ("recoup_speed_+%", 7.),
+        ("elemental_damage_taken_%_recouped_as_life", 10.),
+        ("fire_damage_taken_goes_to_life_over_4_seconds_%", 5.),
+        ("physical_damage_prevented_recouped_as_life_%", 8.),
+        ("recoup_%_physical_damage_as_energy_shield", 10.),
+        ("deflected_hit_damage_taken_%_recouped_as_life", 20.),
+    ];
+    let b = passive_build("recoup", &recoup);
     let r = assert_values(b, [(LifeRecoup, 15.), (ManaRecoup, 3.)]);
     let life = &r.self_effects["life_recoup"];
     approx(r.self_effects["recoup"]["recovery_mult"], 107.);
@@ -154,14 +152,11 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
     assert_values(b.clone(), expected);
     // Convert 20% to double Armour and share the same 1000 base Life with ES.
     let es = "maximum_life_%_to_convert_to_maximum_energy_shield";
-    add_passives(
-        &mut b,
-        "scale",
-        &[
-            ("maximum_life_+%", 50.),
-            ("physical_damage_reduction_rating_+%", 25.),
-        ],
-    );
+    let scaling = [
+        ("maximum_life_+%", 50.),
+        ("physical_damage_reduction_rating_+%", 25.),
+    ];
+    add_passives(&mut b, "scale", &scaling);
     for (pct, life, armour, shield) in [(30., 750., 13_000., 300.), (105., 1., 12_900., 840.)] {
         let mut state = b.clone();
         add_stat(&mut state, "split", es, pct);
@@ -235,20 +230,17 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     let mut plates = b.clone();
     plates.allocated_passives.push(20195);
     assert_pack_values(&pack, plates, [(CombinedDps, 225.), (ThornsDamage, 44.)]);
-    add_passives(
-        &mut b,
-        "separate",
-        &[
-            (
-                "allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items",
-                5.,
-            ),
-            (
-                "allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items",
-                10.,
-            ),
-        ],
-    );
+    let grants = [
+        (
+            "allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items",
+            5.,
+        ),
+        (
+            "allies_in_your_presence_gain_evasion_rating_equal_to_%_of_the_total_evasion_rating_on_your_equipped_armour_items",
+            10.,
+        ),
+    ];
+    add_passives(&mut b, "separate", &grants);
     activate(&mut b, ConditionKey::Sprinting);
     equip_armour(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
