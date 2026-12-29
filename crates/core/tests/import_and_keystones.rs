@@ -5996,4 +5996,60 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
     arc_q5.skill_quality = 5;
     let q5_hit = checked(data.eval(arc_q5, &[MainHandAvgHit])).metrics[&MainHandAvgHit];
     approx(shaman_r.metrics[&MainHandAvgHit], q5_hit);
+
+    // Socketed Bonded grants must NEVER pollute Affinity modifier tag inference (neither on an
+    // empty augment marker packet like `double_fox` nor on a `mod_tags: None` native item packet).
+    let attack_tag = data.pack.affinities.tags["attack"];
+    let assault_key =
+        data.pack.affinities.choices["unique_jewel_conquerors_demand_lesser_affinity_selection"]
+            .iter()
+            .find(|(_, grant)| grant.tag == attack_tag)
+            .map(|(&key, _)| f64::from(key))
+            .expect("Lesser Assault Affinity");
+    let add_aff_jewel = |build: &mut BuildSpec| {
+        build.packets.push(SourcePacket {
+            instance_id: SourceInstanceId("jewel_aff".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_lesser_affinity_selection".into(),
+                value: assault_key,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+    };
+    let mut df_aff = df_imp.build.clone();
+    df_aff.skill_level = Some(level_20("ArcPlayer"));
+    add_stat(
+        &mut df_aff,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    add_aff_jewel(&mut df_aff);
+    let df_aff_r = checked(data.eval(df_aff, &[MainHandAvgHit]));
+    approx(df_aff_r.metrics[&MainHandAvgHit], q16_hit);
+
+    // Plain untagged native ES mod (`mod_tags: None`) + Fox Idol: Bonded `all_skill_gem_quality_+`
+    // is emitted on a separate `mod_tags: Some("")` packet so it never triggers `ambiguous_affinity_tags`.
+    let raw_fox = "Rarity: RARE\nPlain Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
+    let raw_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", raw_fox)])],
+    )));
+    let mut raw_aff = raw_imp.build;
+    raw_aff.skill_level = Some(level_20("ArcPlayer"));
+    add_stat(
+        &mut raw_aff,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    add_aff_jewel(&mut raw_aff);
+    let raw_aff_r = checked(data.eval(raw_aff, &[MainHandAvgHit, MaxEs]));
+    approx(raw_aff_r.metrics[&MainHandAvgHit], q5_hit);
 }

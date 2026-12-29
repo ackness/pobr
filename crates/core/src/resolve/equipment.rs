@@ -197,6 +197,7 @@ pub(crate) fn finalize_equipped(build: &mut BuildSpec, item: EquippedFinalize<'_
                 provenance: super::Provenance {
                     augments: Some(augments),
                     unique: item.unique,
+                    mod_tags: Some("".into()),
                     ..Default::default()
                 },
             });

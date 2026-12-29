@@ -335,7 +335,12 @@ export function matchesSlotPacket(
   paperSlot: PaperSlotId,
   importedItemId?: string,
 ): boolean {
-  if (instanceId === `ui_slot:${paperSlot}`) return true;
+  if (
+    instanceId === `ui_slot:${paperSlot}` ||
+    instanceId.startsWith(`ui_slot:${paperSlot}_`)
+  ) {
+    return true;
+  }
   if (!importedItemId) return false;
   // WeGame's equipment array is zero-based, display ids start at one.
   const wg = /^wg_eq_(\d+)$/.exec(importedItemId);

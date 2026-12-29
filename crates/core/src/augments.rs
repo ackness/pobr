@@ -364,6 +364,7 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
         });
         !had || !p.slots.is_empty()
     });
+    let mut bonded_out = Vec::new();
     for p in &mut build.packets {
         let item = &p.provenance;
         let Some(sockets) = &item.augments else {
@@ -403,26 +404,62 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
                 _ => {}
             }
         }
-        if bonded {
-            match sockets.grants(pack, base.item_class, true, false) {
-                Some(stats) => {
-                    p.slots
-                        .extend(stats.into_iter().map(|(id, (_, v))| global_slot(id, v)));
-                    build.resolved_slots += usize::from(sockets.idol_bonded);
-                }
-                None => issues.log0(&p.instance_id.0, BONDED, "unknown_socket_grants"),
+        let mut bonded_pkts = Vec::new();
+        let mut emit_bonded = |p: &mut crate::SourcePacket, stats: BTreeMap<&str, (f64, f64)>| {
+            let slots: Vec<_> = stats
+                .into_iter()
+                .map(|(id, (_, v))| global_slot(id, v))
+                .collect();
+            if slots.is_empty() {
+                return;
             }
-        } else if sockets.idol_bonded {
-            match sockets.grants(pack, base.item_class, true, true) {
+            // Keep socketed Bonded grants out of `mod_tags: None` native item packets so
+            // Affinity tag inference never mistakes augment stats for item modifiers.
+            if p.provenance.mod_tags.is_some() {
+                p.slots.extend(slots);
+            } else {
+                bonded_pkts.push(crate::SourcePacket {
+                    instance_id: crate::SourceInstanceId(format!("{}_bonded", p.instance_id.0)),
+                    domain: p.domain.clone(),
+                    slots,
+                    provenance: crate::Provenance {
+                        entity_id: p.provenance.entity_id.clone(),
+                        unique: p.provenance.unique,
+                        ring: p.provenance.ring,
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                });
+            }
+        };
+        let idol_bonded = sockets.idol_bonded;
+        let grants = if bonded {
+            Some((
+                BONDED,
+                sockets.grants(pack, base.item_class, true, false),
+                usize::from(idol_bonded),
+            ))
+        } else if idol_bonded {
+            Some((
+                NON_FOX_IDOLS,
+                sockets.grants(pack, base.item_class, true, true),
+                1,
+            ))
+        } else {
+            None
+        };
+        if let Some((missing_label, result, resolved)) = grants {
+            match result {
                 Some(stats) => {
-                    p.slots
-                        .extend(stats.into_iter().map(|(id, (_, v))| global_slot(id, v)));
-                    build.resolved_slots += 1;
+                    emit_bonded(p, stats);
+                    build.resolved_slots += resolved;
                 }
-                None => issues.log0(&p.instance_id.0, NON_FOX_IDOLS, "unknown_socket_grants"),
+                None => issues.log0(&p.instance_id.0, missing_label, "unknown_socket_grants"),
             }
         }
+        bonded_out.extend(bonded_pkts);
     }
+    build.packets.extend(bonded_out);
     for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
         build.scenario.vars.entry(var).or_insert(n);
     }
