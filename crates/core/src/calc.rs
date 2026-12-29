@@ -378,7 +378,7 @@ impl BuildSpec {
             };
         }
         let delivery = T::MELEE | T::PROJECTILE | T::AREA;
-        T(skill.0 & !delivery.0) | (hit & delivery)
+        skill.without(delivery) | (hit & delivery)
     }
 }
 
@@ -1313,7 +1313,7 @@ pub(crate) fn evaluate_pipeline(
     }
     if player.flag(FlagId::MeleeSplash, ctx)
         && build.spell_base.is_none()
-        && (ctx & (TagMask::BOW | TagMask::CROSSBOW)).0 == 0
+        && !ctx.intersects(TagMask::BOW | TagMask::CROSSBOW)
         && build.can_hit()
     {
         let targets = snap
@@ -1812,7 +1812,7 @@ fn stage2_actor_inputs(
             to_p && (t == TargetSel::BuffOwner
                 || matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
                     && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill)))
-                && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
+                && !req.intersects(TagMask::UNMODELED_TAGS)
         };
         let mut check_hit = |ok: bool| {
             if to_m || !ok {
@@ -2556,7 +2556,7 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
         ctx |= TM::ARROW;
     }
     if build.active_skill_types.is_empty() && !is_spell {
-        ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
+        ctx |= if ctx.intersects(TM::BOW | TM::CROSSBOW) {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
         } else {
             TM::MELEE

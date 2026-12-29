@@ -442,12 +442,12 @@ impl<'a> DamageRow<'a> {
         if projectile {
             tags |= T::PROJECTILE;
         } else if has_ci(&set.ignored_stats, PROJECTILE_HIT) || other_part(PROJECTILE_HIT) {
-            tags.0 &= !T::PROJECTILE.0;
+            tags = tags.without(T::PROJECTILE);
         }
         if native(MELEE_HIT) {
             tags |= T::MELEE;
         } else if native(NOT_MELEE) || projectile && !set.is_primary {
-            tags.0 &= !T::MELEE.0;
+            tags = tags.without(T::MELEE);
         }
         // A radius for strikes, splits or chained bolts selects individual targets.
         // A separate explosion can still deal area damage even without an implicit.
@@ -471,7 +471,7 @@ impl<'a> DamageRow<'a> {
             || targeted()
             || other_part(AREA_HIT)
         {
-            tags.0 &= !T::AREA.0;
+            tags = tags.without(T::AREA);
         }
         if native(WARCRY_DAMAGE) || native("is_warcry") {
             tags |= T::WARCRY;

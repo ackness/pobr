@@ -261,7 +261,7 @@ pub(super) fn evaluate_minion(
     };
     let style = if !m.skill_types.is_empty() {
         let mask = super::skill_types_to_mask(&m.skill_types);
-        let need = (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0;
+        let need = !mask.intersects(TagMask::ATTACK | TagMask::SPELL);
         mask | if !need {
             TagMask::NONE
         } else if m.is_spell {

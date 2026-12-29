@@ -866,7 +866,7 @@ define_metrics!(
     EsRegen = out.survival.es_regen,
     SelfAilmentDurationMult = mult(K::SelfAilmentDuration, T::AILMENT),
     SelfAilmentAvoidance = pct(K::SelfAilmentAvoidance, T::AILMENT | T::ELEM),
-    SelfImmunityCount = f64::from(out.ailments.self_immunities.0.count_ones()),
+    SelfImmunityCount = f64::from(out.ailments.self_immunities.count_ones()),
     CurseEffectOnSelf = out.survival.curse_effect_on_self,
     BlindEffect = mult(K::BlindEffect, T::BLIND).max(0.),
     RageOnHit = gain(T::RAGE),

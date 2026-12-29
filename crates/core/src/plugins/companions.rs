@@ -22,10 +22,12 @@ pub(crate) struct CompanionPack {
 }
 
 impl CompanionPack {
-    pub const ACTOR: TagMask = TagMask(TagMask::MINION.0 | TagMask::COMPANION.0);
-    pub const ATTACK: TagMask = TagMask(
-        Self::ACTOR.0 | TagMask::MELEE.0 | TagMask::STRIKE.0 | TagMask::ATTACK.0 | TagMask::PHYS.0,
-    );
+    pub const ACTOR: TagMask = TagMask::MINION.or(TagMask::COMPANION);
+    pub const ATTACK: TagMask = Self::ACTOR
+        .or(TagMask::MELEE)
+        .or(TagMask::STRIKE)
+        .or(TagMask::ATTACK)
+        .or(TagMask::PHYS);
     pub fn from_grant(
         set: &SkillStatSetRecord,
         stats: &mut BTreeMap<&str, f64>,
@@ -69,7 +71,7 @@ impl CompanionPack {
     ) -> Vec<(&'static str, f64)> {
         let l = &buff.local;
         let ctx = Self::ATTACK;
-        let attack_ctx = TagMask(ctx.0 & !TagMask::PHYS.0);
+        let attack_ctx = ctx.without(TagMask::PHYS);
         let attacking = order.is_none_or(|o| o.attacks);
         let bonus = order.map_or(1., |o| o.damage);
         let base_dmgs = [1., 0., 0., 0., 0.];
@@ -79,7 +81,7 @@ impl CompanionPack {
         let blocked = mv.prohibited_damage(attack_ctx);
         let dmg_mult: f64 = DamageType::ALL
             .into_iter()
-            .filter(|&dt| (TagMask::damage_ctx(dt) & blocked).0 == 0)
+            .filter(|&dt| !TagMask::damage_ctx(dt).intersects(blocked))
             .map(|dt| {
                 post_dmgs[dt.idx()] * mv.hit_damage_mult(attack_ctx | TagMask::damage_ctx(dt), 0.)
             })

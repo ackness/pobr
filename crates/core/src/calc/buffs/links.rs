@@ -366,7 +366,7 @@ fn local_mod(
         && matches!(target, T::Player | T::Minion | T::SupportedSkill)
     {
         let ctx = CompanionPack::ATTACK;
-        let actor_ctx = TagMask(ctx.0 & !TagMask::PHYS.0);
+        let actor_ctx = ctx.without(TagMask::PHYS);
         match (key, mode) {
             (
                 K::Life | K::AreaOfEffect | K::DamageTaken | K::Speed | K::CullThreshold,

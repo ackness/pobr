@@ -1,4 +1,4 @@
-//! PoB2-inspired orthogonal `ModStore` with `TagMask(u128)` filtering and composable `ModTag`
+//! PoB2-inspired orthogonal `ModStore` with `TagMask([u128; 2])` filtering and composable `ModTag`
 //! evaluation against an immutable `StatSnapshot`. Zero string lookups; zero per-stat branches.
 
 use std::collections::{BTreeMap, BTreeSet};
