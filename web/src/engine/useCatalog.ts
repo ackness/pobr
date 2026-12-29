@@ -25,7 +25,11 @@ import {
   type SocketableItem,
 } from "./catalog";
 
-export function useCatalog(locale: Locale, className = "", ascendancyName = "") {
+export function useCatalog(
+  locale: Locale,
+  className?: string | null,
+  ascendancyName?: string | null,
+) {
   const [index, setCatalog] = useState<CatalogIndex | null>(null);
   const { activeClass, activeAsc } = characterFor(index?.raw.classes, className, ascendancyName);
   const catalog = useMemo(() => index && forClass(index, className, activeAsc), [index, className, activeAsc]);

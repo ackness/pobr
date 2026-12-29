@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildCatalogIndex,
+  characterFor,
   forClass,
   displayBaseName,
   displayPassiveName,
@@ -202,6 +203,27 @@ describe("catalog index, RPN, and localization", () => {
     expect(tree.passiveById.get(2)).toMatchObject({ name: "Armour", kind: "normal", out: [1, 3], x: 100 });
     expect(tree.raw.passives[1]).toBe(tree.passiveById.get(2)!);
     expect(forClass(index, "Monk").passiveById.get(2)?.name).toBe("Melee Damage");
+    expect(forClass(index, null)).toBe(index);
+    expect(forClass(index, undefined)).toBe(index);
+  });
+
+  test("characterFor tolerates null and undefined class or ascendancy names", () => {
+    expect(characterFor(MINI_CATALOG.classes, null, null)).toEqual({
+      activeClass: undefined,
+      activeAsc: undefined,
+    });
+    expect(characterFor(MINI_CATALOG.classes, undefined, undefined)).toEqual({
+      activeClass: undefined,
+      activeAsc: undefined,
+    });
+    expect(characterFor(MINI_CATALOG.classes, "Warrior", null)).toEqual({
+      activeClass: MINI_CATALOG.classes[0],
+      activeAsc: undefined,
+    });
+    expect(characterFor(MINI_CATALOG.classes, "warrior", "titan")).toEqual({
+      activeClass: MINI_CATALOG.classes[0],
+      activeAsc: MINI_CATALOG.classes[0]!.ascendancies[0],
+    });
   });
 
   test("indexes active, support, and buff skills", () => {

@@ -112,17 +112,24 @@ export interface DisplayLocaleMaps {
 
 const byId = <T extends { id: string | number }>(rows: T[]) => new Map<T["id"], T>(rows.map((row) => [row.id, row]));
 
-export function characterFor(classes: UiClass[] | undefined, className = "", ascendancyName = "") {
-  const activeClass = classes?.find((c) => c.name.toLowerCase() === className.toLowerCase());
-  const name = ascendancyName.toLowerCase();
+export function characterFor(
+  classes: UiClass[] | undefined,
+  className?: string | null,
+  ascendancyName?: string | null,
+) {
+  const cls = typeof className === "string" ? className.toLowerCase() : "";
+  const activeClass = cls ? classes?.find((c) => c.name.toLowerCase() === cls) : undefined;
+  const name = typeof ascendancyName === "string" ? ascendancyName.toLowerCase() : "";
   const activeAsc = name ? activeClass?.ascendancies.find((a) =>
     a.name.toLowerCase() === name || a.id.toLowerCase() === name,
   ) : undefined;
   return { activeClass, activeAsc };
 }
 
-export function forClass(index: CatalogIndex, className: string, asc?: UiAscendancy): CatalogIndex {
-  const overrides = index.raw.classes.find((c) => c.name === className)?.overrides;
+export function forClass(index: CatalogIndex, className?: string | null, asc?: UiAscendancy): CatalogIndex {
+  const overrides = typeof className === "string" && className
+    ? index.raw.classes.find((c) => c.name === className)?.overrides
+    : undefined;
   const variant = asc?.variant;
   if (!overrides && !variant) return index;
   const passives = index.raw.passives.map((node) => {
