@@ -273,6 +273,7 @@ test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () =
     "missing_companion_source",
     "unmodeled_companion_redirect",
     "ambiguous_companion_redirect",
+    "invalid_cull_threshold",
   ]) {
     const labels = REASON_LABELS[key];
     expect(labels, key).toBeDefined();
