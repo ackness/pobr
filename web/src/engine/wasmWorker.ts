@@ -72,11 +72,12 @@ async function loadEngine() {
 
   // English clipboard templates ship with the game pack. Names and other languages
   // are only needed by particular codecs, never by the numerical evaluator.
-  const locales = new Map<Locale, Promise<void>>();
+  const locales = new Map<Locale, Promise<void> | "ready">();
   function loadLocale(lang: Locale) {
     if (!locales.has(lang)) {
       locales.set(lang, fetchBytes(`/data/locale-${lang}.json`).then((bytes) => {
         client.loadLocalePack(bytes);
+        locales.set(lang, "ready");
       }).catch((error) => {
         locales.delete(lang);
         throw error;
@@ -84,14 +85,11 @@ async function loadEngine() {
     }
     return locales.get(lang);
   }
-  let itemLocalesReady = false;
-  async function loadItemLocales() {
-    await Promise.all([loadLocale("zh-CN"), loadLocale("zh-TW")]);
-    itemLocalesReady = true;
-  }
+  const itemLocales = ["zh-CN", "zh-TW"] as const;
+  const loadItemLocales = () => Promise.all(itemLocales.map(loadLocale));
   async function importCode(code: string) {
     const result = client.importBuildCode(code) as ImportedBuild;
-    if (itemLocalesReady) return result;
+    if (itemLocales.every((lang) => locales.get(lang) === "ready")) return result;
     // A previous clipboard paste may have loaded only one of two matching languages.
     const han = (s: string) => /\p{Script=Han}/u.test(s);
     if (Object.values(result.meta.vaultItems ?? {}).some(han) ||
