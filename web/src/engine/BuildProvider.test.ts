@@ -1237,6 +1237,20 @@ test("skill ranking sends all native links in one planner request without editin
   expect(tabs.a.build).toBe(before);
 });
 
+test("BuildProvider tolerates saved stages with null class_name or ascendancyName", async () => {
+  await using app = createWorkbench();
+  const ws = createBlankWorkspace("Stage 1");
+  const raw = JSON.parse(JSON.stringify(ws));
+  raw.builds[0].stages[0].build.class_name = null;
+  raw.builds[0].stages[0].ascendancyName = null;
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(raw));
+
+  const tabs = await app.render(h(ComparePanel));
+  expect(tabs.a.activeClass).toBeUndefined();
+  expect(tabs.a.activeAsc).toBeUndefined();
+  expect(tabs.a.ascendancyName).toBe("");
+});
+
 test("calcs attribution and coverage render CSD descriptions and separate baseline vs removal incompleteness", async () => {
   const wgInput = JSON.stringify({
     format: "wegame",

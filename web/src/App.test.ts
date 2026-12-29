@@ -99,7 +99,7 @@ if (isMainThread) {
   });
   const { createRoot } = await import("react-dom/client");
   const { createAgent } = await import("@ui-sdk/react/agent");
-  const { App } = await import("./App");
+  const { App, AppErrorBoundary } = await import("./App");
   const agent = createAgent();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   await using app = {
@@ -231,13 +231,38 @@ if (isMainThread) {
     await key("y", true);
     expect(scenario().enemy_level).toBe(ENEMY_TIER_SCENARIOS.mapping.enemy_level);
     const valid = stored();
+    let allowReads: (() => void) | undefined;
     for (const raw of ["", "{", '{"builds":[]}', null]) {
       setItem(WORKSPACE_STORAGE_KEY, raw ?? valid);
-      if (raw === null) blockStorage("getItem", new DOMException("Blocked", "SecurityError"));
+      if (raw === null) allowReads = blockStorage("getItem", new DOMException("Blocked", "SecurityError"));
       await app.render(raw ?? "blocked");
       expect(notice()).not.toBeNull();
       expect(stored()).toBe(raw ?? valid);
     }
+    allowReads?.();
+    setItem(WORKSPACE_STORAGE_KEY, valid);
+    const Boom = () => { throw new Error("Simulated startup crash"); };
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      await act(async () => root.render(createElement(AppErrorBoundary, null, createElement(Boom))));
+    } finally {
+      console.error = origError;
+    }
+    const fallback = notice()!;
+    expect(fallback.textContent).toContain("Simulated startup crash");
+    const buttons = [...fallback.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Reload / 重新加载",
+      "Backup raw workspace / 导出本地备份",
+      "Reset local data / 清除本地数据",
+    ]);
+    window.confirm = () => false;
+    await click(buttons[2]!);
+    expect(stored()).toBe(valid);
+    window.confirm = () => true;
+    await click(buttons[2]!);
+    expect(getItem(WORKSPACE_STORAGE_KEY)).toBeNull();
   } else if (links) {
     const focusedLabel = () => focused().closest("label")?.textContent;
     const link = (field: string) => find(`main a[href="#/config?field=${field}"]`);

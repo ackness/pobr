@@ -1,15 +1,19 @@
-import { lazy, useEffect, useRef, useState } from "react";
+import { Component, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
 import { AsyncPanel } from "./components/ui/AsyncPanel";
 import { Button } from "./components/ui/Button";
 import { looksLikePlanner } from "./engine/buildExchange";
 import { BuildProvider, useBuild } from "./engine/BuildProvider";
+import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
 import {
   isBuildShortLink,
   isWeGameShareUrl,
   parseWeGameJsonBundle,
 } from "./engine/wegameMeta";
+import { downloadJson, PINNED_METRICS_KEY, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
 import { I18nProvider, useI18n } from "./i18n";
+import { LOCALE_STORAGE_KEY } from "./i18n/types";
+import { THEME_STORAGE_KEY } from "./theme/theme";
 import { ThemeProvider } from "./theme/ThemeProvider";
 import { TopBar } from "./features/header/TopBar";
 import { OverviewPanel } from "./features/overview/OverviewPanel";
@@ -229,14 +233,120 @@ function WorkbenchShell() {
   );
 }
 
+const RESET_STORAGE_KEYS = [
+  WORKSPACE_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  LOCALE_STORAGE_KEY,
+  LEFT_RAIL_STORAGE_KEY,
+  "pobr.treeSideWidth.v1",
+  PINNED_METRICS_KEY,
+  API_BASE_STORAGE_KEY,
+];
+
+function readRawWorkspace(): string | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage.getItem(WORKSPACE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const raw = readRawWorkspace();
+    const resetLocalData = () => {
+      if (
+        typeof window !== "undefined" &&
+        !window.confirm("Clear saved PoBR browser data and reload? / 确认清除 PoBR 本地浏览器数据并重新加载？")
+      ) {
+        return;
+      }
+      try {
+        for (const key of RESET_STORAGE_KEYS) window.localStorage.removeItem(key);
+      } catch {
+        // Ignore storage restrictions before reloading.
+      }
+      window.location.reload();
+    };
+    return (
+      <div
+        role="alert"
+        className="min-h-dvh w-full flex items-center justify-center p-6"
+        style={{ background: "var(--bg, #0f1011)", color: "var(--fg, #ebe9e2)" }}
+      >
+        <div
+          className="w-full max-w-lg rounded-lg border p-5 space-y-4 text-sm"
+          style={{ background: "var(--surface, #141516)", borderColor: "var(--border-strong, #36383e)" }}
+        >
+          <div className="space-y-1">
+            <h1 className="text-base font-semibold">PoBR Workbench failed to render · 页面渲染异常</h1>
+            <p className="text-xs" style={{ color: "var(--muted, #9899a2)" }}>
+              Reload the page first. If the error persists after an update, export your raw local workspace before resetting local data.
+              {" / "}
+              请先重新加载页面；若更新后仍报错，可先导出原始本地备份再清除本地数据。
+            </p>
+          </div>
+          <pre
+            className="overflow-x-auto rounded border p-3 text-xs font-mono whitespace-pre-wrap break-words"
+            style={{ background: "var(--bg, #0f1011)", borderColor: "var(--border, #25262a)", color: "var(--negative, #f07e75)" }}
+          >
+            {error.message || "Unexpected rendering error"}
+          </pre>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded px-3 py-1.5 text-xs font-medium cursor-pointer"
+              style={{ background: "var(--primary, #d8b66f)", color: "var(--primary-fg, #181408)" }}
+            >
+              Reload / 重新加载
+            </button>
+            {raw ? (
+              <button
+                type="button"
+                onClick={() => downloadJson(raw, "pobr-workspace-raw.json")}
+                className="rounded border px-3 py-1.5 text-xs font-medium cursor-pointer"
+                style={{ background: "transparent", borderColor: "var(--border-strong, #36383e)", color: "var(--fg, #ebe9e2)" }}
+              >
+                Backup raw workspace / 导出本地备份
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={resetLocalData}
+              className="rounded border px-3 py-1.5 text-xs font-medium cursor-pointer"
+              style={{ background: "transparent", borderColor: "var(--negative, #f07e75)", color: "var(--negative, #f07e75)" }}
+            >
+              Reset local data / 清除本地数据
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
 export function App() {
   return (
-    <ThemeProvider>
-      <I18nProvider>
-        <BuildProvider>
-          <WorkbenchShell />
-        </BuildProvider>
-      </I18nProvider>
-    </ThemeProvider>
+    <AppErrorBoundary>
+      <ThemeProvider>
+        <I18nProvider>
+          <BuildProvider>
+            <WorkbenchShell />
+          </BuildProvider>
+        </I18nProvider>
+      </ThemeProvider>
+    </AppErrorBoundary>
   );
 }
