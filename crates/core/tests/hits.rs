@@ -1606,6 +1606,35 @@ fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
 }
 
 #[test]
+fn secondary_exposure_needs_a_matching_event_on_its_own_hit() {
+    let Some(pack) = load_pack() else { return };
+    let ice = "HeraldOfIcePlayer";
+    let mut b = fire_spell();
+    b.scenario.enemy_resists[1] = 50.;
+    b.active_buffs.push(level_20(ice));
+    set_var(&mut b, ScenarioVar::SecondsSinceSupportedIgnite, 0.);
+    set_var(&mut b, ScenarioVar::SecondsSinceSupportedFreeze, 0.);
+    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    link_buff(&mut b, ice, "SupportPotentExposurePlayer");
+    let mut armed = b.clone();
+    common::equip_bow(&mut armed);
+    assert_rejected_stat(&run(armed), "unmodeled_buff_support", "exposure_effect_+%");
+    for link in ["SupportAddedFireDamagePlayer", "SupportFireExposurePlayer"] {
+        link_buff(&mut b, ice, link);
+    }
+    approx(run(b.clone()).metrics[&MainHandAvgHit], 50.);
+    common::equip_bow(&mut b);
+    approx(checked(run(b.clone())).metrics[&MainHandAvgHit], 89.);
+    link_buff(&mut b, ice, "SupportColdExposurePlayer");
+    let r = run(b.clone());
+    assert_reason(&r, "unmodeled_buff_support");
+    assert!(!r.buff_stats[ice].contains_key("exposure_on_freeze_seconds"));
+    approx(r.metrics[&MainHandAvgHit], 89.);
+    link_buff(&mut b, ice, "SupportElementalFocusPlayer");
+    approx(run(b).metrics[&MainHandAvgHit], 50.);
+}
+
+#[test]
 fn strongest_active_exposure_applies_to_the_enemy_once() {
     let Some(pack) = load_pack() else { return };
     let banner = "WarBannerReservationPlayer";

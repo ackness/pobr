@@ -589,6 +589,7 @@ impl ModView<'_> {
         self,
         ctx: T,
         mut values: [f64; 5],
+        events: Option<T>,
         mut put: impl FnMut(&str, f64),
     ) -> [f64; 5] {
         use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V};
@@ -601,6 +602,9 @@ impl ModView<'_> {
             (T::WARCRY, V::SecondsSinceWarcryHit, "exposure_on_warcry_hit_seconds"),
         ];
         for (tag, clock, label) in triggers {
+            if events.is_some_and(|sources| sources & tag == T::NONE) {
+                continue;
+            }
             let time = self.base(K::ExposureDuration, tag);
             if time > 0. {
                 put(label, time);

@@ -69,7 +69,10 @@ impl LocalBonuses {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count == 0 && self.cosmetic == 0 && self.hit_links.is_empty()
+        self.count == 0
+            && self.cosmetic == 0
+            && self.hit_links.is_empty()
+            && self.exposure_links.is_empty()
     }
 
     pub fn bind_pairs(
@@ -233,6 +236,19 @@ impl LocalBonuses {
                     }
                     return false;
                 }
+                if let Some((source, _)) = link
+                    && let [
+                        EffectOp::Mod {
+                            key: K::ExposureDuration | K::ExposureEffect,
+                            req,
+                            ..
+                        },
+                    ] = ops.as_ref()
+                {
+                    self.exposure_links
+                        .push((*req, source.into(), slot.clone()));
+                    return true;
+                }
             }
         }
         self.count += 1;
@@ -333,6 +349,8 @@ fn local_mod(
                     && [
                         TagMask::PIN,
                         TagMask::ELECTROCUTE,
+                        TagMask::IGNITE,
+                        TagMask::SHOCK,
                         TagMask::CHILL,
                         TagMask::FREEZE,
                     ]
@@ -428,6 +446,7 @@ fn local_mod(
             }
             (K::OnHitChance | K::KnockbackLimit, M::Base)
             | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
+            // This preview describes the links. It never scales a fixed overkill amount.
             (K::Damage, M::More) => {
                 has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
             }

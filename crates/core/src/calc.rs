@@ -677,11 +677,11 @@ pub(crate) fn evaluate_pipeline(
         &skills,
         &mut resolved.coverage_gate,
     );
-    let mut buffs = skills.buffs;
+    let buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
         let row = buff.settle(
-            &actors.mods,
+            &actors,
             &mut snap,
             &mut survival,
             &mut resolved.coverage_gate,
@@ -719,13 +719,14 @@ pub(crate) fn evaluate_pipeline(
     snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
         ctx,
         build.scenario.enemy_exposures,
+        None,
         |name, v| {
             skill_use.insert(name.into(), v);
         },
     );
     let mut controls = TagMask::NONE;
     // All debuffs are settled. Evaluate secondary hits before the main projectile path.
-    for buff in &mut buffs {
+    for buff in &buffs {
         if let Some(row) = buff_stats.get_mut(&buff.id) {
             controls |= buff.settle_hits(
                 build,

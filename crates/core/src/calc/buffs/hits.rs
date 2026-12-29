@@ -21,13 +21,10 @@ const BLOOD: &str =
     "skill_herald_bleeding_enemies_explode_for_%_blood_loss_as_unscalable_physical_damage";
 const DECAY: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
 
+type VariableDamage = (&'static str, ScenarioVar, f64);
+
 enum Source {
-    Intrinsic(
-        [f64; 5],
-        [f64; 5],
-        f64,
-        Option<(&'static str, ScenarioVar, f64)>,
-    ),
+    Intrinsic([f64; 5], [f64; 5], f64, Option<VariableDamage>),
     Weapon(f64, f64),
     Overkill(f64, f64),
 }
@@ -109,11 +106,117 @@ impl Hit {
         }
         Some(Self { tags, source })
     }
+
+    // Use the same hand, input and conversion rules for event eligibility and damage.
+    fn project(
+        &self,
+        build: &BuildSpec,
+        actors: &ActorInputs,
+        snap: &StatSnapshot,
+        local: &super::ModStore,
+        mut apply: impl FnMut(&SettledWeapon, T, crate::calc::hit::ResolvedHit),
+    ) -> Result<(), VariableDamage> {
+        let mut project = |hand: &SettledWeapon, mult| {
+            let ctx = if self.tags.matches(T::SECONDARY, T::NONE) {
+                self.tags
+            } else {
+                self.tags | weapon_context(build, hand.slot)
+            };
+            let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
+            apply(hand, ctx, hit);
+        };
+        match self.source {
+            Source::Overkill(..) => {}
+            Source::Intrinsic(base_min, base_max, base_crit_pct, consumed) => {
+                let mut hand = SettledWeapon {
+                    slot: if consumed.is_some() {
+                        SlotKind::Unknown
+                    } else {
+                        SlotKind::WeaponMain
+                    },
+                    base_min,
+                    base_max,
+                    base_crit_pct,
+                    ..Default::default()
+                };
+                if let Some(input @ (_, var, factor)) = consumed {
+                    let damage = snap.vars.get(&var).filter(|&&n| n > 0.).ok_or(input)? * factor;
+                    if var == ScenarioVar::EnemyBloodLoss {
+                        hand.unscalable_phys = damage / 100.;
+                    } else {
+                        hand.base_min[4] += damage;
+                        hand.base_max[4] += damage;
+                    }
+                }
+                project(&hand, 1.);
+            }
+            Source::Weapon(mult, per_stage) => {
+                let stages = snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
+                for hand in &actors.settled_weapons {
+                    if weapon_context(build, hand.slot).matches(T::MARTIAL_WEAPON, T::NONE) {
+                        project(hand, mult * (1. + per_stage * stages / 100.));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl BuffInput {
+    // Test the possible events before applying any resistance change from this source.
+    // A prior event still requires the corresponding timer in the encounter.
+    pub(super) fn exposure_events(
+        &self,
+        build: &BuildSpec,
+        actors: &ActorInputs,
+        snap: &StatSnapshot,
+        gate: &mut CoverageGate,
+    ) -> T {
+        let local = &self.local.mods;
+        let mut events = T::NONE;
+        if local.contains(K::ExposureDuration)
+            && let Some(hit) = &self.hit
+        {
+            let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
+            if let Source::Overkill(_, fire) = hit.source {
+                if p.unscaled_ignite(build, hit.tags, fire).0 > 0. {
+                    events |= T::IGNITE;
+                }
+            } else {
+                // Missing variable damage is reported once, during final hit settlement.
+                let _ = hit.project(build, actors, snap, local, |_, ctx, result| {
+                    if result.hit_chance <= 0. {
+                        return;
+                    }
+                    events |= ctx & T::WARCRY;
+                    for kind in [T::IGNITE, T::SHOCK, T::FREEZE] {
+                        if p.contribution(ctx, kind, result.damaging_hit) > 0.
+                            && p.buildup(ctx, kind) > 0.
+                        {
+                            events |= kind;
+                        }
+                    }
+                });
+            }
+        }
+        let links = &self.local.exposure_links;
+        let source = matches!(self.debuff, Some(super::debuff::Debuff::Pulses(_)))
+            || local.contains(K::BannerExposure)
+            || links.iter().any(|(tag, ..)| events & *tag != T::NONE);
+        for (tag, id, slot) in links {
+            if source && events.matches(*tag, T::NONE) {
+                gate.modeled_slots += 1;
+            } else {
+                gate.unsupported
+                    .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
+            }
+        }
+        events
+    }
+
     pub(in crate::calc) fn settle_hits(
-        &mut self,
+        &self,
         build: &BuildSpec,
         actors: &ActorInputs,
         snap: &StatSnapshot,
@@ -129,16 +232,11 @@ impl BuffInput {
             .kill_charges(&self.id, flasks, row);
         let mut applied = false;
         let mut reason = None;
-        if let Some(Hit { tags, source }) = self.hit.take() {
+        if let Some(hit) = &self.hit {
+            let tags = hit.tags;
             let mut eligible = [0.; 5];
             let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
-            let mut project = |hand: &SettledWeapon, mult: f64| {
-                let ctx = if tags.matches(T::SECONDARY, T::NONE) {
-                    tags
-                } else {
-                    tags | weapon_context(build, hand.slot)
-                };
-                let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
+            let result = hit.project(build, actors, snap, local, |hand, ctx, hit| {
                 p.on_damage(ctx, hand, &hit.dealt, row);
                 let name = if hand.slot == SlotKind::WeaponOff {
                     "off_hand_avg_hit"
@@ -150,55 +248,19 @@ impl BuffInput {
                     *sum += damage;
                 }
                 applied = true;
-            };
-            match source {
-                Source::Overkill(threshold, fire) => {
-                    let (dps, duration) = p.unscaled_ignite(build, tags, fire);
-                    row.insert("overkill_threshold_pct".into(), threshold);
-                    row.insert("ignite_dps_per_100_overkill".into(), dps);
-                    row.insert("ignite_duration_seconds".into(), duration);
-                    applied = true;
-                }
-                Source::Intrinsic(base_min, base_max, base_crit_pct, consumed) => {
-                    let mut hand = SettledWeapon {
-                        slot: if consumed.is_some() {
-                            SlotKind::Unknown
-                        } else {
-                            SlotKind::WeaponMain
-                        },
-                        base_min,
-                        base_max,
-                        base_crit_pct,
-                        ..Default::default()
-                    };
-                    if let Some((id, var, factor)) = consumed {
-                        if let Some(&n) = snap.vars.get(&var).filter(|&&n| n > 0.) {
-                            gate.modeled_slots += 1;
-                            let damage = n * factor;
-                            if var == ScenarioVar::EnemyBloodLoss {
-                                hand.unscalable_phys = damage / 100.;
-                            } else {
-                                hand.base_min[4] += damage;
-                                hand.base_max[4] += damage;
-                            }
-                        } else {
-                            let missing = var.missing();
-                            gate.unsupported.log(&self.id, id, factor, &missing);
-                            reason = Some(missing);
-                        }
-                    }
-                    if reason.is_none() {
-                        project(&hand, 1.);
-                    }
-                }
-                Source::Weapon(mult, per_stage) => {
-                    let stages = snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
-                    for hand in &actors.settled_weapons {
-                        if weapon_context(build, hand.slot).matches(T::MARTIAL_WEAPON, T::NONE) {
-                            project(hand, mult * (1. + per_stage * stages / 100.));
-                        }
-                    }
-                }
+            });
+            if let Err((id, var, factor)) = result {
+                let missing = var.missing();
+                gate.unsupported.log(&self.id, id, factor, &missing);
+                reason = Some(missing);
+            } else if let Source::Intrinsic(_, _, _, Some(_)) = hit.source {
+                gate.modeled_slots += 1;
+            } else if let Source::Overkill(threshold, fire) = hit.source {
+                let (dps, duration) = p.unscaled_ignite(build, tags, fire);
+                row.insert("overkill_threshold_pct".into(), threshold);
+                row.insert("ignite_dps_per_100_overkill".into(), dps);
+                row.insert("ignite_duration_seconds".into(), duration);
+                applied = true;
             }
             if applied {
                 let own = local.view(TargetSel::Player, snap);

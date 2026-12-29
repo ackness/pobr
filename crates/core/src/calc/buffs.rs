@@ -32,6 +32,7 @@ pub(crate) struct LocalBonuses {
     cosmetic: usize,
     mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
+    exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
@@ -432,13 +433,14 @@ impl BuffInput {
 
     pub(super) fn settle(
         &self,
-        mods: &ModStore,
+        actors: &super::ActorInputs,
         snap: &mut StatSnapshot,
         survival: &mut Survival,
         gate: &mut crate::CoverageGate,
         order: Option<crate::plugins::companions::PackOrder>,
         build: &crate::BuildSpec,
     ) -> BTreeMap<String, f64> {
+        let mods = &actors.mods;
         let tags = self.tags;
         let l = &self.local;
         let mut row: BTreeMap<_, _> = l
@@ -610,9 +612,11 @@ impl BuffInput {
         }
         p.glory(tags, &mut put);
         p.echoes(tags, &mut put);
-        let exposures = (l.mods.contains(K::ExposureDuration)
-            || l.mods.contains(K::BannerExposure))
-        .then(|| p.exposures(tags, [0.; 5], &mut put));
+        let exposures =
+            (!l.exposure_links.is_empty() || l.mods.contains(K::BannerExposure)).then(|| {
+                let events = self.exposure_events(build, actors, snap, gate);
+                p.exposures(tags, [0.; 5], Some(events), &mut put)
+            });
         let stages = snap
             .var(crate::ScenarioVar::WindDancerStacks)
             .floor()
