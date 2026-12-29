@@ -22,10 +22,12 @@ pub(crate) struct CompanionPack {
 }
 
 impl CompanionPack {
-    pub const ACTOR: TagMask = TagMask(TagMask::MINION.0 | TagMask::COMPANION.0);
-    pub const ATTACK: TagMask = TagMask(
-        Self::ACTOR.0 | TagMask::MELEE.0 | TagMask::STRIKE.0 | TagMask::ATTACK.0 | TagMask::PHYS.0,
-    );
+    pub const ACTOR: TagMask = TagMask::MINION.or(TagMask::COMPANION);
+    pub const ATTACK: TagMask = Self::ACTOR
+        .or(TagMask::MELEE)
+        .or(TagMask::STRIKE)
+        .or(TagMask::ATTACK)
+        .or(TagMask::PHYS);
     pub fn from_grant(
         set: &SkillStatSetRecord,
         stats: &mut BTreeMap<&str, f64>,
@@ -69,7 +71,7 @@ impl CompanionPack {
     ) -> Vec<(&'static str, f64)> {
         let l = &buff.local;
         let ctx = Self::ATTACK;
-        let attack_ctx = TagMask(ctx.0 & !TagMask::PHYS.0);
+        let attack_ctx = ctx.without(TagMask::PHYS);
         let attacking = order.is_none_or(|o| o.attacks);
         let bonus = order.map_or(1., |o| o.damage);
         let base_dmgs = [1., 0., 0., 0., 0.];
@@ -77,13 +79,14 @@ impl CompanionPack {
             crate::calc::apply_conversion_and_gain(base_dmgs, &table)
         });
         let blocked = mv.prohibited_damage(attack_ctx);
-        let dmg_mult: f64 = DamageType::ALL
-            .into_iter()
-            .filter(|&dt| (TagMask::damage_ctx(dt) & blocked).0 == 0)
-            .map(|dt| {
-                post_dmgs[dt.idx()] * mv.hit_damage_mult(attack_ctx | TagMask::damage_ctx(dt), 0.)
-            })
-            .sum();
+        let mut hit_dmgs = [0.; 5];
+        for dt in DamageType::ALL {
+            if !TagMask::damage_ctx(dt).intersects(blocked) {
+                hit_dmgs[dt.idx()] = post_dmgs[dt.idx()]
+                    * mv.hit_damage_mult(attack_ctx | TagMask::damage_ctx(dt), 0.);
+            }
+        }
+        let dmg_mult: f64 = hit_dmgs.iter().sum();
         let max_life = self.member.max_life(mv, ctx);
         let mut out = vec![
             ("pack_size", self.size),
@@ -124,18 +127,11 @@ impl CompanionPack {
             .settle_infernal_legion(mv, build, Self::ACTOR, max_life, |k, v| {
                 out.push((k, v));
             });
-        if attacking {
-            for (name, kind) in [
-                ("minion_wither_on_hit_pct", TagMask::WITHER),
-                ("minion_maim_on_hit_pct", TagMask::MAIM),
-                ("minion_blind_on_hit_pct", TagMask::BLIND),
-                ("minion_knockback_on_hit_pct", TagMask::KNOCKBACK),
-            ] {
-                let pct = 100. * mv.chance_on_hit(attack_ctx, kind);
-                if pct > 0. {
-                    out.push((name, pct.min(100.)));
-                }
-            }
+        self.member.settle_defences(mv, build, Self::ACTOR, |k, v| {
+            out.push((k, v));
+        });
+        if attacking && dmg_mult > 0. {
+            mv.settle_minion_hit_procs(attack_ctx, hit_dmgs, |k, v| out.push((k, v)));
             if l.mods
                 .contains_for(TargetSel::Minion, K::Flag(FlagId::CullingStrike))
                 || l.mods.contains_for(TargetSel::Minion, K::CullThreshold)

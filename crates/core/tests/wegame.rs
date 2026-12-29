@@ -469,4 +469,110 @@ fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
         &[Spirit, FireRes],
     ));
     common::approx(with_r3.metrics[&FireRes] - without_r3.metrics[&FireRes], 5.);
+
+    // 3. WeGame JSON import of Fox Idol + Hawk Idol + socketed effect + Conqueror's Demand
+    //    normalizes augments, grants Hawk Idol's scaled Bonded Cold Res, and avoids affinity ambiguity.
+    let fox_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [
+            { "baseType": "狐狸雕像" },
+            { "baseType": "鹰隼雕像" }
+          ],
+          "runeMods": [
+            "[Deflect|偏转值]提高 16%",
+            "纽带：所有技能宝石品质 +5%",
+            "纽带：冰霜抗性 +12%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [
+            { "description": "+50 [Life|生命]上限" },
+            { "description": "镶嵌的[Augment|增幅器]物品效果提高 60%" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut fox_imp = import_wegame_json(fox_wg, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        fox_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        fox_imp.build.import_unsupported
+    );
+    let attack_tag = pack.affinities.tags["attack"];
+    let assault_key =
+        pack.affinities.choices["unique_jewel_conquerors_demand_lesser_affinity_selection"]
+            .iter()
+            .find(|(_, grant)| grant.tag == attack_tag)
+            .map(|(&key, _)| f64::from(key))
+            .expect("Lesser Assault Affinity");
+    fox_imp.build.packets.push(pobr_core::SourcePacket {
+        instance_id: pobr_core::SourceInstanceId("jewel_aff".into()),
+        domain: pobr_core::SourceDomain::Item {
+            slot: pobr_core::SlotKind::Jewel,
+            is_local_section: false,
+        },
+        slots: vec![pobr_core::StatSlot {
+            stat_id: "unique_jewel_conquerors_demand_lesser_affinity_selection".into(),
+            value: assault_key,
+            is_local: false,
+        }],
+        provenance: Default::default(),
+    });
+    let fox_rep = common::checked(
+        Session::open_with_pack(fox_imp.build, pack.clone())
+            .unwrap()
+            .eval(&[ColdRes, MaxEs]),
+    );
+    // Hawk Idol Bonded (+12% Cold Res) scaled by +60% socketed augment effect -> trunc(12 * 1.6) = +19%
+    // on top of the imported -60% elemental resistance penalty.
+    common::approx(fox_rep.metrics[&ColdRes], -60. + 19.);
+}
+
+#[test]
+fn wegame_sceptre_rabbit_idol_scaled_augment_keeps_spirit() {
+    let (pack, zh, decoder) = &*DATA;
+    // Rabbit Idol ("狡兔雕像" in zh-CN) grants +15% local Spirit on sceptres;
+    // scaled by +60% augment effect -> +24%. Must normalize before stripping local_spirit_+%!
+    let sample = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "预兆权杖",
+          "frameType": 2,
+          "properties": [{ "type": 25, "values": [["184", 1]] }],
+          "socketedItems": [{ "baseType": "狡兔雕像" }],
+          "runeMods": ["该装备[Spirit|精魂]提高 24%"],
+          "explicitMods": ["镶嵌的[Augment|增幅器]物品效果提高 60%"]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some()),
+        "scaled Rabbit Idol sceptre must retain normalized augments"
+    );
+    let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
+    common::approx(rep.metrics[&Spirit], 184.);
 }

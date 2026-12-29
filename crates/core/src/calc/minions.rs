@@ -141,6 +141,36 @@ impl MinionSpec {
             );
         }
     }
+
+    pub(crate) fn settle_defences(
+        &self,
+        mv: super::ModView<'_>,
+        build: &BuildSpec,
+        actor: TagMask,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let ally_armour = if mv.receives_presence() {
+            build.ally_armour
+        } else {
+            0.
+        };
+        let minion_armour = mv
+            .eval(
+                ModKey::Armour,
+                actor,
+                self.base_armour.max(0.) + ally_armour,
+            )
+            .max(0.);
+        let minion_evasion = mv
+            .eval(ModKey::Evasion, actor, self.base_evasion.max(0.))
+            .max(0.);
+        if minion_armour > 0. {
+            put("minion_armour", minion_armour);
+        }
+        if minion_evasion > 0. {
+            put("minion_evasion", minion_evasion);
+        }
+    }
 }
 
 impl super::ModView<'_> {
@@ -148,6 +178,49 @@ impl super::ModView<'_> {
     pub(crate) fn first_revive(self) -> Option<f64> {
         let speed = self.mult(ModKey::RevivalSpeed, TagMask::MINION);
         (speed > 0.).then_some(8. / speed)
+    }
+
+    pub(crate) fn settle_minion_hit_procs(
+        self,
+        ctx: TagMask,
+        damaging_hit: [f64; 5],
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let poison_tags = ctx | TagMask::POISON.ailment_ctx();
+        let poison = if !self.flag(FlagId::CannotBuild, poison_tags)
+            && self.contribution(ctx, TagMask::POISON, damaging_hit) > 0.
+        {
+            self.eval(ModKey::AilmentChance, poison_tags, 0.)
+        } else {
+            0.
+        };
+        for (name, pct) in [
+            ("minion_poison_on_hit_pct", poison),
+            (
+                "minion_wither_on_hit_pct",
+                100. * self.chance_on_hit(ctx, TagMask::WITHER),
+            ),
+            (
+                "minion_maim_on_hit_pct",
+                100. * self.chance_on_hit(ctx, TagMask::MAIM),
+            ),
+            (
+                "minion_blind_on_hit_pct",
+                100. * self.chance_on_hit(ctx, TagMask::BLIND),
+            ),
+            (
+                "minion_knockback_on_hit_pct",
+                100. * self.chance_on_hit(ctx, TagMask::KNOCKBACK),
+            ),
+            (
+                "companion_onslaught_on_kill_pct",
+                self.base(ModKey::OnKillChance, ctx | TagMask::ONSLAUGHT),
+            ),
+        ] {
+            if pct > 0. {
+                put(name, pct.min(100.));
+            }
+        }
     }
 
     /// Grants to one nearby ally, before that ally's own stats and modifiers.
@@ -231,7 +304,7 @@ pub(super) fn evaluate_minion(
     };
     let style = if !m.skill_types.is_empty() {
         let mask = super::skill_types_to_mask(&m.skill_types);
-        let need = (mask & (TagMask::ATTACK | TagMask::SPELL)).0 == 0;
+        let need = !mask.intersects(TagMask::ATTACK | TagMask::SPELL);
         mask | if !need {
             TagMask::NONE
         } else if m.is_spell {
@@ -294,23 +367,9 @@ pub(super) fn evaluate_minion(
     m.settle_infernal_legion(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
-    let ally_armour = if mv.receives_presence() {
-        build.ally_armour
-    } else {
-        0.
-    };
-    let minion_armour = mv
-        .eval(ModKey::Armour, actor, m.base_armour.max(0.) + ally_armour)
-        .max(0.);
-    let minion_evasion = mv
-        .eval(ModKey::Evasion, actor, m.base_evasion.max(0.))
-        .max(0.);
-    if minion_armour > 0. {
-        report.insert("minion_armour".into(), minion_armour);
-    }
-    if minion_evasion > 0. {
-        report.insert("minion_evasion".into(), minion_evasion);
-    }
+    m.settle_defences(mv, build, actor, |name, val| {
+        report.insert(name.into(), val);
+    });
     let own_dur = mv.base(ModKey::SkillDuration, base_ctx);
     let (base_dur, mut inc, mut more) = if m.is_secondary {
         (own_dur, 0., 1.)
@@ -405,41 +464,9 @@ pub(super) fn evaluate_minion(
     let avg_hit = dealt.expected(|v| v.iter().sum());
     mv.cold_ailments(base_ctx, dealt.by_type(), "minion_", report);
     if avg_hit > 0. {
-        let poison_tags = base_ctx | TagMask::POISON.ailment_ctx();
-        let poison = if !mv.flag(FlagId::CannotBuild, poison_tags)
-            && mv.contribution(base_ctx, TagMask::POISON, damaging_hit) > 0.
-        {
-            mv.eval(ModKey::AilmentChance, poison_tags, 0.)
-        } else {
-            0.
-        };
-        for (name, pct) in [
-            ("minion_poison_on_hit_pct", poison),
-            (
-                "minion_wither_on_hit_pct",
-                100. * mv.chance_on_hit(base_ctx, TagMask::WITHER),
-            ),
-            (
-                "minion_maim_on_hit_pct",
-                100. * mv.chance_on_hit(base_ctx, TagMask::MAIM),
-            ),
-            (
-                "minion_blind_on_hit_pct",
-                100. * mv.chance_on_hit(base_ctx, TagMask::BLIND),
-            ),
-            (
-                "minion_knockback_on_hit_pct",
-                100. * mv.chance_on_hit(base_ctx, TagMask::KNOCKBACK),
-            ),
-            (
-                "companion_onslaught_on_kill_pct",
-                mv.base(ModKey::OnKillChance, base_ctx | TagMask::ONSLAUGHT),
-            ),
-        ] {
-            if pct > 0. {
-                report.insert(name.into(), pct.min(100.));
-            }
-        }
+        mv.settle_minion_hit_procs(base_ctx, damaging_hit, |name, val| {
+            report.insert(name.into(), val);
+        });
         if mv.flag(FlagId::CullingStrike, base_ctx) {
             report.insert(
                 "minion_cull_threshold_pct".into(),

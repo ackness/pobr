@@ -1571,4 +1571,244 @@ fn track1c_minions_allies_and_presence_mechanics() {
     );
     // 15s base * (1 + 20% inc) * (1 + 35% more) = 24.3s (each applied exactly once).
     approx(unearth_r.skill_use["minion_duration_seconds"], 24.3);
+
+    // 8. Global Audit #1 regressions:
+    // (a) WolfPackPlayer in active_buffs with Loyalty + Last Gasp + Minion Mastery (+1 level -> higher life)
+    //     keeps identical PhysMaxHit, Ehp, companion_hit_taken, pack_first_revive, minion_max_life, and complete
+    //     when inspected as skill_level = WolfPackPlayer with active_minion (both with and without linked_supports).
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+    let mut wolf_base = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    wolf_base.scenario.enemy_accuracy = Some(1000.);
+    wolf_base.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    for sup in [
+        "SupportLoyaltyPlayer",
+        "SupportLastGaspPlayer",
+        "SupportMinionMasteryPlayer",
+    ] {
+        link_buff(&mut wolf_base, "WolfPackPlayer", sup);
+    }
+    let comet_r = checked(eval_pack(&pack, wolf_base.clone(), &[PhysMaxHit, Ehp]));
+    let mut wolf_main_from_buff = wolf_base.clone();
+    wolf_main_from_buff.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_main_from_buff.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let mut wolf_main_linked = wolf_main_from_buff.clone();
+    for sup in [
+        "SupportLoyaltyPlayer",
+        "SupportLastGaspPlayer",
+        "SupportMinionMasteryPlayer",
+    ] {
+        link_main_support(&mut wolf_main_linked, sup);
+    }
+    for candidate in [wolf_main_from_buff, wolf_main_linked] {
+        let r = checked(eval_pack(
+            &pack,
+            candidate,
+            &[PhysMaxHit, Ehp, MinionMaxLife],
+        ));
+        approx(r.metrics[&PhysMaxHit], comet_r.metrics[&PhysMaxHit]);
+        approx(r.metrics[&Ehp], comet_r.metrics[&Ehp]);
+        for key in [
+            "companion_hit_taken",
+            "pack_first_revive",
+            "minion_max_life",
+        ] {
+            approx(
+                r.buff_stats["WolfPackPlayer"][key],
+                comet_r.buff_stats["WolfPackPlayer"][key],
+            );
+        }
+        approx(
+            r.metrics[&MinionMaxLife],
+            comet_r.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        );
+    }
+
+    // (b) SparkPlayer + secondary Squire rejects main-skill minion_melee_splash & minion on-hit/on-kill/ailment
+    //     chances, no-minion build rejects minion armour/evasion, and WolfPackPlayer reports minion_armour
+    //     (including local_%_of_item_armour_granted_to_allies_in_presence) & minion_evasion.
+    let spark_squire_mods = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        has_squire: true,
+        packets: vec![skill_pkt(
+            "sup:spark_minion_leak",
+            "SparkPlayer",
+            &[
+                ("minion_melee_splash", 1.),
+                ("minions_have_%_chance_to_inflict_wither_on_hit", 25.),
+                ("companion_onslaught_on_kill_%", 20.),
+                ("companion_chance_to_poison_on_hit_%", 15.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let ssm_r = eval_pack(&pack, spark_squire_mods, &[CombinedDps, MinionDps]);
+    for stat in [
+        "minion_melee_splash",
+        "minions_have_%_chance_to_inflict_wither_on_hit",
+        "companion_onslaught_on_kill_%",
+        "companion_chance_to_poison_on_hit_%",
+    ] {
+        assert_rejected_stat(&ssm_r, "unexecuted_mod_key", stat);
+    }
+
+    let no_minion_def = BuildSpec {
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("import_squire_def".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: false,
+            },
+            slots: vec![
+                StatSlot {
+                    stat_id: "physical_damage_reduction_rating_+%".into(),
+                    value: 30.,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "evasion_rating_+%".into(),
+                    value: 25.,
+                    is_local: false,
+                },
+            ],
+            provenance: Provenance::default(),
+        }],
+        ..Default::default()
+    };
+    let nmd_r = eval_pack(&pack, no_minion_def, &[MaxLife]);
+    assert_rejected_stat(
+        &nmd_r,
+        "unexecuted_mod_key",
+        "physical_damage_reduction_rating_+%",
+    );
+    assert_rejected_stat(&nmd_r, "unexecuted_mod_key", "evasion_rating_+%");
+
+    let chest_id = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
+    let mut wolf_def = BuildSpec {
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    common::equip_armour(
+        &mut wolf_def,
+        SlotKind::Armour,
+        chest_id,
+        [400., 200., 0., 0.],
+    );
+    wolf_def.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("chest_share".into()),
+        domain: SourceDomain::Item {
+            slot: SlotKind::Armour,
+            is_local_section: true,
+        },
+        slots: vec![StatSlot {
+            stat_id: "local_%_of_item_armour_granted_to_allies_in_presence".into(),
+            value: 50.,
+            is_local: true,
+        }],
+        provenance: Provenance {
+            entity_id: chest_id.into(),
+            ..Default::default()
+        },
+    });
+    let wolf_far = checked(eval_pack(&pack, wolf_def.clone(), &[Armour]));
+    let base_armour = wolf_far.buff_stats["WolfPackPlayer"]["minion_armour"];
+    let base_evasion = wolf_far.buff_stats["WolfPackPlayer"]["minion_evasion"];
+    assert!(base_armour > 0. && base_evasion > 0.);
+    let wolf_near = checked(eval_pack(
+        &pack,
+        common::with_condition(&wolf_def, ConditionKey::CompanionInPresence, true),
+        &[Armour],
+    ));
+    // 50% of 400 chest armour = +200 ally_armour granted in presence.
+    approx(
+        wolf_near.buff_stats["WolfPackPlayer"]["minion_armour"],
+        base_armour + 200.,
+    );
+    approx(
+        wolf_near.buff_stats["WolfPackPlayer"]["minion_evasion"],
+        base_evasion,
+    );
+
+    // (c) WolfPackPlayer linked with SupportPoisonPlayer + passive companion_onslaught_on_kill_%:
+    //     both CometPlayer main skill and WolfPackPlayer + active_minion return complete == true
+    //     with identical buff_stats["WolfPackPlayer"] proc chances.
+    let mut wolf_procs = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    link_buff(&mut wolf_procs, "WolfPackPlayer", "SupportPoisonPlayer");
+    add_stat(
+        &mut wolf_procs,
+        "onslaught",
+        "companion_onslaught_on_kill_%",
+        25.,
+    );
+    let comet_procs = checked(eval_pack(&pack, wolf_procs.clone(), &[CombinedDps]));
+    approx(
+        comet_procs.buff_stats["WolfPackPlayer"]["minion_poison_on_hit_pct"],
+        40.,
+    );
+    approx(
+        comet_procs.buff_stats["WolfPackPlayer"]["companion_onslaught_on_kill_pct"],
+        25.,
+    );
+
+    let mut wolf_main_procs = wolf_procs;
+    wolf_main_procs.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_main_procs.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let mut wolf_main_procs_linked = wolf_main_procs.clone();
+    link_main_support(&mut wolf_main_procs_linked, "SupportPoisonPlayer");
+    for candidate in [wolf_main_procs, wolf_main_procs_linked] {
+        let r = checked(eval_pack(&pack, candidate, &[MinionDps]));
+        for key in [
+            "minion_poison_on_hit_pct",
+            "companion_onslaught_on_kill_pct",
+        ] {
+            approx(
+                r.buff_stats["WolfPackPlayer"][key],
+                comet_procs.buff_stats["WolfPackPlayer"][key],
+            );
+            approx(
+                r.skill_use[key],
+                comet_procs.buff_stats["WolfPackPlayer"][key],
+            );
+        }
+    }
+
+    // (d) Build with no minion/pack carrying a PKT_MINION Squire packet with TargetSel::Player
+    //     damage_taken_+% and maim_on_hit_% must reject both with unexecuted_mod_key.
+    let no_minion_squire = BuildSpec {
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("import_squire_mods".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: false,
+            },
+            slots: vec![
+                StatSlot {
+                    stat_id: "damage_taken_+%".into(),
+                    value: 15.,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "maim_on_hit_%".into(),
+                    value: 25.,
+                    is_local: false,
+                },
+            ],
+            provenance: Provenance::default(),
+        }],
+        packet_targets: [("import_squire_mods".into(), 2)].into(),
+        ..Default::default()
+    };
+    let nms_r = eval_pack(&pack, no_minion_squire, &[MaxLife]);
+    assert!(!nms_r.complete);
+    assert_rejected_stat(&nms_r, "unexecuted_mod_key", "damage_taken_+%");
+    assert_rejected_stat(&nms_r, "unexecuted_mod_key", "maim_on_hit_%");
 }

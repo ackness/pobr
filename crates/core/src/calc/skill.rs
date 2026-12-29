@@ -411,6 +411,30 @@ impl ModView<'_> {
         ((adjusted / efficiency).round() + flat).max(0.)
     }
 
+    pub(super) fn settle_on_use_resource_loss(
+        self,
+        tags: T,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        if !tags.matches(T::NONE, T::TRIGGERED | T::PROXY) {
+            return;
+        }
+        let eternal_life = self.flag(F::EternalLife, T::NONE);
+        for (tag, key, blocked) in [
+            (T::LIFE, "life_lost_on_use", eternal_life),
+            (T::MANA, "mana_lost_on_use", false),
+            (T::ES, "es_lost_on_use", false),
+        ] {
+            if blocked {
+                continue;
+            }
+            let loss = self.base(K::OnUseResourceLoss, tags | tag).floor().max(0.);
+            if loss > 0. {
+                put(key, loss);
+            }
+        }
+    }
+
     /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
     pub(super) fn event_rewards(
         self,
@@ -430,25 +454,13 @@ impl ModView<'_> {
         if knockback > 0. {
             row.insert("knockback_distance_limit_m".into(), knockback);
         }
-        if !self.snap.inhibited && ctx.matches(T::NONE, T::TRIGGERED | T::PROXY) {
-            let elem_ctx = ctx | super::skill_elem_mask(&build.active_skill_types);
-            let life_loss = if self.flag(F::EternalLife, T::NONE) {
-                0.
-            } else {
-                self.base(K::OnUseResourceLoss, elem_ctx | T::LIFE)
-                    .floor()
-                    .max(0.)
-            };
-            if life_loss > 0. {
-                row.insert("life_lost_on_use".into(), life_loss);
-            }
-            let es_loss = self
-                .base(K::OnUseResourceLoss, elem_ctx | T::ES)
-                .floor()
-                .max(0.);
-            if es_loss > 0. {
-                row.insert("es_lost_on_use".into(), es_loss);
-            }
+        if !self.snap.inhibited {
+            self.settle_on_use_resource_loss(
+                ctx | super::skill_elem_mask(&build.active_skill_types),
+                |k, v| {
+                    row.insert(k.into(), v);
+                },
+            );
         }
         let limit = self.base(K::LightningArrowTargets, ctx);
         if limit > 0. {

@@ -12,8 +12,8 @@ export function useEquipItem() {
   const { applyDecodedSlotItem, notify } = useBuild();
   const { t } = useI18n();
   return (slot: PaperSlotId, item: DecodedEquipment, id?: string) => {
-    const { baseId, rawText, slots, locale, omitted } = item;
-    if (!applyDecodedSlotItem(slot, baseId, rawText, slots, locale, id, omitted)) {
+    const { baseId, rawText, slots, runeSlots, locale, omitted } = item;
+    if (!applyDecodedSlotItem(slot, baseId, rawText, slots, locale, id, omitted, runeSlots)) {
       notify(t("items.noSlot"), "warning");
       return false;
     }
@@ -67,6 +67,7 @@ export function useItemDecode(
               picks,
               data.splitDelta,
               data.automaticImplicits,
+              data.lineIsRune,
             ),
           }
         : data,

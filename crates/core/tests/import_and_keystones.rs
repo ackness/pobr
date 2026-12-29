@@ -5795,6 +5795,42 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
     // Belt contributes 1 + 2 = 3 charm slots (Ring's 3 ignored); 3 - 1 equipped = 2 empty -> 300%.
     approx(cb_r.metrics[&CharmUtilityMult], 300.);
 
+    // Web custom belt (`entity_id == "belt"`) is also recognized for EmptyCharmSlots.
+    let web_belt = BuildSpec {
+        equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
+        packets: vec![
+            SourcePacket {
+                instance_id: SourceInstanceId("ui_slot:belt".into()),
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::Jewellery,
+                },
+                slots: vec![
+                    StatSlot {
+                        stat_id: "local_charm_slots".into(),
+                        value: 1.,
+                        is_local: true,
+                    },
+                    StatSlot {
+                        stat_id: "local_additional_charm_slots".into(),
+                        value: 2.,
+                        is_local: true,
+                    },
+                ],
+                provenance: Provenance {
+                    entity_id: "belt".into(),
+                    ..Default::default()
+                },
+            },
+            passive_pkt("magnum", &[("charm_effect_+%_per_empty_charm_slot", 100.)]),
+        ],
+        ..Default::default()
+    };
+    approx(
+        checked(data.eval(web_belt, &[CharmUtilityMult])).metrics[&CharmUtilityMult],
+        300.,
+    );
+
     // (b) disable_chest_slot (The Bringer of Rain): passes with empty chest, fails closed with chest.
     let bor_ok = passive_build("bor", &[("disable_chest_slot", 1.)]);
     let bor_ok_r = checked(data.eval(bor_ok, &[MaxLife]));
@@ -6126,4 +6162,99 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
     add_aff_jewel(&mut raw_aff);
     let raw_aff_r = checked(data.eval(raw_aff, &[MainHandAvgHit, MaxEs]));
     approx(raw_aff_r.metrics[&MainHandAvgHit], q5_hit);
+
+    // Web/What-If `Clipboard` (`ui_slot:*` + `ui_slot:*_rune`) Fox Idol + Hawk Idol + socketed effect +
+    // Conqueror's Demand normalizes cleanly through `augments::apply` with zero affinity ambiguity.
+    let vile_robe = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
+    let mut ui_aug = pobr_core::Augments::default();
+    ui_aug.names = vec!["Fox Idol".into(), "Hawk Idol".into()];
+    let mut ui_fox = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, vile_robe.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                instance_id: SourceInstanceId("ui_slot:bodyarmour".into()),
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                slots: vec![
+                    StatSlot {
+                        stat_id: "base_maximum_energy_shield".into(),
+                        value: 50.,
+                        is_local: false,
+                    },
+                    StatSlot {
+                        stat_id: "local_socketed_items_effect_+%".into(),
+                        value: 60.,
+                        is_local: true,
+                    },
+                ],
+                provenance: Provenance {
+                    entity_id: vile_robe.into(),
+                    augments: Some(Box::new(ui_aug)),
+                    ..Default::default()
+                },
+            },
+            SourcePacket {
+                instance_id: SourceInstanceId("ui_slot:bodyarmour_rune".into()),
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                slots: vec![
+                    StatSlot {
+                        stat_id: "local_non_fox_idols_gain_additional_socketable_mods".into(),
+                        value: 1.,
+                        is_local: true,
+                    },
+                    StatSlot {
+                        stat_id: "deflection_rating_+%".into(),
+                        value: 10.,
+                        is_local: false,
+                    },
+                ],
+                provenance: Provenance {
+                    entity_id: vile_robe.into(),
+                    mod_tags: Some("".into()),
+                    ..Default::default()
+                },
+            },
+        ],
+        ..Default::default()
+    };
+    add_aff_jewel(&mut ui_fox);
+    let ui_fox_r = checked(data.eval(ui_fox, &[ColdRes, MaxEs]));
+    // Hawk Idol Bonded (+12% Cold Res) scaled by +60% socketed effect -> trunc(12 * 1.6) = 19%.
+    approx(ui_fox_r.metrics[&ColdRes], 19.);
+
+    // `pack: None` import of an item with `Rune:` + `Bonded:` retains `provenance.augments`
+    // so `Session::open` without a pack fails closed with `missing_game_pack`.
+    let no_pack_code = encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", raw_fox)])],
+    ));
+    let no_pack_imp = pobr_core::import_build_code(&no_pack_code, None, Some(&data.decoder))
+        .expect("import no pack");
+    assert!(
+        no_pack_imp
+            .build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some()),
+        "pack: None import must preserve provenance.augments"
+    );
+    let no_pack_r = Session::open(no_pack_imp.build).unwrap().eval(&[MaxEs]);
+    assert!(!no_pack_r.complete);
+    assert_reason(&no_pack_r, "missing_game_pack");
+    assert!(
+        !no_pack_r
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "empty_packet"),
+        "{:?}",
+        no_pack_r.coverage_gate.unsupported
+    );
 }

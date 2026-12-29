@@ -5,10 +5,17 @@ import { useI18n } from "../../i18n";
 import { scenarioFieldLabel } from "../scenario/fields";
 import { inspectSources, type Source } from "./attribution";
 
-const REASON_LABELS: Record<string, [string, string, string]> = {
+export const REASON_LABELS: Record<string, [string, string, string]> = {
   in_game_random_effect: ["Cannot model an unknown in-game roll", "无法建模，游戏内随机结果未知", "無法建模，遊戲內隨機結果未知"],
   complex_mechanic: ["Complex to model, requires combat history", "比较复杂的建模，需追踪战斗过程", "較複雜的建模，需追蹤戰鬥過程"],
   inhibited_infusion: ["A support prevents the infusion this part requires", "辅助效果禁止消耗此技能阶段所需的灌注", "輔助效果禁止消耗此技能階段所需的灌注"],
+  inhibited_life_cost: ["Eternal Life prevents paying life costs while you have Energy Shield", "拥有能量护盾时，永恒的生命阻止支付生命消耗", "擁有能量護盾時，永生阻止支付生命消耗"],
+  unmodeled_full_es_bypass: ["Eternal Life with 100% Energy Shield bypass is not modeled", "暂未建模永恒的生命搭配 100% 穿透能量护盾", "暫未建模永生搭配 100% 穿透能量護盾"],
+  missing_shade_source: ["No active Shade skill to take redirected damage", "缺少可分担伤害的幽影技能", "缺少可分擔傷害的幽影技能"],
+  ambiguous_shade_redirect: ["Multiple Shade skills cannot share one damage redirect", "多个幽影技能同时存在，无法确定伤害分担目标", "多個幽影技能同時存在，無法確定傷害分擔目標"],
+  missing_companion_source: ["No active Companion to take redirected damage", "缺少可分担伤害的伙伴", "缺少可分擔傷害的夥伴"],
+  unmodeled_companion_redirect: ["Damage redirect to this Companion is not modeled", "暂未建模向该伙伴分担的伤害", "暫未建模向該夥伴分擔的傷害"],
+  ambiguous_companion_redirect: ["Multiple Companions cannot share one damage redirect", "多个伙伴同时存在，无法确定伤害分担目标", "多個夥伴同時存在，無法確定傷害分擔目標"],
   unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
   ambiguous_affinity_tags: ["Item tags cannot confirm the next Affinity tier", "装备标签不足以确认下一档亲和", "裝備標籤不足以確認下一階親和"],
   missing_affinity_selection: ["Reimport to recover the Affinity selection", "请重新导入以恢复亲和选择", "請重新匯入以還原親和選擇"],

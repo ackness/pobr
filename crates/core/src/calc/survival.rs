@@ -713,7 +713,7 @@ pub(super) fn evaluate_survival(
         (0., barrier)
     };
     let (companion_slot, mut companion_redirect) =
-        BuffInput::hit_share(buffs, skills.other_companions, mods, &snap, gate);
+        BuffInput::hit_share(buffs, skills.other_companions, mods, &snap, build, gate);
     let pools = pools::HitPools {
         life: life_before_hit,
         ward: snap.ward,

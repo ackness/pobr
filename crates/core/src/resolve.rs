@@ -442,12 +442,12 @@ impl<'a> DamageRow<'a> {
         if projectile {
             tags |= T::PROJECTILE;
         } else if has_ci(&set.ignored_stats, PROJECTILE_HIT) || other_part(PROJECTILE_HIT) {
-            tags.0 &= !T::PROJECTILE.0;
+            tags = tags.without(T::PROJECTILE);
         }
         if native(MELEE_HIT) {
             tags |= T::MELEE;
         } else if native(NOT_MELEE) || projectile && !set.is_primary {
-            tags.0 &= !T::MELEE.0;
+            tags = tags.without(T::MELEE);
         }
         // A radius for strikes, splits or chained bolts selects individual targets.
         // A separate explosion can still deal area damage even without an implicit.
@@ -471,7 +471,7 @@ impl<'a> DamageRow<'a> {
             || targeted()
             || other_part(AREA_HIT)
         {
-            tags.0 &= !T::AREA.0;
+            tags = tags.without(T::AREA);
         }
         if native(WARCRY_DAMAGE) || native("is_warcry") {
             tags |= T::WARCRY;
@@ -682,6 +682,7 @@ struct ResolveCtx<'a> {
     unsup: &'a mut Vec<UnsupportedEntry>,
     seen_ids: BTreeSet<SourceInstanceId>,
     forge: Option<Cadigan<'a>>,
+    pack_share: (f64, f64),
 }
 
 #[derive(Default)]
@@ -705,6 +706,7 @@ pub(crate) fn resolve_build_with_pack(
         unsup,
         seen_ids: BTreeSet::new(),
         forge: None,
+        pack_share: (0., 0.),
     };
     let mut keep = |id: &SourceInstanceId| {
         ctx.seen_ids.insert(id.clone()) || {
@@ -771,9 +773,22 @@ pub(crate) fn resolve_build_with_pack(
             if set.pack_member.is_some() && ctx.out.minion.take().is_some() {
                 ctx.unsup.log0("minion", eid, "unverified_pack_member");
             }
-            // Keep one owner for links, even when the group is also selected for inspection.
-            ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
-            if set.pack_member.is_none() || ctx.out.active_minion.is_none() {
+            if set.pack_member.is_some() && ctx.out.active_minion.is_some() {
+                // Keep one owner for links while preserving buff supports if the caller only
+                // switched `skill_level` + `active_minion` without copying them to `linked_supports`.
+                if ctx.out.linked_supports.is_empty() {
+                    ctx.out.linked_supports = ctx
+                        .out
+                        .active_buff_supports
+                        .iter()
+                        .filter(|(id, _)| id == eid)
+                        .map(|(_, s)| s.clone())
+                        .collect();
+                }
+                ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
+            } else {
+                // Keep one owner for links, even when the group is also selected for inspection.
+                ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
                 ctx.out
                     .linked_support_levels
                     .retain(|(id, level)| *level != 1 || !ctx.out.linked_supports.contains(id));
@@ -2455,6 +2470,13 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         out.supports = kept;
+        let active_pack = self.out.active_minion.is_some()
+            && self
+                .out
+                .skill_level
+                .as_ref()
+                .and_then(|(id, _)| pack.primary_skill_set(id))
+                .is_some_and(|s| s.pack_member.is_some());
         let mut scaled = Vec::new();
         for (i, (idx, sid, set, level)) in resolved_sets.into_iter().enumerate() {
             if pc[i] || mc[i] {
@@ -2501,6 +2523,17 @@ impl<'a> ResolveCtx<'a> {
             let mut slots = collect_skill_slots(set, level);
             if slots.is_empty() {
                 fl(self.unsup, idx, &sid, 0.0, "empty_support_effect");
+                continue;
+            }
+            if active_pack
+                && LocalBonuses::extract_pack_share(
+                    &mut self.pack_share.0,
+                    &mut self.pack_share.1,
+                    set,
+                    &mut slots,
+                )
+                && slots.is_empty()
+            {
                 continue;
             }
             slots.retain_mut(|slot| {
@@ -3039,16 +3072,20 @@ impl<'a> ResolveCtx<'a> {
                     || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, None)
             });
             if ss.pack_member.is_some() {
+                let is_active_pack = self.out.active_minion.is_some()
+                    && self
+                        .out
+                        .skill_level
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &eff);
+                if is_active_pack && self.pack_share.0 > 0. && local.share == 0. {
+                    local.share = self.pack_share.0;
+                    local.recoup = self.pack_share.1;
+                }
                 let key = "active_skill_minion_life_+%_final";
                 if let Some(value) = all_stats.remove(key) {
                     let slot = global_slot(key, value);
-                    if self.out.active_minion.is_some()
-                        && self
-                            .out
-                            .skill_level
-                            .as_ref()
-                            .is_some_and(|(id, _)| id == &eff)
-                    {
+                    if is_active_pack {
                         self.emit_skill(
                             format!("summon:{eff}"),
                             ss,

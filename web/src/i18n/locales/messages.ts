@@ -1647,6 +1647,7 @@ export const messages = {
   "local.mana_cost_per_second": ["Mana cost per second", "每秒魔力消耗", "每秒魔力消耗"],
   "local.life_cost_per_second": ["Life cost per second", "每秒生命消耗", "每秒生命消耗"],
   "local.life_lost_on_use": ["Life lost on skill use", "使用技能时失去的生命", "使用技能時失去的生命"],
+  "local.mana_lost_on_use": ["Mana lost on skill use", "使用技能时失去的魔力", "使用技能時失去的魔力"],
   "local.es_lost_on_use": ["Energy Shield lost on skill use", "使用技能时失去的能量护盾", "使用技能時失去的能量護盾"],
   "local.es_cost_per_second": ["Energy shield cost per second", "每秒能量护盾消耗", "每秒能量護盾消耗"],
   "local.rage_cost_per_second": ["Rage cost per second", "每秒怒火消耗", "每秒盛怒消耗"],
@@ -2203,13 +2204,6 @@ export const messages = {
     "Chance to Poison multiplier",
     "中毒几率倍率",
     "中毒機率倍率",
-  ],
-  "local.life_loss_on_use": ["Life lost on use", "使用时损失的生命", "使用時損失的生命"],
-  "local.mana_loss_on_use": ["Mana lost on use", "使用时损失的魔力", "使用時損失的魔力"],
-  "local.es_loss_on_use": [
-    "Energy Shield lost on use",
-    "使用时损失的能量护盾",
-    "使用時損失的能量護盾",
   ],
   "local.rearm_chance_pct": [
     "Surpassing chance to rearm",

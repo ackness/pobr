@@ -378,7 +378,7 @@ impl BuildSpec {
             };
         }
         let delivery = T::MELEE | T::PROJECTILE | T::AREA;
-        T(skill.0 & !delivery.0) | (hit & delivery)
+        skill.without(delivery) | (hit & delivery)
     }
 }
 
@@ -1071,14 +1071,16 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert("life_on_minion_revive".into(), revive_life);
         }
     }
-    flasks::apply_ambrosia(
-        resolved.ambrosia,
-        &flasks,
-        pack,
-        &mut snap,
-        &mut skill_use,
-        &mut resolved.coverage_gate,
-    );
+    if !snap.inhibited {
+        flasks::apply_ambrosia(
+            resolved.ambrosia,
+            &flasks,
+            pack,
+            &mut snap,
+            &mut skill_use,
+            &mut resolved.coverage_gate,
+        );
+    }
     if let Some(delay) = resolved.minion_death_delay {
         skill_use.insert("minion_death_delay_seconds".into(), delay);
     }
@@ -1311,7 +1313,7 @@ pub(crate) fn evaluate_pipeline(
     }
     if player.flag(FlagId::MeleeSplash, ctx)
         && build.spell_base.is_none()
-        && (ctx & (TagMask::BOW | TagMask::CROSSBOW)).0 == 0
+        && !ctx.intersects(TagMask::BOW | TagMask::CROSSBOW)
         && build.can_hit()
     {
         let targets = snap
@@ -1526,11 +1528,11 @@ fn stage1_resolve(
                 && stat.value > 0.
                 && build.minion.as_ref().is_some_and(|m| !m.is_secondary)
             {
-                minion_death_delay = Some(
-                    minion_death_delay
-                        .unwrap_or(0.0_f64)
-                        .max(stat.value / 1000.),
-                );
+                let delay = stat.value / 1000.;
+                minion_death_delay = Some(minion_death_delay.unwrap_or(0.0_f64).max(delay));
+                if let Some(b) = buffs.iter_mut().find(|b| b.is_active_pack(build)) {
+                    b.local.death_delay = b.local.death_delay.max(delay);
+                }
                 return true;
             }
             if stat.stat_id == "is_resummoning_minion"
@@ -1708,6 +1710,19 @@ fn stage2_actor_inputs(
                 .mods
                 .contains_for(TargetSel::Minion, ModKey::InfernalLegionLifePct)
     });
+    let has_minion_target =
+        |need_damage: bool, is_src: bool| {
+            build.minion.as_ref().is_some_and(|m| {
+                (!need_damage || !m.deals_no_damage) && (!is_src || !m.is_secondary)
+            }) || buffs.iter().any(|b| {
+                b.pack.is_some()
+                    && (!is_src
+                        || build
+                            .skill_level
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == &b.id))
+            })
+        };
     let mut archon = None;
     let mut mods = ModStore::default();
     if let Some(pack) = pack {
@@ -1797,7 +1812,7 @@ fn stage2_actor_inputs(
             to_p && (t == TargetSel::BuffOwner
                 || matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
                     && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill)))
-                && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
+                && !req.intersects(TagMask::UNMODELED_TAGS)
         };
         let mut check_hit = |ok: bool| {
             if to_m || !ok {
@@ -1976,17 +1991,10 @@ fn stage2_actor_inputs(
                     }
                     ModKey::UseThreshold if *req == TagMask::MANA => slot_v(0) == 100.,
                     ModKey::UseThreshold if *req == TagMask::LIFE => roll > 0.,
-                    ModKey::Flag(FlagId::MeleeSplash) if *t == TargetSel::Minion => {
-                        (build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
-                            || buffs.iter().any(|b| {
-                                b.pack.is_some()
-                                    && (!is_src
-                                        || build
-                                            .skill_level
-                                            .as_ref()
-                                            .is_some_and(|(id, _)| id == &b.id))
-                            }))
-                            && slot_v(0) == 1.
+                    ModKey::Flag(FlagId::MeleeSplash)
+                        if *t == TargetSel::Minion || (to_m && !to_p) =>
+                    {
+                        has_minion_target(true, is_src) && slot_v(0) == 1.
                     }
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
@@ -2011,7 +2019,7 @@ fn stage2_actor_inputs(
                         (!build.deals_no_damage && build.can_hit() || build.base_ignite_dps > 0.)
                             && slot_v(0) > 0.
                     }
-                    ModKey::PoolLossOnUsePct if is_src => {
+                    ModKey::OnUseResourceLoss if is_src => {
                         !crate::resolve::has_ci(&build.active_skill_types, "Persistent")
                             && !crate::resolve::has_ci(&build.active_skill_types, "HasReservation")
                             && !crate::resolve::has_ci(&build.active_skill_types, "Triggered")
@@ -2082,28 +2090,19 @@ fn stage2_actor_inputs(
                         matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))
                     }
                     ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance
-                        if *t == TargetSel::Minion =>
+                        if *t == TargetSel::Minion || (to_m && !to_p) =>
                     {
-                        build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
+                        has_minion_target(true, is_src)
                     }
                     ModKey::DamageTaken
                     | ModKey::MinionSelfFireTakenPct
                     | ModKey::InfernalLegionLifePct
                     | ModKey::InfernalLegionRadius
-                        if *t == TargetSel::Minion =>
+                    | ModKey::Armour
+                    | ModKey::Evasion
+                        if *t == TargetSel::Minion || (to_m && !to_p) =>
                     {
-                        build
-                            .minion
-                            .as_ref()
-                            .is_some_and(|m| !is_src || !m.is_secondary)
-                            || buffs.iter().any(|b| {
-                                b.pack.is_some()
-                                    && (!is_src
-                                        || build
-                                            .skill_level
-                                            .as_ref()
-                                            .is_some_and(|(id, _)| id == &b.id))
-                            })
+                        has_minion_target(false, is_src)
                     }
                     ModKey::Flag(FlagId::LoseRageAtMaximum) => !is_src && slot_v(0) == 1.,
                     ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => {
@@ -2556,7 +2555,7 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
         ctx |= TM::ARROW;
     }
     if build.active_skill_types.is_empty() && !is_spell {
-        ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
+        ctx |= if ctx.intersects(TM::BOW | TM::CROSSBOW) {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
         } else {
             TM::MELEE
@@ -3039,5 +3038,75 @@ fn stage4_rates(
         hand_hit_rate: hit_rate.unwrap_or(combined_aps) * per_hand * hits.primary_hits,
         total_trigger_rate: trigger_rates.values().sum(),
         trigger_rates,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::UnitKind;
+    use crate::types::{Provenance, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
+
+    #[test]
+    fn global_minion_armour_and_evasion_require_a_minion_or_pack() {
+        let mut reg = BindingRegistry::new();
+        for (id, key) in [
+            ("test_minion_armour_inc", ModKey::Armour),
+            ("test_minion_evasion_inc", ModKey::Evasion),
+        ] {
+            reg.register_single(
+                id,
+                vec![EffectOp::Mod {
+                    target: TargetSel::Minion,
+                    key,
+                    mode: AggMode::Inc,
+                    unit: UnitKind::PercentPoints,
+                    req: TagMask::MINION,
+                    exc: TagMask::NONE,
+                    expr: crate::rules::ValueExpr::Slot(0),
+                    tags: Vec::new(),
+                }],
+            )
+            .unwrap();
+        }
+        let mut build = BuildSpec {
+            packets: vec![SourcePacket {
+                instance_id: SourceInstanceId("passive:minion_def".into()),
+                domain: SourceDomain::Passive,
+                slots: vec![
+                    StatSlot {
+                        stat_id: "test_minion_armour_inc".into(),
+                        value: 50.,
+                        is_local: false,
+                    },
+                    StatSlot {
+                        stat_id: "test_minion_evasion_inc".into(),
+                        value: 40.,
+                        is_local: false,
+                    },
+                ],
+                provenance: Provenance::default(),
+            }],
+            ..Default::default()
+        };
+        let empty = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        assert_eq!(empty.resolved.coverage_gate.unsupported.len(), 2);
+        assert!(
+            empty
+                .resolved
+                .coverage_gate
+                .unsupported
+                .iter()
+                .all(|u| u.reason == "unexecuted_mod_key")
+        );
+        build.minion = Some(MinionSpec {
+            base_armour: 100.,
+            base_evasion: 100.,
+            ..Default::default()
+        });
+        let active = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        assert!(active.resolved.coverage_gate.unsupported.is_empty());
+        assert!((active.skill_use["minion_armour"] - 150.).abs() < 1e-9);
+        assert!((active.skill_use["minion_evasion"] - 140.).abs() < 1e-9);
     }
 }

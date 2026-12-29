@@ -1841,6 +1841,117 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
     let r_ext_ci = checked(pack_eval(ext, &[MaxLife]));
     assert!(!r_ext_ci.skill_use.contains_key("life_lost_on_use"));
 
+    // Event Horizon (3% Chaos life & ES) + Atziri's Impatience (25% life, mana & ES) combine into
+    // unified `*_lost_on_use` keys, and Eternal Life zeroes only life loss while ES > 0.
+    let mut combo_loss = BuildSpec {
+        base_life: 2000.,
+        base_mana: 400.,
+        base_es: 1000.,
+        active_skill_types: vec!["Spell".into(), "Chaos".into(), "Cooldown".into()],
+        linked_supports: vec!["SupportAtzirisImpatiencePlayer".into()],
+        active_buffs: vec![("WhispersOfTheDamnedPlayer".into(), 20)],
+        ..passive_build(
+            "eh",
+            &[(
+                "lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill",
+                3.,
+            )],
+        )
+    };
+    link_buff(
+        &mut combo_loss,
+        "WhispersOfTheDamnedPlayer",
+        "SupportAtzirisImpatiencePlayer",
+    );
+    let r_combo = checked(pack_eval(combo_loss.clone(), &[MaxLife]));
+    approx(r_combo.skill_use["life_lost_on_use"], 560.);
+    approx(r_combo.skill_use["es_lost_on_use"], 280.);
+    approx(r_combo.skill_use["mana_lost_on_use"], 100.);
+    approx(
+        r_combo.buff_stats["WhispersOfTheDamnedPlayer"]["life_lost_on_use"],
+        560.,
+    );
+    approx(
+        r_combo.buff_stats["WhispersOfTheDamnedPlayer"]["es_lost_on_use"],
+        280.,
+    );
+    approx(
+        r_combo.buff_stats["WhispersOfTheDamnedPlayer"]["mana_lost_on_use"],
+        100.,
+    );
+    combo_loss.allocated_passives.push(28431); // Eternal Life
+    let r_combo_el = checked(pack_eval(combo_loss, &[MaxLife]));
+    assert!(!r_combo_el.skill_use.contains_key("life_lost_on_use"));
+    approx(r_combo_el.skill_use["es_lost_on_use"], 280.);
+    approx(r_combo_el.skill_use["mana_lost_on_use"], 100.);
+    assert!(!r_combo_el.buff_stats["WhispersOfTheDamnedPlayer"].contains_key("life_lost_on_use"));
+    approx(
+        r_combo_el.buff_stats["WhispersOfTheDamnedPlayer"]["es_lost_on_use"],
+        280.,
+    );
+    approx(
+        r_combo_el.buff_stats["WhispersOfTheDamnedPlayer"]["mana_lost_on_use"],
+        100.,
+    );
+
+    // Eternal Life suppresses Demon Form life loss while ES > 0 (MissingEnergyShieldPct = 0),
+    // and resumes full life degen once ES is depleted (MissingEnergyShieldPct = 100).
+    let mut demon_el = BuildSpec {
+        base_life: 1000.,
+        base_es: 500.,
+        allocated_passives: vec![28431],
+        active_buffs: vec![("DemonFormPlayer".into(), 20)],
+        ..Default::default()
+    };
+    set_var(&mut demon_el, ScenarioVar::DemonFlameStacks, 10.);
+    set_var(&mut demon_el, ScenarioVar::MissingEnergyShieldPct, 0.);
+    let r_demon_es = checked(pack_eval(demon_el.clone(), &[LifeRegen]));
+    approx(r_demon_es.metrics[&LifeRegen], 0.);
+    approx(
+        r_demon_es.buff_stats["DemonFormPlayer"]["life_loss_per_second"],
+        0.,
+    );
+    approx(
+        r_demon_es.buff_stats["DemonFormPlayer"]["net_life_per_second"],
+        0.,
+    );
+    set_var(&mut demon_el, ScenarioVar::MissingEnergyShieldPct, 100.);
+    let r_demon_no_es = checked(pack_eval(demon_el, &[LifeRegen]));
+    let loss_ps = r_demon_no_es.buff_stats["DemonFormPlayer"]["life_loss_per_second"];
+    assert!(loss_ps > 0.);
+    approx(
+        r_demon_no_es.buff_stats["DemonFormPlayer"]["net_life_per_second"],
+        -loss_ps,
+    );
+    approx(r_demon_no_es.metrics[&LifeRegen], 0.);
+
+    // Eternal Life + Blood Magic inhibits a skill with a cost and must suppress Ambrosia consumption/gain.
+    let mut amb_el = BuildSpec {
+        base_life: 1000.,
+        base_es: 500.,
+        weapons: vec![common::main_hand(100., 1., 0.)],
+        equipped_bases: vec![(
+            pobr_core::SlotKind::Flask,
+            "Metadata/Items/Flasks/FourFlaskMana1".into(),
+        )],
+        allocated_passives: vec![28431],
+        skill_level: Some(("MaceStrikePlayer".into(), 20)),
+        linked_supports: vec!["SupportAmbrosiaPlayer".into()],
+        ..passive_build("bm", &[("keystone_blood_magic", 1.)])
+    };
+    // Give the skill an upfront mana cost so Blood Magic converts it to life cost.
+    amb_el.skill_level = Some(("ArcPlayer".into(), 20));
+    let r_amb_el = pack_eval(amb_el, &[MainHandAvgHit, CombinedDps]);
+    assert!(!r_amb_el.complete);
+    common::assert_reason(&r_amb_el, "inhibited_life_cost");
+    assert!(!r_amb_el.skill_use.contains_key("ambrosia_charges_consumed"));
+    assert!(
+        !r_amb_el
+            .skill_use
+            .contains_key("ambrosia_extra_lightning_pct")
+    );
+    approx(r_amb_el.metrics[&CombinedDps], 0.);
+
     // Cumulative mana-spent ES recharge trigger is honestly complex_mechanic.
     let recharge = passive_build(
         "gloves",

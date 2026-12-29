@@ -329,7 +329,7 @@ impl<'a> WeGameImport<'a> {
         lines: impl IntoIterator<Item = &'s str>,
         slot: SlotKind,
         prefix: &str,
-        (has_augments, spirit): (bool, &[f64]),
+        has_augments: bool,
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
@@ -419,9 +419,6 @@ impl<'a> WeGameImport<'a> {
             let (line, code, reason) = match result {
                 LineDecode::Resolved(c) => {
                     for s in c.slots {
-                        if is_redundant_local_header_stat(&s.stat_id, None, spirit) {
-                            continue;
-                        }
                         if s.is_local {
                             local.push(s);
                         } else {
@@ -603,7 +600,7 @@ pub fn import_wegame_json(
             array_field(ov, "stats").iter().filter_map(Value::as_str),
             SlotKind::Jewellery,
             &format!("wg_override:{gid}"),
-            (false, &[]),
+            false,
             &mut build.packets,
             &mut Vec::new(),
         )?;
@@ -662,7 +659,7 @@ pub fn import_wegame_json(
                     item_mods(sub).into_iter().flatten(),
                     SlotKind::Jewel,
                     &format!("wg_gear_jewel:{i}:{si}"),
-                    (false, &[]),
+                    false,
                     &mut build.packets,
                     &mut build.allocated_passives,
                 )?;
@@ -681,13 +678,17 @@ pub fn import_wegame_json(
             .map(|i| i as u8 + 1);
         let emit_spirit = base.is_some() && inv != "Chakra" && !spirit.is_empty();
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
+        let mut rune_start = start;
         for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
+            if !suffix.is_empty() {
+                rune_start = from;
+            }
             import.decode_mod_lines(
                 mods,
                 mod_slot,
                 &format!("wg_item:{i}:{inv}{suffix}"),
-                (!runes.is_empty(), header_spirit),
+                !runes.is_empty(),
                 &mut build.packets,
                 &mut build.allocated_passives,
             )?;
@@ -696,6 +697,52 @@ pub fn import_wegame_json(
                 packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
             }
         }
+        let augments = if !runes.is_empty()
+            && let Some(base) = base
+        {
+            let (mod_pkts, rune_pkts) = build.packets[start..].split_at_mut(rune_start - start);
+            match crate::Augments::new(runes).normalize_packets(
+                mod_pkts,
+                Some(rune_pkts),
+                base.item_class,
+                pack,
+            ) {
+                Ok((aug, _)) => Some((format!("wg_item:{i}:{inv}:augments"), aug)),
+                Err(missing) => {
+                    let src = format!("wg_item:{i}:{inv}:augments");
+                    if missing.is_empty() {
+                        import
+                            .unsupported
+                            .log0(src, "socket_grants", "unverified_socket_grants");
+                    } else {
+                        for stat_id in missing {
+                            import
+                                .unsupported
+                                .log0(&src, stat_id, "unverified_socket_grants");
+                        }
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        // Strip local_spirit* only after augment normalization so scaled idols like Rabbit Idol verify first.
+        if !header_spirit.is_empty() {
+            for packet in &mut build.packets[start..] {
+                packet
+                    .slots
+                    .retain(|s| !is_redundant_local_header_stat(&s.stat_id, None, header_spirit));
+            }
+        }
+        let before = build.packets.len();
+        let mut idx = 0;
+        build.packets.retain(|p| {
+            let keep = idx < start || !p.slots.is_empty();
+            idx += 1;
+            keep
+        });
+        import.decoded -= before - build.packets.len();
         let charm = item["x"]
             .as_u64()
             .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
@@ -713,12 +760,7 @@ pub fn import_wegame_json(
                     .then(|| format!("wg_item:{i}:{inv}:corrupted")),
                 ring,
                 charm,
-                augments: (!runes.is_empty()).then(|| {
-                    (
-                        format!("wg_item:{i}:{inv}:augments"),
-                        Box::new(crate::Augments::new(runes)),
-                    )
-                }),
+                augments,
                 spirit: emit_spirit.then(|| (format!("wg_spirit:{i}:{inv}"), spirit)),
             },
         );
@@ -771,7 +813,7 @@ pub fn import_wegame_json(
             lines,
             SlotKind::Jewel,
             &format!("wg_tree_jewel:{gid}"),
-            (false, &[]),
+            false,
             packets,
             anoints,
         )?;

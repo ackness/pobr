@@ -1,4 +1,4 @@
-//! PoB2-inspired orthogonal `ModStore` with `TagMask(u128)` filtering and composable `ModTag`
+//! PoB2-inspired orthogonal `ModStore` with `TagMask([u128; 2])` filtering and composable `ModTag`
 //! evaluation against an immutable `StatSnapshot`. Zero string lookups; zero per-stat branches.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -177,6 +177,7 @@ impl StatSnapshot {
             .flat_map(|p| {
                 let belt = p.domain.slot() == SlotKind::Jewellery
                     && (p.provenance.entity_id.is_empty()
+                        || p.provenance.entity_id == "belt"
                         || p.provenance.entity_id.contains("/Belts/"));
                 p.slots
                     .iter()
