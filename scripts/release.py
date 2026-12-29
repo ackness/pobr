@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check package identity, immutable release tags and Pages deployment order."""
 import datetime
+import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tomllib
@@ -42,6 +44,19 @@ def notes(value):
     return section
 
 
+def check_data_lock():
+    lock = json.loads(Path("pipeline/data.lock.json").read_text(encoding="utf-8"))
+    validate_lock = runpy.run_path(str(Path(__file__).with_name("prepare-data.py")))["validate_lock"]
+    return validate_lock(lock)
+
+
+def preflight():
+    value = version()
+    notes(value)
+    data_tag = check_data_lock()
+    return f"v{value} (data {data_tag})"
+
+
 def git(*args):
     return subprocess.check_output(["git", "-C", ".", *args], text=True).strip()
 
@@ -69,6 +84,8 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["version"]:
             print(version())
+        case ["preflight"]:
+            print(preflight())
         case ["tag"]:
             tag = os.environ["GITHUB_REF_NAME"]
             check_tag(tag, os.environ["GITHUB_SHA"])
@@ -76,4 +93,4 @@ if __name__ == "__main__":
         case ["deploy"]:
             check_deployment()
         case _:
-            raise SystemExit("usage: release.py version | tag | deploy")
+            raise SystemExit("usage: release.py version | preflight | tag | deploy")

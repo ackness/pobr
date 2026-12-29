@@ -3,14 +3,20 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: daily
+      interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
+    commit-message:
+      prefix: ci
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 3
     groups:
       cargo:
         patterns: ["*"]
@@ -22,6 +28,8 @@ updates:
     directory: /web
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       web:
         patterns: ["*"]

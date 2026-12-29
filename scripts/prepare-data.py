@@ -19,6 +19,7 @@ LOCK = ROOT / "pipeline/data.lock.json"
 DEST = ROOT / "web/public/data"
 STAMP = ROOT / "target/runtime.sha256"
 REPO = "ackness/pobr-data"
+MAX_ARCHIVE_BYTES = 64 * 1024**2
 HEX = re.compile("[a-f0-9]{64}")
 SHEET = re.compile(r"art/sheets/[a-zA-Z0-9._-]+\.webp")
 FILES = {
@@ -32,6 +33,25 @@ def version(tag):
     if not match:
         raise SystemExit("Expected data/<patch>-<revision>")
     return match[1], int(match[2])
+
+
+def validate_lock(lock):
+    if not isinstance(lock, dict) or set(lock) != {"tag", "sha256", "facts_sha256", "bytes"}:
+        raise SystemExit("Invalid data lock format")
+    tag = lock.get("tag")
+    if not isinstance(tag, str):
+        raise SystemExit("Expected data/<patch>-<revision>")
+    version(tag)
+    sha256 = lock.get("sha256")
+    facts_sha256 = lock.get("facts_sha256")
+    size = lock.get("bytes")
+    if not isinstance(sha256, str) or not HEX.fullmatch(sha256):
+        raise SystemExit("Invalid data lock sha256")
+    if not isinstance(facts_sha256, str) or not HEX.fullmatch(facts_sha256):
+        raise SystemExit("Invalid data lock facts_sha256")
+    if not isinstance(size, int) or isinstance(size, bool) or not (1 <= size <= MAX_ARCHIVE_BYTES):
+        raise SystemExit("Invalid data lock bytes")
+    return tag
 
 
 def download(tag, name, limit):
@@ -161,8 +181,8 @@ def install(lock, offline=False, adopt=False, force=False):
             if offline:
                 raise SystemExit(f"Missing cached runtime for {tag}")
             archive = stage / "download.zip"
-            archive.write_bytes(download(tag, f"pobr-runtime-{patch}-{rev}.zip", 64 * 1024**2))
-        if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > 64 * 1024**2:
+            archive.write_bytes(download(tag, f"pobr-runtime-{patch}-{rev}.zip", MAX_ARCHIVE_BYTES))
+        if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > MAX_ARCHIVE_BYTES:
             raise SystemExit("Invalid runtime cache entry")
         with archive.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
