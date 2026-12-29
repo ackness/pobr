@@ -335,8 +335,20 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::NONE),
     ])?;
+    reg_tagged(
+        reg,
+        T::SupportedSkill,
+        &[(
+            "sacrifice_%_life_on_skill_use",
+            K::OnUseResourceLoss,
+            PERCENT,
+            TM::LIFE,
+            percent(SR::MaxLife),
+        )],
+    )?;
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
+        ("guard_on_stun_guard_duration_ms", K::GuardDuration, MILLISECONDS, TM::NONE),
         ("unique_quill_rain_damage_+%_final", K::Damage, MORE, TM::ATTACK),
         ("all_damage_gained_as_cold_instead", K::Flag(F::GainAllAsColdInstead), FLAG, TM::NONE),
         ("hits_ignore_enemy_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM),

@@ -715,6 +715,10 @@ impl StageOutputs {
                 C::EnemyWasting => &[V::SecondsSinceHitOnTarget],
                 C::HasCharge => &[V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges],
                 C::HighMana | C::Above90PctMana => &[V::MissingManaPct],
+                C::OnLowEs => {
+                    conds.insert(C::OnLowEs);
+                    &[V::MissingEnergyShieldPct]
+                }
                 C::WhileMissingWard => &[V::MissingWardPct],
                 C::AtMaxRage | C::EnragedSkill => &[V::Rage],
                 C::UsedLifeFlaskRecently => &[V::SecondsSinceLifeFlaskUse],
@@ -789,7 +793,7 @@ impl StageOutputs {
                         StatRef::CurrentMana => {
                             vars.insert(V::MissingManaPct);
                         }
-                        StatRef::CurrentEsPct => {
+                        StatRef::CurrentEs | StatRef::CurrentEsPct => {
                             vars.insert(V::MissingEnergyShieldPct);
                         }
                         _ => {}
@@ -834,8 +838,14 @@ impl StageOutputs {
                         ModKey::BannerExposure => {
                             conds.extend([C::BannerPlanted, C::EnemyInBanner]);
                         }
-                        ModKey::StackLimit if *req == TagMask::TEACHINGS => {
+                        ModKey::GuardPool => {
+                            conds.insert(C::GuardActive);
+                        }
+                        ModKey::StackLimit(V::MountainTeachings) => {
                             vars.extend([V::MountainTeachings, V::SecondsSinceMountainTeaching]);
+                        }
+                        ModKey::StackLimit(var) => {
+                            vars.insert(var);
                         }
                         ModKey::Flag(FlagId::GrantElementalArchon) => {
                             vars.insert(V::SecondsSinceArchonLost);
@@ -851,6 +861,9 @@ impl StageOutputs {
                         }
                         ModKey::Flag(FlagId::Nightguard) => {
                             vars.insert(V::ReservedNightguard);
+                        }
+                        ModKey::HitDamageRedirect if *req == TagMask::COMPANION => {
+                            vars.insert(V::MissingCompanionLifePct);
                         }
                         _ => {}
                     }
@@ -969,6 +982,7 @@ pub(crate) fn evaluate_pipeline(
         initial,
         flasks,
         &skills,
+        resolved.shade,
         &mut resolved.coverage_gate,
     );
     let buffs = skills.buffs;
@@ -1691,8 +1705,9 @@ fn stage2_actor_inputs(
                             && slot_v(0).fract() == 0.
                     }
                     _ if *t == TargetSel::Shade => {
-                        (resolved.shade.is_some() || !is_src && granted_shade)
-                            && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
+                        *k == ModKey::HitDamageRedirect
+                            || (resolved.shade.is_some() || !is_src && granted_shade)
+                                && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon)
                         if to_p && !to_m && slot_v(0) == 1. =>

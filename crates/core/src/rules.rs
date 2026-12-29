@@ -149,6 +149,7 @@ impl TagMask {
     pub const IMMOBILISATION: Self = Self(1 << 122);
     pub const AFTERSHOCK: Self = Self(1 << 123);
     pub const PROXY: Self = Self(1 << 124);
+    pub const FLAMMABILITY: Self = Self(1 << 125);
     pub const INDIRECT: Self =
         Self(Self::PROXY.0 | Self::TOTEM.0 | Self::TRAP.0 | Self::TRIGGERED.0 | Self::MINION.0);
 
@@ -162,12 +163,13 @@ impl TagMask {
         ("poison", Self::POISON),
     ];
 
-    pub(crate) const OTHER_DEBUFFS: [(&'static str, Self); 5] = [
+    pub(crate) const OTHER_DEBUFFS: [(&'static str, Self); 6] = [
         ("blind", Self::BLIND),
         ("maim", Self::MAIM),
         ("hinder", Self::HINDER),
         ("exposure", Self::EXPOSURE),
         ("corrupted_blood", Self::CORRUPTED_BLOOD),
+        ("flammability", Self::FLAMMABILITY),
     ];
 
     pub(crate) fn ailment_or_pin(name: &str) -> Option<Self> {
@@ -298,6 +300,7 @@ pub enum ConditionKey {
     WhileShocked,
     WhilePoisoned,
     OnElementalGround,
+    OnConsecratedGround,
     WhileSurrounded,
     #[serde(skip)]
     NoNearbyEnemies,
@@ -375,6 +378,8 @@ pub enum ConditionKey {
     EnemyFullLife,
     EnemyCloseRange,
     OnFullEs,
+    OnLowEs,
+    TakenSavageHitRecently,
     Attacking,
     InStealth,
     TriggeredSkillRecently,
@@ -450,6 +455,7 @@ pub enum ScenarioVar {
     MountainTeachings,
     SecondsSinceMountainTeaching,
     ScavengedPlatingStacks,
+    JadeStacks,
     TrinityResonance,
     ConfluxElement,
     EnemyElementalAilments,
@@ -686,6 +692,7 @@ pub enum StatRef {
     MaxMana,
     CurrentMana,
     MaxEs,
+    CurrentEs,
     CurrentEsPct,
     Armour,
     Evasion,
@@ -696,6 +703,7 @@ pub enum StatRef {
     HelmetArmour,
     HelmetEvasion,
     HelmetEs,
+    HelmetMinArmourEvasion,
     BootsArmour,
     BootsEvasion,
     BootsEs,
@@ -909,6 +917,10 @@ pub enum FlagId {
     NoLightningResForLightning,
     CritCullingStrike,
     FullManaOnLowMana,
+    FullLifeOnLowLife,
+    DeflectedHitImmune,
+    EnemyCritChanceUnlucky,
+    EternalLife,
     CannotConsumeInfusion,
     CannotConsumeCharges,
     WarcryMinimum,
@@ -1000,6 +1012,8 @@ pub enum ModKey {
     AllAttributes,
     // Defences & mitigation (slot/element qualifiers in TagMask)
     Armour,
+    PhysArmourBonus,
+    HitDamageRedirect,
     Evasion,
     BlockChance,
     MaxBlock,
@@ -1038,6 +1052,7 @@ pub enum ModKey {
     ChaosDrFromEvasion,
     WardRegen,
     ResourceLoss,
+    OnUseResourceLoss,
     Darkness,
     FreezeThreshold,
     SelfAilmentDuration,
@@ -1098,6 +1113,7 @@ pub enum ModKey {
     CharmSpiritDuration,
     GroundIgniteLifePct,
     GuardPool,
+    GuardDuration,
     MaxCharges,
     Charge(Charge),
     ChargeRetention,
@@ -1105,7 +1121,8 @@ pub enum ModKey {
     EnemyUnluckyDamageChance,
     ManaRemnantGain,
     BuffDuration,
-    StackLimit,
+    StackLimit(ScenarioVar),
+    StackInterval(ScenarioVar),
     ExtraLimit,
     ObjectHitLimit,
     CorpseRetention,
@@ -1307,6 +1324,22 @@ impl ModKey {
                 Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
             ) && !matches!(mode, AggMode::Inc | AggMode::More))
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
+            || (matches!(self, Self::GuardDuration)
+                && (req != TagMask::NONE || mode != AggMode::Base))
+            || matches!(
+                self,
+                Self::StackLimit(v)
+                    if !matches!(v, ScenarioVar::MountainTeachings | ScenarioVar::JadeStacks)
+                        || req != TagMask::NONE
+                        || mode != AggMode::Base
+            )
+            || matches!(
+                self,
+                Self::StackInterval(v)
+                    if v != ScenarioVar::JadeStacks
+                        || req != TagMask::NONE
+                        || mode != AggMode::Base
+            )
         {
             return false;
         }
@@ -1316,6 +1349,9 @@ impl ModKey {
                 .any(|&(_, k, (m, _), tag)| (self, mode, req) == (k, m, tag)),
             TargetSel::Enemy if self == Self::CritMult => {
                 req == TagMask::NONE && matches!(mode, AggMode::Inc | AggMode::More)
+            }
+            TargetSel::Enemy if self == Self::KnockbackDistance => {
+                req == TagMask::ACTIVE_BLOCK && matches!(mode, AggMode::Inc | AggMode::More)
             }
             TargetSel::Enemy => matches!(
                 self,

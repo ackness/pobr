@@ -219,6 +219,7 @@ fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
     for (name, tag) in TM::OTHER_DEBUFFS {
         let id = match tag {
             TM::BLIND => cannot_be("", name),
+            TM::FLAMMABILITY => "cannot_gain_flammability".into(),
             _ => format!("immune_to_{name}"),
         };
         reg.register_single(id, vec![m(T::Player, immune, FLAT, tag)])?;
@@ -229,6 +230,9 @@ fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
         ("base_immune_to_cold_ailments", immune, FLAT, TM::COLD | TM::AILMENT),
         ("base_immune_to_elemental_ailments", immune, FLAT, TM::ELEM | TM::AILMENT),
         ("cannot_be_inflicted_by_corrupted_blood", immune, FLAT, TM::CORRUPTED_BLOOD),
+        ("you_cannot_be_hindered", immune, FLAT, TM::HINDER),
+        ("deflected_hits_cannot_inflict_bleeding_on_self", K::Flag(F::DeflectedHitImmune), FLAG, TM::BLEED),
+        ("deflected_hits_cannot_directly_inflict_maim_on_self", K::Flag(F::DeflectedHitImmune), FLAG, TM::MAIM),
         ("elemental_resistance_cannot_be_lowered_by_curses", immune, FLAT, TM::CURSE | TM::ELEM),
         ("unaffected_by_damaging_ailments", unaffected, FLAG, TM::DAMAGING_AILMENT),
         ("remove_all_damaging_ailments_when_you_place_a_banner", remove, FLAG, TM::BANNER | TM::DAMAGING_AILMENT),
@@ -795,6 +799,7 @@ pub(crate) const SHADE_RULES: &[ModifierRule<'static>] = &[
     ("base_number_of_shades_limit_+", K::ExtraLimit, FLAT, TM::NONE),
     ("support_shade_maximum_life_+%_final", K::Life, MORE, TM::NONE),
     ("support_shade_all_elemental_resistance_%", K::Resist, PERCENT, TM::ELEM),
+    ("shade_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::NONE),
 ];
 
 #[rustfmt::skip]
@@ -935,7 +940,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("base_deflection_rating_%_of_evasion_rating", K::DeflectionRating, FLAT, TM::NONE, percent(SR::Evasion)),
         ("base_deflection_rating_%_of_armour", K::DeflectionRating, FLAT, TM::NONE, percent(SR::Armour)),
         ("ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", K::Armour, FLAT, TM::NONE, percent(SR::BodyArmour)),
-        ("ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour", K::AilmentThreshold, FLAT, TM::NONE, percent(SR::BootsMinArmourEvasion)),
         ("gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds", K::GuardPool, FLAT, TM::NONE, percent(SR::EquippedArmour)),
         ("combo_finisher_damage_+%_up_to_40%", K::Damage, INC, TM::COMBO, Tag::PerVar { var: V::Combo, div: 1., cap: Some(40.) }),
         ("damage_+%_per_combo_consumed", K::Damage, INC, TM::COMBO, Tag::per_var(V::Combo, 1.)),
@@ -959,7 +963,17 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     reg_tagged(reg, T::Minion, &[
         ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", K::Damage, INC, TM::MINION, Tag::per_var(V::CommandSkillsUsedRecently, 1.0)),
         ("companion_damage_+%_per_socketed_idol", K::Damage, INC, TM::COMPANION, Tag::per_var(V::SocketedIdols, 1.)),
-    ])
+    ])?;
+    reg.register_single(
+        "gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit",
+        vec![mt(
+            T::Player,
+            K::GuardPool,
+            PERCENT,
+            TM::NONE,
+            vec![C::TakenSavageHitRecently.into(), percent(SR::MaxLife)],
+        )],
+    )
 }
 
 fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {

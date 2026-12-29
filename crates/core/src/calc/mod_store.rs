@@ -62,6 +62,7 @@ pub(crate) struct StatSnapshot {
     pub always_low_life: bool,
     pub flask_always_active: bool,
     pub full_mana_on_low_mana: bool,
+    pub full_life_on_low_life: bool,
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub skill_use: BTreeMap<String, f64>,
@@ -214,6 +215,9 @@ impl StatSnapshot {
             S::MaxMana => self.max_mana,
             S::CurrentMana => self.max_mana * (1. - self.var(ScenarioVar::MissingManaPct) / 100.),
             S::MaxEs => self.max_es,
+            S::CurrentEs => {
+                self.max_es * (1. - self.var(ScenarioVar::MissingEnergyShieldPct) / 100.)
+            }
             S::CurrentEsPct if self.max_es > 0. => {
                 100. - self
                     .var(ScenarioVar::MissingEnergyShieldPct)
@@ -229,6 +233,7 @@ impl StatSnapshot {
             S::HelmetArmour => self.helmet_armour,
             S::HelmetEvasion => self.helmet_evasion,
             S::HelmetEs => self.helmet_es,
+            S::HelmetMinArmourEvasion => self.helmet_armour.min(self.helmet_evasion),
             S::BootsArmour => self.boots_armour,
             S::BootsEvasion => self.boots_evasion,
             S::BootsEs => self.boots_es,
@@ -415,7 +420,9 @@ impl StatSnapshot {
                 .iter()
                 .any(|&v| self.has_cond(C::Within(v, t))),
             C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
-            C::BeenHitRecently => has(cond) || has(C::LostGhostShroudRecently),
+            C::BeenHitRecently => {
+                has(cond) || has(C::LostGhostShroudRecently) || has(C::TakenSavageHitRecently)
+            }
             C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
             C::HitEnemyRecently => {
                 has(cond) || has(C::MeleeHitRecently) || self.var(V::HitsDealtRecently) >= 1.
@@ -458,7 +465,19 @@ impl StatSnapshot {
                     || has(C::WhileEsLeeching)
             }
             C::DualWielding => self.dual_wielding,
-            C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,
+            C::OnFullEs => {
+                has(cond) && !self.has_cond(C::OnLowEs) && self.stat(StatRef::CurrentEsPct) == 100.
+            }
+            C::OnLowEs => {
+                self.max_es > 0.
+                    && self
+                        .vars
+                        .get(&V::MissingEnergyShieldPct)
+                        .map_or_else(|| has(cond), |&v| v >= 65.)
+            }
+            C::OnFullLife => {
+                has(C::OnFullLife) || self.full_life_on_low_life && self.has_cond(C::OnLowLife)
+            }
             C::OnLowMana => {
                 self.max_mana > 0.
                     && self

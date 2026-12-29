@@ -92,6 +92,8 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::OnFullLife,
     ConditionKey::OnLowLife,
     ConditionKey::OnLowMana,
+    ConditionKey::OnLowEs,
+    ConditionKey::OnConsecratedGround,
     ConditionKey::Onslaught,
     ConditionKey::DuringFlask,
     ConditionKey::WhileLeeching,

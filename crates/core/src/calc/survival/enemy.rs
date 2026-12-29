@@ -112,6 +112,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let crit = p.mult(K::EnemyCritChance, T::NONE);
     let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
     let no_recharge = p.flag(F::EnemyCannotRechargeEs, T::NONE);
+    let unlucky_crit = p.flag(F::EnemyCritChanceUnlucky, T::NONE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
     let stacks = snap.var(V::WitheredStacks);
@@ -167,6 +168,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     }
     if no_recharge {
         row.insert("enemy_es_recharge_mult".into(), 0.);
+    }
+    if unlucky_crit {
+        row.insert("enemy_crit_chance_unlucky".into(), 1.);
     }
     if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
         row.insert("blind_duration_seconds".into(), blind);

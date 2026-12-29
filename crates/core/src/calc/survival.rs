@@ -4,7 +4,7 @@
 mod enemy;
 mod pools;
 
-use crate::plugins::Nightguard;
+use crate::plugins::{Nightguard, Shade};
 use crate::resolve::UnsupLog;
 use crate::rules::{ConditionKey, FlagId, ModKey, TagMask, TargetSel};
 use crate::types::{DamageType, SlotKind};
@@ -37,7 +37,7 @@ pub(crate) struct Survival {
     pub deflect_chance: Option<f64>,
     pub block_chance: f64,
     pub ehp: Option<f64>,
-    pub companion_hit_taken: Option<f64>,
+    pub companion_redirect: Option<super::buffs::CompanionRedirect>,
     pub chaos_es_absorbed: f64,
     pub chaos_life_taken: f64,
     pub spirit: f64,
@@ -123,12 +123,53 @@ fn class_base_attributes(class_name: &str) -> (f64, f64, f64) {
     }
 }
 
+fn shade_redirect(
+    buffs: &[BuffInput],
+    active_shade: Option<Shade>,
+    mods: &super::ModStore,
+    snap: &StatSnapshot,
+    gate: &mut crate::CoverageGate,
+) -> (f64, f64) {
+    let passive = mods
+        .view(TargetSel::Shade, snap)
+        .base(ModKey::HitDamageRedirect, TagMask::NONE)
+        / 100.;
+    if passive <= 0. {
+        return (0., 0.);
+    }
+    let active = active_shade.map(|s| s.max_life(mods.view(TargetSel::Player, snap)));
+    let mut lives = buffs
+        .iter()
+        .filter_map(|b| b.shade_life(mods, snap))
+        .chain(active);
+    let Some(first) = lives.next() else {
+        gate.unsupported.log(
+            "defence",
+            "shade_takes_%_damage_before_you",
+            passive * 100.,
+            "missing_shade_source",
+        );
+        return (0., 0.);
+    };
+    if lives.any(|life| (life - first).abs() > 1e-6) {
+        gate.unsupported.log(
+            "defence",
+            "shade_takes_%_damage_before_you",
+            passive * 100.,
+            "ambiguous_shade_redirect",
+        );
+        return (0., 0.);
+    }
+    (passive.clamp(0., 1.), first)
+}
+
 pub(super) fn evaluate_survival(
     build: &BuildSpec,
     actors: &ActorInputs,
     mut snap: StatSnapshot,
     mut items: Vec<flasks::Equipped<'_>>,
     skills: &crate::resolve::SkillInputs,
+    active_shade: Option<Shade>,
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
@@ -191,13 +232,14 @@ pub(super) fn evaluate_survival(
     snap.surrounded_offset = mods
         .view(TargetSel::Player, &snap)
         .base(K::SurroundedOffset, none);
-    let (all_ll, flk_alw, ci_flag, fm_ll) = {
+    let (all_ll, flk_alw, ci_flag, fm_ll, fl_ll) = {
         let vf = mods.view(TargetSel::Player, &snap);
         (
             vf.flag(F::AlwaysLowLife, none),
             vf.flag(F::FlaskAlwaysActive, none),
             vf.flag(F::ChaosInoculation, none),
             vf.flag(F::FullManaOnLowMana, none),
+            vf.flag(F::FullLifeOnLowLife, none),
         )
     };
     snap.always_low_life = all_ll;
@@ -209,6 +251,7 @@ pub(super) fn evaluate_survival(
         flasks::apply_reverie(build, &mut items, &mut snap, gate);
     }
     snap.full_mana_on_low_mana = fm_ll;
+    snap.full_life_on_low_life = fl_ll;
     if ci_flag {
         snap.conditions.insert(ConditionKey::OnFullLife);
     }
@@ -218,8 +261,14 @@ pub(super) fn evaluate_survival(
     {
         snap.conditions.insert(ConditionKey::Onslaught);
     }
+    if mods
+        .view(TargetSel::Player, &snap)
+        .flag(F::ConsecratedGround, none)
+    {
+        snap.conditions.insert(ConditionKey::OnConsecratedGround);
+    }
     let v = mods.view(TargetSel::Player, &snap);
-    let ground = v.flag(F::ConsecratedGround, none);
+    let ground = snap.has_cond(ConditionKey::OnConsecratedGround);
     let immune = v.flag(F::CurseImmune, none);
     let despair = !immune && v.flag(F::SelfDespair, none);
     let curse_effect_on_self = if immune {
@@ -507,12 +556,32 @@ pub(super) fn evaluate_survival(
         if let Some(&life) = snap.skill_use.get("life_cost") {
             snap.vars.insert(var, life);
         }
+        let life_cost = snap.skill_use.get("life_cost").copied().unwrap_or_default();
+        let life_ps = snap
+            .skill_use
+            .get("life_cost_per_second")
+            .copied()
+            .unwrap_or_default();
+        if mods
+            .view(TargetSel::Player, &snap)
+            .flag(F::EternalLife, none)
+            && (life_cost > 0. || life_ps > 0.)
+        {
+            snap.inhibited = true;
+            gate.unsupported.log(
+                "active_skill",
+                "life_cost",
+                if life_cost > 0. { life_cost } else { life_ps },
+                "inhibited_life_cost",
+            );
+        }
     }
     let v = mods.view(TargetSel::Player, &snap);
     // A conditional payment cannot spend reserved life, the base cost or the last life.
     if v.entries(K::UseThreshold, TM::LIFE).next().is_some() {
         let cost = v.base(K::UseThreshold, TM::LIFE).floor();
-        let paid = unreserved - missing > snap.var(crate::ScenarioVar::SkillLifeCost) + cost;
+        let paid = !v.flag(F::EternalLife, none)
+            && unreserved - missing > snap.var(crate::ScenarioVar::SkillLifeCost) + cost;
         snap.set_condition(ConditionKey::PaidLifeCost, paid);
         snap.skill_use
             .insert("conditional_life_cost".into(), if paid { cost } else { 0. });
@@ -585,8 +654,16 @@ pub(super) fn evaluate_survival(
             .log0("life", "delayed_life_loss", "invalid_delayed_life_loss");
         delayed = 0.;
     }
+    let eternal_life = v.flag(F::EternalLife, none);
     let es_bypass = (v.eval(K::EsBypassPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
-    let eff_es = max_es * (1.0 - es_bypass);
+    let current_es = snap.stat(crate::rules::StatRef::CurrentEs);
+    let usable_es = if eternal_life && es_bypass >= 1.0 {
+        gate.unsupported
+            .log0("survival", "eternal_life", "unmodeled_full_es_bypass");
+        0.0
+    } else {
+        current_es
+    };
     let guard_pool = v.strongest_guard().max(uses.guard);
     let active_guard = if snap.has_cond(ConditionKey::GuardActive) {
         guard_pool
@@ -613,9 +690,9 @@ pub(super) fn evaluate_survival(
         );
     }
     let es_chaos_cap = if build.scenario.chaos_no_double_es_loss {
-        eff_es
+        usable_es
     } else {
-        eff_es * 0.5
+        usable_es * 0.5
     };
     let barrier = buffs
         .iter()
@@ -626,6 +703,8 @@ pub(super) fn evaluate_survival(
     } else {
         (0., barrier)
     };
+    let (companion_slot, mut companion_redirect) =
+        BuffInput::hit_share(buffs, skills.other_companions, mods, &snap, gate);
     let pools = pools::HitPools {
         life: life_before_hit,
         ward: snap.ward,
@@ -634,10 +713,15 @@ pub(super) fn evaluate_survival(
             .as_ref()
             .filter(|_| !mana_conflict)
             .map_or(0., |p| p.available),
-        es: [eff_es, es_chaos_cap],
+        es: [usable_es, es_chaos_cap],
+        es_bypass,
+        eternal_life,
         mana: max_mana.max(0.),
         mana_fraction: mom_frac,
-        companion: BuffInput::hit_share(buffs, mods, &snap, gate),
+        redirects: [
+            companion_slot,
+            shade_redirect(buffs, active_shade, mods, &snap, gate),
+        ],
     };
     // Only the immediate hit benefits. The debt still drains life over four seconds.
     let capacity = |fraction| pools.capacity(fraction).map(|p| p + all_hits);
@@ -697,7 +781,12 @@ pub(super) fn evaluate_survival(
             .as_ref()
             .map_or(hit, |s| super::hit::redistribute(hit, s, false))
     };
-    let phys_arm = if armour_for_elem { 0.0 } else { armour };
+    let es_phys_armour = v.eval(K::PhysArmourBonus, none, 0.).max(0.);
+    let phys_arm = if armour_for_elem {
+        0.0
+    } else {
+        (armour_raw + es_phys_armour) * defend
+    };
     let (limit, _, small_hit, ..) = v.agg(K::SmallHitTaken, none);
     let cutoff = if limit > 0. {
         max_life * limit / 100.
@@ -820,11 +909,12 @@ pub(super) fn evaluate_survival(
     let regen_pct = v.eval(K::LifeRegenPct, none, if ground { 5. } else { 0. });
     let pct_life_regen = max_life * (regen_pct / 100.);
     let base_life_regen = v.base(K::LifeRegen, none) + pct_life_regen;
-    let net_life_per_second = v.eval(K::LifeRegen, none, pct_life_regen)
+    let raw_net_life = v.eval(K::LifeRegen, none, pct_life_regen)
         * life_as_mult
         * v.mult(K::RecoveryRate, TM::LIFE)
         - v.base(K::ResourceLoss, TM::LIFE).max(0.)
         - uses.life_loss;
+    let net_life_per_second = if eternal_life { 0.0 } else { raw_net_life };
     let base_mr = if v.flag(F::NoInherentManaRegen, none) {
         0.0
     } else {
@@ -875,9 +965,15 @@ pub(super) fn evaluate_survival(
         let total = damage.iter().sum::<f64>();
         (total - all_hits - elemental.min(damage[1..4].iter().sum())).max(0.)
     });
-    let companion_hit_taken = after_barrier
-        .filter(|_| pools.companion.0 > 0.)
-        .map(|amount| pools.redirect(amount));
+    if let Some(redirect) = &mut companion_redirect
+        && let Some(amount) = after_barrier.filter(|_| pools.redirects[0].0 > 0.)
+    {
+        redirect.hit_taken = Some(pools.redirect_slot(0, amount));
+    }
+    if let Some(amount) = after_barrier.filter(|_| pools.redirects[1].0 > 0.) {
+        snap.skill_use
+            .insert("shade_hit_taken".into(), pools.redirect_slot(1, amount));
+    }
     let ehp = hit.and_then(|(dmg, mut hit)| {
         let chance = deflect_chance? / 100.;
         for (value, reduction) in hit.iter_mut().zip(prevented) {
@@ -948,6 +1044,7 @@ pub(super) fn evaluate_survival(
         ("ward_before_hit", snap.ward),
         ("ward_per_second", snap.ward_recovery(ward_regen) - drain),
         ("ward_on_block", ward_gain(K::BlockRecovery)),
+        ("guard_duration_seconds", vu.base(K::GuardDuration, none)),
         (
             "ward_on_charm_use",
             if vu.flag(F::CannotUseCharms, none) {
@@ -987,7 +1084,7 @@ pub(super) fn evaluate_survival(
             deflect_chance,
             block_chance,
             ehp,
-            companion_hit_taken,
+            companion_redirect,
             chaos_es_absorbed,
             chaos_life_taken,
             spirit,

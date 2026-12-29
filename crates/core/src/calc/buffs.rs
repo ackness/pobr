@@ -87,6 +87,15 @@ fn take_stats<const N: usize>(
         .then(|| keys.map(|k| stats.remove(k).unwrap()))
 }
 
+/// Settled companion hit redirect target and link-vs-total split for recoup attribution.
+#[derive(Debug, Clone)]
+pub(crate) struct CompanionRedirect {
+    pub skill_id: String,
+    pub total_share: f64,
+    pub link_share: f64,
+    pub hit_taken: Option<f64>,
+}
+
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
     limit: Option<f64>,
@@ -398,6 +407,14 @@ impl BuffInput {
             .is_some_and(|remnants| remnants.bind_colour(slot))
     }
 
+    pub(super) fn shade_life(&self, mods: &ModStore, snap: &StatSnapshot) -> Option<f64> {
+        let shade = self.shade?;
+        let player = mods
+            .view(TargetSel::Player, snap)
+            .for_skill(&self.local.mods);
+        Some(shade.max_life(player))
+    }
+
     // Use character ratings, before any modifier to how we defend against a specific hit.
     pub(super) fn barrier(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {
         let [pct, cap, delay] = self.barrier?;
@@ -408,38 +425,98 @@ impl BuffInput {
     // One fraction is shared by the eligible pack. Never add fractions from multiple links.
     pub(super) fn hit_share(
         buffs: &[Self],
+        other_companions: usize,
         mods: &ModStore,
         snap: &StatSnapshot,
         gate: &mut crate::CoverageGate,
-    ) -> (f64, f64) {
-        let eligible = || buffs.iter().filter(|b| b.local.share > 0.);
-        let Some(buff) = eligible().next() else {
-            return (0., 0.);
-        };
-        if let Some(group) = &buff.pack
-            && eligible().nth(1).is_none()
-        {
+    ) -> ((f64, f64), Option<CompanionRedirect>) {
+        let passive = mods
+            .view(TargetSel::Player, snap)
+            .base(K::HitDamageRedirect, TagMask::COMPANION)
+            / 100.;
+        let pack_capacity = |buff: &Self, group: &CompanionPack| {
             let view = mods
                 .view(TargetSel::Minion, snap)
                 .for_skill(&buff.local.mods);
             let missing = snap
                 .var(crate::ScenarioVar::MissingCompanionLifePct)
                 .clamp(0., 100.);
-            let capacity = group.member.max_life(view, CompanionPack::ATTACK)
-                * group.size
-                * (1. - missing / 100.);
-            gate.modeled_slots += 1;
-            return (buff.local.share, capacity);
+            group.member.max_life(view, CompanionPack::ATTACK) * group.size * (1. - missing / 100.)
+        };
+        let pack_count = buffs.iter().filter(|b| b.pack.is_some()).count();
+        let total_companions = pack_count + other_companions;
+        let eligible = || buffs.iter().filter(|b| b.local.share > 0.);
+        if let Some(buff) = eligible().next() {
+            if let Some(group) = &buff.pack
+                && eligible().nth(1).is_none()
+            {
+                let link_share = buff.local.share;
+                let mut total_share = link_share;
+                if passive > 0. {
+                    if total_companions > 1 {
+                        gate.unsupported.log(
+                            "defence",
+                            "companion_takes_%_damage_before_you",
+                            passive * 100.,
+                            "ambiguous_companion_redirect",
+                        );
+                    } else {
+                        total_share = (link_share + passive).clamp(0., 1.);
+                    }
+                }
+                gate.modeled_slots += 1;
+                return (
+                    (total_share, pack_capacity(buff, group)),
+                    Some(CompanionRedirect {
+                        skill_id: buff.id.clone(),
+                        total_share,
+                        link_share,
+                        hit_taken: None,
+                    }),
+                );
+            }
+            for b in eligible() {
+                gate.unsupported.log(
+                    &b.id,
+                    SHARE,
+                    b.local.share * 100.,
+                    "ambiguous_companion_redirect",
+                );
+            }
+            return ((0., 0.), None);
         }
-        for b in eligible() {
+        if passive > 0. {
+            if total_companions == 1
+                && other_companions == 0
+                && let Some(buff) = buffs.iter().find(|b| b.pack.is_some())
+                && let Some(group) = &buff.pack
+            {
+                let total_share = passive.clamp(0., 1.);
+                return (
+                    (total_share, pack_capacity(buff, group)),
+                    Some(CompanionRedirect {
+                        skill_id: buff.id.clone(),
+                        total_share,
+                        link_share: 0.,
+                        hit_taken: None,
+                    }),
+                );
+            }
+            let reason = if total_companions == 0 {
+                "missing_companion_source"
+            } else if total_companions == 1 {
+                "unmodeled_companion_redirect"
+            } else {
+                "ambiguous_companion_redirect"
+            };
             gate.unsupported.log(
-                &b.id,
-                SHARE,
-                b.local.share * 100.,
-                "ambiguous_companion_redirect",
+                "defence",
+                "companion_takes_%_damage_before_you",
+                passive * 100.,
+                reason,
             );
         }
-        (0., 0.)
+        ((0., 0.), None)
     }
 
     // Dynamic cooldowns use the empowered action's time before its own recharge or reload cap.
@@ -556,12 +633,18 @@ impl BuffInput {
             if let Some(seconds) = mv.first_revive() {
                 put("pack_first_revive", l.death_delay + seconds);
             }
-            if l.share > 0.
-                && let Some(n) = survival.companion_hit_taken
+            if let Some(redirect) = survival
+                .companion_redirect
+                .as_ref()
+                .filter(|r| r.skill_id == self.id)
+                && let Some(n) = redirect.hit_taken
             {
                 put("companion_hit_taken", n);
-                if l.recoup > 0. {
-                    put("companion_life_recoup", n * l.recoup);
+                if redirect.link_share > 0. && redirect.total_share > 0. && l.recoup > 0. {
+                    put(
+                        "companion_life_recoup",
+                        n * (redirect.link_share / redirect.total_share) * l.recoup,
+                    );
                     gate.modeled_slots += 1;
                 }
             } else if l.recoup > 0. {

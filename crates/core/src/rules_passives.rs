@@ -125,7 +125,12 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_debuff_slow_magnitude_+%", K::SlowPotency, INC, TM::NONE),
         // Defences, thresholds, deflection, block, recovery, flasks, reservation, costs (Family 3)
         ("freeze_threshold_+%", K::FreezeThreshold, INC, TM::FREEZE),
-        ("base_stun_recovery_+%", K::StunRecovery, INC, TM::NONE),
+        ("base_stun_recovery_+%", K::StunRecovery, INC, TM::STUN),
+        ("block_recovery_+%", K::StunRecovery, INC, TM::SHIELD),
+        ("heavy_stun_poise_decay_rate_+%", K::StunRecovery, INC, TM::ACTIVE_BLOCK),
+        ("extra_life_loss_+%_from_corrupted_blood", K::SelfAilmentEffect, INC, TM::CORRUPTED_BLOOD),
+        ("ascendancy_shaman_reactive_growth_elemental_damage_taken_+%_final", K::DamageTaken, MORE, TM::ELEM),
+        ("companion_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::COMPANION),
         ("deflection_rating_+%", K::DeflectionRating, INC, TM::NONE),
         ("additional_maximum_block_%", K::MaxBlock, (M::Cap, U::PercentPoints), TM::NONE),
         ("shield_evasion_rating_+%", K::SlotEvasionPct, PERCENT, TM::SHIELD),
@@ -274,6 +279,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("crits_have_culling_strike", F::CritCullingStrike),
         ("critical_strike_chance_cannot_be_rerolled", F::CannotRerollCrit),
         ("you_count_as_full_mana_while_on_low_mana", F::FullManaOnLowMana),
+        ("you_count_as_full_life_while_on_low_life", F::FullLifeOnLowLife),
+        ("critical_chance_vs_self_is_unlucky", F::EnemyCritChanceUnlucky),
         ("abyssal_wasting_on_hit", F::WastingOnHit),
         ("collect_all_remnants_in_presence_when_losing_stealth", F::CollectOnStealthBreak),
     ];
@@ -323,10 +330,37 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     crate::rules_items::bundle(reg, T::Player, &[
         ("chance_%_to_gain_one_stone_skin_stack_on_immobilising", K::OnImmobiliseChance, PERCENT, TM::TEACHINGS, None),
-        ("stone_skin_maximum_stacks", K::StackLimit, FLAT, TM::TEACHINGS, None),
+        ("stone_skin_maximum_stacks", K::StackLimit(V::MountainTeachings), FLAT, TM::NONE, None),
         ("stone_skin_duration_ms", K::BuffDuration, MILLISECONDS, TM::TEACHINGS, None),
         ("stone_skin_grants_damage_reduction_life_threshold_%", K::SmallHitTaken, PERCENT, TM::NONE, None),
     ])?;
+    crate::rules_items::bundle(
+        reg,
+        T::Player,
+        &[
+            (
+                "max_jade_stacks",
+                K::StackLimit(V::JadeStacks),
+                FLAT,
+                TM::NONE,
+                None,
+            ),
+            (
+                "buildup_jade_every_x_ms",
+                K::StackInterval(V::JadeStacks),
+                MILLISECONDS,
+                TM::NONE,
+                None,
+            ),
+            (
+                "additional_physical_damage_reduction_%_per_jade",
+                K::PhysDamageReduction,
+                PERCENT,
+                TM::NONE,
+                Some(Tag::per_var(V::JadeStacks, 1.)),
+            ),
+        ],
+    )?;
     #[rustfmt::skip]
     let self_used = [
         ("your_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, vec![]),
@@ -418,7 +452,18 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("while_curse_is_50%_expired_curse_effect_+%", K::Unmodeled, INC, TM::CURSE, C::EnemyCursed),
         ("damage_+%_while_in_presence_of_companion", K::Damage, INC, TM::NONE, C::CompanionInPresence),
         ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, INC, TM::LIFE, C::CompanionInPresence),
+        ("djinn_ascendancy_energy_shield_recharge_rate_+%_final_on_low_energy_shield", K::EsRechargeRate, MORE, TM::NONE, C::OnLowEs),
     ])?;
+    reg_all(
+        reg,
+        T::Enemy,
+        &[(
+            "notable_knockback_distance_+%_final_for_blocked_hits",
+            K::KnockbackDistance,
+            MORE,
+            TM::ACTIVE_BLOCK,
+        )],
+    )?;
 
     reg.register_single(
         "keystone_withering_disintegration",
@@ -562,6 +607,10 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("archon_grants_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, Tag::BuffGrant(SR::ArchonEffect)),
         ("add_%_maximum_energy_shield_to_stun_threshold", K::StunThreshold, PERCENT, TM::NONE, percent(SR::ThresholdEsPool)),
         ("recover_%_of_maximum_life_on_block", K::BlockRecovery, PERCENT, TM::LIFE, percent(SR::MaxLife)),
+        ("recover_energy_shield_equal_to_%_of_armour_rating_over_4_seconds_on_block", K::BlockRecovery, PERCENT, TM::ES, percent(SR::Armour)),
+        ("corrupted_blood_%_max_life_removal_per_minute", K::ResourceLoss, PER_MINUTE, TM::CORRUPTED_BLOOD, percent(SR::MaxLife)),
+        ("current_energy_shield_%_as_physical_damage_reduction", K::PhysArmourBonus, FLAT, TM::NONE, percent(SR::CurrentEs)),
+        ("your_life_cannot_change_while_you_have_energy_shield", K::Flag(F::EternalLife), FLAG, TM::NONE, positive_stat(SR::CurrentEsPct)),
         ("base_body_armour_permyriad_to_gain_as_physical_thorns_damage", K::Thorns, PERMYRIAD, TM::PHYS, percent(SR::BodyArmour)),
         ("gain_physical_thorns_damage_equal_to_x%_of_maximum_life", K::Thorns, PERCENT, TM::PHYS, percent(SR::MaxLife)),
         ("added_thorns_cold_base_damage_%_of_maximum_mana", K::Thorns, PERCENT, TM::COLD, percent(SR::MaxMana)),
@@ -661,6 +710,25 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![modifier(T::Player, key, INC, req, TM::NONE, expr, vec![])],
         )?;
     }
+    reg.register_single(
+        "lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill",
+        vec![
+            mt(
+                T::Player,
+                K::OnUseResourceLoss,
+                PERCENT,
+                TM::CHAOS | TM::LIFE,
+                vec![percent(SR::MaxLife)],
+            ),
+            mt(
+                T::Player,
+                K::OnUseResourceLoss,
+                PERCENT,
+                TM::CHAOS | TM::ES,
+                vec![percent(SR::MaxEs)],
+            ),
+        ],
+    )?;
     Ok(())
 }
 
@@ -761,9 +829,13 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     let grants = [
         ("slows_have_no_potency_on_you", K::SlowEffectOnSelf, MORE, TM::NONE, -100., vec![]),
         ("enemy_hits_are_unlucky_vs_rare_and_unique_enemies", K::EnemyUnluckyDamageChance, PERCENT, TM::NONE, 100., vec![Tag::Cond(C::EnemyRareOrUnique, false)]),
+        ("damage_taken_from_hits_is_unlucky", K::EnemyUnluckyDamageChance, PERCENT, TM::NONE, 100., vec![]),
         ("charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect", K::EnemyUnluckyDamageChance, PERCENT, TM::CHARM, 100., vec![Tag::Cond(C::CharmActive, false)]),
         ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, PERCENT, TM::NONE, 15., vec![Tag::Cond(C::EnemyCursedByYou, false)]),
         ("gain_accuracy_rating_equal_to_intelligence", K::Accuracy, FLAT, TM::NONE, 1., vec![per(SR::Intelligence, 1.)]),
+        // Both notables store raw value 2 with no {0} placeholder; the client grants 1x the lower stat.
+        ("ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour", K::AilmentThreshold, FLAT, TM::NONE, 100., vec![percent(SR::BootsMinArmourEvasion)]),
+        ("stun_threshold_+_from_lowest_of_base_helmet_evasion_rating_and_armour", K::StunThreshold, FLAT, TM::NONE, 100., vec![percent(SR::HelmetMinArmourEvasion)]),
     ];
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
