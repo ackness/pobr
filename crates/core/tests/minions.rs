@@ -1122,6 +1122,8 @@ Implicits: 0
         MinionMaxLife,
         MinionAps,
         MinionElemResist,
+        MaxLife,
+        MaxMana,
     ];
     let equipped = eval_pack(&pack, imp.build.clone(), &metrics);
     approx(equipped.skill_use["minion_first_revive"], 8.);
@@ -1152,11 +1154,9 @@ Implicits: 0
 
     // Selecting `SquireCompanionPlayer` as main active skill must NOT leak its
     // `additional_all_attributes` (120 Str/Dex/Int for Squire gear reqs) into Player Life/Mana!
-    let player_pools = |build| eval_pack(&pack, build, &[MaxLife, MaxMana]).metrics;
-    let before = player_pools(imp.build.clone());
     let mut sq_main = imp.build;
     sq_main.skill_level = Some(level_20("SquireCompanionPlayer"));
-    let after = player_pools(sq_main);
-    approx(before[&MaxLife], after[&MaxLife]);
-    approx(before[&MaxMana], after[&MaxMana]);
+    let after = eval_pack(&pack, sq_main, &[MaxLife, MaxMana]).metrics;
+    approx(full[&MaxLife], after[&MaxLife]);
+    approx(full[&MaxMana], after[&MaxMana]);
 }

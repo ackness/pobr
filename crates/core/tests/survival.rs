@@ -517,9 +517,7 @@ fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate()
     b.allocated_passives = vec![64770, 34617, 58894, 56388, 56112, 42347];
     add_stat(&mut b, "overlap", "base_cannot_be_frozen", 1.);
     activate(&mut b, ConditionKey::BannerPlanted);
-    let run = |b| checked(eval_pack(&pack, b, &[SelfImmunityCount]));
-    let r = run(b.clone());
-    approx(r.metrics[&SelfImmunityCount], 3.);
+    let r = assert_pack_values(&pack, b.clone(), [(SelfImmunityCount, 3.)]);
     approx(
         r.self_effects["curse"]["elemental_resistance_penalty_mult"],
         0.,
@@ -542,8 +540,7 @@ fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate()
         assert_eq!(row.contains_key("removed_on_warcry"), kind == "ignite");
     }
     activate(&mut b, ConditionKey::Shapeshifted);
-    let r = run(b);
-    approx(r.metrics[&SelfImmunityCount], 4.);
+    let r = assert_pack_values(&pack, b, [(SelfImmunityCount, 4.)]);
     approx(r.self_effects["maim"]["immune"], 1.);
     approx(r.self_effects["bleed"]["immune"], 1.);
 }
@@ -1031,6 +1028,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
         (Some(15.), 75., 75.),
         (Some(20.), 60., 90.),
     ] {
+        let mut b = b.clone();
         if let Some(t) = time {
             set_var(&mut b, SecondsSinceRunicInflux, t);
         }
@@ -1047,7 +1045,7 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
             (LifeRegen, 50.),
             (CurseEffectOnSelf, 50.),
         ];
-        assert_values(b.clone(), expected);
+        assert_values(b, expected);
     }
 }
 
