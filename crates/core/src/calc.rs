@@ -1341,6 +1341,10 @@ fn stage2_actor_inputs(
                 tags,
             } => {
                 let applicable = match *k {
+                    ModKey::MaxEvade | ModKey::MaxPhysDamageReduction => match slot_v(0) {
+                        0. => continue,
+                        value => value == 1.,
+                    },
                     _ if *req == TagMask::COMBO && *t == TargetSel::SupportedSkill => {
                         is_src
                             && to_p

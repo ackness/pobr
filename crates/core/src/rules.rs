@@ -999,6 +999,8 @@ pub enum ModKey {
     Evasion,
     BlockChance,
     MaxBlock,
+    MaxEvade,
+    MaxPhysDamageReduction,
     Resist,
     MaxResist,
     ShareResist,
@@ -1277,6 +1279,8 @@ impl ModKey {
                         | Self::EnergyShield
                         | Self::BaseCritChance
                         | Self::MaxBlock
+                        | Self::MaxEvade
+                        | Self::MaxPhysDamageReduction
                         | Self::ArmourDefendPct
                 ))
             || (matches!(self, Self::BuffEffect)

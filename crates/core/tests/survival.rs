@@ -761,6 +761,35 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
 }
 
 #[test]
+fn defence_caps_bound_the_roll_before_overwhelm_and_leave_other_damage_unchanged() {
+    let mut b = evasion_build(10_000., Some(0.));
+    b.base_armour = 1e9;
+    b.scenario.enemy_phys_overwhelm = 15.;
+    add_stat(
+        &mut b,
+        "elemental",
+        "x%_of_armour_applies_to_elemental_damage",
+        100.,
+    );
+    set_physical_hit(&mut b, 1000.);
+    for (cap, evade, reduction) in [(50, 50., 0.35), (40, 40., 0.25), (10, 10., 0.)] {
+        let mut state = b.clone();
+        for stat in ["chance_to_evade", "physical_damage_reduction"] {
+            add_stat(&mut state, stat, &format!("maximum_{stat}_is_{cap}%"), 1.);
+        }
+        let max_hit = 1000. / (1. - reduction);
+        let ehp = max_hit / (1. - evade / 100.);
+        let expected = [
+            (EvadeChance, evade),
+            (PhysMaxHit, max_hit),
+            (Ehp, ehp),
+            (FireMaxHit, 10_000.),
+        ];
+        assert_values(state, expected);
+    }
+}
+
+#[test]
 fn physical_overwhelm_floors_effective_pdr_at_zero() {
     let eval_phys = |armour: f64, overwhelm: f64| -> f64 {
         let mut build = BuildSpec {

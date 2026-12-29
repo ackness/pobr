@@ -563,8 +563,34 @@ fn ailment_stat(id: &str) -> Option<EffectOp> {
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
-    use crate::rules_items::{MORE, PERCENT};
+    use crate::rules_items::{MORE, OVERRIDE_PCT, PERCENT, modifier};
     use {ModKey as K, TagMask as TM, TargetSel as T};
+    // The slot enables a fixed maximum. The percentage is part of the native ID.
+    if let Some((stat, pct)) = stat_id
+        .strip_circumfix("maximum_", "%")
+        .and_then(|s| s.split_once("_is_"))
+    {
+        let key = match stat {
+            "chance_to_evade" => K::MaxEvade,
+            "physical_damage_reduction" => K::MaxPhysDamageReduction,
+            _ => return None,
+        };
+        let pct = pct
+            .parse::<u8>()
+            .ok()
+            .filter(|&n| n <= 100 && pct == n.to_string())?;
+        let value = crate::rules::ValueExpr::Const(f64::from(pct));
+        let op = modifier(
+            T::Player,
+            key,
+            OVERRIDE_PCT,
+            TM::NONE,
+            TM::NONE,
+            value,
+            vec![],
+        );
+        return Some(vec![op]);
+    }
     if let Some(req) = crate::rules_damage::flat_taken(stat_id) {
         return Some(vec![m(T::Player, K::DamageTaken, FLAT, req)]);
     }

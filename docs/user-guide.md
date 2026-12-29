@@ -222,7 +222,9 @@ Wildwood Empowerment grants each distinct passive bonus once. Unique charms and 
 
 Enter **Incoming hit before mitigation** by damage type under **Config → Inspect Enemy Stats**. EHP and maximum hit apply enemy damage modifiers and extra damage within Presence before your mitigation. For damage taken as another type, each share comes from the original hit and uses the destination’s defences. Shares can exceed 100% in total. Each damage type applies flat damage taken after mitigation and before percentage modifiers. **Incoming hit is a projectile attack** enables both attack and projectile attack adjustments. An untyped hit gets neither.
 
-Chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.
+The Armour metric shows the armour used to defend against the selected hit. A chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Fixed limits cap the chance to evade and the physical damage reduction before Overwhelm. The physical limit applies only to the physical part of a mixed hit.
+
+Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.
 
 Enter the incoming damage before the critical bonus. Leave **Incoming critical damage bonus** blank for an ordinary hit. Entering zero still tests defences against critical hits. Select **Incoming hit is a projectile attack** for attacks only. When different armour defence percentages apply to the same hit, the preview uses the highest and reports the unverified overlap.
 

@@ -54,35 +54,41 @@ pub(crate) struct Survival {
     pub mana_remnant_gain: f64,
 }
 
-fn phys_dr_with_overwhelm(armour: f64, hit: f64, base_pdr_pct: f64, ovw_pct: f64) -> f64 {
-    let adr = super::hit::phys_pdr(armour, hit);
-    let capped = ((base_pdr_pct / 100.0).clamp(0.0, PDR_CAP) + adr).clamp(0.0, PDR_CAP);
-    (capped - (ovw_pct / 100.0).clamp(0.0, 1.0)).max(0.0)
+/// The forward and inverse hit calculations use the same cap before Overwhelm.
+#[derive(Clone, Copy)]
+struct Reduction {
+    base: f64,
+    cap: f64,
+    overwhelm: f64,
 }
 
-fn solve_armoured_max_hit(pe: f64, arm: f64, bp_pct: f64, ovw_pct: f64) -> f64 {
-    if pe <= 0.0 {
-        return 0.0;
+impl Reduction {
+    const ARMOUR: Self = Self {
+        base: 0.,
+        cap: PDR_CAP,
+        overwhelm: 0.,
+    };
+
+    fn taken(self, armour: f64, hit: f64) -> f64 {
+        let dr = self.base + super::hit::phys_pdr(armour, hit);
+        hit * (1. - (dr.min(self.cap) - self.overwhelm).max(0.))
     }
-    let bp = (bp_pct / 100.0).clamp(0.0, PDR_CAP);
-    let ovw = (ovw_pct / 100.0).clamp(0.0, 1.0);
-    if arm <= 0.0 {
-        return pe / (1.0 - (bp - ovw).max(0.0));
+
+    fn max_hit(self, budget: f64, armour: f64) -> f64 {
+        if budget <= 0. {
+            return 0.;
+        }
+        if armour <= 0. {
+            return budget / self.taken(0., 1.);
+        }
+        let max_dr = (self.cap - self.overwhelm).max(0.);
+        let upper = budget / (1. - max_dr);
+        // Solve the uncapped quadratic, then bound its root by the zero and capped DR hits.
+        let c = 1. - self.base + self.overwhelm;
+        let (qa, qb, qc) = (10. * c, armour * (c - 1.) - 10. * budget, -armour * budget);
+        let root = (-qb + (qb * qb - 4. * qa * qc).sqrt()) / (2. * qa);
+        root.max(budget).min(upper)
     }
-    let cap_dr = (PDR_CAP - ovw).max(0.0);
-    if cap_dr <= 0.0 {
-        return pe;
-    }
-    let h_cap = pe / (1.0 - cap_dr);
-    if bp + arm / (arm + 10.0 * h_cap) >= PDR_CAP {
-        return h_cap;
-    }
-    if ovw > bp && bp + arm / (arm + 10.0 * pe) <= ovw {
-        return pe;
-    }
-    let c = (1.0 - bp + ovw).max(1e-9);
-    let (qa, qb, qc) = (10.0 * c, arm * (c - 1.0) - 10.0 * pe, -arm * pe);
-    ((-qb + (qb * qb - 4.0 * qa * qc).max(0.0).sqrt()) / (2.0 * qa)).max(0.0)
 }
 
 fn rating_chance(rating: f64, accuracy: Option<f64>, scale: f64, multiplier: f64) -> Option<f64> {
@@ -530,7 +536,8 @@ pub(super) fn evaluate_survival(
     if v.flag(F::EnemyAccuracyFalloff, none) {
         accuracy = accuracy.map(|a| v.accuracy_at_range(a, 1.));
     }
-    let evade_chance = rating_chance(evasion, accuracy, 0.25, 95.);
+    let evade_chance = rating_chance(evasion, accuracy, 0.25, 95.)
+        .map(|pct| pct.min(v.eval(K::MaxEvade, none, 95.)));
     let deflection_rating = v.eval(K::DeflectionRating, none, 0.).max(0.);
     // The 0.5.0 curve caps the first roll. Luck changes the outcome, not the rating.
     snap.deflect_chance = rating_chance(deflection_rating, accuracy, 0.12, 150.);
@@ -547,7 +554,12 @@ pub(super) fn evaluate_survival(
         let ctx = TM::damage_ctx(dt) | incoming_tags;
         (v.base(K::DamageTaken, ctx), v.incoming_mult(ctx).max(1e-9))
     });
-    let base_pdr = v.eval(K::PhysDamageReduction, none, 0.0);
+    let cap = (v.eval(K::MaxPhysDamageReduction, none, 100. * PDR_CAP) / 100.).clamp(0., PDR_CAP);
+    let physical = Reduction {
+        base: (v.eval(K::PhysDamageReduction, none, 0.) / 100.).clamp(0., cap),
+        cap,
+        overwhelm: (build.scenario.enemy_phys_overwhelm / 100.).clamp(0., 1.),
+    };
     let mom_frac = if has_mom {
         1.0
     } else {
@@ -674,7 +686,6 @@ pub(super) fn evaluate_survival(
             .map_or(hit, |s| super::hit::redistribute(hit, s, false))
     };
     let phys_arm = if armour_for_elem { 0.0 } else { armour };
-    let ovw = build.scenario.enemy_phys_overwhelm;
     let (limit, _, small_hit, _) = v.agg(K::SmallHitTaken, none);
     let cutoff = if limit > 0. {
         max_life * limit / 100.
@@ -682,13 +693,12 @@ pub(super) fn evaluate_survival(
         f64::INFINITY
     };
     let split_hit = |dmg: [f64; 5], scale: f64| {
-        let p = dmg[0];
-        let phys = p * (1. - phys_dr_with_overwhelm(phys_arm * scale, p, base_pdr, ovw));
+        let phys = physical.taken(phys_arm * scale, dmg[0]);
         let other: [f64; 4] = std::array::from_fn(|i| {
             let raw = dmg[i + 1];
             let pr = raw * (1. - resists[i] / 100.).max(0.);
             let a = scale * from_armour[i] + from_evasion[i];
-            pr * (1. - phys_dr_with_overwhelm(a, pr, 0., 0.))
+            Reduction::ARMOUR.taken(a, pr)
         });
         // The entire hit qualifies together, after mitigation and before damage taken modifiers.
         let mult = if phys + other.iter().sum::<f64>() <= cutoff {
@@ -736,11 +746,11 @@ pub(super) fn evaluate_survival(
             };
             let budget = pool / factor - flat;
             let hit = if i == 0 {
-                solve_armoured_max_hit(budget, phys_arm, base_pdr, ovw)
+                physical.max_hit(budget, phys_arm)
             } else {
                 let j = i - 1;
                 let arm = from_armour[j] + from_evasion[j];
-                solve_armoured_max_hit(budget, arm, 0., 0.) / (1. - resists[j] / 100.).max(1e-9)
+                Reduction::ARMOUR.max_hit(budget, arm) / (1. - resists[j] / 100.).max(1e-9)
             };
             return hit / damage[i].max(1e-9);
         }
@@ -806,10 +816,9 @@ pub(super) fn evaluate_survival(
         0.
     };
 
-    let (max_blk_base, _, _, max_blk_ov) = v.agg(K::MaxBlock, none);
-    let block_cap = max_blk_ov
-        .unwrap_or(INHERENT_BLOCK_CHANCE_MAX + max_blk_base)
-        .clamp(0.0, 75.0);
+    let block_cap = v
+        .eval(K::MaxBlock, none, INHERENT_BLOCK_CHANCE_MAX)
+        .clamp(0., 75.);
     let raw_block = v
         .eval(K::BlockChance, none, build.base_block_chance)
         .clamp(0.0, block_cap);
