@@ -359,7 +359,7 @@ pub(crate) fn import_build_xml(
                 corrupted_source: hdr.corrupted.then(|| format!("import_item_{id}_corrupted")),
                 ring: position.filter(|_| base_pat == "/Rings/"),
                 charm: position.filter(|_| slot == SlotKind::Charm),
-                augments,
+                augments: augments.map(|aug| (format!("import_item_{id}_augments"), aug)),
                 spirit: emit_spirit.then(|| (format!("import_item_{id}_spirit"), hdr.spirit)),
             },
         );
@@ -591,13 +591,36 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some((_, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = item.and_then(|(hdr, n, _)| {
-            let class = hdr.socket_class?;
+        let augments = if let Some((hdr, n, _)) = item
+            && let Some(class) = hdr.socket_class
+            && let Some(pack) = self.pack
+        {
             if hdr.runes.is_empty() {
-                return None;
+                if n == 0 {
+                    crate::Augments::strip_empty_socket_mods(&mut rows);
+                }
+                None
+            } else {
+                match crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, pack) {
+                    Ok(aug) => Some(aug),
+                    Err(missing) => {
+                        let src = format!("{prefix}_augments");
+                        if missing.is_empty() {
+                            self.unsupported
+                                .log0(src, "socket_grants", "unverified_socket_grants");
+                        } else {
+                            for stat_id in missing {
+                                self.unsupported
+                                    .log0(&src, stat_id, "unverified_socket_grants");
+                            }
+                        }
+                        None
+                    }
+                }
             }
-            crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, self.pack?)
-        });
+        } else {
+            None
+        };
         if let Some(pack) = self.pack {
             explicit_effects(&mut rows, mods, pack);
         }

@@ -489,13 +489,15 @@ const PKT_REJECTED: u8 = 16;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
-    effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
+    pub(super) effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
+    pub ambrosia: Option<(f64, f64)>,
     pub limit: Option<f64>,
     pub pack_order: Option<PackOrder>,
     pub shade: Option<Shade>,
     revival: Option<RevivalSource>,
+    minion_death_delay: Option<f64>,
     charge_types: TagMask,
     regulation: bool,
     required_vars: BTreeSet<ScenarioVar>,
@@ -503,6 +505,24 @@ pub(crate) struct ResolvedBuild {
     buff_vars: BTreeSet<ScenarioVar>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
+}
+
+impl ResolvedBuild {
+    pub(super) fn has_main_frenzy_var_effect(&self) -> bool {
+        self.effects.iter().any(|(_, flags, _, bound)| {
+            flags & PKT_SKILL_SRC != 0
+                && matches!(&bound.op, EffectOp::Mod { tags, .. } if tags.iter().any(|t| matches!(
+                    t,
+                    ModTag::PerVar {
+                        var: ScenarioVar::FrenzyChargesOnUse,
+                        ..
+                    } | ModTag::VarThresh {
+                        var: ScenarioVar::FrenzyChargesOnUse,
+                        ..
+                    }
+                )))
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1038,10 +1058,37 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
     let mut skill_use = std::mem::take(&mut snap.skill_use);
+    {
+        let p = actors.mods.view(TargetSel::Player, &snap);
+        if !p.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+            let mana = p.base(ModKey::CharmRecovery, TagMask::MANA);
+            if mana > 0. {
+                skill_use.insert("mana_on_charm_use".into(), mana);
+            }
+        }
+        let revive_life = p.base(ModKey::MinionReviveRecovery, TagMask::LIFE);
+        if revive_life > 0. {
+            skill_use.insert("life_on_minion_revive".into(), revive_life);
+        }
+    }
+    flasks::apply_ambrosia(
+        resolved.ambrosia,
+        &flasks,
+        pack,
+        &mut snap,
+        &mut skill_use,
+        &mut resolved.coverage_gate,
+    );
+    if let Some(delay) = resolved.minion_death_delay {
+        skill_use.insert("minion_death_delay_seconds".into(), delay);
+    }
     if matches!(resolved.revival, Some(RevivalSource::Active))
         && let Some(seconds) = actors.mods.view(TargetSel::Minion, &snap).first_revive()
     {
-        skill_use.insert("minion_first_revive".into(), seconds);
+        skill_use.insert(
+            "minion_first_revive".into(),
+            seconds + resolved.minion_death_delay.unwrap_or_default(),
+        );
     }
     actors
         .mods
@@ -1097,7 +1144,12 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert("combo_consumed".into(), spent);
         }
     }
-    snap.consume_charges(&actors.mods, &build.active_skill_types, &resolved);
+    snap.consume_charges(
+        &actors.mods,
+        &build.active_skill_types,
+        &resolved,
+        &mut skill_use,
+    );
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
     snap.barrage_repeats = if has("Barrageable")
@@ -1353,11 +1405,13 @@ fn stage1_resolve(
     buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
     let mut action = None;
+    let mut ambrosia = None;
     let mut limit = None;
     let targets_corpses =
         crate::resolve::has_ci(&build.active_skill_types, "TargetsDestructibleCorpses");
     let mut pack_order = None;
     let mut shade = None;
+    let mut minion_death_delay = None;
     let mut revival = buffs
         .iter()
         .any(|b| b.pack.is_some())
@@ -1467,6 +1521,18 @@ fn stage1_resolve(
                 shade = Some(source);
                 return true;
             }
+            if stat.stat_id == "support_last_gasp_duration_ms"
+                && pkt_flags & PKT_SKILL_SRC != 0
+                && stat.value > 0.
+                && build.minion.as_ref().is_some_and(|m| !m.is_secondary)
+            {
+                minion_death_delay = Some(
+                    minion_death_delay
+                        .unwrap_or(0.0_f64)
+                        .max(stat.value / 1000.),
+                );
+                return true;
+            }
             if stat.stat_id == "is_resummoning_minion"
                 && stat.value == 1.
                 && pkt_flags & PKT_ACTIVE != 0
@@ -1504,6 +1570,23 @@ fn stage1_resolve(
                 if stage == StageId::PostHit && id == PluginId::DarkEffigyTargetCount {
                     post_hit.push(id);
                 } else if stage == StageId::PostPools
+                    && id == PluginId::Ambrosia
+                    && pkt_flags & PKT_SKILL_SRC != 0
+                    && pkt_flags & PKT_PLAYER != 0
+                    && !build.deals_no_damage
+                    && crate::resolve::has_ci(&build.active_skill_types, "Hit")
+                    && build.trigger_group.is_none()
+                    && !["UsedByProxy", "Triggered", "Persistent"]
+                        .iter()
+                        .any(|t| crate::resolve::has_ci(&build.active_skill_types, t))
+                    && ambrosia.is_none()
+                    && let [consume, gain] = eff.slot_values.as_slice()
+                    && consume.value > 0.
+                    && consume.value <= 100.
+                    && gain.value > 0.
+                {
+                    ambrosia = Some((consume.value, gain.value));
+                } else if stage == StageId::PostPools
                     && pkt_flags & PKT_ACTIVE != 0
                     && action.is_none()
                     && let Some(bound) = Action::bind(id, &eff.slot_values)
@@ -1535,19 +1618,18 @@ fn stage1_resolve(
     for buff in buffs.iter() {
         buff.relevant_inputs(&mut buff_conds, &mut buff_vars);
     }
+    let own_charges = skill_charges(build, action);
     ResolvedBuild {
         effects,
         post_hit,
         action,
+        ambrosia,
         limit,
         pack_order,
         shade,
         revival,
-        charge_types: buffs
-            .iter()
-            .fold(action.map_or(TagMask::NONE, Action::charges), |k, b| {
-                k | b.charge_kind
-            }),
+        minion_death_delay,
+        charge_types: buffs.iter().fold(own_charges, |k, b| k | b.charge_kind),
         regulation: buffs.iter().any(|b| b.charge_interval.is_some()),
         required_vars,
         buff_conds,
@@ -1571,6 +1653,7 @@ pub(crate) struct LocalWeaponMods {
     bleed_chance: f64,
     pub(super) stun_buildup_inc: f64,
     pub(super) impales_on_hit: f64,
+    ally_rally_pct: f64,
     physical_leech: [f64; 2],
     armour_break: [f64; 2],
     break_from_damage: f64,
@@ -1594,6 +1677,9 @@ fn stage2_actor_inputs(
     buffs: &[buffs::BuffInput],
 ) -> ActorInputs {
     let granted_shade = buffs.iter().any(|b| b.shade.is_some());
+    let has_minion_dur = minions::has_minion_duration(build, &resolved.effects);
+    let main_double_charges = charges::double_effect_kinds(build, resolved, buffs, true);
+    let global_double_charges = charges::double_effect_kinds(build, resolved, buffs, false);
     let action_limit = resolved.action.and_then(Action::limit_scope);
     let limited = resolved.limit.is_some()
         || resolved.shade.is_some_and(|s| s.limited)
@@ -1776,7 +1862,8 @@ fn stage2_actor_inputs(
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon) => false,
                     ModKey::Projectile(_)
-                        if !ctx.matches(TagMask::PROJECTILE | *req, *exc) || !build.can_hit() =>
+                        if !ctx.matches(TagMask::PROJECTILE | *req, *exc)
+                            || build.deals_no_damage =>
                     {
                         false
                     }
@@ -1864,13 +1951,21 @@ fn stage2_actor_inputs(
                                 .is_some_and(|v| v > 0.)
                                 || build.base_ignite_dps > 0. && *req == TagMask::IGNITE)
                     }
-                    ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
+                    ModKey::ChargeRetention => {
                         let kinds = if is_src {
-                            resolved.action.map_or(TagMask::NONE, Action::charges)
-                        } else if resolved.regulation && *k == ModKey::ChargeRetention {
+                            skill_charges(build, resolved.action)
+                        } else if resolved.regulation {
                             TagMask::POWER | TagMask::FRENZY | TagMask::ENDURANCE
                         } else {
                             resolved.charge_types
+                        };
+                        kinds != TagMask::NONE && kinds.matches(*req, *exc)
+                    }
+                    ModKey::ChargeDoubleEffect => {
+                        let kinds = if is_src {
+                            main_double_charges
+                        } else {
+                            global_double_charges
                         };
                         kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
@@ -1941,7 +2036,13 @@ fn stage2_actor_inputs(
                                 .any(|w| w.slot == *slot && w.base_range_dm > 0)
                     }
                     ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
-                    ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
+                    ModKey::RevivalSpeed | ModKey::MinionReviveRecovery => {
+                        resolved.revival.is_some() && !is_src
+                    }
+                    ModKey::LocalWeaponRallyPct if *t == TargetSel::SelfItem => {
+                        !is_squire_pkt && roll > 0.
+                    }
+                    ModKey::SkillDuration if *t == TargetSel::Minion => has_minion_dur,
                     ModKey::KnockbackLimit => {
                         is_src
                             && slot_v(0) > 0.
@@ -1991,7 +2092,10 @@ fn stage2_actor_inputs(
                     | ModKey::InfernalLegionRadius
                         if *t == TargetSel::Minion =>
                     {
-                        (*k != ModKey::DamageTaken && build.minion.is_some())
+                        build
+                            .minion
+                            .as_ref()
+                            .is_some_and(|m| !is_src || !m.is_secondary)
                             || buffs.iter().any(|b| {
                                 b.pack.is_some()
                                     && (!is_src
@@ -2123,6 +2227,7 @@ fn stage2_actor_inputs(
                                 lw.stun_buildup_inc += ev
                             }
                             ModKey::ImpalesOnHit if *m == AggMode::Base => lw.impales_on_hit += ev,
+                            ModKey::LocalWeaponRallyPct => lw.ally_rally_pct += ev,
                             ModKey::ArmourBreakAmount => {
                                 lw.armour_break[usize::from(*req == TagMask::CRITICAL)] += ev
                             }
@@ -2152,7 +2257,7 @@ fn stage2_actor_inputs(
                     if local_proc || *t == TargetSel::BuffOwner {
                         mods.add(TargetSel::Player, *k, e);
                     } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
-                        if to_p && to_m {
+                        if to_p && to_m && *k != ModKey::SkillDuration {
                             mods.add(TargetSel::Player, *k, e.clone());
                             mods.add(TargetSel::Minion, *k, e);
                         } else if to_p {
@@ -2319,6 +2424,30 @@ fn stage2_actor_inputs(
             .collect()
     };
     let settled_weapons = settle_list(&build.weapons, &local_w, build.weapon_quality);
+    // shortcut: dual-wield RallyAura assumes each hand stacks additively, pending in-game confirmation.
+    for w in &settled_weapons {
+        if w.lw.ally_rally_pct <= 0. {
+            continue;
+        }
+        for dt in DamageType::ALL {
+            let avg = (w.base_min[dt.idx()] + w.base_max[dt.idx()]) * 0.5;
+            let granted = avg * w.lw.ally_rally_pct / 100.;
+            if granted > 0. {
+                mods.add(
+                    TargetSel::AlliesInPresence,
+                    ModKey::Damage,
+                    mod_store::ModEntry {
+                        skill_only: false,
+                        mode: AggMode::Base,
+                        val: granted,
+                        req: TagMask::ATTACK | TagMask::element_req(dt),
+                        exc: TagMask::NONE,
+                        tags: Vec::new(),
+                    },
+                );
+            }
+        }
+    }
     let settled_squire_weapons = settle_list(&build.squire_weapons, &squire_local_w, [0.0, 0.0]);
 
     let attack_base = build
@@ -2331,6 +2460,14 @@ fn stage2_actor_inputs(
         settled_squire_weapons,
         mods,
     }
+}
+
+fn skill_charges(build: &BuildSpec, action: Option<Action>) -> TagMask {
+    let mut kinds = action.map_or(TagMask::NONE, Action::charges);
+    if crate::resolve::has_ci(&build.active_skill_types, "SkillConsumesFrenzyChargesOnUse") {
+        kinds |= TagMask::FRENZY;
+    }
+    kinds
 }
 
 pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {

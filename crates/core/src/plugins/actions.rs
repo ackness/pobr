@@ -215,7 +215,7 @@ impl Action {
             P::FlameStrikes => Self::Flame(values(slots)?),
             P::Wave => Self::Wave(values(slots)?),
             P::ShieldWall => Self::Wall(values(slots)?),
-            P::DarkEffigyTargetCount => return None,
+            P::DarkEffigyTargetCount | P::Ambrosia => return None,
         };
         let positive_count = |n: f64| n >= 1. && n.fract() == 0.;
         // Require the charge locks, dismemberment and wall segment flags.

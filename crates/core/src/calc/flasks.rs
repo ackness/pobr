@@ -147,6 +147,9 @@ struct Rolls {
     low_bonus: f64,
     removed: f64,
     minion: f64,
+    companion_life: bool,
+    life_recoup: f64,
+    rage_on_hit: f64,
     rage: f64,
     charge: T,
     restore: [f64; 2],
@@ -176,6 +179,49 @@ pub(super) struct Equipped<'a> {
     quality: u16,
     life_effect: LifeEffect,
     rolls: Rolls,
+}
+
+pub(super) fn apply_ambrosia(
+    ambrosia: Option<(f64, f64)>,
+    flasks: &[FlaskReport],
+    pack: Option<&GamePack>,
+    snap: &mut StatSnapshot,
+    skill_use: &mut BTreeMap<String, f64>,
+    gate: &mut CoverageGate,
+) {
+    let Some((consume_pct, gain_per_charge)) = ambrosia else {
+        return;
+    };
+    let mana_flasks: Vec<_> = flasks
+        .iter()
+        .filter(|f| {
+            f.charm_slot.is_none()
+                && pack
+                    .and_then(|p| p.base_item(&f.base_id))
+                    .and_then(|b| b.flask)
+                    .is_some_and(|p| p.mana > 0)
+        })
+        .collect();
+    match mana_flasks.as_slice() {
+        [mana] => {
+            let consumed = (f64::from(mana.max_charges) * consume_pct / 100.0).floor();
+            let extra = consumed * gain_per_charge;
+            snap.ambrosia = extra;
+            if consumed > 0. {
+                skill_use.insert("ambrosia_charges_consumed".into(), consumed);
+                skill_use.insert("ambrosia_extra_lightning_pct".into(), extra);
+            }
+        }
+        [] => {}
+        _ => {
+            gate.unsupported.log0(
+                "ambrosia",
+                "consume_%_of_maximum_mana_flask_charges_on_skill_use",
+                "ambiguous_flask_base",
+            );
+            gate.modeled_slots = gate.modeled_slots.saturating_sub(2);
+        }
+    }
 }
 
 pub(super) fn equipped<'a>(
@@ -302,7 +348,7 @@ impl Equipped<'_> {
         let local_time = if charm {
             time * quality * factor(r.duration)
         } else {
-            time / factor(r.rate)
+            time * factor(r.duration) / factor(r.rate)
         };
         let duration = p.mult(K::ItemDuration, tags);
         let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
@@ -391,11 +437,26 @@ impl Equipped<'_> {
             if r.rage_on_expiry > 0. && snap.strength >= 200. {
                 put("rage_on_expiry", room.min(r.rage_on_expiry));
             }
+            if r.retain > 0. {
+                put(
+                    "expected_uses_from_full",
+                    f64::from(uses_from_full) / (1. - r.retain / 100.),
+                );
+            }
         }
         if !charm && usable {
             let recovery = (life + mana) / 100.;
             if r.minion > 0. {
                 put("minion_life", recovery * r.minion);
+            }
+            if r.companion_life && life > 0. {
+                put("companion_life", life);
+            }
+            if r.life_recoup > 0. {
+                put("life_recoup_pct", r.life_recoup);
+            }
+            if r.rage_on_hit > 0. {
+                put("rage_when_hit", r.rage_on_hit);
             }
             let guard = recovery * r.guard.max(0.);
             if guard > 0. {
@@ -443,12 +504,6 @@ impl Equipped<'_> {
                 put(
                     "charges_per_corpse",
                     (r.charges_per_corpse * gain).clamp(0., f64::from(max_charges)),
-                );
-            }
-            if r.retain > 0. {
-                put(
-                    "expected_uses_from_full",
-                    f64::from(uses_from_full) / (1. - r.retain / 100.),
                 );
             }
             let (other, removed) = if base.mana > 0 {

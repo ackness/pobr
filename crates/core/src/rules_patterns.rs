@@ -37,6 +37,14 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
 // A minion's own event or life state cannot be inferred from its owner.
 // Explicit owner conditions and effects against a target still use the shared scenario.
 fn needs_recipient_state(id: &str) -> bool {
+    if matches!(
+        id,
+        "keystone_emergency_aid"
+            | "totems_cannot_die_if_summoned_recently"
+            | "allies_in_your_presence_share_charges_with_you"
+    ) {
+        return true;
+    }
     let Some(("minion" | "companion" | "minions" | "companions", rest)) = id.split_once('_') else {
         return false;
     };

@@ -9,7 +9,24 @@ use crate::{BuildSpec, ConditionKey, LineDecode, SourceDomain, StatSlot, Unsuppo
 
 const SCALE: &str = "local_socketed_items_effect_+%";
 const AS_IF: &str = "local_item_benefit_socketable_as_if_";
+const SOUL_CORE_AS_WELL_PFX: &str = "local_soul_core_gain_benefits_from_";
+const SOUL_CORE_AS_WELL_SFX: &str = "_as_well";
+const NON_FOX_IDOLS: &str = "local_non_fox_idols_gain_additional_socketable_mods";
 const BONDED: &str = "ascendancy_shaman_gain_additional_socketable_mods";
+
+fn is_as_if(id: &str) -> Option<&str> {
+    id.strip_prefix(AS_IF)
+        .filter(|t| matches!(*t, "helmet" | "gloves" | "body_armour" | "boots" | "shield"))
+}
+
+fn is_soul_core_as_well(id: &str) -> Option<&str> {
+    id.strip_circumfix(SOUL_CORE_AS_WELL_PFX, SOUL_CORE_AS_WELL_SFX)
+        .filter(|t| matches!(*t, "helmet" | "gloves" | "boots" | "shield" | "sceptre"))
+}
+
+fn is_socket_category_mod(id: &str) -> bool {
+    is_as_if(id).is_some() || is_soul_core_as_well(id).is_some()
+}
 
 /// One set per equipped item. Ordinary rolls and Bonded grants share the same socket scaling.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -17,6 +34,10 @@ pub struct Augments {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     as_if: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    soul_core_as_well: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    idol_bonded: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     effects: BTreeMap<String, f64>,
 }
@@ -34,18 +55,31 @@ impl Augments {
         pack: &'a GamePack,
         class: u16,
         bonded: bool,
+        only_non_fox_idols: bool,
     ) -> Option<BTreeMap<&'a str, (f64, f64)>> {
         let mut totals = BTreeMap::new();
         let effect = |stat: &str| self.effects.get(stat).copied().unwrap_or_default();
         for name in &self.names {
+            if only_non_fox_idols && name == "Fox Idol" {
+                continue;
+            }
             let grants = pack.socket_grants.get(name)?;
+            if only_non_fox_idols && grants.iter().all(|g| g.kind != "Idol") {
+                continue;
+            }
             let mut matched = false;
             for g in grants.iter().filter(|g| {
-                g.category == "all"
-                    || self.as_if.as_ref().map_or_else(
-                        || g.classes.contains(&class),
-                        |s| s == &g.category || g.category == "armour",
-                    )
+                (!only_non_fox_idols || g.kind == "Idol")
+                    && (g.category == "all"
+                        || self.as_if.as_ref().map_or_else(
+                            || g.classes.contains(&class),
+                            |s| s == &g.category || g.category == "armour",
+                        )
+                        || g.kind == "SoulCore"
+                            && self
+                                .soul_core_as_well
+                                .as_deref()
+                                .is_some_and(|s| s == g.category || g.category == "armour"))
             }) {
                 matched = true;
                 let pct = effect(SCALE) + g.effect_stat.as_deref().map_or(0., effect);
@@ -75,6 +109,35 @@ impl Augments {
         Some(totals)
     }
 
+    /// Clears socket-category redirect lines on items with no socketed augments.
+    pub(crate) fn strip_empty_socket_mods(rows: &mut [(usize, LineDecode)]) {
+        let (mut seen_as_if, mut seen_sc) = (false, false);
+        let mut to_clear = Vec::new();
+        for (idx, (_, line)) in rows.iter().enumerate() {
+            let LineDecode::Resolved(c) = line else {
+                continue;
+            };
+            let [stat] = c.slots.as_slice() else { continue };
+            let id = stat.stat_id.as_str();
+            if is_as_if(id).is_some() {
+                if stat.value != 1. || std::mem::replace(&mut seen_as_if, true) {
+                    return;
+                }
+                to_clear.push(idx);
+            } else if is_soul_core_as_well(id).is_some() {
+                if stat.value != 1. || std::mem::replace(&mut seen_sc, true) {
+                    return;
+                }
+                to_clear.push(idx);
+            }
+        }
+        for idx in to_clear {
+            if let LineDecode::Resolved(c) = &mut rows[idx].1 {
+                c.slots.clear();
+            }
+        }
+    }
+
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
@@ -82,7 +145,7 @@ impl Augments {
         rune_lines: usize,
         class: u16,
         pack: &GamePack,
-    ) -> Option<Box<Self>> {
+    ) -> Result<Box<Self>, Vec<String>> {
         let end = rows.partition_point(|(line, _)| *line < rune_lines);
         let (runes, mods) = rows.split_at_mut(end);
         let mut consumed = Vec::new();
@@ -93,13 +156,20 @@ impl Augments {
             let [stat] = c.slots.as_slice() else { continue };
             let id = stat.stat_id.as_str();
             if let Some(target) = id.strip_prefix(AS_IF) {
-                if !matches!(
-                    target,
-                    "helmet" | "gloves" | "body_armour" | "boots" | "shield"
-                ) || stat.value != 1.
+                if is_as_if(id).is_none()
+                    || stat.value != 1.
                     || self.as_if.replace(target.to_owned()).is_some()
                 {
-                    return None;
+                    return Err(Vec::new());
+                }
+            } else if let Some(target) =
+                id.strip_circumfix(SOUL_CORE_AS_WELL_PFX, SOUL_CORE_AS_WELL_SFX)
+            {
+                if is_soul_core_as_well(id).is_none()
+                    || stat.value != 1.
+                    || self.soul_core_as_well.replace(target.to_owned()).is_some()
+                {
+                    return Err(Vec::new());
                 }
             } else if matches!(
                 id,
@@ -111,42 +181,90 @@ impl Augments {
             }
             consumed.push(&mut c.slots);
         }
+        let has_fox_idol = self.names.iter().any(|n| n == "Fox Idol");
         if consumed.is_empty() {
-            return Some(Box::new(self));
+            if has_fox_idol {
+                for (_, line) in runes {
+                    let LineDecode::Resolved(c) = line else {
+                        continue;
+                    };
+                    if matches!(c.slots.as_slice(), [s] if s.stat_id == NON_FOX_IDOLS && s.value == 1.)
+                    {
+                        self.idol_bonded = true;
+                        c.slots.clear();
+                    }
+                }
+            }
+            return Ok(Box::new(self));
         }
-        let mut expected = self.grants(pack, class, false)?;
+        let mut expected = self
+            .grants(pack, class, false, false)
+            .ok_or_else(Vec::new)?;
         let (mut raw, mut scaled) = (true, true);
+        let mut matched_runes = 0usize;
         let mut updates = Vec::new();
-        for (_, line) in runes {
+        let mut clear_fox = Vec::new();
+        for (idx, (_, line)) in runes.iter_mut().enumerate() {
             let LineDecode::Resolved(c) = line else {
-                return None;
+                return Err(Vec::new());
             };
             // A multi-stat description may omit implicit slots. Only scale displayed values.
             if c.slots.len() > 1 && c.template.matches('{').count() != c.slots.len() {
-                return None;
+                return Err(Vec::new());
+            }
+            if has_fox_idol
+                && matches!(c.slots.as_slice(), [s] if s.stat_id == NON_FOX_IDOLS && s.value == 1.)
+            {
+                let (base, _) = expected.get_mut(NON_FOX_IDOLS).ok_or_else(Vec::new)?;
+                if *base < 1. {
+                    return Err(Vec::new());
+                }
+                *base -= 1.;
+                if *base <= 0. {
+                    expected.remove(NON_FOX_IDOLS);
+                }
+                self.idol_bonded = true;
+                clear_fox.push(idx);
+                continue;
             }
             for s in &mut c.slots {
-                let (base, result) =
-                    expected.remove(crate::clipboard::canonical_stat(&s.stat_id))?;
+                let (base, result) = expected
+                    .remove(crate::clipboard::canonical_stat(&s.stat_id))
+                    .ok_or_else(Vec::new)?;
                 if c.template.contains('{') {
                     raw &= (s.value - base).abs() < 1e-7;
                     scaled &= (s.value - result).abs() < 1e-7;
                     updates.push((s, result));
                 } else if s.value != base || result != base {
-                    return None;
+                    return Err(Vec::new());
                 }
+                matched_runes += 1;
             }
         }
-        if !expected.is_empty() || updates.is_empty() || (!raw && !scaled) {
-            return None;
+        if self.idol_bonded {
+            expected.remove(NON_FOX_IDOLS);
+        }
+        // Only skip explicitly audited display/crafting-only hidden socket stats.
+        expected
+            .retain(|id, _| !id.starts_with("display_") && *id != "local_maximum_mods_allowed_+");
+        if !expected.is_empty() {
+            return Err(expected.into_keys().map(str::to_owned).collect());
+        }
+        if (matched_runes == 0 && clear_fox.is_empty()) || (!raw && !scaled) {
+            return Err(Vec::new());
         }
         for (s, value) in updates {
             s.value = value;
         }
+        for idx in clear_fox {
+            if let LineDecode::Resolved(c) = &mut runes[idx].1 {
+                c.slots.clear();
+            }
+        }
         for slots in consumed {
             slots.clear();
         }
-        Some(Box::new(self))
+        Ok(Box::new(self))
     }
 }
 
@@ -171,7 +289,7 @@ fn tattoo(pack: &GamePack, slot: &str, name: &str) -> Option<Vec<StatSlot>> {
         as_if: Some(category.into()),
         ..Augments::new(vec![name.into()])
     };
-    let stats = socket.grants(pack, 0, false)?;
+    let stats = socket.grants(pack, 0, false, false)?;
     if stats.is_empty()
         || stats
             .keys()
@@ -192,9 +310,9 @@ fn tattoo(pack: &GamePack, slot: &str, name: &str) -> Option<Vec<StatSlot>> {
 pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<UnsupportedEntry>) {
     use crate::ScenarioVar::{SocketedIdols, SocketedRunes};
     let mut unlock = |id| {
-        let enabled = strip_stat_sum(&mut build.packets, id) > 0.;
-        build.resolved_slots += usize::from(enabled);
-        enabled
+        let (sum, n) = strip_stat_sum(&mut build.packets, id);
+        build.resolved_slots += n;
+        sum > 0.
     };
     let unlocked_bonded = unlock(BONDED);
     if unlocked_bonded {
@@ -217,6 +335,36 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
             }
         }
     }
+    // Track items that have socketed augments so empty-socket items can cleanly
+    // discard socket-category redirect mods while socketed items remain fail-closed.
+    let socketed_items: std::collections::BTreeSet<_> = build
+        .packets
+        .iter()
+        .filter(|p| !p.instance_id.is_squire() && p.provenance.augments.is_some())
+        .map(|p| (p.domain.slot(), p.provenance.entity_id.clone()))
+        .collect();
+    build.packets.retain_mut(|p| {
+        if p.instance_id.is_squire()
+            || !matches!(
+                p.domain,
+                SourceDomain::Item { .. } | SourceDomain::Clipboard { .. }
+            )
+            || socketed_items.contains(&(p.domain.slot(), p.provenance.entity_id.clone()))
+        {
+            return true;
+        }
+        let had = !p.slots.is_empty();
+        p.slots.retain(|s| {
+            if is_socket_category_mod(&s.stat_id) && s.value == 1. {
+                build.resolved_slots += 1;
+                false
+            } else {
+                true
+            }
+        });
+        !had || !p.slots.is_empty()
+    });
+    let mut bonded_out = Vec::new();
     for p in &mut build.packets {
         let item = &p.provenance;
         let Some(sockets) = &item.augments else {
@@ -256,16 +404,67 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
                 _ => {}
             }
         }
-        if bonded {
-            match sockets.grants(pack, base.item_class, true) {
-                Some(stats) => p
-                    .slots
-                    .extend(stats.into_iter().map(|(id, (_, v))| global_slot(id, v))),
-                None => issues.log0(&p.instance_id.0, BONDED, "unknown_socket_grants"),
+        let mut bonded_pkts = Vec::new();
+        let mut emit_bonded = |p: &mut crate::SourcePacket, stats: BTreeMap<&str, (f64, f64)>| {
+            let slots: Vec<_> = stats
+                .into_iter()
+                .map(|(id, (_, v))| global_slot(id, v))
+                .collect();
+            if slots.is_empty() {
+                return;
+            }
+            // Keep socketed Bonded grants out of `mod_tags: None` native item packets so
+            // Affinity tag inference never mistakes augment stats for item modifiers.
+            if p.provenance.mod_tags.is_some() {
+                p.slots.extend(slots);
+            } else {
+                bonded_pkts.push(crate::SourcePacket {
+                    instance_id: crate::SourceInstanceId(format!("{}_bonded", p.instance_id.0)),
+                    domain: p.domain.clone(),
+                    slots,
+                    provenance: crate::Provenance {
+                        entity_id: p.provenance.entity_id.clone(),
+                        unique: p.provenance.unique,
+                        ring: p.provenance.ring,
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                });
+            }
+        };
+        let idol_bonded = sockets.idol_bonded;
+        let grants = if bonded {
+            Some((
+                BONDED,
+                sockets.grants(pack, base.item_class, true, false),
+                usize::from(idol_bonded),
+            ))
+        } else if idol_bonded {
+            Some((
+                NON_FOX_IDOLS,
+                sockets.grants(pack, base.item_class, true, true),
+                1,
+            ))
+        } else {
+            None
+        };
+        if let Some((missing_label, result, resolved)) = grants {
+            match result {
+                Some(stats) => {
+                    emit_bonded(p, stats);
+                    build.resolved_slots += resolved;
+                }
+                None => issues.log0(&p.instance_id.0, missing_label, "unknown_socket_grants"),
             }
         }
+        bonded_out.extend(bonded_pkts);
     }
+    build.packets.extend(bonded_out);
     for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
         build.scenario.vars.entry(var).or_insert(n);
     }
+    // Drop empty augment marker packets once grants and counts are applied.
+    build
+        .packets
+        .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
 }

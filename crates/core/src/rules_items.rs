@@ -337,6 +337,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_maximum_quality_+", K::Unmodeled, FLAT, TM::NONE),
         ("local_chance_to_bleed_on_hit_%", K::LocalBleedChance, PERCENT, TM::NONE),
         ("local_chance_to_bleed_on_hit_25%", K::LocalBleedChance, PERCENT, TM::NONE),
+        ("local_aura_grant_%_base_attack_damage_to_nearby_allies", K::LocalWeaponRallyPct, PERCENT, TM::NONE),
         ("local_chaos_penetration_%", K::Penetration, PERCENT, TM::CHAOS),
         ("local_elemental_penetration_%", K::Penetration, PERCENT, TM::ELEM),
         ("local_display_socketed_gems_attack_and_cast_speed_+%_final", K::Unmodeled, MORE, TM::NONE),
@@ -559,7 +560,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_number_of_essence_spirits_allowed", K::Unmodeled, FLAT, TM::MINION),
         ("local_non_unique_item_explicit_prefix_mod_magnitudes_+%", K::Unmodeled, INC, TM::NONE),
         ("local_rune_effect_+%", K::Unmodeled, INC, TM::NONE),
-        ("local_additional_charm_slots", K::Unmodeled, FLAT, TM::CHARM),
         ("base_all_ailment_duration_on_self_+%", K::SelfAilmentDuration, INC, TM::AILMENT),
         ("self_take_no_extra_damage_from_critical_strikes", K::Flag(F::NoExtraCritDamageTaken), FLAG, TM::NONE),
         ("you_count_as_low_life", K::Flag(F::AlwaysLowLife), FLAG, TM::NONE),
@@ -848,6 +848,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_attack_and_cast_speed_+%", K::Speed, INC, TM::MINION),
         ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION | TM::COMMAND),
         ("minion_resummon_speed_+%", K::RevivalSpeed, INC, TM::MINION),
+        ("minion_life_recovery_rate_+%", K::RecoveryRate, INC, TM::MINION | TM::LIFE),
         ("minion_skill_area_of_effect_+%", K::AreaOfEffect, INC, TM::MINION),
         ("minion_hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::MINION),
         ("minion_base_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT),
@@ -866,6 +867,8 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         types, mt(T::Minion, K::Damage, INC, TM::MINION | TM::COMMAND, vec![Tag::per_var(types, 1.)]))?;
     reg_tagged(reg, T::Minion, &[
         ("minion_resummon_speed_+%_if_all_active_minions_are_companions", K::RevivalSpeed, INC, TM::MINION, C::AllMinionsAreCompanions),
+        ("companions_in_presence_base_resist_all_elements_%", K::Resist, PERCENT, TM::COMPANION | TM::ELEM, C::CompanionInPresence),
+        ("companions_in_presence_base_chaos_damage_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::CHAOS, C::CompanionInPresence),
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
         .map(|key| modifier(T::Minion, key, MORE, TM::MINION, TM::NONE, ValueExpr::Const(20.), vec![])).into())?;
@@ -981,6 +984,9 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("base_spirit_per_socketed_idol", K::Spirit, FLAT, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
         ("reservation_efficiency_+%_of_skills_per_socketed_idol", K::ReservationEfficiency, INC, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
         ("resist_all_elements_%_per_socketed_rune", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::SocketedRunes, 1.)),
+        ("recover_%_maximum_mana_on_charm_use", K::CharmRecovery, FLAT, TM::MANA, percent(SR::MaxMana)),
+        ("you_gain_%_life_when_one_of_your_minions_is_revived", K::MinionReviveRecovery, FLAT, TM::LIFE, percent(SR::MaxLife)),
+        ("charm_effect_+%_per_empty_charm_slot", K::CharmUtility, INC, TM::CHARM, per(SR::EmptyCharmSlots, 1.)),
         ("maximum_life_+%_per_stackable_unique_jewel", K::Life, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
     ])?;
     reg_tagged(reg, T::Minion, &[
@@ -1094,11 +1100,13 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "map_reliquary_set",
         "local_maximum_prefixes_allowed_+",
         "local_maximum_suffixes_allowed_+",
+        "local_maximum_mods_allowed_+",
         "local_has_X_sockets",
         "local_level_requirement_override",
         "local_hand_wraps_player_level_to_use",
         "local_item_max_sockets_+",
         "local_charm_slots",
+        "local_additional_charm_slots",
         "local_item_can_be_instilled",
         "item_can_have_catalyst_quality_in_addition_to_base_quality",
         "local_can_have_additional_crafted_mods",
@@ -1108,6 +1116,11 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_unique_jewel_nearby_disconnected_passives_can_be_allocated",
         "local_jewel_variable_ring_radius_value",
         "ignore_attribute_requirements_for_gloves",
+        "can_equip_staff_with_focus",
+        "can_wield_2h_axe_sword_mace_in_one_hand",
+        "gem_requirements_can_be_satisfied_by_highest_attribute",
+        "ignore_strength_requirements_of_weapons_equipped_in_main_hand",
+        "local_intelligence_requirement_+",
         "phylactery_can_only_contain_non_unique_jewel",
         "cannot_use_non_normal_body_armour",
         "local_requirements_%_to_convert_to_intelligence",

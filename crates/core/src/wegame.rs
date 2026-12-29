@@ -713,7 +713,12 @@ pub fn import_wegame_json(
                     .then(|| format!("wg_item:{i}:{inv}:corrupted")),
                 ring,
                 charm,
-                augments: (!runes.is_empty()).then(|| Box::new(crate::Augments::new(runes))),
+                augments: (!runes.is_empty()).then(|| {
+                    (
+                        format!("wg_item:{i}:{inv}:augments"),
+                        Box::new(crate::Augments::new(runes)),
+                    )
+                }),
                 spirit: emit_spirit.then(|| (format!("wg_spirit:{i}:{inv}"), spirit)),
             },
         );

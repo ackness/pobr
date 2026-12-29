@@ -934,6 +934,29 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         ],
     )?;
     reg.register_single(
+        "keystone_2_companions",
+        vec![
+            modifier(
+                T::Player,
+                K::ReservationEfficiency,
+                MORE,
+                TM::COMPANION,
+                TM::NONE,
+                ValueExpr::Const(30.),
+                vec![],
+            ),
+            modifier(
+                T::Player,
+                K::ReservationEfficiency,
+                MORE,
+                TM::NONE,
+                TM::COMPANION,
+                ValueExpr::Const(-20.),
+                vec![],
+            ),
+        ],
+    )?;
+    reg.register_single(
         "keystone_oasis",
         vec![
             mflag(T::Player, F::CannotUseCharms, TM::NONE),

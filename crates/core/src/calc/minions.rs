@@ -19,6 +19,8 @@ pub struct MinionSpec {
     #[serde(skip)]
     pub commanded: bool,
     pub base_life: f64,
+    pub base_armour: f64,
+    pub base_evasion: f64,
     pub base_crit_pct: f64,
     pub base_elem_resist: f64,
     #[serde(skip)]
@@ -42,6 +44,8 @@ impl Default for MinionSpec {
             cooldown_ms: None,
             commanded: false,
             base_life: 0.0,
+            base_armour: 0.0,
+            base_evasion: 0.0,
             base_crit_pct: 5.0,
             base_elem_resist: 0.0,
             native_resists: [0; 4],
@@ -70,6 +74,8 @@ impl MinionSpec {
                 damage / base_aps
             },
             base_life: f64::from(level.ally_life.max(0)) * (f64::from(var.life_mult.max(0)) / 100.),
+            base_armour: f64::from(level.armour.max(0)),
+            base_evasion: f64::from(level.evasion.max(0)),
             native_resists: var.resists,
             base_aps,
             base_crit_pct: f64::from(var.attack_crit_bp) / 100.,
@@ -187,6 +193,32 @@ pub(crate) struct MinionSummary {
     pub rage_regen: f64,
 }
 
+pub(super) fn has_minion_duration(
+    build: &BuildSpec,
+    effects: &[(crate::SlotKind, u8, usize, crate::BoundEffect)],
+) -> bool {
+    build.minion.as_ref().is_some_and(|m| {
+        effects.iter().any(|(_, flags, _, bound)| {
+            matches!(
+                bound.op,
+                crate::rules::EffectOp::Mod {
+                    target,
+                    key: ModKey::SkillDuration,
+                    mode: crate::AggMode::Base,
+                    ..
+                } if target == TargetSel::Minion
+                    || (flags & (super::PKT_PLAYER | super::PKT_MINION) == super::PKT_MINION)
+                    || (!m.is_secondary
+                        && (flags & super::PKT_SKILL_SRC != 0)
+                        && bound
+                            .slot_values
+                            .iter()
+                            .any(|s| s.stat_id == "base_skill_effect_duration"))
+            )
+        })
+    })
+}
+
 pub(super) fn evaluate_minion(
     build: &BuildSpec,
     actors: &ActorInputs,
@@ -242,8 +274,8 @@ pub(super) fn evaluate_minion(
     };
     let movement = mv.mult(ModKey::MovementSpeed, actor | TagMask::MOVE);
     multiplier("movement_speed", movement * 100.);
-    let area_mult = mv.mult(ModKey::AreaOfEffect, base_ctx);
-    multiplier("area", area_mult * 100.);
+    multiplier("area", mv.mult(ModKey::AreaOfEffect, base_ctx) * 100.);
+    multiplier("damage_taken", mv.mult(ModKey::DamageTaken, actor) * 100.);
     for (name, kind) in [
         ("stun_buildup", TagMask::STUN),
         ("pin_buildup", TagMask::PIN),
@@ -262,6 +294,47 @@ pub(super) fn evaluate_minion(
     m.settle_infernal_legion(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
+    let ally_armour = if mv.receives_presence() {
+        build.ally_armour
+    } else {
+        0.
+    };
+    let minion_armour = mv
+        .eval(ModKey::Armour, actor, m.base_armour.max(0.) + ally_armour)
+        .max(0.);
+    let minion_evasion = mv
+        .eval(ModKey::Evasion, actor, m.base_evasion.max(0.))
+        .max(0.);
+    if minion_armour > 0. {
+        report.insert("minion_armour".into(), minion_armour);
+    }
+    if minion_evasion > 0. {
+        report.insert("minion_evasion".into(), minion_evasion);
+    }
+    let own_dur = mv.base(ModKey::SkillDuration, base_ctx);
+    let (base_dur, mut inc, mut more) = if m.is_secondary {
+        (own_dur, 0., 1.)
+    } else {
+        let pv = mv.for_target(TargetSel::Player);
+        let skill_ctx = super::build_skill_ctx(build, None);
+        (
+            own_dur.max(pv.base(ModKey::SkillDuration, skill_ctx)),
+            pv.inc(ModKey::SkillDuration, skill_ctx),
+            pv.more(ModKey::SkillDuration, skill_ctx),
+        )
+    };
+    if base_dur > 0. {
+        for e in mv.entries(ModKey::SkillDuration, base_ctx) {
+            let Some(v) = mv.entry_value(e) else { continue };
+            match e.mode {
+                crate::AggMode::Inc => inc += v,
+                crate::AggMode::More => more *= (1. + v / 100.).max(0.),
+                _ => {}
+            }
+        }
+        let mult = (1. + inc / 100.).max(0.) * more;
+        report.insert("minion_duration_seconds".into(), base_dur * mult);
+    }
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
     let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
         let n = actors.settled_squire_weapons.len() as f64;
@@ -385,7 +458,9 @@ pub(super) fn evaluate_minion(
         aps = 0.;
     }
     let regen = max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.;
-    let life_regen = mv.eval(ModKey::LifeRegen, actor, regen).max(0.);
+    let life_regen = (mv.eval(ModKey::LifeRegen, actor, regen).max(0.)
+        * mv.mult(ModKey::RecoveryRate, actor | TagMask::LIFE))
+    .max(0.);
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
     let rage_regen = mv.eval(ModKey::RageRegen, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
