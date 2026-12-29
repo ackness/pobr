@@ -68,7 +68,9 @@ pub(crate) fn count_corruption(build: &mut BuildSpec) {
         {
             *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
         }
-        !(p.slots.is_empty() && p.provenance.counts_corrupted_item)
+        !(p.slots.is_empty()
+            && p.provenance.counts_corrupted_item
+            && p.provenance.augments.is_none())
     });
 }
 
@@ -167,7 +169,7 @@ pub(crate) struct EquippedFinalize<'a> {
     pub corrupted_source: Option<String>,
     pub ring: Option<u8>,
     pub charm: Option<u8>,
-    pub augments: Option<Box<crate::Augments>>,
+    pub augments: Option<(String, Box<crate::Augments>)>,
     pub spirit: Option<(String, Vec<f64>)>,
 }
 
@@ -180,10 +182,25 @@ pub(crate) fn finalize_equipped(build: &mut BuildSpec, item: EquippedFinalize<'_
             .packets
             .push(spirit_packet(source, item.mod_slot, values, item.unique));
     }
-    if let Some(first) = build.packets.get_mut(item.start)
-        && let Some(augments) = item.augments
-    {
-        first.provenance.augments = Some(augments);
+    if let Some((source, augments)) = item.augments {
+        if let Some(first) = build.packets.get_mut(item.start) {
+            first.provenance.augments = Some(augments);
+        } else {
+            // Preserve augment provenance when normalization consumed every item line.
+            build.packets.push(SourcePacket {
+                instance_id: super::SourceInstanceId(source),
+                domain: SourceDomain::Item {
+                    slot: item.mod_slot,
+                    is_local_section: false,
+                },
+                slots: Vec::new(),
+                provenance: super::Provenance {
+                    augments: Some(augments),
+                    unique: item.unique,
+                    ..Default::default()
+                },
+            });
+        }
     }
     if let Some(marker_id) = item.corrupted_source {
         record_corruption(build, item.start, item.slot, item.ring, marker_id);

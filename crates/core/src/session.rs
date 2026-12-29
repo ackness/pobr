@@ -270,6 +270,16 @@ impl Session {
             {
                 equipment::count_corruption(build.to_mut());
             }
+            if build
+                .packets
+                .iter()
+                .any(|p| p.slots.is_empty() && p.provenance.augments.is_some())
+            {
+                build
+                    .to_mut()
+                    .packets
+                    .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
+            }
         }
         let skills = self.pack.as_deref().map_or_default(|pack| {
             resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra)

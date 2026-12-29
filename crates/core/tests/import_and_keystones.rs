@@ -5850,9 +5850,15 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
         "Witch",
         &[EMPTY_TREE, &gear_xml(&[("Body Armour", spl_bad_sock)])],
     )));
-    assert_reason(
-        &data.eval(spl_bad_imp.build, &[MaxEs]),
-        "unverified_socket_grants",
+    let spl_bad_r = data.eval(spl_bad_imp.build, &[MaxEs]);
+    assert_reason(&spl_bad_r, "unverified_socket_grants");
+    assert!(
+        spl_bad_r
+            .coverage_gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason == "unverified_socket_grants")
+            .all(|u| u.instance_id.0 == "import_item_1_augments")
     );
 
     // Atziri's Splendour with a pure no-`{` Soul Core (`Jiquani's Thesis` as though also Boots —
@@ -5895,8 +5901,14 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
         "unverified_socket_grants",
         "companions_gain_onslaught_when_you_parry",
     );
+    assert!(buckler_r.coverage_gate.unsupported.iter().any(|u| {
+        u.reason == "unverified_socket_grants"
+            && u.stat_id == "companions_gain_onslaught_when_you_parry"
+            && u.instance_id.0 == "import_item_1_augments"
+    }));
 
-    // 2x Fox Idol on a +60% socketed effect chest normalizes cleanly without error.
+    // 2x Fox Idol on a +60% socketed effect chest normalizes cleanly, preserves augment
+    // provenance even when every line is consumed, counts both Idols, and applies Shaman Bonded.
     let double_fox = "Rarity: RARE\nTwin Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n60% increased effect of Socketed Augment Items";
     let df_imp = data.code(&encode_pob_xml(&build_xml(
         90,
@@ -5908,7 +5920,51 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
         "{:?}",
         df_imp.build.import_unsupported
     );
-    checked(data.eval(df_imp.build, &[MaxEs]));
+    assert!(
+        df_imp
+            .build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some())
+    );
+    let df_no_pack = Session::open(df_imp.build.clone()).unwrap().eval(&[MaxEs]);
+    assert!(
+        !df_no_pack
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "empty_packet"),
+        "{:?}",
+        df_no_pack.coverage_gate.unsupported
+    );
+    let mut df_spirit = df_imp.build.clone();
+    add_stat(
+        &mut df_spirit,
+        "idol_spirit",
+        "base_spirit_per_socketed_idol",
+        10.,
+    );
+    let df_spirit_r = checked(data.eval(df_spirit, &[Spirit, MaxEs]));
+    approx(df_spirit_r.metrics[&Spirit], 20.);
+    let mut df_arc = df_imp.build.clone();
+    df_arc.skill_level = Some(level_20("ArcPlayer"));
+    let df_non_shaman = checked(data.eval(df_arc.clone(), &[MainHandAvgHit]));
+    let mut df_shaman = df_arc.clone();
+    add_stat(
+        &mut df_shaman,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let df_shaman_r = checked(data.eval(df_shaman, &[MainHandAvgHit]));
+    assert_eq!(
+        df_shaman_r.coverage_gate.modeled_slots,
+        df_non_shaman.coverage_gate.modeled_slots + 2
+    );
+    let mut df_q16 = df_arc;
+    df_q16.skill_quality = 16;
+    let q16_hit = checked(data.eval(df_q16, &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    approx(df_shaman_r.metrics[&MainHandAvgHit], q16_hit);
 
     // Shaman (Bonded) + Fox Idol + Idol with combat Bonded (`Serpent Idol` -> +5% Chaos Res Bonded):
     // Bonded is NOT doubled and modeled_slots counts Fox Idol.

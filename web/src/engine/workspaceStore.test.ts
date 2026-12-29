@@ -61,6 +61,20 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     },
   };
   expect((await withStage(older))?.builds[0].stages[1]).toEqual(older);
+  const withAugments = {
+    ...other,
+    build: {
+      ...other.build,
+      packets: [{
+        ...packet,
+        provenance: {
+          entity_id: "p",
+          augments: { names: ["Fox Idol"], soul_core_as_well: "gloves", idol_bonded: true },
+        },
+      }],
+    },
+  };
+  expect((await withStage(withAugments))?.builds[0].stages[1]).toEqual(withAugments);
   const withBuild = (fields: object) => ({ ...other, build: { ...other.build, ...fields } });
   const withGem = (fields: object) => ({ ...other, skillGroups: [{ ...group, gems: [{ ...gem, ...fields }] }] });
   const withItem = (fields: object) => ({ ...other, vaultItems: [{ ...item, ...fields }] });
@@ -78,7 +92,13 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { flask_unique: { Flask: 0 } }, { flask_unique: { Flask: "false" } },
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
-      ...[{ reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] }, { augments: { names: [1] } }].map(withProvenance),
+      ...[
+        { reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] },
+        { augments: { names: [1] } },
+        { augments: { names: ["Fox Idol"], soul_core_as_well: 1 } },
+        { augments: { names: ["Fox Idol"], idol_bonded: "true" } },
+        { augments: { names: ["Fox Idol"], idol_bonded: null } },
+      ].map(withProvenance),
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },

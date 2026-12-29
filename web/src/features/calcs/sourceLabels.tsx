@@ -16,6 +16,7 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   missing_mote_limit: ["Missing Essence of Virtue", "缺少美德壁垒的升华来源", "缺少高尚禦盾的昇華來源"],
   orphan_socket_grants: ["Augments have no equipped base", "增幅物缺少已装备的底材", "增幅物缺少已裝備的基底"],
   unknown_socket_grants: ["Cannot verify socket bonuses", "无法确认插槽加成", "無法確認插槽加成"],
+  unverified_socket_grants: ["Cannot verify socketed augment bonuses", "无法验证插槽增幅物加成", "無法驗證插槽增幅物加成"],
   missing_flask_source: ["Required flask missing", "缺少对应药剂", "缺少對應藥劑"],
   missing_flask_rarity: ["Life Flask rarity is unknown", "缺少生命药剂的稀有度", "缺少生命藥劑的稀有度"],
   conflicting_flask_rarity: ["Conflicting Life Flask rarities", "生命药剂稀有度信息冲突", "生命藥劑稀有度資訊衝突"],

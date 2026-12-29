@@ -251,7 +251,13 @@ export interface SourceDomain {
 
 export interface SourceProvenance {
   counts_corrupted_item?: boolean;
-  augments?: { names: string[]; as_if?: string; effects?: Record<string, number> };
+  augments?: {
+    names: string[];
+    as_if?: string;
+    soul_core_as_well?: string;
+    idol_bonded?: boolean;
+    effects?: Record<string, number>;
+  };
   charm?: { slot: number; quality: number; unique?: boolean };
   ring?: number;
   rolls?: number[];

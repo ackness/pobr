@@ -157,6 +157,7 @@ function validPacket(p: SourcePacket) {
   const source = p.provenance;
   const augments = source?.augments;
   if (augments != null && (!strings(augments.names) || !optionalText(augments.as_if) ||
+      !optionalText(augments.soul_core_as_well) || !optionalBoolean(augments.idol_bonded) ||
       !optionalMap(augments.effects, Number.isFinite))) return false;
   const charm = source?.charm;
   if (charm != null && (!Number.isInteger(charm.slot) || charm.slot < 1 || charm.slot > 6 ||

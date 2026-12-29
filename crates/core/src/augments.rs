@@ -426,4 +426,8 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
     for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
         build.scenario.vars.entry(var).or_insert(n);
     }
+    // Drop empty augment marker packets once grants and counts are applied.
+    build
+        .packets
+        .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
 }

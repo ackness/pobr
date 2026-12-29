@@ -359,7 +359,7 @@ pub(crate) fn import_build_xml(
                 corrupted_source: hdr.corrupted.then(|| format!("import_item_{id}_corrupted")),
                 ring: position.filter(|_| base_pat == "/Rings/"),
                 charm: position.filter(|_| slot == SlotKind::Charm),
-                augments,
+                augments: augments.map(|aug| (format!("import_item_{id}_augments"), aug)),
                 spirit: emit_spirit.then(|| (format!("import_item_{id}_spirit"), hdr.spirit)),
             },
         );
@@ -604,16 +604,14 @@ impl<'a> ItemDecodeSink<'a> {
                 match crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, pack) {
                     Ok(aug) => Some(aug),
                     Err(missing) => {
+                        let src = format!("{prefix}_augments");
                         if missing.is_empty() {
-                            self.unsupported.log0(
-                                prefix,
-                                "socket_grants",
-                                "unverified_socket_grants",
-                            );
+                            self.unsupported
+                                .log0(src, "socket_grants", "unverified_socket_grants");
                         } else {
                             for stat_id in missing {
                                 self.unsupported
-                                    .log0(prefix, stat_id, "unverified_socket_grants");
+                                    .log0(&src, stat_id, "unverified_socket_grants");
                             }
                         }
                         None
