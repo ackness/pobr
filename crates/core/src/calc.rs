@@ -2338,7 +2338,8 @@ fn stage4_rates(
     });
 
     let empowered_attack_ms = (snap.barrage_repeats > 0. && fixed.is_none() && combined_aps > 0.)
-        .then(|| 1000. / combined_aps);
+        .then_some(combined_aps)
+        .map(|aps| 1000. / aps);
     let cooldown = p.cooldown(
         skill_ctx | elements,
         build.skill_cooldown_ms,
