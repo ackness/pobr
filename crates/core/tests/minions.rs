@@ -685,9 +685,7 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
 
 #[test]
 fn codex_minion_and_pack_validation_regressions() {
-    use pobr_core::pack::{
-        GamePack, MonsterLevelRecord, MonsterVarietyRecord, PACK_SCHEMA_VERSION, PackMeta,
-    };
+    use pobr_core::{GamePack, MonsterLevelRecord, MonsterVarietyRecord};
 
     const SKELETON_ARCHER: &str =
         "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned";
@@ -748,19 +746,6 @@ fn codex_minion_and_pack_validation_regressions() {
     // Overflowing resists [i32::MAX, 1, 1, 0] rejected on JSON load AND never panics in-memory.
     const OVERFLOW: &str = "Metadata/Monsters/TestOverflow";
     let bad_pack = GamePack {
-        meta: PackMeta {
-            schema_version: PACK_SCHEMA_VERSION,
-            game_patch: "1.0.1.2.2".into(),
-            realm: "international".into(),
-            facts_sha256: "0".repeat(64),
-        },
-        stats: vec![],
-        mods: vec![],
-        csd: vec![],
-        skill_sets: vec![],
-        passives: vec![],
-        base_items: vec![],
-        skill_levels: vec![],
         monster_levels: vec![MonsterLevelRecord {
             level: 20,
             life: 1000,
@@ -785,21 +770,11 @@ fn codex_minion_and_pack_validation_regressions() {
             granted_effects: vec![],
         }],
         minion_level_scaling: vec![(20, 20)],
-        class_overrides: Default::default(),
-        socket_grants: Default::default(),
-        buff_templates: Default::default(),
-        legacies: Default::default(),
-        affinities: Default::default(),
-        jewel_slots: vec![],
-        jewel_radii: Default::default(),
-        constants: Default::default(),
-        gem_effects: Default::default(),
-        specific_gems: Default::default(),
-        passive_skills: Default::default(),
+        ..common::empty_pack()
     };
     let bad_json = serde_json::to_vec(&bad_pack).unwrap();
     assert!(
-        GamePack::from_json_slice(&bad_json).is_err(),
+        GamePack::from_json_slice(&bad_json).is_err_and(|e| e.contains(OVERFLOW)),
         "corrupt resists must be rejected at pack load time"
     );
 

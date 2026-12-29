@@ -184,10 +184,9 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
 
 #[test]
 fn wegame_rejects_bad_format_and_oversized_payloads() {
-    let Some((pack, zh, dec)) = DATA.as_ref() else {
-        return;
-    };
-    let import = |raw: &str| import_wegame_json(raw, pack, Some(zh), dec);
+    let pack = common::empty_pack();
+    let dec = ClipboardDecoder::default();
+    let import = |raw: &str| import_wegame_json(raw, &pack, None, &dec);
     let oversized = " ".repeat(pobr_core::wegame::MAX_WEGAME_BYTES + 1);
     assert!(import(&oversized).is_err_and(|e| e.contains("payload exceeds")));
     let too_many = vec!["x"; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];

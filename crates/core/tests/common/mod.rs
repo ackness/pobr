@@ -192,6 +192,38 @@ pub fn assert_values_eps<const N: usize>(
     report
 }
 
+pub fn empty_pack() -> GamePack {
+    GamePack {
+        meta: pobr_core::PackMeta {
+            schema_version: pobr_core::PACK_SCHEMA_VERSION,
+            game_patch: "test".into(),
+            realm: "international".into(),
+            facts_sha256: "0".repeat(64),
+        },
+        stats: vec![],
+        mods: vec![],
+        csd: vec![],
+        skill_sets: vec![],
+        passives: vec![],
+        base_items: vec![],
+        skill_levels: vec![],
+        monster_levels: vec![],
+        monster_varieties: vec![],
+        minion_level_scaling: vec![],
+        class_overrides: Default::default(),
+        socket_grants: Default::default(),
+        buff_templates: Default::default(),
+        legacies: Default::default(),
+        affinities: Default::default(),
+        jewel_slots: vec![],
+        jewel_radii: Default::default(),
+        constants: Default::default(),
+        gem_effects: Default::default(),
+        specific_gems: Default::default(),
+        passive_skills: Default::default(),
+    }
+}
+
 pub fn load_pack() -> Option<Arc<GamePack>> {
     static PACK: LazyLock<Option<Arc<GamePack>>> = LazyLock::new(|| {
         let path = std::env::var_os("POBR_NEXT_PACK")?;

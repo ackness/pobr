@@ -119,20 +119,12 @@ fn m1_full_domains_and_referential_integrity() {
         .expect("CrushingFearPlayer level 1");
     assert_eq!(cf.base_multiplier, Some(1000));
 
-    // v3 checks: quality stats, multi-StatSet levels, support type filters, monsters & minion scaling.
-    assert!(
-        pack.skill_sets.iter().any(|s| !s.quality_stats.is_empty()),
-        "expected v3 quality_stats"
-    );
-    assert!(
-        pack.skill_levels.iter().any(|s| s.set_index > 0),
-        "expected v3 additional stat-set skill_levels"
-    );
+    assert!(pack.skill_sets.iter().any(|s| !s.quality_stats.is_empty()));
+    assert!(pack.skill_levels.iter().any(|s| s.set_index > 0));
     assert!(
         pack.skill_sets
             .iter()
-            .any(|s| s.is_support && !s.allowed_skill_types.is_empty()),
-        "expected v3 support allowed_skill_types"
+            .any(|s| s.is_support && !s.allowed_skill_types.is_empty())
     );
     assert_eq!(pack.monster_levels.len(), 100);
     assert_eq!(pack.monster_level(82).unwrap().leech_resistance, [9316; 2]);
@@ -166,12 +158,11 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     }
 
     let decode_weapon = |decoder: &ClipboardDecoder, text, loc| {
-        decoder
+        let rows = decoder
             .decode_block(text, loc, SlotKind::WeaponMain)
-            .unwrap_or_else(|e| panic!("decode {loc:?} weapon: {e}"))
-            .into_iter()
-            .next()
-            .expect("missing weapon line")
+            .unwrap();
+        let [line] = rows.try_into().unwrap();
+        line
     };
     let resolved_slots = |line| match line {
         LineDecode::Resolved(c) => c.slots,
@@ -183,10 +174,7 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     let en_line = decode_weapon(&en_only, "20% increased Attack Speed", LocaleCode::En);
     let en_slots = resolved_slots(en_line);
     let tw_without_loc = decode_weapon(&en_only, TW_ATTACK_SPEED, LocaleCode::ZhTw);
-    assert!(
-        matches!(tw_without_loc, LineDecode::Unmatched { .. }),
-        "without LocalePack, zh-TW must not match"
-    );
+    assert_matches!(tw_without_loc, LineDecode::Unmatched { .. });
 
     // With LocalePacks attached, zh-TW/zh-CN decoding is driven by LocalePack.
     let with_loc = ClipboardDecoder::from_pack_with_locales(&pack, &[&tw, &cn]).expect("locales");
@@ -429,10 +417,9 @@ fn planner_v1_ids_hints_and_invalid_files() {
 #[test]
 fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
     let mut store = pobr_core::SessionStore::default();
-    let pack = input_bytes("POBR_NEXT_PACK");
     let tw = input_bytes("POBR_NEXT_LOCALE_TW");
     assert!(store.load_locale(&tw).is_err());
-    store.load_pack(&pack).unwrap();
+    store.load_pack(&input_bytes("POBR_NEXT_PACK")).unwrap();
     let id = store.open(BuildSpec::default()).unwrap();
     let original = store.get(id).unwrap().pack().unwrap().clone();
     store.load_locale(&tw).unwrap();
@@ -454,10 +441,12 @@ fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
             .load_locale(&serde_json::to_vec(&replacement).unwrap())
             .is_err()
     );
-    assert!(matches!(decode(&store), LineDecode::Resolved(_)));
+    assert_matches!(decode(&store), LineDecode::Resolved(_));
     store.load_locale(&valid).unwrap();
-    assert!(matches!(decode(&store), LineDecode::Unmatched { .. }));
-    store.load_pack(&pack).unwrap();
+    assert_matches!(decode(&store), LineDecode::Unmatched { .. });
+    store
+        .load_pack(&serde_json::to_vec(&common::empty_pack()).unwrap())
+        .unwrap();
     assert!(store.locale("zh-TW").is_none());
     assert!(std::sync::Arc::ptr_eq(
         &original,
