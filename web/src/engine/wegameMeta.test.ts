@@ -148,6 +148,7 @@ describe("WeGame & shortlink URL detection", () => {
     }
     expect(meta.jewelSocketItemIds[41263]).toBe("wg_jewel_1");
     const [first, second] = meta.vaultItems.slice(-2);
+    expect(first.diagnosticPrefix).toBe("wg_tree_jewel:41263:");
     expect(parseRawItemText(first.id, first.rawText).explicits).toEqual(["生命上限总降 16%"]);
     expect(second).toMatchObject({ baseName: "Ruby", explicits: ["+10 to Strength"] });
     expect(meta.activeWeaponSet).toBe(2);

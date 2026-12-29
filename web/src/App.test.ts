@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { act, createElement } from "react";
 import { ENEMY_TIER_SCENARIOS, WORKBENCH_ROUTES } from "./engine/BuildProvider";
 import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
+import { parseRawItemText } from "./engine/pobXmlMeta";
 import { createBlankBuild } from "./engine/presets";
 import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
 import { MESSAGES, formatMessage } from "./i18n";
@@ -19,7 +20,7 @@ const loadCalcs = () => act(async () => { await import("./features/calcs/CalcsPa
 
 // The SDK binds shortcuts to the document at import, and the catalog caches its first request.
 if (isMainThread) {
-  const scenarios = ["navigation and focus", "live stats and retry", "scenario links", "storage recovery"];
+  const scenarios = ["navigation and focus", "live stats and retry", "scenario links", "storage recovery", "tree jewels"];
   test.each(scenarios)("workbench: %s", async (scenario: string) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: scenario });
     expect(await once(worker, "exit")).toEqual([0]);
@@ -30,6 +31,7 @@ if (isMainThread) {
   const { localStorage, happyDOM } = dom;
   const en = MESSAGES.en;
   const recovery = workerData === "storage recovery";
+  const tree = workerData === "tree jewels";
   const withBuild = workerData === "live stats and retry";
   const links = workerData === "scenario links" ? [
     "missing_mana_pct", "missing_life_pct", "conflux_element", "nearby_enemies",
@@ -40,8 +42,17 @@ if (isMainThread) {
   ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
   let failure = false;
   localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
-  if (withBuild || recovery || links) {
+  if (withBuild || recovery || links || tree) {
     const stage = createBlankStage({ ...createBlankBuild(), skill_level: ["Test", 20] });
+    if (tree) {
+      stage.build.allocated_passives = [1, 2, 3];
+      stage.build.radius_jewel_grants = [[3, 840, true, "additional_strength", 10]];
+      stage.vaultItems = [
+        parseRawItemText("a", "Rarity: RARE\nStone Heart\nRuby\nImplicits: 0\n+10 to Strength"),
+        parseRawItemText("b", "Rarity: UNIQUE\nTest Jewel\nDiamond\nImplicits: 0\nGrants Test Affinity"),
+      ];
+      stage.jewelSocketItemIds = { 1: "a", 2: "b" };
+    }
     const build = { id: "a", name: "A", activeStageId: stage.id, stages: recovery ? [null, stage] : [stage] };
     localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({ activeId: build.id, builds: [build] }));
   }
@@ -57,6 +68,17 @@ if (isMainThread) {
   Object.assign(globalThis, {
     window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => {
+      if (tree && url === "/data/ui-catalog.json") return Response.json({
+        skills: [], classes: [], bases: [], minions: [],
+        passives: [1, 2, 3].map((id) => ({
+          id, key: String(id), name: "Socket", kind: "jewel_socket", x: (id - 2) * 1000, y: 0,
+        })),
+      });
+      if (tree && url === "/data/locale-en.json") return Response.json({
+        keywords: { AffinityModifier: { term: "Affinity", definition: "Test rule" } },
+        affinity_bonuses: [{ labels: ["Grants Test Affinity"], tag: "life", bonuses: ["+10 Life"] }],
+      });
+      if (tree && url === "/engine/api/plan") return Response.json({ mode: "paths", paths: { 2: [2] }, bridges: [] });
       if (url !== "/engine/api/eval") return new Response(null, { status: 404 });
       if (failure) return new Response("stopped", { status: 503 });
       return Response.json({
@@ -70,7 +92,7 @@ if (isMainThread) {
       });
     },
     ...Object.fromEntries([
-      "Node", "Element", "ShadowRoot", "MutationObserver", "ResizeObserver", "KeyboardEvent", "MouseEvent", "Event",
+      "Node", "NodeFilter", "Element", "DOMRect", "ShadowRoot", "MutationObserver", "ResizeObserver", "KeyboardEvent", "MouseEvent", "Event",
       "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout",
       ...Object.keys(dom).filter((key) => /^HTML\w*Element$/.test(key)),
     ].map((key) => [key, Reflect.get(dom, key)])),
@@ -125,7 +147,60 @@ if (isMainThread) {
   const expectExpanded = (expanded: boolean) => expect(toggle.getAttribute("aria-expanded")).toBe(String(expanded));
   expectExpanded(false);
   if (links || withBuild) await settle();
-  if (recovery) {
+  if (tree) {
+    await settle("#/tree");
+    await act(async () => { await import("./features/tree/TreePanel"); });
+    await settle();
+    const canvas = find<HTMLCanvasElement>("main canvas");
+    const pointer = (kind: string) => act(async () => {
+      const event = new window.PointerEvent(kind, { bubbles: true, isPrimary: true, button: 0, pointerId: 1 });
+      // The middle socket is at the center of the unmeasured canvas.
+      Object.defineProperties(event, { offsetX: { value: 480 }, offsetY: { value: 340 } });
+      canvas.dispatchEvent(event);
+    });
+    await pointer("pointermove");
+    expect(find(".poe2-item-card")?.textContent).toContain("Test Jewel");
+    expect(find(".poe2-item-card")?.textContent).toContain("Grants Test Affinity");
+    await pointer("pointerdown");
+    await pointer("pointerup");
+    await settle();
+    const card = () => find("main aside .poe2-item-card");
+    expect(card().textContent).toContain("Test Jewel");
+    expect(card().querySelector("button")?.textContent).toBe("Test Affinity");
+    const swap = `${en["tree.swapJewel"]} Stone Heart #1`;
+    const controls = agent.snapshot().filter((entry) => !entry.offPage && entry.component !== "closed");
+    for (const control of controls) expect(control.label).toBeTruthy();
+    const labels = controls.map((entry) => entry.label);
+    for (const label of [en["tree.tabJewels"], "Test Jewel", "Test Affinity", swap]) expect(labels).toContain(label);
+    const { task } = await act(async () => ({
+      task: agent.act({ steps: [{ ref: swap, action: "press" }] }),
+    }));
+    expect((await task).error).toBeUndefined();
+    await settle();
+    expect(card().textContent).toContain("Stone Heart");
+    expect(savedStage(0).jewelSocketItemIds).toEqual({ 1: "b", 2: "a" });
+    expect(savedStage(0).build.allocated_passives).toEqual([1, 2, 3]);
+    await clickMain("#3");
+    const sidebar = find("main aside");
+    expect(sidebar.textContent).toContain(en["tree.jewelMissingText"]);
+    await clickMain(en["items.remove"]);
+    expect(sidebar.textContent).toContain(en["tree.jewelEmpty"]);
+    expect(savedStage(0).build.radius_jewel_grants).toEqual([]);
+    const restored = `${en["plan.equip"]} Jewel #3`;
+    const equipBtn = [...queryAll<HTMLButtonElement>("main button")].find((b) => b.getAttribute("aria-label") === restored)!;
+    await click(equipBtn);
+    await settle();
+    expect(savedStage(0).build.radius_jewel_grants).toEqual([[3, 840, true, "additional_strength", 10]]);
+    // After Clear Tree, clicking an unallocated filled socket with a legal path allocates it.
+    await clickMain("Stone Heart");
+    await clickMain(en["tree.clearAll"]);
+    await settle();
+    expect(savedStage(0).build.allocated_passives).toEqual([]);
+    await pointer("pointerdown");
+    await pointer("pointerup");
+    await settle();
+    expect(savedStage(0).build.allocated_passives).toEqual([2]);
+  } else if (recovery) {
     function blockStorage(method: "getItem" | "setItem", error: DOMException) {
       let blocked = true;
       Object.defineProperty(localStorage, method, {

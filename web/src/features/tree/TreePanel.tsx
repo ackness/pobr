@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -25,12 +25,12 @@ import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta } from "../../engine/format";
 import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
-import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
+import { CanvasItemPreview, ItemPreview } from "../items/ItemPreview";
 import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { JewelCoverage } from "./JewelCoverage";
 import { TreeButton, TreeOptimizer, TreePaths, type TreePreview } from "./TreeOptimizer";
-import { JewelEditor } from "./JewelEditor";
+import { JewelEditor, useSocketedJewels } from "./JewelEditor";
 import {
   observeSize,
   TreeCanvas,
@@ -77,9 +77,9 @@ function readStoredTreeSideWidth(): number {
 export function TreePanel() {
   const { t } = useI18n();
   const {
-    build, catalog, evalReport, ascendancyName, setAscendancyName, setClassName,
+    build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
     localizePassive, localizeAscendancy, translateName, translateMod, displayPacks,
-    vaultItems, jewelSocketItemIds, weaponSetNodes, setPassiveNodes, setAttributeChoice,
+    weaponSetNodes, setPassiveNodes, setAttributeChoice, setJewelSocket,
     planTree, previewWhatIf, notify,
   } = useBuild();
 
@@ -122,6 +122,8 @@ export function TreePanel() {
   }, []);
 
   const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
+  const filledSockets = useSocketedJewels();
+  const hoveredJewel = hover?.node.kind === "jewel_socket" ? filledSockets.get(hover.node.id) : undefined;
   const selection = useMemo(() => {
     const attributes = ([
       ["str", "#ef7a68", "var(--color-str)"],
@@ -148,17 +150,18 @@ export function TreePanel() {
         attrNodes.set(id, attr.code);
       }
     }
+    for (const id of filledSockets.keys()) {
+      if (allocated.has(id)) continue;
+      const node = catalog?.passiveById.get(id);
+      if (node?.kind === "jewel_socket") sockets.push(node);
+    }
     return { rewards, attrNodes, attributes, attributeFor, sockets };
-  }, [allocated, catalog, build.passive_attribute_choices, t]);
+  }, [allocated, catalog, build.passive_attribute_choices, filledSockets, t]);
   const { rewards, attrNodes, attributes, attributeFor, sockets } = selection;
   const treeCount = allocated.size - rewards.length;
 
   const classes = catalog?.raw.classes ?? [];
-  const activeClass = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase()) ?? classes[0];
-  const asc = ascendancyName.toLowerCase();
-  const activeAsc = asc ? activeClass?.ascendancies.find((a) =>
-    a.name.toLowerCase() === asc || a.id.toLowerCase() === asc,
-  ) : undefined;
+  const activeClass = selectedClass ?? classes[0];
   const activeAscId = activeAsc?.id;
   const classOption = ({ name, id = name }: { name: string; id?: string }) => (
     <option key={id} value={name}>{localizeAscendancy(id, name)}</option>
@@ -194,7 +197,8 @@ export function TreePanel() {
       ? visibleNodes.find((n) => n.asc === activeAscId && n.kind === "ascendancy_start")?.id
       : undefined,
     weapon_sets: weaponSetNodes,
-  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes]);
+    protected_ids: [...filledSockets.keys()],
+  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes, filledSockets]);
 
   const loadPaths = useMemo(() => catalog
     ? (signal: AbortSignal) => planTree({ mode: "paths", scope }, signal)
@@ -243,32 +247,16 @@ export function TreePanel() {
     return () => window.clearTimeout(timer);
   }, [hoverRequest, previewHover]);
 
-  const filledSockets = useMemo(() => {
-    const vault = new Map(vaultItems.map((item) => [item.id, item]));
-    const filled = new Map<number, ParsedItemMeta | null>();
-    for (const [node, id] of Object.entries(jewelSocketItemIds)) {
-      const item = vault.get(id);
-      if (Number(node) > 0 && item) filled.set(Number(node), item);
-    }
-    // Even packets without display text protect a socket from refunds.
-    for (const [id, packets] of build.socketed_jewels ?? []) {
-      if (!packets.length || filled.has(id)) continue;
-      const raw = packets.find((p) => p.provenance?.raw_text)?.provenance?.raw_text;
-      filled.set(id, raw ? parseRawItemText(`jewel:${id}`, raw) : null);
-    }
-    return filled;
-  }, [vaultItems, jewelSocketItemIds, build.socketed_jewels]);
-
   const circles = useMemo(() => {
     const areas = new Map<number, JewelCircle>();
     for (const socket of sockets) {
       const item = filledSockets.get(socket.id);
-      if (!catalog || !item) continue;
+      if (!catalog || !item || !allocated.has(socket.id)) continue;
       const area = jewelCircle(socket, item.rawText, catalog.raw, displayPacks);
       if (area) areas.set(socket.id, area);
     }
     return areas;
-  }, [sockets, filledSockets, catalog, displayPacks]);
+  }, [sockets, filledSockets, allocated, catalog, displayPacks]);
 
   const [socketChoice, selectSocket] = useState(sockets[0]?.id);
   const socketId = (sockets.find((socket) => socket.id === socketChoice) ?? sockets[0])?.id;
@@ -293,23 +281,45 @@ export function TreePanel() {
     for (const id of removed) keep.delete(id);
     setPassiveNodes([...keep, ...added]);
   };
+  const jewelSection = useRef<HTMLDivElement>(null);
+  const attributeSection = useRef<HTMLDivElement>(null);
+  const refundNode = (id: number) => {
+    if (!graph) return;
+    if (graph.bridges.includes(id)) return notify(t("tree.bridge"), "warning");
+    applyNodes({ removed: [id] });
+  };
+  const selectedSocketPath = socketId == null ? null : pathFor(catalog?.passiveById.get(socketId));
   const selectNode = (node: UiPassiveNode) => {
+    if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
+    if (node.kind === "jewel_socket") {
+      if (!allocated.has(node.id)) {
+        const path = pathFor(node);
+        if (path?.length) return applyNodes({ added: path });
+        if (!filledSockets.has(node.id)) {
+          if (path) notify(t("tree.noPath"), "warning");
+          return;
+        }
+      }
+      setSidebarOpen(true);
+      setSidebarTab("attr");
+      setComparison(null);
+      selectSocket(node.id);
+      requestAnimationFrame(() => jewelSection.current?.scrollIntoView({ block: "start" }));
+      return;
+    }
     if (!allocated.has(node.id)) {
       const path = pathFor(node);
       if (!path) return;
       if (!path.length) return notify(t("tree.noPath"), "warning");
       return applyNodes({ added: path });
     }
-    if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
-    if (node.is_attr || node.kind === "jewel_socket") {
+    if (node.is_attr) {
       setSidebarOpen(true);
       setSidebarTab("attr");
-      if (node.kind === "jewel_socket") selectSocket(node.id);
+      requestAnimationFrame(() => attributeSection.current?.scrollIntoView({ block: "start" }));
       return;
     }
-    if (!graph) return;
-    if (graph.bridges.includes(node.id)) return notify(t("tree.bridge"), "warning");
-    applyNodes({ removed: [node.id] });
+    refundNode(node.id);
   };
 
   const hasWeapons = weaponSetNodes.some((nodes) => nodes.length);
@@ -322,7 +332,6 @@ export function TreePanel() {
         {catalog ? (
           <TreeCanvas
             visibleNodes={visibleNodes}
-            passiveById={catalog.passiveById}
             allocated={allocated}
             paths={graph?.paths}
             hover={hover}
@@ -446,7 +455,9 @@ export function TreePanel() {
           </div>
         </div>
 
-        {hover ? (
+        {hover && hoveredJewel ? (
+          <CanvasItemPreview key={hover.node.id} item={hoveredJewel} rect={hover.rect} />
+        ) : hover ? (
           <div
             className="surface-overlay pointer-events-none absolute z-20 w-72 max-w-[calc(100%-1rem)] max-h-[50%] overflow-hidden bg-surface-overlay/96 backdrop-blur p-3 outline outline-1 outline-primary/35 space-y-1.5"
             style={{
@@ -464,6 +475,9 @@ export function TreePanel() {
                 </Badge>
               ) : null}
             </div>
+            {hover.node.kind === "jewel_socket" && (allocated.has(hover.node.id) || hoveredJewel === null) ? (
+              <p className="text-xs text-muted">{t(hoveredJewel === null ? "tree.jewelMissingText" : "tree.jewelEmpty")}</p>
+            ) : null}
             {hover.node.stats?.length ? (
               <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-fg-subtle">
                 {hover.node.stats.slice(0, 6).map((stat) => (
@@ -641,7 +655,71 @@ export function TreePanel() {
 
               {sidebarTab === "attr" ? (
                 <div className="space-y-5">
-                  <div className="space-y-2.5">
+                  <div ref={jewelSection} className="space-y-3">
+                    <div className="text-xs font-semibold text-fg">
+                      {t("tree.jewelSelect")} ({sockets.length})
+                    </div>
+                    {socketId == null ? (
+                      <p className="text-xs text-muted">{t("passives.empty")}</p>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {sockets.map(({ id }) => {
+                            const item = filledSockets.get(id);
+                            return (
+                              <ItemPreview
+                                key={id}
+                                item={item ?? undefined}
+                                baseId={item?.baseTypeId}
+                                side="left"
+                                aria-pressed={socketId === id}
+                                onClick={() => focusSocket(id)}
+                                className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
+                              >
+                                {item ? translateName(item.title) : `#${id}`}
+                              </ItemPreview>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-xs font-medium text-fg-subtle">
+                          <span>{t("tree.jewelSocketTitle", { id: socketId })}</span>
+                          <div className="flex items-center gap-1">
+                            {!allocated.has(socketId) && selectedSocketPath?.length ? (
+                              <Button size="sm" variant="ghost" onClick={() => applyNodes({ added: selectedSocketPath })}>
+                                {t("passives.allocate")}
+                              </Button>
+                            ) : null}
+                            {jewel === undefined ? (
+                              <Button size="sm" variant="ghost" disabled={!graph} onClick={() => refundNode(socketId)}>
+                                {t("tree.mode.refund")}
+                              </Button>
+                            ) : (
+                              <Button size="sm" variant="ghost" onClick={() => setJewelSocket(socketId)}>
+                                {t("items.remove")}
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                        <JewelEditor
+                          key={socketId}
+                          socketId={socketId}
+                          jewel={jewel}
+                          draft={draft?.text ?? rawJewel}
+                          setDraft={(text) => setDraft({ socketId, rawJewel, text })}
+                        />
+                        {selectedCircle ? (
+                          <JewelCoverage
+                            circle={selectedCircle}
+                            allocated={allocated}
+                            comparison={comparison}
+                            onFocus={(area) => focusSocket(socketId, area)}
+                          />
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+
+                  <div ref={attributeSection} className="space-y-2.5 border-t border-border pt-4">
                     <div className="text-xs font-semibold text-fg">
                       {t("tree.attrSummary", { count: attrNodes.size })}
                     </div>
@@ -691,51 +769,6 @@ export function TreePanel() {
                         ))}
                       </div>
                     ) : null}
-                  </div>
-
-                  <div className="space-y-3 border-t border-border pt-4">
-                    <div className="text-xs font-semibold text-fg">
-                      {t("tree.jewelSelect")} ({sockets.length})
-                    </div>
-                    {socketId == null ? (
-                      <p className="text-xs text-muted">{t("passives.empty")}</p>
-                    ) : (
-                      <>
-                        <div className="flex flex-wrap gap-1.5">
-                          {sockets.map(({ id }) => {
-                            const item = filledSockets.get(id);
-                            return (
-                              <PlainButton
-                                key={id}
-                                aria-pressed={socketId === id}
-                                onClick={() => focusSocket(id)}
-                                className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
-                              >
-                                {item ? translateName(item.title) : `#${id}`}
-                              </PlainButton>
-                            );
-                          })}
-                        </div>
-                        <div className="text-xs font-medium text-fg-subtle">
-                          {t("tree.jewelSocketTitle", { id: socketId })}
-                        </div>
-                        {selectedCircle ? (
-                          <JewelCoverage
-                            circle={selectedCircle}
-                            allocated={allocated}
-                            comparison={comparison}
-                            onFocus={(area) => focusSocket(socketId, area)}
-                          />
-                        ) : null}
-                        <JewelEditor
-                          key={socketId}
-                          socketId={socketId}
-                          jewel={jewel}
-                          draft={draft?.text ?? rawJewel}
-                          setDraft={(text) => setDraft({ socketId, rawJewel, text })}
-                        />
-                      </>
-                    )}
                   </div>
                 </div>
               ) : null}

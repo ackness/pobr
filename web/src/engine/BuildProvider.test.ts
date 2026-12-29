@@ -76,7 +76,20 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
             { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
             { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
           ],
-          classes: [], passives: [], minions: [],
+          classes: [
+            { name: "Warrior", ascendancies: [{ id: "Warrior1", name: "Titan" }] },
+            { name: "Witch", ascendancies: [
+              { id: "Witch3", name: "Lich" },
+              { id: "Witch3b", name: "Abyssal Lich", variant: {
+                base: "Witch3", overrides: { 2: [12, { key: "alternate", name: "Life", stats: ["+10 Life"] }] },
+              } },
+            ] },
+          ],
+          passives: [
+            { id: 1, kind: "ascendancy_start", asc: "Witch3", x: 10, y: 1, out: [2] },
+            { id: 2, key: "base", name: "Mana", icon: "base", kind: "normal", asc: "Witch3", x: 3, y: 2, out: [1] },
+          ],
+          minions: [],
           bases: ["Helmet", "Boots"].map((id) => ({
             id, name: id, slot_group: id.toLowerCase(), drop_level: 1,
           })),
@@ -142,6 +155,174 @@ function workspaceTabs() {
   });
   return { ...app, open, restore, failNextSave };
 }
+
+test("ascendancy variants share positions and use the selected effects for previews, exports and undo", async () => {
+  await using app = createWorkbench({
+    exportBuildCode: async (doc) => JSON.stringify(doc.build.passive_variant_overrides),
+  });
+  const tabs = await app.render(null);
+  const reward: [number, number] = [22820, 59392];
+  await edit(tabs.a.replaceBuild, { ...createBlankBuild("Witch"), passive_variant_overrides: [reward] });
+  await edit(tabs.a.setAscendancyName, "Witch3b");
+  const nodes = tabs.a.catalog!.passiveById;
+  expect(nodes.get(1)).toMatchObject({ asc: "Witch3b", out: [2] });
+  expect(tabs.a.localizePassive(1)).toBe("Abyssal Lich");
+  expect(nodes.get(2)).toMatchObject({ asc: "Witch3b", key: "alternate", icon: "", stats: ["+10 Life"], x: 3, y: 2 });
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward, [2, 12]]);
+  await edit(tabs.a.setPassiveNodes, [2]);
+  expect(JSON.parse(await tabs.a.exportBuildCode())).toEqual([reward, [2, 12]]);
+  // Reimporting native effects must not apply a second copy.
+  await edit(tabs.a.replaceBuild, tabs.a.build);
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward, [2, 12]]);
+  await edit(tabs.a.setAscendancyName, "Lich");
+  expect(tabs.a.catalog!.passiveById.get(2)).toMatchObject({ asc: "Witch3", key: "base", icon: "base" });
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward, [2, 12]]);
+  await edit(tabs.a.setClassName, "Warrior");
+  expect(tabs.a.build.passive_variant_overrides).toEqual([reward]);
+});
+
+test("swapping imported jewels moves socket effects together in a single undo step", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  const packet = { instance_id: "one", domain: { kind: "item", slot: "jewel" }, slots: [] } as const;
+  await edit(tabs.a.setJewelSocket, 1, parseRawItemText("ruby", "Ruby"), { ...packet, slots: [] });
+  await edit(tabs.a.setJewelSocket, 2, parseRawItemText("diamond", "Diamond"), { ...packet, instance_id: "two", slots: [] });
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    allocated_passives: [1, 2, 3],
+    radius_jewel_grants: [[1, 840, true, "damage_+%", 5]],
+    socketed_jewel_anoints: [[2, [11]]],
+  });
+  const original = tabs.a.build;
+  await edit(tabs.a.swapJewelSockets, 1, 2);
+  expect(tabs.a.jewelSocketItemIds).toEqual({ 1: "diamond", 2: "ruby" });
+  expect(tabs.a.build.socketed_jewels?.map(([id, [p]]) => [id, p.instance_id])).toEqual([[2, "one"], [1, "two"]]);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([[1, [11]]]);
+  expect(tabs.a.build.allocated_passives).toEqual([1, 2, 3]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build).toEqual(original);
+  expect(tabs.a.jewelSocketItemIds).toEqual({ 1: "ruby", 2: "diamond" });
+  await edit(tabs.a.swapJewelSockets, 1, 3);
+  expect(tabs.a.jewelSocketItemIds).toEqual({ 2: "diamond", 3: "ruby" });
+  expect(tabs.a.build.radius_jewel_grants?.[0][0]).toBe(3);
+  await edit(tabs.a.setJewelSocket, 3);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([]);
+  const detached = tabs.a.vaultItems.find((v) => v.id === "ruby")!;
+  await edit(tabs.a.setJewelSocket, 2, detached);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
+  await edit(tabs.a.setJewelSocket, 3, tabs.a.vaultItems.find((v) => v.id === "diamond"));
+  expect(tabs.a.build.socketed_jewel_anoints).toEqual([[3, [11]]]);
+
+  // Removing an unbound radius-only jewel preserves its grants in a new vault entry.
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    radius_jewel_grants: [...(tabs.a.build.radius_jewel_grants ?? []), [4, 840, false, "max_life", 15]],
+  });
+  await edit(tabs.a.setJewelSocket, 4);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  const unbound = tabs.a.vaultItems.find((v) => v.title === "Jewel #4")!;
+  expect(unbound.rawText).toBe("");
+  expect(unbound.storedJewel?.grants).toEqual([[840, false, "max_life", 15]]);
+  await edit(tabs.a.setJewelSocket, 4, unbound);
+  expect(tabs.a.build.radius_jewel_grants).toContainEqual([4, 840, false, "max_life", 15]);
+});
+
+test("unresolved jewel lines affect coverage only while the jewel is equipped", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  const other = { instance_id: "other", stat_id: "test", reason: "unknown", value: 1 };
+  await edit(tabs.a.replaceBuild, { ...tabs.a.build, import_unsupported: [other] });
+  const ruby = parseRawItemText("ruby", "Ruby");
+  await edit(tabs.a.setJewelSocket, 1, ruby, {
+    instance_id: "ui_jewel:ruby", domain: { kind: "clipboard", slot: "jewel", locale: "en" },
+    provenance: { entity_id: "Ruby", origin: "authored" }, slots: [],
+  }, 2);
+  const issues = tabs.a.build.import_unsupported;
+  expect(issues?.[1]).toMatchObject({ instance_id: "ui_jewel:ruby", value: 2 });
+  await edit(tabs.a.setJewelSocket, 1);
+  expect(tabs.a.build.import_unsupported).toEqual([other]);
+  await edit(tabs.a.setJewelSocket, 2, tabs.a.vaultItems[0]);
+  expect(tabs.a.build.import_unsupported).toEqual(issues);
+
+  // WeGame jewels use socket-prefixed diagnostic IDs distinct from packet IDs and vault IDs.
+  const wgUnm1 = { instance_id: "wg_tree_jewel:10:unm:1", stat_id: "bad1", reason: "unmatched_item_line", value: 0 };
+  const wgUnm2 = { instance_id: "wg_tree_jewel:20:unm:2", stat_id: "bad2", reason: "unmatched_item_line", value: 0 };
+  const wg1 = { ...parseRawItemText("wg_jewel_1", "Rarity: RARE\nWgOne\nRuby"), diagnosticPrefix: "wg_tree_jewel:10:" };
+  const wg2 = { ...parseRawItemText("wg_jewel_2", "Rarity: RARE\nWgTwo\nEmerald"), diagnosticPrefix: "wg_tree_jewel:20:" };
+  await edit(tabs.a.setJewelSocket, 10, wg1, {
+    instance_id: "wg_tree_jewel:10:global", domain: { kind: "item", slot: "jewel" }, slots: [],
+  });
+  await edit(tabs.a.setJewelSocket, 20, wg2, {
+    instance_id: "wg_tree_jewel:20:global", domain: { kind: "item", slot: "jewel" }, slots: [],
+  });
+  // Make wg2 packetless while keeping its diagnostic to verify packetless WeGame removal.
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    socketed_jewels: (tabs.a.build.socketed_jewels ?? []).filter(([id]) => id !== 20),
+    import_unsupported: [other, wgUnm1, wgUnm2],
+  });
+  await edit(tabs.a.setJewelSocket, 10);
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2]);
+  await edit(tabs.a.setJewelSocket, 10, tabs.a.vaultItems.find((v) => v.id === "wg_jewel_1"));
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2, wgUnm1]);
+  // Swap both WeGame jewels and verify diagnostics still follow each jewel on detach/re-equip.
+  await edit(tabs.a.swapJewelSockets, 10, 20);
+  await edit(tabs.a.setJewelSocket, 20);
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2]);
+  await edit(tabs.a.setJewelSocket, 10);
+  expect(tabs.a.build.import_unsupported).toEqual([other]);
+  await edit(tabs.a.setJewelSocket, 10, tabs.a.vaultItems.find((v) => v.id === "wg_jewel_2"));
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2]);
+});
+
+test("jewel placement verification rejects invalid Sinister socket moves in either direction", async () => {
+  const sinisterId = 2;
+  const evalMock = mock(async (spec: BuildSpec) => {
+    const unsupported = [];
+    const active = new Set<number>();
+    for (const [gid, pkts] of spec.socketed_jewels ?? []) {
+      if (gid === sinisterId && pkts.some((p) => p.provenance?.unique !== false)) {
+        unsupported.push({ instance_id: `socket_jewel:${gid}`, stat_id: "jewel", value: 0, reason: "invalid_sinister_jewel" });
+      } else if (pkts.length) {
+        active.add(gid);
+      }
+    }
+    for (const [gid] of spec.radius_jewel_grants ?? []) {
+      if (gid === sinisterId && !active.has(gid)) {
+        unsupported.push({ instance_id: `radius_jewel:${gid}`, stat_id: "jewel", value: 0, reason: "invalid_sinister_jewel" });
+      }
+    }
+    return { ...evaluation(1), coverage_gate: { unsupported, ambiguous: [], modeled_slots: 0, no_combat_slots: 0 } };
+  });
+  await using app = createWorkbench({ eval: evalMock });
+  const tabs = await app.render(null);
+  const rare = parseRawItemText("rare", "Rarity: RARE\nRare Ruby\nRuby");
+  const unique = parseRawItemText("uniq", "Rarity: UNIQUE\nUnique Jewel\nDiamond");
+  const rarePkt = { instance_id: "r", domain: { kind: "item" as const, slot: "jewel" as const }, provenance: { entity_id: "Rare", origin: "authored" as const, unique: false }, slots: [] };
+  const uniquePkt = { instance_id: "u", domain: { kind: "item" as const, slot: "jewel" as const }, provenance: { entity_id: "Unique", origin: "authored" as const, unique: true }, slots: [] };
+  const vaultUnique = parseRawItemText("uniq2", "Rarity: UNIQUE\nVault Unique\nDiamond");
+  const vaultUniquePkt = { ...uniquePkt, instance_id: "u2" };
+  await edit(tabs.a.setJewelSocket, 1, unique, uniquePkt);
+  await edit(tabs.a.setJewelSocket, sinisterId, rare, rarePkt);
+  expect(await tabs.a.verifyJewelSwap(1, sinisterId)).toBe(false);
+  expect(await tabs.a.verifyJewelSwap(sinisterId, 1)).toBe(false);
+  expect(await tabs.a.verifyJewelEquip(sinisterId, vaultUnique, vaultUniquePkt)).toBe(false);
+  expect(await tabs.a.verifyJewelEquip(3, vaultUnique, vaultUniquePkt)).toBe(true);
+
+  // Recovered radius-only jewel is rejected in a Sinister socket and accepted in an ordinary socket.
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    radius_jewel_grants: [[4, 840, true, "additional_strength", 10]],
+  });
+  await edit(tabs.a.setJewelSocket, 4);
+  const radiusOnly = tabs.a.vaultItems.find((v) => v.title === "Jewel #4")!;
+  expect(await tabs.a.verifyJewelEquip(sinisterId, radiusOnly)).toBe(false);
+  expect(await tabs.a.verifyJewelEquip(3, radiusOnly)).toBe(true);
+});
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();
@@ -563,7 +744,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   if (isPob) expect(tabs.a.build.skill_set_index).toBe(1);
   for (const set of [2, 1] as const) await edit(tabs.a.switchWeaponSet, set);
   expect(tabs.a.build.import_unsupported).toEqual(imported.build.import_unsupported);
-  await edit(tabs.a.setJewelSocketPackets, 42, [], null);
+  await edit(tabs.a.setJewelSocket, 42);
   expect(tabs.a.build.radius_jewel_grants).toEqual([]);
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
   await edit(tabs.a.toggleActiveBuff, "Buff");

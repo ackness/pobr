@@ -679,6 +679,17 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
     reject(data.build(&unique), "invalid_sinister_jewel", 2.);
     let anoint = unique.replace("{tags:life}+1 to maximum Life", "Allocates Cooked");
     reject(data.build(&anoint), "invalid_sinister_jewel", 2.);
+    let mut radius_only = build.clone();
+    radius_only.allocated_passives.push(11184);
+    radius_only.socketed_jewels.retain(|(gid, _)| *gid != 11184);
+    radius_only.radius_jewel_grants.push((
+        11184,
+        u16::MAX,
+        false,
+        "base_maximum_life".into(),
+        100.,
+    ));
+    reject(radius_only, "invalid_sinister_jewel", 3.);
     let duplicate = data.build(&xml.replace("Jewel 62152", "Jewel 344"));
     reject(duplicate, "duplicate_jewel_socket", 0.);
     let repeated = xml.replace(&slot_xml("Jewel 62152", 2), &slot_xml("Jewel 2491", 1));

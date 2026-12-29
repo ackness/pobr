@@ -1,11 +1,17 @@
 import { useCallback, useRef } from "react";
 import type { Locale } from "../i18n/types";
+import {
+  equipPlacementProbe,
+  hasInvalidSinisterJewel,
+  replaceJewel,
+  swapJewels,
+  swapPlacementProbes,
+} from "./jewels";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
 import { findItemBase, fitsSlot, parseEquipmentText, sourceLineCount } from "./equipment";
 import { equipmentRolls, type ParsedItemMeta } from "./pobXmlMeta";
 import {
-  cloneBuildSpec,
   playerSlotFamily,
   replaceSlotItem,
   setHandWeaponQuality,
@@ -78,33 +84,35 @@ export function useEquipment(
     [updateStage],
   );
 
-  const setJewelSocketPackets = useCallback(
-    (nodeId: number, packets: SourcePacket[], vaultItemId?: string | null) => {
-      updateStage((stage) => {
-        const next = cloneBuildSpec(stage.build);
-        const list = (next.socketed_jewels ?? []).filter(([id]) => id !== nodeId);
-        if (packets.length > 0) list.push([nodeId, packets]);
-        next.socketed_jewels = list;
-        if (next.radius_jewel_grants)
-          next.radius_jewel_grants = next.radius_jewel_grants.filter(([id]) => id !== nodeId);
-        if (next.socketed_jewel_anoints)
-          next.socketed_jewel_anoints = next.socketed_jewel_anoints.filter(([id]) => id !== nodeId);
-        const nextSocketIds = { ...stage.jewelSocketItemIds };
-        if (packets.length === 0) {
-          delete nextSocketIds[nodeId];
-        } else if (vaultItemId) {
-          nextSocketIds[nodeId] = vaultItemId;
-        } else if (vaultItemId === null) {
-          delete nextSocketIds[nodeId];
-        }
-        return {
-          ...stage,
-          build: next,
-          jewelSocketItemIds: nextSocketIds,
-        };
-      });
-    },
+  const setJewelSocket = useCallback(
+    (node: number, item?: ParsedItemMeta, packet?: SourcePacket, omitted?: number) =>
+      updateStage((stage) => replaceJewel(stage, node, item, packet, omitted)),
     [updateStage],
+  );
+  const swapJewelSockets = useCallback(
+    (from: number, to: number) => updateStage((stage) => swapJewels(stage, from, to)),
+    [updateStage],
+  );
+  const checkJewelProbes = useCallback(
+    async (probes: Array<[BuildStageEntry["build"], number]>, signal?: AbortSignal) => {
+      for (const [spec, socket] of probes) {
+        const report = await adapter.eval(spec, ["max_life"], signal);
+        if (signal?.aborted) return false;
+        if (hasInvalidSinisterJewel(report, [socket])) return false;
+      }
+      return true;
+    },
+    [adapter],
+  );
+  const verifyJewelEquip = useCallback(
+    (node: number, item?: ParsedItemMeta, packet?: SourcePacket, omitted = 0, signal?: AbortSignal) =>
+      checkJewelProbes(equipPlacementProbe(activeStageRef.current, node, item, packet, omitted), signal),
+    [activeStageRef, checkJewelProbes],
+  );
+  const verifyJewelSwap = useCallback(
+    (from: number, to: number, signal?: AbortSignal) =>
+      checkJewelProbes(swapPlacementProbes(activeStageRef.current.build, from, to), signal),
+    [activeStageRef, checkJewelProbes],
   );
 
   const changeBase = useCallback(
@@ -261,7 +269,10 @@ export function useEquipment(
   return {
     upsertVaultItem,
     deleteVaultItem,
-    setJewelSocketPackets,
+    setJewelSocket,
+    swapJewelSockets,
+    verifyJewelEquip,
+    verifyJewelSwap,
     equipPaperSlotBase,
     removePaperSlotBase,
     applyDecodedSlotItem,

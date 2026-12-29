@@ -21,6 +21,7 @@ import { useEquipment } from "./useEquipment";
 import { useSkillGroups } from "./skillGroups";
 import { importStage } from "./importBuild";
 import { useBuildEdits } from "./buildEdits";
+import { withAscendancyEffects } from "./passiveGraph";
 export { isBuffLikeSkill, applySkillGroupToBuild } from "./skillGroups";
 export { ENEMY_TIERS, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 
@@ -63,10 +64,12 @@ function useBuildState(adapterOverride?: EngineAdapter) {
 
   const workspace = useWorkspace();
   const { activeBuild, activeStage, activeStageRef, updateStage, commitBuild } = workspace;
-  const build = activeStage.build;
   const importSummary = activeStage.importSummary ?? null;
   const slotItemTexts = useMemo(() => activeStage.slotItemTexts ?? {}, [activeStage.slotItemTexts]);
   const ascendancyName = activeStage.ascendancyName ?? importSummary?.ascendancy_name ?? "";
+  const names = useCatalog(locale, activeStage.build.class_name, ascendancyName);
+  const variant = names.activeAsc?.variant;
+  const build = useMemo(() => withAscendancyEffects(activeStage.build, variant), [activeStage.build, variant]);
   const notes = activeStage.notes ?? "";
   const skillGroups = useMemo(() => activeStage.skillGroups ?? [], [activeStage.skillGroups]);
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
@@ -84,7 +87,6 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const enemyTier = useMemo(() => detectEnemyTier(build.scenario), [build.scenario]);
   const stageKey = `${activeBuild.id}:${activeStage.id}`;
 
-  const names = useCatalog(locale, build.class_name);
   const { catalog, localizeBase, localizeAscendancy } = names;
   const { adapter, resetAnalysis, evaluation } = useEvaluation(
     build,
@@ -102,7 +104,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     localizeBase,
     locale,
   );
-  const edits = useBuildEdits(workspace, equipment.decodeItemText);
+  const edits = useBuildEdits(workspace, equipment.decodeItemText, variant);
   const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
   const setActiveRoute = useCallback((route: WorkbenchRoute) => {
     setRoute({ activeRoute: route, configField: null });
@@ -160,13 +162,13 @@ function useBuildState(adapterOverride?: EngineAdapter) {
 
   const exportBuildCode = useCallback(async () => {
     if (!adapter.exportBuildCode) throw new Error(t("library.wasmRequired"));
-    return adapter.exportBuildCode(buildDocument(activeStage, activeBuild.name));
-  }, [adapter, activeStage, activeBuild.name, t]);
+    return adapter.exportBuildCode(buildDocument({ ...activeStage, build }, activeBuild.name));
+  }, [adapter, activeStage, build, activeBuild.name, t]);
 
   const exportPlannerFile = useCallback(async () => {
     if (!adapter.exportPlannerFile) throw new Error(t("library.wasmRequired"));
-    return adapter.exportPlannerFile(buildDocument(activeStage, activeBuild.name));
-  }, [adapter, activeStage, activeBuild.name, t]);
+    return adapter.exportPlannerFile(buildDocument({ ...activeStage, build }, activeBuild.name));
+  }, [adapter, activeStage, build, activeBuild.name, t]);
 
   const importSeq = useRef(0);
   const importBuildCode = useCallback(

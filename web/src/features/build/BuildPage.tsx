@@ -46,7 +46,8 @@ export function BuildPage() {
     activeStageId,
     activeStageName,
     build,
-    ascendancyName,
+    activeClass,
+    activeAsc,
     setAscendancyName,
     notes,
     setNotes,
@@ -77,7 +78,6 @@ export function BuildPage() {
   const displayStageName = (name: string) =>
     name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
   const classes = catalog?.raw.classes ?? [];
-  const activeClass = classes.find((c) => c.name.toLowerCase() === build.class_name?.toLowerCase());
   const classOption = ({ name, id = name }: { name: string; id?: string }) => (
     <option key={id} value={name}>{localizeAscendancy(id, name)}</option>
   );
@@ -293,7 +293,7 @@ export function BuildPage() {
 
               <label className="flex flex-col gap-1.5 text-xs text-fg-subtle">
                 <span>{t("library.ascendancy")}</span>
-                <NativeSelect value={ascendancyName} onValueChange={setAscendancyName}>
+                <NativeSelect value={activeAsc?.name ?? ""} onValueChange={setAscendancyName}>
                   <option value="">{t("library.ascendancyNone")}</option>
                   {activeClass?.ascendancies.map(classOption)}
                 </NativeSelect>
