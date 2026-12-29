@@ -13,6 +13,12 @@ use crate::rules_items::{
 };
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
+    for (name, tag) in [("chill", TM::CHILL), ("shock", TM::SHOCK)] {
+        let limit = mflag(T::Player, F::DoubleAilmentLimit, tag);
+        let effect = m(T::Player, K::AilmentEffect, MORE, tag);
+        reg.register_single(format!("can_apply_additional_{name}"), vec![limit])?;
+        reg.register_single(format!("stormweaver_{name}_effect_+%_final"), vec![effect])?;
+    }
     // The green template grants maximum ES despite the legacy delay stat name.
     #[rustfmt::skip]
     let motes = [
@@ -125,6 +131,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("shield_evasion_rating_+%", K::SlotEvasionPct, PERCENT, TM::SHIELD),
         ("maximum_energy_shield_from_body_armour_+%", K::SlotEsPct, PERCENT, TM::BODY_ARMOUR),
         ("chill_effectiveness_on_self_+%", K::SelfAilmentEffect, INC, TM::CHILL),
+        ("elementalist_chill_maximum_magnitude_override", K::MaxAilmentMagnitude, OVERRIDE_PCT, TM::CHILL),
         ("ignite_effect_on_self_+%", K::SelfAilmentEffect, INC, TM::IGNITE),
         ("shocked_effect_on_self_+%", K::SelfAilmentEffect, INC, TM::SHOCK),
         ("self_elemental_status_duration_-%", K::SelfAilmentDuration, (M::Inc, U::NegatedPercent), TM::ELEM),

@@ -164,6 +164,22 @@ fn prohibitions_and_magnitude_follow_the_ailment_category() {
         ],
     );
     use pobr_core::TagMask as T;
+    // The limit describes possible overlap. A single hit neither stacks its own
+    // Shock nor changes its damage retroactively.
+    let storm = [
+        ("can_apply_additional_chill", 1.),
+        ("can_apply_additional_shock", 1.),
+        ("stormweaver_shock_effect_+%_final", -25.),
+        ("elementalist_chill_maximum_magnitude_override", 35.),
+    ];
+    let r = assert_values(
+        with_mods(b.clone(), "limits", &storm),
+        [(ShockEffect, 0.225), (MainHandAvgHit, 500.)],
+    );
+    approx(r.skill_use["max_shocks"], 2.);
+    approx(r.skill_use["max_chills"], 2.);
+    approx(r.skill_use["chill_effect_mult"], 150.);
+    approx(r.skill_use["max_chill_magnitude_pct"], 35.);
     let scaled = [
         ("active_skill_damaging_ailment_effect_+%_final", -50.),
         ("active_skill_shock_duration_+%_final", 25.),

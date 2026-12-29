@@ -340,7 +340,9 @@ For reflection, **Poisons on you** is an observed count. The per-application est
 
 Bleeding on monsters lasts eight seconds by default and deals 30% of the physical hit per second before mitigation. The estimate uses one landed hit and its chance to inflict Bleeding. Check **Enemy moving** or **Bleed aggravated** to double it. The two conditions do not stack. An on-hit chance to aggravate an older bleed is separate from the chance to aggravate a new bleed on application.
 
-Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. Shock chance, Chill magnitude and buildup use damage after enemy mitigation. The breakdown shows the damage contributing to Freeze and Chill separately, including the selected minion’s hit. A poison cloud that simulates a hit solely for Poison cannot trigger other on-hit effects. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the observed percentage.
+Pin, Electrocution, Heavy Stun and Freeze share Immobilisation buildup. Shock chance, Chill magnitude and buildup use damage after enemy mitigation. The breakdown shows the damage contributing to Freeze and Chill separately, including the selected minion’s hit. A poison cloud that simulates a hit solely for Poison cannot trigger other on-hit effects.
+
+The limits on simultaneous Chills and Shocks describe what you can inflict. Magnitude is shown per ailment. Set **Enemy shocked** and **Enemy electrocuted** separately. Leave the shock magnitude blank for the base 20% or enter the total observed percentage. The calculator does not assume the target is already at your limit.
 
 Each damage type contributes once per ailment, even if several modifiers allow it. Excluding Lightning damage from Shock chance still lets eligible Physical damage count. A skill that cannot Shock blocks every source. Extra damage types that contribute to Bleeding or Poison increase its magnitude without granting a chance to inflict it.
 

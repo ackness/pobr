@@ -342,6 +342,18 @@ pub(super) fn compute_ailments_dot(
     let cannot_ignite = blocked(ign_ctx) || prohibited(DamageType::Fire);
     let cannot_bleed = !build.can_hit() || blocked(bld_ctx) || prohibited(DamageType::Physical);
     let cannot_shock = blocked(shk_ctx);
+    // A higher limit does not establish how many of our ailments are on the target.
+    let chill_ctx = skill_ctx | TagMask::CHILL.ailment_ctx();
+    for (tags, key) in [(shk_ctx, "max_shocks"), (chill_ctx, "max_chills")] {
+        if !blocked(tags) && p.flag(FlagId::DoubleAilmentLimit, tags) {
+            report.insert(key.into(), 2.);
+        }
+    }
+    if !blocked(chill_ctx)
+        && let Some(cap) = p.agg(ModKey::MaxAilmentMagnitude, chill_ctx).3
+    {
+        report.insert("max_chill_magnitude_pct".into(), cap);
+    }
     // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
     if build.can_hit() {
         let age = snap.var(ScenarioVar::EnemyBleedAge);

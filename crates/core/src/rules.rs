@@ -854,6 +854,7 @@ pub enum FlagId {
     ManaRegenAlsoWard,
     LifeFlaskRecoversEs,
     CannotBuild,
+    DoubleAilmentLimit,
     Contributes,
     CannotContribute,
     CannotLeech,
@@ -1201,6 +1202,7 @@ pub enum ModKey {
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,
+    MaxAilmentMagnitude,
     AilmentDuration,
     AilmentFaster,
     PoisonStackLimit,
@@ -1281,6 +1283,7 @@ impl ModKey {
                         | Self::MaxBlock
                         | Self::MaxEvade
                         | Self::MaxPhysDamageReduction
+                        | Self::MaxAilmentMagnitude
                         | Self::ArmourDefendPct
                 ))
             || (matches!(self, Self::BuffEffect)
