@@ -91,19 +91,15 @@ impl CompanionPack {
                 .into_iter()
                 .any(|d| (actor_ctx | TagMask::damage_ctx(d)).matches(req, exc)),
             (K::Resist, AggMode::Base | AggMode::Inc | AggMode::More)
-            | (K::MaxResist, AggMode::Base) => [
-                TagMask::FIRE,
-                TagMask::COLD,
-                TagMask::LIGHTNING,
-                TagMask::CHAOS,
-            ]
-            .into_iter()
-            .any(|kind| (ctx | TagMask::ELEM | kind).matches(req, exc)),
+            | (K::MaxResist, AggMode::Base) => DamageType::ALL[1..]
+                .iter()
+                .any(|&d| (Self::ACTOR | TagMask::damage_ctx(d)).matches(req, exc)),
             (K::LifeRegen | K::LifeRegenPct, AggMode::Base | AggMode::Inc | AggMode::More) => {
-                (ctx | TagMask::LIFE).matches(req, exc)
+                Self::ACTOR.matches(req, exc)
             }
             (K::RecoveryRate, AggMode::Inc | AggMode::More) => {
-                req.matches(TagMask::LIFE, TagMask::NONE) && (ctx | TagMask::LIFE).matches(req, exc)
+                req.matches(TagMask::LIFE, TagMask::NONE)
+                    && (Self::ACTOR | TagMask::LIFE).matches(req, exc)
             }
             (K::OnHitChance, AggMode::Base) => [
                 TagMask::WITHER,

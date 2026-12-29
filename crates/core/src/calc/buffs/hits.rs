@@ -557,6 +557,23 @@ fn report_settled_buff_hit(
     if affects(K::Buildup, T::FREEZE) || affects(K::Flag(crate::FlagId::CannotBuild), T::FREEZE) {
         row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
     }
+    let swapped_source = |kind: T| match kind {
+        T::BLEED
+            if hands
+                .iter()
+                .any(|h| p.flag(crate::FlagId::BleedBecomesPoison, h.ctx)) =>
+        {
+            Some(T::POISON)
+        }
+        T::POISON
+            if hands
+                .iter()
+                .any(|h| p.flag(crate::FlagId::PoisonBecomesBleed, h.ctx)) =>
+        {
+            Some(T::BLEED)
+        }
+        _ => None,
+    };
     for (name, kind) in [
         ("ignite", T::IGNITE),
         ("shock", T::SHOCK),
@@ -564,7 +581,9 @@ fn report_settled_buff_hit(
         ("poison", T::POISON),
     ] {
         let kind_ctx = kind.ailment_ctx();
-        if !affects(K::AilmentChance, kind_ctx) {
+        let affected = affects(K::AilmentChance, kind_ctx)
+            || swapped_source(kind).is_some_and(|src| affects(K::AilmentChance, src.ailment_ctx()));
+        if !affected {
             continue;
         }
         if has_explicit_ailment_base(p, own, tags, kind, hands) {

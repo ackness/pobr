@@ -4404,7 +4404,7 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
             1.0,
         ),
         ("armour_+_per_1_spirit", 10.0),
-        ("local_spirit", 50.0),
+        ("base_spirit", 50.0),
         (
             "hits_ignore_enemy_monster_physical_damage_reduction_%_chance",
             50.0,
@@ -4603,15 +4603,12 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
         ("charm_duration_+%", 30.0),
     ];
     add_passives(&mut b, "charm", &charm_mods);
-    b.packets.push(item_pkt(
-        "amount",
-        SlotKind::Flask,
-        &[
-            ("local_flask_life_to_recover_+%", 20.0, true),
-            ("local_flask_life_to_recover_+%_final", 25.0, true),
-            ("local_flask_mana_to_recover_+%", 15.0, true),
-        ],
-    ));
+    let global_amount = [
+        ("flask_life_to_recover_+%", 20.0),
+        ("unique_body_armour_life_flask_life_recovery_+%_final", 25.0),
+        ("flask_mana_to_recover_+%", 15.0),
+    ];
+    add_passives(&mut b, "amount", &global_amount);
     let r = eval_build(b, &metrics);
     assert_unsupported_stats(&r, &unsupported);
     for (id, packet, _) in cases {
@@ -9049,6 +9046,18 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
     let r_wd_plague = checked(run(wd_fire_only));
     approx(r_wd_plague.buff_stats[wd_hit]["poison_chance_pct"], 60.);
     approx(r_wd_plague.buff_stats[wd_hit]["bleed_chance_pct"], 0.);
+
+    let mut wd_swapped = wd_sword.clone();
+    link_buff(&mut wd_swapped, wd, "SupportBleedPlayerThree");
+    add_stat(
+        &mut wd_swapped,
+        "poison_from_bleed",
+        "base_poison_chance_is_bleed_chance_instead",
+        1.,
+    );
+    let r_wd_swapped = checked(run(wd_swapped));
+    approx(r_wd_swapped.buff_stats[wd_hit]["bleed_chance_pct"], 100.);
+    approx(r_wd_swapped.buff_stats[wd_hit]["poison_chance_pct"], 100.);
 
     let mut wd_blocked = wd_sword;
     link_buff(&mut wd_blocked, wd, "SupportBleedPlayerThree");

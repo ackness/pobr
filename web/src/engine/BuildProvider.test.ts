@@ -963,7 +963,8 @@ test("optional scenario values keep an explicit zero until cleared", async () =>
   await using app = createWorkbench();
   const tabs = await app.render(null);
   const keys = [
-    "seconds_since_enemy_hit_you", "missing_mana_pct", "reserved_nightguard",
+    "seconds_since_enemy_hit_you", "seconds_since_supported_crit",
+    "missing_mana_pct", "missing_energy_shield_pct", "reserved_nightguard",
     "persistent_minion_types_in_presence", "nearby_secondary_enemies", "nearby_enemies", "rage",
   ];
   for (const value of [0, undefined]) {

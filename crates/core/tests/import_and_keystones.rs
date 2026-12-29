@@ -5530,13 +5530,16 @@ fn track1c_charms_blood_of_the_warrior_and_ambrosia() {
 
     // 1. Magnum Opus empty charm slots, charm charge retention, and mana recovery on charm use.
     let charm_id = "Metadata/Items/Flasks/FourCharm1";
+    let belt_id = "Metadata/Items/Belts/FourBelt1";
     let mut charm_b = BuildSpec {
         base_mana: 1000.,
         equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
         packets: vec![
-            item_pkt(
+            entity_item_pkt(
                 "belt",
                 SlotKind::Jewellery,
+                belt_id,
+                false,
                 &[("local_charm_slots", 2., true)],
             ),
             passive_pkt(
@@ -5565,8 +5568,7 @@ fn track1c_charms_blood_of_the_warrior_and_ambrosia() {
     let blocked = checked(data.eval(charm_b, &[CharmUtilityMult]));
     assert!(!blocked.skill_use.contains_key("mana_on_charm_use"));
 
-    // Belt with local_charm_slots: 1 + local_additional_charm_slots: 2 (and non-belt ignored).
-    let belt_id = "Metadata/Items/Belts/FourBelt1";
+    // Belt with local_charm_slots: 1 + local_additional_charm_slots: 2 (non-belt rejected).
     let charm_belt = BuildSpec {
         equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
         packets: vec![
@@ -5591,8 +5593,9 @@ fn track1c_charms_blood_of_the_warrior_and_ambrosia() {
         ],
         ..Default::default()
     };
-    let cb_r = checked(data.eval(charm_belt, &[CharmUtilityMult]));
-    // Belt contributes 1 + 2 = 3 charm slots (Ring's 3 ignored); 3 - 1 equipped = 2 empty -> 300%.
+    let cb_r = data.eval(charm_belt, &[CharmUtilityMult]);
+    // Belt contributes 1 + 2 = 3 charm slots (Ring's 3 rejected); 3 - 1 equipped = 2 empty -> 300%.
+    assert_rejected_stat(&cb_r, "unmapped_stat_id", "local_additional_charm_slots");
     approx(cb_r.metrics[&CharmUtilityMult], 300.);
 
     // Web custom belt (`entity_id == "belt"`) is also recognized for EmptyCharmSlots.
