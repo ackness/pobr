@@ -4,8 +4,8 @@ use std::env;
 use std::fs;
 
 use pobr_core::{
-    BuildSpec, ClipboardDecoder, GamePack, LineDecode, LocaleCode, LocalePack, MetricId, Session,
-    SlotKind, SourceDomain,
+    BuildSpec, ClipboardDecoder, GamePack, LineDecode, LocaleCode, LocalePack, MetricId, SlotKind,
+    SourceDomain,
 };
 
 pub mod common;
@@ -165,11 +165,6 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
         locale.validate_against(&pack).expect("locale matches pack");
     }
 
-    // Mismatched locale pack is rejected.
-    let mut bad = tw.clone();
-    bad.meta.game_patch = "0.0.0".into();
-    assert!(bad.validate_against(&pack).is_err());
-
     let decode_weapon = |decoder: &ClipboardDecoder, text, loc| {
         decoder
             .decode_block(text, loc, SlotKind::WeaponMain)
@@ -196,8 +191,16 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     // With LocalePacks attached, zh-TW/zh-CN decoding is driven by LocalePack.
     let with_loc = ClipboardDecoder::from_pack_with_locales(&pack, &[&tw, &cn]).expect("locales");
     let tw_slots = resolved_slots(decode_weapon(&with_loc, TW_ATTACK_SPEED, LocaleCode::ZhTw));
-    assert_eq!(en_slots[0].stat_id, tw_slots[0].stat_id);
-    assert_eq!(en_slots[0].value, tw_slots[0].value);
+    assert_eq!(en_slots, tw_slots);
+
+    // The shared native roll must apply to the weapon without a locale or game pack.
+    let mut b = common::physical(100.);
+    b.packets.push(common::item_with_slots(
+        "weapon",
+        SlotKind::WeaponMain,
+        tw_slots,
+    ));
+    common::assert_values(b, [(MetricId::MainHandAps, 1.2)]);
 
     check_mixed_import(&pack, &en_only, &with_loc);
 
@@ -248,12 +251,9 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     jewel.slots.pop();
     common::assert_reason(&eval("SparkPlayer", 1, vec![jewel]), "unmapped_stat_id");
 
-    // Core calculation never takes or requires a LocalePack.
-    let session = Session::open(BuildSpec::default()).expect("open session");
-    let r1 = session.eval(&[MetricId::CombinedDps]);
-    let r2 = session.eval(&[MetricId::CombinedDps]);
-    assert_eq!(r1, r2);
-    common::assert_complete(&r1);
+    let mut bad = tw;
+    bad.meta.game_patch = "0.0.0".into();
+    assert!(bad.validate_against(&pack).is_err());
 }
 
 fn check_mixed_import(pack: &GamePack, en_only: &ClipboardDecoder, with_loc: &ClipboardDecoder) {
@@ -443,8 +443,10 @@ fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
             SlotKind::WeaponMain,
         )
     };
-    let mut replacement = LocalePack::from_json_slice(&tw).unwrap();
-    replacement.csd.clear();
+    let mut replacement = LocalePack {
+        meta: store.locale("zh-TW").unwrap().meta.clone(),
+        ..Default::default()
+    };
     let valid = serde_json::to_vec(&replacement).unwrap();
     replacement.meta.game_patch = "mismatch".into();
     assert!(

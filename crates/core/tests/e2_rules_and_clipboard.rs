@@ -1,5 +1,6 @@
 use std::assert_matches;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 pub mod common;
 use common::{item_with_slots, jewellery, load_pack};
@@ -7,6 +8,9 @@ use pobr_core::{
     ClipboardDecoder, LineDecode, LocaleCode, SlotKind, StatSlot, build_default_registry,
     decode_build_code,
 };
+
+static DECODER: LazyLock<ClipboardDecoder> =
+    LazyLock::new(|| ClipboardDecoder::from_pack(&load_pack().expect("POBR_NEXT_PACK")));
 
 #[test]
 fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
@@ -125,8 +129,7 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         combos_modeled.len()
     );
     // Identical wording can denote a local or global modifier.
-    let decoder = ClipboardDecoder::from_pack(&pack);
-    let unknown = decoder.decode_line(
+    let unknown = DECODER.decode_line(
         "10% increased Attack Speed",
         LocaleCode::En,
         SlotKind::Unknown,
@@ -144,7 +147,7 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         ("Flasks gain 0.62 charges per Second", Jewellery, "generate_x_charges_for_any_flask_per_minute", 37.),
     ];
     for (line, slot, stat, raw) in cases {
-        let LineDecode::Resolved(c) = decoder.decode_line(line, LocaleCode::En, slot) else {
+        let LineDecode::Resolved(c) = DECODER.decode_line(line, LocaleCode::En, slot) else {
             panic!("expected unique match for {line}");
         };
         assert_eq!(c.stat_ids, [stat]);
@@ -152,7 +155,7 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         assert_eq!(c.slots[0].value, raw);
     }
     let line = "Hitting a Bleeding target Ruptures 1 second of Bleeding, reduced by 25% while dual wielding";
-    let LineDecode::Resolved(c) = decoder.decode_line(line, LocaleCode::En, Jewellery) else {
+    let LineDecode::Resolved(c) = DECODER.decode_line(line, LocaleCode::En, Jewellery) else {
         panic!("expected two independently scaled stats");
     };
     assert_eq!(
@@ -163,9 +166,8 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
 
 #[test]
 fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
-    let decoder = ClipboardDecoder::from_pack(&load_pack().expect("POBR_NEXT_PACK"));
     let read = |s: &str| {
-        decoder
+        DECODER
             .decode_block(s, LocaleCode::En, SlotKind::Jewel)
             .unwrap()
     };
