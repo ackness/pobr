@@ -339,6 +339,14 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     classes: [], bases: [], passives: [], minions: [], skills: [
       { id: "Curse", name: "Curse", color: 3, is_curse: true },
       { id: "Aura", name: "Aura", color: 3, types: ["IsBlasphemy"] },
+      {
+        id: "EnduringLegacyReservationPlayer",
+        name: "Enduring Legacy",
+        color: 4,
+        types: ["Meta", "Persistent"],
+        additional_granted_effects: ["SupportEnduringLegacyReservationPlayer"],
+      },
+      { id: "WarBannerReservationPlayer", name: "War Banner", color: 4, is_buff: true, types: ["Banner"] },
       { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"] },
       { id: "Pounce", name: "Pounce", color: 2, secondary_effect: "Predator" },
     ],
@@ -359,6 +367,15 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   expect(buff(wolf).active_buff_qualities).toEqual([["Pounce", 20]]);
   expect(buff(wolf, 2).active_buffs).toEqual([]);
   expect(buff({ ...wolf, gems: [...wolf.gems, curse] }).active_buffs).toEqual([["Curse", 20]]);
+  const legacyGroup: ParsedSkillGroup = {
+    ...pobGroups[1],
+    gems: [gem("EnduringLegacyReservationPlayer", 20), gem("WarBannerReservationPlayer", 20)],
+  };
+  const legacyBuild = syncSkillGroups(createBlankBuild(), [legacyGroup], [legacyGroup], index);
+  expect(legacyBuild.meta_links).toEqual({
+    WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20],
+  });
+  expect(legacyBuild.active_buffs).toEqual([["WarBannerReservationPlayer", 20]]);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
@@ -597,6 +614,28 @@ test("exact enemy rarity switches in one edit and leaves the broader condition i
   expect(conditions()).toEqual(["enemy_rare_or_unique", "enemy_rare"]);
   await toggle("cond.enemy_rare");
   expect(conditions()).toEqual(["enemy_rare_or_unique"]);
+});
+
+test("ScenarioPanel opens enemy details by default and displays auto-derived conditions", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(500),
+      derived_conditions: ["banner_planted", "enemy_cursed"],
+    }),
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const enemyToggle = [...app.queryAll("button")].find((btn) =>
+    btn.textContent?.includes("Inspect Enemy Stats"),
+  );
+  expect(enemyToggle?.getAttribute("aria-expanded")).toBe("true");
+  const bannerLabel = [...app.queryAll("label")].find(
+    (label) => label.textContent?.trim() === en["cond.banner_planted"],
+  );
+  const bannerSwitch = bannerLabel?.querySelector<HTMLElement>('[role="switch"]');
+  expect(bannerSwitch?.getAttribute("aria-checked")).toBe("true");
+  expect(bannerSwitch?.hasAttribute("disabled") || bannerSwitch?.getAttribute("aria-disabled") === "true").toBe(true);
 });
 
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {

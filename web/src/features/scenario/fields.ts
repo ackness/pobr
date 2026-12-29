@@ -119,6 +119,51 @@ export const SCENARIO_VARS = [
   "seconds_since_runic_influx",
 ] as const;
 
+export const COMMON_SCENARIO_VARS = new Set<string>([
+  "power_charges",
+  "frenzy_charges",
+  "endurance_charges",
+  "rage",
+  "withered_stacks",
+  "enemy_shock_effect",
+  "curses_on_enemy",
+  "nearby_enemies",
+  "poison_stacks_on_enemy",
+  "critical_weakness_stacks",
+]);
+
+export const COMMON_CONDS = new Set<string>([
+  "on_full_life",
+  "on_low_life",
+  "on_low_mana",
+  "onslaught",
+  "during_flask",
+  "while_leeching",
+  "while_moving",
+  "bonded",
+  "effective_mode",
+  "on_full_es",
+  "not_hit_recently",
+  "killed_recently",
+  "crit_recently",
+  "banner_planted",
+  "arcane_surge",
+  "has_rage",
+  "has_ally_in_presence",
+  "enemy_magic",
+  "enemy_rare",
+  "enemy_unique",
+  "enemy_rare_or_unique",
+  "enemy_cursed",
+  "enemy_ignited",
+  "enemy_shocked",
+  "enemy_frozen",
+  "enemy_bleeding",
+  "enemy_armour_broken",
+  "enemy_blinded",
+  "enemy_intimidated",
+]);
+
 export const ENEMY_FIELDS = [
   ["enemy_level", "scenario.enemyLevel"],
   ["enemy_distance", "scenario.enemyDistance", 10],

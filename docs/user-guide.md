@@ -95,7 +95,7 @@ Treat incomplete comparisons as estimates. The engine can supply base implicits 
 
 ## Set the encounter
 
-In **Config**, choose a preset or edit the enemy stats. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
+In **Config**, choose a preset or edit the enemy stats (expanded by default alongside common charges, counters and conditions; situational options stay in the expandable section below). Conditions derived automatically from active items, skills or passives appear highlighted and active without requiring manual toggles. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
 
 PoB2 imports use the format’s default Pinnacle boss when a versioned configuration omits its boss setting. An explicit **No** overrides that default. The number of nearby rare or unique enemies is independent of the target. Magic, rare and unique targets reduce curse, exposure and slow effects by 15%, 30% and 50% respectively.
 
@@ -189,7 +189,7 @@ An enabled curse represents a target already affected after the cast delay. **Cu
 
 A curse socketed in Blasphemy uses its own quality and support links. The aura uses Blasphemy’s effective level for the magnitude penalty. Keep the aura enabled for a nearby target. Disable the group to evaluate a separate hand-cast copy.
 
-Each Glory skill has its own cost, storage limit and generation events. **Calcs** shows Glory per eligible event. For gains based on monster power, choose **Unique enemy** to include the skill's unique-monster penalty. **Banner planted** activates banner auras. Defiance Banner grants more armour and evasion, plus increased movement speed. The reservation skill keeps its original ID and owns its granted banner and links. Old PoB2 banner Valour values no longer increase their effect.
+Each Glory skill has its own cost, storage limit and generation events. **Calcs** shows Glory per eligible event. For gains based on monster power, choose **Unique enemy** to include the skill's unique-monster penalty. **Banner planted** activates banner auras. A banner socketed in **Enduring Legacy** stays continuously active at that meta skill's reduced aura effect and area of effect without toggling **Banner planted**, and applies its scaled banner passive bonuses (such as resistances and life regeneration) while leaving unsocketed banners inactive. Defiance Banner grants more armour and evasion, plus increased movement speed. The reservation skill keeps its original ID and owns its granted banner and links. Old PoB2 banner Valour values no longer increase their effect.
 
 For a banner that inflicts Exposure, also select **Enemy in banner radius**. For a linked Exposure support, enter the seconds since that skill triggered the matching ailment or warcry hit. Leave the timer blank if it never triggered. The strongest active Exposure per element affects hits, damaging ailments and minions. Enter negative percentages for manual Exposure. Set the exact enemy rarity for reduced Exposure effectiveness. The general **Enemy Rare / Unique** switch does not distinguish the two.
 
