@@ -1,7 +1,8 @@
 //! Shared fixtures and one-shot evaluation for integration tests.
 use pobr_core::{
-    BuildSpec, ConditionKey, DamageType, EvalReport, GamePack, MetricId, ScenarioVar, Session,
-    SlotKind, SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, ClipboardDecoder, ConditionKey, DamageType, EvalReport, GamePack, MetricId,
+    Provenance, ScenarioVar, Session, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
+    SpellSpec, StatSlot, WeaponSpec,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
@@ -260,6 +261,13 @@ pub fn load_pack() -> Arc<GamePack> {
     PACK.clone()
 }
 
+#[allow(dead_code)]
+pub fn load_decoder() -> &'static ClipboardDecoder {
+    static DECODER: LazyLock<ClipboardDecoder> =
+        LazyLock::new(|| ClipboardDecoder::from_pack(&load_pack()));
+    &DECODER
+}
+
 pub fn locale(lang: pobr_core::LocaleCode) -> &'static pobr_core::LocalePack {
     use pobr_core::LocaleCode as L;
     static EN: LazyLock<pobr_core::LocalePack> =
@@ -385,6 +393,27 @@ pub fn item_with_slots(id: &str, slot: SlotKind, slots: Vec<StatSlot>) -> Source
         },
         slots,
         provenance: Default::default(),
+    }
+}
+
+#[allow(dead_code)]
+pub fn entity_item_pkt(
+    id: &str,
+    slot: SlotKind,
+    entity_id: &str,
+    is_local_section: bool,
+    stats: &[(&str, f64, bool)],
+) -> SourcePacket {
+    SourcePacket {
+        domain: SourceDomain::Item {
+            slot,
+            is_local_section,
+        },
+        provenance: Provenance {
+            entity_id: entity_id.into(),
+            ..Default::default()
+        },
+        ..item_pkt(id, slot, stats)
     }
 }
 

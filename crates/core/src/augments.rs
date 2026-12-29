@@ -1,11 +1,14 @@
 //! Native socket grants shared by item import and passive changes.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::pack::GamePack;
 use crate::resolve::{PktLog, UnsupLog, equipment, global_slot, strip_stat_sum};
-use crate::{BuildSpec, ConditionKey, LineDecode, SourceDomain, StatSlot, UnsupportedEntry};
+use crate::{
+    BaseItemRecord, BuildSpec, ConditionKey, LineDecode, Provenance, SlotKind, SourceDomain,
+    SourceInstanceId, SourcePacket, StatSlot, UnsupportedEntry,
+};
 
 const SCALE: &str = "local_socketed_items_effect_+%";
 const AS_IF: &str = "local_item_benefit_socketable_as_if_";
@@ -24,8 +27,63 @@ fn is_soul_core_as_well(id: &str) -> Option<&str> {
         .filter(|t| matches!(*t, "helmet" | "gloves" | "boots" | "shield" | "sceptre"))
 }
 
-fn is_socket_category_mod(id: &str) -> bool {
-    is_as_if(id).is_some() || is_soul_core_as_well(id).is_some()
+#[derive(Clone, Copy)]
+enum SocketCategory {
+    AsIf,
+    SoulCore,
+}
+
+fn classify_socket_category(id: &str) -> Option<Result<SocketCategory, ()>> {
+    if id.starts_with(AS_IF) {
+        return Some(is_as_if(id).map(|_| SocketCategory::AsIf).ok_or(()));
+    }
+    if id
+        .strip_circumfix(SOUL_CORE_AS_WELL_PFX, SOUL_CORE_AS_WELL_SFX)
+        .is_some()
+    {
+        return Some(
+            is_soul_core_as_well(id)
+                .map(|_| SocketCategory::SoulCore)
+                .ok_or(()),
+        );
+    }
+    None
+}
+
+#[derive(Default)]
+struct SocketCategorySeen {
+    as_if: bool,
+    soul_core: bool,
+    invalid: bool,
+}
+
+impl SocketCategorySeen {
+    fn record(&mut self, id: &str, value: f64) -> Result<bool, ()> {
+        let Some(kind) = classify_socket_category(id) else {
+            return Ok(false);
+        };
+        let Ok(kind) = kind else {
+            self.invalid = true;
+            return Err(());
+        };
+        let seen = match kind {
+            SocketCategory::AsIf => &mut self.as_if,
+            SocketCategory::SoulCore => &mut self.soul_core,
+        };
+        if value != 1. || std::mem::replace(seen, true) {
+            self.invalid = true;
+            return Err(());
+        }
+        Ok(true)
+    }
+
+    fn collect_packet(&mut self, pi: usize, slots: &[StatSlot], out: &mut Vec<(usize, usize)>) {
+        for (si, s) in slots.iter().enumerate() {
+            if self.record(&s.stat_id, s.value) == Ok(true) {
+                out.push((pi, si));
+            }
+        }
+    }
 }
 
 /// One set per equipped item. Ordinary rolls and Bonded grants share the same socket scaling.
@@ -111,24 +169,17 @@ impl Augments {
 
     /// Clears socket-category redirect lines on items with no socketed augments.
     pub(crate) fn strip_empty_socket_mods(rows: &mut [(usize, LineDecode)]) {
-        let (mut seen_as_if, mut seen_sc) = (false, false);
+        let mut seen = SocketCategorySeen::default();
         let mut to_clear = Vec::new();
         for (idx, (_, line)) in rows.iter().enumerate() {
             let LineDecode::Resolved(c) = line else {
                 continue;
             };
             let [stat] = c.slots.as_slice() else { continue };
-            let id = stat.stat_id.as_str();
-            if is_as_if(id).is_some() {
-                if stat.value != 1. || std::mem::replace(&mut seen_as_if, true) {
-                    return;
-                }
-                to_clear.push(idx);
-            } else if is_soul_core_as_well(id).is_some() {
-                if stat.value != 1. || std::mem::replace(&mut seen_sc, true) {
-                    return;
-                }
-                to_clear.push(idx);
+            match seen.record(&stat.stat_id, stat.value) {
+                Ok(true) => to_clear.push(idx),
+                Ok(false) => {}
+                Err(()) => return,
             }
         }
         for idx in to_clear {
@@ -442,6 +493,339 @@ fn tattoo(pack: &GamePack, slot: &str, name: &str) -> Option<Vec<StatSlot>> {
     )
 }
 
+fn apply_chakra_tattoos(
+    build: &mut BuildSpec,
+    pack: &GamePack,
+    issues: &mut Vec<UnsupportedEntry>,
+) -> f64 {
+    let mut runes = 0.;
+    build.rune_slots.sort_unstable();
+    for entries in build.rune_slots.chunk_by(|a, b| a.0 == b.0) {
+        let (slot, name) = &entries[0];
+        let source = format!("passive:rune:{slot}");
+        if entries.len() == 1
+            && let Some(stats) = tattoo(pack, slot, name)
+        {
+            build.packets.push_src(source, SourceDomain::Passive, stats);
+            runes += 1.;
+        } else {
+            issues.log0(source, name, "unknown_socket_grants");
+        }
+    }
+    runes
+}
+
+// Extract the per-item owner prefix for multi-packet importer and UI sources.
+fn packet_item_owner(id: &str) -> Option<&str> {
+    if let Some(rest) = id.strip_prefix("import_item_") {
+        let (item_id, suffix) = rest.split_once('_')?;
+        return (!item_id.is_empty() && !suffix.is_empty())
+            .then(|| &id[.."import_item_".len() + item_id.len()]);
+    }
+    if let Some(rest) = id.strip_prefix("wg_item:") {
+        let (idx, after_idx) = rest.split_once(':')?;
+        let (inv, suffix) = after_idx.split_once(':')?;
+        return (!idx.is_empty() && !inv.is_empty() && !suffix.is_empty())
+            .then(|| &id[.."wg_item:".len() + idx.len() + 1 + inv.len()]);
+    }
+    if id.starts_with("ui_slot:") {
+        let owner = id
+            .strip_suffix("_rune")
+            .or_else(|| id.strip_suffix("_bonded"))
+            .unwrap_or(id);
+        return (owner.len() > "ui_slot:".len()).then_some(owner);
+    }
+    None
+}
+
+fn item_socket_key(p: &SourcePacket) -> (SlotKind, &str, Option<u8>, Option<&str>) {
+    let entity_id = p.provenance.entity_id.as_str();
+    let owner = packet_item_owner(&p.instance_id.0).or_else(|| {
+        (entity_id.is_empty()
+            || (p.provenance.ring.is_none()
+                && equipment::item_category(entity_id) == Some(equipment::ItemCategory::Ring)))
+        .then_some(p.instance_id.0.as_str())
+    });
+    (p.domain.slot(), entity_id, p.provenance.ring, owner)
+}
+
+fn is_item_or_clipboard(domain: &SourceDomain) -> bool {
+    matches!(
+        domain,
+        SourceDomain::Item { .. } | SourceDomain::Clipboard { .. }
+    )
+}
+
+// Track items that have socketed augments so empty-socket items can cleanly discard
+// unique socket-category redirect mods while socketed or duplicate items stay fail-closed.
+fn strip_empty_socket_category_packets(build: &mut BuildSpec) {
+    let socketed_items: BTreeSet<_> = build
+        .packets
+        .iter()
+        .filter(|p| !p.instance_id.is_squire() && p.provenance.augments.is_some())
+        .map(item_socket_key)
+        .collect();
+    let mut per_item: BTreeMap<_, (SocketCategorySeen, Vec<(usize, usize)>)> = BTreeMap::new();
+    for (pi, p) in build.packets.iter().enumerate() {
+        if p.instance_id.is_squire() || !is_item_or_clipboard(&p.domain) {
+            continue;
+        }
+        let key = item_socket_key(p);
+        if socketed_items.contains(&key) {
+            continue;
+        }
+        let (seen, locs) = per_item.entry(key).or_default();
+        seen.collect_packet(pi, &p.slots, locs);
+    }
+    let mut to_strip: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (_, (seen, locs)) in per_item {
+        if seen.invalid || locs.is_empty() {
+            continue;
+        }
+        for (pi, si) in locs {
+            to_strip.entry(pi).or_default().push(si);
+        }
+    }
+    if to_strip.is_empty() {
+        return;
+    }
+    let mut drop_packets = Vec::new();
+    for (pi, slot_indices) in to_strip {
+        let pkt = &mut build.packets[pi];
+        build.resolved_slots += slot_indices.len();
+        for si in slot_indices.into_iter().rev() {
+            pkt.slots.remove(si);
+        }
+        if pkt.slots.is_empty() {
+            drop_packets.push(pi);
+        }
+    }
+    for pi in drop_packets.into_iter().rev() {
+        build.packets.remove(pi);
+    }
+}
+
+fn equipped_base<'a>(
+    equipped_bases: &[(SlotKind, String)],
+    pack: &'a GamePack,
+    slot: SlotKind,
+    entity_id: &str,
+) -> Option<&'a BaseItemRecord> {
+    pack.base_item(entity_id).filter(|b| {
+        equipped_bases
+            .iter()
+            .any(|(s, id)| id == &b.id && equipment::mod_slot(b, *s) == slot)
+    })
+}
+
+fn log_unverified_grants(
+    issues: &mut Vec<UnsupportedEntry>,
+    instance_id: &str,
+    missing: Vec<String>,
+) {
+    let src = format!("{instance_id}_augments");
+    if missing.is_empty() {
+        issues.log0(src, "socket_grants", "unverified_socket_grants");
+        return;
+    }
+    for stat_id in missing {
+        issues.log0(&src, stat_id, "unverified_socket_grants");
+    }
+}
+
+fn normalize_augment_packet(
+    build: &mut BuildSpec,
+    idx: usize,
+    pack: &GamePack,
+    issues: &mut Vec<UnsupportedEntry>,
+) -> Option<usize> {
+    let pkt = &build.packets[idx];
+    if pkt.instance_id.is_squire() || pkt.provenance.augments.is_none() {
+        return None;
+    }
+    let slot = pkt.domain.slot();
+    let ring = pkt.provenance.ring;
+    let entity_id = pkt.provenance.entity_id.as_str();
+    let item_class = equipped_base(&build.equipped_bases, pack, slot, entity_id)?.item_class;
+    let rune_id = format!("{}_rune", pkt.instance_id.0);
+    let rune_idx = build.packets.iter().position(|p| {
+        !p.instance_id.is_squire()
+            && p.instance_id.0 == rune_id
+            && p.domain.slot() == slot
+            && p.provenance.entity_id == entity_id
+            && p.provenance.ring == ring
+    });
+    let aug = build.packets[idx].provenance.augments.take().unwrap();
+    let had_rune_slots = rune_idx.is_some_and(|ri| !build.packets[ri].slots.is_empty());
+    let norm = match rune_idx {
+        Some(ri) => {
+            let [owner, rune] = build.packets.get_disjoint_mut([idx, ri]).unwrap();
+            aug.normalize_packets(
+                std::slice::from_mut(owner),
+                Some(std::slice::from_mut(rune)),
+                item_class,
+                pack,
+            )
+        }
+        None => aug.normalize_packets(
+            std::slice::from_mut(&mut build.packets[idx]),
+            None,
+            item_class,
+            pack,
+        ),
+    };
+    match norm {
+        Ok((normalized, consumed)) => {
+            build.packets[idx].provenance.augments = Some(normalized);
+            build.resolved_slots += consumed;
+            rune_idx.filter(|&ri| had_rune_slots && build.packets[ri].slots.is_empty())
+        }
+        Err(missing) => {
+            log_unverified_grants(issues, &build.packets[idx].instance_id.0, missing);
+            build.packets[idx].slots.is_empty().then_some(idx)
+        }
+    }
+}
+
+// Normalize any unnormalized augment packets (e.g. Web `ui_slot:*` / `Clipboard` / What-If).
+fn normalize_augment_packets(
+    build: &mut BuildSpec,
+    pack: &GamePack,
+    issues: &mut Vec<UnsupportedEntry>,
+) {
+    let mut drop_packets: Vec<usize> = (0..build.packets.len())
+        .filter_map(|idx| normalize_augment_packet(build, idx, pack, issues))
+        .collect();
+    drop_packets.sort_unstable();
+    drop_packets.dedup();
+    for idx in drop_packets.into_iter().rev() {
+        build.packets.remove(idx);
+    }
+}
+
+fn count_socket_augments(
+    names: &[String],
+    instance_id: &str,
+    pack: &GamePack,
+    bonded: bool,
+    issues: &mut Vec<UnsupportedEntry>,
+) -> (f64, f64) {
+    let (mut runes, mut idols) = (0., 0.);
+    for name in names {
+        let kind = pack
+            .socket_grants
+            .get(name)
+            .and_then(|v| v.first())
+            .map(|g| g.kind.as_str());
+        match kind {
+            Some("Rune") => runes += 1.,
+            Some("Idol") => idols += 1.,
+            // A code can list a skill gem in a socket. It is not an augment.
+            None if !bonded
+                && !pack
+                    .base_items
+                    .iter()
+                    .any(|b| b.name == *name && b.id.contains("/Gems/")) =>
+            {
+                issues.log0(instance_id, name, "unknown_socket_grants");
+            }
+            _ => {}
+        }
+    }
+    (runes, idols)
+}
+
+fn emit_bonded_packet(
+    p: &mut SourcePacket,
+    stats: BTreeMap<&str, (f64, f64)>,
+    bonded_out: &mut Vec<SourcePacket>,
+) {
+    let slots: Vec<_> = stats
+        .into_iter()
+        .map(|(id, (_, v))| global_slot(id, v))
+        .collect();
+    if slots.is_empty() {
+        return;
+    }
+    // Keep socketed Bonded grants out of `mod_tags: None` native item packets so
+    // Affinity tag inference never mistakes augment stats for item modifiers.
+    if p.provenance.mod_tags.is_some() {
+        p.slots.extend(slots);
+        return;
+    }
+    bonded_out.push(SourcePacket {
+        instance_id: SourceInstanceId(format!("{}_bonded", p.instance_id.0)),
+        domain: p.domain.clone(),
+        slots,
+        provenance: Provenance {
+            entity_id: p.provenance.entity_id.clone(),
+            unique: p.provenance.unique,
+            ring: p.provenance.ring,
+            mod_tags: Some("".into()),
+            ..Default::default()
+        },
+    });
+}
+
+fn apply_item_augments(
+    build: &mut BuildSpec,
+    pack: &GamePack,
+    bonded: bool,
+    issues: &mut Vec<UnsupportedEntry>,
+) -> (f64, f64) {
+    normalize_augment_packets(build, pack, issues);
+    let (mut runes, mut idols) = (0., 0.);
+    let mut bonded_out = Vec::new();
+    for p in &mut build.packets {
+        let Some(sockets) = p.provenance.augments.as_ref() else {
+            continue;
+        };
+        if p.instance_id.is_squire() {
+            continue;
+        }
+        let Some(base) = equipped_base(
+            &build.equipped_bases,
+            pack,
+            p.domain.slot(),
+            &p.provenance.entity_id,
+        ) else {
+            issues.log0(
+                &p.instance_id.0,
+                &p.provenance.entity_id,
+                "orphan_socket_grants",
+            );
+            continue;
+        };
+        let (r, i) = count_socket_augments(&sockets.names, &p.instance_id.0, pack, bonded, issues);
+        runes += r;
+        idols += i;
+        let (missing_label, result, resolved) = if bonded {
+            (
+                BONDED,
+                sockets.grants(pack, base.item_class, true, false),
+                usize::from(sockets.idol_bonded),
+            )
+        } else if sockets.idol_bonded {
+            (
+                NON_FOX_IDOLS,
+                sockets.grants(pack, base.item_class, true, true),
+                1,
+            )
+        } else {
+            continue;
+        };
+        match result {
+            Some(stats) => {
+                emit_bonded_packet(p, stats, &mut bonded_out);
+                build.resolved_slots += resolved;
+            }
+            None => issues.log0(&p.instance_id.0, missing_label, "unknown_socket_grants"),
+        }
+    }
+    build.packets.extend(bonded_out);
+    (runes, idols)
+}
+
 // Socket grants follow the current passive allocation, including temporary planner patches.
 // Resolve them before gem levels and equipment multipliers.
 pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<UnsupportedEntry>) {
@@ -456,224 +840,14 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
         build.scenario.conditions.insert(ConditionKey::Bonded);
     }
     let bonded = unlocked_bonded || build.scenario.conditions.contains(&ConditionKey::Bonded);
-    let (mut runes, mut idols) = (0., 0.);
-    if unlock("enable_chakras") {
-        build.rune_slots.sort_unstable();
-        for entries in build.rune_slots.chunk_by(|a, b| a.0 == b.0) {
-            let (slot, name) = &entries[0];
-            let source = format!("passive:rune:{slot}");
-            if entries.len() == 1
-                && let Some(stats) = tattoo(pack, slot, name)
-            {
-                build.packets.push_src(source, SourceDomain::Passive, stats);
-                runes += 1.;
-            } else {
-                issues.log0(source, name, "unknown_socket_grants");
-            }
-        }
-    }
-    // Track items that have socketed augments so empty-socket items can cleanly
-    // discard socket-category redirect mods while socketed items remain fail-closed.
-    let socketed_items: std::collections::BTreeSet<_> = build
-        .packets
-        .iter()
-        .filter(|p| !p.instance_id.is_squire() && p.provenance.augments.is_some())
-        .map(|p| (p.domain.slot(), p.provenance.entity_id.clone()))
-        .collect();
-    build.packets.retain_mut(|p| {
-        if p.instance_id.is_squire()
-            || !matches!(
-                p.domain,
-                SourceDomain::Item { .. } | SourceDomain::Clipboard { .. }
-            )
-            || socketed_items.contains(&(p.domain.slot(), p.provenance.entity_id.clone()))
-        {
-            return true;
-        }
-        let had = !p.slots.is_empty();
-        p.slots.retain(|s| {
-            if is_socket_category_mod(&s.stat_id) && s.value == 1. {
-                build.resolved_slots += 1;
-                false
-            } else {
-                true
-            }
-        });
-        !had || !p.slots.is_empty()
-    });
-    // Normalize any unnormalized augment packets (e.g. Web `ui_slot:*` / `Clipboard` / What-If).
-    let mut drop_packets = Vec::new();
-    for idx in 0..build.packets.len() {
-        if build.packets[idx].instance_id.is_squire()
-            || build.packets[idx].provenance.augments.is_none()
-        {
-            continue;
-        }
-        let slot = build.packets[idx].domain.slot();
-        let entity_id = build.packets[idx].provenance.entity_id.clone();
-        let ring = build.packets[idx].provenance.ring;
-        let Some(base) = pack.base_item(&entity_id).filter(|b| {
-            build
-                .equipped_bases
-                .iter()
-                .any(|(s, id)| id == &b.id && equipment::mod_slot(b, *s) == slot)
-        }) else {
-            continue;
-        };
-        let rune_id = format!("{}_rune", build.packets[idx].instance_id.0);
-        let rune_idx = build.packets.iter().position(|p| {
-            !p.instance_id.is_squire()
-                && p.instance_id.0 == rune_id
-                && p.domain.slot() == slot
-                && p.provenance.entity_id == entity_id
-                && p.provenance.ring == ring
-        });
-        let aug = build.packets[idx].provenance.augments.take().unwrap();
-        let had_rune_slots = rune_idx.is_some_and(|ri| !build.packets[ri].slots.is_empty());
-        let norm = if let Some(ri) = rune_idx {
-            let [owner, rune] = build.packets.get_disjoint_mut([idx, ri]).unwrap();
-            aug.normalize_packets(
-                std::slice::from_mut(owner),
-                Some(std::slice::from_mut(rune)),
-                base.item_class,
-                pack,
-            )
-        } else {
-            aug.normalize_packets(
-                std::slice::from_mut(&mut build.packets[idx]),
-                None,
-                base.item_class,
-                pack,
-            )
-        };
-        match norm {
-            Ok((normalized, consumed)) => {
-                build.packets[idx].provenance.augments = Some(normalized);
-                build.resolved_slots += consumed;
-                if let Some(ri) = rune_idx
-                    && had_rune_slots
-                    && build.packets[ri].slots.is_empty()
-                {
-                    drop_packets.push(ri);
-                }
-            }
-            Err(missing) => {
-                let src = format!("{}_augments", build.packets[idx].instance_id.0);
-                if missing.is_empty() {
-                    issues.log0(src, "socket_grants", "unverified_socket_grants");
-                } else {
-                    for stat_id in missing {
-                        issues.log0(&src, stat_id, "unverified_socket_grants");
-                    }
-                }
-                if build.packets[idx].slots.is_empty() {
-                    drop_packets.push(idx);
-                }
-            }
-        }
-    }
-    if !drop_packets.is_empty() {
-        drop_packets.sort_unstable();
-        for idx in drop_packets.into_iter().rev() {
-            build.packets.remove(idx);
-        }
-    }
-    let mut bonded_out = Vec::new();
-    for p in &mut build.packets {
-        let item = &p.provenance;
-        let Some(sockets) = &item.augments else {
-            continue;
-        };
-        if p.instance_id.is_squire() {
-            continue;
-        }
-        let base = pack.base_item(&item.entity_id).filter(|b| {
-            build
-                .equipped_bases
-                .iter()
-                .any(|(slot, id)| id == &b.id && equipment::mod_slot(b, *slot) == p.domain.slot())
-        });
-        let Some(base) = base else {
-            issues.log0(&p.instance_id.0, &item.entity_id, "orphan_socket_grants");
-            continue;
-        };
-        for name in &sockets.names {
-            let kind = pack
-                .socket_grants
-                .get(name)
-                .and_then(|v| v.first())
-                .map(|g| g.kind.as_str());
-            match kind {
-                Some("Rune") => runes += 1.,
-                Some("Idol") => idols += 1.,
-                // A code can list a skill gem in a socket. It is not an augment.
-                None if !bonded
-                    && !pack
-                        .base_items
-                        .iter()
-                        .any(|b| b.name == *name && b.id.contains("/Gems/")) =>
-                {
-                    issues.log0(&p.instance_id.0, name, "unknown_socket_grants");
-                }
-                _ => {}
-            }
-        }
-        let mut bonded_pkts = Vec::new();
-        let mut emit_bonded = |p: &mut crate::SourcePacket, stats: BTreeMap<&str, (f64, f64)>| {
-            let slots: Vec<_> = stats
-                .into_iter()
-                .map(|(id, (_, v))| global_slot(id, v))
-                .collect();
-            if slots.is_empty() {
-                return;
-            }
-            // Keep socketed Bonded grants out of `mod_tags: None` native item packets so
-            // Affinity tag inference never mistakes augment stats for item modifiers.
-            if p.provenance.mod_tags.is_some() {
-                p.slots.extend(slots);
-            } else {
-                bonded_pkts.push(crate::SourcePacket {
-                    instance_id: crate::SourceInstanceId(format!("{}_bonded", p.instance_id.0)),
-                    domain: p.domain.clone(),
-                    slots,
-                    provenance: crate::Provenance {
-                        entity_id: p.provenance.entity_id.clone(),
-                        unique: p.provenance.unique,
-                        ring: p.provenance.ring,
-                        mod_tags: Some("".into()),
-                        ..Default::default()
-                    },
-                });
-            }
-        };
-        let idol_bonded = sockets.idol_bonded;
-        let grants = if bonded {
-            Some((
-                BONDED,
-                sockets.grants(pack, base.item_class, true, false),
-                usize::from(idol_bonded),
-            ))
-        } else if idol_bonded {
-            Some((
-                NON_FOX_IDOLS,
-                sockets.grants(pack, base.item_class, true, true),
-                1,
-            ))
-        } else {
-            None
-        };
-        if let Some((missing_label, result, resolved)) = grants {
-            match result {
-                Some(stats) => {
-                    emit_bonded(p, stats);
-                    build.resolved_slots += resolved;
-                }
-                None => issues.log0(&p.instance_id.0, missing_label, "unknown_socket_grants"),
-            }
-        }
-        bonded_out.extend(bonded_pkts);
-    }
-    build.packets.extend(bonded_out);
+    let mut runes = if unlock("enable_chakras") {
+        apply_chakra_tattoos(build, pack, issues)
+    } else {
+        0.
+    };
+    strip_empty_socket_category_packets(build);
+    let (item_runes, idols) = apply_item_augments(build, pack, bonded, issues);
+    runes += item_runes;
     for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
         build.scenario.vars.entry(var).or_insert(n);
     }
@@ -681,4 +855,192 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
     build
         .packets
         .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slot_item_packet(
+        slot: SlotKind,
+        id: &str,
+        entity_id: &str,
+        stats: &[(&str, f64)],
+    ) -> SourcePacket {
+        SourcePacket {
+            instance_id: SourceInstanceId(id.into()),
+            domain: SourceDomain::Item {
+                slot,
+                is_local_section: false,
+            },
+            slots: stats
+                .iter()
+                .map(|&(stat_id, value)| StatSlot {
+                    stat_id: stat_id.into(),
+                    value,
+                    is_local: true,
+                })
+                .collect(),
+            provenance: Provenance {
+                entity_id: entity_id.into(),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn item_packet(id: &str, entity_id: &str, stats: &[(&str, f64)]) -> SourcePacket {
+        slot_item_packet(SlotKind::Armour, id, entity_id, stats)
+    }
+
+    #[test]
+    fn empty_socket_category_strip_is_fail_closed_for_duplicates_and_bad_values() {
+        const CHEST: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt1";
+        const HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetInt1";
+        const RING: &str = "Metadata/Items/Rings/FourRing1";
+        const AS_IF_GLOVES: &str = "local_item_benefit_socketable_as_if_gloves";
+        const AS_IF_BOOTS: &str = "local_item_benefit_socketable_as_if_boots";
+        const SC_GLOVES: &str = "local_soul_core_gain_benefits_from_gloves_as_well";
+        const SC_BOOTS: &str = "local_soul_core_gain_benefits_from_boots_as_well";
+
+        // Single valid as_if + single valid soul_core_as_well on one item strip cleanly.
+        let mut ok = BuildSpec {
+            packets: vec![
+                item_packet("chest", CHEST, &[(AS_IF_GLOVES, 1.), (SC_BOOTS, 1.)]),
+                item_packet("helm", HELM, &[(AS_IF_BOOTS, 1.)]),
+                item_packet("marker", HELM, &[]),
+            ],
+            ..Default::default()
+        };
+        strip_empty_socket_category_packets(&mut ok);
+        assert_eq!(ok.resolved_slots, 3);
+        assert_eq!(ok.packets.len(), 1);
+        assert_eq!(ok.packets[0].instance_id.0, "marker");
+
+        // Distinct items with empty entity_id, distinct importer/UI owners, and unnumbered
+        // same-base or empty-entity_id rings stay isolated and each strip cleanly.
+        for packets in [
+            vec![
+                item_packet("import_item_1_0_1", "", &[(AS_IF_GLOVES, 1.)]),
+                item_packet("import_item_2_0_2", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                item_packet("helm", "", &[(AS_IF_GLOVES, 1.)]),
+                item_packet("chest", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                item_packet("wg_item:0:BodyArmour:local", "", &[(AS_IF_GLOVES, 1.)]),
+                item_packet("wg_item:1:Helm:local", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                item_packet("ui_slot:arm1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                item_packet("ui_slot:arm2", CHEST, &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                slot_item_packet(SlotKind::Jewellery, "ring1", RING, &[(AS_IF_GLOVES, 1.)]),
+                slot_item_packet(SlotKind::Jewellery, "ring2", RING, &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                slot_item_packet(SlotKind::Jewellery, "ring1", "", &[(AS_IF_GLOVES, 1.)]),
+                slot_item_packet(SlotKind::Jewellery, "ring2", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+        ] {
+            let mut isolated = BuildSpec {
+                packets,
+                ..Default::default()
+            };
+            strip_empty_socket_category_packets(&mut isolated);
+            assert_eq!(isolated.resolved_slots, 2);
+            assert!(isolated.packets.is_empty());
+        }
+
+        // Socketed importer owner protects its sibling packets without blocking other items.
+        let mut aug_marker = item_packet("import_item_1_augments", "", &[]);
+        aug_marker.provenance.augments = Some(Box::new(Augments::new(vec!["Iron Rune".into()])));
+        let mut mixed = BuildSpec {
+            packets: vec![
+                item_packet("import_item_1_0_1", "", &[(AS_IF_GLOVES, 1.)]),
+                aug_marker,
+                item_packet("import_item_2_0_2", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            ..Default::default()
+        };
+        strip_empty_socket_category_packets(&mut mixed);
+        assert_eq!(mixed.resolved_slots, 1);
+        assert_eq!(mixed.packets.len(), 2);
+        assert_eq!(mixed.packets[0].instance_id.0, "import_item_1_0_1");
+        assert_eq!(mixed.packets[0].slots.len(), 1);
+
+        // Duplicate as_if across two packets of the same item (synthetic or importer/UI owner),
+        // duplicate soul_core_as_well, non-unit value, and unknown suffix all remain fail-closed
+        // without stripping valid siblings.
+        for (packets, expected_slots) in [
+            (
+                vec![
+                    item_packet("p1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("p2", CHEST, &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2usize,
+            ),
+            (
+                vec![
+                    item_packet("import_item_1_0_1", "", &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("import_item_1_1_2", "", &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    item_packet("wg_item:0:BodyArmour:local", "", &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("wg_item:0:BodyArmour:global", "", &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    item_packet("ui_slot:arm1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("ui_slot:arm1_rune", CHEST, &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    item_packet("ui_slot:arm1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("ui_slot:arm1_bonded", CHEST, &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![item_packet("p1", CHEST, &[(SC_GLOVES, 1.), (SC_BOOTS, 1.)])],
+                2,
+            ),
+            (
+                vec![item_packet(
+                    "p1",
+                    CHEST,
+                    &[(AS_IF_GLOVES, 1.), (SC_BOOTS, 2.)],
+                )],
+                2,
+            ),
+            (
+                vec![item_packet(
+                    "p1",
+                    CHEST,
+                    &[
+                        (AS_IF_GLOVES, 1.),
+                        ("local_item_benefit_socketable_as_if_ring", 1.),
+                    ],
+                )],
+                2,
+            ),
+        ] {
+            let mut bad = BuildSpec {
+                packets,
+                ..Default::default()
+            };
+            strip_empty_socket_category_packets(&mut bad);
+            assert_eq!(bad.resolved_slots, 0);
+            let remaining: usize = bad.packets.iter().map(|p| p.slots.len()).sum();
+            assert_eq!(remaining, expected_slots);
+        }
+    }
 }
