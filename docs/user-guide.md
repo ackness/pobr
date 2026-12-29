@@ -326,7 +326,7 @@ A support can give a skill a cooldown. **Stored skill uses** counts the initial 
 
 When a skill creates a repeating effect, **Calcs** shows its cooldown and repeat intervals separately. Cooldown recovery affects intervals marked as modifiable in the game data. Combat Frenzy’s minimum time between charge grants stays fixed at the skill’s level.
 
-**Average Hit** for an explosion or counterattack measures one trigger with that skill’s links. Weapon attacks require a martial weapon. For Herald of Blood, enter the slain enemy’s accumulated Blood Loss in **Config**. For Herald of Chayula, enter the Decay consumed. Neither explosion uses the weapon’s base damage or supplies a repeat rate. Missing amounts leave those hits unresolved.
+**Average Hit** for an explosion or counterattack measures one trigger with that skill’s links. Weapon attacks require a martial weapon. A granted attack with its own damage range ignores weapon damage. Shield attacks use the shield’s local defences in whole steps. For Herald of Blood, enter the slain enemy’s accumulated Blood Loss in **Config**. For Herald of Chayula, enter the Decay consumed. Neither explosion uses the weapon’s base damage or supplies a repeat rate. Missing amounts leave those hits unresolved.
 
 For Witchtoads, the estimated rate assumes each area is at its limit of activity and every spawn reaches a target. An observed rate overrides this estimate. The spawn limit counts simultaneous toads. Herald of Ash shows Ignite DPS per 100 points of overkill. Once the threshold is met, the full overkill amount counts. The elemental hit multiplier from supports does not scale this amount. The Ignite stays separate from primary DPS.
 

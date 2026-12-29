@@ -517,7 +517,6 @@ pub(crate) struct ActorInputs {
     pub attack_base: Option<Vec<SettledWeapon>>,
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub mods: ModStore,
-    pub global_added_ranges: Vec<AddedRangeEntry>,
 }
 
 impl ActorInputs {
@@ -1243,7 +1242,6 @@ fn stage2_actor_inputs(
     }
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
-    let mut global_added_ranges = Vec::new();
     let mut rejected = None;
     for (slot, pkt_flags, group, bound) in &resolved.effects {
         let mut reject = |reason| {
@@ -1741,16 +1739,9 @@ fn stage2_actor_inputs(
                         },
                     );
                 } else if check_hit(hit_p_ok(*t, *req)) {
-                    global_added_ranges.push(AddedRangeEntry {
-                        skill_only: *t != TargetSel::BuffOwner
-                            && (is_src || *t == TargetSel::SupportedSkill),
-                        req: *req,
-                        exc: *exc,
-                        element: *el,
-                        min: lo,
-                        max: hi,
-                        tags: tags.clone(),
-                    });
+                    let skill_only =
+                        *t != TargetSel::BuffOwner && (is_src || *t == TargetSel::SupportedSkill);
+                    mods.add_range(&bound.op, lo, hi, skill_only);
                 }
             }
             EffectOp::ConvertOrGain {
@@ -1858,7 +1849,6 @@ fn stage2_actor_inputs(
         attack_base,
         settled_squire_weapons,
         mods,
-        global_added_ranges,
     }
 }
 
@@ -2017,9 +2007,12 @@ fn resolve_5elem_hit(
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
     for e in actors
-        .global_added_ranges
+        .mods
+        .ranges
         .iter()
-        .filter(|e| (local.is_none() || !e.skill_only) && skill_ctx.matches(e.req, e.exc))
+        .filter(|e| local.is_none() || !e.skill_only)
+        .chain(local.into_iter().flat_map(|m| &m.ranges))
+        .filter(|e| skill_ctx.matches(e.req, e.exc))
     {
         if let (Some(lo), Some(hi)) = (
             eval_tags(e.min, &e.tags, snap),

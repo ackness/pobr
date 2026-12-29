@@ -1868,8 +1868,7 @@ impl BindingRegistry {
         if skill && !paired.is_empty() {
             for i in 0..available.len() {
                 if let Some(lo) = available[i]
-                    && let Some((_, op)) = crate::rules_damage::intrinsic_attack(&lo.stat_id)
-                    && let upper = lo.stat_id.replace("_minimum_", "_maximum_")
+                    && let Some((_, upper, op)) = crate::rules_damage::intrinsic_attack(&lo.stat_id)
                     && let Some(j) = paired.get_mut(upper.as_str()).and_then(VecDeque::pop_front)
                     && available[j].is_some_and(|hi| hi.value >= lo.value)
                 {

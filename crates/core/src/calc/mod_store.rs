@@ -605,11 +605,34 @@ struct Conversion {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ModStore {
     pub(super) connected: [u32; 3],
+    pub(super) ranges: Vec<super::AddedRangeEntry>,
     entries: BTreeMap<(TargetSel, ModKey), Vec<ModEntry>>,
     conversions: Vec<Conversion>,
 }
 
 impl ModStore {
+    pub(super) fn add_range(&mut self, op: &crate::EffectOp, min: f64, max: f64, skill_only: bool) {
+        let crate::EffectOp::AddDamageRange {
+            req,
+            exc,
+            element,
+            tags,
+            ..
+        } = op
+        else {
+            unreachable!()
+        };
+        self.ranges.push(super::AddedRangeEntry {
+            skill_only,
+            req: *req,
+            exc: *exc,
+            element: *element,
+            min,
+            max,
+            tags: tags.clone(),
+        });
+    }
+
     pub(crate) fn add(&mut self, target: TargetSel, key: ModKey, entry: ModEntry) {
         self.entries.entry((target, key)).or_default().push(entry);
     }

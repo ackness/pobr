@@ -189,7 +189,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 /// The hand comes from the damage source, even on skills with the same ShieldSkill tag.
-pub(crate) fn intrinsic_attack(id: &str) -> Option<(SlotKind, EffectOp)> {
+pub(crate) fn intrinsic_attack(id: &str) -> Option<(SlotKind, String, EffectOp)> {
     let (hand, roll) = id.split_once("_hand_")?;
     let (slot, req) = match hand {
         "main" => (SlotKind::WeaponMain, TM::ATTACK),
@@ -217,6 +217,7 @@ pub(crate) fn intrinsic_attack(id: &str) -> Option<(SlotKind, EffectOp)> {
     };
     Some((
         slot,
+        id.replace("_minimum_", "_maximum_"),
         range(T::SupportedSkill, req, D::from_name(kind)?, tags, None),
     ))
 }

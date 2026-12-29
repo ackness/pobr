@@ -21,7 +21,7 @@ impl super::ActorInputs {
         let p = player.global();
         let base = DamageType::ALL.map(|dt| p.base(K::Thorns, T::element_req(dt)));
         if base.iter().all(|&d| d <= 0.)
-            && !self.global_added_ranges.iter().any(|e| {
+            && !self.mods.ranges.iter().any(|e| {
                 e.req == T::THORNS
                     && !e.skill_only
                     && super::eval_tags(e.max, &e.tags, snap).is_some_and(|v| v > 0.)

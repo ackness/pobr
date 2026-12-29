@@ -15,6 +15,7 @@ use crate::{
 pub(super) struct Hit {
     tags: T,
     source: Source,
+    multiplier: f64,
 }
 
 const BLOOD: &str =
@@ -24,8 +25,13 @@ const DECAY: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
 type VariableDamage = (&'static str, ScenarioVar, f64);
 
 enum Source {
-    Intrinsic([f64; 5], [f64; 5], f64, Option<VariableDamage>),
-    Weapon(f64, f64),
+    Intrinsic {
+        slot: SlotKind,
+        base: BaseRange,
+        crit: f64,
+        consumed: Option<VariableDamage>,
+    },
+    Weapon(f64),
     Overkill(f64, f64),
 }
 
@@ -49,42 +55,65 @@ impl Hit {
             return None;
         }
         let mut tags = raw.hit_tags(owner, pack);
-        let source = if has("NonWeaponAttack") && has("Herald") {
-            let params = &raw.stats;
-            if has_ci(&set.implicit_stats, "always_ignite") {
-                let fire = *params.get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")?;
-                let threshold = stats.remove(super::OVERKILL)?;
-                local.count += 2;
-                Source::Overkill(threshold, fire)
-            } else {
-                let consumed = [
-                    (BLOOD, ScenarioVar::EnemyBloodLoss),
-                    (DECAY, ScenarioVar::ConsumedDecay),
-                ]
-                .into_iter()
-                .find_map(|(id, var)| Some((id, var, *params.get(id)?)))?;
-                let base = |end: &str| {
-                    crate::DamageType::NAMES.map(|kind| {
-                        let key = format!("main_hand_weapon_{end}_{kind}_damage");
-                        params.get(key.as_str()).copied().unwrap_or_default()
-                    })
-                };
-                Source::Intrinsic(
-                    base("minimum"),
-                    base("maximum"),
-                    raw.level.intrinsic_crit(),
-                    Some(consumed),
-                )
-            }
+        let mut multiplier = 1.;
+        let source = if has_ci(&set.implicit_stats, "always_ignite")
+            && let Some(&fire) = raw
+                .stats
+                .get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")
+        {
+            let threshold = stats.remove(super::OVERKILL)?;
+            local.count += 2;
+            Source::Overkill(threshold, fire)
         } else if let Some(base) = raw.range {
             tags |= base.source;
             stats.retain(|id, _| BaseRange::channel(id).is_none());
-            Source::Intrinsic(base.min, base.max, raw.level.spell_crit_pct(pack), None)
-        } else if has("Attack") && !has("NonWeaponAttack") && !is_no_dmg_set(Some(set)) {
-            Source::Weapon(
-                raw.attack_multiplier?,
-                set.constant("wind_dancer_damage_+%_final_per_stage"),
-            )
+            Source::Intrinsic {
+                slot: SlotKind::WeaponMain,
+                base,
+                crit: raw.level.spell_crit_pct(pack),
+                consumed: None,
+            }
+        } else if has("Attack") && !is_no_dmg_set(Some(set)) {
+            multiplier = raw.attack_multiplier?;
+            let consumed = [
+                (BLOOD, ScenarioVar::EnemyBloodLoss),
+                (DECAY, ScenarioVar::ConsumedDecay),
+            ]
+            .into_iter()
+            .find_map(|(id, var)| Some((id, var, *raw.stats.get(id)?)));
+            // Bind the whole attack or none of it. Shield steps use the same local
+            // defence snapshot and damage ranges as a selected attack.
+            let mut hand = None;
+            let mut ranges = Vec::new();
+            for (&id, &lo) in &raw.stats {
+                let Some((slot, upper, op)) = crate::rules_damage::intrinsic_attack(id) else {
+                    continue;
+                };
+                if hand.replace(slot).is_some_and(|prior| prior != slot) {
+                    return None;
+                }
+                let &hi = raw.stats.get(upper.as_str()).filter(|&&hi| hi >= lo)?;
+                ranges.push((id, upper, op, lo, hi));
+            }
+            if hand.is_some() || consumed.is_some() {
+                for (id, upper, op, lo, hi) in ranges {
+                    stats.remove(id);
+                    stats.remove(upper.as_str());
+                    local.mods.add_range(&op, lo, hi, true);
+                }
+                Source::Intrinsic {
+                    slot: hand
+                        .filter(|&s| s == SlotKind::Shield)
+                        .unwrap_or(SlotKind::Unknown),
+                    base: BaseRange::default(),
+                    crit: raw.intrinsic_crit(),
+                    consumed,
+                }
+            } else if !has("NonWeaponAttack") {
+                Source::Weapon(set.constant("wind_dancer_damage_+%_final_per_stage"))
+            } else {
+                return None;
+            }
         } else {
             return None;
         };
@@ -104,7 +133,11 @@ impl Hit {
                 local.count += 1;
             }
         }
-        Some(Self { tags, source })
+        Some(Self {
+            tags,
+            source,
+            multiplier,
+        })
     }
 
     // Use the same hand, input and conversion rules for event eligibility and damage.
@@ -122,21 +155,33 @@ impl Hit {
             } else {
                 self.tags | weapon_context(build, hand.slot)
             };
-            let hit = resolve_5elem_hit(build, actors, snap, hand, ctx, mult, Some(local));
+            let hit = resolve_5elem_hit(
+                build,
+                actors,
+                snap,
+                hand,
+                ctx,
+                self.multiplier * mult,
+                Some(local),
+            );
             apply(hand, ctx, hit);
         };
         match self.source {
             Source::Overkill(..) => {}
-            Source::Intrinsic(base_min, base_max, base_crit_pct, consumed) => {
+            Source::Intrinsic {
+                slot,
+                base,
+                crit,
+                consumed,
+            } => {
+                if slot == SlotKind::Shield && !build.has_shield() {
+                    return Ok(());
+                }
                 let mut hand = SettledWeapon {
-                    slot: if consumed.is_some() {
-                        SlotKind::Unknown
-                    } else {
-                        SlotKind::WeaponMain
-                    },
-                    base_min,
-                    base_max,
-                    base_crit_pct,
+                    slot,
+                    base_min: base.min,
+                    base_max: base.max,
+                    base_crit_pct: crit,
                     ..Default::default()
                 };
                 if let Some(input @ (_, var, factor)) = consumed {
@@ -150,11 +195,11 @@ impl Hit {
                 }
                 project(&hand, 1.);
             }
-            Source::Weapon(mult, per_stage) => {
+            Source::Weapon(per_stage) => {
                 let stages = snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
                 for hand in &actors.settled_weapons {
                     if weapon_context(build, hand.slot).matches(T::MARTIAL_WEAPON, T::NONE) {
-                        project(hand, mult * (1. + per_stage * stages / 100.));
+                        project(hand, 1. + per_stage * stages / 100.);
                     }
                 }
             }
@@ -253,7 +298,10 @@ impl BuffInput {
                 let missing = var.missing();
                 gate.unsupported.log(&self.id, id, factor, &missing);
                 reason = Some(missing);
-            } else if let Source::Intrinsic(_, _, _, Some(_)) = hit.source {
+            } else if let Source::Intrinsic {
+                consumed: Some(_), ..
+            } = hit.source
+            {
                 gate.modeled_slots += 1;
             } else if let Source::Overkill(threshold, fire) = hit.source {
                 let (dps, duration) = p.unscaled_ignite(build, tags, fire);
@@ -288,7 +336,7 @@ impl BuffInput {
             }
         }
         if applied {
-            gate.modeled_slots += self.local.hit_links.len();
+            gate.modeled_slots += self.local.hit_links.len() + 2 * local.ranges.len();
         } else {
             for (id, slot) in &self.local.hit_links {
                 gate.unsupported.log(

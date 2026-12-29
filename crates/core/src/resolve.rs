@@ -265,6 +265,7 @@ fn stat_of(
 
 const SECONDARY_DAMAGE: &str = "display_skill_deals_secondary_damage";
 
+#[derive(Clone, Copy, Default)]
 pub(crate) struct BaseRange {
     pub source: TagMask,
     pub min: [f64; 5],
@@ -427,6 +428,13 @@ pub(crate) struct DamageRow<'a> {
 }
 
 impl<'a> DamageRow<'a> {
+    pub(crate) fn intrinsic_crit(&self) -> f64 {
+        self.primary
+            .filter(|_| self.level.intrinsic_crit() == 0.)
+            .unwrap_or(self.level)
+            .intrinsic_crit()
+    }
+
     /// Delivery belongs to a damage part. The skill keeps its original support,
     /// timing, radius and projectile-count tags across every part.
     pub(crate) fn hit_tags(&self, owner: &crate::SkillStatSetRecord, pack: &GamePack) -> TagMask {
@@ -1740,6 +1748,7 @@ impl<'a> ResolveCtx<'a> {
         out.skill_hit_tags = owner.map(|s| selected.hit_tags(s, pack));
         let effect_only = owner.is_some_and(|s| selected.effect_only(s));
         let native_dot = has_dot(&selected.stats);
+        let intrinsic_crit = selected.intrinsic_crit();
         let DamageRow {
             level: rec,
             set: selected_set,
@@ -1872,10 +1881,7 @@ impl<'a> ResolveCtx<'a> {
                 out.attack_with(Some(WeaponSpec {
                     slot,
                     base_aps: rate_from_ms(time),
-                    base_crit_pct: primary
-                        .filter(|_| rec.intrinsic_crit() == 0.)
-                        .unwrap_or(rec)
-                        .intrinsic_crit(),
+                    base_crit_pct: intrinsic_crit,
                     ..Default::default()
                 }));
             }
@@ -2552,9 +2558,10 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         let child = single_grant(pack, buff);
-        let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
+        let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
         let mut bonus = BuffBonus {
             local: LocalBonuses::linked(&sets, &eligible, pack),
+            granted: child.map(|s| (s, LocalBonuses::linked(&sets, &child_links, pack))),
             herald_mult: 1.,
             ..Default::default()
         };
@@ -2621,17 +2628,9 @@ impl<'a> ResolveCtx<'a> {
                         bonus.gem.add(kind, v as i32, owner, false)
                     }
                     _ if eligible && bind(&mut bonus.local, buff) => {}
-                    _ if let Some((child, matched)) = &granted
-                        && matched[i]
-                        && bind(
-                            &mut bonus
-                                .granted
-                                .get_or_insert_with(|| {
-                                    (*child, LocalBonuses::linked(&sets, matched, pack))
-                                })
-                                .1,
-                            child,
-                        ) => {}
+                    _ if let Some((child, local)) = &mut bonus.granted
+                        && child_links[i]
+                        && bind(local, child) => {}
                     _ => self
                         .unsup
                         .unbound(instance.clone(), id, v, "unmodeled_buff_support"),
@@ -2852,13 +2851,9 @@ impl<'a> ResolveCtx<'a> {
                     self.emit_skill(id, support, player, Some(PKT_PLAYER));
                 }
             }
-            let grant = bonus
-                .granted
-                .filter(|(_, local)| !local.is_empty())
-                .or_else(|| {
-                    let set = single_grant(pack, ss)?;
-                    Shade::source(set, pack).then(|| (set, LocalBonuses::default()))
-                });
+            let grant = bonus.granted.filter(|(set, local)| {
+                !local.is_empty() || Shade::source(set, pack) || has_ci(&set.skill_types, "Hit")
+            });
             if let Some((set, mut local)) = grant {
                 if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
                     let mut stats = skill_stats(set, Some(level), q);

@@ -3482,6 +3482,33 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
 }
 
 #[test]
+fn granted_attacks_keep_their_own_base_and_shield_steps() {
+    let Some(pack) = load_pack() else { return };
+    let mut b = physical(999.);
+    let banner = "CulturalBannerKalguurPlayer";
+    let rune = "CulturalBannerKalguurRunePlayer";
+    let spray = "MagmaSprayPlayer";
+    b.active_buffs = [banner, "MagmaBarrierPlayer", "CurseOfRepulsionPlayer"]
+        .map(level_20)
+        .into();
+    let run = |b| checked(eval_pack(&pack, b, &[MainHandAvgHit]));
+    let r = run(b.clone());
+    let hit = "main_hand_avg_hit";
+    approx(r.buff_stats[rune][hit], 117.5 * 1.95);
+    approx(
+        r.buff_stats["CurseOfRepulsionShockwavePlayer"][hit],
+        160. * 2.04,
+    );
+    assert!(!r.buff_stats[spray].contains_key(hit));
+    equip_armour(&mut b, Shield, BASIC_SHIELD, [315., 164., 0., 0.]);
+    link_buff(&mut b, banner, "SupportLightningExposurePlayer");
+    let r = run(b);
+    approx(r.buff_stats[spray][hit], (129. + (21. + 10.) * 6.) * 6.94);
+    approx(r.buff_stats[rune][hit], 117.5 * 1.95);
+    approx(r.metrics[&MainHandAvgHit], 999.);
+}
+
+#[test]
 fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
     let Some(pack) = load_pack() else { return };
     let metrics = [
