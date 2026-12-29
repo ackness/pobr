@@ -2415,6 +2415,10 @@ Upgrades Radius to Medium
     assert_no_unsupported_stat(&upgraded, "local_jewel_display_radius_change");
     let notable_effect = "local_jewel_notable_passive_in_radius_effect_+%";
     assert_no_unsupported_stat(&upgraded, notable_effect);
+    // An upgraded Time-Lost jewel with zero radius-grant lines still strips the display marker.
+    let plain_upgrade = xml.replace(radius, &format!("{radius}\nUpgrades Radius to Medium"));
+    let plain_jewel = data.eval(data.build(&plain_upgrade), &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&plain_jewel, "local_jewel_display_radius_change");
     for condition in [
         ConditionKey::DuringFlask,
         ConditionKey::UsedLifeFlaskRecently,
