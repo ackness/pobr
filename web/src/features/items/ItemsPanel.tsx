@@ -122,8 +122,8 @@ export function ItemsPanel({
         </label>
       </PanelHeader>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[24rem_minmax(0,1fr)] 2xl:grid-cols-[24rem_minmax(0,1.2fr)_21rem] gap-5 items-start">
-        <div className="min-w-0">
+      <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] 2xl:grid-cols-[27rem_minmax(0,1.15fr)_21rem] gap-5 items-start">
+        <div className="min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full">
           <PaperDoll
             slots={slots}
             selectedSlot={selectedSlot}
@@ -174,7 +174,7 @@ export function ItemsPanel({
           {activeTab === "details" ? (
             <div className="flex flex-col gap-5">
               {hasItem ? (
-                <div className="max-w-lg mx-auto w-full">
+                <div className="max-w-[27rem] mx-auto w-full">
                   <Poe2ItemFrame
                     item={activeItem}
                     baseId={baseId}

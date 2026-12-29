@@ -53,6 +53,7 @@ export interface ParsedItemMeta {
   sockets?: string;
   runeCount: number;
   runes?: string[];
+  grantedSkills?: string[];
   properties?: ParsedItemProperty[];
   corrupted: boolean;
   desecrated: boolean;

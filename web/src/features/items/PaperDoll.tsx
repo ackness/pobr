@@ -92,12 +92,16 @@ export function PaperDoll({
         : item && translateName(item.title);
 
     const artSize = compact
-      ? 32
-      : meta.id === "weapon1" || meta.id === "weapon2" || meta.id === "bodyarmour"
-        ? 64
-        : meta.id === "amulet" || meta.id === "ring1" || meta.id === "ring2"
-          ? 34
-          : 46;
+      ? 34
+      : meta.id === "weapon1" || meta.id === "weapon2"
+        ? 78
+        : meta.id === "bodyarmour"
+          ? 74
+          : meta.id === "amulet" || meta.id === "ring1" || meta.id === "ring2"
+            ? 32
+            : meta.id === "belt"
+              ? 44
+              : 50;
 
     return (
       <ItemPreview
@@ -114,7 +118,7 @@ export function PaperDoll({
           />
         }
         onClick={() => select(meta.id)}
-        className={`group relative rounded-app-sm border flex flex-col items-center justify-center p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
+        className={`group relative rounded-app-sm border flex flex-col items-center justify-center gap-1 p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
           isSelected
             ? "border-primary bg-accent/65 ring-1 ring-primary/50"
             : baseId || item
@@ -127,7 +131,7 @@ export function PaperDoll({
             manifest={manifest}
             frame={sprite}
             size={artSize}
-            className="max-h-[70%] max-w-[85%] object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
+            className="max-h-[72%] max-w-[88%] shrink-0 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
           />
         ) : (
           <SlotSymbol
@@ -147,7 +151,7 @@ export function PaperDoll({
           </div>
         ) : null}
 
-        <div className="mt-1 w-full px-0.5">
+        <div className="w-full px-0.5">
           {displayName ? (
             <div
               className={`text-[0.6875rem] font-medium leading-tight truncate ${
@@ -238,7 +242,7 @@ export function PaperDoll({
           {t("paper.utility")}
         </div>
         <div
-          className="grid gap-1.5 min-h-[4.25rem]"
+          className="grid gap-1.5 min-h-[4.5rem]"
           style={{ gridTemplateColumns: `repeat(${baseUtilitySlots.length > 5 ? 4 : 5}, minmax(0, 1fr))` }}
         >
           {baseUtilitySlots.map((meta) => renderSlotCell(meta, true))}

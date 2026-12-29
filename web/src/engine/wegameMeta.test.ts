@@ -50,8 +50,11 @@ describe("WeGame & shortlink URL detection", () => {
           ilvl: 82,
           properties: [
             { type: 6, values: [] },
-            { type: 6, values: [["+15%", 1]] },
+            { type: 6, name: "[Quality|品质]", values: [["+15%", 1]] },
             { name: "{0} / {1}", values: [["護甲", 0], ["250", 1]] },
+          ],
+          grantedSkills: [
+            { values: [["等级 20 不灭传承", 25]] },
           ],
           socketedItems: [
             { frameType: 4, baseType: "Gem" },
@@ -61,6 +64,7 @@ describe("WeGame & shortlink URL detection", () => {
           explicitMods: [
             { description: "+60 [Spirit|精魂]", flags: { fractured: true } },
             { description: "[Armour|护甲]提高 100%", flags: { crafted: true } },
+            { description: "[Presence|在场]的[Allies|友军]的[Attack|攻击]附加相当于\n你的主手武器伤害 15% 的伤害" },
           ],
           runeMods: ["[ShamanOnlyMods|羁绊]： +40 生命上限"],
         },
@@ -128,8 +132,15 @@ describe("WeGame & shortlink URL detection", () => {
       { weapon1: "wg_eq_2" }, { weapon2: "wg_eq_3" }, { weapon1: "wg_eq_4" },
     ]);
     expect(meta.vaultItems[0]).toMatchObject({
-      quality: 15, runeCount: 1, runes: ["Rune"], properties: [{ label: "", value: "護甲 / 250" }],
+      quality: 15,
+      runeCount: 1,
+      runes: ["Rune"],
+      grantedSkills: ["获得技能: 等级 20 不灭传承"],
+      properties: [{ label: "", value: "護甲 / 250" }],
     });
+    expect(meta.vaultItems[0].explicits).toContain(
+      "在场的友军的攻击附加相当于 你的主手武器伤害 15% 的伤害",
+    );
     const lines = meta.vaultItems[0].modLines;
     expect(lines?.[0].isBonded).toBe(true);
     for (const source of ["fractured", "crafted"] as const) {

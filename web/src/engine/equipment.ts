@@ -156,7 +156,12 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
     : [...item.implicits, ...item.explicits];
   return lines
     .map(normalizeRollRanges)
-    .filter((l) => l && !BONDED_PREFIX.test(l) && !/^(?:Grants Skill:|Allocates )/i.test(l));
+    .filter(
+      (l) =>
+        l &&
+        !BONDED_PREFIX.test(l) &&
+        !/^(?:Grants Skill:|Allocates |(?:获得|赋予|賦予)技能\s*[:：]|配置\s+)/i.test(l),
+    );
 }
 
 export function resolveEquipmentLines(

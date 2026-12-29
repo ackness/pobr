@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale } from "../i18n/types";
+import { registerArtLocaleEntries } from "../lib/artAtlas";
 import {
   displayAscendancyName,
   displayBaseName,
@@ -61,6 +62,8 @@ export function useCatalog(locale: Locale, className = "") {
       if (!alive) return;
       setLocaleNames(names);
       setDisplayPacks(displays);
+      registerArtLocaleEntries(displays["zh-CN"]?.entries);
+      registerArtLocaleEntries(displays["zh-TW"]?.entries);
     });
     return () => { alive = false; };
   }, [locale]);

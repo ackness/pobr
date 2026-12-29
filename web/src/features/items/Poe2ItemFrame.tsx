@@ -430,7 +430,10 @@ export function Poe2ItemFrame({
               </div>
             )}
             {!!item.quality && <div>{property(t("items.quality"), item.quality, true)}</div>}
-            {properties.slice(0, compact ? 3 : 6).map(({ label, value }, i) => (
+            {properties
+              .filter(({ label }) => !item.quality || !/^(?:quality|品质|品質)$/i.test(label.trim()))
+              .slice(0, compact ? 3 : 6)
+              .map(({ label, value }, i) => (
               <div key={`${label}-${i}`} className="truncate">
                 {property(
                   translated ? (PROPERTY_LABELS[label.toLowerCase()]?.[column] ?? label) : label,
@@ -474,6 +477,18 @@ export function Poe2ItemFrame({
               )}
               {modList("rune")}
             </div>
+          </>
+        )}
+        {item.grantedSkills && item.grantedSkills.length > 0 && (
+          <>
+            {separator}
+            <ul className="p-0 list-none flex flex-col gap-1 text-center">
+              {item.grantedSkills.map((line, i) => (
+                <li key={`${line}-${i}`} className="text-[0.75rem] text-[#9eb6ff] leading-snug">
+                  {translated ? translateMod(line) : line}
+                </li>
+              ))}
+            </ul>
           </>
         )}
         {modList("enchant")}

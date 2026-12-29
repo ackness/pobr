@@ -146,9 +146,12 @@ function extractProperties(item: Record<string, unknown>) {
     const values: string[] = prop.values.map((pair: unknown) =>
       Array.isArray(pair) ? cleanText(pair[0]) : "",
     );
-    if (prop.type === 6 && quality === undefined) {
-      const n = Number.parseFloat(values[0]);
-      if (Number.isFinite(n)) quality = n;
+    if (prop.type === 6) {
+      if (quality === undefined) {
+        const n = Number.parseFloat(values[0]);
+        if (Number.isFinite(n)) quality = n;
+      }
+      continue;
     }
     const label = cleanText(prop.name);
     const texts = values.filter(Boolean);
@@ -192,21 +195,19 @@ function toModLines(item: Record<string, unknown>) {
         }
       }
       const tags = sources.map((tag) => `{${tag}}`).join("");
-      for (const sub of text.split("\n")) {
-        const line = sub.trim();
-        if (!line) continue;
-        const clean = line.replace(BONDED_PREFIX, "");
-        modLines.push({
-          raw: tags + line,
-          text: clean,
-          section,
-          sources,
-          isBonded: clean !== line,
-          modTags: [],
-        });
-        if (section === "explicit") explicits.push(clean);
-        else implicits.push(clean);
-      }
+      const line = text.replace(/\s*\r?\n\s*/g, " ").trim();
+      if (!line) continue;
+      const clean = line.replace(BONDED_PREFIX, "");
+      modLines.push({
+        raw: tags + line,
+        text: clean,
+        section,
+        sources,
+        isBonded: clean !== line,
+        modTags: [],
+      });
+      if (section === "explicit") explicits.push(clean);
+      else implicits.push(clean);
     }
   }
   return { implicits, explicits, modLines };
@@ -216,6 +217,19 @@ export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedIte
   const typeLine = cleanText(eq.typeLine);
   const baseName = cleanText(eq.baseType) || typeLine;
   const { implicits, explicits, modLines } = toModLines(eq);
+  const grantedSkills: string[] = [];
+  for (const grant of Array.isArray(eq.grantedSkills) ? eq.grantedSkills : []) {
+    for (const pair of Array.isArray(grant?.values) ? grant.values : []) {
+      const label = cleanText(Array.isArray(pair) ? pair[0] : "");
+      if (!label) continue;
+      const text = /^(?:Grants Skill:|(?:获得|赋予|賦予)技能\s*[:：])/i.test(label)
+        ? label
+        : /[\u4e00-\u9fff]/.test(label)
+          ? `获得技能: ${label}`
+          : `Grants Skill: ${label}`;
+      if (!grantedSkills.includes(text)) grantedSkills.push(text);
+    }
+  }
   const runes: string[] = [];
   for (const sub of Array.isArray(eq.socketedItems) ? eq.socketedItems : []) {
     if (!sub || sub.frameType === 4 || sub.frameTypeId === "Gem") continue;
@@ -246,6 +260,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedIte
     ...extractProperties(eq),
     runeCount: runes.length,
     runes: runes.length > 0 ? runes : undefined,
+    grantedSkills: grantedSkills.length > 0 ? grantedSkills : undefined,
     corrupted: Boolean(eq.corrupted),
     desecrated: modLines.some((m) => m.sources.includes("desecrated")),
     fractured: modLines.some((m) => m.sources.includes("fractured")),

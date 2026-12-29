@@ -17,6 +17,7 @@ import {
   type LocaleNameMaps,
 } from "./catalog";
 import type { UiCatalog } from "./types";
+import { registerArtLocaleEntries, resolveItemSprite, type ArtManifest } from "../lib/artAtlas";
 
 const hammerId = "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame";
 const supportBaseId = "Metadata/Items/Gems/SupportGemControlledDestruction";
@@ -240,4 +241,32 @@ test("roll preview preserves both ranges and uses the selected locale", () => {
   expect(hit(8)?.tier).toBe(1);
   expect(hit(13)).toBeUndefined();
   expect(hit(8, 29)).toBeUndefined();
+});
+
+test("resolveItemSprite resolves localized unique and socketable names via display entries", () => {
+  const baseFrame = { sheet: "items-body-13", x: 0, y: 0, w: 128, h: 191, gw: 2, gh: 3 };
+  const uniqueFrame = { sheet: "items-uniques-large-22", x: 262, y: 2, w: 128, h: 191, gw: 2, gh: 3 };
+  const aegisFrame = { sheet: "items-uniques-large-1", x: 0, y: 0, w: 128, h: 128, gw: 2, gh: 2 };
+  const runeFrame = { sheet: "items-currency-0", x: 0, y: 0, w: 64, h: 64, gw: 1, gh: 1 };
+  const manifest: ArtManifest = {
+    schema: "1",
+    game_patch: "1.0.1.2.2",
+    sheets: {},
+    items: { "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9": baseFrame },
+    items_by_name: { "Soul Core of Jiquani": runeFrame },
+    uniques: { "The Fallen Formation": uniqueFrame, "Aegis Aurora": aegisFrame },
+  };
+  registerArtLocaleEntries({
+    "The Fallen Formation": "溃灭之阵",
+    "Aegis Aurora": "幻芒聖盾",
+    "Soul Core of Jiquani": "佳华尼的灵核",
+  });
+  expect(
+    resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "溃灭之阵", "层叠锁甲"),
+  ).toBe(uniqueFrame);
+  expect(resolveItemSprite(manifest, undefined, "幻芒聖盾")).toBe(aegisFrame);
+  expect(resolveItemSprite(manifest, undefined, "佳华尼的灵核")).toBe(runeFrame);
+  expect(
+    resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "层叠锁甲", "层叠锁甲"),
+  ).toBe(baseFrame);
 });
