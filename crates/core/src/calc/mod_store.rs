@@ -126,29 +126,84 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     ]
 };
 
-impl StatSnapshot {
-    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
-        use ConditionKey::{
-            MajorityBlueSupports, MajorityGreenSupports, MajorityRedSupports, MostSupports,
-        };
-        let mut conditions = build.scenario.conditions.clone();
-        let colours = [
-            MajorityRedSupports,
-            MajorityGreenSupports,
-            MajorityBlueSupports,
-        ];
-        let counts =
-            ScenarioVar::SUPPORTS.map(|v| build.scenario.vars.get(&v).copied().unwrap_or_default());
-        let top = counts.into_iter().fold(0., f64::max);
-        let sole = counts.iter().filter(|&&n| n == top).count() == 1;
-        for (i, flag) in colours.into_iter().enumerate() {
-            if top > 0. && counts[i] == top || conditions.contains(&flag) {
-                conditions.insert(MostSupports(ScenarioVar::SUPPORTS[i]));
-                if sole {
-                    conditions.insert(flag);
-                }
+fn apply_support_majority_conds(build: &BuildSpec, conditions: &mut BTreeSet<ConditionKey>) {
+    use ConditionKey::{
+        MajorityBlueSupports, MajorityGreenSupports, MajorityRedSupports, MostSupports,
+    };
+    let colours = [
+        MajorityRedSupports,
+        MajorityGreenSupports,
+        MajorityBlueSupports,
+    ];
+    let counts =
+        ScenarioVar::SUPPORTS.map(|v| build.scenario.vars.get(&v).copied().unwrap_or_default());
+    let top = counts.into_iter().fold(0., f64::max);
+    let sole = counts.iter().filter(|&&n| n == top).count() == 1;
+    for (i, flag) in colours.into_iter().enumerate() {
+        if (top > 0. && counts[i] == top) || conditions.contains(&flag) {
+            conditions.insert(MostSupports(ScenarioVar::SUPPORTS[i]));
+            if sole {
+                conditions.insert(flag);
             }
         }
+    }
+}
+
+fn is_belt_entity(entity_id: &str) -> bool {
+    // Preserve packless (`""`) and custom web (`"belt"`) belt IDs; `ItemCategory` has no `Belt`
+    // variant yet, so reject known jewellery categories first and check the path segment directly.
+    entity_id.is_empty()
+        || entity_id == "belt"
+        || (crate::resolve::equipment::item_category(entity_id).is_none()
+            && entity_id.rsplit('/').nth(1) == Some("Belts"))
+}
+
+fn count_empty_charm_slots(build: &BuildSpec) -> f64 {
+    let charm_slots: f64 = build
+        .packets
+        .iter()
+        .filter(|p| !p.instance_id.is_squire())
+        .flat_map(|p| {
+            let belt =
+                p.domain.slot() == SlotKind::Jewellery && is_belt_entity(&p.provenance.entity_id);
+            p.slots
+                .iter()
+                .filter_map(move |s| match s.stat_id.as_str() {
+                    "num_charm_slots" => Some(s.value),
+                    "local_charm_slots" | "local_additional_charm_slots" if belt => Some(s.value),
+                    _ => None,
+                })
+        })
+        .sum::<f64>()
+        .clamp(0., 6.);
+    let equipped_charms = build
+        .equipped_bases
+        .iter()
+        .filter(|(slot, _)| *slot == SlotKind::Charm)
+        .count() as f64;
+    (charm_slots - equipped_charms).max(0.)
+}
+
+#[inline]
+pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
+    tags.iter().any(|t| {
+        matches!(
+            t,
+            ModTag::PerVar {
+                var: ScenarioVar::FrenzyChargesOnUse,
+                ..
+            } | ModTag::VarThresh {
+                var: ScenarioVar::FrenzyChargesOnUse,
+                ..
+            }
+        )
+    })
+}
+
+impl StatSnapshot {
+    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
+        let mut conditions = build.scenario.conditions.clone();
+        apply_support_majority_conds(build, &mut conditions);
         let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
         if crate::resolve::has_ci(&build.active_skill_types, "Shapeshift") {
             conditions.insert(ConditionKey::Shapeshifted);
@@ -177,32 +232,6 @@ impl StatSnapshot {
             .base_pool_level
             .map_or(0., |base| level - f64::from(base));
         let (max_life, max_mana) = BuildSpec::grow_pools(build.base_life, build.base_mana, delta);
-        let charm_slots: f64 = build
-            .packets
-            .iter()
-            .filter(|p| !p.instance_id.is_squire())
-            .flat_map(|p| {
-                let belt = p.domain.slot() == SlotKind::Jewellery
-                    && (p.provenance.entity_id.is_empty()
-                        || p.provenance.entity_id == "belt"
-                        || p.provenance.entity_id.contains("/Belts/"));
-                p.slots
-                    .iter()
-                    .filter_map(move |s| match s.stat_id.as_str() {
-                        "num_charm_slots" => Some(s.value),
-                        "local_charm_slots" | "local_additional_charm_slots" if belt => {
-                            Some(s.value)
-                        }
-                        _ => None,
-                    })
-            })
-            .sum::<f64>()
-            .clamp(0., 6.);
-        let equipped_charms = build
-            .equipped_bases
-            .iter()
-            .filter(|(slot, _)| *slot == SlotKind::Charm)
-            .count() as f64;
         let mut snap = Self {
             constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
@@ -220,7 +249,7 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
-            empty_charm_slots: (charm_slots - equipped_charms).max(0.),
+            empty_charm_slots: count_empty_charm_slots(build),
             dual_wielding: build.weapons.len() >= 2,
             started_shapeshifted,
             is_sand_disk: build.is_sand_disk,
@@ -617,18 +646,32 @@ pub(crate) fn eval_tags(val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Optio
     eval_with_links(val, tags, snap, [0; 3])
 }
 
+#[inline]
+fn scale_per(v: f64, base: f64, div: f64, cap: Option<f64>) -> Option<f64> {
+    if div <= 0.0 {
+        return None;
+    }
+    let s = v * (base / div).floor().max(0.0);
+    Some(cap.map_or(s, |c| s.min(c)))
+}
+
+#[inline]
+fn distance_ramp_mult(d: f64, near: f64, far: f64, near_mult: f64, far_mult: f64) -> f64 {
+    let t = if far > near {
+        ((d - near) / (far - near)).clamp(0.0, 1.0)
+    } else {
+        f64::from(u8::from(d >= far))
+    };
+    near_mult + (far_mult - near_mult) * t
+}
+
+#[inline]
 fn eval_with_links(
     mut val: f64,
     tags: &[ModTag],
     snap: &StatSnapshot,
     links: [u32; 3],
 ) -> Option<f64> {
-    let scale_per = |v: f64, base: f64, div: f64, cap: Option<f64>| -> Option<f64> {
-        (div > 0.0).then(|| {
-            let s = v * (base / div).floor().max(0.0);
-            cap.map_or(s, |c| s.min(c))
-        })
-    };
     for tag in tags {
         match *tag {
             // All qualifiers must match the same item, even when either hand is eligible.
@@ -650,11 +693,7 @@ fn eval_with_links(
                 let raw = snap.stat(stat) * (val / 100.0);
                 val = cap.map_or(raw, |c| raw.min(c));
             }
-            ModTag::During(since) => {
-                if !snap.within(since, val) {
-                    return None;
-                }
-            }
+            ModTag::During(since) if !snap.within(since, val) => return None,
             ModTag::BuffGrant(stat) => val = (val * snap.stat(stat)).trunc(),
             ModTag::Scale(f) => val *= f,
             ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,
@@ -663,17 +702,10 @@ fn eval_with_links(
                 far,
                 near_mult,
                 far_mult,
-            } => {
-                let d = snap.enemy_distance?;
-                let t = if far > near {
-                    ((d - near) / (far - near)).clamp(0.0, 1.0)
-                } else {
-                    f64::from(u8::from(d >= far))
-                };
-                val *= near_mult + (far_mult - near_mult) * t;
-            }
+            } => val *= distance_ramp_mult(snap.enemy_distance?, near, far, near_mult, far_mult),
             ModTag::Equipped(_)
             | ModTag::Cond(..)
+            | ModTag::During(_)
             | ModTag::ScaleWhen(..)
             | ModTag::VarThresh { .. }
             | ModTag::StatThresh { .. } => {}
@@ -751,17 +783,7 @@ impl ModStore {
             .chain(self.conversions.iter().flat_map(|c| &c.modifier.tags))
             .chain(self.ranges.iter().flat_map(|r| &r.tags));
         for tag in all_tags {
-            match tag {
-                ModTag::Cond(c, _) | ModTag::ScaleWhen(c, _) => {
-                    conds.insert(*c);
-                }
-                ModTag::VarThresh { var, .. }
-                | ModTag::PerVar { var, .. }
-                | ModTag::During(var) => {
-                    vars.insert(*var);
-                }
-                _ => {}
-            }
+            super::relevant::record_tag(tag, conds, vars);
         }
     }
 
@@ -855,21 +877,7 @@ impl<'a> ModView<'a> {
             self.snap,
             self.local.unwrap_or(self.store).connected,
         )?;
-        if e.skill_only
-            && self.snap.frenzy_double > 0.
-            && e.tags.iter().any(|t| {
-                matches!(
-                    t,
-                    ModTag::PerVar {
-                        var: ScenarioVar::FrenzyChargesOnUse,
-                        ..
-                    } | ModTag::VarThresh {
-                        var: ScenarioVar::FrenzyChargesOnUse,
-                        ..
-                    }
-                )
-            })
-        {
+        if e.skill_only && self.snap.frenzy_double > 0. && uses_frenzy_on_use(&e.tags) {
             v *= 1. + self.snap.frenzy_double;
         }
         Some(v)
@@ -954,40 +962,46 @@ impl<'a> ModView<'a> {
             table.get_or_insert_default().gain_all_as[crate::DamageType::Lightning.idx()] +=
                 lightning;
         }
-        let ground_gain = if self.target == TargetSel::Player && self.local.is_none() {
-            self.base(ModKey::ElementalGroundGainPct, ctx)
-        } else {
-            0.
-        };
-        if ground_gain > 0. {
-            for (dt, cond) in [
-                (crate::DamageType::Fire, ConditionKey::EnemyOnIgnitedGround),
-                (crate::DamageType::Cold, ConditionKey::EnemyOnChilledGround),
-                (
-                    crate::DamageType::Lightning,
-                    ConditionKey::EnemyOnShockedGround,
-                ),
-            ] {
-                let weight = if self.snap.has_cond(cond) {
-                    1.
-                } else if self.snap.is_wind_ground_skill {
-                    (self.base(ModKey::WindGroundBoostChance, TagMask::element_req(dt)) / 100.)
-                        .clamp(0., 1.)
-                } else {
-                    0.
-                };
-                if weight > 0. {
-                    table.get_or_insert_default().gain_all_as[dt.idx()] += ground_gain * weight;
-                }
-            }
-        }
+        self.add_ground_gain(ctx, &mut table);
         if let Some(t) = &mut table {
             t.gain_as_cold_instead = self.flag(FlagId::GainAllAsColdInstead, ctx);
         }
         table
     }
 
-    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>, f64) {
+    #[inline]
+    fn add_ground_gain(self, ctx: TagMask, table: &mut Option<super::hit::ConversionTable>) {
+        if self.target != TargetSel::Player || self.local.is_some() {
+            return;
+        }
+        let ground_gain = self.base(ModKey::ElementalGroundGainPct, ctx);
+        if ground_gain <= 0. {
+            return;
+        }
+        for (dt, cond) in [
+            (crate::DamageType::Fire, ConditionKey::EnemyOnIgnitedGround),
+            (crate::DamageType::Cold, ConditionKey::EnemyOnChilledGround),
+            (
+                crate::DamageType::Lightning,
+                ConditionKey::EnemyOnShockedGround,
+            ),
+        ] {
+            let weight = if self.snap.has_cond(cond) {
+                1.
+            } else if self.snap.is_wind_ground_skill {
+                (self.base(ModKey::WindGroundBoostChance, TagMask::element_req(dt)) / 100.)
+                    .clamp(0., 1.)
+            } else {
+                0.
+            };
+            if weight > 0. {
+                table.get_or_insert_default().gain_all_as[dt.idx()] += ground_gain * weight;
+            }
+        }
+    }
+
+    #[inline]
+    fn agg_store_entries(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>, f64) {
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
         let mut total = 0.;
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
@@ -1005,29 +1019,77 @@ impl<'a> ModView<'a> {
                 AggMode::Flag => {}
             }
         }
-        grouped.values().for_each(|&g| more *= 1.0 + g / 100.0);
-        if k == ModKey::CurseDelay {
-            if self.flag(FlagId::NoCurseDelay, c) {
-                more = 0.;
-            } else if self.flag(FlagId::HexMaster, c) {
-                more *= 2.;
+        for &g in grouped.values() {
+            more *= 1.0 + g / 100.0;
+        }
+        (base, inc, more, ov, total)
+    }
+
+    #[inline]
+    fn apply_main_skill_synthetic(
+        self,
+        k: ModKey,
+        c: TagMask,
+        base: &mut f64,
+        inc: &mut f64,
+        more: &mut f64,
+    ) {
+        if self.snap.ancestral_bonus > 0. {
+            match k {
+                ModKey::AreaOfEffect => *inc += 25. * self.snap.ancestral_bonus,
+                ModKey::Damage => *more *= 1. + 0.30 * self.snap.ancestral_bonus,
+                _ => {}
             }
         }
+        match k {
+            ModKey::Damage => {
+                if self.snap.is_parry_skill {
+                    *inc += self.inc(ModKey::ParryDamage, c);
+                }
+                if self.snap.is_sand_disk {
+                    *more *= self.more(ModKey::SandDiskDamage, c).max(0.);
+                }
+                if self.is_vampiric(c) && c.matches(TagMask::PHYS, TagMask::NONE) {
+                    *more *= 1.30;
+                }
+            }
+            ModKey::AreaOfEffect if self.snap.is_sand_disk => {
+                *inc += self.inc(ModKey::SandDiskArea, c);
+                *more *= self.more(ModKey::SandDiskArea, c).max(0.);
+            }
+            ModKey::PhysicalLeech
+                if c.matches(TagMask::ATTACK | TagMask::LIFE, TagMask::NONE)
+                    && self.is_vampiric(c) =>
+            {
+                *base += 30.;
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    fn apply_player_synthetic(
+        self,
+        k: ModKey,
+        c: TagMask,
+        base: &mut f64,
+        inc: &mut f64,
+        more: &mut f64,
+    ) {
         // Full-life immunity depends on reservation, which settles after enemy effects.
-        if self.target == TargetSel::Player
-            && matches!(k, ModKey::Accuracy | ModKey::Evasion)
+        if matches!(k, ModKey::Accuracy | ModKey::Evasion)
             && self.snap.reflected_blind_penalty > 0.
             && !self.immune(TagMask::BLIND)
         {
-            more *= 1. - self.snap.reflected_blind_penalty;
+            *more *= 1. - self.snap.reflected_blind_penalty;
         }
-        if self.target == TargetSel::Player && k == ModKey::Damage {
+        if k == ModKey::Damage {
             if c.matches(TagMask::ELEM, TagMask::NONE) {
-                more *= 1. + self.snap.pinnacle / 100.;
+                *more *= 1. + self.snap.pinnacle / 100.;
             }
             if self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE) {
                 // Only global increases/reductions to companion damage transfer.
-                inc += self
+                *inc += self
                     .store
                     .view(TargetSel::Minion, self.snap)
                     .entries(k, TagMask::COMPANION)
@@ -1038,80 +1100,65 @@ impl<'a> ModView<'a> {
                     .sum::<f64>();
             }
         }
-        if self.snap.ancestral_bonus > 0.
-            && self.target == TargetSel::Player
-            && self.local.is_none()
-        {
+        if self.local.is_none() {
+            self.apply_main_skill_synthetic(k, c, base, inc, more);
+        }
+        if self.snap.conditions.contains(&ConditionKey::Onslaught) {
             match k {
-                ModKey::AreaOfEffect => inc += 25. * self.snap.ancestral_bonus,
-                ModKey::Damage => more *= 1. + 0.30 * self.snap.ancestral_bonus,
+                ModKey::Speed => *inc += 20.,
+                ModKey::MovementSpeed => *inc += 10.,
                 _ => {}
             }
         }
-        if self.target == TargetSel::Player && self.local.is_none() {
-            match k {
-                ModKey::Damage => {
-                    if self.snap.is_parry_skill {
-                        inc += self.inc(ModKey::ParryDamage, c);
-                    }
-                    if self.snap.is_sand_disk {
-                        more *= self.more(ModKey::SandDiskDamage, c).max(0.);
-                    }
-                    if self.is_vampiric(c) && c.matches(TagMask::PHYS, TagMask::NONE) {
-                        more *= 1.30;
-                    }
+    }
+
+    #[inline]
+    fn apply_enemy_synthetic(self, k: ModKey, c: TagMask, inc: &mut f64, more: &mut f64) {
+        match k {
+            ModKey::Damage => {
+                *inc -= self.snap.intimidate_pct;
+                if self.snap.has_cond(ConditionKey::EnemyDebilitated) {
+                    *more *= 0.9;
                 }
-                ModKey::AreaOfEffect if self.snap.is_sand_disk => {
-                    inc += self.inc(ModKey::SandDiskArea, c);
-                    more *= self.more(ModKey::SandDiskArea, c).max(0.);
+            }
+            ModKey::EnemyDamageTaken => {
+                *inc += self.snap.intimidate_pct + self.snap.mark.taken;
+                if self.snap.has_cond(ConditionKey::EnemyShocked) {
+                    *inc += self
+                        .snap
+                        .vars
+                        .get(&ScenarioVar::EnemyShockEffect)
+                        .copied()
+                        .unwrap_or(self.snap.constants.base_shock_magnitude)
+                        .clamp(0., 100.);
                 }
-                ModKey::PhysicalLeech
-                    if c.matches(TagMask::ATTACK | TagMask::LIFE, TagMask::NONE)
-                        && self.is_vampiric(c) =>
-                {
-                    base += 30.;
+                let (types, pct) = self.snap.broken_hits;
+                if c & TagMask::DOT == TagMask::NONE && c & types != TagMask::NONE {
+                    *inc += pct;
                 }
-                _ => {}
+                if (c & (TagMask::DOT | self.snap.withered_hits)) != TagMask::NONE {
+                    *inc += self.snap.withered_pct;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>, f64) {
+        let (mut base, mut inc, mut more, ov, total) = self.agg_store_entries(k, c);
+        if k == ModKey::CurseDelay {
+            if self.flag(FlagId::NoCurseDelay, c) {
+                more = 0.;
+            } else if self.flag(FlagId::HexMaster, c) {
+                more *= 2.;
             }
         }
-        if self.target == TargetSel::Player
-            && self.snap.conditions.contains(&ConditionKey::Onslaught)
-        {
-            match k {
-                ModKey::Speed => inc += 20.,
-                ModKey::MovementSpeed => inc += 10.,
-                _ => {}
+        match self.target {
+            TargetSel::Player => {
+                self.apply_player_synthetic(k, c, &mut base, &mut inc, &mut more);
             }
-        }
-        if self.target == TargetSel::Enemy {
-            match k {
-                ModKey::Damage => {
-                    inc -= self.snap.intimidate_pct;
-                    if self.snap.has_cond(ConditionKey::EnemyDebilitated) {
-                        more *= 0.9;
-                    }
-                }
-                ModKey::EnemyDamageTaken => {
-                    inc += self.snap.intimidate_pct + self.snap.mark.taken;
-                    if self.snap.has_cond(ConditionKey::EnemyShocked) {
-                        inc += self
-                            .snap
-                            .vars
-                            .get(&ScenarioVar::EnemyShockEffect)
-                            .copied()
-                            .unwrap_or(self.snap.constants.base_shock_magnitude)
-                            .clamp(0., 100.);
-                    }
-                    let (types, pct) = self.snap.broken_hits;
-                    if c & TagMask::DOT == TagMask::NONE && c & types != TagMask::NONE {
-                        inc += pct;
-                    }
-                    if (c & (TagMask::DOT | self.snap.withered_hits)) != TagMask::NONE {
-                        inc += self.snap.withered_pct;
-                    }
-                }
-                _ => {}
-            }
+            TargetSel::Enemy => self.apply_enemy_synthetic(k, c, &mut inc, &mut more),
+            _ => {}
         }
         (base, inc, more, ov, total)
     }
