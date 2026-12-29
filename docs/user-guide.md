@@ -41,8 +41,8 @@ The preview implements part of the PoE2 ruleset. An import can succeed while lea
 Use **Calcs → Coverage Ledger** to see what can change the result.
 
 - **Needs input** links to a shared combat setting, such as current mana.
-- **Cannot model** covers unknown random outcomes such as Headhunter’s stolen modifiers, random shrine buffs, Cadiro’s arrow prefixes and a random element for damage gained or taken.
-- **Complex to model** covers effects that need combat history. For example, a nearby rare enemy can enable a conditional bonus. Its presence now cannot tell you how many times a grant that repeats every two seconds has triggered.
+- **Cannot model** covers unknown random outcomes such as stolen monster modifiers, random Runic modifiers, shrine buffs, arrow prefixes and a random element for damage gained or taken.
+- **Complex to model** covers effects that need combat history. Examples include the Seals stored before a cast, past resource levels for a rewind and the number of grants triggered every two seconds near a rare enemy. A current condition alone cannot establish those values.
 - **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
 
 Effects marked **Cannot model** or **Complex to model** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item and marks the result incomplete. The CLI identifies missing inputs, unknown rolls and complex effects as `missing_scenario_input:<field>`, `in_game_random_effect` and `complex_mechanic` in `coverage_gate.unsupported`.

@@ -15,7 +15,11 @@ use crate::rules_items::{FLAT, INC, m, per};
 pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
     if id.starts_with("local_unique_jewel_alternate_tree_") {
         "unmodeled_alternate_tree"
-    } else if id.contains("rare_monster_mods_on_kill")
+    } else if id.contains("monster_mods_on_kill")
+        || id.contains("_gain_abyssal_modifier_")
+        || id.rsplit_once("_chance_%_for_").is_some_and(|(_, tail)| {
+            matches!(tail.split_once('_'), Some((n, "mod" | "mods")) if n.parse::<u16>().is_ok())
+        })
         || id.contains("gain_shrine_buff_")
         || id.contains("randomly_possessed_")
         || id
@@ -44,6 +48,15 @@ fn needs_recipient_state(id: &str) -> bool {
 }
 
 fn requires_history(id: &str) -> bool {
+    // Neither a snapshot interval nor a Seal limit tells us what was stored at cast time.
+    let stored = id.contains("_until_moved_")
+        || id.ends_with("_snapshot_interval")
+        || id.ends_with("_maximum_snapshots")
+        || id.starts_with("seal_gain_")
+        || id.split('_').any(|w| matches!(w, "skill" | "spell"))
+            && id
+                .split('_')
+                .any(|w| matches!(w, "seal" | "seals" | "sealed"));
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
         || id.contains("_per_second_ever_")
         || id.ends_with("_to_reapply_on_expiry");
@@ -65,7 +78,7 @@ fn requires_history(id: &str) -> bool {
             && ["_on_", "_when_", "_after_", "_once_every_"]
                 .iter()
                 .any(|p| id.contains(p));
-    repeated || previous_hits || spent_resources || triggered || id.contains("_until_moved_")
+    stored || repeated || previous_hits || spent_resources || triggered
 }
 
 fn weapon_tag(word: &str) -> Option<TagMask> {
@@ -453,7 +466,7 @@ fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
 }
 
 // "display" alone can still describe a hit sequence or a trigger.
-pub(crate) fn is_visual_stat(id: &str) -> bool {
+fn is_visual_stat(id: &str) -> bool {
     id.ends_with("_art_variation")
         || id
             .strip_circumfix("active_skill_display_", "_variation")

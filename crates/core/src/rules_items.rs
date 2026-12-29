@@ -1040,6 +1040,10 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_force_corruption_outcome_two_enchants",
         // Presentation, crafting, requirements and inventory only.
         "skill_specific_stat_description_mode",
+        "skill_show_decay_indicator_when_enemies_have_X_decay",
+        // Initial skill settings do not specify the player's active minion count.
+        "skill_desired_initial_amount",
+        "skill_desired_amount_override",
         "dps_display_statset_index",
         "global_item_attribute_requirements_+%",
         "global_weapon_attribute_requirements_+%",

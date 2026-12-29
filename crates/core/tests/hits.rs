@@ -5788,6 +5788,8 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
         "evasion_rating_+_per_50_lightning_damage_taken_from_enemy_hits_recently",
         "dummy_display_blueflame_frostflame_trigger",
         "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
+        "skill_echoes_per_seal_broken",
+        "base_maximum_seals_for_skill",
     ];
     let mut b = physical(100.);
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
@@ -5840,5 +5842,31 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
             ("PlayerMonsterDamageGainedAsFire1".into(), 59.99),
             ("PlayerMonsterIncreasedSpeed1".into(), 0.),
         ]);
+    }
+}
+
+#[test]
+fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
+    let Some(pack) = load_pack() else { return };
+    let (source, rewind) = ("CadigansMasterworkPlayer", "TemporalRiftPlayer");
+    let mut b = physical(100.);
+    b.active_buffs = [source, rewind].map(level_20).into();
+    let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+    approx(r.metrics[&MainHandAvgHit], 100.);
+    approx(r.buff_stats[rewind]["interval_seconds"], 5.1);
+    assert_eq!(r.coverage_gate.no_combat_slots, 3);
+    let issues = &r.coverage_gate.unsupported;
+    assert_eq!(issues.len(), 5);
+    for (skill, reason, count) in [
+        (source, "in_game_random_effect", 3),
+        (rewind, "complex_mechanic", 2),
+    ] {
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|u| u.instance_id.0.contains(skill) && u.reason == reason)
+                .count(),
+            count
+        );
     }
 }

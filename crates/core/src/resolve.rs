@@ -15,7 +15,7 @@ use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::plugins::{Cadigan, Shade};
 use crate::rules::{TagMask, UnsupportedEntry};
-use crate::rules_patterns::{is_visual_stat, unbound_reason};
+use crate::rules_patterns::unbound_reason;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
 // The wrapper says who receives the grant. Reuse the stat's ordinary operation and units.
@@ -63,7 +63,6 @@ impl crate::ScenarioInput {
             }
             _ if id.starts_with("gem_barrier_")
                 || crate::rules_damage::flat_taken(id).is_some()
-                || is_visual_stat(id)
                 || DIRECT_BUFF_STATS.split('|').any(|k| k == id) =>
             {
                 id
@@ -111,20 +110,14 @@ const DIRECT_BUFF_STATS: &str = concat!(
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "active_skill_base_area_of_effect_radius|",
-    "skill_desired_amount_override|skill_specific_stat_description_mode|",
     "base_deal_no_damage_over_time|",
-    "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
     "skill_leylines_density_per_myriad|skill_leylines_minimum_distance_between_leyline_ground_units|",
     "skill_leylines_respawn_time_ms|skill_leylines_reveal_radius|",
     "skill_tracks_mana_in_chunks_of_100|skill_tracks_high_mana|",
-    "skill_show_decay_indicator_when_enemies_have_X_decay|",
-    "ascendancy_cadigans_masterwork_chance_%_for_1_mod|",
-    "ascendancy_cadigans_masterwork_chance_%_for_2_mods|",
-    "ascendancy_cadigans_masterwork_chance_%_for_3_mods|",
     "herald_of_agony_poison_spread_on_kill_radius_base_magnitude_to_grant|",
     "hinder_chance_%_on_spreading_poioson|",
     "skill_spreads_each_poison_X_times_across_available_targets_when_spreading_poisons|",
-    "temporal_rift_maximum_snapshots|temporal_rift_snapshot_interval|spell_cast_time_cannot_be_modified|skill_cannot_be_stunned|",
+    "spell_cast_time_cannot_be_modified|skill_cannot_be_stunned|",
     "wild_beast_energy_per_hit|wild_beast_maximum_energy|",
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
     "base_cultural_banner_initial_spawned_object_count|",
@@ -3015,6 +3008,11 @@ impl<'a> ResolveCtx<'a> {
                     }
                 } else if let Some(slot) = target.buff_slot(sid, scale(val)) {
                     slots.push(slot);
+                } else if matches!(
+                    self.registry.single_ops(sid).as_deref(),
+                    Some([crate::EffectOp::NoCombatEffect])
+                ) {
+                    slots.push(global_slot(sid, val));
                 } else if sid == CONFLUX_DAMAGE {
                     let reason = if target.vars.contains_key(&V::ConfluxElement) {
                         "invalid_event_input".into()
