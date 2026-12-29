@@ -44,6 +44,40 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         "melee_dash_placement_added_range" => ("dash_placement_offset_m", Decimetres),
         "base_melee_dash_range" => ("base_dash_range_m", Decimetres),
         "range_backflip_conditional_distance" => ("backstep_range_m", Decimetres),
+        "bell_shockwave_cooldown_ms" => ("shockwave_cooldown_seconds", Milliseconds),
+        "bell_distance_limit_for_recall" => ("recall_distance_limit_m", Decimetres),
+        "skill_unscalable_fall_time_ms" => ("unscalable_fall_seconds", Milliseconds),
+        "frozen_claws_dash_cooldown_ms" => ("dash_cooldown_seconds", Milliseconds),
+        "overcharged_spear_detonated_duration_ms" => ("detonated_duration_seconds", Milliseconds),
+        "overcharged_spear_detonate_number_of_beams" => ("detonation_beams", Flat),
+        "cyclone_empower_duration_ms" => ("empower_duration_seconds", Milliseconds),
+        "cyclone_sand_coating_disk_frequency_ms" => ("sand_disk_interval_seconds", Milliseconds),
+        "shapeshift_minimum_channel_time_ms_+" => {
+            ("shapeshift_channel_offset_seconds", Milliseconds)
+        }
+        "bear_rampage_base_movement_speed" => ("rampage_base_speed_mps", Decimetres),
+        "remote_spear_mine_minimum_target_distance" => ("minimum_target_distance_m", Decimetres),
+        "spark_min_time_between_target_clearing_ms" => ("rehit_delay_seconds", Milliseconds),
+        "spark_pathing_width_bounds" => ("pathing_width_m", Decimetres),
+        "sword_storm_spawn_wedge_angle" => ("spawn_wedge_angle_degrees", Flat),
+        "sword_storm_number_of_blades_to_create" => ("created_blades", Flat),
+        "channel_start_lock_cancelling_of_attack_time_%" => {
+            ("channel_cancel_lock_pct", PercentPoints)
+        }
+        "main_channelling_action_sustains_every_%_of_attack_time" => {
+            ("channel_sustain_cadence_pct", PercentPoints)
+        }
+        "vicious_hex_explosion_delay_ms_maximum" => ("doom_blast_max_delay_seconds", Milliseconds),
+        "support_spell_cascade_number_of_cascades_per_side" => ("cascades_per_side", Flat),
+        "support_spell_cascade_area_of_effect_+%_for_cascade" => {
+            ("cascade_side_area_pct", PercentPoints)
+        }
+        "blasphemy_base_spirit_reservation_per_socketed_curse" => {
+            ("spirit_per_socketed_curse", Flat)
+        }
+        "enduring_legacy_base_spirit_reservation_per_socketed_banner" => {
+            ("spirit_per_socketed_banner", Flat)
+        }
         _ => return None,
     })
 }
@@ -301,6 +335,20 @@ impl SkillUse {
         for (id, &(v, _)) in params {
             if let Some((name, unit)) = detail(id) {
                 put(name, unit.normalize(v));
+            }
+        }
+        let loss_pct = p.base(K::PoolLossOnUsePct, ctx).clamp(0., 100.);
+        if loss_pct > 0. {
+            let frac = loss_pct / 100.;
+            put("life_loss_on_use", survival.max_life * frac);
+            put("mana_loss_on_use", survival.max_mana * frac);
+            put("es_loss_on_use", survival.max_es * frac);
+        }
+        if ctx.matches(T::HAZARD, T::NONE) || ctx.matches(T::TRAP, T::NONE) {
+            let rearm = p.base(K::RearmChance, ctx).max(0.);
+            if rearm > 0. {
+                put("rearm_chance_pct", rearm);
+                put("expected_rearms", rearm / 100.);
             }
         }
         if let Some(shade) = resolved.shade {

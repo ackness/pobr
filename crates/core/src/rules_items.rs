@@ -261,6 +261,10 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("vivisection_spirit_+%_final", K::Spirit, MORE, TM::NONE),
         ("maximum_rage", K::MaxRage, FLAT, TM::NONE),
         ("maximum_darkness", K::Darkness, FLAT, TM::NONE),
+        ("skill_buff_grants_base_darkness_regeneration_per_minute", K::DarknessRegen, PER_MINUTE, TM::NONE),
+        ("skill_buff_grants_skills_count_as_consuming_darkness_amount_+%", K::DarknessConsumed, INC, TM::NONE),
+        ("hazard_rearm_surpassing_%_chance", K::RearmChance, PERCENT, TM::HAZARD),
+        ("trap_rearm_surpassing_%_chance", K::RearmChance, PERCENT, TM::TRAP),
         ("additional_strength", K::Strength, FLAT, TM::NONE),
         ("additional_dexterity", K::Dexterity, FLAT, TM::NONE),
         ("additional_intelligence", K::Intelligence, FLAT, TM::NONE),
@@ -850,7 +854,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::MINION),
         ("minion_chance_to_fire_1_additional_projectile_%_with_rollover", K::Unmodeled, PERCENT, TM::MINION),
         ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::Unmodeled, PERCENT, TM::MINION),
-        ("minion_melee_splash", K::Unmodeled, FLAG, TM::MINION),
+        ("minion_melee_splash", K::Flag(F::MeleeSplash), FLAG, TM::MINION | TM::MELEE | TM::STRIKE),
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
     ])?;
@@ -897,6 +901,9 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
 fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single("treat_frozen_enemy_monster_resistances_as_inverted", vec![
         modifier(T::Player, K::InvertResChance, PERCENT, TM::ELEM, TM::NONE, ValueExpr::Const(100.), vec![Tag::Cond(C::EnemyFrozen, false)]),
+    ])?;
+    reg.register_single("ignite_proliferation_radius_15", vec![
+        modifier(T::Player, K::IgniteSpreadRadius, FLAT, TM::IGNITE, TM::NONE, ValueExpr::Const(15.), vec![]),
     ])?;
     reg_tagged(reg, T::Player, &[
         ("charm_gain_onslaught_during_effect", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::CharmActive),
@@ -1105,6 +1112,25 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "cannot_use_non_normal_body_armour",
         "local_requirements_%_to_convert_to_intelligence",
         "item_found_rarity_+%_when_on_low_life",
+        "can_see_monster_categories",
+        "terrain_arrow_attachment_chance_reduction_+%",
+        "active_skill_enable_movement_cancelling",
+        "is_bell_skill",
+        "is_spectral_bell_shockwave",
+        "skill_show_tempest_bell_on_staff",
+        "disable_quadruped_head_movement_when_turning",
+        "monster_projectile_variation",
+        "skill_animation_duration_multiplier_override",
+        "projectiles_move_with_precise_movement",
+        "triggerable_in_any_set",
+        "skill_has_trigger_from_unique_item",
+        "skill_tracks_have_sprinted_recently",
+        "combo_only_stacks_from_hits_with_weapon_restriction",
+        "cannot_damage_bell_or_anvil",
+        "active_skill_on_start_gain_pushiness_+",
+        "channel_start_lock_cancelling_scales_with_attack_speed",
+        "channel_start_lock_cancelling_scales_with_cast_speed",
+        "monster_no_life_es_scaling_from_rarity",
     ];
     // Warping runes only unlock crafting tags. Their bonded grants bind separately.
     for index in 1..=6 {

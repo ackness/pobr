@@ -2431,6 +2431,42 @@ Upgrades Radius to Medium
     assert_no_unsupported_stat(&upgraded, "local_jewel_display_radius_change");
     let notable_effect = "local_jewel_notable_passive_in_radius_effect_+%";
     assert_no_unsupported_stat(&upgraded, notable_effect);
+    // An upgraded Time-Lost jewel with zero radius-grant lines still strips the display marker.
+    let plain_upgrade = xml.replace(radius, &format!("{radius}\nUpgrades Radius to Medium"));
+    let plain_jewel = data.eval(data.build(&plain_upgrade), &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&plain_jewel, "local_jewel_display_radius_change");
+    // Unrecognized or conflicting display radius values must remain fail-closed.
+    let mut invalid_radius = data.build(&xml);
+    add_stat(
+        &mut invalid_radius,
+        "jewel",
+        "local_jewel_display_radius_change",
+        4.,
+    );
+    let r_invalid = data.eval(invalid_radius, &[MainHandAvgHit]);
+    assert!(
+        r_invalid
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_jewel_display_radius_change" && u.value == 4.),
+        "expected unrecognized local_jewel_display_radius_change=4 to fail closed: {:?}",
+        r_invalid.coverage_gate.unsupported
+    );
+    let dup_upgrade = xml.replace(
+        radius,
+        &format!("{radius}\nUpgrades Radius to Medium\nUpgrades Radius to Large"),
+    );
+    let r_dup = data.eval(data.build(&dup_upgrade), &[MainHandAvgHit]);
+    assert!(
+        r_dup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_jewel_display_radius_change"),
+        "expected duplicate radius upgrade to fail closed: {:?}",
+        r_dup.coverage_gate.unsupported
+    );
     for condition in [
         ConditionKey::DuringFlask,
         ConditionKey::UsedLifeFlaskRecently,

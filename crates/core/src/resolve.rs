@@ -106,7 +106,9 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "demon_form_spell_damage_+%_final_per_stack|",
     "demon_form_grants_cast_speed_+%|",
     "skill_buff_grants_jagged_edge_melee_attack_minimum_added_physical_damage|",
-    "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage"
+    "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage|",
+    "skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently|",
+    "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "active_skill_base_area_of_effect_radius|",
@@ -892,6 +894,23 @@ pub(crate) fn resolve_build_with_pack(
         other_companions,
         is_detonation_hit,
     }
+}
+
+pub(super) fn minion_rpn_types(owner: &[String], minion: &[String]) -> Vec<String> {
+    if minion.is_empty() {
+        return Vec::new();
+    }
+    let mut out = minion.to_vec();
+    for tag in owner {
+        if matches!(
+            tag.as_str(),
+            "CreatesMinion" | "CreatesCompanion" | "CreatesPackCompanion" | "MinionsAreUndamagable"
+        ) && !out.contains(tag)
+        {
+            out.push(tag.clone());
+        }
+    }
+    out
 }
 
 fn eval_actor_rpn(
@@ -2405,7 +2424,9 @@ impl<'a> ResolveCtx<'a> {
             gems::route_grant(pack, out, &all_sets[..resolved_sets.len()], u)
         };
         let (pm, pc) = eval_actor_rpn(&out.active_skill_types, &all_sets, false);
-        let (mm, mc) = eval_actor_rpn(&out.active_minion_skill_types, &all_sets, true);
+        let minion_types =
+            minion_rpn_types(&out.active_skill_types, &out.active_minion_skill_types);
+        let (mm, mc) = eval_actor_rpn(&minion_types, &all_sets, true);
         let mask_of =
             |i: usize| (if pm[i] { PKT_PLAYER } else { 0 }) | (if mm[i] { PKT_MINION } else { 0 });
         // Final support types drive the hit context as well as sibling eligibility.
@@ -2594,8 +2615,10 @@ impl<'a> ResolveCtx<'a> {
         let minion = buff.pack_member.is_some();
         let granted_mark = owner.effect_id != buff.effect_id && buff.supported_mark();
         if minion || owner.effect_id != buff.effect_id && !granted_mark {
+            let minion_types;
             let types = if minion {
-                &buff.minion_skill_types
+                minion_types = minion_rpn_types(&buff.skill_types, &buff.minion_skill_types);
+                &minion_types
             } else {
                 &owner.skill_types
             };

@@ -535,7 +535,7 @@ fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
 
 impl super::ModView<'_> {
     /// Apply damage prohibitions to the final type, after any hit conversion.
-    pub(super) fn prohibited_damage(self, ctx: T) -> T {
+    pub(crate) fn prohibited_damage(self, ctx: T) -> T {
         let mut blocked = T::NONE;
         if self.flag(F::AvatarOfFire, ctx) {
             blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
@@ -556,7 +556,7 @@ impl super::ModView<'_> {
     }
 
     /// Ailments inherit the attacker's pre-mitigation hit. Independent DoTs use Damage alone.
-    pub(super) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
+    pub(crate) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
         let (_, inc, more, ..) = self.agg(K::HitDamage, ctx);
         self.mult_with_inc(K::Damage, ctx, extra_inc + inc) * more.max(0.)
     }

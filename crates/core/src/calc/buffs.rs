@@ -11,6 +11,7 @@ use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask
 const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_frenzy_charge";
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
+const MOVE_SLOW: &str = "active_skill_base_slow_debuff_movement_speed_+%_final";
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
         && ![
@@ -24,23 +25,25 @@ fn can_cast(set: &SkillStatSetRecord) -> bool {
 }
 
 const SHARE: &str = "support_loyalty_parent_damage_takes_%_from_companion_life";
-const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner";
+pub(crate) const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner";
 
 #[derive(Default)]
 pub(crate) struct LocalBonuses {
     count: usize,
     cosmetic: usize,
-    mods: ModStore,
+    pub(crate) mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
+    cost_links: Vec<(String, StatSlot)>,
+    pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
     pub(crate) reservation: Option<TagMask>,
-    death_delay: f64,
+    pub(crate) death_delay: f64,
     ally_guard: f64,
-    share: f64,
-    recoup: f64,
+    pub(crate) share: f64,
+    pub(crate) recoup: f64,
     pub curse_inc: f64,
     pub aura_curse: Option<f64>,
     pub ground: Option<links::Ground>,
@@ -100,13 +103,13 @@ pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
     limit: Option<f64>,
     pub(super) charge_kind: TagMask,
-    pub(super) id: String,
+    pub(crate) id: String,
     hit: Option<hits::Hit>,
     debuff: Option<debuff::Debuff>,
     pub(super) pack: Option<CompanionPack>,
     pub(super) shade: Option<Shade>,
     tags: TagMask,
-    local: LocalBonuses,
+    pub(crate) local: LocalBonuses,
     barrage: Option<[f64; 3]>,
     barrier: Option<[f64; 3]>,
     pub(super) charge_interval: Option<f64>,
@@ -179,11 +182,17 @@ impl BuffInput {
                 .remove("demon_transformation_cooldown_does_not_tick")
                 .is_some();
         let manual = local.aura_curse.is_none();
-        let costs = (manual && level.has_cost()).then(|| {
+        let can_pay_cost = manual
+            && (level.has_cost()
+                || !has_ci(&set.skill_types, "Persistent")
+                    && !has_ci(&set.skill_types, "HasReservation")
+                    && !has_ci(&set.skill_types, "Triggered"));
+        let costs = can_pay_cost.then(|| {
             let mut costs = super::SkillCosts::from(level);
             stats.retain(|id, v| !costs.bind(id, *v));
             costs
         });
+        let move_slow = stats.remove(MOVE_SLOW).filter(|&v| v < 0.).map(|v| -v);
         let hit = hits::Hit::new(set, level, quality, stats, &mut local, pack, registry);
         if local.charged_mark.is_some() {
             stats.insert(marks::GROUND, 1.);
@@ -262,6 +271,7 @@ impl BuffInput {
             && charge_interval.is_none()
             && grant.is_none()
             && remnants.is_none()
+            && move_slow.is_none()
             && !level.has_cost()
             && local.is_empty()
             && hit.is_none()
@@ -314,7 +324,7 @@ impl BuffInput {
                     .unwrap_or_default()
             }),
             reservation_inc,
-            slow: stats.get(SLOW).map(|v| -*v),
+            slow: stats.get(SLOW).map(|v| -*v).or(move_slow),
             slower_expiry: stats
                 .get("base_temporal_chains_other_buff_time_passed_+%_to_apply")
                 .map(|v| -*v),
@@ -327,6 +337,7 @@ impl BuffInput {
         vars: &mut std::collections::BTreeSet<crate::ScenarioVar>,
     ) {
         use {crate::ConditionKey as C, crate::ScenarioVar as V};
+        self.local.mods.collect_relevant(conds, vars);
         if self.local.mods.contains(K::BannerExposure) {
             conds.extend([C::BannerPlanted, C::EnemyInBanner]);
         }
@@ -606,52 +617,16 @@ impl BuffInput {
             } else {
                 view.for_skill(&l.mods)
             };
-            let ctx = CompanionPack::ATTACK;
-            let attacking = order.is_none_or(|o| o.attacks);
-            let bonus = order.map_or(1., |o| o.damage);
-            put("pack_size", group.size);
-            put("pack_summon_span", group.span);
-            put("pack_attackers", if attacking { group.size } else { 0. });
-            put("pack_damage_mult", 100. * bonus * mv.mult(K::Damage, ctx));
-            put(
-                "pack_damage_taken_mult",
-                100. * mv.mult(K::DamageTaken, ctx),
-            );
-            put("minion_max_life", group.member.max_life(mv, ctx));
-            put(
-                "minion_elem_resist",
-                group.member.elemental_resistance(mv, ctx),
-            );
-            put(
-                "minion_aps",
-                if attacking {
-                    group.member.base_aps * mv.mult(K::Speed, ctx)
-                } else {
-                    0.
-                },
-            );
-            if let Some(seconds) = mv.first_revive() {
-                put("pack_first_revive", l.death_delay + seconds);
+            for (name, value) in group.settle(
+                self,
+                mv,
+                build,
+                order,
+                survival.companion_redirect.as_ref(),
+                gate,
+            ) {
+                put(name, value);
             }
-            if let Some(redirect) = survival
-                .companion_redirect
-                .as_ref()
-                .filter(|r| r.skill_id == self.id)
-                && let Some(n) = redirect.hit_taken
-            {
-                put("companion_hit_taken", n);
-                if redirect.link_share > 0. && redirect.total_share > 0. && l.recoup > 0. {
-                    put(
-                        "companion_life_recoup",
-                        n * (redirect.link_share / redirect.total_share) * l.recoup,
-                    );
-                    gate.modeled_slots += 1;
-                }
-            } else if l.recoup > 0. {
-                gate.unsupported
-                    .log(&self.id, RECOUP, 100. * l.recoup, "missing_companion_hit");
-            }
-            gate.modeled_slots += 3;
         }
         if let Some(per_minute) = self.demon_loss_per_minute {
             let stacks = snap
@@ -690,6 +665,7 @@ impl BuffInput {
                 100. * hit.hit_damage_mult(tags, 0.),
             );
         }
+        let mut paid_cost = false;
         if let Some(costs) = &self.costs {
             let cost = p.costs(
                 tags,
@@ -699,9 +675,32 @@ impl BuffInput {
                 &self.id,
                 gate,
             );
+            paid_cost = !cost.is_empty();
             for (key, value) in cost {
                 put(&key, value);
             }
+        }
+        if paid_cost {
+            gate.modeled_slots += l.cost_links.len();
+        } else {
+            for (id, slot) in &l.cost_links {
+                gate.unsupported
+                    .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
+            }
+        }
+        if l.mods.contains(K::PoolLossOnUsePct) {
+            let frac = p.base(K::PoolLossOnUsePct, tags).clamp(0., 100.) / 100.;
+            put("life_loss_on_use", survival.max_life * frac);
+            put("mana_loss_on_use", survival.max_mana * frac);
+            put("es_loss_on_use", survival.max_es * frac);
+        }
+        if l.mods.contains(K::RearmChance)
+            || tags.matches(TagMask::HAZARD, TagMask::NONE) && p.base(K::RearmChance, tags) > 0.
+            || tags.matches(TagMask::TRAP, TagMask::NONE) && p.base(K::RearmChance, tags) > 0.
+        {
+            let chance = p.base(K::RearmChance, tags).max(0.);
+            put("rearm_chance_pct", chance);
+            put("expected_rearms", chance / 100.);
         }
         if self.reservation_inc != 0. || l.reservation.is_some() {
             let owner = l.reservation.unwrap_or(tags) | TagMask::SPIRIT;
@@ -732,10 +731,12 @@ impl BuffInput {
             let rarity = super::enemy_debuff_mult(&snap.conditions);
             let mult =
                 p.mult_with_inc(K::SlowPotency, tags, l.curse_inc) * l.aura_curse.unwrap_or(1.);
-            put(
-                "slow_magnitude_pct",
-                (base * mult * rarity).floor() * rarity,
-            );
+            let magnitude = if tags.matches(TagMask::CURSE, TagMask::NONE) {
+                (base * mult * rarity).floor() * rarity
+            } else {
+                base * mult * rarity
+            };
+            put("slow_magnitude_pct", magnitude);
         }
         if let Some(base) = self.slower_expiry {
             put(

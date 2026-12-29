@@ -818,11 +818,11 @@ impl<'a> ItemDecodeSink<'a> {
                     for g in &mut radius_grants[grant_start..] {
                         g.1 = radius;
                     }
-                    if upgrade.is_some() {
-                        for p in packets {
-                            p.slots
-                                .retain(|s| s.stat_id != "local_jewel_display_radius_change");
-                        }
+                }
+                if upgrade.is_some() {
+                    for p in packets {
+                        p.slots
+                            .retain(|s| s.stat_id != "local_jewel_display_radius_change");
                     }
                 }
                 out_packets.retain(|p| !p.slots.is_empty());

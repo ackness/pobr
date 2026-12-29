@@ -27,8 +27,9 @@ impl super::ModView<'_> {
 
     fn dot_taken(self, build: &BuildSpec, skill: TagMask, dt: DamageType) -> f64 {
         let enemy = self.for_target(TargetSel::Enemy);
+        let player = self.for_target(TargetSel::Player);
         let ctx = skill | TagMask::DOT;
-        let mut r = self.target_resist(enemy, build, ctx, dt);
+        let mut r = player.target_resist(enemy, build, ctx, dt);
         if dt == DamageType::Physical {
             r += 100. * self.snap.enemy_pdr(0., 0.);
         }
@@ -37,7 +38,7 @@ impl super::ModView<'_> {
     }
 
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
-    pub(super) fn unscaled_ignite(self, build: &BuildSpec, ctx: TagMask, fire: f64) -> (f64, f64) {
+    pub(crate) fn unscaled_ignite(self, build: &BuildSpec, ctx: TagMask, fire: f64) -> (f64, f64) {
         let tag = ctx | TagMask::IGNITE.ailment_ctx();
         let ignite_dt = if self.flag(FlagId::IgniteDealsChaos, ctx) {
             DamageType::Chaos
@@ -733,6 +734,22 @@ pub(super) fn compute_ailments_dot(
         }
         if per_second > 0. {
             report.insert("decay_per_second".into(), per_second);
+        }
+    }
+    if !cannot_ignite && (!ignites.is_empty() || build.base_ignite_dps > 0.) {
+        let spread = p
+            .entries(
+                ModKey::IgniteSpreadRadius,
+                skill_ctx | TagMask::IGNITE.ailment_ctx(),
+            )
+            .filter_map(|e| p.entry_value(e))
+            .fold(0.0_f64, f64::max);
+        if spread > 0. {
+            let area = p.mult(ModKey::AreaOfEffect, skill_ctx | TagMask::AREA);
+            report.insert(
+                "ignite_spread_radius_m".into(),
+                super::area_radius(spread, area),
+            );
         }
     }
     // Ground from equipment never inherits links from the selected skill.

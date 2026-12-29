@@ -149,6 +149,7 @@ impl TagMask {
     pub const IMMOBILISATION: Self = Self(1 << 122);
     pub const AFTERSHOCK: Self = Self(1 << 123);
     pub const PROXY: Self = Self(1 << 124);
+    pub const HAZARD: Self = Self(1 << 34);
     pub const FLAMMABILITY: Self = Self(1 << 125);
     pub const FIRE_SKILL: Self = Self(1 << 126);
     pub const IMPALE: Self = Self(1 << 127);
@@ -1074,12 +1075,15 @@ pub enum ModKey {
     BlockChanceLuck,
     ArmourDefendPct,
     DoubleArmourChance,
+    TreatResistsAs90Chance,
     EsBypassPct,
     ChaosDrFromEvasion,
     WardRegen,
     ResourceLoss,
     OnUseResourceLoss,
     Darkness,
+    DarknessRegen,
+    DarknessConsumed,
     FreezeThreshold,
     SelfAilmentDuration,
     SelfAilmentEffect,
@@ -1245,12 +1249,18 @@ pub enum ModKey {
     MeleeRange,
     CooldownUses,
     LifeOnCooldown,
+    PoolLossOnUsePct,
+    RearmChance,
+    MinionSelfFireTakenPct,
+    InfernalLegionLifePct,
+    InfernalLegionRadius,
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,
     MaxAilmentMagnitude,
     AilmentDuration,
     AilmentFaster,
+    IgniteSpreadRadius,
     PoisonStackLimit,
     Decay,
     DecayConsumption,
@@ -1413,14 +1423,34 @@ impl ModKey {
             {
                 req & (TagMask::FREEZE | TagMask::CHILL | TagMask::POISON) != TagMask::NONE
             }
-            TargetSel::Minion if self == Self::OnHitChance => {
-                req.matches(TagMask::WITHER, TagMask::NONE)
-            }
+            TargetSel::Minion if self == Self::OnHitChance => [
+                TagMask::WITHER,
+                TagMask::MAIM,
+                TagMask::BLIND,
+                TagMask::KNOCKBACK,
+            ]
+            .into_iter()
+            .any(|kind| req.matches(kind, TagMask::NONE)),
             TargetSel::Minion if self == Self::OnKillChance => {
                 req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
             }
             TargetSel::Minion if self == Self::AilmentEffect => {
                 req.matches(TagMask::CHILL, TagMask::NONE)
+                    || req != TagMask::NONE
+                        && (TagMask::MINION
+                            | TagMask::COMPANION
+                            | TagMask::FIRE
+                            | TagMask::IGNITE.ailment_ctx())
+                        .matches(req, TagMask::NONE)
+            }
+            TargetSel::Minion if self == Self::AilmentFaster => {
+                matches!(mode, AggMode::Inc | AggMode::More)
+                    && req != TagMask::NONE
+                    && (TagMask::MINION
+                        | TagMask::COMPANION
+                        | TagMask::FIRE
+                        | TagMask::IGNITE.ailment_ctx())
+                    .matches(req, TagMask::NONE)
             }
             TargetSel::Minion if self == Self::AilmentChance => {
                 req.matches(TagMask::POISON, TagMask::NONE)
@@ -1434,6 +1464,7 @@ impl ModKey {
                     T::CHILL,
                     T::FREEZE,
                     T::POISON,
+                    T::IGNITE,
                 ]
                 .into_iter()
                 .any(|kind| kind.ailment_ctx().matches(req, T::NONE))
@@ -1450,6 +1481,7 @@ impl ModKey {
                     | Self::Strength
                     | Self::CritChance
                     | Self::CritMult
+                    | Self::CullThreshold
                     | Self::Penetration
                     | Self::AreaOfEffect
                     | Self::MovementSpeed
@@ -1461,11 +1493,17 @@ impl ModKey {
                     | Self::MaxResist
                     | Self::GloryGen
                     | Self::RageRegen
+                    | Self::MinionSelfFireTakenPct
+                    | Self::InfernalLegionLifePct
+                    | Self::InfernalLegionRadius
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
                             | FlagId::GrantUnholyMight
                             | FlagId::DealNoChaosDamage
                             | FlagId::CannotCrit
+                            | FlagId::MeleeSplash
+                            | FlagId::CullingStrike
+                            | FlagId::GainAllAsColdInstead
                     )
             ),
             _ => true,

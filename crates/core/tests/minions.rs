@@ -1128,3 +1128,204 @@ Implicits: 0
     approx(full[&MaxLife], after[&MaxLife]);
     approx(full[&MaxMana], after[&MaxMana]);
 }
+
+#[test]
+fn wolf_pack_supports_route_damage_gain_splash_maim_cull_and_infernal_legion() {
+    use pobr_core::{ConditionKey as C, ScenarioVar as V};
+    let wolf = "WolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    for sup in [
+        "SupportAddedFireDamagePlayer",
+        "SupportMaimPlayer",
+        "SupportMinionMeleeSplashPlayerTwo",
+        "SupportCullingStrikePlayerTwo",
+        "SupportInfernalLegionPlayerTwo",
+    ] {
+        link_buff(&mut b, wolf, sup);
+    }
+    b.scenario
+        .conditions
+        .extend([C::EnemyRare, C::EnemyRareOrUnique]);
+    set_var(&mut b, V::SecondsSinceSupportedCull, 2.);
+    let r = checked(pack_eval(b.clone(), &[MinionDps]));
+    let row = &r.buff_stats[wolf];
+    let max_life = row["minion_max_life"];
+    assert!(max_life > 0.);
+    // Base 100% phys + 25% gained as fire = 125%.
+    approx(row["pack_damage_mult"], 125.);
+    approx(row["minion_maim_on_hit_pct"], 100.);
+    approx(row["minion_area_mult"], 120.);
+    // floor(15 * sqrt(1.2)) / 10 = 1.6m; floor(20 * sqrt(1.2)) / 10 = 2.1m.
+    approx(row["minion_splash_radius_m"], 1.6);
+    approx(row["minion_cull_threshold_pct"], 10. * 1.2);
+    // +20% fire resistance from Infernal Legion II -> 600%/min (10%/s) * (1 - 0.20) = 8%/s self fire degen.
+    // Equivalent base Fire hit = 10% of max_life -> base Ignite DPS = 10% * 20%/s = 2%/s of max_life at 0% enemy Fire resist.
+    approx(row["minion_elem_resist"], 20. / 3.);
+    approx(row["minion_self_fire_degen"], max_life * 0.08);
+    approx(row["infernal_legion_dps"], max_life * 0.02);
+    approx(row["infernal_legion_radius_m"], 2.1);
+
+    // 50% enemy Fire resistance halves Infernal Legion Ignite DPS; Searing Flame (+50% more Ignite effect)
+    // and minion damaging ailment effect (+25% inc) scale Ignite DPS properly.
+    let mut fire_res_50 = b.clone();
+    fire_res_50.scenario.enemy_resists[1] = 50.;
+    let r_res50 = checked(pack_eval(fire_res_50, &[MinionDps]));
+    approx(
+        r_res50.buff_stats[wolf]["infernal_legion_dps"],
+        max_life * 0.01,
+    );
+
+    let mut scaled_legion = b.clone();
+    link_buff(&mut scaled_legion, wolf, "SupportDeadlyIgnitesPlayer");
+    add_stat(
+        &mut scaled_legion,
+        "passive",
+        "minion_base_damaging_ailment_effect_+%",
+        25.,
+    );
+    let r_scaled = checked(pack_eval(scaled_legion, &[MinionDps]));
+    approx(
+        r_scaled.buff_stats[wolf]["infernal_legion_dps"],
+        max_life * 0.02 * 1.25 * 1.5,
+    );
+    approx(r_scaled.buff_stats[wolf]["pack_damage_mult"], 125. * 0.9);
+
+    // Without Infernal Legion, Searing Flame's Ignite effect on Wolf Pack fails closed.
+    let mut no_legion = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    link_buff(&mut no_legion, wolf, "SupportDeadlyIgnitesPlayer");
+    assert_rejected_stat(
+        &pack_eval(no_legion, &[MinionDps]),
+        "unmodeled_buff_support",
+        "support_stronger_ignites_ignite_effect_+%_final",
+    );
+
+    // Melee/attack damage & AoE modifiers scale the melee strike without contaminating Infernal Legion DPS or burn radius.
+    let mut melee_boosted = b.clone();
+    link_buff(&mut melee_boosted, wolf, "SupportMeleePhysicalDamagePlayer");
+    let r_melee = checked(pack_eval(melee_boosted, &[MinionDps]));
+    assert!(r_melee.buff_stats[wolf]["pack_damage_mult"] > row["pack_damage_mult"]);
+    approx(
+        r_melee.buff_stats[wolf]["infernal_legion_dps"],
+        row["infernal_legion_dps"],
+    );
+    approx(
+        r_melee.buff_stats[wolf]["infernal_legion_radius_m"],
+        row["infernal_legion_radius_m"],
+    );
+
+    let mut active_legion = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 2000.,
+            skill_types: ["Attack", "Melee", "Strike", "Area"]
+                .map(str::to_owned)
+                .into(),
+            ..explicit_minion(100., 1.)
+        }),
+        supports: vec![SupportSpec {
+            id: "legion".into(),
+            packet: skill_pkt(
+                "legion",
+                "legion",
+                &[
+                    ("support_minions_ignite_for_%_max_life", 10.),
+                    ("infernal_legion_minion_burning_effect_radius", 20.),
+                ],
+            ),
+        }],
+        ..Default::default()
+    };
+    let base_active = checked(pack_eval(active_legion.clone(), &[MinionDps, MinionAvgHit]));
+    approx(base_active.skill_use["infernal_legion_dps"], 2000. * 0.02);
+    approx(base_active.skill_use["infernal_legion_radius_m"], 2.0);
+    active_legion.supports.push(SupportSpec {
+        id: "melee_only".into(),
+        packet: skill_pkt(
+            "melee_only",
+            "melee_only",
+            &[
+                ("active_skill_melee_damage_+%_final", 80.),
+                ("active_skill_melee_area_of_effect_+%_final", 100.),
+                ("minion_melee_splash", 1.),
+            ],
+        ),
+    });
+    let boosted_active = checked(pack_eval(active_legion, &[MinionDps, MinionAvgHit]));
+    approx(
+        boosted_active.metrics[&MinionAvgHit],
+        base_active.metrics[&MinionAvgHit] * 1.8,
+    );
+    // Splash radius reflects +100% melee AoE: floor(15 * sqrt(2.0)) / 10 = 2.1m, while Infernal Legion stays 2.0m & 40 DPS.
+    approx(boosted_active.skill_use["minion_splash_radius_m"], 2.1);
+    approx(
+        boosted_active.skill_use["infernal_legion_dps"],
+        2000. * 0.02,
+    );
+    approx(boosted_active.skill_use["infernal_legion_radius_m"], 2.0);
+
+    // Non-Strike melee minion does NOT gain minion_splash_radius_m from global belt minion_melee_splash,
+    // whereas non-minion main skill + WolfPackPlayer + global belt minion_melee_splash outputs 1.5m.
+    let mut non_strike = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 1000.,
+            skill_types: ["Attack", "Melee", "Area"].map(str::to_owned).into(),
+            ..explicit_minion(100., 1.)
+        }),
+        ..passive_build("belt", &[("minion_melee_splash", 1.)])
+    };
+    let r_non_strike = checked(pack_eval(non_strike.clone(), &[MinionDps]));
+    assert!(
+        !r_non_strike
+            .skill_use
+            .contains_key("minion_splash_radius_m")
+    );
+    non_strike
+        .minion
+        .as_mut()
+        .unwrap()
+        .skill_types
+        .push("Strike".into());
+    let r_strike = checked(pack_eval(non_strike, &[MinionDps]));
+    approx(r_strike.skill_use["minion_splash_radius_m"], 1.5);
+
+    let belt_pack = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20(wolf)],
+        ..passive_build("belt_splash", &[("minion_melee_splash", 1.)])
+    };
+    let r_belt_pack = checked(pack_eval(belt_pack, &[MainHandAvgHit]));
+    approx(r_belt_pack.buff_stats[wolf]["minion_splash_radius_m"], 1.5);
+
+    // Embitter converts fire gain to cold, which then takes -50% cold from Added Fire -> 100 + 25 * 0.5 = 112.5%.
+    let mut cold = b.clone();
+    link_buff(&mut cold, wolf, "SupportEmbitterPlayer");
+    let r_cold = checked(pack_eval(cold, &[MinionDps]));
+    approx(r_cold.buff_stats[wolf]["pack_damage_mult"], 112.5);
+
+    // Ineligible non-minion buff rejects minion supports; Tecrod's Revenge is classified complex_mechanic.
+    let mut bad = BuildSpec {
+        active_buffs: vec![level_20("GhostDancePlayer")],
+        ..Default::default()
+    };
+    link_buff(
+        &mut bad,
+        "GhostDancePlayer",
+        "SupportMinionMeleeSplashPlayerTwo",
+    );
+    let r_bad = pack_eval(bad, &[MaxLife]);
+    assert_rejected_stat(&r_bad, "unmodeled_buff_support", "minion_melee_splash");
+
+    let mut tecrod = b;
+    link_buff(&mut tecrod, wolf, "SupportTecrodsRevengePlayer");
+    let r_tecrod = pack_eval(tecrod, &[MinionDps]);
+    assert_rejected_stat(
+        &r_tecrod,
+        "complex_mechanic",
+        "support_last_gasp_minion_soul_eater_while_undying",
+    );
+}
