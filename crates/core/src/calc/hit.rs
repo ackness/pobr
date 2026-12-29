@@ -526,7 +526,7 @@ impl super::ModView<'_> {
 
     /// Ailments inherit the attacker's pre-mitigation hit. Independent DoTs use Damage alone.
     pub(super) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
-        let (_, inc, more, _) = self.agg(K::HitDamage, ctx);
+        let (_, inc, more, ..) = self.agg(K::HitDamage, ctx);
         self.mult_with_inc(K::Damage, ctx, extra_inc + inc) * more.max(0.)
     }
 
@@ -640,7 +640,7 @@ impl super::ModView<'_> {
             .map(|n| (rating / n).floor())
             .sum();
         let base = 100. + hand.crit_mult;
-        let (flat, inc, more, _) = self.agg(K::CritMult, ctx);
+        let (flat, inc, more, ..) = self.agg(K::CritMult, ctx);
         let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
         (hit, 1. + bonus.max(0.) / 100.)
     }

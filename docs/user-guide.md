@@ -172,6 +172,8 @@ Shapeshifting skills activate **Currently shapeshifted**. Select **Changed to an
 
 Conversions and gains use the original base stats. Conversion removes the transferred share. A gain keeps the source intact. The destination applies its own modifiers. Eldritch Battery leaves Energy Shield gained or converted from other pools in place.
 
+Discipline adds to **Total Maximum Energy Shield**. Aura magnitude scales this bonus. Increased Energy Shield does not scale it again. PoBR assumes a full conversion moves additions to the destination's total. With Eldritch Battery this adds the same amount to Mana, unaffected by increased Mana. The interaction still needs an in-game check.
+
 Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. Both ignore the one-Life override from Chaos Inoculation. A bonus based on Item Armour uses equipped items before character modifiers. An Ailment Threshold bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Effects on you**.
 
 For **Raise Shield**, the Shield Bash window is the full duration after a qualifying block. The skill breakdown shows its Light Stun threshold and the chance to avoid Heavy Stun buildup while raised. These figures describe a blockable hit during that action. They do not assume permanent blocking in the character’s defences. Lightning Arrow uses the nearby secondary enemy count to show how many extra targets it can reach without adding those hits to single-target DPS.

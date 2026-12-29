@@ -608,6 +608,8 @@ impl ScenarioVar {
 #[serde(rename_all = "snake_case")]
 pub enum AggMode {
     Base,
+    /// Added to the final pool. A conversion carries this separately from the scalable base.
+    Total,
     Inc,
     More,
     /// Additive sum within the same group ID before applying as a single `More` multiplier.
@@ -1274,6 +1276,9 @@ impl ModKey {
             || (self == Self::ReservationEfficiency && req.matches(TagMask::MANA, TagMask::NONE))
             || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
+            || mode == AggMode::Total
+                && !(target == TargetSel::Player
+                    && matches!(self, Self::Armour | Self::Evasion | Self::EnergyShield))
             || (req.0 & TagMask::UNMODELED_TAGS.0) != 0
             || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
             || (matches!(mode, AggMode::Override)

@@ -781,8 +781,9 @@ impl<'a> ModView<'a> {
         table
     }
 
-    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
+    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>, f64) {
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
+        let mut total = 0.;
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
         for e in self.entries(k, c) {
             let Some(v) = self.entry_value(e) else {
@@ -790,6 +791,7 @@ impl<'a> ModView<'a> {
             };
             match e.mode {
                 AggMode::Base | AggMode::Cap => base += v,
+                AggMode::Total => total += v,
                 AggMode::Inc => inc += v,
                 AggMode::More => more *= 1.0 + v / 100.0,
                 AggMode::GroupedMore(g) => *grouped.entry(g).or_insert(0.0) += v,
@@ -879,17 +881,17 @@ impl<'a> ModView<'a> {
                 _ => {}
             }
         }
-        (base, inc, more, ov)
+        (base, inc, more, ov, total)
     }
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
-        let (base, inc, more, ov) = self.agg(key, ctx);
-        ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more)
+        let (base, inc, more, ov, total) = self.agg(key, ctx);
+        ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more) + total
     }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
         self.mult_with_inc(key, ctx, 0.0)
     }
     pub(crate) fn mult_with_inc(self, key: ModKey, ctx: TagMask, extra: f64) -> f64 {
-        let (_, inc, more, _) = self.agg(key, ctx);
+        let (_, inc, more, ..) = self.agg(key, ctx);
         (1.0 + (inc + extra) / 100.0).max(0.0) * more.max(0.0)
     }
     pub(crate) fn duration_mult(self, ctx: TagMask) -> f64 {

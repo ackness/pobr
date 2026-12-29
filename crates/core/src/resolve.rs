@@ -35,7 +35,8 @@ fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
         "banner_accuracy_+%" => &["accuracy_rating_+%"],
         "cooldown_recovery_speed_+%" => &["base_cooldown_speed_+%"],
         "skill_speed_+%" => &["skill_speed_+%"],
-        "total_maximum_energy_shield_+" => &["base_maximum_energy_shield"],
+        "total_maximum_energy_shield_+" => &["base_total_maximum_energy_shield_+"],
+        "energy_shield_recharge_rate_+%" => &["energy_shield_recharge_rate_+%"],
         "life_regeneration_rate_per_minute" => &["base_life_regeneration_rate_per_minute"],
         "ailment_threshold_+%_final" => &["ailment_threshold_+%"],
         "flask_charge_per_min" => &["generate_x_charges_for_any_flask_per_minute"],
@@ -2684,7 +2685,7 @@ impl<'a> ResolveCtx<'a> {
         let mut global_supports = BTreeSet::new();
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
-        let mut max_banner_mult = None::<f64>;
+        let mut max_banner_pct = None::<f64>;
         let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
             if qual_map.insert(id.clone(), *q).is_some_and(|p| p != *q) {
@@ -2810,7 +2811,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let eff_aura = aura_eff + bonus.aura;
-            let buff_scale = if is_banner && banner_planted {
+            let buff_pct = if is_banner && banner_planted {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
                     ("base_skill_buff_attack_damage_+%_final_to_apply", war_b),
@@ -2822,15 +2823,15 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
                 .unwrap_or(0.0);
-                let m = (1.0 + (eff_aura + gen_b + spec) / 100.0).max(0.0);
-                max_banner_mult = Some(max_banner_mult.map_or(m, |c| c.max(m)));
+                let m = (100. + eff_aura + gen_b + spec).max(0.);
+                max_banner_pct = Some(max_banner_pct.map_or(m, |c| c.max(m)));
                 m
             } else if is_aura {
-                (1.0 + eff_aura / 100.0).max(0.0)
+                (100. + eff_aura).max(0.)
             } else if is_herald {
-                bonus.herald_mult
+                100. * bonus.herald_mult
             } else {
-                1.0
+                100.
             };
             let mut slots = Vec::new();
             let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
@@ -3018,8 +3019,8 @@ impl<'a> ResolveCtx<'a> {
                         _ => u.unbound(inst.clone(), sid, val, "unmodeled_curse_stat"),
                     }
                 } else if let Some(body) = body {
-                    let sc = if (buff_scale - 1.0).abs() > 1e-9 {
-                        (val * buff_scale).floor()
+                    let sc = if buff_pct != 100. {
+                        (val * buff_pct / 100.).trunc()
                     } else {
                         val
                     };
@@ -3061,14 +3062,14 @@ impl<'a> ResolveCtx<'a> {
                     .log(format!("active_buff_q:{id}"), &id, f64::from(q), r);
             }
         }
-        if let Some(m) = max_banner_mult.filter(|_| banner_res_all > 0.0) {
+        if let Some(pct) = max_banner_pct.filter(|_| banner_res_all > 0.0) {
             let dom = SourceDomain::Skill {
                 effect_id: "BannerResistAll".into(),
                 set_id: "primary".into(),
             };
             let s = vec![global_slot(
                 "base_resist_all_elements_%",
-                (banner_res_all * m).floor(),
+                (banner_res_all * pct / 100.).floor(),
             )];
             self.emit("active_buff:banner_resist_all".into(), dom, s, None);
         }

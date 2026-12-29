@@ -137,6 +137,8 @@ On equipment with decoded rolls, set `Provenance.counts_corrupted_item` once on 
 
 For defence gains, use `BaseLife`, `BaseMana` or `BaseEvasion` on `StatRef`. Energy Shield gained from another pool uses `ModKey::GainedEnergyShield` so it cannot convert again. Ward from body armour uses `ModKey::Ward` with `PerStat` on `BodyArmourAndEvasion` or `BodyEs`, replacing `WardFromBodyDef`.
 
+Use `AggMode::Total` for amounts added to a defence's total after increases and multipliers. Full conversions carry this amount separately to the destination's total. Keep it out of both base pools.
+
 For a share of equipped weapon damage, use `ModTag::PercentStat` with `StatRef::MainHandDamage(damage_type)` in place of `EffectOp::CrossActorSnapshot`. Bind each eligible type to base attack damage on the recipient. The grant preview and the selected minion read the same entries.
 
 Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `PercentStat` for armour or evasion contributions. This replaces `DeflectionFromArmour` and `DeflectionFromEvasion`. `DeflectChanceLuck` replaces `FlagId::LuckyDeflect` and accepts either sign. Elemental armour steps use `ArmourAppliesToElem` with `PerStat` on `DeflectChance` or `LowElementalResists`, replacing `ArmourToElemPerLowRes`.

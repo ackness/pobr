@@ -391,7 +391,7 @@ impl ModView<'_> {
         if amount <= 0. {
             return 0.;
         }
-        let (flat, inc, more, _) = self.agg(K::Cost, tags);
+        let (flat, inc, more, ..) = self.agg(K::Cost, tags);
         let efficiency = self.mult(K::CostEfficiency, tags);
         if efficiency <= 0. {
             gate.unsupported
@@ -620,7 +620,7 @@ impl ModView<'_> {
                 values[i] = values[i].min(-granted);
             }
             let scaled = |source: ModView<'_>, value: f64| {
-                let (extra, inc, _, _) = source.agg(K::ExposureEffect, tags);
+                let (extra, inc, ..) = source.agg(K::ExposureEffect, tags);
                 (value - extra) * (1. + inc / 100.).max(0.) * rarity
             };
             if values[i] < 0. {

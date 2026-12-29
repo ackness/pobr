@@ -2097,7 +2097,7 @@ fn resolve_5elem_hit(
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
     } else {
-        let (bc_add, _, _, bc_ov) = p.agg(ModKey::BaseCritChance, skill_ctx);
+        let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
         let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add;
         let cw = snap
             .var(ScenarioVar::CriticalWeaknessStacks)
@@ -2375,7 +2375,8 @@ fn stage4_rates(
                     .any(|t| t == "CrossbowSkill" || t == "CrossbowAmmoSkill"));
         if uses_xbow_reload && let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0)
         {
-            let (b_add, _, _, b_ov) = p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
+            let (b_add, _, _, b_ov, ..) =
+                p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
             let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
             let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
             combined_aps = combined_aps.min(bolts / (bolts / combined_aps + reload_s));

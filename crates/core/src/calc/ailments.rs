@@ -306,11 +306,11 @@ pub(super) fn compute_ailments_dot(
     ]
     .map(|kind| skill_ctx | kind.ailment_ctx());
     let faster = |c| {
-        let (_, inc, more, _) = p.agg(ModKey::AilmentFaster, c);
+        let (_, inc, more, ..) = p.agg(ModKey::AilmentFaster, c);
         (1.0 + inc / 100.0).max(0.01) * more.max(0.01)
     };
     let ch3 = |c| {
-        let (b, i, m, _) = p.agg(ModKey::AilmentChance, c);
+        let (b, i, m, ..) = p.agg(ModKey::AilmentChance, c);
         (b, i, m)
     };
     let [ignite, bleed, poison, shock] = [ign_ctx, bld_ctx, psn_ctx, shk_ctx]
@@ -390,7 +390,7 @@ pub(super) fn compute_ailments_dot(
         .max(1.);
     let duration = |kind, base| p.ailment_duration(skill_ctx, kind, base);
     let poison_base = if flag(FlagId::PoisonUsesSkillDuration) {
-        let (_, inc, more, _) = p.agg(ModKey::SkillDuration, psn_ctx);
+        let (_, inc, more, ..) = p.agg(ModKey::SkillDuration, psn_ctx);
         c.base_poison_duration * p.mult_with_inc(ModKey::AilmentDuration, psn_ctx, inc) * more
     } else {
         c.base_poison_duration * p.mult(ModKey::AilmentDuration, psn_ctx)

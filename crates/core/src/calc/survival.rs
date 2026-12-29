@@ -263,7 +263,7 @@ pub(super) fn evaluate_survival(
     snap.indomitable_will = has_iw;
 
     let v1 = mods.view(TargetSel::Player, &snap);
-    let (life_base, life_inc, life_more, _) = v1.agg(K::Life, none);
+    let (life_base, life_inc, life_more, ..) = v1.agg(K::Life, none);
     let life_per_str = if has_gb { 1.0 } else { 2.0 };
     let total_base_life =
         (snap.max_life + snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
@@ -342,14 +342,14 @@ pub(super) fn evaluate_survival(
         snap.conditions.insert(ConditionKey::OnLowLife);
     }
 
-    // Only the original base can leave a pool. Slot increases stay with the original defence.
+    // Transfer the original base and additions to Total separately. Gains stay in this pool.
     let defence = |s: &StatSnapshot, (k, sk, idx, base): (K, K, usize, f64), gain, convert| {
         let v = mods.view(TargetSel::Player, s);
-        let (flat, inc, more, fixed) = v.agg(k, none);
+        let (flat, inc, more, fixed, total) = v.agg(k, none);
         let pool = (base + flat).max(0.);
         let scale = |val: f64| val * (1. + inc / 100.) * more;
         if convert {
-            return (scale(gain).max(0.), fixed.unwrap_or(pool));
+            return (scale(gain).max(0.), fixed.unwrap_or(pool), total);
         }
         let value = fixed.unwrap_or_else(|| {
             let bonus = [
@@ -364,7 +364,7 @@ pub(super) fn evaluate_survival(
             .sum::<f64>();
             scale(pool + gain) + bonus * more
         });
-        (value.max(0.), pool)
+        ((value + total).max(0.), pool, 0.)
     };
     // Stat gains use original base pools. Newly gained or converted ES cannot feed Battery.
     let mana = snap.max_mana + snap.intelligence.max(0.) * 2.;
@@ -377,7 +377,7 @@ pub(super) fn evaluate_survival(
     let es = (K::EnergyShield, K::SlotEsPct, 2, build.base_es);
     let gained = conv_life + v2.base(K::GainedEnergyShield, none);
     let convert_es = has_eb && !v2.flag(F::CannotConvertEnergyShield, none);
-    let (max_es, base_es) = defence(&snap, es, gained, convert_es);
+    let (max_es, base_es, mana_total) = defence(&snap, es, gained, convert_es);
     snap.max_es = max_es;
     let eb_mana = if convert_es { base_es } else { 0. };
     let max_mana = if has_bm {
@@ -385,6 +385,7 @@ pub(super) fn evaluate_survival(
     } else {
         mods.view(TargetSel::Player, &snap)
             .eval(K::Mana, none, mana + eb_mana)
+            + mana_total
     };
     snap.max_mana = max_mana;
     let p = mods.view(TargetSel::Player, &snap);
@@ -443,11 +444,11 @@ pub(super) fn evaluate_survival(
     };
     snap.spirit = spirit;
     let ev = (K::Evasion, K::SlotEvasionPct, 1, build.base_evasion);
-    let (evasion, base_evasion) = defence(&snap, ev, 0., has_ir);
+    let (evasion, base_evasion, armour_total) = defence(&snap, ev, 0., has_ir);
     snap.base_evasion = base_evasion;
     let ir = if has_ir { base_evasion } else { 0. };
     let ar = (K::Armour, K::SlotArmourPct, 0, build.base_armour);
-    let (armour_raw, _) = defence(&snap, ar, extra_base_armour + ir, false);
+    let armour_raw = defence(&snap, ar, extra_base_armour + ir, false).0 + armour_total;
     let v_def = mods.view(TargetSel::Player, &snap);
     let mut incoming_tags = none;
     if snap.has_cond(ConditionKey::IncomingProjectileAttack) {
@@ -688,7 +689,7 @@ pub(super) fn evaluate_survival(
             .map_or(hit, |s| super::hit::redistribute(hit, s, false))
     };
     let phys_arm = if armour_for_elem { 0.0 } else { armour };
-    let (limit, _, small_hit, _) = v.agg(K::SmallHitTaken, none);
+    let (limit, _, small_hit, ..) = v.agg(K::SmallHitTaken, none);
     let cutoff = if limit > 0. {
         max_life * limit / 100.
     } else {

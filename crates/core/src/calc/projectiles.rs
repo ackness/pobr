@@ -89,7 +89,7 @@ impl ModView<'_> {
                 (P::AfterChain, path.chained > 0 || path.terrain_chain),
             ] {
                 if occurred {
-                    let (_, add, factor, _) = self.agg(K::Projectile(event), ctx);
+                    let (_, add, factor, ..) = self.agg(K::Projectile(event), ctx);
                     inc += add;
                     more *= factor.max(0.);
                 }

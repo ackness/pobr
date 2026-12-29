@@ -184,7 +184,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
     approx(r_ci.self_effects["bleed"]["immune"], 1.);
 
     // EB includes flat ES mods; IR includes flat Evasion mods; MoM halves mana regen and absorbs hit.
-    let conv = BuildSpec {
+    let mut conv = BuildSpec {
         base_mana: 300.0,
         base_es: 100.0,
         base_evasion: 100.0,
@@ -201,7 +201,7 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
         ..hit
     };
     let rc = eval_build(
-        conv,
+        conv.clone(),
         &[MaxEs, MaxMana, Armour, Evasion, ManaRegen, ChaosLifeTaken],
     );
     approx(rc.metrics[&MaxEs], 0.0);
@@ -211,6 +211,13 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
     // MoM: 460 * 0.04 * 0.5 = 9.2
     approx(rc.metrics[&ManaRegen], 9.2);
     approx(rc.metrics[&ChaosLifeTaken], 0.0);
+    let totals = [
+        ("base_total_evasion_+", 30.),
+        ("base_total_armour_+", 20.),
+        ("physical_damage_reduction_rating_+%", 50.),
+    ];
+    add_passives(&mut conv, "totals", &totals);
+    assert_values(conv, [(Armour, 160. * 1.5 + 50.), (Evasion, 0.)]);
 }
 
 #[test]
@@ -297,11 +304,12 @@ fn conversions_and_gains_draw_once_from_the_original_pools() {
         ("base_maximum_life_%_to_gain_as_maximum_ward", 10.),
     ];
     add_passives(&mut conv, "gains", &gains);
+    let pack = load_pack();
     // Battery can convert the original 100 ES. The 60 from Life and 30 from Mana stay as ES.
-    for (battery, blocked, mana, es) in [
-        (0., 0., 360., 237.5),
-        (1., 0., 480., 112.5),
-        (1., 1., 360., 237.5),
+    for (battery, blocked, mana, es, aura_mana, aura_es) in [
+        (0., 0., 360., 237.5, 360., 697.5),
+        (1., 0., 480., 112.5, 940., 112.5),
+        (1., 1., 360., 237.5, 360., 697.5),
     ] {
         let mut b = conv.clone();
         add_stat(&mut b, "battery", "keystone_eldritch_battery", battery);
@@ -312,7 +320,19 @@ fn conversions_and_gains_draw_once_from_the_original_pools() {
             (MaxMana, mana),
             (MaxEs, es),
         ];
-        assert_values(b, expected);
+        assert_values(b.clone(), expected);
+        if let Some(pack) = &pack {
+            // 400 * 115 / 100 is exactly 460. Multiplying by 1.15 first would truncate to 459.
+            b.active_buffs.push(("DisciplinePlayer".into(), 22));
+            b.active_buff_qualities.push(level_20("DisciplinePlayer"));
+            add_stat(&mut b, "aura", "aura_effect_+%", 15.);
+            let totals = [
+                (MaxMana, aura_mana),
+                (MaxEs, aura_es),
+                (EsRechargeRateMult, 123.),
+            ];
+            assert_pack_values(pack, b, totals);
+        }
     }
 }
 
