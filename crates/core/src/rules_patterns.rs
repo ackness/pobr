@@ -23,11 +23,24 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
             .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
-    } else if requires_history(id) {
+    } else if requires_history(id) || needs_recipient_state(id) {
         "complex_mechanic"
     } else {
         fallback
     }
+}
+
+// A minion's own event or life state cannot be inferred from its owner.
+// Explicit owner conditions and effects against a target still use the shared scenario.
+fn needs_recipient_state(id: &str) -> bool {
+    let Some(("minion" | "companion" | "minions" | "companions", rest)) = id.split_once('_') else {
+        return false;
+    };
+    rest.rsplit_once("_if_")
+        .and_then(|(_, event)| event.trim_prefix("have_").strip_suffix("_recently"))
+        .is_some_and(|verb| !verb.contains('_'))
+        || matches!(rest.rsplit_once("_on_"), Some((stem, "full_life" | "low_life" | "low_mana"))
+            if !stem.ends_with("_enemies") && !stem.ends_with("_you"))
 }
 
 fn requires_history(id: &str) -> bool {
@@ -155,6 +168,7 @@ pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
     use crate::rules::ScenarioVar as V;
     let (stem, tail) = id.rsplit_once("_per_")?;
     let (div, unit) = match tail.split_once('_') {
+        Some(("five", unit)) => (5., unit),
         Some((n, _)) if n.ends_with('%') || n.starts_with(|c: char| c.is_ascii_digit()) => {
             let digits = n.trim_suffix('%');
             let step = digits.parse::<std::num::NonZeroU16>().ok()?;
@@ -331,6 +345,9 @@ fn try_condition_suffix(
         (&["_if_10_green_supports_socketed"], ModTag::at_least(V::GreenSupportsSocketed, 10.)),
         (&["_if_10_blue_supports_socketed"], ModTag::at_least(V::BlueSupportsSocketed, 10.)),
     ];
+    if needs_recipient_state(stat_id) {
+        return None;
+    }
     let (stem, tag) = step_suffix(stat_id)
         .or_else(|| event_window(stat_id))
         .or_else(|| {

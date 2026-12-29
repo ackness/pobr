@@ -424,16 +424,17 @@ pub(crate) fn damage_transfer(id: &str, req: TM) -> Option<Vec<EffectOp>> {
 
 fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
     for (name, to) in types().filter(|&(_, d)| d != D::Physical) {
-        for (prefix, target) in [
-            ("companion_%_damage_as_", T::Minion),
+        for (prefix, target, req) in [
+            ("companion_%_damage_as_", T::Minion, TM::COMPANION),
             (
                 "allies_in_presence_non_skill_base_all_damage_%_to_gain_as_",
                 T::AlliesInPresence,
+                TM::NONE,
             ),
         ] {
             reg.register_single(
                 format!("{prefix}{name}"),
-                vec![gain(target, TM::NONE, None, to, vec![])],
+                vec![gain(target, req, None, to, vec![])],
             )?;
         }
     }

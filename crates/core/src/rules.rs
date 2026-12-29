@@ -1609,8 +1609,13 @@ impl CoverageGate {
     pub(crate) fn reject(&mut self, bound: &BoundEffect, reason: &str) {
         self.modeled_slots -= bound.slot_values.len();
         for s in &bound.slot_values {
-            self.unsupported
-                .log(bound.instance_id.0.clone(), &s.stat_id, s.value, reason);
+            let source = bound.instance_id.0.clone();
+            if reason == "unexecuted_mod_key" {
+                self.unsupported
+                    .unbound(source, &s.stat_id, s.value, "unexecuted_mod_key");
+            } else {
+                self.unsupported.log(source, &s.stat_id, s.value, reason);
+            }
         }
     }
 

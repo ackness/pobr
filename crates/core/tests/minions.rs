@@ -70,6 +70,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         ("maximum_life_per_10_dexterity", 1.),
         ("minion_damage_+%_per_100_max_life", 1.),
         ("minion_critical_strike_chance_+%_per_100_max_life", 2.),
+        ("minion_attack_speed_+%_per_five_rage", 2.),
         ("damage_over_time_+%_per_100_max_life", 3.),
     ];
     add_passives(&mut steps, "steps", &attribute_steps);
@@ -80,6 +81,10 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
         approx(r.metrics[&MaxLife], life);
         approx(r.metrics[&MinionDps], (100. + n) * (1.1 + 0.002 * n) * 1.5);
         approx(r.skill_use["chaos_dot_dps"], 100. + 3. * n);
+    }
+    for (rage, aps) in [(4., 1.5), (5., 1.53), (10., 1.56)] {
+        set_var(&mut steps, pobr_core::ScenarioVar::Rage, rage);
+        assert_values(steps.clone(), [(MinionAps, aps)]);
     }
 
     let companion_mods = [
@@ -358,6 +363,13 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         ..physical(100.)
     };
     let minion_mods = [
+        ("base_strength", 100.),
+        ("companions_gain_your_strength", 1.),
+        ("companion_movement_speed_%", 20.),
+        ("minion_movement_speed_+%", 10.),
+        ("minion_life_regeneration_rate_per_minute_%", 180.),
+        ("minion_cast_speed_+%", -15.),
+        ("minion_hit_damage_stun_multiplier_+%", 15.),
         (
             "minions_deal_%_of_physical_damage_as_additional_chaos_damage",
             20.,
@@ -370,18 +382,31 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
     b.scenario.enemy_resists[4] = 50.;
     for (pet, cold) in [(false, false), (true, false), (true, true)] {
         let m = b.minion.as_mut().unwrap();
+        m.base_life = 1000.;
         if pet && !cold {
             m.skill_types.push("Companion".into());
         }
         if cold {
             m.damage_type = Some(pobr_core::DamageType::Cold);
         }
+        let life = if pet { 1200. } else { 1000. };
         let expected = [
             (MinionDps, if cold { 200. } else { 220. }),
+            (MinionMaxLife, life),
+            (MinionLifeRegen, life * 0.03),
             (CombinedDps, 100.),
             (PoisonChance, 0.),
         ];
         let r = assert_values(b.clone(), expected);
+        approx(
+            r.skill_use["minion_movement_speed_mult"],
+            if pet { 130. } else { 110. },
+        );
+        approx(r.skill_use["minion_stun_buildup_mult"], 115.);
+        let mut extra = b.clone();
+        add_stat(&mut extra, "bonus", "companion_%_damage_as_cold", 25.);
+        let gain = if pet { 50. } else { 0. };
+        assert_values(extra, [(MinionDps, r.metrics[&MinionDps] + gain)]);
         approx(r.skill_use["minion_wither_on_hit_pct"], 10.);
         assert_eq!(
             r.skill_use.get("companion_onslaught_on_kill_pct").copied(),
@@ -674,7 +699,7 @@ fn codex_minion_and_pack_validation_regressions() {
     const ANCHORITE_MOTHER: &str = "Metadata/Monsters/Anchorite/AnchoriteMother";
 
     // minion_attack_speed_+% requires ATTACK and must NOT boost a spell minion.
-    let spell_minion = BuildSpec {
+    let mut spell_minion = BuildSpec {
         minion: Some(MinionSpec {
             base_life: 1000.0,
             base_crit_pct: 0.0,
@@ -684,7 +709,42 @@ fn codex_minion_and_pack_validation_regressions() {
         }),
         ..passive_build("mas", &[("minion_attack_speed_+%", 50.0)])
     };
-    assert_values(spell_minion, [(MinionAps, 1.0)]);
+    assert_values(spell_minion.clone(), [(MinionAps, 1.0)]);
+    let mut events = spell_minion.clone();
+    let recent = [
+        ("minions_are_gigantic_if_have_revived_recently", 1.),
+        ("minion_movement_speed_+%_if_crit_recently", 20.),
+        (
+            "minion_life_regeneration_rate_per_minute_%_if_blocked_recently",
+            180.,
+        ),
+    ];
+    add_passives(&mut events, "events", &recent);
+    use pobr_core::ConditionKey::{BlockedRecently, CritRecently, HitEnemyRecently};
+    events.scenario.conditions = [BlockedRecently, CritRecently, HitEnemyRecently].into();
+    add_stat(
+        &mut events,
+        "owner",
+        "minion_damage_+%_if_enemy_hit_recently",
+        30.,
+    );
+    let r = eval_build(events, &[MinionLifeRegen, MinionAvgHit]);
+    for (id, _) in recent {
+        assert_rejected_stat(&r, "complex_mechanic", id);
+    }
+    assert!(!r.skill_use.contains_key("minion_movement_speed_mult"));
+    approx(r.metrics[&MinionLifeRegen], 0.);
+    approx(r.metrics[&MinionAvgHit], 130.);
+    add_passives(
+        &mut spell_minion,
+        "type",
+        &[
+            ("minion_cast_speed_+%", -15.),
+            ("minion_physical_damage_+%", 30.),
+            ("minion_fire_damage_+%", 10.),
+        ],
+    );
+    assert_values(spell_minion, [(MinionAps, 0.85), (MinionAvgHit, 110.)]);
 
     // Packless active_minion fails closed.
     let packless = monster("NonExistentMinion", 20, 1);

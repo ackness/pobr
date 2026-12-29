@@ -1429,6 +1429,8 @@ export const messages = {
   "local.repeat_damage_mult": ["Extra hit damage multiplier", "额外击中的伤害倍率", "額外擊中的傷害倍率"],
   "local.aftershock_area_mult": ["Aftershock area of effect", "余震效果范围", "餘震效果範圍"],
   "local.movement_speed_mult": ["Movement speed", "移动速度", "移動速度"],
+  "local.minion_movement_speed_mult": ["Minion movement speed", "召唤物移动速度", "召喚物移動速度"],
+  "local.minion_area_mult": ["Minion area of effect", "召唤物范围效果", "召喚物範圍效果"],
   "local.attack_speed_mult": ["Attack speed", "攻击速度", "攻擊速度"],
   "local.mana_regen_mult": ["Mana regeneration rate", "魔力再生率", "魔力回復率"],
   "local.cast_speed_mult": ["Cast speed", "施法速度", "施放速度"],

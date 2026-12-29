@@ -202,16 +202,21 @@ pub(super) fn evaluate_minion(
     let mv = actors.mods.view(TargetSel::Minion, snap);
     let ev = mv.for_target(TargetSel::Enemy);
     let max_life = m.max_life(mv, base_ctx);
-    for (name, kind) in [
-        ("stun", TagMask::STUN),
-        ("pin", TagMask::PIN),
-        ("freeze", TagMask::FREEZE),
-        ("electrocute", TagMask::ELECTROCUTE),
-    ] {
-        let value = mv.buildup(base_ctx, kind);
+    let mut multiplier = |stat: &str, value| {
         if value != 100. {
-            report.insert(format!("minion_{name}_buildup_mult"), value);
+            report.insert(format!("minion_{stat}_mult"), value);
         }
+    };
+    let movement = mv.mult(ModKey::MovementSpeed, actor | TagMask::MOVE);
+    multiplier("movement_speed", movement * 100.);
+    multiplier("area", mv.mult(ModKey::AreaOfEffect, base_ctx) * 100.);
+    for (name, kind) in [
+        ("stun_buildup", TagMask::STUN),
+        ("pin_buildup", TagMask::PIN),
+        ("freeze_buildup", TagMask::FREEZE),
+        ("electrocute_buildup", TagMask::ELECTROCUTE),
+    ] {
+        multiplier(name, mv.buildup(base_ctx, kind));
     }
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
     let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {

@@ -736,28 +736,32 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
 // A single definition drives both binding and per-recipient projections.
 type PresenceGrant = Field<'static, &'static str>;
 #[rustfmt::skip]
+const RECIPIENT_STATS: &[PresenceGrant] = &[
+    ("movement_speed_+%", K::MovementSpeed, INC, TM::MOVE, "ally_movement_speed_mult"),
+    ("damage_+%", K::Damage, INC, TM::NONE, "ally_damage_mult"),
+    ("critical_strike_chance_+%", K::CritChance, INC, TM::NONE, "ally_crit_chance_mult"),
+    ("critical_strike_multiplier_+", K::CritMult, INC, TM::NONE, "ally_crit_bonus_mult"),
+    ("attack_speed_+%", K::Speed, INC, TM::ATTACK, "ally_attack_speed_mult"),
+    ("cast_speed_+%", K::Speed, INC, TM::SPELL, "ally_cast_speed_mult"),
+];
+#[rustfmt::skip]
 const PRESENCE: &[PresenceGrant] = &[
-    ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE, "ally_accuracy_rating"),
-    ("allies_in_presence_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE, "ally_life_regen"),
-    ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE, "ally_life_regen_pct"),
-    ("allies_in_presence_mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE, "ally_mana_regen_mult"),
-    ("allies_in_presence_movement_speed_+%", K::MovementSpeed, INC, TM::MOVE, "ally_movement_speed_mult"),
-    ("allies_in_presence_damage_+%", K::Damage, INC, TM::NONE, "ally_damage_mult"),
-    ("allies_in_presence_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, "ally_crit_chance_mult"),
-    ("allies_in_presence_critical_strike_multiplier_+", K::CritMult, INC, TM::NONE, "ally_crit_bonus_mult"),
-    ("allies_in_presence_resist_all_elements_%", K::Resist, PERCENT, TM::ELEM, "ally_elemental_resist_pct"),
-    ("allies_in_presence_additional_maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::ELEM, "ally_max_elemental_resist_pct"),
-    ("allies_in_presence_chaos_damage_resistance_%", K::Resist, PERCENT, TM::CHAOS, "ally_chaos_resist_pct"),
-    ("allies_in_presence_attack_speed_+%", K::Speed, INC, TM::ATTACK, "ally_attack_speed_mult"),
-    ("allies_in_presence_cast_speed_+%", K::Speed, INC, TM::SPELL, "ally_cast_speed_mult"),
-    ("allies_in_presence_glory_generation_+%", K::GloryGen, INC, TM::BANNER, "ally_glory_gen_mult"),
-    ("allies_in_presence_all_ailment_duration_on_self_+%", K::SelfAilmentDuration, INC, TM::AILMENT, "ally_self_ailment_duration_mult"),
+    ("accuracy_rating", K::Accuracy, FLAT, TM::NONE, "ally_accuracy_rating"),
+    ("life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE, "ally_life_regen"),
+    ("life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE, "ally_life_regen_pct"),
+    ("mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE, "ally_mana_regen_mult"),
+    ("resist_all_elements_%", K::Resist, PERCENT, TM::ELEM, "ally_elemental_resist_pct"),
+    ("additional_maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::ELEM, "ally_max_elemental_resist_pct"),
+    ("chaos_damage_resistance_%", K::Resist, PERCENT, TM::CHAOS, "ally_chaos_resist_pct"),
+    ("glory_generation_+%", K::GloryGen, INC, TM::BANNER, "ally_glory_gen_mult"),
+    ("all_ailment_duration_on_self_+%", K::SelfAilmentDuration, INC, TM::AILMENT, "ally_self_ailment_duration_mult"),
 ];
 
 /// Only grant channels with a per-recipient result count as executed.
 pub(crate) fn presence_fields() -> impl Iterator<Item = (K, M, TM, &'static str)> {
     PRESENCE
         .iter()
+        .chain(RECIPIENT_STATS)
         .map(|&(_, key, (mode, _), tag, name)| (key, mode, tag, name))
         .chain([
             (K::Armour, M::Base, TM::NONE, "ally_armour"),
@@ -791,20 +795,33 @@ pub(crate) const SHADE_RULES: &[ModifierRule<'static>] = &[
 #[rustfmt::skip]
 fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     reg_all(reg, T::Shade, SHADE_RULES)?;
+    for (actor, scope) in [("minion", TM::MINION), ("companion", TM::COMPANION)] {
+        for (name, dt) in crate::rules_damage::types() {
+            let damage = m(T::Minion, K::Damage, INC, scope | TM::element_req(dt));
+            reg.register_single(format!("{actor}_{name}_damage_+%"), vec![damage])?;
+        }
+        let shared = RECIPIENT_STATS.iter().map(|&(id, key, kind, tag, _)| (id, key, kind, tag));
+        for (field, key, kind, req) in [
+            ("maximum_life_+%", K::Life, INC, TM::NONE),
+            ("life_regeneration_rate_per_minute_%", K::LifeRegenPct, PER_MINUTE, TM::NONE),
+            ("elemental_resistance_%", K::Resist, PERCENT, TM::ELEM),
+            ("maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::ELEM),
+            ("chaos_resistance_%", K::Resist, PERCENT, TM::CHAOS),
+            ("area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE),
+            ("hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
+        ].into_iter().chain(shared) {
+            reg.register_single(format!("{actor}_{field}"), vec![m(T::Minion, key, kind, scope | req)])?;
+        }
+    }
     reg_all(reg, T::Minion, &[
-        ("minion_maximum_life_+%", K::Life, INC, TM::MINION),
-        ("minion_damage_+%", K::Damage, INC, TM::MINION),
+        ("companion_movement_speed_%", K::MovementSpeed, INC, TM::COMPANION | TM::MOVE),
         ("minion_commanded_skill_damage_+%", K::Damage, INC, TM::MINION | TM::COMMAND),
         ("minions_have_%_chance_to_inflict_wither_on_hit", K::OnHitChance, PERCENT, TM::MINION | TM::WITHER),
         ("companion_onslaught_on_kill_%", K::OnKillChance, PERCENT, TM::COMPANION | TM::ONSLAUGHT),
         ("companion_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::COMPANION | TM::POISON),
-        ("minion_critical_strike_chance_+%", K::CritChance, INC, TM::MINION),
         ("minion_all_damage_can_freeze", K::Flag(F::Contributes), FLAG, TM::FREEZE),
-        ("minion_critical_strike_multiplier_+", K::CritMult, INC, TM::MINION),
-        ("minion_elemental_resistance_%", K::Resist, PERCENT, TM::MINION | TM::ELEM),
         ("minion_attack_and_cast_speed_+%", K::Speed, INC, TM::MINION),
         ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION | TM::COMMAND),
-        ("minion_movement_speed_+%", K::MovementSpeed, INC, TM::MINION | TM::MOVE),
         ("minion_resummon_speed_+%", K::RevivalSpeed, INC, TM::MINION),
         ("minion_skill_area_of_effect_+%", K::AreaOfEffect, INC, TM::MINION),
         ("minion_hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::MINION),
@@ -827,7 +844,8 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
         .map(|key| modifier(T::Minion, key, MORE, TM::MINION, TM::NONE, ValueExpr::Const(20.), vec![])).into())?;
-    for &(id, key, kind, tag, _) in PRESENCE {
+    for &(field, key, kind, tag, _) in PRESENCE.iter().chain(RECIPIENT_STATS) {
+        let id = format!("allies_in_presence_{field}");
         let grant = m(T::AlliesInPresence, key, kind, tag);
         if key == K::Speed || (key == K::Resist && tag == TM::CHAOS) {
             reg.register_single(format!("you_and_{id}"), vec![m(T::Player, key, kind, tag), grant.clone()])?;
@@ -837,7 +855,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     reg.register_single("allies_in_presence_stun_and_ailment_threshold_+%", [K::StunThreshold, K::AilmentThreshold]
         .map(|key| m(T::AlliesInPresence, key, INC, TM::NONE)).into())?;
     reg.register_single("companions_gain_your_strength", vec![
-        modifier(T::Minion, K::Strength, FLAT, TM::MINION, TM::NONE, ValueExpr::Const(1.), vec![per(SR::Strength, 1.)]),
+        modifier(T::Minion, K::Strength, FLAT, TM::COMPANION, TM::NONE, ValueExpr::Const(1.), vec![per(SR::Strength, 1.)]),
     ])?;
     let share = |key, stat| mt(T::AlliesInPresence, key, PERCENT, TM::NONE, vec![percent(stat)]);
     reg.register_single("allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items", vec![

@@ -235,21 +235,12 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Minion, &[
-        ("companion_damage_+%", K::Damage, INC, TM::COMPANION),
-        ("companion_attack_speed_+%", K::Speed, INC, TM::COMPANION | TM::ATTACK),
-        ("companion_maximum_life_+%", K::Life, INC, TM::COMPANION),
-        ("companion_movement_speed_%", K::Speed, INC, TM::COMPANION | TM::MOVE),
-        ("companion_elemental_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::ELEM),
-        ("companion_area_of_effect_+%", K::AreaOfEffect, INC, TM::COMPANION),
-        ("companion_chaos_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::CHAOS),
-        ("minion_attack_speed_+%", K::Speed, INC, TM::MINION | TM::ATTACK),
         ("minion_command_skill_cooldown_speed_+%", K::CooldownRecovery, INC, TM::MINION | TM::COMMAND),
-        ("minion_chaos_resistance_%", K::Resist, PERCENT, TM::MINION | TM::CHAOS),
         ("minion_additional_physical_damage_reduction_%", K::PhysDamageReduction, PERCENT, TM::MINION),
         ("active_skill_minion_damage_+%_final", K::Damage, MORE, TM::MINION),
         ("active_skill_hidden_minion_damage_+%_final", K::Damage, MORE, TM::MINION),
         ("active_skill_minion_life_+%_final", K::Life, MORE, TM::MINION),
-        ("active_skill_minion_movement_velocity_+%_final", K::Speed, MORE, TM::MINION | TM::MOVE),
+        ("active_skill_minion_movement_velocity_+%_final", K::MovementSpeed, MORE, TM::MINION | TM::MOVE),
     ])?;
 
     #[rustfmt::skip]

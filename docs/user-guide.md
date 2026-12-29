@@ -144,6 +144,8 @@ For **Packleader**, set the number of melee attacks used in the last four second
 
 The revival time for a pack or a selected reviving minion assumes a single death with an idle timer. Enable **All active minions are companions** only if the entire active roster meets that condition. Selecting a companion alone does not establish it.
 
+Companions receive both minion and companion bonuses. Other minions receive only minion bonuses. **Calcs** reports movement speed and area modifiers separately from attack and cast speed. Conditions that depend on a minion's own recent blocks, critical hits or revivals need its combat history. The player's recent events cannot activate them.
+
 Command damage, speed and cooldown recovery follow the selected monster skill. For damage per persistent minion type in your Presence, count each type once even if several copies are nearby. A blank count leaves this modifier unresolved. Poison, Withered and Onslaught chances describe one eligible minion hit or kill. They do not set your own buffs or the enemy’s Withered stacks.
 
 **Shades** have a base limit of three and last six seconds by default. **Calcs** shows the life of one Shade, its duration, and any elemental resistance bonus for the skill that creates it. A support linked to Scapegoat affects its triggered Shades. The limit does not predict how many survive to echo an attack.
