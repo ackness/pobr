@@ -1362,7 +1362,18 @@ impl<'a> ResolveCtx<'a> {
         let mut radius_bonus = BTreeMap::<u32, f64>::new();
         let mut rj_slots = Vec::new();
         for &(sock_gid, radius, notable_only, ref sid, val) in &self.out.radius_jewel_grants {
-            if !allocated_set.contains(&sock_gid) || sinister(sock_gid) {
+            if !enabled(sock_gid) {
+                continue;
+            }
+            if sinister(sock_gid) {
+                if !active.contains(&sock_gid) {
+                    // A radius grant without item packets cannot prove non-unique rarity.
+                    self.unsup.log0(
+                        format!("radius_jewel:{sock_gid}"),
+                        "jewel",
+                        "invalid_sinister_jewel",
+                    );
+                }
                 continue;
             }
             let missing = |u: &mut Vec<UnsupportedEntry>| {

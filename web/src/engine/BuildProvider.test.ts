@@ -283,9 +283,17 @@ test("jewel placement verification rejects invalid Sinister socket moves in eith
   const sinisterId = 2;
   const evalMock = mock(async (spec: BuildSpec) => {
     const unsupported = [];
+    const active = new Set<number>();
     for (const [gid, pkts] of spec.socketed_jewels ?? []) {
       if (gid === sinisterId && pkts.some((p) => p.provenance?.unique !== false)) {
         unsupported.push({ instance_id: `socket_jewel:${gid}`, stat_id: "jewel", value: 0, reason: "invalid_sinister_jewel" });
+      } else if (pkts.length) {
+        active.add(gid);
+      }
+    }
+    for (const [gid] of spec.radius_jewel_grants ?? []) {
+      if (gid === sinisterId && !active.has(gid)) {
+        unsupported.push({ instance_id: `radius_jewel:${gid}`, stat_id: "jewel", value: 0, reason: "invalid_sinister_jewel" });
       }
     }
     return { ...evaluation(1), coverage_gate: { unsupported, ambiguous: [], modeled_slots: 0, no_combat_slots: 0 } };
@@ -304,6 +312,16 @@ test("jewel placement verification rejects invalid Sinister socket moves in eith
   expect(await tabs.a.verifyJewelSwap(sinisterId, 1)).toBe(false);
   expect(await tabs.a.verifyJewelEquip(sinisterId, vaultUnique, vaultUniquePkt)).toBe(false);
   expect(await tabs.a.verifyJewelEquip(3, vaultUnique, vaultUniquePkt)).toBe(true);
+
+  // Recovered radius-only jewel is rejected in a Sinister socket and accepted in an ordinary socket.
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    radius_jewel_grants: [[4, 840, true, "additional_strength", 10]],
+  });
+  await edit(tabs.a.setJewelSocket, 4);
+  const radiusOnly = tabs.a.vaultItems.find((v) => v.title === "Jewel #4")!;
+  expect(await tabs.a.verifyJewelEquip(sinisterId, radiusOnly)).toBe(false);
+  expect(await tabs.a.verifyJewelEquip(3, radiusOnly)).toBe(true);
 });
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {

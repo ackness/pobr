@@ -20,11 +20,16 @@ function copySocketPayload(build: BuildSpec, from: number, to: number): BuildSpe
   const next = cloneBuildSpec(build);
   const packets = next.socketed_jewels?.find(([id]) => id === from)?.[1];
   const anoints = next.socketed_jewel_anoints?.find(([id]) => id === from)?.[1];
+  const grants = (next.radius_jewel_grants ?? []).filter(([id]) => id === from).map(([, ...grant]) => grant);
   next.socketed_jewels = (next.socketed_jewels ?? []).filter(([id]) => id !== to);
   if (packets?.length) next.socketed_jewels.push([to, packets]);
   if (next.socketed_jewel_anoints || anoints?.length) {
     next.socketed_jewel_anoints = (next.socketed_jewel_anoints ?? []).filter(([id]) => id !== to);
     if (anoints?.length) next.socketed_jewel_anoints.push([to, anoints]);
+  }
+  if (next.radius_jewel_grants || grants.length) {
+    next.radius_jewel_grants = (next.radius_jewel_grants ?? []).filter(([id]) => id !== to);
+    for (const grant of grants) next.radius_jewel_grants.push([to, ...grant]);
   }
   return ensureSocketAllocated(next, [to]);
 }
@@ -44,13 +49,16 @@ export function swapPlacementProbes(build: BuildSpec, from: number, to: number):
   const probes: Array<[BuildSpec, number]> = [[copySocketPayload(build, from, to), to]];
   const toOccupied =
     (build.socketed_jewels?.some(([id, pkts]) => id === to && pkts.length > 0) ?? false) ||
-    (build.socketed_jewel_anoints?.some(([id, nodes]) => id === to && nodes.length > 0) ?? false);
+    (build.socketed_jewel_anoints?.some(([id, nodes]) => id === to && nodes.length > 0) ?? false) ||
+    (build.radius_jewel_grants?.some(([id]) => id === to) ?? false);
   if (toOccupied) probes.push([copySocketPayload(build, to, from), from]);
   return probes;
 }
 
 export function hasInvalidSinisterJewel(report: EvalReport, sockets: readonly number[]): boolean {
-  const ids = new Set(sockets.flatMap((id) => [`socket_jewel:${id}`, `socket_jewel_anoint:${id}`]));
+  const ids = new Set(
+    sockets.flatMap((id) => [`socket_jewel:${id}`, `socket_jewel_anoint:${id}`, `radius_jewel:${id}`]),
+  );
   return report.coverage_gate.unsupported.some(
     (u) => u.reason === "invalid_sinister_jewel" && ids.has(u.instance_id),
   );
