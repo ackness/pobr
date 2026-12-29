@@ -317,7 +317,7 @@ pub(super) fn evaluate_minion(
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {
-        aps = mv.cooldown(base_ctx, Some(cd_ms), 1, 0.).limit(aps);
+        aps = mv.cooldown(base_ctx, Some(cd_ms), 1).limit(aps);
     }
     if pack && order.is_some_and(|o| !o.attacks) {
         aps = 0.;

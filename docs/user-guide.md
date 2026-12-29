@@ -324,6 +324,8 @@ For a spell with echoes, **Average Hit** measures one impact and **Attacks / Cas
 
 A support can give a skill a cooldown. **Stored skill uses** counts the initial burst. Sustained casts wait for each recharge, rounded up to a server tick. **Calcs** uses the unrounded recharge interval to estimate life recovered when a skill goes on cooldown. Stored uses and repeating buffs do not multiply this recovery. Count skills currently on cooldown separately from different cooldown skills used in the last eight seconds.
 
+When a skill creates a repeating effect, **Calcs** shows its cooldown and repeat intervals separately. Cooldown recovery affects intervals marked as modifiable in the game data. Combat Frenzy’s minimum time between charge grants stays fixed at the skill’s level.
+
 **Average Hit** for an explosion or counterattack measures one trigger with that skill’s links. Weapon attacks require a martial weapon. For Herald of Blood, enter the slain enemy’s accumulated Blood Loss in **Config**. For Herald of Chayula, enter the Decay consumed. Neither explosion uses the weapon’s base damage or supplies a repeat rate. Missing amounts leave those hits unresolved.
 
 For Witchtoads, the estimated rate assumes each area is at its limit of activity and every spawn reaches a target. An observed rate overrides this estimate. The spawn limit counts simultaneous toads. Herald of Ash shows Ignite DPS per 100 points of overkill. Once the threshold is met, the full overkill amount counts. It stays separate from primary DPS.

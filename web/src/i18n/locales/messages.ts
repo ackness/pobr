@@ -1963,6 +1963,8 @@ export const messages = {
   "local.storm_hits": ["Attack hits that call down bolts", "可引雷的攻击击中次数", "可引雷的攻擊擊中次數"],
   "local.peak_withered_stacks": ["Peak Withered stacks from this aura", "此光环的死亡凋零峰值层数", "此光環的凋零峰值層數"],
   "local.interval_seconds": ["Interval (s)", "间隔（秒）", "間隔（秒）"],
+  "local.secondary_interval_seconds": ["Secondary interval (s)", "次要效果间隔（秒）", "次要效果間隔（秒）"],
+  "local.cooldown_seconds": ["Skill cooldown (s)", "技能冷却时间（秒）", "技能冷卻時間（秒）"],
   "local.spawn_limit": ["Total spawn limit", "同时存在数量上限", "同時存在數量上限"],
   "local.spawn_interval_seconds": ["Spawn interval (s)", "生成间隔（秒）", "生成間隔（秒）"],
   "local.boosts_on_parry": ["Boosts on consuming Parried", "消耗被招架后获得加持次数", "消耗受招架後獲得強化次數"],

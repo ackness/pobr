@@ -170,7 +170,7 @@ impl BuffInput {
 impl Cycle {
     pub(super) fn project(
         &self,
-        cooldown: Option<f64>,
+        repeat: Option<f64>,
         duration: f64,
         mut put: impl FnMut(&str, f64),
     ) {
@@ -184,7 +184,7 @@ impl Cycle {
             }
         };
         match *self {
-            Cycle::Shrouds(n) => stages(n, cooldown),
+            Cycle::Shrouds(n) => stages(n, repeat),
             Cycle::Stages(_, n, time) => stages(n, time.map(|ms| ms / 1000.)),
             Cycle::Motes(ms, caps) => {
                 put("stack_interval_seconds", ms / 1000.);

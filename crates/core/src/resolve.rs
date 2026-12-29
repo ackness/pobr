@@ -112,9 +112,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
 const IGNORED_BUFF_STATS: &str = concat!(
     "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
     "skill_desired_amount_override|skill_specific_stat_description_mode|",
-    "base_cooldown_modifiable_repeat_interval_ms|",
-    "base_secondary_cooldown_modifiable_repeat_interval_ms|skill_combat_frenzy_x_ms_cooldown|",
-    "cooldown_recovery_modifiers_also_apply_to_repeat_interval|base_deal_no_damage_over_time|",
+    "base_deal_no_damage_over_time|",
     "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
     "skill_leylines_density_per_myriad|skill_leylines_minimum_distance_between_leyline_ground_units|",
     "skill_leylines_respawn_time_ms|skill_leylines_reveal_radius|",
@@ -249,6 +247,7 @@ fn is_metadata_implicit(s: &str) -> bool {
         "base_deal_no_damage|skill_does_not_pathfind|",
         "summoned_monsters_are_minions|curse_apply_as_aura|inflict_decay_as_dot_child_buff|",
         "base_skill_can_be_blocked|base_skill_can_be_avoided_by_dodge_roll|",
+        "cooldown_recovery_modifiers_also_apply_to_repeat_interval|",
         "active_skill_can_generate_glory_even_if_an_instance_of_this_skill_is_active|",
         "poison_duration_is_skill_duration|shield_wall_segment_display_stat"
     );

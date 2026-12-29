@@ -36,6 +36,7 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         }
         "active_skill_override_turn_duration_ms" => ("turn_seconds", Milliseconds),
         "time_freeze_resistance_duration_ms" => ("time_freeze_resistance_seconds", Milliseconds),
+        "skill_combat_frenzy_x_ms_cooldown" => ("interval_seconds", Milliseconds),
         "orb_of_storms_maximum_number_of_hits" => ("bolts_before_expiry", Flat),
         "skill_lightning_rod_burst_delay_ms_override_on_damaging_lightning_rod" => {
             ("lightning_rod_burst_delay_seconds", Milliseconds)

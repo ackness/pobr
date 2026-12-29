@@ -2362,7 +2362,6 @@ fn stage4_rates(
         build
             .skill_stored_uses
             .max(u16::from(build.skill_cooldown_ms.is_some())),
-        0.,
     );
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {

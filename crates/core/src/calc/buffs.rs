@@ -32,7 +32,6 @@ pub(crate) struct LocalBonuses {
     cosmetic: usize,
     mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
-    cooldown: f64,
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
@@ -112,7 +111,8 @@ pub(crate) struct BuffInput {
     uses: u16,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
-    interval: Option<f64>,
+    cooldown_ms: Option<f64>,
+    repeat_ms: [Option<f64>; 2],
     cycle: Option<Cycle>,
     cry: Option<warcry::Warcry>,
     activation: Option<marks::Activation>,
@@ -189,7 +189,19 @@ impl BuffInput {
         if let Some(d) = debuff {
             stats.retain(|id, _| !d.params().0.contains(id));
         }
-        stats.retain(|id, v| !local.detail(id, *v, set));
+        // Native skill modifiers (including quality) have the same scope as linked ones.
+        stats.retain(|id, v| {
+            !local.detail(id, *v, set)
+                && !registry.single_ops(id).is_some_and(|ops| {
+                    matches!(
+                        ops.as_ref(),
+                        [crate::EffectOp::Mod {
+                            key: K::CooldownRecovery | K::AreaOfEffect | K::SkillDuration,
+                            ..
+                        }]
+                    ) && local.bind_ops(set, pack, &ops, *v, false, false)
+                })
+        });
         let limit =
             crate::resolve::instance_limit(&set.skill_types, stats.iter().map(|(&k, &v)| (k, v)));
         let spell = spell::Grant::take(stats, limit);
@@ -205,6 +217,10 @@ impl BuffInput {
         );
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
+        let repeat_ms = [
+            stats.remove("base_cooldown_modifiable_repeat_interval_ms"),
+            stats.remove("base_secondary_cooldown_modifiable_repeat_interval_ms"),
+        ];
         local.count += n - stats.len();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
@@ -220,16 +236,10 @@ impl BuffInput {
             (radius > 0.).then_some(radius)
         });
         let duration = stat("base_skill_effect_duration");
-        let interval = local
+        let cooldown_ms = local
             .added_cooldown
             .map(|(ms, _)| ms)
-            .or_else(|| stat("base_cooldown_modifiable_repeat_interval_ms"))
-            .or_else(|| stat("skill_combat_frenzy_x_ms_cooldown"))
             .or_else(|| (level.cooldown_ms > 0).then_some(f64::from(level.cooldown_ms)));
-        local.cooldown += stats
-            .get("base_cooldown_speed_+%")
-            .copied()
-            .unwrap_or_default();
         let delay = stat("curse_delay_duration_ms");
         let cast_ms = (manual && can_cast(set) && level.cast_time_ms > 0)
             .then_some(f64::from(level.cast_time_ms));
@@ -244,7 +254,7 @@ impl BuffInput {
             && local.is_empty()
             && hit.is_none()
             && reservation_inc == 0.
-            && [radius, duration, interval, delay, cast_ms]
+            && [radius, duration, cooldown_ms, delay, cast_ms]
                 .iter()
                 .all(Option::is_none)
         {
@@ -277,7 +287,8 @@ impl BuffInput {
             local,
             costs,
             duration,
-            interval,
+            cooldown_ms,
+            repeat_ms,
             cycle,
             cry,
             activation,
@@ -374,30 +385,42 @@ impl BuffInput {
         let mut put = |name: &str, value| {
             row.insert(name.to_owned(), value);
         };
-        let interval = match (self.barrage, attack_ms, self.interval) {
+        let base_ms = match (self.barrage, attack_ms, self.cooldown_ms) {
             (Some([_, pct, cap]), Some(ms), Some(base)) => Some((base + ms * pct / 100.).min(cap)),
-            _ => self.interval,
+            _ => self.cooldown_ms,
         };
-        let cooldown = p.cooldown(tags, interval, self.uses, l.cooldown);
+        let cooldown = p.cooldown(tags, base_ms, self.uses);
         if cooldown.uses > 0. {
             put("cooldown_uses", cooldown.uses);
         }
-        if self.interval.is_some()
+        if base_ms.is_some()
+            || self.repeat_ms.iter().any(Option::is_some)
             || cooldown.uses > 0.
-            || l.cooldown != 0.
             || l.mods.contains(K::CooldownRecovery)
         {
             put("cooldown_recovery_mult", 100. * cooldown.recovery);
         }
+        // A use can start a cooldown and also create an independently repeating effect.
+        let [repeat, secondary] = self
+            .repeat_ms
+            .map(|ms| super::skill::Cooldown::interval(ms, cooldown.recovery));
+        if let Some(seconds) = repeat {
+            put("interval_seconds", seconds);
+        }
+        if let Some(seconds) = secondary {
+            put("secondary_interval_seconds", seconds);
+        }
         let timer = if self.cooldown_after_form {
             "cooldown_after_form_seconds"
+        } else if repeat.is_some() {
+            "cooldown_seconds"
         } else {
             "interval_seconds"
         };
         cooldown.report(timer, &mut put);
         if let Some(cycle) = &self.cycle {
             cycle.project(
-                cooldown.seconds,
+                repeat,
                 self.duration.unwrap_or_default() * p.duration_mult(tags),
                 &mut put,
             );

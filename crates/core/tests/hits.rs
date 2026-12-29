@@ -1883,12 +1883,33 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     }
     let blessing = "TimeOfNeedPlayer";
     let mut b = skill(blessing, 20);
+    let (frenzy, banner) = ("CombatFrenzyPlayer", "CulturalBannerMarakethPlayer");
+    b.active_buffs = [frenzy, banner].map(level_20).into();
     add_stat(&mut b, "timer", "base_cooldown_speed_+%", 50.);
     add_stat(&mut b, "regen", "life_regeneration_rate_+%", 100.);
-    let r = checked(eval_pack(&pack, b, &[LifeRegen]));
+    let r = checked(eval_pack(&pack, b.clone(), &[LifeRegen]));
     approx(r.metrics[&LifeRegen], 0.);
     approx(r.buff_stats[blessing]["interval_seconds"], 8.1 / 1.5);
     approx(r.buff_stats[blessing]["life_per_repeat"], 628.);
+    approx(r.buff_stats[banner]["interval_seconds"], 2.1 / 1.5);
+    approx(r.buff_stats[banner]["secondary_interval_seconds"], 1. / 1.5);
+    approx(r.buff_stats[frenzy]["interval_seconds"], 6.1);
+    assert!(!r.buff_stats[frenzy].contains_key("cooldown_recovery_mult"));
+
+    let pact = "CovenantOfGhorrPlayer";
+    b.active_buffs.push(level_20(pact));
+    b.active_buff_qualities.push(level_20(pact));
+    link_buff(&mut b, pact, wind);
+    let r = eval_pack(&pack, b, &[MaxLife]);
+    let seconds = 15. / (1.5 * 0.6);
+    approx(r.buff_stats[pact]["area_mult"], 120.);
+    approx(r.buff_stats[pact]["interval_seconds"], 2. / (1.5 * 0.6));
+    approx(r.buff_stats[pact]["cooldown_seconds"], seconds);
+    approx(
+        r.buff_stats[pact]["life_on_cooldown"],
+        r.metrics[&MaxLife] * seconds / 100.,
+    );
+    assert!(!r.buff_stats[blessing].contains_key("life_on_cooldown"));
 }
 
 #[test]

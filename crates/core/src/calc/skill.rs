@@ -54,6 +54,11 @@ pub(crate) struct Cooldown {
 }
 
 impl Cooldown {
+    pub(super) fn interval(ms: Option<f64>, recovery: f64) -> Option<f64> {
+        ms.filter(|&ms| ms > 0. && recovery > 0.)
+            .map(|ms| ms / 1000. / recovery)
+    }
+
     /// Only rates are tick-limited. Durations and life recovery use the exact timer.
     pub(super) fn tick_rate(seconds: f64) -> f64 {
         let ticks = (seconds / super::SERVER_TICK_S).ceil().max(1.);
@@ -684,20 +689,9 @@ impl ModView<'_> {
     }
 
     /// Stored uses permit a burst but do not accelerate the next recharge.
-    pub(super) fn cooldown(
-        self,
-        ctx: T,
-        base_ms: Option<f64>,
-        stored: u16,
-        extra_recovery: f64,
-    ) -> Cooldown {
+    pub(super) fn cooldown(self, ctx: T, base_ms: Option<f64>, stored: u16) -> Cooldown {
         let bypass = ctx.matches(T::WARCRY, T::NONE) && self.flag(F::FreeWarcry, ctx);
-        let seconds = if bypass {
-            0.
-        } else {
-            base_ms.unwrap_or_default() / 1000.
-        };
-        let recovery = self.mult_with_inc(K::CooldownRecovery, ctx, extra_recovery);
+        let recovery = self.mult(K::CooldownRecovery, ctx);
         let uses = if bypass || stored == 0 {
             0.
         } else if ctx.matches(T::INSTANT, T::NONE) {
@@ -709,11 +703,7 @@ impl ModView<'_> {
         Cooldown {
             uses,
             recovery,
-            seconds: if seconds > 0. && recovery > 0. {
-                Some(seconds / recovery)
-            } else {
-                None
-            },
+            seconds: Cooldown::interval(base_ms.filter(|_| !bypass), recovery),
             life_per_second: self.snap.max_life * self.base(K::LifeOnCooldown, ctx) / 100.,
         }
     }
