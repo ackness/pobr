@@ -180,7 +180,8 @@ function validItem(item: ParsedItemMeta) {
       integers(item.storedJewel.anoints) &&
       Array.isArray(item.storedJewel.grants) && item.storedJewel.grants.every((g) =>
         Array.isArray(g) && g.length === 4 && Number.isFinite(g[0]) && isBoolean(g[1]) && isText(g[2]) && Number.isFinite(g[3])) &&
-      Array.isArray(item.storedJewel.unsupported) && item.storedJewel.unsupported.every(validUnsupported))) &&
+      Array.isArray(item.storedJewel.unsupported) && item.storedJewel.unsupported.every(validUnsupported) &&
+      optionalBoolean(item.storedJewel.uniqueRadius))) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
     optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
     optionalText(item.sockets) && optionalText(item.importedSlot) && optionalText(item.diagnosticPrefix) && optionalMap(item.requirements, Number.isFinite) &&
@@ -227,6 +228,7 @@ function validStage(s: BuildStageEntry) {
     optionalList(b.supports, (support) => isText(support?.id) && validPacket(support.packet)) &&
     optionalList(b.socketed_jewels, (v) => indexedPair(v) && Array.isArray(v[1]) && v[1].every(validPacket)) &&
     optionalList(b.socketed_jewel_anoints, (v) => indexedPair(v) && integers(v[1])) &&
+    optionalList(b.unique_radius_jewel_sockets, (v) => Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff) &&
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
     optionalBoolean(b.skill_corrupted) && optionalList(b.active_buff_supports, stringPair) &&
