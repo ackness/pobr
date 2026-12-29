@@ -239,6 +239,7 @@ export interface FlaskReport {
 }
 
 export interface EvalReport {
+  linked_supports?: string[];
   skill_use?: Record<string, number>;
   flasks?: FlaskReport[];
   buff_stats?: Record<string, Record<string, number>>;

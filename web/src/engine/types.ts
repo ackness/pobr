@@ -220,6 +220,7 @@ export interface BuildSpec {
   skill_parent?: string;
   skill_quality?: number;
   skill_corrupted?: boolean;
+  skill_detached_from_meta?: boolean;
   corrupted_buffs?: string[];
   skill_set_index?: number;
   linked_supports?: string[];
@@ -307,6 +308,7 @@ export type SimulationPatch =
       trigger_group?: BuildSpec["trigger_group"];
       skill_quality: number;
       skill_corrupted?: boolean;
+      skill_detached_from_meta?: boolean;
       skill_set_index: number;
       linked_supports: string[];
       linked_support_levels: Array<[string, number]>;

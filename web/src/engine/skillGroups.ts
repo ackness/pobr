@@ -157,6 +157,33 @@ function linkedSupports(group: ParsedSkillGroup) {
   };
 }
 
+function isDetachedFromMeta(
+  build: BuildSpec,
+  group: ParsedSkillGroup,
+  gem: SelectedGem,
+): boolean {
+  const host = !gem.parentId ? build.meta_links?.[gem.skillId]?.[0] : undefined;
+  if (!host) return false;
+  const activeIds = activeSkillIds(group.gems.filter((g) => !g.isSupport && g.enabled));
+  return activeIds[0] !== host;
+}
+
+function syncDetachedMeta(
+  build: BuildSpec,
+  groups: readonly ParsedSkillGroup[],
+  activeId: string | null | undefined,
+  catalog: CatalogIndex | null,
+): BuildSpec {
+  const active = activeId ? groups.find((g) => g.id === activeId) : undefined;
+  const gem = active && enabledActiveGem(active, catalog);
+  const detached = !!(active && gem && isDetachedFromMeta(build, active, gem));
+  if (detached === !!build.skill_detached_from_meta) return build;
+  const next = { ...build };
+  if (detached) next.skill_detached_from_meta = true;
+  else delete next.skill_detached_from_meta;
+  return next;
+}
+
 export function groupFields(
   build: BuildSpec,
   group: ParsedSkillGroup,
@@ -169,6 +196,7 @@ export function groupFields(
     trigger_group: gem.trigger,
     skill_quality: gem.quality,
     ...(gem.corrupted || build.skill_corrupted ? { skill_corrupted: !!gem.corrupted } : {}),
+    ...(isDetachedFromMeta(build, group, gem) ? { skill_detached_from_meta: true } : {}),
     skill_set_index: gem.statSetIndex,
     active_minion: squire || gem.parentId
       ? undefined
@@ -192,11 +220,13 @@ export function applySkillGroupToBuild(
       linked_supports: [], linked_support_levels: [],
     };
     delete cleared.linked_group_actives;
+    delete cleared.skill_detached_from_meta;
     return cleared;
   }
   const fields = groupFields(prev, group, gem);
   const next: BuildSpec = { ...prev, ...fields };
   if (!fields.linked_group_actives) delete next.linked_group_actives;
+  if (!fields.skill_detached_from_meta) delete next.skill_detached_from_meta;
   if (!next.has_squire && prev.has_squire === undefined) delete next.has_squire;
   if (next.active_minion === undefined) delete next.active_minion;
   return next;
@@ -245,7 +275,9 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
           ...stage,
           skillGroups: nextGroups,
           activeSkillGroupId: shouldActivate ? grp.id : stage.activeSkillGroupId,
-          build: shouldActivate ? applySkillGroupToBuild(build, grp, catalog) : build,
+          build: shouldActivate
+            ? applySkillGroupToBuild(build, grp, catalog)
+            : syncDetachedMeta(build, nextGroups, stage.activeSkillGroupId, catalog),
         };
       });
     },
@@ -268,8 +300,13 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         if (hasSquire(old) && !skillGroups.some(hasSquire) && !build.squire_weapons?.length) {
           build = { ...build, has_squire: false };
         }
-        if (stage.activeSkillGroupId !== id && (stage.activeSkillGroupId || build.skill_level))
-          return { ...stage, skillGroups, build };
+        if (stage.activeSkillGroupId !== id && (stage.activeSkillGroupId || build.skill_level)) {
+          return {
+            ...stage,
+            skillGroups,
+            build: syncDetachedMeta(build, skillGroups, stage.activeSkillGroupId, catalog),
+          };
+        }
 
         const available = (g: ParsedSkillGroup) => g.enabled &&
           g.sets?.[(stage.activeWeaponSet ?? 1) - 1] !== false && enabledActiveGem(g, catalog);

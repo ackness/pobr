@@ -6,6 +6,7 @@ import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import type { BuildSpec, EvalReport, SimulationPatch } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { ablate, inspectSources } from "./attribution";
+import { overviewSupportCount } from "../overview/OverviewPanel";
 import { damageGroups, DPS_COLUMNS, evaluateGroups, fullDps } from "./fullDps";
 import { REASON_LABELS } from "./sourceLabels";
 
@@ -358,6 +359,45 @@ test("cancelling attribution rejects a late batch", async () => {
   });
   await expect(ablate(sources, report, preview, controller.signal)).rejects.toThrow();
   expect(preview).toHaveBeenCalledTimes(1);
+});
+
+test("inspectSources and overviewSupportCount prefer Core-normalized report.linked_supports over raw build.linked_supports", () => {
+  const buildWithSibling: Partial<BuildSpec> = {
+    linked_supports: ["SupportMeatShieldPlayerTwo", "SupportHexBloomPlayer"],
+    linked_group_actives: ["WerewolfPackPlayer", "ElementalWeaknessPlayer"],
+  };
+  const subsetReport: EvalReport = {
+    ...report,
+    source_stats: {},
+    coverage_gate: { modeled_slots: 1, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+    linked_supports: ["SupportMeatShieldPlayerTwo"],
+  };
+  const subset = inspectBuild(buildWithSibling, {}, subsetReport);
+  expect(subset.sources.filter((s) => s.category === "supports")).toEqual([
+    {
+      category: "supports",
+      id: "SupportMeatShieldPlayerTwo",
+      itemId: undefined,
+      patches: [{ op: "remove_linked_support", id: "SupportMeatShieldPlayerTwo" }],
+      stats: [],
+      ambiguous: [],
+    },
+  ]);
+  expect(overviewSupportCount(buildWithSibling, subsetReport)).toBe(1);
+
+  const emptyReport: EvalReport = { ...subsetReport, linked_supports: [] };
+  const empty = inspectBuild(buildWithSibling, {}, emptyReport);
+  expect(empty.sources.filter((s) => s.category === "supports")).toEqual([]);
+  expect(
+    empty.sources.flatMap((s) => s.patches).filter((p) => p.op === "remove_linked_support"),
+  ).toEqual([]);
+  expect(overviewSupportCount(buildWithSibling, emptyReport)).toBe(0);
+  expect(
+    overviewSupportCount({ ...buildWithSibling, supports: [{ id: "Custom", packet: packet("custom") }] }, emptyReport),
+  ).toBe(1);
+
+  // Older reports omitting `linked_supports` fall back cleanly to `build.linked_supports`.
+  expect(overviewSupportCount(buildWithSibling, report)).toBe(2);
 });
 
 test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () => {

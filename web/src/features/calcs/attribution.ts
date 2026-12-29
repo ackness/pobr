@@ -72,7 +72,7 @@ export function inspectSources(
     if (!sockets.has(graph_id))
       source("tree", "tree").patches.push({ op: "deallocate_passive", graph_id });
   }
-  for (const id of new Set(build.linked_supports)) {
+  for (const id of new Set(report.linked_supports ?? build.linked_supports)) {
     source("supports", id).patches.push({ op: "remove_linked_support", id });
   }
   for (const { id, packet } of build.supports ?? []) {

@@ -682,6 +682,40 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
   ]);
   expect(soloCurseSynced.buff_group_actives).toBeUndefined();
+
+  // 5. Standalone same-name curse group alongside a Blasphemy meta group marks `skill_detached_from_meta`.
+  const blasphemyCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "BlasphemyPlayer", name: "Blasphemy", color: 3, types: ["Aura", "Buff", "IsBlasphemy", "Meta", "Persistent"] },
+      { id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "SupportRitualisticCursePlayer", name: "Ritualistic Curse", color: 3, is_support: true },
+    ],
+  });
+  const blaspGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "blasp",
+    mainActiveSkill: 2,
+    gems: [gem("BlasphemyPlayer", 19), gem("TemporalChainsPlayer", 15)],
+  };
+  const standaloneCurseGroup: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "standalone-curse",
+    mainActiveSkill: 1,
+    gems: [gem("TemporalChainsPlayer", 20, 20), gem("SupportRitualisticCursePlayer", 1, 0, true)],
+  };
+  const dualSynced = syncSkillGroups(
+    createBlankBuild(),
+    [blaspGroup, standaloneCurseGroup],
+    [blaspGroup, standaloneCurseGroup],
+    blasphemyCatalog,
+  );
+  expect(dualSynced.meta_links).toEqual({ TemporalChainsPlayer: ["BlasphemyPlayer", 19] });
+  const detachedBuild = applySkillGroupToBuild(dualSynced, standaloneCurseGroup, blasphemyCatalog);
+  expect(detachedBuild.skill_detached_from_meta).toBe(true);
+  const childBuild = applySkillGroupToBuild(detachedBuild, blaspGroup, blasphemyCatalog);
+  expect(childBuild.skill_detached_from_meta).toBeUndefined();
+  expect(applySkillGroupToBuild(detachedBuild, undefined, blasphemyCatalog).skill_detached_from_meta).toBeUndefined();
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
