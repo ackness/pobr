@@ -560,8 +560,8 @@ impl ModView<'_> {
         let infinite_curse =
             ctx.matches(T::CURSE, T::NONE) && self.flag(F::InfiniteCurseDuration, ctx);
         if ctx.matches(T::CURSE, T::NONE) {
-            let is_aura = ctx.matches(T::AURA, T::NONE)
-                || crate::resolve::has_ci(&build.active_skill_types, "Aura");
+            let is_aura =
+                ctx.matches(T::AURA, T::NONE) || super::actors::is_aura_skill(build, None);
             if infinite_curse {
                 row.insert("infinite_duration".into(), 1.);
             } else if !is_aura {

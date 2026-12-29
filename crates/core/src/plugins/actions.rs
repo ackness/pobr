@@ -68,10 +68,6 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
             ("channel_sustain_cadence_pct", PercentPoints)
         }
         "vicious_hex_explosion_delay_ms_maximum" => ("doom_blast_max_delay_seconds", Milliseconds),
-        "support_spell_cascade_number_of_cascades_per_side" => ("cascades_per_side", Flat),
-        "support_spell_cascade_area_of_effect_+%_for_cascade" => {
-            ("cascade_side_area_pct", PercentPoints)
-        }
         "blasphemy_base_spirit_reservation_per_socketed_curse" => {
             ("spirit_per_socketed_curse", Flat)
         }

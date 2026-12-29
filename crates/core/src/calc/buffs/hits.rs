@@ -471,7 +471,7 @@ fn report_settled_buff_hit(
     if affects(K::Flag(crate::FlagId::CullingStrike), T::NONE) || affects(K::CullThreshold, T::NONE)
     {
         let threshold = if p.flag(crate::FlagId::CullingStrike, tags) {
-            snap.base_cull_threshold() * p.mult(K::CullThreshold, tags)
+            (snap.base_cull_threshold() * p.mult(K::CullThreshold, tags)).clamp(0., 100.)
         } else {
             0.
         };
@@ -486,19 +486,10 @@ fn report_settled_buff_hit(
     if affects(K::CriticalWeaknessOnHit, T::NONE) && !row.contains_key("critical_weakness_on_hit") {
         row.insert("critical_weakness_on_hit".into(), 0.);
     }
-    let has_local_spread = affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx());
-    let spread = p
-        .entries(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx())
-        .filter_map(|e| p.entry_value(e))
-        .fold(0.0_f64, f64::max);
-    if can_ignite && spread > 0. {
-        let area = p.mult(K::AreaOfEffect, tags | T::AREA);
-        row.insert(
-            "ignite_spread_radius_m".into(),
-            crate::calc::area_radius(spread, area),
-        );
+    if can_ignite && let Some(radius) = p.ignite_spread_radius(tags) {
+        row.insert("ignite_spread_radius_m".into(), radius);
         false
     } else {
-        has_local_spread
+        affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
     }
 }

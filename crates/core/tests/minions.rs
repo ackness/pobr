@@ -1765,4 +1765,67 @@ fn track1c_minions_allies_and_presence_mechanics() {
     assert!(!nms_r.complete);
     assert_rejected_stat(&nms_r, "unexecuted_mod_key", "damage_taken_+%");
     assert_rejected_stat(&nms_r, "unexecuted_mod_key", "maim_on_hit_%");
+
+    // (e) GA2 #3: WolfPackPlayer settles ally presence chaos explosion and PuppetMaster minion
+    //     movement speed in `buff_stats["WolfPackPlayer"]`, while a no-damage minion rejects
+    //     minion/Squire `ExplodeOnKill` fail-closed.
+    let mut wolf_boom = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    wolf_boom.packets.push(passive_pkt(
+        "wolf_boom_pm",
+        &[
+            (
+                "allies_in_presence_have_explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%",
+                33.,
+            ),
+            (
+                "surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill",
+                100.,
+            ),
+            ("max_puppet_master_stacks_+", 2.),
+            ("puppet_master_effect_+%", 50.),
+        ],
+    ));
+    wolf_boom
+        .scenario
+        .conditions
+        .extend([ConditionKey::HasAllyInPresence, ConditionKey::EnemyCursed]);
+    wolf_boom
+        .scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::PuppetMasterStacks, 7.);
+    let r_wolf_boom = checked(eval_pack(&pack, wolf_boom, &[CombinedDps]));
+    let ws = &r_wolf_boom.buff_stats["WolfPackPlayer"];
+    approx(ws["minion_explode_on_kill_pct"], 33.);
+    approx(ws["minion_explode_enemy_life_pct"], 8.25);
+    // 7 stacks * 2% * 1.5 PuppetMaster effect = +21% movement speed -> 121%.
+    approx(ws["minion_movement_speed_mult"], 121.);
+
+    let squire_no_dmg = BuildSpec {
+        minion: Some(MinionSpec {
+            deals_no_damage: true,
+            ..Default::default()
+        }),
+        packets: vec![common::item_pkt(
+            "squire_explode",
+            SlotKind::WeaponMain,
+            &[(
+                "explode_enemies_for_10%_life_as_physical_on_kill_chance_%",
+                20.,
+                false,
+            )],
+        )],
+        packet_targets: [("squire_explode".into(), 2)].into(),
+        ..Default::default()
+    };
+    let r_no_dmg = eval_pack(&pack, squire_no_dmg, &[MaxLife]);
+    assert!(!r_no_dmg.complete);
+    assert_rejected_stat(
+        &r_no_dmg,
+        "unexecuted_mod_key",
+        "explode_enemies_for_10%_life_as_physical_on_kill_chance_%",
+    );
 }

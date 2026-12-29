@@ -650,6 +650,7 @@ pub enum ModKey {
 
 impl ModKey {
     pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
+        let player_or_skill = matches!(target, TargetSel::Player | TargetSel::SupportedSkill);
         if matches!(self, Self::Unmodeled)
             || (self == Self::SelfImmunity && req == TagMask::NONE)
             || (self == Self::ReservationEfficiency && req.matches(TagMask::MANA, TagMask::NONE))
@@ -693,19 +694,17 @@ impl ModKey {
             || (matches!(
                 self,
                 Self::CursePacifyPct | Self::CursePacifyImmunity | Self::HexTransferTargets
-            ) && (target != TargetSel::Player
-                || mode != AggMode::Base
-                || req != TagMask::CURSE))
+            ) && (!player_or_skill || mode != AggMode::Base || req != TagMask::CURSE))
             || (matches!(self, Self::CriticalWeaknessOnHit)
-                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+                && (!player_or_skill || mode != AggMode::Base || req != TagMask::NONE))
             || (matches!(self, Self::StormBaseSpeed)
-                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::STORM))
+                && (!player_or_skill || mode != AggMode::Base || req != TagMask::STORM))
             || (matches!(self, Self::StormSpeed)
-                && (target != TargetSel::Player
+                && (!player_or_skill
                     || !matches!(mode, AggMode::Inc | AggMode::More)
                     || req != TagMask::STORM))
             || (matches!(self, Self::GroundDuration)
-                && (target != TargetSel::Player
+                && (!player_or_skill
                     || !matches!(mode, AggMode::Inc | AggMode::More)
                     || req != TagMask::NONE))
             || (matches!(
@@ -714,7 +713,7 @@ impl ModKey {
                     | Self::GroundRadiusGrowthMax
                     | Self::CorpseConsumeRadius
                     | Self::MaxCorpsesPerUse
-            ) && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            ) && (!player_or_skill || mode != AggMode::Base || req != TagMask::NONE))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
             || (self == Self::CorruptedBloodOnHitPct
@@ -723,6 +722,9 @@ impl ModKey {
                 self,
                 Self::StackLimit(v)
                     if !matches!(
+                        target,
+                        TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner
+                    ) || !matches!(
                         v,
                         ScenarioVar::MountainTeachings
                             | ScenarioVar::JadeStacks
@@ -923,27 +925,39 @@ impl ModKey {
                             | FlagId::GainAllAsColdInstead
                     )
             ),
-            TargetSel::SelfItem => !matches!(
-                self,
-                Self::ParryDamage
-                    | Self::CascadeSideArea
-                    | Self::SandDiskDamage
-                    | Self::SandDiskArea
-                    | Self::JaggedGroundEffect
-                    | Self::FrenzyOnParryConsume
-                    | Self::ExtraChargesConsumed
-                    | Self::DefaultStanceAttackTime
-                    | Self::SandDiskFinalArea
-                    | Self::ElementalGroundGainPct
-                    | Self::WindGroundBoostChance
-                    | Self::BuriedBladeLimit
-                    | Self::BuriedBladeFontRadius
-                    | Self::SpellCascadesPerSide
-                    | Self::VampiricBoostInterval
-                    | Self::SelfCorruptedBloodOnHitPct
-                    | Self::SharpenedBladesDuration
-                    | Self::Flag(FlagId::SimultaneousWhenAmbushing)
-            ),
+            TargetSel::SelfItem => match self {
+                Self::LocalWeaponPhysPct
+                | Self::LocalBaseSplit(_)
+                | Self::LocalWeaponAttackSpeedPct
+                | Self::LocalWeaponCritPct
+                | Self::LocalWeaponCritFlat
+                | Self::LocalWeaponAccuracy
+                | Self::LocalWeaponCritMult
+                | Self::LocalBleedChance
+                | Self::CorruptedBloodOnHitPct
+                | Self::LocalWeaponRallyPct
+                | Self::LocalWeaponPurifyPct
+                | Self::ArmourBreakAmount
+                | Self::ArmourBreakFromDamage
+                | Self::PhysicalLeech
+                | Self::Penetration
+                | Self::OnKillChance
+                | Self::OnHitChance
+                | Self::GainOnHit
+                | Self::AilmentDuration
+                | Self::Flag(
+                    FlagId::LocalWeaponNoPhys
+                    | FlagId::AlwaysHit
+                    | FlagId::AlwaysFreeze
+                    | FlagId::AlwaysIgnite
+                    | FlagId::MinOrMaxDamage
+                    | FlagId::NoAccuracyPenalty,
+                ) => true,
+                Self::MeleeRange => matches!(mode, AggMode::Base | AggMode::Inc),
+                Self::Buildup => mode == AggMode::Inc && req == (TagMask::STUN | TagMask::ATTACK),
+                Self::ImpalesOnHit => mode == AggMode::Base,
+                _ => false,
+            },
             TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
                 Self::ParryDamage | Self::CascadeSideArea => mode == AggMode::Inc,
                 Self::SandDiskDamage => mode == AggMode::More,

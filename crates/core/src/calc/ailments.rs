@@ -648,99 +648,6 @@ struct PoisonOutcome {
     duration: f64,
 }
 
-struct PoisonPass<'a> {
-    acx: &'a AilmentCtx<'a>,
-    bp: BleedPoisonChances,
-    poison: [f64; 2],
-    psn_f: f64,
-    poison_rate: f64,
-    poison_dur: f64,
-    chaos: f64,
-    can_poison: bool,
-    psn_crit: bool,
-    gas: bool,
-    necrotic: bool,
-    no_restack_non_necrotic: bool,
-    eff_chance: f64,
-    base_capped: f64,
-    base_uncapped: f64,
-    per_application: f64,
-    capped: Vec<Vec<Applications>>,
-    uncapped: Vec<Vec<Applications>>,
-}
-
-impl PoisonPass<'_> {
-    fn add_hand(&mut self, h: &HandHit) {
-        let (crit_on_hit, q, factor) = self.acx.hand_crit_factors(h);
-        let hp_base = self.bp.for_local(h.local_bleed_chance).1;
-        let hp_ch = if self.acx.build.deals_no_hit_damage {
-            1.
-        } else if self.psn_crit && crit_on_hit > 0.0 {
-            (hp_base + crit_on_hit * (1.0 - hp_base)).clamp(0.0, 1.0)
-        } else {
-            hp_base
-        };
-        self.eff_chance = self.eff_chance.max(hp_ch);
-        if !self.can_poison {
-            return;
-        }
-        let bypass =
-            !self.gas && (self.necrotic || (h.ignore_poison_cap && !self.no_restack_non_necrotic));
-        let hand_aps = self.acx.rates.hand_hit_rate;
-        if h.base_poison_dps > 0. {
-            // A supplied rate has no hit count. Keep it independent of cadence and repeats.
-            let dps = h.base_poison_dps
-                * self.poison[0]
-                * self.psn_f
-                * self.chaos
-                * f64::from(hand_aps > 0.);
-            if bypass {
-                self.base_uncapped += dps;
-            } else {
-                self.base_capped = self.base_capped.max(dps);
-            }
-            return;
-        }
-        let psn_hit = self.acx.contribution(TagMask::POISON, h.hit.damaging_hit);
-        if self.poison_dur <= 0. || hp_ch <= 0. || psn_hit <= 0. {
-            return;
-        }
-        let poison_crit = if self.psn_crit { q / hp_ch } else { q };
-        self.per_application = self.per_application.max(
-            psn_hit / factor
-                * self.poison_rate
-                * hand_magnitude(self.poison, h.hit.crit_mult, poison_crit),
-        );
-        let n = hand_aps.max(0.) * h.hit.hit_chance * self.poison_dur;
-        let split_crit = self.psn_crit && q > 0. && !self.acx.build.deals_no_hit_damage;
-        let roll_ch = |crit: bool| {
-            if !split_crit {
-                hp_ch
-            } else if crit {
-                1.
-            } else {
-                hp_base
-            }
-        };
-        let groups = if bypass {
-            &mut self.uncapped
-        } else {
-            &mut self.capped
-        };
-        for (count, damage) in self.acx.impacts {
-            if count == 0. {
-                continue;
-            }
-            let group = h.hit.dealt.rolls().map(|r| {
-                let ch = roll_ch(r.critical.is_some());
-                self.acx
-                    .application(r, TagMask::POISON, n * count * ch, damage, self.poison)
-            });
-            groups.push(group.collect());
-        }
-    }
-}
-
 fn settle_poison(
     acx: &AilmentCtx<'_>,
     psn_ctx: TagMask,
@@ -753,6 +660,7 @@ fn settle_poison(
     let poison_rate = c.poison_hit_damage_percent_per_minute / 6000. * psn_f;
     let cannot_poison = acx.blocked(psn_ctx);
     let can_poison = !cannot_poison && !acx.prohibited(DamageType::Chaos) && !acx.no_dot;
+    let psn_crit = acx.flag(FlagId::PoisonOnCrit);
     let necrotic = acx.flag(FlagId::NecroticPoison);
     // Gas clouds share a single Necrotic Poison, independent of the ordinary limit.
     let gas = acx.build.deals_no_hit_damage
@@ -773,48 +681,85 @@ fn settle_poison(
     } / psn_f;
     let poison_dur = poison_base * acx.snap.debuff_duration;
     let chaos = acx.dot_taken(DamageType::Chaos);
+    let hand_aps = acx.rates.hand_hit_rate;
 
-    let mut pass = PoisonPass {
-        acx,
-        bp,
-        poison,
-        psn_f,
-        poison_rate,
-        poison_dur,
-        chaos,
-        can_poison,
-        psn_crit: acx.flag(FlagId::PoisonOnCrit),
-        gas,
-        necrotic,
-        no_restack_non_necrotic,
-        eff_chance: bp.for_local(0.).1,
-        base_capped: 0.0,
-        base_uncapped: 0.0,
-        per_application: 0.0,
-        capped: Vec::new(),
-        uncapped: Vec::new(),
-    };
+    let mut eff_chance = bp.for_local(0.).1;
+    let (mut base_capped, mut base_uncapped, mut per_application) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let (mut capped, mut uncapped): (Vec<Vec<Applications>>, Vec<Vec<Applications>>) =
+        (Vec::new(), Vec::new());
     for h in &acx.hits.hands {
-        pass.add_hand(h);
+        let (crit_on_hit, q, factor) = acx.hand_crit_factors(h);
+        let hp_base = bp.for_local(h.local_bleed_chance).1;
+        let hp_ch = if acx.build.deals_no_hit_damage {
+            1.
+        } else if psn_crit && crit_on_hit > 0.0 {
+            (hp_base + crit_on_hit * (1.0 - hp_base)).clamp(0.0, 1.0)
+        } else {
+            hp_base
+        };
+        eff_chance = eff_chance.max(hp_ch);
+        if !can_poison {
+            continue;
+        }
+        let bypass = !gas && (necrotic || (h.ignore_poison_cap && !no_restack_non_necrotic));
+        if h.base_poison_dps > 0. {
+            // A supplied rate has no hit count. Keep it independent of cadence and repeats.
+            let dps = h.base_poison_dps * poison[0] * psn_f * chaos * f64::from(hand_aps > 0.);
+            if bypass {
+                base_uncapped += dps;
+            } else {
+                base_capped = base_capped.max(dps);
+            }
+            continue;
+        }
+        let psn_hit = acx.contribution(TagMask::POISON, h.hit.damaging_hit);
+        if poison_dur <= 0. || hp_ch <= 0. || psn_hit <= 0. {
+            continue;
+        }
+        let poison_crit = if psn_crit { q / hp_ch } else { q };
+        per_application = per_application.max(
+            psn_hit / factor * poison_rate * hand_magnitude(poison, h.hit.crit_mult, poison_crit),
+        );
+        let n = hand_aps.max(0.) * h.hit.hit_chance * poison_dur;
+        let split_crit = psn_crit && q > 0. && !acx.build.deals_no_hit_damage;
+        let roll_ch = |crit: bool| {
+            if !split_crit {
+                hp_ch
+            } else if crit {
+                1.
+            } else {
+                hp_base
+            }
+        };
+        let groups = if bypass { &mut uncapped } else { &mut capped };
+        for (count, damage) in acx.impacts {
+            if count == 0. {
+                continue;
+            }
+            let group = h.hit.dealt.rolls().map(|r| {
+                let ch = roll_ch(r.critical.is_some());
+                acx.application(r, TagMask::POISON, n * count * ch, damage, poison)
+            });
+            groups.push(group.collect());
+        }
     }
 
     let non_necrotic_total = if no_restack_non_necrotic {
-        pass.capped.iter().flatten().map(|r| r.count).sum::<f64>()
+        capped.iter().flatten().map(|r| r.count).sum::<f64>()
     } else {
         0.
     };
     if non_necrotic_total > 1. {
-        for r in pass.capped.iter_mut().flatten() {
+        for r in capped.iter_mut().flatten() {
             r.count /= non_necrotic_total;
         }
     }
-    let (best, active) = strongest(if gas { 1. } else { limit }, &pass.capped);
-    let (extra, count) = strongest(f64::INFINITY, &pass.uncapped);
+    let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
+    let (extra, count) = strongest(f64::INFINITY, &uncapped);
     let limited = best * poison_rate * chaos * active;
-    let poison_dps =
-        limited.max(pass.base_capped) + extra * poison_rate * chaos * count + pass.base_uncapped;
+    let poison_dps = limited.max(base_capped) + extra * poison_rate * chaos * count + base_uncapped;
     let stacks = active + count;
-    if poison_dps > 0. && limited >= pass.base_capped && pass.base_uncapped == 0. && stacks > 0. {
+    if poison_dps > 0. && limited >= base_capped && base_uncapped == 0. && stacks > 0. {
         report.insert("poison_duration_seconds".into(), poison_dur);
         report.insert("poison_active_stacks".into(), stacks);
         report.insert("poison_dps_per_stack".into(), poison_dps / stacks);
@@ -831,8 +776,8 @@ fn settle_poison(
     }
     PoisonOutcome {
         dps: poison_dps,
-        chance: if cannot_poison { 0.0 } else { pass.eff_chance },
-        per_application: pass.per_application,
+        chance: if cannot_poison { 0.0 } else { eff_chance },
+        per_application,
         duration: poison_base,
     }
 }

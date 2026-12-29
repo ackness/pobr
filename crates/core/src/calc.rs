@@ -929,10 +929,11 @@ fn finalize_combined_dps(
         0.
     };
     if cull > 0. && build.can_hit() && hit_dps > 0. {
-        let threshold =
-            player.snap.base_cull_threshold() * player.mult(ModKey::CullThreshold, skill_ctx);
+        let threshold = (player.snap.base_cull_threshold()
+            * player.mult(ModKey::CullThreshold, skill_ctx))
+        .clamp(0., 100.);
         skill_use.insert("cull_threshold_pct".into(), threshold);
-        if threshold < 100. {
+        if cull * threshold < 100. {
             raw_dps /= 1. - cull * threshold / 100.;
         } else {
             gate.unsupported
@@ -1824,10 +1825,7 @@ fn spell_base_weapon(sp: &SpellSpec) -> SettledWeapon {
         base_min: sp.base_min.unwrap_or(m),
         base_max: sp.base_max.unwrap_or(m),
         base_crit_pct: sp.base_crit_pct,
-        lw: LocalWeaponMods {
-            always_hit: true,
-            ..Default::default()
-        },
+        lw: LocalWeaponMods::always_hit(),
         ..Default::default()
     }
 }

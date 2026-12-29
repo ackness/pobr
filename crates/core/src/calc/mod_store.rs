@@ -151,11 +151,8 @@ fn apply_support_majority_conds(build: &BuildSpec, conditions: &mut BTreeSet<Con
 
 fn is_belt_entity(entity_id: &str) -> bool {
     // Preserve packless (`""`) and custom web (`"belt"`) belt IDs; `ItemCategory` has no `Belt`
-    // variant yet, so reject known jewellery categories first and check the path segment directly.
-    entity_id.is_empty()
-        || entity_id == "belt"
-        || (crate::resolve::equipment::item_category(entity_id).is_none()
-            && entity_id.rsplit('/').nth(1) == Some("Belts"))
+    // variant yet, so check the path segment directly.
+    entity_id.is_empty() || entity_id == "belt" || entity_id.rsplit('/').nth(1) == Some("Belts")
 }
 
 fn count_empty_charm_slots(build: &BuildSpec) -> f64 {
@@ -1370,7 +1367,7 @@ impl<'a> ModView<'a> {
 
     /// Settles independent `(element, life_pct)` on-kill explosion buckets into
     /// `(combined_chance_pct, expected_enemy_life_pct)`.
-    pub(super) fn on_kill_explosions(self) -> (f64, f64) {
+    pub(crate) fn on_kill_explosions(self) -> (f64, f64) {
         const BUCKETS: &[(TagMask, u8)] = &[
             (TagMask::PHYS, 10),
             (TagMask::PHYS, 100),

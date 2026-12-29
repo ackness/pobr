@@ -6885,6 +6885,45 @@ fn wave2a_named_buffs_and_gladiator_stances() {
     approx(r_exec_ll.metrics[&MainHandAvgHit], 200.);
     approx(r_exec_ll.metrics[&CombinedDps], 250.);
 
+    // GA2 #2: default normal enemy (35% base cull) + Executioner (+100%) + 20 Fear Incarnate (+200%)
+    // clamps `cull_threshold_pct` to 100%; CritCullingStrike (<100% crit) stays finite while
+    // always-on CullingStrike fails closed with `invalid_cull_threshold`.
+    let mut crit_cull = physical_with(
+        100.,
+        "crit_cull",
+        &[
+            ("crits_have_culling_strike", 1.),
+            ("has_executioner_buff", 1.),
+            ("grant_fear_incarnate_stack_on_culling_enemies", 1.),
+        ],
+    );
+    crit_cull.weapons[0].base_crit_pct = 25.;
+    crit_cull.scenario.apply_crit_average = true;
+    set_var(&mut crit_cull, FearIncarnateStacks, 20.);
+    let r_crit_cull = checked(pack_eval(
+        crit_cull.clone(),
+        &[CritChance, MainHandAvgHit, CombinedDps],
+    ));
+    approx(r_crit_cull.metrics[&CritChance], 0.25);
+    approx(r_crit_cull.skill_use["cull_threshold_pct"], 100.);
+    // 25% crit at default 2x crit mult -> 125 hit DPS; steady-state cull mult = 1 / (1 - 0.25) = 4/3.
+    approx(r_crit_cull.metrics[&CombinedDps], 125. / 0.75);
+
+    let mut always_cull = physical_with(
+        100.,
+        "always_cull",
+        &[
+            ("kill_enemy_on_hit_if_under_10%_life", 1.),
+            ("has_executioner_buff", 1.),
+            ("grant_fear_incarnate_stack_on_culling_enemies", 1.),
+        ],
+    );
+    set_var(&mut always_cull, FearIncarnateStacks, 20.);
+    let r_always_cull = pack_eval(always_cull, &[MainHandAvgHit, CombinedDps]);
+    approx(r_always_cull.skill_use["cull_threshold_pct"], 100.);
+    assert_reason(&r_always_cull, "invalid_cull_threshold");
+    approx(r_always_cull.metrics[&CombinedDps], 100.);
+
     // 2. Gladiator Stances (`T[676]`, `T[677]`, `T[678]`): individual bonuses + mutual exclusion under Prowess.
     let mut glad = physical(100.);
     glad.packets = vec![
@@ -8407,12 +8446,141 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
         M::Flag,
         T::NONE
     ));
+    // GA2 #5: weapon-local keys/flags accepted on `SelfItem` and Wave 2C keys accepted on `SupportedSkill`.
+    for (key, target, mode, req) in [
+        (K::LocalWeaponPhysPct, S::SelfItem, M::Inc, T::NONE),
+        (
+            K::LocalBaseSplit(DamageType::Fire),
+            S::SelfItem,
+            M::Base,
+            T::ATTACK,
+        ),
+        (K::MeleeRange, S::SelfItem, M::Base, T::NONE),
+        (K::MeleeRange, S::SelfItem, M::Inc, T::NONE),
+        (K::Buildup, S::SelfItem, M::Inc, T::STUN | T::ATTACK),
+        (K::ImpalesOnHit, S::SelfItem, M::Base, T::ATTACK),
+        (K::LocalWeaponRallyPct, S::SelfItem, M::Base, T::NONE),
+        (K::LocalWeaponPurifyPct, S::SelfItem, M::Base, T::NONE),
+        (K::Penetration, S::SelfItem, M::Base, T::ELEM),
+        (
+            K::OnKillChance,
+            S::SelfItem,
+            M::Base,
+            T::ATTACK | T::ONSLAUGHT,
+        ),
+        (K::Flag(FlagId::AlwaysHit), S::SelfItem, M::Flag, T::NONE),
+        (
+            K::Flag(FlagId::MinOrMaxDamage),
+            S::SelfItem,
+            M::Flag,
+            T::FIRE,
+        ),
+        (K::CursePacifyPct, S::SupportedSkill, M::Base, T::CURSE),
+        (K::CursePacifyImmunity, S::SupportedSkill, M::Base, T::CURSE),
+        (K::HexTransferTargets, S::SupportedSkill, M::Base, T::CURSE),
+        (
+            K::CriticalWeaknessOnHit,
+            S::SupportedSkill,
+            M::Base,
+            T::NONE,
+        ),
+        (K::StormBaseSpeed, S::SupportedSkill, M::Base, T::STORM),
+        (K::StormSpeed, S::SupportedSkill, M::More, T::STORM),
+        (K::GroundDuration, S::SupportedSkill, M::Inc, T::NONE),
+        (
+            K::GroundRadiusGrowthPerSec,
+            S::SupportedSkill,
+            M::Base,
+            T::NONE,
+        ),
+        (
+            K::GroundRadiusGrowthMax,
+            S::SupportedSkill,
+            M::Base,
+            T::NONE,
+        ),
+        (K::CorpseConsumeRadius, S::SupportedSkill, M::Base, T::NONE),
+        (K::MaxCorpsesPerUse, S::SupportedSkill, M::Base, T::NONE),
+        (
+            K::StackLimit(ScenarioVar::SharpenedBladesStacks),
+            S::SupportedSkill,
+            M::Base,
+            T::NONE,
+        ),
+    ] {
+        assert!(
+            key.is_executed_on(target, mode, req),
+            "expected ({key:?}, {target:?}, {mode:?}, {req:?}) to be accepted"
+        );
+    }
 
     // Mismatched AggMode or TargetSel must fail closed.
     for (key, target, mode, req) in [
         (K::ParryDamage, S::Player, M::Base, T::NONE),
         (K::ParryDamage, S::Player, M::More, T::NONE),
         (K::ParryDamage, S::SelfItem, M::Inc, T::NONE),
+        (K::MeleeRange, S::SelfItem, M::More, T::NONE),
+        (K::Buildup, S::SelfItem, M::Base, T::STUN | T::ATTACK),
+        (K::ImpalesOnHit, S::SelfItem, M::Inc, T::ATTACK),
+        (K::ExplodeOnKill(25), S::SelfItem, M::Base, T::CHAOS),
+        (
+            K::StackLimit(ScenarioVar::ValourStacks),
+            S::SelfItem,
+            M::Base,
+            T::NONE,
+        ),
+        (
+            K::StackLimit(ScenarioVar::SharpenedBladesStacks),
+            S::SelfItem,
+            M::Base,
+            T::NONE,
+        ),
+        (K::CursePacifyPct, S::SelfItem, M::Base, T::CURSE),
+        (K::StormBaseSpeed, S::SelfItem, M::Base, T::STORM),
+        (K::CriticalWeaknessOnHit, S::SelfItem, M::Base, T::NONE),
+        (
+            K::Flag(FlagId::GrantExecutioner),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (K::Flag(FlagId::AlwaysCrit), S::SelfItem, M::Flag, T::NONE),
+        (
+            K::Flag(FlagId::DestroyOnKill),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (
+            K::Flag(FlagId::VampiricSandDisks),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (
+            K::Flag(FlagId::VampiricBoost),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (
+            K::Flag(FlagId::AutoInvocation),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (
+            K::Flag(FlagId::GroundCannotTrigger),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (
+            K::Flag(FlagId::StormSpawnsAtCaster),
+            S::SelfItem,
+            M::Flag,
+            T::STORM,
+        ),
         (K::CascadeSideArea, S::SupportedSkill, M::Base, T::SPELL),
         (K::CascadeSideArea, S::SupportedSkill, M::More, T::SPELL),
         (K::SandDiskDamage, S::Player, M::Base, T::NONE),
@@ -8594,11 +8762,25 @@ fn wave2c_curse_supports_and_half_expired_curse_effect() {
     activate(&mut blasphemy_half, EnemyCursed);
     let r_blasphemy_base = checked(run(blasphemy_half.clone()));
     activate(&mut blasphemy_half, CurseHalfExpired);
-    let r_blasphemy_half = checked(run(blasphemy_half));
+    let r_blasphemy_half = checked(run(blasphemy_half.clone()));
     approx(
         r_blasphemy_half.metrics[&HitDps],
         r_blasphemy_base.metrics[&HitDps],
     );
+
+    // GA2 #4: inspecting a Blasphemy-sustained curse as `skill_level` must NOT report
+    // `curse_effect_bonus_pct` in `skill_use` (while a manual non-aura curse still does).
+    let mut blasphemy_inspect = blasphemy_half;
+    blasphemy_inspect.skill_level = Some(level_20(ew));
+    let r_blasphemy_inspect = run(blasphemy_inspect.clone());
+    assert!(
+        !r_blasphemy_inspect
+            .skill_use
+            .contains_key("curse_effect_bonus_pct")
+    );
+    blasphemy_inspect.meta_links.clear();
+    let r_manual_inspect = run(blasphemy_inspect);
+    approx(r_manual_inspect.skill_use["curse_effect_bonus_pct"], 20.);
 }
 
 #[test]

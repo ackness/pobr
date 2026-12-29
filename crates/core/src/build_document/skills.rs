@@ -165,9 +165,11 @@ impl BuildMeta {
         for (i, group) in enabled() {
             b.socketed_supports
                 .extend(group.enabled(true).map(|g| g.skill_id.clone()));
+            let rpn = pack.map(|p| GroupRpn::new(p, &b.meta_links, group));
             let mut skip = None;
             if selected == Some(i) {
-                let Some(selected_skip) = project_main_group(b, pack, i, group, &mut main_name)
+                let Some(selected_skip) =
+                    project_main_group(b, pack, i, group, rpn.as_ref(), &mut main_name)
                 else {
                     continue;
                 };
@@ -216,10 +218,10 @@ impl BuildMeta {
                 owner,
                 &mut seen,
             );
-            if (skip.is_none() || secondary)
-                && let Some(p) = pack
+            if (skip.is_none() || secondary || !buffs.is_empty())
+                && let Some(rpn) = rpn.as_ref()
             {
-                attach_group_buff_supports(b, p, i, group, &buffs);
+                attach_group_buff_supports(b, i, group, &buffs, rpn, selected != Some(i));
             }
         }
         (main_name, ws)
@@ -244,6 +246,7 @@ fn project_main_group<'a>(
     pack: Option<&'a GamePack>,
     group_idx: usize,
     group: &'a SkillGroup,
+    rpn: Option<&GroupRpn<'a>>,
     main_name: &mut String,
 ) -> Option<Option<&'a String>> {
     let Some((gem, granted)) = group.main(pack) else {
@@ -265,6 +268,7 @@ fn project_main_group<'a>(
     }
     b.skill_corrupted = gem.corrupted;
     let mut skip = None;
+    let mut projects_buff = false;
     if granted.is_none() {
         let mut active = group.enabled(false);
         if let Some(host) = active.next()
@@ -284,10 +288,10 @@ fn project_main_group<'a>(
                     .collect(),
             });
         }
-        if !pack
+        projects_buff = pack
             .and_then(|p| p.primary_skill_set(id))
-            .is_some_and(crate::SkillStatSetRecord::projects_buff)
-        {
+            .is_some_and(crate::SkillStatSetRecord::projects_buff);
+        if !projects_buff && !b.meta_links.contains_key(id) {
             skip = Some(id);
         }
         b.skill_quality = gem.quality;
@@ -297,7 +301,37 @@ fn project_main_group<'a>(
             .clone()
             .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
     }
-    for link in group.enabled(true) {
+    let is_meta_host = granted.is_none() && b.meta_links.values().any(|(h, _)| h == id);
+    let trigger_host = b.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
+    let granted_claims = granted.zip(pack).zip(rpn).and_then(|((gid, p), r)| {
+        r.multi_rpn.as_ref()?;
+        let sup_sets: Vec<_> = r.valid_sups.iter().map(|(_, s)| *s).collect();
+        Some(actor_rpn_claims(p, &b.meta_links, gid, &sup_sets))
+    });
+    let own_claims = (granted.is_none() && !projects_buff && b.meta_links.contains_key(id))
+        .then(|| {
+            let (p, r) = (pack?, rpn?);
+            r.multi_rpn.as_ref()?;
+            let sup_sets: Vec<_> = r.valid_sups.iter().map(|(_, s)| *s).collect();
+            Some(actor_rpn_claims(p, &BTreeMap::new(), id, &sup_sets))
+        })
+        .flatten();
+    for (link_idx, link) in group.enabled(true).enumerate() {
+        if let Some(r) = rpn
+            && let Some(si) = r.link_to_valid[link_idx]
+            && skip_main_support(
+                r,
+                &b.meta_links,
+                gem.skill_id.as_str(),
+                is_meta_host,
+                trigger_host,
+                granted_claims.as_deref(),
+                own_claims.as_deref(),
+                si,
+            )
+        {
+            continue;
+        }
         b.linked_supports.push(link.skill_id.clone());
         b.linked_support_levels
             .push((link.skill_id.clone(), link.level));
@@ -457,57 +491,131 @@ fn actor_rpn_claims(
     ok
 }
 
-fn claimed_only_by_sibling(
-    multi_rpn: Option<&BTreeMap<&str, Vec<bool>>>,
-    active_ids: &[&str],
-    bf: &str,
+struct GroupRpn<'a> {
+    active_ids: Vec<&'a str>,
+    valid_sups: Vec<(&'a String, &'a crate::SkillStatSetRecord)>,
+    link_to_valid: Vec<Option<usize>>,
+    multi_rpn: Option<BTreeMap<&'a str, Vec<bool>>>,
+}
+
+impl<'a> GroupRpn<'a> {
+    fn new(
+        pack: &'a GamePack,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        group: &'a SkillGroup,
+    ) -> Self {
+        let mut valid_sups = Vec::new();
+        let mut link_to_valid = Vec::new();
+        for link in group.enabled(true) {
+            if let Some(set) = pack.primary_skill_set(&link.skill_id) {
+                link_to_valid.push(Some(valid_sups.len()));
+                valid_sups.push((&link.skill_id, set));
+            } else {
+                link_to_valid.push(None);
+            }
+        }
+        let active_ids: Vec<&str> = group
+            .enabled(false)
+            .map(|g| g.skill_id.as_str())
+            .filter(|id| !id.is_empty() && !matches!(*id, "ThornsPlayer" | "EnemyExplode"))
+            .collect();
+        let multi_rpn = (active_ids.len() > 1 && !valid_sups.is_empty()).then(|| {
+            let sup_sets: Vec<_> = valid_sups.iter().map(|(_, s)| *s).collect();
+            active_ids
+                .iter()
+                .map(|&id| (id, actor_rpn_claims(pack, meta_links, id, &sup_sets)))
+                .collect()
+        });
+        Self {
+            active_ids,
+            valid_sups,
+            link_to_valid,
+            multi_rpn,
+        }
+    }
+
+    fn claims(&self, id: &str, sup_idx: usize) -> bool {
+        self.multi_rpn
+            .as_ref()
+            .and_then(|rpn| rpn.get(id))
+            .is_some_and(|v| v[sup_idx])
+    }
+
+    fn claimed_only_by_sibling(&self, actor_id: &str, sup_idx: usize) -> bool {
+        self.multi_rpn.is_some()
+            && !self.claims(actor_id, sup_idx)
+            && self
+                .active_ids
+                .iter()
+                .any(|&other| other != actor_id && self.claims(other, sup_idx))
+    }
+
+    fn claimed_by_meta_child(
+        &self,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        host_id: &str,
+        sup_idx: usize,
+    ) -> bool {
+        self.multi_rpn.is_some()
+            && self.active_ids.iter().any(|&other| {
+                other != host_id
+                    && meta_links.get(other).is_some_and(|(h, _)| h == host_id)
+                    && self.claims(other, sup_idx)
+            })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn skip_main_support(
+    rpn: &GroupRpn<'_>,
+    meta_links: &BTreeMap<String, (String, u16)>,
+    main_id: &str,
+    is_meta_host: bool,
+    trigger_host: Option<&str>,
+    granted_claims: Option<&[bool]>,
+    own_claims: Option<&[bool]>,
     sup_idx: usize,
 ) -> bool {
-    let Some(rpn) = multi_rpn else {
+    if rpn.multi_rpn.is_none() {
         return false;
-    };
-    let claims = |id: &str| rpn.get(id).is_some_and(|v| v[sup_idx]);
-    !claims(bf) && active_ids.iter().any(|&other| other != bf && claims(other))
+    }
+    if is_meta_host && rpn.claimed_by_meta_child(meta_links, main_id, sup_idx) {
+        return true;
+    }
+    let main_claims = own_claims.map_or_else(|| rpn.claims(main_id, sup_idx), |v| v[sup_idx])
+        || granted_claims.is_some_and(|v| v[sup_idx])
+        || trigger_host.is_some_and(|h| rpn.claims(h, sup_idx));
+    !main_claims
+        && rpn.active_ids.iter().any(|&other| {
+            other != main_id && Some(other) != trigger_host && rpn.claims(other, sup_idx)
+        })
 }
 
 fn attach_group_buff_supports(
     b: &mut BuildSpec,
-    pack: &GamePack,
     group_idx: usize,
     group: &SkillGroup,
     buffs: &[&String],
+    rpn: &GroupRpn<'_>,
+    log_unknown: bool,
 ) {
-    let mut valid_sups = Vec::new();
-    for (si, link) in group.enabled(true).enumerate() {
-        let id = &link.skill_id;
-        let Some(set) = pack.primary_skill_set(id) else {
-            b.import_unsupported.log0(
-                format!("secondary_support:{group_idx}:{si}:{id}"),
-                id,
-                "unknown_linked_support",
-            );
-            continue;
-        };
-        valid_sups.push((id, set));
+    if log_unknown {
+        for (si, link) in group.enabled(true).enumerate() {
+            if rpn.link_to_valid[si].is_none() {
+                b.import_unsupported.log0(
+                    format!("secondary_support:{group_idx}:{si}:{}", link.skill_id),
+                    &link.skill_id,
+                    "unknown_linked_support",
+                );
+            }
+        }
     }
-    let sup_sets: Vec<_> = valid_sups.iter().map(|(_, s)| *s).collect();
-    let active_ids: Vec<&str> = group
-        .enabled(false)
-        .map(|g| g.skill_id.as_str())
-        .filter(|id| !id.is_empty() && !matches!(*id, "ThornsPlayer" | "EnemyExplode"))
-        .collect();
-    let multi_rpn: Option<BTreeMap<&str, Vec<bool>>> = (active_ids.len() > 1).then(|| {
-        active_ids
-            .iter()
-            .map(|&id| (id, actor_rpn_claims(pack, &b.meta_links, id, &sup_sets)))
-            .collect()
-    });
-    for (si, (id, _)) in valid_sups.into_iter().enumerate() {
+    for (si, (id, _)) in rpn.valid_sups.iter().enumerate() {
         for &bf in buffs {
-            if claimed_only_by_sibling(multi_rpn.as_ref(), &active_ids, bf, si) {
+            if rpn.claimed_only_by_sibling(bf, si) {
                 continue;
             }
-            b.active_buff_supports.push((bf.clone(), id.clone()));
+            b.active_buff_supports.push((bf.clone(), (*id).clone()));
         }
     }
 }

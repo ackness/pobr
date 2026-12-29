@@ -6555,4 +6555,251 @@ fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_ex
         "ElementalWeaknessPlayer".into(),
         "SupportMeatShieldPlayerTwo".into()
     )));
+
+    // GA2 #1: selecting a multi-active group as `mainSocketGroup` (including switching
+    // `mainActiveSkill`) must preserve RPN routing, numeric outputs, and `coverage_gate`,
+    // while keeping truly inapplicable supports fail-closed.
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" class="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+    let eval_group = |xml: &str| {
+        let mut b = imp.build(xml);
+        b.base_life = 1000.;
+        b.scenario.apply_crit_average = false;
+        b.scenario.enemy_level = Some(82);
+        b.scenario.enemy_resists = [0., 50., 50., 50., 0.];
+        eval_pack(
+            &imp.pack,
+            b,
+            &[CombinedDps, LifeRegen, FireRes, MaxLife, MinionDps],
+        )
+    };
+
+    // 1. `magus_group`: mainSocketGroup=1 (Spark) vs mainSocketGroup=2 (WerewolfPack, mainActiveSkill=2).
+    let r_magus_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &magus_group)])));
+    let r_magus_wolf = checked(eval_group(&xml_main(2, &[(1, &spark), (2, &magus_group)])));
+    assert_eq!(
+        r_magus_wolf.buff_stats["WerewolfPackPlayer"],
+        r_magus_other.buff_stats["WerewolfPackPlayer"]
+    );
+    assert_eq!(
+        r_magus_wolf.buff_stats["ElementalWeaknessPlayer"],
+        r_magus_other.buff_stats["ElementalWeaknessPlayer"]
+    );
+    assert_eq!(
+        r_magus_wolf.coverage_gate.unsupported,
+        r_magus_other.coverage_gate.unsupported
+    );
+    let b_magus_host = imp.build(&xml_main(2, &[(1, &spark), (1, &magus_group)]));
+    assert_eq!(
+        b_magus_host.linked_supports,
+        vec!["SupportMeatShieldPlayerTwo".to_owned()]
+    );
+    assert!(b_magus_host.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportHexBloomPlayer".into()
+    )));
+    let b_magus_curse = imp.build(&xml_main(2, &[(1, &spark), (3, &magus_group)]));
+    assert_eq!(
+        b_magus_curse.linked_supports,
+        vec!["SupportHexBloomPlayer".to_owned()]
+    );
+    assert!(b_magus_curse.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+
+    // 2. `[WerewolfPackPlayer, ElementalWeaknessPlayer, SupportMeatShieldPlayerTwo, SupportHexBloomPlayer]`:
+    //    `projects_buff() == true` main skill must not leak sibling Hex Bloom (with or without `active_minion`),
+    //    and an unclaimed support (`SupportVitalityPlayerTwo`) still fails closed.
+    let pack_curse = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let r_pc_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &pack_curse)])));
+    let r_pc_main = checked(eval_group(&xml_main(2, &[(1, &spark), (1, &pack_curse)])));
+    assert_eq!(
+        r_pc_main.buff_stats["WerewolfPackPlayer"],
+        r_pc_other.buff_stats["WerewolfPackPlayer"]
+    );
+    assert_eq!(
+        r_pc_main.buff_stats["ElementalWeaknessPlayer"],
+        r_pc_other.buff_stats["ElementalWeaknessPlayer"]
+    );
+    assert_eq!(
+        r_pc_main.coverage_gate.unsupported,
+        r_pc_other.coverage_gate.unsupported
+    );
+    let mut b_pc_minion = imp.build(&xml_main(2, &[(1, &spark), (1, &pack_curse)]));
+    b_pc_minion.active_minion = Some((
+        "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned".into(),
+        20,
+        1,
+    ));
+    let r_pc_minion = checked(eval_pack(&imp.pack, b_pc_minion, &[MinionDps]));
+    assert_eq!(
+        r_pc_minion.buff_stats["WerewolfPackPlayer"],
+        r_pc_other.buff_stats["WerewolfPackPlayer"]
+    );
+    assert_eq!(
+        r_pc_minion.buff_stats["ElementalWeaknessPlayer"],
+        r_pc_other.buff_stats["ElementalWeaknessPlayer"]
+    );
+    let pack_curse_bad = pack_curse + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let r_pc_bad = eval_group(&xml_main(2, &[(1, &spark), (1, &pack_curse_bad)]));
+    assert!(!r_pc_bad.complete);
+
+    // 3. BD 42 shape: Enduring Legacy + 3 Banners + Expanse + Vitality II.
+    //    Selecting group 2 with `mainActiveSkill` on host (1) or any banner (2..=4) must agree
+    //    with group 1 on all metrics, buff_stats, and coverage_gate (Vitality II counted once).
+    let bd42 = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("DreadBannerReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 20)
+        + &gem_xml("DefianceBannerReservationPlayer", 20)
+        + &gem_xml("SupportExpansePlayer", 1)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let r_bd42_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &bd42)])));
+    approx(r_bd42_other.metrics[&LifeRegen], 20.);
+    for banner in [
+        "DreadBannerPlayer",
+        "WarBannerPlayer",
+        "DefianceBannerPlayer",
+    ] {
+        assert!(
+            r_bd42_other.buff_stats[banner]["area_mult"] > 100.,
+            "Expanse must apply to {banner}"
+        );
+    }
+    for active_idx in [1u8, 2, 3, 4] {
+        let r_bd42_main = checked(eval_group(&xml_main(
+            2,
+            &[(1, &spark), (active_idx, &bd42)],
+        )));
+        approx(
+            r_bd42_main.metrics[&LifeRegen],
+            r_bd42_other.metrics[&LifeRegen],
+        );
+        approx(
+            r_bd42_main.metrics[&FireRes],
+            r_bd42_other.metrics[&FireRes],
+        );
+        assert_eq!(r_bd42_main.buff_stats, r_bd42_other.buff_stats);
+        assert_eq!(
+            r_bd42_main.coverage_gate.unsupported,
+            r_bd42_other.coverage_gate.unsupported
+        );
+    }
+    // Truly inapplicable support in BD 42 group still fails closed on the selected host.
+    let bd42_bad = bd42.clone() + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let r_bd42_bad = eval_group(&xml_main(2, &[(1, &spark), (1, &bd42_bad)]));
+    assert_reason(&r_bd42_bad, "inapplicable_support");
+
+    // 4. BD 50 shape: Blasphemy + Enfeeble + Temporal Chains + Magnified Area II + Ritualistic Curse.
+    let bd50 = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("TemporalChainsPlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1)
+        + &gem_xml("SupportRitualisticCursePlayer", 1);
+    let r_bd50_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &bd50)])));
+    let r_bd50_host = checked(eval_group(&xml_main(2, &[(1, &spark), (1, &bd50)])));
+    assert_eq!(r_bd50_host.buff_stats, r_bd50_other.buff_stats);
+    assert_eq!(
+        r_bd50_host.coverage_gate.unsupported,
+        r_bd50_other.coverage_gate.unsupported
+    );
+    assert!(r_bd50_host.buff_stats["EnfeeblePlayer"]["area_mult"] > 100.);
+    assert!(r_bd50_host.buff_stats["TemporalChainsPlayer"]["curse_delay_mult"] > 100.);
+    // Switching `mainActiveSkill` to Enfeeble (2) retains both curses in `active_buffs` (no `orphan_meta_link`),
+    // and keeps Vitality II off Enfeeble's `linked_supports` while applying it once via Blasphemy.
+    let bd50_vit = bd50.clone() + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let b_bd50_enfeeble = imp.build(&xml_main(2, &[(1, &spark), (2, &bd50_vit)]));
+    assert!(
+        b_bd50_enfeeble
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "EnfeeblePlayer")
+    );
+    assert!(
+        !b_bd50_enfeeble
+            .linked_supports
+            .iter()
+            .any(|s| s == "SupportVitalityPlayerTwo")
+    );
+    let r_bd50_enfeeble = eval_group(&xml_main(2, &[(1, &spark), (2, &bd50_vit)]));
+    assert!(!r_bd50_enfeeble.coverage_gate.unsupported.iter().any(|u| {
+        matches!(
+            u.reason.as_str(),
+            "orphan_meta_link" | "inapplicable_support" | "duplicate_global_support"
+        )
+    }));
+    approx(r_bd50_enfeeble.metrics[&LifeRegen], 20.);
+    let bd50_bad = bd50 + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let r_bd50_bad = eval_group(&xml_main(2, &[(1, &spark), (1, &bd50_bad)]));
+    assert_reason(&r_bd50_bad, "inapplicable_support");
+
+    // 5. Unknown support in a selected multi-active group is reported by `resolve_linked_supports`
+    //    without a duplicate `secondary_support:*` entry from `attach_group_buff_supports`.
+    let bd42_unk = bd42 + &gem_xml("SupportNonexistentFooPlayer", 1);
+    let r_bd42_unk_sel = eval_group(&xml_main(2, &[(1, &spark), (1, &bd42_unk)]));
+    assert!(r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
+        u.instance_id.0.starts_with("linked_support:")
+            && u.stat_id == "SupportNonexistentFooPlayer"
+            && u.reason == "unknown_linked_support"
+    }));
+    assert!(!r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
+        u.instance_id.0.starts_with("secondary_support:")
+            && u.stat_id == "SupportNonexistentFooPlayer"
+    }));
+    let r_bd42_unk_other = eval_group(&xml_main(1, &[(1, &spark), (1, &bd42_unk)]));
+    assert!(r_bd42_unk_other.coverage_gate.unsupported.iter().any(|u| {
+        u.instance_id.0.starts_with("secondary_support:")
+            && u.stat_id == "SupportNonexistentFooPlayer"
+            && u.reason == "unknown_linked_support"
+    }));
+
+    // 6. Manual `BuildSpec` attaching the same `grants_player_buff` support on both `linked_supports`
+    //    and `active_buff_supports` deduplicates via shared `global_supports` (never doubles LifeRegen).
+    let mut manual_same_host = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(level_20("EnduringLegacyReservationPlayer")),
+        linked_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![level_20("DreadBannerReservationPlayer")],
+        meta_links: [(
+            "DreadBannerReservationPlayer".into(),
+            level_20("EnduringLegacyReservationPlayer"),
+        )]
+        .into(),
+        ..Default::default()
+    };
+    link_buff(
+        &mut manual_same_host,
+        "DreadBannerReservationPlayer",
+        "SupportVitalityPlayerTwo",
+    );
+    let r_same = checked(eval_pack(&imp.pack, manual_same_host, &[LifeRegen]));
+    approx(r_same.metrics[&LifeRegen], 20.);
+
+    let mut manual_diff_host = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(level_20("EnduringLegacyReservationPlayer")),
+        linked_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![level_20("WindDancerPlayer")],
+        ..Default::default()
+    };
+    link_buff(
+        &mut manual_diff_host,
+        "WindDancerPlayer",
+        "SupportVitalityPlayerTwo",
+    );
+    let r_diff = eval_pack(&imp.pack, manual_diff_host, &[LifeRegen]);
+    approx(r_diff.metrics[&LifeRegen], 20.);
+    assert_reason(&r_diff, "duplicate_global_support");
 }
