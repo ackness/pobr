@@ -73,10 +73,12 @@ mod links;
 pub(crate) use debuff::{debuff, debuff_input};
 pub(crate) use links::curse_ground;
 pub(super) mod marks;
+mod named;
 mod remnants;
 
 pub(super) mod spell;
 mod stages;
+pub(super) use named::inject_actor_buffs;
 pub(super) mod warcry;
 use stages::Cycle;
 
@@ -793,6 +795,12 @@ impl BuffInput {
         }
         p.glory(tags, &mut put);
         p.echoes(tags, &mut put);
+        if tags.matches(TagMask::WARCRY, TagMask::NONE) {
+            let warcry_explode = p.base(K::WarcryCorpseExplodePct, TagMask::WARCRY).max(0.);
+            if warcry_explode > 0. {
+                put("warcry_corpse_explode_pct", warcry_explode);
+            }
+        }
         let exposures =
             (!l.exposure_links.is_empty() || l.mods.contains(K::BannerExposure)).then(|| {
                 let events = self.exposure_events(build, actors, snap, gate);

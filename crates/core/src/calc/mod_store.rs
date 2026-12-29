@@ -81,6 +81,7 @@ pub(crate) struct StatSnapshot {
     pub global_exposure: bool,
     pub elemental_archon: bool,
     pub archon_effect: f64,
+    pub puppet_master_effect: f64,
     pub intimidate_pct: f64,
     pub enemy_armour: f64,
     pub leech_resistance: Option<[u16; 2]>,
@@ -218,6 +219,7 @@ impl StatSnapshot {
             conditions,
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
+            puppet_master_effect: 1.,
             ..Default::default()
         };
         for &(event, flag) in RECENT {
@@ -293,6 +295,7 @@ impl StatSnapshot {
             }
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
+            S::PuppetMasterEffect => self.puppet_master_effect,
             S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
             S::MaxWard => self.max_ward,
             S::DetonationTime => self.detonation_time,
@@ -512,6 +515,8 @@ impl StatSnapshot {
             C::EnemyOnIgnitedGround => {
                 has(cond) || self.within(V::SecondsSinceIgnitedGroundDropped, 8.)
             }
+            C::EnemyBurning => has(C::EnemyIgnited) || self.has_cond(C::EnemyOnIgnitedGround),
+            C::EnemyUndeadOrDemon => has(C::EnemyUndead) || has(C::EnemyDemon),
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
             C::WhileLeeching => {
                 has(cond)
@@ -1070,6 +1075,15 @@ impl<'a> ModView<'a> {
             .filter_map(|e| self.entry_value(e))
             .fold(0., f64::max)
     }
+    /// Effective Warcry Power after multipliers and the literal 10-Power minimum flag.
+    pub(in crate::calc) fn warcry_power(self, raw: f64, tags: TagMask) -> f64 {
+        let min = if self.flag(FlagId::WarcryMinimum, tags) {
+            10.
+        } else {
+            0.
+        };
+        (raw * self.mult(ModKey::WarcryPower, tags)).max(min)
+    }
     pub(super) fn reserved_life(
         self,
         build: &BuildSpec,
@@ -1216,6 +1230,32 @@ impl<'a> ModView<'a> {
     pub(super) fn immune(self, ctx: TagMask) -> bool {
         self.entries(ModKey::SelfImmunity, ctx)
             .any(|e| self.entry_value(e).is_some_and(|v| v > 0.))
+    }
+
+    /// Settles independent `(element, life_pct)` on-kill explosion buckets into
+    /// `(combined_chance_pct, expected_enemy_life_pct)`.
+    pub(super) fn on_kill_explosions(self) -> (f64, f64) {
+        const BUCKETS: &[(TagMask, u8)] = &[
+            (TagMask::PHYS, 10),
+            (TagMask::PHYS, 100),
+            (TagMask::FIRE, 10),
+            (TagMask::CHAOS, 25),
+        ];
+        let mut fail_prob = 1.0;
+        let mut expected_life_pct = 0.0;
+        for &(elem, life_pct) in BUCKETS {
+            let chance = self
+                .entries(ModKey::ExplodeOnKill(life_pct), elem)
+                .filter(|e| e.req == elem)
+                .filter_map(|e| self.entry_value(e))
+                .sum::<f64>()
+                .clamp(0.0, 100.0);
+            if chance > 0.0 {
+                fail_prob *= 1.0 - chance / 100.0;
+                expected_life_pct += chance * f64::from(life_pct) / 100.0;
+            }
+        }
+        (100.0 * (1.0 - fail_prob), expected_life_pct)
     }
 
     pub(super) fn ailment_immunities(self) -> TagMask {

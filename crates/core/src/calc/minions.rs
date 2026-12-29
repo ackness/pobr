@@ -236,6 +236,9 @@ impl super::ModView<'_> {
         };
         let might = self.unholy_might_gain();
         put("ally_unholy_might_gain_pct", might, 0.);
+        let (ally_explode_pct, ally_explode_life) = self.on_kill_explosions();
+        put("ally_explode_on_kill_pct", ally_explode_pct, 0.);
+        put("ally_explode_enemy_life_pct", ally_explode_life, 0.);
         if let Some(extra) = self.conversions(TagMask::NONE, false) {
             for (name, dt) in crate::rules_damage::types() {
                 let amount = extra.gain_all_as[dt.idx()];
@@ -472,6 +475,13 @@ pub(super) fn evaluate_minion(
                 "minion_cull_threshold_pct".into(),
                 snap.base_cull_threshold() * mv.mult(ModKey::CullThreshold, base_ctx),
             );
+        }
+    }
+    if !m.deals_no_damage {
+        let (explode_pct, explode_life) = mv.on_kill_explosions();
+        if explode_pct > 0. {
+            report.insert("minion_explode_on_kill_pct".into(), explode_pct);
+            report.insert("minion_explode_enemy_life_pct".into(), explode_life);
         }
     }
 

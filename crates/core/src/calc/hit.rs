@@ -368,6 +368,14 @@ impl super::ModView<'_> {
         if hand.lw.always_freeze && !self.flag(F::CannotBuild, ctx | T::FREEZE.ailment_ctx()) {
             row.insert(format!("{source}freeze_on_hit_pct"), 100.);
         }
+        if ctx != T::THORNS && ctx.matches(T::ATTACK, T::SPELL) && hand.lw.purify_chance > 0. {
+            let purify = hand.lw.purify_chance.clamp(0., 100.);
+            row.insert(format!("{source}purify_on_kill_pct"), purify);
+            if self.snap.has_cond(crate::ConditionKey::EnemyUndeadOrDemon) {
+                // `GameConstants::PurifiedCorpseExplodeLifePercent = 10`.
+                row.insert(format!("{source}purify_explode_life_pct"), purify * 0.10);
+            }
+        }
         for ((src, local), siphon) in [T::LIFE, T::MANA]
             .into_iter()
             .zip(hand.lw.physical_leech)

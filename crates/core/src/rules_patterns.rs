@@ -57,7 +57,9 @@ fn needs_recipient_state(id: &str) -> bool {
 
 fn requires_history(id: &str) -> bool {
     // Neither a snapshot interval nor a Seal limit tells us what was stored at cast time.
+    // Agility (`BD[3450]`, `templates=[]`) grants Sprinting benefits for a travel-distance budget after an airborne leap landing.
     let stored = id.contains("_until_moved_")
+        || id == "grant_agility_for_X_units_travelled_on_landing"
         || id.ends_with("_snapshot_interval")
         || id.ends_with("_maximum_snapshots")
         || id.starts_with("seal_gain_")
@@ -67,7 +69,13 @@ fn requires_history(id: &str) -> bool {
             && id
                 .split('_')
                 .any(|w| matches!(w, "seal" | "seals" | "sealed"));
+    // Killstreak (`BD[327]`, `stats=[]`) unlocks 11 C++-hardcoded zone kill milestones across an 8s reset timer.
+    // Reaper's Touch (`BD[3325]`/`T[706]`, `stats=[]`) spends stacks from prior Rare/Unique kills to instant-kill Normal/Magic targets.
+    // Gruelling Madness (`BD[3090]`, `templates=[]`) ramps enemy slow potency at 1/s in presence and decays at 1/2s.
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
+        || id == "gain_X_killstreak_per_monster_power_on_kill"
+        || id == "gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies"
+        || id == "enemies_in_your_presence_gain_a_stack_of_gruelling_madness_every_second"
         || id.contains("_per_second_ever_")
         || id.ends_with("_to_reapply_on_expiry")
         || id.ends_with("_while_undying");
@@ -85,7 +93,18 @@ fn requires_history(id: &str) -> bool {
         || id.contains("_after_spending_") && id.contains("_every_")
         || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
+    // Guiding Palm Fire/Cold/Lightning Shrines (`T[473]`/`T[474]`/`T[475]`) have 0 gain-as-element and cast periodic spells.
+    // The Bodach (`Mod[4427]`) manifests every `X`s +- 500ms delay to cast random `GSHauntedWendigo*` monster spells.
     let triggered = id.contains("_triggers_")
+        || matches!(
+            id,
+            "has_unique_fire_shrine_effect"
+                | "has_unique_cold_shrine_effect"
+                | "has_unique_lightning_shrine_effect"
+                | "the_wendigo_manifests_every_x_seconds"
+                | "the_wendigo_manifests_+%_faster_per_enemy_power_in_your_presence"
+                | "the_wendigo_manifestation_delay_randomisation_ms"
+        )
         || id == "support_armour_explosion"
         || id.contains("_create_orb_on_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()

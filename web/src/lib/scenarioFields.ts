@@ -115,6 +115,18 @@ const combat = {
   chilled_enemy_recently: ["Chilled an enemy recently", "近期冰缓过敌人", "近期冰緩過敵人"],
   ignited_enemy_recently: ["Ignited an enemy recently", "近期点燃过敌人", "近期點燃過敵人"],
   shocked_enemy_recently: ["Shocked an enemy recently", "近期感电过敌人", "近期感電過敵人"],
+  bloodthirsty_gladiator: [
+    "Champion of Theopolis (Blood Stance)",
+    "提奥波利斯冠军（血姿态）",
+    "提奧波利斯冠軍（血姿態）",
+  ],
+  skilled_gladiator: [
+    "Champion of Sarn (Sand Stance)",
+    "萨恩冠军（沙姿态）",
+    "薩恩冠軍（沙姿態）",
+  ],
+  gladiators_prowess: ["Master of the Arena", "竞技场大师", "競技場大師"],
+  redblade_ferocity: ["Redblade Ferocity", "红刃狂猛", "紅刃狂猛"],
 } satisfies Record<string, Labels>;
 
 const enemy = {
@@ -124,6 +136,7 @@ const enemy = {
   enemy_rare_or_unique: ["Enemy Rare / Unique", "稀有/传奇敌人", "稀有/傳奇敵人"],
   enemy_undead: ["Undead enemy", "亡灵敌人", "不死敵人"],
   enemy_beast: ["Beast enemy", "野兽敌人", "野獸敵人"],
+  enemy_demon: ["Demon enemy", "恶魔敌人", "惡魔敵人"],
   enemy_in_banner: ["Enemy in banner radius", "敌人在旗帜范围内", "敵人在鬥旗範圍內"],
   enemy_in_your_storm: ["Enemy in your Storm", "敌人在你的风暴中", "敵人在你的風暴中"],
   enemy_on_chilled_ground: ["Enemy on Chilled Ground", "敌人在冰缓地面上", "敵人在冰緩地面上"],
@@ -236,6 +249,25 @@ const variables = {
   seconds_since_mountain_teaching: ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   scavenged_plating_stacks: ["Scavenged Plating", "拾荒护甲层数", "拾荒護甲層數"],
   jade_stacks: ["Jade stacks", "青玉护身层数", "翠玉層數"],
+  valour_stacks: ["Valour stacks", "英勇层数", "英勇層數"],
+  daressos_dance_stacks: [
+    "Daresso's Dance stacks",
+    "达雷索之舞层数",
+    "達雷索之舞層數",
+    { max: 10 },
+  ],
+  fear_incarnate_stacks: [
+    "Fear Incarnate stacks",
+    "恐惧化身层数",
+    "恐懼化身層數",
+    { max: 20 },
+  ],
+  puppet_master_stacks: ["Puppet Master stacks", "傀儡大师层数", "傀儡大師層數"],
+  glory_consumed_recently: [
+    "Glory consumed in the last 6 s",
+    "过去 6 秒内消耗的荣耀",
+    "過去 6 秒內消耗的榮耀",
+  ],
   trinity_resonance: ["Trinity Resonance", "三相共鸣", "三相共鳴"],
   nearby_enemies: ["Enemies within 3 m", "3 米内的敌人数量", "3 公尺內的敵人數量", count],
   marked_target_enemies: ["Enemies of marked target within 6 m", "印记目标 6 米内的敌对单位数", "印記目標 6 公尺內的敵對單位數", count],
@@ -305,6 +337,11 @@ const variables = {
   seconds_since_blinding_target: ["Since you blinded this target (s)", "你使该目标致盲后（秒）", "你使該目標致盲後（秒）"],
   seconds_since_shocking_target: ["Since you shocked this target (s)", "你使该目标感电后（秒）", "你使該目標感電後（秒）"],
   seconds_since_immobilising_target: ["Since you immobilised this target (s)", "你定身该目标后（秒）", "你定身該目標後（秒）"],
+  seconds_since_enemy_unpinned: [
+    "Since enemy became unpinned (s)",
+    "敌人解除定身后经过的秒数",
+    "敵人解除釘身後經過的秒數",
+  ],
   seconds_since_stealth_broken: ["Since stealth broke (s)", "潜行被打破后（秒）", "潛行被打破後（秒）"],
   seconds_since_glory_skill: ["Since you used a Glory skill (s)", "你使用荣耀技能后（秒）", "你使用榮耀技能後（秒）"],
   seconds_since_es_recharge_start: [

@@ -3,8 +3,9 @@
 
 use crate::rules::{
     AggMode as M, BindingRegistry, Charge as Q, ConditionKey as C, EffectOp, FlagId as F,
-    Glory as G, ModKey as K, ModTag as Tag, PluginId, ProjectileStat as P, ScenarioVar as V,
-    StageId, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
+    Glory as G, ModKey as K, ModTag as Tag, NamedBuff as NB, PluginId, ProjectileStat as P,
+    ScenarioVar as V, StageId, StatRef as SR, TagMask as TM, TargetSel as T, UnitKind as U,
+    ValueExpr,
 };
 use crate::types::DamageType as D;
 
@@ -338,6 +339,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_chance_to_bleed_on_hit_%", K::LocalBleedChance, PERCENT, TM::NONE),
         ("local_chance_to_bleed_on_hit_25%", K::LocalBleedChance, PERCENT, TM::NONE),
         ("local_aura_grant_%_base_attack_damage_to_nearby_allies", K::LocalWeaponRallyPct, PERCENT, TM::NONE),
+        ("local_weapon_purifies_corpse_on_killing_blow_chance_%", K::LocalWeaponPurifyPct, PERCENT, TM::NONE),
         ("local_chaos_penetration_%", K::Penetration, PERCENT, TM::CHAOS),
         ("local_elemental_penetration_%", K::Penetration, PERCENT, TM::ELEM),
         ("local_display_socketed_gems_attack_and_cast_speed_+%_final", K::Unmodeled, MORE, TM::NONE),
@@ -508,10 +510,22 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("warcry_empowers_next_x_melee_attacks", K::ExertedAttacks, FLAT, TM::WARCRY),
         ("skill_additional_fissure_chance_%", K::FissureChance, PERCENT, TM::FISSURE),
         ("number_of_additional_fissures", K::ExtraFissures, FLAT, TM::FISSURE),
-        ("enemies_explode_on_kill", K::Unmodeled, FLAG, TM::NONE),
-        ("explode_burning_enemies_for_10%_life_as_fire_on_kill_chance_%", K::Unmodeled, PERCENT, TM::FIRE),
-        ("explode_enemies_for_10%_life_as_physical_on_kill_chance_%", K::Unmodeled, PERCENT, TM::PHYS),
-        ("explode_enemies_for_25%_life_as_chaos_on_kill_chance_%", K::Unmodeled, PERCENT, TM::CHAOS),
+        ("enemies_explode_on_kill", K::Flag(F::DestroyOnKill), FLAG, TM::NONE),
+        ("explode_enemies_for_10%_life_as_physical_on_kill_chance_%", K::ExplodeOnKill(10), PERCENT, TM::PHYS),
+        ("explode_enemies_for_25%_life_as_chaos_on_kill_chance_%", K::ExplodeOnKill(25), PERCENT, TM::CHAOS),
+        ("corpses_in_your_area_of_effect_explode_dealing_%_maximum_life_physical_damage_on_warcry", K::WarcryCorpseExplodePct, PERCENT, TM::WARCRY),
+        ("overkill_damage_%_to_nearby_enemies", K::OverkillSplashPct, PERCENT, TM::NONE),
+        ("has_executioner_buff", K::Flag(F::GrantExecutioner), FLAG, TM::NONE),
+        ("gain_bloodthirsty_gladiator_for_x_ms_when_enterring_blood_stance", K::NamedBuffDuration(NB::BloodthirstyGladiator), MILLISECONDS, TM::NONE),
+        ("gain_skilled_gladiator_for_x_ms_when_enterring_sand_stance", K::NamedBuffDuration(NB::SkilledGladiator), MILLISECONDS, TM::NONE),
+        ("gain_gladiators_prowess_for_x_ms_when_you_have_both_bloodthirsty_gladiator_and_skilled_gladiator", K::NamedBuffDuration(NB::GladiatorsProwess), MILLISECONDS, TM::NONE),
+        ("gain_X_valour_per_10_glory_consumed", K::StackGain(V::ValourStacks), FLAT, TM::NONE),
+        ("base_maximum_valour", K::StackLimit(V::ValourStacks), FLAT, TM::NONE),
+        ("gain_x_daressos_dance_when_you_consume_a_frenzy_charge", K::StackGain(V::DaressosDanceStacks), FLAT, TM::NONE),
+        ("lose_x_daressos_dance_stacks_when_you_take_damage_from_a_hit", K::StackLoss(V::DaressosDanceStacks), FLAT, TM::NONE),
+        ("grant_fear_incarnate_stack_on_culling_enemies", K::StackGain(V::FearIncarnateStacks), FLAT, TM::NONE),
+        ("%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100", K::GloryConsumedAttackPct, PERCENT, TM::ATTACK),
+        ("enemies_are_maimed_for_x_seconds_after_becoming_unpinned", K::MaimAfterUnpinSeconds, FLAT, TM::PIN),
         ("shapeshift_form_stats_effect_+%", K::BuffEffect, INC, TM::SHAPESHIFT),
         ("gain_archon_elemental_after_spending_100%_of_your_maximum_mana", K::Flag(F::GrantElementalArchon), FLAG, TM::MANA),
         ("gain_archon_elemental_when_energy_shield_recharge_starts", K::Flag(F::GrantElementalArchon), FLAG, TM::ES),
@@ -526,8 +540,9 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("debuff_time_passed_+%", K::SkillDuration, INC, TM::NONE),
         ("created_remnants_have_%_chance_to_duplicate_pick_up_results", K::DuplicateRemnantPickupChance, PERCENT, TM::NONE),
         ("additional_maximum_infusion_stacks", K::MaxInfusions, FLAT, TM::NONE),
-        ("surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill", K::Unmodeled, PERCENT, TM::MINION),
-        ("max_puppet_master_stacks_+", K::Unmodeled, FLAT, TM::MINION),
+        ("surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill", K::StackGain(V::PuppetMasterStacks), PERCENT, TM::NONE),
+        ("max_puppet_master_stacks_+", K::StackLimit(V::PuppetMasterStacks), FLAT, TM::NONE),
+        ("puppet_master_effect_+%", K::PuppetMasterEffect, INC, TM::NONE),
         ("additional_combo_gain_chance_%", K::ExtraComboChance, PERCENT, TM::NONE),
         ("glory_generation_+%", K::GloryGen, INC, TM::NONE),
         ("gain_x_rage_when_hit", K::RageWhenHit, FLAT, TM::NONE),
@@ -573,6 +588,68 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         let expr = ValueExpr::Scale { slot: 0, factor };
         reg.register_single(id, vec![modifier(T::Player, key, kind, TM::NONE, TM::NONE, expr, vec![])])?;
     }
+    reg.register_single(
+        "has_unique_chaos_shrine_effect",
+        vec![modifier(
+            T::Player,
+            K::ExplodeOnKill(25),
+            PERCENT,
+            TM::CHAOS,
+            TM::NONE,
+            ValueExpr::Scale {
+                slot: 0,
+                factor: 100.,
+            },
+            vec![],
+        )],
+    )?;
+    reg.register_single(
+        "enemies_in_presence_have_double_monster_power",
+        vec![modifier(
+            T::Player,
+            K::WarcryPower,
+            MORE,
+            TM::WARCRY,
+            TM::NONE,
+            ValueExpr::Scale {
+                slot: 0,
+                factor: 100.,
+            },
+            vec![C::EnemyInPresence.into()],
+        )],
+    )?;
+    reg.register_single(
+        "next_spell_you_cast_yourself_ignores_upfront_skill_costs_every_x_ms",
+        vec![modifier(
+            T::Player,
+            K::FreeSelfSpellInterval,
+            MILLISECONDS,
+            TM::SPELL,
+            TM::INDIRECT,
+            ValueExpr::Slot(0),
+            vec![],
+        )],
+    )?;
+    bundle(
+        reg,
+        T::Player,
+        &[
+            (
+                "unique_shield_redblade_banner_warcry_power_threshold",
+                K::RedbladePowerThreshold,
+                FLAT,
+                TM::WARCRY,
+                None,
+            ),
+            (
+                "unique_shield_redblade_banner_ferocity_duration_ms",
+                K::NamedBuffDuration(NB::RedbladeFerocity),
+                MILLISECONDS,
+                TM::NONE,
+                None,
+            ),
+        ],
+    )?;
     Ok(())
 }
 
@@ -950,6 +1027,9 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("opening_strike_critical_damage_bonus_+", K::CritMult, INC, TM::NONE, C::EnemyFullLife),
         ("opening_strike_critical_strike_chance_+%", K::CritChance, INC, TM::NONE, C::EnemyFullLife),
         ("damage_against_undead_+%", K::Damage, INC, TM::NONE, C::EnemyUndead),
+        ("explode_burning_enemies_for_10%_life_as_fire_on_kill_chance_%", K::ExplodeOnKill(10), PERCENT, TM::FIRE, C::EnemyBurning),
+        ("explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%", K::ExplodeOnKill(25), PERCENT, TM::CHAOS, C::EnemyCursed),
+        ("unique_redblade_banner_enemies_in_presence_monster_power_+%_final", K::WarcryPower, MORE, TM::WARCRY, C::EnemyInPresence),
         ("enemies_you_ignite_wither_does_not_expire", K::Flag(F::WitherNeverExpires), FLAG, TM::WITHER, C::EnemyIgnited),
         ("critical_strike_damage_+%_against_enemies_with_fully_broken_armour", K::CritMult, INC, TM::NONE, C::EnemyArmourBroken),
         ("chance_to_intimidate_enemies_in_presence_on_killing_blow_%", K::IntimidateChance, PERCENT, TM::NONE, C::KilledRecently),
@@ -988,6 +1068,10 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("you_gain_%_life_when_one_of_your_minions_is_revived", K::MinionReviveRecovery, FLAT, TM::LIFE, percent(SR::MaxLife)),
         ("charm_effect_+%_per_empty_charm_slot", K::CharmUtility, INC, TM::CHARM, per(SR::EmptyCharmSlots, 1.)),
         ("maximum_life_+%_per_stackable_unique_jewel", K::Life, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
+        ("witchhunter_chance_to_explode_enemies_for_100%_of_life_as_physical", K::ExplodeOnKill(100), PERCENT, TM::PHYS, Tag::ScaleWhen(C::EnemyUndeadOrDemon, 2.0)),
+    ])?;
+    reg_tagged(reg, T::AlliesInPresence, &[
+        ("allies_in_presence_have_explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%", K::ExplodeOnKill(25), PERCENT, TM::CHAOS, C::EnemyCursed),
     ])?;
     reg_tagged(reg, T::Minion, &[
         ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", K::Damage, INC, TM::MINION, Tag::per_var(V::CommandSkillsUsedRecently, 1.0)),

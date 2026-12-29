@@ -3256,6 +3256,108 @@ Grants a Frenzy Charge on use"
         );
         approx(r.metrics[&GuardPool], guard);
     }
+    // Explicit expired clock (`4s >= 4s`) must NOT falsely activate flask guard even with `GuardActive = true`.
+    let mut expired_with_toggle = use_flask.clone();
+    activate(&mut expired_with_toggle, ConditionKey::GuardActive);
+    approx(
+        checked(data.eval(expired_with_toggle, &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    // `GuardActive` toggle activates the 4s flask guard when no explicit clock is set.
+    let mut guard_toggle = use_flask.clone();
+    guard_toggle
+        .scenario
+        .vars
+        .remove(&ScenarioVar::SecondsSinceManaFlaskUse);
+    approx(
+        checked(data.eval(guard_toggle.clone(), &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    activate(&mut guard_toggle, ConditionKey::GuardActive);
+    let r_guard_toggle = checked(data.eval(guard_toggle.clone(), &[GuardPool]));
+    approx(r_guard_toggle.metrics[&GuardPool], 341.);
+    assert!(
+        r_guard_toggle
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceManaFlaskUse)
+    );
+    // Independent `GuardPool` sources (`gain_X_guard_on_stun`) take the maximum rather than summing.
+    for (stun_guard, expected) in [(200., 341.), (500., 500.)] {
+        let mut combined_guard = guard_toggle.clone();
+        activate(&mut combined_guard, ConditionKey::StunnedEnemyRecently);
+        add_stat(
+            &mut combined_guard,
+            "stun_guard",
+            "gain_X_guard_on_stun",
+            stun_guard,
+        );
+        approx(
+            checked(data.eval(combined_guard, &[GuardPool])).metrics[&GuardPool],
+            expected,
+        );
+    }
+    // 0 mana flasks (e.g. Karui Artefacts on a Blood Magic build): modeled cleanly with 0 Guard.
+    let no_mana_flask = passive_build(
+        "karui_artefacts",
+        &[(
+            "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+            100.,
+        )],
+    );
+    approx(
+        checked(data.eval(no_mana_flask, &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    // 2 distinct mana flasks: fails closed with `ambiguous_flask_base` and rolls back 1 slot.
+    let mut multi_mana = guard_toggle.clone();
+    multi_mana.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskMana1".into(),
+    ));
+    let r_multi_mana = data.eval(multi_mana, &[GuardPool]);
+    assert_rejected_stat(
+        &r_multi_mana,
+        "ambiguous_flask_base",
+        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+    );
+    assert_eq!(r_multi_mana.metrics[&GuardPool], 0.);
+    assert_eq!(
+        r_multi_mana.coverage_gate.modeled_slots + 1,
+        r_guard_toggle.coverage_gate.modeled_slots
+    );
+    // Life flask Guard: 1 life flask grants 50% of life recovery; 2 distinct life flasks fail closed with `ambiguous_flask_base`.
+    let mut single_life_guard = b.clone();
+    activate(&mut single_life_guard, ConditionKey::GuardActive);
+    add_stat(
+        &mut single_life_guard,
+        "life_guard",
+        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use",
+        50.,
+    );
+    let r_single_life = checked(data.eval(single_life_guard.clone(), &[GuardPool]));
+    let expected_life_guard =
+        0.50 * expect_flask(&r_single_life, |f| f.base_id == life.base_id).life;
+    assert!(expected_life_guard > 0.);
+    approx(r_single_life.metrics[&GuardPool], expected_life_guard);
+    let extra_life_base = if life.base_id.ends_with('1') {
+        "Metadata/Items/Flasks/FourFlaskLife2"
+    } else {
+        "Metadata/Items/Flasks/FourFlaskLife1"
+    };
+    single_life_guard
+        .equipped_bases
+        .push((SlotKind::Flask, extra_life_base.into()));
+    let r_multi_life = data.eval(single_life_guard, &[GuardPool]);
+    assert_rejected_stat(
+        &r_multi_life,
+        "ambiguous_flask_base",
+        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use",
+    );
+    assert_eq!(r_multi_life.metrics[&GuardPool], 0.);
+    assert_eq!(
+        r_multi_life.coverage_gate.modeled_slots + 1,
+        r_single_life.coverage_gate.modeled_slots
+    );
     b.equipped_bases
         .push((SlotKind::Flask, life.base_id.clone()));
     let duplicate = eval(&b);

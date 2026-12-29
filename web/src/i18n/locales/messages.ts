@@ -2353,6 +2353,153 @@ export const messages = {
     "每个插槽旗帜基础精魂保留",
     "每個插槽鬥旗基礎精魂保留",
   ],
+  "local.bloodthirsty_gladiator_duration_seconds": [
+    "Champion of Theopolis duration (s)",
+    "提奥波利斯冠军持续时间（秒）",
+    "提奧波利斯冠軍持續時間（秒）",
+  ],
+  "local.skilled_gladiator_duration_seconds": [
+    "Champion of Sarn duration (s)",
+    "萨恩冠军持续时间（秒）",
+    "薩恩冠軍持續時間（秒）",
+  ],
+  "local.gladiators_prowess_duration_seconds": [
+    "Master of the Arena duration (s)",
+    "竞技场大师持续时间（秒）",
+    "競技場大師持續時間（秒）",
+  ],
+  "local.valour_stacks": ["Active Valour stacks", "生效的英勇层数", "生效的英勇層數"],
+  "local.max_valour_stacks": ["Maximum Valour stacks", "英勇层数上限", "英勇層數上限"],
+  "local.valour_per_10_glory": [
+    "Valour gained per 10 Glory consumed",
+    "每消耗 10 点荣耀获得的英勇",
+    "每消耗 10 點榮耀獲得的英勇",
+  ],
+  "local.daressos_dance_stacks": [
+    "Active Daresso's Dance stacks",
+    "生效的达雷索之舞层数",
+    "生效的達雷索之舞層數",
+  ],
+  "local.max_daressos_dance_stacks": [
+    "Maximum Daresso's Dance stacks",
+    "达雷索之舞层数上限",
+    "達雷索之舞層數上限",
+  ],
+  "local.daressos_dance_per_frenzy_consumed": [
+    "Daresso's Dance gained per Frenzy Charge consumed",
+    "每消耗一个狂怒球获得的达雷索之舞",
+    "每消耗一個狂怒球獲得的達雷索之舞",
+  ],
+  "local.daressos_dance_lost_on_hit_taken": [
+    "Daresso's Dance lost when hit",
+    "受击中伤害时失去的达雷索之舞",
+    "受擊中傷害時失去的達雷索之舞",
+  ],
+  "local.fear_incarnate_stacks": [
+    "Active Fear Incarnate stacks",
+    "生效的恐惧化身层数",
+    "生效的恐懼化身層數",
+  ],
+  "local.max_fear_incarnate_stacks": [
+    "Maximum Fear Incarnate stacks",
+    "恐惧化身层数上限",
+    "恐懼化身層數上限",
+  ],
+  "local.fear_incarnate_duration_seconds": [
+    "Fear Incarnate duration (s)",
+    "恐惧化身持续时间（秒）",
+    "恐懼化身持續時間（秒）",
+  ],
+  "local.puppet_master_stacks": [
+    "Active Puppet Master stacks",
+    "生效的傀儡大师层数",
+    "生效的傀儡大師層數",
+  ],
+  "local.max_puppet_master_stacks": [
+    "Maximum Puppet Master stacks",
+    "傀儡大师层数上限",
+    "傀儡大師層數上限",
+  ],
+  "local.puppet_master_effect_mult": [
+    "Puppet Master effect",
+    "傀儡大师效果倍率",
+    "傀儡大師效果倍率",
+  ],
+  "local.puppet_master_on_command_pct": [
+    "Surpassing chance to gain Puppet Master on Command",
+    "使用号令技能获得傀儡大师的溢出几率",
+    "使用號令技能獲得傀儡大師的溢出機率",
+  ],
+  "local.redblade_ferocity_power_threshold": [
+    "Warcry Power needed for Redblade Ferocity",
+    "触发红刃狂猛所需战吼威力",
+    "觸發紅刃狂猛所需戰吼威力",
+  ],
+  "local.redblade_ferocity_duration_seconds": [
+    "Redblade Ferocity duration (s)",
+    "红刃狂猛持续时间（秒）",
+    "紅刃狂猛持續時間（秒）",
+  ],
+  "local.explode_on_kill_pct": [
+    "Chance for slain enemies to explode",
+    "击杀敌人触发爆炸几率",
+    "擊殺敵人觸發爆炸機率",
+  ],
+  "local.explode_enemy_life_pct": [
+    "Expected on-kill explosion (% of enemy life)",
+    "击杀爆炸期望伤害（敌人生命上限占比）",
+    "擊殺爆炸期望傷害（敵人最大生命占比）",
+  ],
+  "local.minion_explode_on_kill_pct": [
+    "Minion chance for slain enemies to explode",
+    "召唤物击杀敌人触发爆炸几率",
+    "召喚物擊殺敵人觸發爆炸機率",
+  ],
+  "local.minion_explode_enemy_life_pct": [
+    "Minion expected on-kill explosion (% of enemy life)",
+    "召唤物击杀爆炸期望伤害（敌人生命上限占比）",
+    "召喚物擊殺爆炸期望傷害（敵人最大生命占比）",
+  ],
+  "local.purify_on_kill_pct": [
+    "Chance to Purify corpse on killing blow",
+    "击杀一击净化尸体几率",
+    "擊殺一擊淨化屍體機率",
+  ],
+  "local.purify_explode_life_pct": [
+    "Expected Purify explosion (% of enemy life)",
+    "净化爆炸期望伤害（敌人生命上限占比）",
+    "淨化爆炸期望傷害（敵人最大生命占比）",
+  ],
+  "local.warcry_corpse_explode_pct": [
+    "Warcry corpse explosion (% of corpse life)",
+    "战吼引爆尸体伤害（尸体生命上限占比）",
+    "戰吼引爆屍體傷害（屍體最大生命占比）",
+  ],
+  "local.overkill_splash_pct": [
+    "Overkill damage dealt within 2 m",
+    "对 2 米内敌人造成的溢出伤害比例",
+    "對 2 公尺內敵人造成的溢出傷害比例",
+  ],
+  "local.destroy_on_kill": [
+    "Hits destroy killed enemies",
+    "击中击杀时摧毁敌人尸体",
+    "擊中擊殺時摧毀敵人屍體",
+  ],
+  "local.enemy_monster_power_mult": [
+    "Enemy Monster Power multiplier",
+    "敌人威力倍率",
+    "敵人威力倍率",
+  ],
+  "local.maim_after_unpin_seconds": [
+    "Maim duration after unpinning (s)",
+    "解除定身后瘫痪持续时间（秒）",
+    "解除釘身後癱瘓持續時間（秒）",
+  ],
+  "local.free_upfront_spell_interval_seconds": [
+    "Free upfront self-cast Spell interval (s)",
+    "自施法术免除预付消耗间隔（秒）",
+    "自施法術免除預付消耗間隔（秒）",
+  ],
   "calcs.requiredInput": ["Set {field} in Config", "请在配置中填写「{field}」", "請在設定中填寫「{field}」"],
   "calcs.sectionUtility": ["Utility & Buildup", "实用与控制积蓄", "實用與控制積蓄"],
 

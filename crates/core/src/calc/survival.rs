@@ -175,7 +175,8 @@ pub(super) fn evaluate_survival(
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
     let buffs = &skills.buffs;
     let mods = &actors.mods;
-    snap.settle_stacks(mods);
+    let has_puppet = super::has_puppet_consumer(build, buffs, super::build_skill_ctx(build, None));
+    snap.settle_stacks(mods, has_puppet);
     let [
         mut body,
         mut helmet,
@@ -601,12 +602,12 @@ pub(super) fn evaluate_survival(
     if missing_ward > 0. && max_ward > 0. {
         snap.conditions.insert(ConditionKey::WhileMissingWard);
     }
-    let mut uses = flasks::Uses::default();
-    let v = mods.view(TargetSel::Player, &snap);
-    for item in items {
-        item.settle(v, build.scenario.charm_event, gate, &mut uses);
-    }
-    uses.reports.sort_unstable_by_key(|f| f.base_index);
+    let uses = flasks::settle_all(
+        items,
+        mods.view(TargetSel::Player, &snap),
+        build.scenario.charm_event,
+        gate,
+    );
     snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];
@@ -673,12 +674,14 @@ pub(super) fn evaluate_survival(
     } else {
         current_es
     };
-    let guard_pool = v.strongest_guard().max(uses.guard);
-    let active_guard = if snap.has_cond(ConditionKey::GuardActive) {
-        guard_pool
+    let guard_on = snap.has_cond(ConditionKey::GuardActive);
+    let flask_guard = if guard_on {
+        uses.guard.max(uses.potential_guard)
     } else {
         uses.guard
     };
+    let guard_pool = v.strongest_guard().max(flask_guard);
+    let active_guard = if guard_on { guard_pool } else { uses.guard };
     let nightguard = v
         .flag(F::Nightguard, none)
         .then(|| Nightguard::resolve(build))

@@ -2,6 +2,31 @@
 use crate::TargetSel;
 use crate::calc::{ModStore, StatSnapshot, area_radius, enemy_debuff_mult};
 
+fn settle_redblade_ferocity(snap: &mut StatSnapshot, mods: &ModStore) {
+    use crate::{ConditionKey as C, ModKey as K, ScenarioVar as V, TagMask as T, rules::NamedBuff};
+    let (dur, thresh, clear) = {
+        let p = mods.view(TargetSel::Player, snap);
+        let dur = p.base(K::NamedBuffDuration(NamedBuff::RedbladeFerocity), T::NONE);
+        let thresh = p.base(K::RedbladePowerThreshold, T::WARCRY);
+        if dur <= 0. || thresh <= 0. {
+            snap.conditions.remove(&C::RedbladeFerocity);
+            return;
+        }
+        let clear = snap
+            .vars
+            .get(&V::WarcryPower)
+            .is_some_and(|&raw| p.warcry_power(raw, T::WARCRY) < thresh);
+        (dur * p.mult(K::BuffDuration, T::NONE), thresh, clear)
+    };
+    if clear {
+        snap.conditions.remove(&C::RedbladeFerocity);
+    }
+    snap.skill_use.extend([
+        ("redblade_ferocity_power_threshold".into(), thresh),
+        ("redblade_ferocity_duration_seconds".into(), dur),
+    ]);
+}
+
 // A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
 pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
@@ -44,6 +69,17 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         C::EnemyInPresence,
         snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
     );
+    settle_redblade_ferocity(snap, mods);
+    let maim_unpin_time = mods
+        .view(TargetSel::Player, snap)
+        .base(K::MaimAfterUnpinSeconds, T::PIN)
+        * snap.debuff_duration;
+    if maim_unpin_time > 0.
+        && !snap.has_cond(C::EnemyPinned)
+        && snap.within(V::SecondsSinceEnemyUnpinned, maim_unpin_time)
+    {
+        snap.conditions.insert(C::EnemyMaimed);
+    }
     if active {
         snap.conditions.insert(C::EnemyWasting);
     }
@@ -116,6 +152,15 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
+    let monster_power = p
+        .entries(K::WarcryPower, T::WARCRY)
+        .filter(|e| {
+            e.mode == crate::AggMode::More
+                && e.tags
+                    .contains(&crate::ModTag::Cond(C::EnemyInPresence, false))
+        })
+        .filter_map(|e| p.entry_value(e))
+        .fold(1., |acc, v| acc * (1. + v / 100.).max(0.));
     let stacks = snap.var(V::WitheredStacks);
     if stacks > 0. {
         let hits = [T::CHAOS, T::FIRE]
@@ -179,7 +224,11 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
         row.insert("blind_duration_seconds".into(), blind);
     }
+    if maim_unpin_time > 0. {
+        row.insert("maim_after_unpin_seconds".into(), maim_unpin_time);
+    }
     for (name, multiplier) in [
+        ("enemy_monster_power_mult", monster_power),
         ("enemy_life_regen_mult", regen),
         ("enemy_crit_chance_mult", crit),
     ] {
