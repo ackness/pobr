@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useSyncExternalStore } from "react";
+import { loadDisplayPack } from "../engine/catalog";
 
 export interface SpriteFrame {
   sheet: string;
@@ -92,12 +93,8 @@ function ensureLocalizedArtAliases() {
   for (const lang of ["zh-CN", "zh-TW"] as const) {
     if (aliasPackState.has(lang)) continue;
     aliasPackState.set(lang, "loading");
-    void fetch(`/data/display-${lang}.json`)
-      .then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.json();
-      })
-      .then((pack: { entries?: Record<string, string> } | null) => {
+    void loadDisplayPack(lang)
+      .then((pack) => {
         if (pack?.entries) {
           registerArtLocaleEntries(pack.entries, lang);
         } else {
@@ -252,6 +249,7 @@ export function resolveItemSprite(
   fallbackBaseName?: string,
 ): ItemSpriteFrame | null {
   if (!manifest) return null;
+  const baseFrame = baseId ? manifest.items?.[baseId] ?? null : null;
   if (itemName) {
     const trimmed = itemName.trim();
     const low = trimmed.toLowerCase();
@@ -265,12 +263,12 @@ export function resolveItemSprite(
         if (hit) return hit;
       }
     }
-    if (/[^\x00-\x7f]/.test(trimmed)) {
+    if (/[^\x00-\x7f]/.test(trimmed) && (!baseFrame || trimmed !== fallbackBaseName?.trim())) {
       ensureLocalizedArtAliases();
     }
   }
-  if (baseId && manifest.items?.[baseId]) {
-    return manifest.items[baseId]!;
+  if (baseFrame) {
+    return baseFrame;
   }
   return (
     lookupByNameOrMagicBase(manifest, itemName) ??

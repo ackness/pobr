@@ -143,7 +143,7 @@ function validScenario(sc: ScenarioSpec) {
     [path.forked, path.terrain_chain].every(optionalBoolean))) &&
     optionalMap(sc.vars, Number.isFinite) && optionalList(sc.conditions, isText) &&
     optionalList(sc.stolen_mods, namedValue) && optionalText(sc.charm_event) && optionalText(sc.active_mark) &&
-    [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold]
+    [sc.enemy_level, sc.enemy_armour, sc.enemy_evasion, sc.enemy_accuracy, sc.enemy_ailment_threshold, sc.enemy_distance]
       .every(optionalNumber) &&
     [sc.enemy_resists, sc.enemy_exposures, sc.enemy_hit_damage].every((v) => v == null || numbers(v, 5));
 }
@@ -174,14 +174,16 @@ function validPacket(p: SourcePacket) {
 
 function validItem(item: ParsedItemMeta) {
   return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
-    optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
+    optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
+    optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
     optionalText(item.sockets) && optionalText(item.importedSlot) && optionalMap(item.requirements, Number.isFinite) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&
     optionalList(item.properties, (p) => isText(p?.label) && isText(p.value)) &&
     optionalList(item.modLines, (m) => isText(m?.text) && isText(m.raw) && isText(m.section) &&
-      strings(m.sources) && strings(m.modTags) && isBoolean(m.isBonded));
+      strings(m.sources) && strings(m.modTags) && isBoolean(m.isBonded) &&
+      optionalList(m.wrappedLines, isText));
 }
 
 function validGroup(g: ParsedSkillGroup) {
@@ -213,7 +215,7 @@ function validStage(s: BuildStageEntry) {
       Number.isFinite(b.trigger_group.quality) && Array.isArray(b.trigger_group.others) && b.trigger_group.others.every(namedValue))) &&
     (b.use_max_charges === undefined || flags(b.use_max_charges)) &&
     optionalList(b.passive_attribute_choices, (v) => indexedPair(v) && isText(v[1])) &&
-    optionalList(b.equipped_bases, stringPair) && optionalList(b.packets, validPacket) &&
+    optionalList(b.equipped_bases, stringPair) && optionalList(b.rune_slots, stringPair) && optionalList(b.packets, validPacket) &&
     optionalList(b.import_unsupported, validUnsupported) &&
     optionalList(b.supports, (support) => isText(support?.id) && validPacket(support.packet)) &&
     optionalList(b.socketed_jewels, (v) => indexedPair(v) && Array.isArray(v[1]) && v[1].every(validPacket)) &&

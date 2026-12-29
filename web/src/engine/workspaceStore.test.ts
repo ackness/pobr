@@ -34,7 +34,10 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
   stage.build.flask_unique = { Flask: false };
-  const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\nImplicits: 0\n+10 to Strength");
+  stage.build.rune_slots = [["Helmet Rune #1", "Perfect Body Rune"]];
+  stage.build.scenario = { enemy_distance: 15 };
+  const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
+  item.modLines![0]!.wrappedLines = ["+10 to Strength"];
   other.vaultItems = [item];
   stages.push(other);
   const json = workspaceBackup(ws);
@@ -68,9 +71,10 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     ...[{ vars: [] }, { vars: { rage: {} } }, { conditions: {} }, { conditions: [null] },
       { stolen_mods: [null] }, { stolen_mods: [[1, 0]] }, { stolen_mods: [["Rare", "0"]] },
       { projectile: { pierced: -1 } }, { projectile: { arrow: "all" } }, { projectile: { forked: 1 } },
-      { enemy_resists: {} }].map((scenario) => withBuild({ scenario })),
+      { enemy_distance: "15" }, { enemy_resists: {} }].map((scenario) => withBuild({ scenario })),
     ...[
       { level: 0 }, { base_pool_level: 101 }, { skill_nodes: { First: 1.5 } }, { meta_links: { First: [] } },
+      { rune_slots: [null] }, { rune_slots: [["Helmet Rune #1", 1]] },
       { flask_unique: { Flask: 0 } }, { flask_unique: { Flask: "false" } },
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
@@ -83,8 +87,10 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
     { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
     ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }, { corrupted: null }].map(withGem),
-    ...[{ properties: [null] }, { runes: {} }, { sockets: [] }, { quality: {} },
-      { modLines: [{ ...item.modLines![0], sources: null }] }].map(withItem),
+    ...[{ properties: [null] }, { runes: {} }, { grantedSkills: [1] }, { grantedSkills: "Grants Skill: X" },
+      { sockets: [] }, { quality: {} },
+      { modLines: [{ ...item.modLines![0], sources: null }] },
+      { modLines: [{ ...item.modLines![0], wrappedLines: [1] }] }].map(withItem),
   ];
   for (const candidate of malformed) expect(await withStage(candidate)).toBeNull();
 });

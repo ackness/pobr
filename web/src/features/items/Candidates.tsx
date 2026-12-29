@@ -131,7 +131,7 @@ export function Candidates({
         const sprite = resolveItemSprite(
           manifest,
           base.id,
-          item.rarity === "UNIQUE" ? item.title : item.baseName,
+          item.rarity === "UNIQUE" ? item.title : undefined,
           item.baseName,
         );
         const currency = price?.currency;

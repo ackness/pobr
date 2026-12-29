@@ -169,7 +169,7 @@ function isDecodableEquipmentLine(l: string): boolean {
   );
 }
 
-function equipmentEntries(item: ParsedItemMeta, automaticImplicits: boolean): EquipmentEntry[] {
+export function equipmentEntries(item: ParsedItemMeta, automaticImplicits: boolean): EquipmentEntry[] {
   // Let core supply base implicits once. Added runes and enchants are independent.
   if (item.modLines?.length) {
     return item.modLines
@@ -190,10 +190,6 @@ function equipmentEntries(item: ParsedItemMeta, automaticImplicits: boolean): Eq
   return [...item.implicits, ...item.explicits]
     .map((l) => ({ text: normalizeRollRanges(l) }))
     .filter((e) => isDecodableEquipmentLine(e.text));
-}
-
-export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean) {
-  return equipmentEntries(item, automaticImplicits).map((e) => e.text);
 }
 
 export function sourceLineCount(line: LineDecode) {
@@ -221,12 +217,18 @@ export function resolveEquipmentLines(
   lines: LineDecode[],
   picked?: Record<number, number>,
   extraPhysical = 0,
+  automaticImplicits = false,
 ) {
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
+  const automatic = automaticImplicits
+    ? item.modLines?.filter(
+        (m) => !m.isBonded && m.section === "implicit" && !m.raw.startsWith("{custom}"),
+      ).length ?? 0
+    : 0;
   return resolveModifierLines(
     lines,
-    item.implicits.length + item.explicits.length - bonded + extraPhysical,
+    item.implicits.length + item.explicits.length - bonded - automatic + extraPhysical,
     picked,
   );
 }
@@ -240,7 +242,8 @@ export async function decodeEquipment(
   signal?: AbortSignal,
 ) {
   const kind = engineSlotForBase(slot, baseId, engine.catalog?.baseById);
-  const entries = equipmentEntries(item, !!baseId && !engine.build.skip_base_implicits);
+  const automaticImplicits = !!baseId && !engine.build.skip_base_implicits;
+  const entries = equipmentEntries(item, automaticImplicits);
   const text = entries.map((e) => e.text).join("\n");
   const locale = detectModLocale(text, detectModLocale(item.rawText, language));
   const initial = text ? await engine.decodeItemText(text, locale, kind, signal) : [];
@@ -293,8 +296,9 @@ export async function decodeEquipment(
     lines,
     locale,
     splitDelta,
+    automaticImplicits,
     ...equipmentRolls(item),
-    ...resolveEquipmentLines(item, lines, undefined, splitDelta),
+    ...resolveEquipmentLines(item, lines, undefined, splitDelta, automaticImplicits),
   };
 }
 

@@ -270,3 +270,75 @@ test("resolveItemSprite resolves localized unique and socketable names via displ
     resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "层叠锁甲", "层叠锁甲"),
   ).toBe(baseFrame);
 });
+
+test("resolveItemSprite skips alias fetches for localized non-uniques with known baseId and retries failed alias loads", async () => {
+  const baseFrame = { sheet: "items-body-13", x: 0, y: 0, w: 128, h: 191, gw: 2, gh: 3 };
+  const uniqueFrame = { sheet: "items-uniques-large-1", x: 0, y: 0, w: 128, h: 128, gw: 2, gh: 2 };
+  const manifest: ArtManifest = {
+    schema: "1",
+    game_patch: "1.0.1.2.2",
+    sheets: {},
+    items: { "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9": baseFrame },
+    uniques: { "Retry Test Unique": uniqueFrame },
+  };
+  const calls: string[] = [];
+  let shouldFail = true;
+  const origFetch = globalThis.fetch;
+  const hadWindow = "window" in globalThis;
+  const origWindow = (globalThis as Record<string, unknown>).window;
+  if (!hadWindow) (globalThis as Record<string, unknown>).window = globalThis;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    calls.push(url);
+    if (shouldFail) {
+      return new Response(null, { status: 500 });
+    }
+    return new Response(
+      JSON.stringify({
+        entries: url.includes("zh-CN") ? { "Retry Test Unique": "重试测试暗金" } : {},
+        monsters: {},
+        support_texts: {},
+        templates: {},
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+
+  try {
+    // Non-unique localized items with a known baseId never trigger a display-pack fetch.
+    expect(
+      resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", undefined, "层叠锁甲"),
+    ).toBe(baseFrame);
+    expect(
+      resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "层叠锁甲", "层叠锁甲"),
+    ).toBe(baseFrame);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual([]);
+
+    // First alias lookup for an unknown localized unique fails transiently; retry succeeds and resolves art.
+    expect(
+      resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "重试测试暗金", "层叠锁甲"),
+    ).toBe(baseFrame);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(["/data/display-zh-CN.json", "/data/display-zh-TW.json"]);
+
+    shouldFail = false;
+    expect(
+      resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "重试测试暗金", "层叠锁甲"),
+    ).toBe(baseFrame);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual([
+      "/data/display-zh-CN.json",
+      "/data/display-zh-TW.json",
+      "/data/display-zh-CN.json",
+      "/data/display-zh-TW.json",
+    ]);
+    expect(
+      resolveItemSprite(manifest, "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9", "重试测试暗金", "层叠锁甲"),
+    ).toBe(uniqueFrame);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (hadWindow) (globalThis as Record<string, unknown>).window = origWindow;
+    else delete (globalThis as Record<string, unknown>).window;
+  }
+});

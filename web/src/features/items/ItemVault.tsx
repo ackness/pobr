@@ -143,7 +143,7 @@ export function ItemVault({
             const itemSprite = resolveItemSprite(
               manifest,
               base?.id,
-              item.rarity === "UNIQUE" ? item.title : item.baseName,
+              item.rarity === "UNIQUE" ? item.title : undefined,
               item.baseName,
             );
             const binding = equipped.find(({ id }) => id === item.id);

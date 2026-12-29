@@ -59,7 +59,16 @@ export function useItemDecode(
   const decoded = useMemo(
     () =>
       data && picks
-        ? { ...data, ...resolveEquipmentLines(item, data.lines, picks, data.splitDelta) }
+        ? {
+            ...data,
+            ...resolveEquipmentLines(
+              item,
+              data.lines,
+              picks,
+              data.splitDelta,
+              data.automaticImplicits,
+            ),
+          }
         : data,
     [data, item, picks],
   );

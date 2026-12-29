@@ -229,7 +229,7 @@ export function Poe2ItemFrame({
       : item.corrupted
         ? ui?.emblem_vaal
         : undefined;
-  const spriteName = rarity === "UNIQUE" ? item.title : item.baseName;
+  const spriteName = rarity === "UNIQUE" ? item.title : undefined;
   const sprite = resolveItemSprite(manifest, baseId, spriteName, item.baseName);
   const socketCount = item.sockets?.match(/\S+/g)?.length ?? 0;
 

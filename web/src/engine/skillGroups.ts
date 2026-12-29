@@ -44,6 +44,7 @@ export function syncSkillGroups(
     const isBlasphemy = !!meta?.types?.includes("IsBlasphemy");
     const isBannerMeta =
       !isBlasphemy &&
+      !owner?.skillId.startsWith("MetaCast") &&
       !!meta?.types?.includes("Meta") &&
       !!meta?.types?.includes("Persistent") &&
       !meta?.types?.includes("TriggersOtherSkill") &&
@@ -52,7 +53,7 @@ export function syncSkillGroups(
     if (owner && (isBlasphemy || isBannerMeta)) {
       for (const gem of gems.slice(1)) {
         const child = catalog?.skillById.get(gem.skillId);
-        if (isBlasphemy ? child?.is_curse : child?.types?.includes("Banner")) {
+        if (isBlasphemy ? child?.is_curse : !!child?.is_buff && child.types?.includes("Banner")) {
           meta_links[gem.skillId] = [owner.skillId, owner.level];
         }
       }

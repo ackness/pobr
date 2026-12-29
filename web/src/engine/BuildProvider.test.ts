@@ -346,7 +346,22 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
         types: ["Meta", "Persistent"],
         additional_granted_effects: ["SupportEnduringLegacyReservationPlayer"],
       },
+      {
+        id: "MetaCastWhenStunnedPlayer",
+        name: "Cast when Stunned",
+        color: 4,
+        types: ["Buff", "HasReservation", "Meta", "OngoingSkill", "Persistent"],
+        additional_granted_effects: ["SupportMetaCastWhenStunnedPlayer"],
+      },
+      {
+        id: "MetaCastWhileChannellingPlayer",
+        name: "Cast while Channelling",
+        color: 4,
+        types: ["Buff", "HasReservation", "Meta", "OngoingSkill", "Persistent"],
+        additional_granted_effects: ["SupportMetaCastWhileChannellingPlayer"],
+      },
       { id: "WarBannerReservationPlayer", name: "War Banner", color: 4, is_buff: true, types: ["Banner"] },
+      { id: "MountedChargePlayer", name: "Mounted Charge", color: 1, types: ["Attack", "Banner"] },
       { id: "Herald", name: "Herald", color: 1, is_buff: true, types: ["Herald"] },
       { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"] },
       { id: "Pounce", name: "Pounce", color: 2, secondary_effect: "Predator" },
@@ -370,13 +385,27 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   expect(buff({ ...wolf, gems: [...wolf.gems, curse] }).active_buffs).toEqual([["Curse", 20]]);
   const legacyGroup: ParsedSkillGroup = {
     ...pobGroups[1],
-    gems: [gem("EnduringLegacyReservationPlayer", 20), gem("WarBannerReservationPlayer", 20), gem("Herald", 20)],
+    gems: [
+      gem("EnduringLegacyReservationPlayer", 20),
+      gem("WarBannerReservationPlayer", 20),
+      gem("MountedChargePlayer", 20),
+      gem("Herald", 20),
+    ],
   };
   const legacyBuild = syncSkillGroups(createBlankBuild(), [legacyGroup], [legacyGroup], index);
   expect(legacyBuild.meta_links).toEqual({
     WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20],
   });
   expect(legacyBuild.active_buffs).toEqual([["WarBannerReservationPlayer", 20], ["Herald", 20]]);
+
+  for (const hostId of ["MetaCastWhenStunnedPlayer", "MetaCastWhileChannellingPlayer"]) {
+    const triggerGroup: ParsedSkillGroup = {
+      ...pobGroups[1],
+      gems: [gem(hostId, 20), gem("WarBannerReservationPlayer", 20)],
+    };
+    const triggerBuild = syncSkillGroups(createBlankBuild(), [triggerGroup], [triggerGroup], index);
+    expect(triggerBuild.meta_links).toEqual({});
+  }
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {

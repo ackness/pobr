@@ -1,4 +1,4 @@
-import { SCENARIO_VARS } from "../../lib/scenarioFields";
+import { SCENARIO_VARS, type ConditionKey } from "../../lib/scenarioFields";
 
 export const COMMON_SCENARIO_VARS = new Set<string>([
   "power_charges",
@@ -11,7 +11,7 @@ export const COMMON_SCENARIO_VARS = new Set<string>([
   "nearby_enemies",
   "poison_stacks_on_enemy",
   "critical_weakness_stacks",
-]);
+] satisfies readonly (typeof SCENARIO_VARS)[number][]);
 
 export const COMMON_CONDS = new Set<string>([
   "on_full_life",
@@ -43,7 +43,7 @@ export const COMMON_CONDS = new Set<string>([
   "enemy_armour_broken",
   "enemy_blinded",
   "enemy_intimidated",
-]);
+] satisfies readonly ConditionKey[]);
 
 export const ENEMY_FIELDS = [
   ["enemy_level", "scenario.enemyLevel"],
