@@ -1991,7 +1991,9 @@ fn stage2_actor_inputs(
                     }
                     ModKey::UseThreshold if *req == TagMask::MANA => slot_v(0) == 100.,
                     ModKey::UseThreshold if *req == TagMask::LIFE => roll > 0.,
-                    ModKey::Flag(FlagId::MeleeSplash) if *t == TargetSel::Minion => {
+                    ModKey::Flag(FlagId::MeleeSplash)
+                        if *t == TargetSel::Minion || (to_m && !to_p) =>
+                    {
                         has_minion_target(true, is_src) && slot_v(0) == 1.
                     }
                     ModKey::Flag(FlagId::MeleeSplash) => {
@@ -2088,7 +2090,7 @@ fn stage2_actor_inputs(
                         matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))
                     }
                     ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance
-                        if *t == TargetSel::Minion =>
+                        if *t == TargetSel::Minion || (to_m && !to_p) =>
                     {
                         has_minion_target(true, is_src)
                     }
@@ -2096,11 +2098,8 @@ fn stage2_actor_inputs(
                     | ModKey::MinionSelfFireTakenPct
                     | ModKey::InfernalLegionLifePct
                     | ModKey::InfernalLegionRadius
-                        if *t == TargetSel::Minion =>
-                    {
-                        has_minion_target(false, is_src)
-                    }
-                    ModKey::Armour | ModKey::Evasion
+                    | ModKey::Armour
+                    | ModKey::Evasion
                         if *t == TargetSel::Minion || (to_m && !to_p) =>
                     {
                         has_minion_target(false, is_src)

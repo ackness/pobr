@@ -389,6 +389,9 @@ fn local_mod(
                 ]
                 .into_iter()
                 .any(|kind| (actor_ctx | kind).matches(*req, *exc)) => {}
+            (K::AilmentChance, M::Base | M::Inc | M::More)
+                if (actor_ctx | TagMask::POISON.ailment_ctx()).matches(*req, *exc) => {}
+            (K::OnKillChance, M::Base) if (ctx | TagMask::ONSLAUGHT).matches(*req, *exc) => {}
             (
                 K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
                 M::Base,

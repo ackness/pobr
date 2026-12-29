@@ -79,13 +79,14 @@ impl CompanionPack {
             crate::calc::apply_conversion_and_gain(base_dmgs, &table)
         });
         let blocked = mv.prohibited_damage(attack_ctx);
-        let dmg_mult: f64 = DamageType::ALL
-            .into_iter()
-            .filter(|&dt| !TagMask::damage_ctx(dt).intersects(blocked))
-            .map(|dt| {
-                post_dmgs[dt.idx()] * mv.hit_damage_mult(attack_ctx | TagMask::damage_ctx(dt), 0.)
-            })
-            .sum();
+        let mut hit_dmgs = [0.; 5];
+        for dt in DamageType::ALL {
+            if !TagMask::damage_ctx(dt).intersects(blocked) {
+                hit_dmgs[dt.idx()] = post_dmgs[dt.idx()]
+                    * mv.hit_damage_mult(attack_ctx | TagMask::damage_ctx(dt), 0.);
+            }
+        }
+        let dmg_mult: f64 = hit_dmgs.iter().sum();
         let max_life = self.member.max_life(mv, ctx);
         let mut out = vec![
             ("pack_size", self.size),
@@ -129,18 +130,8 @@ impl CompanionPack {
         self.member.settle_defences(mv, build, Self::ACTOR, |k, v| {
             out.push((k, v));
         });
-        if attacking {
-            for (name, kind) in [
-                ("minion_wither_on_hit_pct", TagMask::WITHER),
-                ("minion_maim_on_hit_pct", TagMask::MAIM),
-                ("minion_blind_on_hit_pct", TagMask::BLIND),
-                ("minion_knockback_on_hit_pct", TagMask::KNOCKBACK),
-            ] {
-                let pct = 100. * mv.chance_on_hit(attack_ctx, kind);
-                if pct > 0. {
-                    out.push((name, pct.min(100.)));
-                }
-            }
+        if attacking && dmg_mult > 0. {
+            mv.settle_minion_hit_procs(attack_ctx, hit_dmgs, |k, v| out.push((k, v)));
             if l.mods
                 .contains_for(TargetSel::Minion, K::Flag(FlagId::CullingStrike))
                 || l.mods.contains_for(TargetSel::Minion, K::CullThreshold)

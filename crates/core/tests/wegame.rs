@@ -536,3 +536,43 @@ fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
     // on top of the imported -60% elemental resistance penalty.
     common::approx(fox_rep.metrics[&ColdRes], -60. + 19.);
 }
+
+#[test]
+fn wegame_sceptre_rabbit_idol_scaled_augment_keeps_spirit() {
+    let (pack, zh, decoder) = &*DATA;
+    // Rabbit Idol ("狡兔雕像" in zh-CN) grants +15% local Spirit on sceptres;
+    // scaled by +60% augment effect -> +24%. Must normalize before stripping local_spirit_+%!
+    let sample = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "预兆权杖",
+          "frameType": 2,
+          "properties": [{ "type": 25, "values": [["184", 1]] }],
+          "socketedItems": [{ "baseType": "狡兔雕像" }],
+          "runeMods": ["该装备[Spirit|精魂]提高 24%"],
+          "explicitMods": ["镶嵌的[Augment|增幅器]物品效果提高 60%"]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some()),
+        "scaled Rabbit Idol sceptre must retain normalized augments"
+    );
+    let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
+    common::approx(rep.metrics[&Spirit], 184.);
+}

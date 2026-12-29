@@ -1733,4 +1733,82 @@ fn track1c_minions_allies_and_presence_mechanics() {
         wolf_near.buff_stats["WolfPackPlayer"]["minion_evasion"],
         base_evasion,
     );
+
+    // (c) WolfPackPlayer linked with SupportPoisonPlayer + passive companion_onslaught_on_kill_%:
+    //     both CometPlayer main skill and WolfPackPlayer + active_minion return complete == true
+    //     with identical buff_stats["WolfPackPlayer"] proc chances.
+    let mut wolf_procs = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    link_buff(&mut wolf_procs, "WolfPackPlayer", "SupportPoisonPlayer");
+    add_stat(
+        &mut wolf_procs,
+        "onslaught",
+        "companion_onslaught_on_kill_%",
+        25.,
+    );
+    let comet_procs = checked(eval_pack(&pack, wolf_procs.clone(), &[CombinedDps]));
+    approx(
+        comet_procs.buff_stats["WolfPackPlayer"]["minion_poison_on_hit_pct"],
+        40.,
+    );
+    approx(
+        comet_procs.buff_stats["WolfPackPlayer"]["companion_onslaught_on_kill_pct"],
+        25.,
+    );
+
+    let mut wolf_main_procs = wolf_procs;
+    wolf_main_procs.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_main_procs.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let mut wolf_main_procs_linked = wolf_main_procs.clone();
+    link_main_support(&mut wolf_main_procs_linked, "SupportPoisonPlayer");
+    for candidate in [wolf_main_procs, wolf_main_procs_linked] {
+        let r = checked(eval_pack(&pack, candidate, &[MinionDps]));
+        for key in [
+            "minion_poison_on_hit_pct",
+            "companion_onslaught_on_kill_pct",
+        ] {
+            approx(
+                r.buff_stats["WolfPackPlayer"][key],
+                comet_procs.buff_stats["WolfPackPlayer"][key],
+            );
+            approx(
+                r.skill_use[key],
+                comet_procs.buff_stats["WolfPackPlayer"][key],
+            );
+        }
+    }
+
+    // (d) Build with no minion/pack carrying a PKT_MINION Squire packet with TargetSel::Player
+    //     damage_taken_+% and maim_on_hit_% must reject both with unexecuted_mod_key.
+    let no_minion_squire = BuildSpec {
+        packets: vec![SourcePacket {
+            instance_id: SourceInstanceId("import_squire_mods".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: false,
+            },
+            slots: vec![
+                StatSlot {
+                    stat_id: "damage_taken_+%".into(),
+                    value: 15.,
+                    is_local: false,
+                },
+                StatSlot {
+                    stat_id: "maim_on_hit_%".into(),
+                    value: 25.,
+                    is_local: false,
+                },
+            ],
+            provenance: Provenance::default(),
+        }],
+        packet_targets: [("import_squire_mods".into(), 2)].into(),
+        ..Default::default()
+    };
+    let nms_r = eval_pack(&pack, no_minion_squire, &[MaxLife]);
+    assert!(!nms_r.complete);
+    assert_rejected_stat(&nms_r, "unexecuted_mod_key", "damage_taken_+%");
+    assert_rejected_stat(&nms_r, "unexecuted_mod_key", "maim_on_hit_%");
 }

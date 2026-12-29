@@ -176,10 +176,6 @@ impl TagMask {
         Self([self.0[0] | other.0[0], self.0[1] | other.0[1]])
     }
 
-    pub const fn with(self, other: Self) -> Self {
-        self.or(other)
-    }
-
     pub const fn and(self, other: Self) -> Self {
         Self([self.0[0] & other.0[0], self.0[1] & other.0[1]])
     }
@@ -243,10 +239,6 @@ impl TagMask {
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
     pub const UNMODELED_TAGS: Self = Self::OFFERING;
-
-    pub const fn union(self, other: Self) -> Self {
-        self.or(other)
-    }
 
     pub const fn matches(self, req: Self, exc: Self) -> bool {
         self.contains(req) && !self.intersects(exc)
@@ -2075,7 +2067,7 @@ mod tests {
         assert_ne!(TagMask::IMPALE, hi0);
         assert!(!TagMask::IMPALE.intersects(hi0));
 
-        let mut combined = TagMask::ATTACK.with(TagMask::IMPALE).or(hi0);
+        let mut combined = TagMask::ATTACK.or(TagMask::IMPALE).or(hi0);
         combined |= hi_last;
         assert_eq!(combined.count_ones(), 4);
         assert!(combined.contains(TagMask::ATTACK | hi0));

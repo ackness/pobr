@@ -20,7 +20,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         let types = [T::FIRE, T::COLD, T::LIGHTNING, T::CHAOS]
             .into_iter()
             .filter(|&t| p.flag(F::BrokenArmourHits, t))
-            .fold(T::PHYS, T::union);
+            .fold(T::PHYS, T::or);
         let effect = p.mult(K::BrokenArmourEffect, T::NONE);
         let sunder = if snap.has_cond(C::EnemyArmourSundered) {
             p.base(K::BrokenArmourEffect, T::NONE).max(25.)
@@ -121,7 +121,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         let hits = [T::CHAOS, T::FIRE]
             .into_iter()
             .filter(|&t| p.flag(F::WitheredHits, t))
-            .fold(T::NONE, T::union);
+            .fold(T::NONE, T::or);
         snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
         snap.withered_hits = hits;
     }
