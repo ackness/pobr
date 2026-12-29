@@ -883,34 +883,36 @@ impl StageOutputs {
                         ModKey::StackLimit(V::MountainTeachings) => {
                             vars.extend([V::MountainTeachings, V::SecondsSinceMountainTeaching]);
                         }
-                        ModKey::StackLimit(var) | ModKey::StackGain(var) => {
-                            vars.insert(var);
+                        ModKey::StackLimit(V::JadeStacks) => {
+                            vars.insert(V::JadeStacks);
                         }
-                        ModKey::PuppetMasterEffect => {
+                        ModKey::StackGain(V::PuppetMasterStacks)
+                            if self.skill_use.contains_key("puppet_master_stacks") =>
+                        {
                             vars.insert(V::PuppetMasterStacks);
+                        }
+                        ModKey::StackGain(var)
+                            if var != V::PuppetMasterStacks
+                                && self.actors.mods.contains(ModKey::StackGain(var)) =>
+                        {
+                            vars.insert(var);
                         }
                         ModKey::GloryConsumedAttackPct => {
                             vars.insert(V::GloryConsumedRecently);
                         }
-                        ModKey::NamedBuffDuration(buff) => {
-                            use crate::rules::NamedBuff as NB;
-                            match buff {
-                                NB::BloodthirstyGladiator => {
-                                    conds.insert(C::BloodthirstyGladiator);
-                                }
-                                NB::SkilledGladiator => {
-                                    conds.insert(C::SkilledGladiator);
-                                }
-                                NB::GladiatorsProwess => {
-                                    conds.insert(C::GladiatorsProwess);
-                                }
-                                NB::RedbladeFerocity => {
-                                    conds.insert(C::RedbladeFerocity);
-                                    vars.insert(V::WarcryPower);
-                                }
-                            }
+                        ModKey::NamedBuffDuration(
+                            crate::rules::NamedBuff::BloodthirstyGladiator,
+                        ) => {
+                            conds.insert(C::BloodthirstyGladiator);
                         }
-                        ModKey::RedbladePowerThreshold => {
+                        ModKey::NamedBuffDuration(crate::rules::NamedBuff::SkilledGladiator) => {
+                            conds.insert(C::SkilledGladiator);
+                        }
+                        ModKey::NamedBuffDuration(crate::rules::NamedBuff::GladiatorsProwess) => {
+                            conds.insert(C::GladiatorsProwess);
+                        }
+                        ModKey::NamedBuffDuration(crate::rules::NamedBuff::RedbladeFerocity)
+                        | ModKey::RedbladePowerThreshold => {
                             conds.insert(C::RedbladeFerocity);
                             vars.insert(V::WarcryPower);
                         }
@@ -1012,20 +1014,19 @@ impl StageOutputs {
             vars.insert(V::EnemyShockEffect);
         }
         for flask in &self.flasks {
-            if flask.on_use.contains_key("guard_4s") {
-                conds.insert(C::GuardActive);
-                let clock = if flask.mana > 0. && flask.life == 0.
-                    || pack
-                        .and_then(|p| p.base_item(&flask.base_id))
-                        .and_then(|b| b.flask)
-                        .is_some_and(|p| p.mana > 0)
-                {
-                    V::SecondsSinceManaFlaskUse
-                } else {
-                    V::SecondsSinceLifeFlaskUse
-                };
-                vars.insert(clock);
+            if !flask.on_use.contains_key("guard_4s") {
+                continue;
             }
+            conds.insert(C::GuardActive);
+            let is_mana = pack
+                .and_then(|p| p.base_item(&flask.base_id))
+                .and_then(|b| b.flask)
+                .is_some_and(|p| p.mana > 0);
+            vars.insert(if is_mana {
+                V::SecondsSinceManaFlaskUse
+            } else {
+                V::SecondsSinceLifeFlaskUse
+            });
         }
 
         (conds.into_iter().collect(), vars.into_iter().collect())
@@ -2477,7 +2478,7 @@ fn stage2_actor_inputs(
             );
         }
     }
-    buffs::inject_actor_buffs(&mut mods, init_snap);
+    buffs::inject_actor_buffs(&mut mods, init_snap, has_puppet_consumer(build, buffs, ctx));
 
     let settle_list = |ws: &[WeaponSpec],
                        lws: &BTreeMap<SlotKind, LocalWeaponMods>,
@@ -2544,6 +2545,16 @@ fn stage2_actor_inputs(
         settled_squire_weapons,
         mods,
     }
+}
+
+pub(super) fn has_puppet_consumer(
+    build: &BuildSpec,
+    buffs: &[buffs::BuffInput],
+    ctx: TagMask,
+) -> bool {
+    build.minion.is_some()
+        || buffs.iter().any(|b| b.pack.is_some())
+        || ctx.matches(TagMask::COMMAND, TagMask::NONE)
 }
 
 fn skill_charges(build: &BuildSpec, action: Option<Action>) -> TagMask {

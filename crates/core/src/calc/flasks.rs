@@ -86,6 +86,11 @@ pub struct FlaskReport {
     pub continuous: BTreeMap<String, f64>,
 }
 
+const GUARD_STATS: [&str; 2] = [
+    "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use",
+    "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+];
+
 #[derive(Default)]
 pub(super) struct Uses {
     pub reports: Vec<FlaskReport>,
@@ -96,6 +101,73 @@ pub(super) struct Uses {
     ambiguous_guard: [bool; 2],
     pub bloodwell: f64,
     pub life_loss: f64,
+}
+
+impl Uses {
+    fn charm_recovery(
+        &self,
+        (index, id): (usize, &str),
+        restore: [f64; 2],
+        from_flask: [f64; 2],
+        effect: f64,
+        gate: &mut CoverageGate,
+    ) -> [f64; 2] {
+        std::array::from_fn(|i| {
+            let base = restore[i] * effect;
+            let pct = from_flask[i];
+            if pct <= 0. {
+                return base;
+            }
+            if let [amount] = self.recovery[1 - i].as_slice() {
+                return base + amount * pct * effect / 100.;
+            }
+            let reason = if self.recovery[1 - i].is_empty() {
+                "missing_flask_source"
+            } else {
+                "ambiguous_flask_base"
+            };
+            gate.unsupported
+                .log(format!("base:{index}:{id}"), CROSS_RECOVERY[i], pct, reason);
+            gate.modeled_slots = gate.modeled_slots.saturating_sub(1);
+            base
+        })
+    }
+
+    fn settle_guard(
+        &mut self,
+        (index, id, resource_idx): (usize, &str, usize),
+        (guard_pct, guard_slots): (f64, usize),
+        recovery: f64,
+        count: usize,
+        (snap, clock): (&StatSnapshot, V),
+        gate: &mut CoverageGate,
+    ) -> Option<f64> {
+        if guard_pct <= 0. {
+            return None;
+        }
+        if count > 1 {
+            if !std::mem::replace(&mut self.ambiguous_guard[resource_idx], true) {
+                gate.unsupported.log(
+                    format!("base:{index}:{id}"),
+                    GUARD_STATS[resource_idx],
+                    guard_pct,
+                    "ambiguous_flask_base",
+                );
+                gate.modeled_slots = gate.modeled_slots.saturating_sub(guard_slots);
+            }
+            return None;
+        }
+        let guard = recovery * guard_pct;
+        if guard <= 0. {
+            return None;
+        }
+        if snap.within(clock, 4.) {
+            self.guard = self.guard.max(guard);
+        } else if !snap.vars.contains_key(&clock) {
+            self.potential_guard = self.potential_guard.max(guard);
+        }
+        Some(guard)
+    }
 }
 
 impl ModView<'_> {
@@ -178,10 +250,28 @@ pub(super) struct Equipped<'a> {
     pub(super) id: &'a str,
     pub(super) slot: SlotKind,
     pub(super) charm: Option<CharmSource>,
-    pub(super) base: FlaskProps,
+    base: FlaskProps,
     quality: u16,
     life_effect: LifeEffect,
     rolls: Rolls,
+}
+
+pub(super) fn settle_all(
+    items: Vec<Equipped<'_>>,
+    p: ModView<'_>,
+    event: Option<CharmEvent>,
+    gate: &mut CoverageGate,
+) -> Uses {
+    let mut resource_counts = [0usize; 2];
+    for item in items.iter().filter(|f| f.slot == SlotKind::Flask) {
+        resource_counts[usize::from(item.base.mana > 0)] += 1;
+    }
+    let mut uses = Uses::default();
+    for item in items {
+        item.settle(p, event, resource_counts, gate, &mut uses);
+    }
+    uses.reports.sort_unstable_by_key(|f| f.base_index);
+    uses
 }
 
 pub(super) fn apply_ambrosia(
@@ -295,7 +385,7 @@ pub(super) fn equipped<'a>(
 }
 
 impl Equipped<'_> {
-    pub(super) fn settle(
+    fn settle(
         self,
         p: ModView<'_>,
         event: Option<CharmEvent>,
@@ -304,9 +394,17 @@ impl Equipped<'_> {
         uses: &mut Uses,
     ) {
         let snap = p.snap;
-        let base = self.base;
-        let r = self.rolls;
-        let charm = self.slot == SlotKind::Charm;
+        let Self {
+            index,
+            id,
+            slot,
+            charm: charm_src,
+            base,
+            quality,
+            life_effect,
+            rolls: r,
+        } = self;
+        let charm = slot == SlotKind::Charm;
         let (tags, low, clock) = if base.life > 0 {
             (
                 T::FLASK | T::LIFE,
@@ -323,7 +421,7 @@ impl Equipped<'_> {
         let tags = if charm { T::CHARM } else { tags };
         let rate = p.mult(K::FlaskRecoveryRate, tags);
         let factor = |pct: f64| (1.0 + pct / 100.0).max(0.0);
-        let quality = factor(f64::from(self.quality));
+        let quality = factor(f64::from(quality));
         // Local and character charge costs are rounded at their own stages.
         let charges = |v: f64| {
             if (1.0..=f64::from(u32::MAX)).contains(&v) {
@@ -339,7 +437,7 @@ impl Equipped<'_> {
         } else {
             charges(f64::from(local) * p.mult(K::ChargesUsed, tags))
         };
-        let blocked = self.life_effect != LifeEffect::Normal;
+        let blocked = life_effect != LifeEffect::Normal;
         let disabled = blocked || charm && p.flag(FlagId::CannotUseCharms, T::NONE);
         let uses_from_full = if disabled {
             0
@@ -385,11 +483,8 @@ impl Equipped<'_> {
                 .into_iter()
                 .all(f64::is_finite)
         {
-            gate.unsupported.log0(
-                format!("base:{}:{}", self.index, self.id),
-                self.id,
-                "invalid_flask_parameters",
-            );
+            gate.unsupported
+                .log0(format!("base:{index}:{id}"), id, "invalid_flask_parameters");
             gate.modeled_slots = gate.modeled_slots.saturating_sub(r.count);
             return;
         }
@@ -409,24 +504,7 @@ impl Equipped<'_> {
             if r.chaos_recoup > 0. {
                 put("chaos_recoup_pct", r.chaos_recoup * effect);
             }
-            for (i, dst) in [&mut life, &mut mana].into_iter().enumerate() {
-                *dst = r.restore[i] * effect;
-                let pct = r.from_flask[i];
-                if pct <= 0. {
-                    continue;
-                }
-                let reason = match uses.recovery[1 - i].as_slice() {
-                    [amount] => {
-                        *dst += amount * pct * effect / 100.;
-                        continue;
-                    }
-                    [] => "missing_flask_source",
-                    _ => "ambiguous_flask_base",
-                };
-                let source = format!("base:{}:{}", self.index, self.id);
-                gate.unsupported.log(source, CROSS_RECOVERY[i], pct, reason);
-                gate.modeled_slots = gate.modeled_slots.saturating_sub(1);
-            }
+            [life, mana] = uses.charm_recovery((index, id), r.restore, r.from_flask, effect, gate);
             for tag in [T::POWER, T::FRENZY] {
                 if r.charge.matches(tag, T::NONE) {
                     p.grant_charges(tag, 1., "per_trigger", &mut put);
@@ -463,31 +541,15 @@ impl Equipped<'_> {
                 put("rage_when_hit", r.rage_on_hit);
             }
             let resource_idx = usize::from(base.mana > 0);
-            if r.guard > 0. && resource_counts[resource_idx] > 1 {
-                if !std::mem::replace(&mut uses.ambiguous_guard[resource_idx], true) {
-                    let stat = if resource_idx == 1 {
-                        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s"
-                    } else {
-                        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use"
-                    };
-                    gate.unsupported.log(
-                        format!("base:{}:{}", self.index, self.id),
-                        stat,
-                        r.guard,
-                        "ambiguous_flask_base",
-                    );
-                    gate.modeled_slots = gate.modeled_slots.saturating_sub(r.guard_slots);
-                }
-            } else {
-                let guard = recovery * r.guard.max(0.);
-                if guard > 0. {
-                    put("guard_4s", guard);
-                    if snap.within(clock, 4.) {
-                        uses.guard = uses.guard.max(guard);
-                    } else if !snap.vars.contains_key(&clock) {
-                        uses.potential_guard = uses.potential_guard.max(guard);
-                    }
-                }
+            if let Some(guard) = uses.settle_guard(
+                (index, id, resource_idx),
+                (r.guard, r.guard_slots),
+                recovery,
+                resource_counts[resource_idx],
+                (snap, clock),
+                gate,
+            ) {
+                put("guard_4s", guard);
             }
             if r.ward > 0. {
                 put("ward_recovered", snap.ward_recovery(life * r.ward / 100.));
@@ -548,15 +610,15 @@ impl Equipped<'_> {
                 }
             }
         }
-        let continuous = if self.life_effect == LifeEffect::Constant {
+        let continuous = if life_effect == LifeEffect::Constant {
             constant::recovery(p, snap, life / seconds, r.transfer, r.ward)
         } else {
             BTreeMap::new()
         };
         uses.reports.push(FlaskReport {
-            base_index: self.index,
-            charm_slot: self.charm.map(|c| c.slot),
-            base_id: self.id.to_owned(),
+            base_index: index,
+            charm_slot: charm_src.map(|c| c.slot),
+            base_id: id.to_owned(),
             max_charges,
             charges_used: if blocked { 0 } else { charges_used },
             uses_from_full,

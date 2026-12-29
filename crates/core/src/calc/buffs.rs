@@ -73,11 +73,12 @@ mod links;
 pub(crate) use debuff::{debuff, debuff_input};
 pub(crate) use links::curse_ground;
 pub(super) mod marks;
+mod named;
 mod remnants;
 
 pub(super) mod spell;
 mod stages;
-pub(super) use stages::inject_actor_buffs;
+pub(super) use named::inject_actor_buffs;
 pub(super) mod warcry;
 use stages::Cycle;
 

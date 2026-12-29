@@ -175,7 +175,8 @@ pub(super) fn evaluate_survival(
     use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
     let buffs = &skills.buffs;
     let mods = &actors.mods;
-    snap.settle_stacks(mods);
+    let has_puppet = super::has_puppet_consumer(build, buffs, super::build_skill_ctx(build, None));
+    snap.settle_stacks(mods, has_puppet);
     let [
         mut body,
         mut helmet,
@@ -601,22 +602,12 @@ pub(super) fn evaluate_survival(
     if missing_ward > 0. && max_ward > 0. {
         snap.conditions.insert(ConditionKey::WhileMissingWard);
     }
-    let mut uses = flasks::Uses::default();
-    let mut resource_counts = [0usize; 2];
-    for item in items.iter().filter(|f| f.slot == SlotKind::Flask) {
-        resource_counts[usize::from(item.base.mana > 0)] += 1;
-    }
-    let v = mods.view(TargetSel::Player, &snap);
-    for item in items {
-        item.settle(
-            v,
-            build.scenario.charm_event,
-            resource_counts,
-            gate,
-            &mut uses,
-        );
-    }
-    uses.reports.sort_unstable_by_key(|f| f.base_index);
+    let uses = flasks::settle_all(
+        items,
+        mods.view(TargetSel::Player, &snap),
+        build.scenario.charm_event,
+        gate,
+    );
     snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
     let v = mods.view(TargetSel::Player, &snap);
     const NON_PHYS: [D; 4] = [D::Fire, D::Cold, D::Lightning, D::Chaos];

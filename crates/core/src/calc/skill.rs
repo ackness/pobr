@@ -636,11 +636,17 @@ impl ModView<'_> {
                 row.insert("destroy_on_kill".into(), 1.);
             }
         }
-        let warcry_explode = self.base(K::WarcryCorpseExplodePct, T::WARCRY).max(0.);
-        if warcry_explode > 0. {
-            row.insert("warcry_corpse_explode_pct".into(), warcry_explode);
+        if ctx.matches(T::WARCRY, T::NONE) {
+            let warcry_explode = self.base(K::WarcryCorpseExplodePct, ctx).max(0.);
+            if warcry_explode > 0. {
+                row.insert("warcry_corpse_explode_pct".into(), warcry_explode);
+            }
         }
-        if ctx.matches(T::SPELL, T::INDIRECT)
+        let active_types = &build.active_skill_types;
+        if !self.snap.inhibited
+            && ctx.matches(T::SPELL, T::INDIRECT)
+            && !crate::resolve::has_ci(active_types, "Persistent")
+            && !crate::resolve::has_ci(active_types, "HasReservation")
             && let Some(interval) = self
                 .entries(K::FreeSelfSpellInterval, ctx)
                 .filter_map(|e| self.entry_value(e))

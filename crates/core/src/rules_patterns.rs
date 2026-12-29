@@ -93,16 +93,17 @@ fn requires_history(id: &str) -> bool {
         || id.contains("_after_spending_") && id.contains("_every_")
         || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
-    // Guiding Palm Fire/Cold Shrines (`T[473]`/`T[475]`) have 0 gain-as-element and periodically cast meteor/freezing nova spells.
+    // Guiding Palm Fire/Cold/Lightning Shrines (`T[473]`/`T[474]`/`T[475]`) have 0 gain-as-element and cast periodic spells.
     // The Bodach (`Mod[4427]`) manifests every `X`s +- 500ms delay to cast random `GSHauntedWendigo*` monster spells.
     let triggered = id.contains("_triggers_")
         || matches!(
             id,
             "has_unique_fire_shrine_effect"
                 | "has_unique_cold_shrine_effect"
+                | "has_unique_lightning_shrine_effect"
                 | "the_wendigo_manifests_every_x_seconds"
-                | "the_wendigo_manifests_+_%_faster_per_enemy_power_in_your_presence"
                 | "the_wendigo_manifests_+%_faster_per_enemy_power_in_your_presence"
+                | "the_wendigo_manifestation_delay_randomisation_ms"
         )
         || id == "support_armour_explosion"
         || id.contains("_create_orb_on_")

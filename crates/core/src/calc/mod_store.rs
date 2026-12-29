@@ -1074,6 +1074,15 @@ impl<'a> ModView<'a> {
             .filter_map(|e| self.entry_value(e))
             .fold(0., f64::max)
     }
+    /// Effective Warcry Power after multipliers and the literal 10-Power minimum flag.
+    pub(in crate::calc) fn warcry_power(self, raw: f64, tags: TagMask) -> f64 {
+        let min = if self.flag(FlagId::WarcryMinimum, tags) {
+            10.
+        } else {
+            0.
+        };
+        (raw * self.mult(ModKey::WarcryPower, tags)).max(min)
+    }
     pub(super) fn reserved_life(
         self,
         build: &BuildSpec,
