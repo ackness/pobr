@@ -35,14 +35,13 @@ impl StatSnapshot {
         mods: &ModStore,
         types: &[String],
         resolved: &ResolvedBuild,
+        skill_use: &mut BTreeMap<String, f64>,
     ) {
-        if mods
-            .view(TargetSel::Player, self)
-            .flag(F::CannotConsumeCharges, T::NONE)
-        {
+        let p = mods.view(TargetSel::Player, self);
+        if p.flag(F::CannotConsumeCharges, T::NONE) {
             return;
         }
-        let count = self.var(V::FrenzyCharges).floor();
+        let (count, double, left) = p.charge_use(T::FRENZY);
         if count >= 1.
             && crate::resolve::has_ci(types, "SkillConsumesFrenzyChargesOnUse")
             && resolved
@@ -53,6 +52,12 @@ impl StatSnapshot {
             self.vars.insert(V::FrenzyChargesOnUse, count);
             self.vars.insert(V::SecondsSinceFrenzyChargeConsumed, 0.);
             self.conditions.insert(C::ConsumedFrenzyChargeRecently);
+            if resolved.action.map_or(T::NONE, super::Action::charges) == T::NONE {
+                self.frenzy_double = double;
+                if left > 0. || double > 0. {
+                    skill_use.insert("expected_charges_left".into(), left);
+                }
+            }
         }
         if self.var(V::PowerCharges) >= 1.
             && matches!(resolved.action, Some(super::Action::Power(_)))

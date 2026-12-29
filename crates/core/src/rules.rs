@@ -718,6 +718,7 @@ pub enum StatRef {
     ArchonEffect,
     StolenSightEffect,
     TargetsPierced,
+    EmptyCharmSlots,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1095,6 +1096,7 @@ pub enum ModKey {
     FlaskChargeOnKillChance,
     CharmUtility,
     CharmRecovery,
+    MinionReviveRecovery,
     CharmSpiritDuration,
     GroundIgniteLifePct,
     GuardPool,
@@ -1262,6 +1264,7 @@ pub enum ModKey {
     LocalWeaponCritMult,
     LocalWeaponAccuracy,
     LocalBleedChance,
+    LocalWeaponRallyPct,
     // Boolean flags (all executed)
     Flag(FlagId),
     /// Recognized combat stat whose mechanic is not yet executed in `calc/` (always fails closed).
@@ -1355,6 +1358,9 @@ impl ModKey {
             TargetSel::Minion if self == Self::AilmentChance => {
                 req.matches(TagMask::POISON, TagMask::NONE)
             }
+            TargetSel::Minion if self == Self::RecoveryRate => {
+                req.matches(TagMask::LIFE, TagMask::NONE)
+            }
             TargetSel::Minion if self == Self::Flag(FlagId::CannotBuild) => {
                 use TagMask as T;
                 [
@@ -1377,6 +1383,9 @@ impl ModKey {
                     | Self::Life
                     | Self::LifeRegen
                     | Self::LifeRegenPct
+                    | Self::Armour
+                    | Self::Evasion
+                    | Self::SkillDuration
                     | Self::Strength
                     | Self::CritChance
                     | Self::CritMult
@@ -1497,6 +1506,7 @@ pub enum PluginId {
     ShieldWall,
     RaiseShield,
     Wave,
+    Ambrosia,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

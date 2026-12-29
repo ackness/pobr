@@ -30,6 +30,16 @@ pub(in crate::calc) fn bind_use(
         }
         return true;
     }
+    if id == "charms_%_chance_to_not_consume_charges" && value >= 0. {
+        let mut used = false;
+        for charm in items.iter_mut().filter(|f| f.slot == SlotKind::Charm) {
+            if charm.rolls.retain + value < 100. {
+                charm.rolls.retain += value;
+                used = true;
+            }
+        }
+        return used;
+    }
     if !id.contains("flask") || value < 0. {
         return false;
     }
@@ -47,6 +57,9 @@ pub(in crate::calc) fn bind_use(
             ("life_recovery_from_flasks_also_recovers_mana_%", "life")
             | ("mana_recovery_from_flasks_also_recovers_life_%", "mana") => r.transfer += value,
             ("life_recovery_from_flasks_also_recovers_ward_%", "life") => r.ward += value,
+            ("life_recovery_from_flasks_applies_to_companions", "life") if value == 1. => {
+                r.companion_life = true
+            }
             ("rage_gained_on_life_flask_use", "life") => r.rage += value,
             ("gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength", "life") => {
                 r.rage_on_expiry += value
@@ -147,6 +160,18 @@ impl Equipped<'_> {
             "local_charges_added_+%" => r.gain += v,
             "local_flask_gain_X_charges_every_minute" if v >= 0.0 => r.generated += v,
             "local_charm_duration_+%" if charm => r.duration += v,
+            "local_flask_duration_+%" if !charm => r.duration += v,
+            "local_flask_damage_taken_goes_to_life_over_4_seconds_%_during_effect"
+                if !charm && v > 0. =>
+            {
+                r.life_recoup += v
+            }
+            "local_flask_gain_x_rage_when_hit_during_effect" if !charm && v > 0. => {
+                r.rage_on_hit += v
+            }
+            "local_flask_no_inherent_rage_loss_during_effect" if !charm && v == 1. => {
+                r.on_use.insert("no_inherent_rage_loss".into(), 1.);
+            }
             "local_flask_amount_to_recover_+%" if !charm => r.recovery += v,
             "local_flask_recovery_speed_+%" if !charm => r.rate += v,
             "local_flask_recovery_amount_%_to_recover_instantly" if !charm => r.instant += v,

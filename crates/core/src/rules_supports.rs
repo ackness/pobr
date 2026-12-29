@@ -447,6 +447,16 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             duration(K::AilmentDuration, TM::DAMAGING_AILMENT, TM::NONE),
         ],
     )?;
+    reg.register_multi(
+        vec![
+            "consume_%_of_maximum_mana_flask_charges_on_skill_use".into(),
+            "gain_%_damage_as_lighting_per_mana_flask_charge_consumed".into(),
+        ],
+        vec![crate::EffectOp::Plugin {
+            id: crate::PluginId::Ambrosia,
+            stage: crate::StageId::PostPools,
+        }],
+    )?;
     #[rustfmt::skip]
     let flags = [
         ("support_pin_physical_damage_can_pin", F::Contributes, TM::PHYS | TM::PIN),

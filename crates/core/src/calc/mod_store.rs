@@ -56,6 +56,7 @@ pub(crate) struct StatSnapshot {
     pub shield_evasion: f64,
     pub focus_es: f64,
     pub boots_gloves_helmet_req_str: f64,
+    pub empty_charm_slots: f64,
     pub indomitable_will: bool,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
@@ -73,6 +74,7 @@ pub(crate) struct StatSnapshot {
     pub rod: f64,
     pub pinnacle: f64,
     pub tempest: f64,
+    pub ambrosia: f64,
     pub global_exposure: bool,
     pub elemental_archon: bool,
     pub archon_effect: f64,
@@ -89,6 +91,7 @@ pub(crate) struct StatSnapshot {
     pub gain_all_as: [f64; 5],
     pub barrage_repeats: f64,
     pub ancestral_bonus: f64,
+    pub frenzy_double: f64,
 }
 
 // A recent event proves a longer window. An explicit clock takes precedence.
@@ -164,6 +167,27 @@ impl StatSnapshot {
             .base_pool_level
             .map_or(0., |base| level - f64::from(base));
         let (max_life, max_mana) = BuildSpec::grow_pools(build.base_life, build.base_mana, delta);
+        let charm_slots: f64 = build
+            .packets
+            .iter()
+            .filter(|p| !p.instance_id.is_squire())
+            .flat_map(|p| {
+                let belt = p.domain.slot() == SlotKind::Jewellery;
+                p.slots
+                    .iter()
+                    .filter_map(move |s| match s.stat_id.as_str() {
+                        "num_charm_slots" => Some(s.value),
+                        "local_charm_slots" if belt => Some(s.value),
+                        _ => None,
+                    })
+            })
+            .sum::<f64>()
+            .clamp(0., 6.);
+        let equipped_charms = build
+            .equipped_bases
+            .iter()
+            .filter(|(slot, _)| *slot == SlotKind::Charm)
+            .count() as f64;
         let mut snap = Self {
             constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
@@ -181,6 +205,7 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
+            empty_charm_slots: (charm_slots - equipped_charms).max(0.),
             dual_wielding: build.weapons.len() >= 2,
             conditions,
             vars: build.scenario.vars.clone(),
@@ -257,6 +282,7 @@ impl StatSnapshot {
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
             S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
+            S::EmptyCharmSlots => self.empty_charm_slots,
         }
     }
 
@@ -719,16 +745,34 @@ impl<'a> ModView<'a> {
         Self { target, ..self }
     }
 
-    fn entry_value(self, e: &ModEntry) -> Option<f64> {
-        eval_with_links(
+    pub(crate) fn entry_value(self, e: &ModEntry) -> Option<f64> {
+        let mut v = eval_with_links(
             e.val,
             &e.tags,
             self.snap,
             self.local.unwrap_or(self.store).connected,
-        )
+        )?;
+        if e.skill_only
+            && self.snap.frenzy_double > 0.
+            && e.tags.iter().any(|t| {
+                matches!(
+                    t,
+                    ModTag::PerVar {
+                        var: ScenarioVar::FrenzyChargesOnUse,
+                        ..
+                    } | ModTag::VarThresh {
+                        var: ScenarioVar::FrenzyChargesOnUse,
+                        ..
+                    }
+                )
+            })
+        {
+            v *= 1. + self.snap.frenzy_double;
+        }
+        Some(v)
     }
 
-    fn receives_presence(self) -> bool {
+    pub(crate) fn receives_presence(self) -> bool {
         self.target == TargetSel::Minion && self.snap.has_cond(ConditionKey::HasAllyInPresence)
     }
 
@@ -798,7 +842,7 @@ impl<'a> ModView<'a> {
             table.get_or_insert_default().gain_all_as[crate::DamageType::Chaos.idx()] += chaos;
         }
         let storm = if self.target == TargetSel::Player && self.local.is_none() {
-            self.snap.tempest
+            self.snap.tempest + self.snap.ambrosia
         } else {
             0.
         };

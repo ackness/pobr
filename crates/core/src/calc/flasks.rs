@@ -147,6 +147,9 @@ struct Rolls {
     low_bonus: f64,
     removed: f64,
     minion: f64,
+    companion_life: bool,
+    life_recoup: f64,
+    rage_on_hit: f64,
     rage: f64,
     charge: T,
     restore: [f64; 2],
@@ -302,7 +305,7 @@ impl Equipped<'_> {
         let local_time = if charm {
             time * quality * factor(r.duration)
         } else {
-            time / factor(r.rate)
+            time * factor(r.duration) / factor(r.rate)
         };
         let duration = p.mult(K::ItemDuration, tags);
         let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
@@ -391,11 +394,26 @@ impl Equipped<'_> {
             if r.rage_on_expiry > 0. && snap.strength >= 200. {
                 put("rage_on_expiry", room.min(r.rage_on_expiry));
             }
+            if r.retain > 0. {
+                put(
+                    "expected_uses_from_full",
+                    f64::from(uses_from_full) / (1. - r.retain / 100.),
+                );
+            }
         }
         if !charm && usable {
             let recovery = (life + mana) / 100.;
             if r.minion > 0. {
                 put("minion_life", recovery * r.minion);
+            }
+            if r.companion_life && life > 0. {
+                put("companion_life", life);
+            }
+            if r.life_recoup > 0. {
+                put("life_recoup_pct", r.life_recoup);
+            }
+            if r.rage_on_hit > 0. {
+                put("rage_when_hit", r.rage_on_hit);
             }
             let guard = recovery * r.guard.max(0.);
             if guard > 0. {
@@ -443,12 +461,6 @@ impl Equipped<'_> {
                 put(
                     "charges_per_corpse",
                     (r.charges_per_corpse * gain).clamp(0., f64::from(max_charges)),
-                );
-            }
-            if r.retain > 0. {
-                put(
-                    "expected_uses_from_full",
-                    f64::from(uses_from_full) / (1. - r.retain / 100.),
                 );
             }
             let (other, removed) = if base.mana > 0 {

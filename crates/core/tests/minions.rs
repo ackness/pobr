@@ -1128,3 +1128,200 @@ Implicits: 0
     approx(full[&MaxLife], after[&MaxLife]);
     approx(full[&MaxMana], after[&MaxMana]);
 }
+
+#[test]
+fn track1c_minions_allies_and_presence_mechanics() {
+    use pobr_core::MetricId::*;
+    use pobr_core::{
+        ConditionKey, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
+        WeaponSpec,
+    };
+    const FORSAKEN_SON: &str = "Metadata/Monsters/Act2/ForsakenSon";
+    let pack = load_pack();
+
+    // 1. Local weapon Rally Aura: each hand contributes its own settled weapon damage.
+    let mut rally = BuildSpec {
+        weapons: vec![
+            WeaponSpec {
+                slot: SlotKind::WeaponMain,
+                base_phys_min: 200.,
+                base_phys_max: 200.,
+                base_aps: 1.,
+                ..Default::default()
+            },
+            WeaponSpec {
+                slot: SlotKind::WeaponOff,
+                base_phys_min: 100.,
+                base_phys_max: 100.,
+                base_aps: 1.,
+                ..Default::default()
+            },
+        ],
+        minion: Some(explicit_minion(100., 1.)),
+        ..Default::default()
+    };
+    rally.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("mh_rally".into()),
+        domain: SourceDomain::Item {
+            slot: SlotKind::WeaponMain,
+            is_local_section: true,
+        },
+        slots: vec![StatSlot {
+            stat_id: "local_aura_grant_%_base_attack_damage_to_nearby_allies".into(),
+            value: 12.,
+            is_local: true,
+        }],
+        provenance: Provenance::default(),
+    });
+    rally.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("oh_rally".into()),
+        domain: SourceDomain::Item {
+            slot: SlotKind::WeaponOff,
+            is_local_section: true,
+        },
+        slots: vec![StatSlot {
+            stat_id: "local_aura_grant_%_base_attack_damage_to_nearby_allies".into(),
+            value: 10.,
+            is_local: true,
+        }],
+        provenance: Provenance::default(),
+    });
+    let near = checked(eval_pack(
+        &pack,
+        common::with_condition(&rally, ConditionKey::HasAllyInPresence, true),
+        &[MinionAvgHit],
+    ));
+    // 100 base + 12% of 200 (24) + 10% of 100 (10) = 134.
+    approx(near.metrics[&MinionAvgHit], 134.);
+    // Ineligible: local weapon rally aura on a non-weapon fails closed.
+    let bad_rally = passive_build(
+        "bad_rally",
+        &[(
+            "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+            12.,
+        )],
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, bad_rally, &[MaxLife]),
+        "unexecuted_mod_key",
+        "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+    );
+
+    // 2. Companion presence resist, minion life recovery rate, and ally armour/evasion sharing.
+    let mut comp = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 1000.,
+            base_armour: 50.,
+            base_evasion: 40.,
+            base_elem_resist: 30.,
+            skill_types: vec!["Companion".into(), "Attack".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    common::equip_armour(
+        &mut comp,
+        SlotKind::Armour,
+        "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1",
+        [400., 200., 0., 0.],
+    );
+    comp.skip_base_implicits = true;
+    add_passives(
+        &mut comp,
+        "comp_stats",
+        &[
+            ("companions_in_presence_base_resist_all_elements_%", -20.),
+            ("minion_life_regeneration_rate_per_minute_%", 600.),
+            ("minion_life_recovery_rate_+%", -10.),
+            (
+                "allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items",
+                25.,
+            ),
+        ],
+    );
+    let far_r = checked(eval_pack(
+        &pack,
+        comp.clone(),
+        &[MinionElemResist, MinionLifeRegen],
+    ));
+    approx(far_r.metrics[&MinionElemResist], 30.);
+    // 10% of 1000 = 100 * 0.90 = 90.
+    approx(far_r.metrics[&MinionLifeRegen], 90.);
+    approx(far_r.skill_use["minion_armour"], 50.);
+    approx(far_r.skill_use["minion_evasion"], 40.);
+    let near_r = checked(eval_pack(
+        &pack,
+        common::with_condition(&comp, ConditionKey::CompanionInPresence, true),
+        &[MinionElemResist, MinionLifeRegen],
+    ));
+    approx(near_r.metrics[&MinionElemResist], 10.);
+    // 50 + 25% of 400 = 150; 40 + 25% of 200 = 90.
+    approx(near_r.skill_use["minion_armour"], 150.);
+    approx(near_r.skill_use["minion_evasion"], 90.);
+
+    // 3. Last Gasp, Meat Shield damage taken, and life recovery on minion revive.
+    let mut spectre = monster_with_skill(FORSAKEN_SON, 20, 1, "SummonSpectrePlayer");
+    spectre.base_life = 1000.;
+    link_main_support(&mut spectre, "SupportLastGaspPlayer");
+    link_main_support(&mut spectre, "SupportMeatShieldPlayerTwo");
+    add_stat(
+        &mut spectre,
+        "revive",
+        "you_gain_%_life_when_one_of_your_minions_is_revived",
+        2.,
+    );
+    let sr = checked(eval_pack(&pack, spectre, &[MaxLife, MinionDps]));
+    approx(sr.skill_use["minion_death_delay_seconds"], 4.);
+    approx(sr.skill_use["minion_first_revive"], 12.);
+    approx(sr.skill_use["minion_damage_taken_mult"], 60.);
+    approx(sr.skill_use["life_on_minion_revive"], 20.);
+    // Ineligible: revive life recovery without a reviving minion fails closed.
+    let no_revive = passive_build(
+        "no_rev",
+        &[("you_gain_%_life_when_one_of_your_minions_is_revived", 2.)],
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, no_revive, &[MaxLife]),
+        "unexecuted_mod_key",
+        "you_gain_%_life_when_one_of_your_minions_is_revived",
+    );
+
+    // 4. Wardbound Minions: base_minion_duration_+% and Feeding Frenzy II damage taken.
+    let mut wardbound = BuildSpec {
+        skill_level: Some(level_20("WardboundMinionsPlayer")),
+        base_ward: 100.,
+        minion: Some(explicit_minion(100., 1.)),
+        ..Default::default()
+    };
+    link_main_support(&mut wardbound, "SupportFeedingFrenzyPlayerTwo");
+    add_stat(&mut wardbound, "dur", "base_minion_duration_+%", 20.);
+    let wr = checked(eval_pack(&pack, wardbound, &[MinionDps]));
+    // 15s base * 1.20 = 18s; Feeding Frenzy II = +30% more damage taken -> 130%.
+    approx(wr.skill_use["minion_duration_seconds"], 18.);
+    approx(wr.skill_use["minion_damage_taken_mult"], 130.);
+
+    // 5. Trusted Kinship (`keystone_2_companions`): 30% more companion efficiency, 20% less non-companion.
+    let mut kinship = BuildSpec {
+        skill_level: Some(level_20("WolfPackPlayer")),
+        active_buffs: vec![level_20("HeraldOfAshPlayer")],
+        ..Default::default()
+    };
+    let base_k = checked(eval_pack(&pack, kinship.clone(), &[ReservationEfficiency]));
+    approx(base_k.metrics[&ReservationEfficiency], 100.);
+    add_stat(&mut kinship, "kin", "keystone_2_companions", 1.);
+    let with_k = checked(eval_pack(&pack, kinship.clone(), &[ReservationEfficiency]));
+    approx(with_k.metrics[&ReservationEfficiency], 130.);
+    kinship.skill_level = Some(level_20("HeraldOfAshPlayer"));
+    let non_comp = checked(eval_pack(&pack, kinship, &[ReservationEfficiency]));
+    approx(non_comp.metrics[&ReservationEfficiency], 80.);
+
+    // 6. Deferred multi-actor / timeline stats classify honestly as complex_mechanic.
+    for stat in [
+        "keystone_emergency_aid",
+        "totems_cannot_die_if_summoned_recently",
+        "allies_in_your_presence_share_charges_with_you",
+    ] {
+        let b = passive_build("deferred", &[(stat, 1.)]);
+        assert_rejected_stat(&eval_pack(&pack, b, &[MaxLife]), "complex_mechanic", stat);
+    }
+}

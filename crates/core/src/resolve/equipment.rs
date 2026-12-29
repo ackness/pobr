@@ -337,10 +337,34 @@ impl ResolveCtx<'_> {
         }
     }
 
+    pub(super) fn resolve_hand_wraps(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        if super::packet_sum(&self.out.packets, "ascendancy_hand_wraps") != 1. {
+            return;
+        }
+        // Way of the Stonefist transforms equipped gloves to Fists of Stone with transformed
+        // explicits. Only resolve when no untransformed gloves are equipped.
+        let ok = gear
+            .iter()
+            .filter(|(_, b)| b.id.contains("/Gloves/"))
+            .all(|(_, b)| b.id.contains("FourGlovesDexIntAscendancy"));
+        if ok {
+            super::strip_stat_sum(&mut self.out.packets, "ascendancy_hand_wraps");
+            self.out.resolved_slots += 1;
+        }
+    }
+
     pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
         let out = &mut self.out;
+        let uses_bgh_req_str = super::packet_sum(
+            &out.packets,
+            "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+        ) > 0.;
         let mut overrides = std::mem::take(&mut out.item_armour_overrides);
         for &(slot, base) in gear {
+            let is_bgh = slot == S::Armour
+                && (base.id.contains("/Boots/")
+                    || base.id.contains("/Gloves/")
+                    || base.id.contains("/Helmets/"));
             let a = base.armour.unwrap_or_default();
             let mut shown = [0.; 5];
             let mut quality = 0.;
@@ -361,6 +385,7 @@ impl ResolveCtx<'_> {
             let mut flat = [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from);
             let mut inc = [0.; 5];
             let mut share = 0.;
+            let mut req_str_inc = 0.;
             let kind = mod_slot(base, slot);
             let unique = gear.iter().filter(|(s, b)| mod_slot(b, *s) == kind).count() == 1;
             out.packets.retain_mut(|p| {
@@ -374,6 +399,18 @@ impl ResolveCtx<'_> {
                     return true;
                 }
                 p.slots.retain(|s| {
+                    if s.stat_id == "local_strength_requirement_+%" && s.value.is_finite() {
+                        req_str_inc += s.value;
+                        out.resolved_slots += 1;
+                        return false;
+                    }
+                    if s.stat_id == "local_requirements_%_to_convert_to_strength"
+                        && s.value.is_finite()
+                        && (!is_bgh || !uses_bgh_req_str)
+                    {
+                        out.resolved_slots += 1;
+                        return false;
+                    }
                     if s.stat_id == "local_%_of_item_armour_granted_to_allies_in_presence"
                         && base.armour.is_some()
                         && s.value.is_finite()
@@ -403,6 +440,10 @@ impl ResolveCtx<'_> {
                 });
                 !p.slots.is_empty()
             });
+            if is_bgh && base.req_str > 0 {
+                out.boots_gloves_helmet_req_str +=
+                    (f64::from(base.req_str) * (1. + req_str_inc / 100.).max(0.)).floor();
+            }
             for (i, d) in flat.iter_mut().enumerate() {
                 let more = if i == 3 || base.armour.is_none() {
                     1.
@@ -540,6 +581,16 @@ pub(crate) fn scalable(pack: &GamePack, id: &str) -> bool {
 }
 
 pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, preview: bool) {
+    scale_item_filtered(pack, packet, pct, preview, false);
+}
+
+fn scale_item_filtered(
+    pack: &GamePack,
+    packet: &mut SourcePacket,
+    pct: f64,
+    preview: bool,
+    skip_local_defences: bool,
+) {
     if pct == 0. {
         return;
     }
@@ -547,6 +598,9 @@ pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, p
         packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
     }
     for s in &mut packet.slots {
+        if skip_local_defences && channels(&s.stat_id).is_some() {
+            continue;
+        }
         if scalable(pack, &s.stat_id) {
             let v = s.value * (100. + pct).max(0.) / 100.;
             s.value = if s.value.fract() == 0. { v.trunc() } else { v };
@@ -556,7 +610,7 @@ pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, p
 
 pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool) {
     reflect_ring(build, preview);
-    let (mut rings, mut amulet, mut quiver, mut archery) = ([0.; 3], 0., 0., false);
+    let (mut rings, mut amulet, mut quiver, mut focus, mut archery) = ([0.; 3], 0., 0., 0., false);
     let mut effect = |stat: &str, v: f64| {
         match stat {
             "equipped_ring1_effect_of_bonuses_+%" => rings[0] += v,
@@ -569,6 +623,7 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
             }
             "keystone_arcane_archery" if v == 1. => archery = true,
             "quiver_mod_effect_+%" => quiver += v,
+            "focus_mod_effect_+%" => focus += v,
             _ => return false,
         }
         true
@@ -596,7 +651,7 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
         });
         !p.slots.is_empty()
     });
-    if rings == [0.; 3] && amulet == 0. && quiver == 0. && !archery {
+    if rings == [0.; 3] && amulet == 0. && quiver == 0. && focus == 0. && !archery {
         return;
     }
     let off_quiver = quiver != 0.
@@ -604,11 +659,19 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
             .equipped_bases
             .iter()
             .any(|(s, id)| *s == S::WeaponOff && id.contains("/Quivers/"));
+    let off_focus = focus != 0.
+        && build
+            .equipped_bases
+            .iter()
+            .any(|(s, id)| *s == S::WeaponOff && (id.contains("/Foci/") || id.contains("/Focii/")));
     for p in &mut build.packets {
         if p.instance_id.is_squire() {
             continue;
         }
         let item = &p.provenance;
+        let is_focus = item.entity_id.contains("/Foci/")
+            || item.entity_id.contains("/Focii/")
+            || (off_focus && p.domain.slot() == S::WeaponOff && item.entity_id.is_empty());
         let pct = match p.domain.slot() {
             S::Jewellery if item.ring.is_some() || item.entity_id.contains("/Rings/") => {
                 rings[2]
@@ -621,9 +684,10 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
             S::Jewellery if item.entity_id.contains("/Amulets/") => amulet,
             S::Quiver => quiver,
             S::WeaponOff if off_quiver => quiver,
+            S::Armour | S::WeaponOff if is_focus => focus,
             S::WeaponMain | S::WeaponOff if archery && item.entity_id.contains("/Wands/") => -50.,
             _ => continue,
         };
-        scale_item(pack, p, pct, preview);
+        scale_item_filtered(pack, p, pct, preview, is_focus);
     }
 }

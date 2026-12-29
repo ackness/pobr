@@ -1629,14 +1629,6 @@ impl<'a> ResolveCtx<'a> {
             if base.armour.is_some() || slot.is_weapon() {
                 gear.push((slot, base));
             }
-            if base.req_str > 0
-                && slot == SlotKind::Armour
-                && (base.id.contains("/Boots/")
-                    || base.id.contains("/Gloves/")
-                    || base.id.contains("/Helmets/"))
-            {
-                self.out.boots_gloves_helmet_req_str += f64::from(base.req_str);
-            }
             if let Some(wp) = base.weapon
                 && slot.is_weapon()
             {
@@ -1707,6 +1699,7 @@ impl<'a> ResolveCtx<'a> {
         crate::augments::apply(self.out, pack, self.unsup);
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
+        self.resolve_hand_wraps(&gear);
         if !self.out.equipped_bases.is_empty() {
             self.resolve_sceptres(&gear);
             self.resolve_defences(&gear);
@@ -2650,8 +2643,8 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
-        // Consume banner modifiers even when no banner is active.
-        let [gen_b, def_b, war_b, dread_b, banner_res_all] = strip_stat_sums(
+        // Consume banner and curse effect modifiers even when no banner/curse buff is active.
+        let [gen_b, def_b, war_b, dread_b, banner_res_all, curse_effect] = strip_stat_sums(
             &mut self.out.packets,
             [
                 "banner_aura_effect_+%",
@@ -2659,6 +2652,7 @@ impl<'a> ResolveCtx<'a> {
                 "war_banner_aura_effect_+%",
                 "dread_banner_aura_effect_+%",
                 "base_banner_resist_all_elements_%_to_apply",
+                "curse_effect_+%",
             ],
         );
         let mut buffs = Vec::new();
@@ -2704,12 +2698,11 @@ impl<'a> ResolveCtx<'a> {
             0.0
         };
         let (curse_effect, curse_limit) = if has_any("AppliesCurse") {
-            let ce = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
             let limit = curse_limit(
                 packet_sum(&self.out.packets, "number_of_additional_curses_allowed"),
                 packet_sum(&self.out.packets, "keystone_hex_master") > 0.,
             );
-            (ce, limit)
+            (curse_effect, limit)
         } else {
             (0.0, 1)
         };
