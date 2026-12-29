@@ -6961,6 +6961,7 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         trigger_group: None,
         skill_quality: 0,
         skill_corrupted: false,
+        skill_detached_from_meta: false,
         skill_set_index: 0,
         linked_supports: vec![
             "SupportArcaneSurgePlayer".into(),
@@ -7022,6 +7023,7 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         trigger_group: None,
         skill_quality: 0,
         skill_corrupted: false,
+        skill_detached_from_meta: false,
         skill_set_index: 0,
         linked_supports: vec!["SupportAncestralAidPlayer".into()],
         linked_support_levels: vec![],
@@ -7188,6 +7190,7 @@ fn remove_linked_support_and_set_skill_group_clear_pack_minion_last_support() {
             trigger_group: None,
             skill_quality: 0,
             skill_corrupted: false,
+            skill_detached_from_meta: false,
             skill_set_index: 0,
             linked_supports: vec![],
             linked_support_levels: vec![],
@@ -7233,4 +7236,410 @@ fn remove_linked_support_and_set_skill_group_clear_pack_minion_last_support() {
         r_zero.metrics[&MinionMaxLife],
     );
     approx(r_step2.metrics[&MinionDps], r_zero.metrics[&MinionDps]);
+}
+
+#[test]
+fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates_standalone_curses()
+{
+    let imp = imports();
+    let xml_main = |class: &str, main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="{class}" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+    let set_group = |skill_id: &str,
+                     level: u16,
+                     quality: u16,
+                     supports: &[&str],
+                     actives: &[&str],
+                     active_minion: Option<(&str, u16, u8)>,
+                     detached: bool| BuildPatch::SetSkillGroup {
+        skill_level: (skill_id.into(), level),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: quality,
+        skill_corrupted: false,
+        skill_detached_from_meta: detached,
+        skill_set_index: 0,
+        linked_supports: supports.iter().map(|&s| s.into()).collect(),
+        linked_support_levels: vec![],
+        linked_group_actives: actives.iter().map(|&s| s.into()).collect(),
+        active_minion: active_minion.map(|(id, lv, idx)| (id.into(), lv, idx)),
+        has_squire: false,
+    };
+
+    // 1a. `projects_buff() == false` secondary-effect skill (`WolfPouncePlayer` + `SupportMarkForDeathPlayer`):
+    //     `eval_batch([SetSkillGroup(WolfPouncePlayer)])` from `WolfShredPlayer` matches XML `mainSocketGroup=2`.
+    let shred = gem_xml("WolfShredPlayer", 20);
+    let pounce = gem_xml("WolfPouncePlayer", 20) + &gem_xml("SupportMarkForDeathPlayer", 1);
+    let prep_pounce = |main_group: usize| {
+        let mut b = imp.build(&xml_main("Druid", main_group, &[(1, &shred), (1, &pounce)]));
+        b.weapons = vec![main_hand(100., 1.5, 5.)];
+        b.scenario.apply_crit_average = false;
+        b.scenario.active_mark = Some("WolfPounceMarkPlayer".into());
+        set_var(&mut b, ScenarioVar::MarkedTargetEnemies, 8.);
+        b
+    };
+    let r_pounce_xml = imp.eval(prep_pounce(2), &[MainHandAvgHit, ArmourBreakAmount]);
+    approx(r_pounce_xml.metrics[&ArmourBreakAmount], 130.);
+    let sess_shred = imp.session(prep_pounce(1));
+    let patch_pounce = set_group(
+        "WolfPouncePlayer",
+        20,
+        0,
+        &["SupportMarkForDeathPlayer"],
+        &[],
+        None,
+        false,
+    );
+    let batch_pounce = sess_shred
+        .eval_batch(
+            &[vec![patch_pounce.clone()]],
+            &[MainHandAvgHit, ArmourBreakAmount],
+        )
+        .unwrap();
+    approx(
+        batch_pounce.metric(0, 0),
+        r_pounce_xml.metrics[&MainHandAvgHit],
+    );
+    approx(
+        batch_pounce.metric(0, 1),
+        r_pounce_xml.metrics[&ArmourBreakAmount],
+    );
+    assert_eq!(
+        batch_pounce.unsupported_counts,
+        [r_pounce_xml.coverage_gate.issue_count()]
+    );
+    let r_pounce_patch =
+        sess_shred.eval_patched(&[patch_pounce], &[MainHandAvgHit, ArmourBreakAmount]);
+    approx(r_pounce_patch.metrics[&ArmourBreakAmount], 130.);
+    assert_eq!(r_pounce_patch.buff_stats, r_pounce_xml.buff_stats);
+    assert_eq!(r_pounce_patch.coverage_gate, r_pounce_xml.coverage_gate);
+
+    // 1b. `projects_buff() == false` self-cast curse (`DespairPlayer` + `SupportRitualisticCursePlayer`):
+    //     `eval_batch` / `eval_patched` with `SetSkillGroup(DespairPlayer)` must keep its buff supports.
+    let arc = gem_xml("ArcPlayer", 20);
+    let despair = gem_xml("DespairPlayer", 20) + &gem_xml("SupportRitualisticCursePlayer", 1);
+    let b_arc_despair = imp.build(&xml_main("Witch", 1, &[(1, &arc), (1, &despair)]));
+    let sess_arc = imp.session(b_arc_despair);
+    let r_arc_base = checked(sess_arc.eval(&[CombinedDps]));
+    assert!(r_arc_base.buff_stats["DespairPlayer"]["area_mult"] > 100.);
+    assert!(r_arc_base.buff_stats["DespairPlayer"]["curse_delay_mult"] > 100.);
+    let patch_despair = set_group(
+        "DespairPlayer",
+        20,
+        0,
+        &["SupportRitualisticCursePlayer"],
+        &[],
+        None,
+        false,
+    );
+    let batch_despair = sess_arc
+        .eval_batch(&[vec![patch_despair.clone()]], &[CombinedDps])
+        .unwrap();
+    let r_despair_patch = sess_arc.eval_patched(&[patch_despair], &[CombinedDps]);
+    approx(
+        batch_despair.metric(0, 0),
+        r_despair_patch.metrics[&CombinedDps],
+    );
+    assert_eq!(
+        r_despair_patch.buff_stats["DespairPlayer"],
+        r_arc_base.buff_stats["DespairPlayer"]
+    );
+
+    // 1c. Stateful `Session`: `SetSkillGroup` on `projects_buff()` writes normalized supports back
+    //     into `active_buff_supports` (surviving later switches) and explicit empty clears them.
+    let wind = gem_xml("WindDancerPlayer", 20);
+    let mut b_stateful = imp.build(&xml_main("Witch", 1, &[(1, &arc), (1, &wind)]));
+    b_stateful.class_name.clear();
+    b_stateful.base_life = 1000.;
+    let mut sess_stateful = imp.session(b_stateful);
+    sess_stateful.apply_patch(&set_group(
+        "WindDancerPlayer",
+        20,
+        0,
+        &["SupportVitalityPlayerTwo"],
+        &[],
+        None,
+        false,
+    ));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    sess_stateful.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    sess_stateful.apply_patch(&set_group("WindDancerPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        0.,
+    );
+    sess_stateful.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        0.,
+    );
+
+    // Also verify `WolfPackPlayer` (pack minion `projects_buff() == true`) preserves and clears cleanly.
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+    let wolf_pack = format!(
+        r#"<Gem skillId="WolfPackPlayer" level="20" skillMinion="{WOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let mut sess_wolf =
+        imp.session(imp.build(&xml_main("Witch", 1, &[(1, &arc), (1, &wolf_pack)])));
+    let base_wolf_life =
+        checked(sess_wolf.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
+    sess_wolf.apply_patch(&set_group(
+        "WolfPackPlayer",
+        20,
+        0,
+        &["SupportMinionMasteryPlayer"],
+        &[],
+        Some((WOLF_COMPANION, 20, 1)),
+        false,
+    ));
+    sess_wolf.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    let boosted_wolf_life =
+        checked(sess_wolf.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
+    assert!(
+        boosted_wolf_life > base_wolf_life + 100.,
+        "WolfPackPlayer buff support must survive switching to Arc: base={base_wolf_life} boosted={boosted_wolf_life}"
+    );
+    sess_wolf.apply_patch(&set_group(
+        "WolfPackPlayer",
+        20,
+        0,
+        &[],
+        &[],
+        Some((WOLF_COMPANION, 20, 1)),
+        false,
+    ));
+    approx(
+        checked(sess_wolf.eval(&[MinionMaxLife])).metrics[&MinionMaxLife],
+        base_wolf_life,
+    );
+
+    // 2. `EvalReport.linked_supports` always serializes Core-normalized active-group supports
+    //    (captured before `projects_buff` drains them, and emitting `[]` when empty).
+    let wolf_curse = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let mut b_wc = imp.build(&xml_main("Witch", 1, &[(1, &wolf_curse)]));
+    b_wc.linked_supports = vec![
+        "SupportMeatShieldPlayerTwo".into(),
+        "SupportHexBloomPlayer".into(),
+    ];
+    b_wc.linked_group_actives = vec![
+        "WerewolfPackPlayer".into(),
+        "ElementalWeaknessPlayer".into(),
+    ];
+    let r_wc = checked(imp.eval(b_wc, &[CombinedDps]));
+    assert_eq!(r_wc.linked_supports, vec!["SupportMeatShieldPlayerTwo"]);
+
+    let bd50 = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let mut b_meta_child = imp.build(&xml_main("Witch", 1, &[(2, &bd50)]));
+    b_meta_child.base_life = 1000.;
+    b_meta_child.scenario.enemy_level = Some(82);
+    b_meta_child.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    b_meta_child.linked_supports = vec![
+        "SupportMagnifiedAreaPlayerTwo".into(),
+        "SupportVitalityPlayerTwo".into(),
+    ];
+    b_meta_child.linked_group_actives = vec!["BlasphemyPlayer".into(), "EnfeeblePlayer".into()];
+    let r_meta_child = checked(imp.eval(b_meta_child, &[LifeRegen]));
+    assert!(r_meta_child.linked_supports.is_empty());
+    let json_meta_child = serde_json::to_value(&r_meta_child).unwrap();
+    assert_eq!(json_meta_child["linked_supports"], serde_json::json!([]));
+
+    let mut b_meta_host = imp.build(&xml_main("Witch", 1, &[(1, &bd50)]));
+    b_meta_host.base_life = 1000.;
+    b_meta_host.scenario.enemy_level = Some(82);
+    b_meta_host.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    b_meta_host.linked_supports = vec![
+        "SupportMagnifiedAreaPlayerTwo".into(),
+        "SupportVitalityPlayerTwo".into(),
+    ];
+    b_meta_host.linked_group_actives = vec!["BlasphemyPlayer".into(), "EnfeeblePlayer".into()];
+    let r_meta_host = checked(imp.eval(b_meta_host, &[LifeRegen]));
+    assert!(r_meta_host.linked_supports.is_empty());
+    assert_eq!(
+        serde_json::to_value(&r_meta_host).unwrap()["linked_supports"],
+        serde_json::json!([])
+    );
+
+    // 3. Separate standalone self-cast curse group sharing an ID with a Blasphemy meta child:
+    //    selecting Group 2 must NEVER pollute Group 1's Blasphemy aura with Lv20/quality/supports.
+    let spark = gem_xml("SparkPlayer", 20);
+    let blasp_tc15 = gem_xml("BlasphemyPlayer", 19)
+        + &gem_xml("TemporalChainsPlayer", 15)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1);
+    let standalone_tc20 =
+        r#"<Gem skillId="TemporalChainsPlayer" level="20" quality="20" enabled="true"/>"#
+            .to_owned()
+            + &gem_xml("SupportRitualisticCursePlayer", 1);
+    let eval_dual = |main_group: usize, main_active_g1: u8, extra_spell_lv: f64| {
+        let mut b = imp.build(&xml_main(
+            "Witch",
+            main_group,
+            &[
+                (main_active_g1, &blasp_tc15),
+                (1, &standalone_tc20),
+                (1, &spark),
+            ],
+        ));
+        b.scenario.enemy_level = Some(70);
+        if extra_spell_lv > 0. {
+            b.packets.push(passive_pkt(
+                "bonus_spell_lv",
+                &[("spell_skill_gem_level_+", extra_spell_lv)],
+            ));
+        }
+        let report = imp.eval(b.clone(), &[FreezeDuration, ShockDuration]);
+        (b, report)
+    };
+    for extra_lv in [0., 2.] {
+        let (_, r_spark_base) = eval_dual(3, 1, extra_lv);
+        let r_spark_base = checked(r_spark_base);
+        let (b_standalone, r_standalone) = eval_dual(2, 1, extra_lv);
+        assert!(b_standalone.skill_detached_from_meta);
+        assert_eq!(
+            b_standalone.linked_supports,
+            vec!["SupportRitualisticCursePlayer"]
+        );
+        assert_eq!(
+            r_standalone.linked_supports,
+            vec!["SupportRitualisticCursePlayer"]
+        );
+        assert_eq!(
+            r_standalone.buff_stats["TemporalChainsPlayer"],
+            r_spark_base.buff_stats["TemporalChainsPlayer"],
+            "standalone self-cast TemporalChains must not pollute Blasphemy aura (extra_lv={extra_lv})"
+        );
+        approx(
+            r_standalone.buff_stats["TemporalChainsPlayer"]["curse_delay_mult"],
+            100.,
+        );
+        approx(
+            r_standalone.buff_stats["TemporalChainsPlayer"]["area_mult"],
+            145.,
+        );
+        let (b_child, r_child) = eval_dual(1, 2, extra_lv);
+        let r_child = checked(r_child);
+        assert!(!b_child.skill_detached_from_meta);
+        assert!(b_child.linked_supports.is_empty());
+        assert!(r_child.linked_supports.is_empty());
+        assert_eq!(r_child.skill_use.get("mana_cost"), None);
+        assert_eq!(
+            r_child.buff_stats["TemporalChainsPlayer"],
+            r_spark_base.buff_stats["TemporalChainsPlayer"]
+        );
+    }
+    // Selecting standalone Group 2 via `SetSkillGroup` with `skill_detached_from_meta = true` matches XML.
+    let (b_spark_dual, r_spark_dual) = eval_dual(3, 1, 0.);
+    let r_spark_dual = checked(r_spark_dual);
+    let sess_dual = imp.session(b_spark_dual);
+    let r_patch_standalone = sess_dual.eval_patched(
+        &[set_group(
+            "TemporalChainsPlayer",
+            20,
+            20,
+            &["SupportRitualisticCursePlayer"],
+            &[],
+            None,
+            true,
+        )],
+        &[FreezeDuration],
+    );
+    assert_eq!(
+        r_patch_standalone.buff_stats["TemporalChainsPlayer"],
+        r_spark_dual.buff_stats["TemporalChainsPlayer"]
+    );
+    // Direct manual `BuildSpec` with `meta_links` and default `skill_detached_from_meta == false`
+    // retains meta-child behavior unchanged.
+    let manual_meta_child = BuildSpec {
+        skill_level: Some(level_20("TemporalChainsPlayer")),
+        active_buffs: vec![level_20("TemporalChainsPlayer")],
+        meta_links: [("TemporalChainsPlayer".into(), level_20("BlasphemyPlayer"))].into(),
+        scenario: ScenarioInput {
+            enemy_level: Some(82),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_manual = checked(imp.eval(manual_meta_child, &[FreezeDuration]));
+    assert_eq!(r_manual.skill_use.get("mana_cost"), None);
+    assert!(r_manual.metrics[&FreezeDuration] > 4.5);
+
+    // 4. `export_planner_file` normalizes multi-active group links before `BuildMeta::prepare`.
+    let planner_build = BuildSpec {
+        class_name: "Witch".into(),
+        skill_level: Some(level_20("ArcPlayer")),
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "SupportHexBloomPlayer".into(),
+        ],
+        linked_group_actives: vec!["ArcPlayer".into(), "ElementalWeaknessPlayer".into()],
+        active_buffs: vec![
+            level_20("WerewolfPackPlayer"),
+            level_20("ElementalWeaknessPlayer"),
+        ],
+        active_buff_supports: buff_links(&[
+            ("WerewolfPackPlayer", "SupportMeatShieldPlayerTwo"),
+            ("WerewolfPackPlayer", "SupportHexBloomPlayer"),
+            ("ElementalWeaknessPlayer", "SupportMeatShieldPlayerTwo"),
+            ("ElementalWeaknessPlayer", "SupportHexBloomPlayer"),
+        ]),
+        buff_group_actives: [
+            (
+                "WerewolfPackPlayer".into(),
+                vec![
+                    "WerewolfPackPlayer".into(),
+                    "ElementalWeaknessPlayer".into(),
+                ],
+            ),
+            (
+                "ElementalWeaknessPlayer".into(),
+                vec![
+                    "WerewolfPackPlayer".into(),
+                    "ElementalWeaknessPlayer".into(),
+                ],
+            ),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let exported = pobr_core::export_planner_file(
+        BuildDocument {
+            build: planner_build,
+            meta: pobr_core::BuildMeta::default(),
+        },
+        &imp.pack,
+        None,
+    )
+    .unwrap();
+    let reimported = pobr_core::import_planner_file(&exported.json, &imp.pack, None).unwrap();
+    assert_eq!(
+        reimported.imported.build.linked_supports,
+        vec!["SupportArcaneSurgePlayer"]
+    );
+    assert_eq!(
+        reimported.imported.build.active_buff_supports,
+        buff_links(&[
+            ("WerewolfPackPlayer", "SupportMeatShieldPlayerTwo"),
+            ("ElementalWeaknessPlayer", "SupportHexBloomPlayer"),
+        ])
+    );
 }

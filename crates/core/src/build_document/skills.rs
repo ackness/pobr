@@ -276,6 +276,14 @@ fn project_main_group<'a>(
         b.skill_level = Some((id.clone(), gem.level));
     }
     b.skill_corrupted = gem.corrupted;
+    let is_meta_child = granted.is_none()
+        && rpn.is_some_and(|r| {
+            b.meta_links
+                .get(id)
+                .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
+        });
+    b.skill_detached_from_meta =
+        granted.is_none() && b.meta_links.contains_key(id) && !is_meta_child;
     let mut skip = None;
     if granted.is_none() {
         let mut active = group.enabled(false);
@@ -299,7 +307,7 @@ fn project_main_group<'a>(
         let projects_buff = pack
             .and_then(|p| p.primary_skill_set(id))
             .is_some_and(crate::SkillStatSetRecord::projects_buff);
-        if !projects_buff && !b.meta_links.contains_key(id) {
+        if !projects_buff && !is_meta_child {
             skip = Some(id);
         }
         b.skill_quality = gem.quality;
@@ -310,12 +318,6 @@ fn project_main_group<'a>(
             .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
     }
     let is_meta_host = granted.is_none() && b.meta_links.values().any(|(h, _)| h == id);
-    let is_meta_child = granted.is_none()
-        && rpn.is_some_and(|r| {
-            b.meta_links
-                .get(id)
-                .is_some_and(|(h, _)| r.active_ids.contains(&h.as_str()))
-        });
     let trigger_host = b.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
     let granted_claims = granted
         .zip(pack)
@@ -496,7 +498,7 @@ fn actor_rpn_claims(
         merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss);
     }
     if let Some((host, _)) = meta_links.get(act_id)
-        && group_actives.contains(&host.as_str())
+        && group_actives.first() == Some(&host.as_str())
         && let Some(h) = pack.primary_skill_set(host)
     {
         merge_rpn_set(&mut ok, sup_sets, h);
@@ -712,10 +714,11 @@ fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: Vec<S
     let rpn = GroupRpn::from_parts(pack, &build.meta_links, active_ids, &build.linked_supports);
     let is_meta_host = granted.is_none() && build.meta_links.values().any(|(h, _)| h == target_id);
     let is_meta_child = granted.is_none()
+        && !build.skill_detached_from_meta
         && build
             .meta_links
             .get(target_id)
-            .is_some_and(|(h, _)| rpn.active_ids.contains(&h.as_str()));
+            .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
     let granted_claims = granted.and_then(|gid| rpn.granted_claims(pack, &build.meta_links, gid));
     let mut kept = Vec::with_capacity(build.linked_supports.len());
     let mut removed = std::collections::BTreeSet::new();

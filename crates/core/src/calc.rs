@@ -273,6 +273,10 @@ pub struct BuildSpec {
     pub skill_quality: u16,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub skill_corrupted: bool,
+    /// True when the selected main skill shares an ID with `meta_links` but lives in a separate
+    /// socket group without that meta host (e.g. a standalone self-cast curse alongside Blasphemy).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skill_detached_from_meta: bool,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub corrupted_buffs: BTreeSet<String>,
     pub skill_set_index: u8,
@@ -386,6 +390,16 @@ impl BuildSpec {
         !self.deals_no_hit_damage && !self.deals_no_damage
     }
 
+    /// True when the selected main skill is directly hosted by its `meta_links` owner.
+    pub(crate) fn is_main_meta_child(&self) -> bool {
+        self.skill_parent.is_none()
+            && !self.skill_detached_from_meta
+            && self
+                .skill_level
+                .as_ref()
+                .is_some_and(|(id, _)| self.meta_links.contains_key(id))
+    }
+
     fn hit_context(&self, skill: TagMask) -> TagMask {
         use TagMask as T;
         let Some(mut hit) = self.skill_hit_tags else {
@@ -457,6 +471,7 @@ impl Default for BuildSpec {
             skill_parent: None,
             skill_quality: 0,
             skill_corrupted: false,
+            skill_detached_from_meta: false,
             corrupted_buffs: BTreeSet::new(),
             skill_set_index: 0,
             linked_supports: Vec::new(),
