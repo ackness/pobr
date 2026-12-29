@@ -515,12 +515,38 @@ fn apply_chakra_tattoos(
     runes
 }
 
-fn item_socket_key(p: &SourcePacket) -> (SlotKind, &str, Option<u8>) {
-    (
-        p.domain.slot(),
-        p.provenance.entity_id.as_str(),
-        p.provenance.ring,
-    )
+// Extract the per-item owner prefix for multi-packet importer and UI sources.
+fn packet_item_owner(id: &str) -> Option<&str> {
+    if let Some(rest) = id.strip_prefix("import_item_") {
+        let (item_id, suffix) = rest.split_once('_')?;
+        return (!item_id.is_empty() && !suffix.is_empty())
+            .then(|| &id[.."import_item_".len() + item_id.len()]);
+    }
+    if let Some(rest) = id.strip_prefix("wg_item:") {
+        let (idx, after_idx) = rest.split_once(':')?;
+        let (inv, suffix) = after_idx.split_once(':')?;
+        return (!idx.is_empty() && !inv.is_empty() && !suffix.is_empty())
+            .then(|| &id[.."wg_item:".len() + idx.len() + 1 + inv.len()]);
+    }
+    if id.starts_with("ui_slot:") {
+        let owner = id
+            .strip_suffix("_rune")
+            .or_else(|| id.strip_suffix("_bonded"))
+            .unwrap_or(id);
+        return (owner.len() > "ui_slot:".len()).then_some(owner);
+    }
+    None
+}
+
+fn item_socket_key(p: &SourcePacket) -> (SlotKind, &str, Option<u8>, Option<&str>) {
+    let entity_id = p.provenance.entity_id.as_str();
+    let owner = packet_item_owner(&p.instance_id.0).or_else(|| {
+        (entity_id.is_empty()
+            || (p.provenance.ring.is_none()
+                && equipment::item_category(entity_id) == Some(equipment::ItemCategory::Ring)))
+        .then_some(p.instance_id.0.as_str())
+    });
+    (p.domain.slot(), entity_id, p.provenance.ring, owner)
 }
 
 fn is_item_or_clipboard(domain: &SourceDomain) -> bool {
@@ -835,11 +861,16 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
 mod tests {
     use super::*;
 
-    fn item_packet(id: &str, entity_id: &str, stats: &[(&str, f64)]) -> SourcePacket {
+    fn slot_item_packet(
+        slot: SlotKind,
+        id: &str,
+        entity_id: &str,
+        stats: &[(&str, f64)],
+    ) -> SourcePacket {
         SourcePacket {
             instance_id: SourceInstanceId(id.into()),
             domain: SourceDomain::Item {
-                slot: SlotKind::Armour,
+                slot,
                 is_local_section: false,
             },
             slots: stats
@@ -857,10 +888,15 @@ mod tests {
         }
     }
 
+    fn item_packet(id: &str, entity_id: &str, stats: &[(&str, f64)]) -> SourcePacket {
+        slot_item_packet(SlotKind::Armour, id, entity_id, stats)
+    }
+
     #[test]
     fn empty_socket_category_strip_is_fail_closed_for_duplicates_and_bad_values() {
         const CHEST: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt1";
         const HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetInt1";
+        const RING: &str = "Metadata/Items/Rings/FourRing1";
         const AS_IF_GLOVES: &str = "local_item_benefit_socketable_as_if_gloves";
         const AS_IF_BOOTS: &str = "local_item_benefit_socketable_as_if_boots";
         const SC_GLOVES: &str = "local_soul_core_gain_benefits_from_gloves_as_well";
@@ -880,8 +916,63 @@ mod tests {
         assert_eq!(ok.packets.len(), 1);
         assert_eq!(ok.packets[0].instance_id.0, "marker");
 
-        // Duplicate as_if across two packets of the same item, duplicate soul_core_as_well,
-        // non-unit value, and unknown suffix all remain fail-closed without stripping valid siblings.
+        // Distinct items with empty entity_id, distinct importer/UI owners, and unnumbered
+        // same-base or empty-entity_id rings stay isolated and each strip cleanly.
+        for packets in [
+            vec![
+                item_packet("import_item_1_0_1", "", &[(AS_IF_GLOVES, 1.)]),
+                item_packet("import_item_2_0_2", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                item_packet("helm", "", &[(AS_IF_GLOVES, 1.)]),
+                item_packet("chest", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                item_packet("wg_item:0:BodyArmour:local", "", &[(AS_IF_GLOVES, 1.)]),
+                item_packet("wg_item:1:Helm:local", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                item_packet("ui_slot:arm1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                item_packet("ui_slot:arm2", CHEST, &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                slot_item_packet(SlotKind::Jewellery, "ring1", RING, &[(AS_IF_GLOVES, 1.)]),
+                slot_item_packet(SlotKind::Jewellery, "ring2", RING, &[(AS_IF_BOOTS, 1.)]),
+            ],
+            vec![
+                slot_item_packet(SlotKind::Jewellery, "ring1", "", &[(AS_IF_GLOVES, 1.)]),
+                slot_item_packet(SlotKind::Jewellery, "ring2", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+        ] {
+            let mut isolated = BuildSpec {
+                packets,
+                ..Default::default()
+            };
+            strip_empty_socket_category_packets(&mut isolated);
+            assert_eq!(isolated.resolved_slots, 2);
+            assert!(isolated.packets.is_empty());
+        }
+
+        // Socketed importer owner protects its sibling packets without blocking other items.
+        let mut aug_marker = item_packet("import_item_1_augments", "", &[]);
+        aug_marker.provenance.augments = Some(Box::new(Augments::new(vec!["Iron Rune".into()])));
+        let mut mixed = BuildSpec {
+            packets: vec![
+                item_packet("import_item_1_0_1", "", &[(AS_IF_GLOVES, 1.)]),
+                aug_marker,
+                item_packet("import_item_2_0_2", "", &[(AS_IF_BOOTS, 1.)]),
+            ],
+            ..Default::default()
+        };
+        strip_empty_socket_category_packets(&mut mixed);
+        assert_eq!(mixed.resolved_slots, 1);
+        assert_eq!(mixed.packets.len(), 2);
+        assert_eq!(mixed.packets[0].instance_id.0, "import_item_1_0_1");
+        assert_eq!(mixed.packets[0].slots.len(), 1);
+
+        // Duplicate as_if across two packets of the same item (synthetic or importer/UI owner),
+        // duplicate soul_core_as_well, non-unit value, and unknown suffix all remain fail-closed
+        // without stripping valid siblings.
         for (packets, expected_slots) in [
             (
                 vec![
@@ -889,6 +980,34 @@ mod tests {
                     item_packet("p2", CHEST, &[(AS_IF_BOOTS, 1.)]),
                 ],
                 2usize,
+            ),
+            (
+                vec![
+                    item_packet("import_item_1_0_1", "", &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("import_item_1_1_2", "", &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    item_packet("wg_item:0:BodyArmour:local", "", &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("wg_item:0:BodyArmour:global", "", &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    item_packet("ui_slot:arm1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("ui_slot:arm1_rune", CHEST, &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
+            ),
+            (
+                vec![
+                    item_packet("ui_slot:arm1", CHEST, &[(AS_IF_GLOVES, 1.)]),
+                    item_packet("ui_slot:arm1_bonded", CHEST, &[(AS_IF_BOOTS, 1.)]),
+                ],
+                2,
             ),
             (
                 vec![item_packet("p1", CHEST, &[(SC_GLOVES, 1.), (SC_BOOTS, 1.)])],
